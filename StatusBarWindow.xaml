@@ -89,10 +89,10 @@
                 </Border>
 
                 <Border x:Name="TraySegment" Padding="7,3" CornerRadius="6"
-                        Background="Transparent" Tapped="OnTrayTapped"
+                        Background="Transparent" AutomationProperties.Name="系统托盘"
                         PointerEntered="OnSegmentPointerEntered" PointerExited="OnSegmentPointerExited"
-                        PointerPressed="OnSegmentPointerPressed" PointerReleased="OnSegmentPointerReleased"
-                        PointerCaptureLost="OnSegmentPointerReleased">
+                        PointerPressed="OnTrayPointerPressed" PointerReleased="OnTrayPointerReleased"
+                        PointerCaptureLost="OnTrayPointerCanceled" PointerCanceled="OnTrayPointerCanceled">
                     <Border.RenderTransform>
                         <CompositeTransform/>
                     </Border.RenderTransform>

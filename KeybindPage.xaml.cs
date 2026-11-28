@@ -276,7 +276,7 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
             _cards[i].BorderBrush = on ? _lineFocus : _lineIdle;
             _cards[i].Background = on ? _cardFocusBg : _cardIdleBg;
         }
-        if (_focus >= 0 && _focus < _cards.Length) _glow?.Show(_cards[_focus], 12);
+        if (_focus >= 0 && _focus < _cards.Length) _glow?.Show(_cards[_focus]);
         else _glow?.Hide();
     }
 

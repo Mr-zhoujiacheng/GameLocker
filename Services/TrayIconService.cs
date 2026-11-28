@@ -9,6 +9,100 @@ namespace GameLocker.Services;
 /// <summary>仅在通知区及已知托盘溢出面板中查找图标，让应用自行从托盘恢复。</summary>
 internal static class TrayIconService
 {
+    private const string OverflowWindowClass = "TopLevelWindowForOverflowXamlIsland";
+    private const string LegacyOverflowWindowClass = "NotifyIconOverflowWindow";
+    private const string TaskbarXamlHostClass = "Windows.UI.Composition.DesktopWindowContentBridge";
+    private static IntPtr _trayPreviousForeground;
+
+    public static bool IsSystemTrayOpen() =>
+        IsWindowVisible(FindWindowW(OverflowWindowClass, null)) ||
+        IsWindowVisible(FindWindowW(LegacyOverflowWindowClass, null));
+
+    /// <summary>调用任务栏自己的折叠按钮，避免把键盘焦点送到第一个托盘图标。</summary>
+    public static async Task SetSystemTrayOpenAsync(bool open)
+    {
+        if (IsSystemTrayOpen() == open) return;
+        var taskbar = FindWindowW("Shell_TrayWnd", null);
+        if (taskbar == IntPtr.Zero) return;
+        if (open)
+        {
+            var foreground = GetForegroundWindow();
+            _trayPreviousForeground = foreground != taskbar ? foreground : IntPtr.Zero;
+        }
+
+        try
+        {
+            // Explorer 的 UIA 调用跨进程，不能阻塞顶栏的指针反馈。
+            if (!await Task.Run(() => IsSystemTrayOpen() == open || TryInvokeOverflowButton(taskbar, open)))
+            {
+                DebugLog.Write("[顶栏] 未找到可调用的系统托盘按钮");
+                return;
+            }
+
+            // 收起动画结束前，面板窗口仍可见。等实际状态变化后才能处理下一次点击。
+            var deadline = Environment.TickCount64 + 600;
+            var focusRestored = false;
+            do
+            {
+                if (!open && !focusRestored && GetForegroundWindow() == taskbar)
+                {
+                    var target = _trayPreviousForeground;
+                    if (target == IntPtr.Zero || !IsWindowVisible(target)) target = GetShellWindow();
+                    focusRestored = target != IntPtr.Zero && SetForegroundWindow(target);
+                }
+                if (IsSystemTrayOpen() == open) return;
+                await Task.Delay(15);
+            } while (Environment.TickCount64 < deadline);
+        }
+        catch (COMException ex)
+        {
+            DebugLog.Write("[顶栏] 系统托盘操作失败：" + ex.Message);
+        }
+    }
+
+    private static bool TryInvokeOverflowButton(IntPtr taskbar, bool open)
+    {
+
+        var automation = new CUIAutomation();
+        const int ControlTypePropertyId = 30003;
+        var buttons = automation.CreatePropertyCondition(ControlTypePropertyId, ButtonControlTypeId);
+
+        // Win11 的任务栏被顶栏隐藏后，任务栏 HWND 的自动化树可能为空。
+        // 直接从其 XAML 子窗口读取控件，无需显示任务栏或切换前台焦点。
+        IntPtr bridge = IntPtr.Zero;
+        while ((bridge = FindWindowExW(taskbar, bridge, TaskbarXamlHostClass, null)) != IntPtr.Zero)
+        {
+            var root = automation.ElementFromHandle(bridge);
+            if (root is not null && InvokeOverflowButton(root, buttons, open)) return true;
+        }
+
+        var notify = FindWindowExW(taskbar, IntPtr.Zero, "TrayNotifyWnd", null);
+        var fallback = automation.ElementFromHandle(notify != IntPtr.Zero ? notify : taskbar);
+        return fallback is not null && InvokeOverflowButton(fallback, buttons, open);
+    }
+
+    private static bool InvokeOverflowButton(IUIAutomationElement root, IUIAutomationCondition buttons, bool open)
+    {
+        var candidates = root.FindAll(TreeScope.TreeScope_Descendants, buttons);
+        for (var i = 0; i < candidates.Length; i++)
+        {
+            var button = candidates.GetElement(i);
+            var id = button.CurrentAutomationId;
+            var name = button.CurrentName;
+            if (id is not ("OverflowButton" or "SystemTrayOverflowButton") &&
+                name is not ("显示隐藏的图标" or "顯示隱藏的圖示" or "Show hidden icons" or "Show Hidden Icons"))
+                continue;
+
+            // 查找期间用户也可能已经按 Esc 或点击了面板外，避免把它反向打开。
+            if (IsSystemTrayOpen() == open) return true;
+            if (button.GetCurrentPattern(InvokePatternId) is IUIAutomationInvokePattern invoke)
+            {
+                invoke.Invoke();
+                return true;
+            }
+        }
+        return false;
+    }
     public static bool Click(params string?[] names) => Click(CancellationToken.None, false, names);
 
     public static bool Click(bool doubleClick, params string?[] names) =>
@@ -518,6 +612,9 @@ internal static class TrayIconService
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT lpPoint);
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern void mouse_event(uint flags, int dx, int dy, uint data, IntPtr extra);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);

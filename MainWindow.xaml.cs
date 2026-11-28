@@ -405,6 +405,13 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Root.Navigated += (_, _) =>
+        {
+            Interlocked.Increment(ref _pageInputVersion);
+            _pageInputBlockedUntilRelease = Gamepad.Current != GamepadButtons.None;
+            _bPending = false;
+            _bTimer?.Stop();
+        };
         Title = "Game Locker";
 
         _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -2185,6 +2192,14 @@ public sealed partial class MainWindow : Window
             Root.Navigate(typeof(MainPage));
     }
 
+    internal void OpenHomeGamepadHelp()
+    {
+        if (_exiting || SettingsService.Current.TabletMode) return;
+        ShowFromTray();
+        ShowMainPage();
+        (Root.Content as MainPage)?.ShowHomeGamepadHelp();
+    }
+
     /// <summary>设置子页 → 返回设置主页</summary>
     public void ShowSettingsHub()
     {
@@ -2201,7 +2216,7 @@ public sealed partial class MainWindow : Window
     /// <summary>主页选择遮罩确认后：进入添加快捷项页</summary>
     public void RootNavigateAddItem() => Root.Navigate(typeof(AddItemPage));
 
-    /// <summary>主页双击磁贴：进入编辑快捷项页（等同 R3）</summary>
+    /// <summary>主页双击磁贴：进入编辑页（等同 R3）</summary>
     public void NavigateEditItem(Models.LaunchItem item) => Root.Navigate(typeof(AddItemPage), item);
 
     /// <summary>底栏改了"是否在主页显示"之类只影响磁贴排布的设置时，让当前主页立即重建</summary>
@@ -2308,17 +2323,27 @@ public sealed partial class MainWindow : Window
     private void OnGamepadConnection(bool connected) =>
         DispatcherQueue.TryEnqueue(() => (Root.Content as MainPage)?.SetGamepadStatus(connected));
 
+    private bool _pageInputBlockedUntilRelease;
+
     private void OnGamepadAllReleased() =>
         DispatcherQueue.TryEnqueue(() =>
         {
+            _pageInputBlockedUntilRelease = false;
             if (Root.Content is ISettingsGamepad page) page.NotifyAllReleased();
         });
 
+    private int _pageInputVersion;
+
     private void OnGamepadButton(GamepadButtons buttons)
     {
-        // Check ownership before queuing as well as before dispatching.
-        if (OwnsPageGamepadInput)
-            DispatcherQueue.TryEnqueue(() => DispatchButtons(buttons));
+        // 切页前入队的输入不能落到切页后的新光标上。
+        var version = Volatile.Read(ref _pageInputVersion);
+        if (_pageInputBlockedUntilRelease || !OwnsPageGamepadInput) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_pageInputBlockedUntilRelease && version == _pageInputVersion)
+                DispatchButtons(buttons);
+        });
     }
 
     /// <summary>

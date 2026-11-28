@@ -54,6 +54,7 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
             (TabletModeRow, TabletModeToggle),
             (StartMenuRow, StartMenuToggle)
         ];
+        foreach (var (_, toggle) in _switchRows) toggle.IsTabStop = false;
 
         UpdateDockVisibility();
         RebuildControls();
@@ -108,6 +109,9 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
         };
         if (!StartMenuToggle.IsOn) list.AddRange([LeftRadio, CenterRadio, RightRadio]);
         _controls = list.ToArray();
+        // 这些卡片由手柄路由和页面自绘光标管理，不参与 WinUI 自动 XY/Tab 焦点。
+        // 否则同一 A 键既被 GamepadService 处理，又可能激活系统当前焦点项。
+        foreach (var control in _controls) control.IsTabStop = false;
     }
 
     /// <summary>开始菜单模式下窗口固定居中停靠，隐藏「窗口位置」三选项</summary>
@@ -124,6 +128,7 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
         base.OnNavigatedTo(e);
         _ready = true;
         _index = 0;
+        Focus(FocusState.Programmatic);
         RebuildControls();
         FocusIndex(0);
     }
@@ -289,7 +294,7 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
                     break;
             }
         }
-        if (cursor is not null) _glow?.Show(cursor, 10);
+        if (cursor is not null) _glow?.Show(cursor);
         else _glow?.Hide();
     }
 

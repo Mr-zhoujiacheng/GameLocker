@@ -7,9 +7,9 @@
     xmlns:local="using:GameLocker">
 
     <Page.Resources>
-        <!-- 设置卡片：浅蓝渐变底 + 直角；光标由代码改 BorderBrush 画白框 -->
+        <!-- 设置卡片：浅蓝渐变底 + 轻微圆角；光标由代码改 BorderBrush 画白框 -->
         <Style x:Key="SettingCardStyle" TargetType="Border">
-            <Setter Property="CornerRadius" Value="0"/>
+            <Setter Property="CornerRadius" Value="8"/>
             <Setter Property="BorderThickness" Value="2"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="Padding" Value="12,10"/>
@@ -18,7 +18,7 @@
         </Style>
         <!-- 开关行卡片（可点击/可选中） -->
         <Style x:Key="SettingRowStyle" TargetType="Button">
-            <Setter Property="CornerRadius" Value="0"/>
+            <Setter Property="CornerRadius" Value="8"/>
             <Setter Property="BorderThickness" Value="2"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="Padding" Value="12,10"/>
@@ -31,7 +31,7 @@
         </Style>
         <!-- 大色卡（可点击/可选中） -->
         <Style x:Key="ColorCardStyle" TargetType="Button">
-            <Setter Property="CornerRadius" Value="0"/>
+            <Setter Property="CornerRadius" Value="8"/>
             <Setter Property="BorderThickness" Value="2"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="Padding" Value="0"/>
@@ -276,7 +276,7 @@
                             <Button x:Name="DarkGrayCard" Grid.Row="0" Grid.Column="0" Style="{StaticResource ColorCardStyle}"
                                     Click="OnColorCardClick" Tag="#202020">
                                 <Grid>
-                                    <Border Background="#202020"/>
+                                    <Border Background="#202020" CornerRadius="6"/>
                                     <FontIcon x:Name="DarkGrayCheck" Glyph="&#xE73E;" FontSize="13" Visibility="Collapsed"
                                               VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
                                     <TextBlock Text="深灰" FontSize="11.5" VerticalAlignment="Bottom" HorizontalAlignment="Left"
@@ -286,7 +286,7 @@
                             <Button x:Name="BlackCard" Grid.Row="0" Grid.Column="1" Style="{StaticResource ColorCardStyle}"
                                     Click="OnColorCardClick" Tag="#000000">
                                 <Grid>
-                                    <Border Background="#000000"/>
+                                    <Border Background="#000000" CornerRadius="6"/>
                                     <FontIcon x:Name="BlackCheck" Glyph="&#xE73E;" FontSize="13" Visibility="Collapsed"
                                               VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
                                     <TextBlock Text="黑色" FontSize="11.5" VerticalAlignment="Bottom" HorizontalAlignment="Left"
@@ -296,7 +296,7 @@
                             <Button x:Name="BlueCard" Grid.Row="0" Grid.Column="2" Style="{StaticResource ColorCardStyle}"
                                     Click="OnColorCardClick" Tag="#102A43">
                                 <Grid>
-                                    <Border Background="#102A43"/>
+                                    <Border Background="#102A43" CornerRadius="6"/>
                                     <FontIcon x:Name="BlueCheck" Glyph="&#xE73E;" FontSize="13" Visibility="Collapsed"
                                               VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
                                     <TextBlock Text="深蓝" FontSize="11.5" VerticalAlignment="Bottom" HorizontalAlignment="Left"
@@ -306,7 +306,7 @@
                             <Button x:Name="PurpleCard" Grid.Row="0" Grid.Column="3" Style="{StaticResource ColorCardStyle}"
                                     Click="OnColorCardClick" Tag="#2D1B4E">
                                 <Grid>
-                                    <Border Background="#2D1B4E"/>
+                                    <Border Background="#2D1B4E" CornerRadius="6"/>
                                     <FontIcon x:Name="PurpleCheck" Glyph="&#xE73E;" FontSize="13" Visibility="Collapsed"
                                               VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
                                     <TextBlock Text="深紫" FontSize="11.5" VerticalAlignment="Bottom" HorizontalAlignment="Left"
@@ -316,7 +316,7 @@
                             <Button x:Name="GreenCard" Grid.Row="1" Grid.Column="0" Style="{StaticResource ColorCardStyle}"
                                     Click="OnColorCardClick" Tag="#1B3A2A">
                                 <Grid>
-                                    <Border Background="#1B3A2A"/>
+                                    <Border Background="#1B3A2A" CornerRadius="6"/>
                                     <FontIcon x:Name="GreenCheck" Glyph="&#xE73E;" FontSize="13" Visibility="Collapsed"
                                               VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
                                     <TextBlock Text="墨绿" FontSize="11.5" VerticalAlignment="Bottom" HorizontalAlignment="Left"
@@ -326,7 +326,7 @@
                             <Button x:Name="BrownCard" Grid.Row="1" Grid.Column="1" Style="{StaticResource ColorCardStyle}"
                                     Click="OnColorCardClick" Tag="#3E2723">
                                 <Grid>
-                                    <Border Background="#3E2723"/>
+                                    <Border Background="#3E2723" CornerRadius="6"/>
                                     <FontIcon x:Name="BrownCheck" Glyph="&#xE73E;" FontSize="13" Visibility="Collapsed"
                                               VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
                                     <TextBlock Text="棕褐" FontSize="11.5" VerticalAlignment="Bottom" HorizontalAlignment="Left"
@@ -336,7 +336,7 @@
                             <Button x:Name="InkBlueCard" Grid.Row="1" Grid.Column="2" Style="{StaticResource ColorCardStyle}"
                                     Click="OnColorCardClick" Tag="#0E1B2A">
                                 <Grid>
-                                    <Border Background="#0E1B2A"/>
+                                    <Border Background="#0E1B2A" CornerRadius="6"/>
                                     <FontIcon x:Name="InkBlueCheck" Glyph="&#xE73E;" FontSize="13" Visibility="Collapsed"
                                               VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
                                     <TextBlock Text="墨蓝" FontSize="11.5" VerticalAlignment="Bottom" HorizontalAlignment="Left"
@@ -346,7 +346,7 @@
                             <Button x:Name="WineCard" Grid.Row="1" Grid.Column="3" Style="{StaticResource ColorCardStyle}"
                                     Click="OnColorCardClick" Tag="#33141C">
                                 <Grid>
-                                    <Border Background="#33141C"/>
+                                    <Border Background="#33141C" CornerRadius="6"/>
                                     <FontIcon x:Name="WineCheck" Glyph="&#xE73E;" FontSize="13" Visibility="Collapsed"
                                               VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
                                     <TextBlock Text="酒红" FontSize="11.5" VerticalAlignment="Bottom" HorizontalAlignment="Left"
@@ -356,7 +356,7 @@
                             <Button x:Name="TealCard" Grid.Row="2" Grid.Column="0" Style="{StaticResource ColorCardStyle}"
                                     Click="OnColorCardClick" Tag="#16323A">
                                 <Grid>
-                                    <Border Background="#16323A"/>
+                                    <Border Background="#16323A" CornerRadius="6"/>
                                     <FontIcon x:Name="TealCheck" Glyph="&#xE73E;" FontSize="13" Visibility="Collapsed"
                                               VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
                                     <TextBlock Text="青黛" FontSize="11.5" VerticalAlignment="Bottom" HorizontalAlignment="Left"
@@ -366,7 +366,7 @@
                             <Button x:Name="OliveCard" Grid.Row="2" Grid.Column="1" Style="{StaticResource ColorCardStyle}"
                                     Click="OnColorCardClick" Tag="#2C3220">
                                 <Grid>
-                                    <Border Background="#2C3220"/>
+                                    <Border Background="#2C3220" CornerRadius="6"/>
                                     <FontIcon x:Name="OliveCheck" Glyph="&#xE73E;" FontSize="13" Visibility="Collapsed"
                                               VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
                                     <TextBlock Text="橄榄" FontSize="11.5" VerticalAlignment="Bottom" HorizontalAlignment="Left"
@@ -376,7 +376,7 @@
                             <Button x:Name="SlateCard" Grid.Row="2" Grid.Column="2" Style="{StaticResource ColorCardStyle}"
                                     Click="OnColorCardClick" Tag="#262332">
                                 <Grid>
-                                    <Border Background="#262332"/>
+                                    <Border Background="#262332" CornerRadius="6"/>
                                     <FontIcon x:Name="SlateCheck" Glyph="&#xE73E;" FontSize="13" Visibility="Collapsed"
                                               VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
                                     <TextBlock Text="紫灰" FontSize="11.5" VerticalAlignment="Bottom" HorizontalAlignment="Left"
@@ -386,7 +386,7 @@
                             <Button x:Name="SandCard" Grid.Row="2" Grid.Column="3" Style="{StaticResource ColorCardStyle}"
                                     Click="OnColorCardClick" Tag="#3A3226">
                                 <Grid>
-                                    <Border Background="#3A3226"/>
+                                    <Border Background="#3A3226" CornerRadius="6"/>
                                     <FontIcon x:Name="SandCheck" Glyph="&#xE73E;" FontSize="13" Visibility="Collapsed"
                                               VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
                                     <TextBlock Text="暖沙" FontSize="11.5" VerticalAlignment="Bottom" HorizontalAlignment="Left"
@@ -635,7 +635,7 @@
                 HorizontalAlignment="Right" VerticalAlignment="Top"
                 Margin="0,14,20,0" Padding="14,9" CornerRadius="12"
                 Background="#26000000">
-            <ctl:GamepadHintBar BadgeScale="1"
+            <ctl:GamepadHintBar BadgeScale="0.85"
                                 Hints="DPAD:选择|A:切换|B:返回"/>
         </Border>
     </Grid>

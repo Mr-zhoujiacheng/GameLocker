@@ -6,9 +6,9 @@
     xmlns:ctl="using:GameLocker.Controls">
 
     <Page.Resources>
-        <!-- 开关行卡片：直角 + 浅蓝渐变底；选中时由代码改 BorderBrush 画白框（与常规/顶栏页一致） -->
+        <!-- 开关行卡片：轻微圆角 + 浅蓝渐变底；选中时由代码改 BorderBrush 画白框 -->
         <Style x:Key="SettingRowStyle" TargetType="Button">
-            <Setter Property="CornerRadius" Value="0"/>
+            <Setter Property="CornerRadius" Value="8"/>
             <Setter Property="BorderThickness" Value="2"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="Padding" Value="12,10"/>
@@ -105,7 +105,7 @@
                         </Border>
                     </Grid>
 
-                    <Border Padding="12,10" CornerRadius="12" Background="#14FFFFFF"
+                    <Border Padding="12,10" CornerRadius="8" Background="#14FFFFFF"
                             BorderBrush="#1FFFFFFF" BorderThickness="1" MinHeight="66">
                         <Grid>
                             <Border x:Name="PreviewBar" HorizontalAlignment="Left" Padding="8,6"
@@ -161,7 +161,7 @@
                 HorizontalAlignment="Right" VerticalAlignment="Top"
                 Margin="0,14,20,0" Padding="14,9" CornerRadius="12"
                 Background="#26000000">
-            <ctl:GamepadHintBar BadgeScale="1"
+            <ctl:GamepadHintBar BadgeScale="0.85"
                                 Hints="DPAD:选择|A:切换|B:返回"/>
         </Border>
     </Grid>

@@ -242,12 +242,13 @@ public sealed partial class WidgetPage : Page
     /// <summary>从底栏开始按钮的"小组件"卡片进入：添加后只进底栏，不占启动器主页。</summary>
     public static bool PendingDockAdd;
     private readonly bool _dockAdd;
+    private readonly Dictionary<Control, Grid> _cardFrames = new();
     private SelectionGlow? _glow;
 
     public WidgetPage()
     {
         InitializeComponent();
-        // 卡片用手绘白框当光标：控件被自动聚焦时不再画系统焦点框，避免两个框
+        // 卡片用自绘圆角光标；仍可聚焦以支持键盘和手柄输入。
         FocusRing.Attach(this);
         if (Content is Panel root) _glow = SelectionGlow.Attach(root);
         _dockAdd = PendingDockAdd;
@@ -274,7 +275,7 @@ public sealed partial class WidgetPage : Page
             DescBar.Visibility = string.IsNullOrEmpty(SelDescText.Text) ? Visibility.Collapsed : Visibility.Visible;
         });
 
-        // 每张卡片：背后垫两层错位卡片（右侧露出几 px 的堆叠效果），可重复添加的再加「多个」角标
+        // 每张卡片：包框并挂"可多个"角标（不再垫错位堆叠卡）
         foreach (var c in _formControls.OfType<Button>())
         {
             _descByCard[c] = ToolTipService.GetToolTip(c) as string ?? "";
@@ -282,8 +283,7 @@ public sealed partial class WidgetPage : Page
             WrapStack(c);
         }
 
-        // 选中上浮 / 按下回弹都作用在 RenderTransform 上，不影响卡片排布
-        foreach (var c in _formControls) c.RenderTransform = new CompositeTransform();
+
         // 磁贴式自适应：窗口宽度变化（侧边栏 ↔ 全屏/居中）时按可用宽度重排列数
         FormScroll.SizeChanged += (_, _) => LayoutCards();
         Loaded += (_, _) =>
@@ -293,61 +293,65 @@ public sealed partial class WidgetPage : Page
         };
     }
 
-    /// <summary>把卡片内容包进"堆叠纸片"：本体铺满格子（与其他卡片同高同宽），背后两层只从右侧露出 6px，不改卡片尺寸</summary>
-    private static void WrapStack(Button b)
+    /// <summary>把卡片内容包进框：本体铺满格子（与其他卡片同高同宽），不再垫错位堆叠卡；
+    /// 可重复添加的组件在右上角挂类型色"可多个"胶囊。光晕和按钮同层，滚动和按压动效一起移动。</summary>
+    private void WrapStack(Button b)
     {
         if (b.Content is not UIElement content) return;
         var fill = b.Background;
+        b.UseSystemFocusVisuals = false;
         b.Content = null;
         b.Padding = new Thickness(0);
         b.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
+        var frame = new Grid { RenderTransform = new CompositeTransform() };
+        FormPanel.Children.Remove(b);
+        b.HorizontalAlignment = HorizontalAlignment.Stretch;
+        b.VerticalAlignment = VerticalAlignment.Stretch;
+        frame.Children.Add(b);
+        FormPanel.Children.Add(frame);
+        _cardFrames.Add(b, frame);
+
         var grid = new Grid();
-        grid.Children.Add(GhostSheet(new Thickness(6, 0, -6, 0), 0x1F, 0x0C));
-        grid.Children.Add(GhostSheet(new Thickness(3, 0, -3, 0), 0x2E, 0x12));
 
         if (content is FrameworkElement fe) fe.VerticalAlignment = VerticalAlignment.Center;
         grid.Children.Add(new Border
         {
             BorderThickness = new Thickness(1),
             BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)),
+            CornerRadius = b.CornerRadius,
             Background = fill,
             Padding = new Thickness(10),
             Child = content
         });
 
-        // 可重复添加的组件：右上角「多个」小角标
+        // 可重复添加的组件：右上角类型色"可多个"胶囊（类型色取自卡片渐变的末端色）
         if (b.Tag as string is "mapping" or "gamepadmap")
         {
+            var stops = (fill as LinearGradientBrush)?.GradientStops;
+            var accent = stops is { Count: > 1 } ? stops[stops.Count - 1].Color
+                : Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF);
             grid.Children.Add(new Border
             {
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Top,
                 Margin = new Thickness(0, 9, 9, 0),
-                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x66, 0, 0, 0)),
+                CornerRadius = new CornerRadius(8),
+                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x3C, accent.R, accent.G, accent.B)),
                 BorderThickness = new Thickness(1),
-                BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF)),
-                Padding = new Thickness(6, 1, 6, 1),
+                BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x66, accent.R, accent.G, accent.B)),
+                Padding = new Thickness(7, 1, 7, 2),
                 Child = new TextBlock
                 {
-                    Text = "多个",
+                    Text = "可多个",
                     FontSize = 10,
-                    Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xF0, 0xFF, 0xFF, 0xFF))
+                    Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xF0, accent.R, accent.G, accent.B))
                 }
             });
         }
 
         b.Content = grid;
     }
-
-    /// <summary>一张错位"纸片"（只描边 + 淡底，作为堆叠效果的衬底）</summary>
-    private static Border GhostSheet(Thickness margin, byte borderAlpha, byte fillAlpha) => new()
-    {
-        Margin = margin,
-        BorderThickness = new Thickness(1),
-        BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(borderAlpha, 0xFF, 0xFF, 0xFF)),
-        Background = new SolidColorBrush(Windows.UI.Color.FromArgb(fillAlpha, 0xFF, 0xFF, 0xFF))
-    };
 
     /// <summary>标题入场：淡入 + 轻微上移，给最上方标题一点动效</summary>
     private void AnimateTitle()
@@ -387,7 +391,7 @@ public sealed partial class WidgetPage : Page
     private const double CardGap = 12;
 
     /// <summary>顶部留白：第一排选中上浮（-3）时，白框不会被 ScrollViewer 上缘裁掉</summary>
-    private const double TopPad = 8;
+    private const double CardEdgePad = 12;
 
     private void LayoutCards()
     {
@@ -402,17 +406,17 @@ public sealed partial class WidgetPage : Page
         double bottom = 0;
         for (var i = 0; i < _formControls.Length; i++)
         {
-            var c = _formControls[i];
-            var y = TopPad + (double)(i / cols) * (CardH + CardGap);
-            c.Width = CardW;
-            c.Height = CardH;
-            Canvas.SetLeft(c, offsetX + i % cols * pitch);
-            Canvas.SetTop(c, y);
+            var frame = _cardFrames[_formControls[i]];
+            var y = CardEdgePad + (double)(i / cols) * (CardH + CardGap);
+            frame.Width = CardW;
+            frame.Height = CardH;
+            Canvas.SetLeft(frame, offsetX + i % cols * pitch);
+            Canvas.SetTop(frame, y);
             bottom = Math.Max(bottom, y + CardH);
         }
-        // Canvas 需要显式尺寸，纵向滚动条才能算对可滚高度；末尾多留 8px 给可多个卡片堆叠露出的下边
+        // Canvas 需要显式尺寸，底部留白给最后一排的选中光晕。
         FormPanel.Width = avail;
-        FormPanel.Height = bottom + 8;
+        FormPanel.Height = bottom + CardEdgePad;
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -536,6 +540,7 @@ public sealed partial class WidgetPage : Page
     {
         base.OnNavigatedFrom(e);
         WeatherService.StateChanged -= OnWeatherChanged;
+        _glow?.Hide();
     }
 
     private void OnWeatherChanged() =>
@@ -564,7 +569,7 @@ public sealed partial class WidgetPage : Page
     private void ActivateForm()
     {
         var c = _formControls[_formIndex];
-        AnimatePress(c);
+        AnimatePress(_cardFrames[c]);
         if (ReferenceEquals(c, PhotoWidgetCard)) AddPhotoWidget();
         else if (ReferenceEquals(c, WeatherWidgetCard)) AddWeatherWidget();
         else if (ReferenceEquals(c, MappingWidgetCard)) AddMappingWidget();
@@ -684,22 +689,21 @@ public sealed partial class WidgetPage : Page
         // RadioButton：只移动光标高亮，不聚焦——WinUI 键盘聚焦会自动勾选，
         // 导致"移动即变更"；按 A 才真正切换选中（与 AddItemPage 同模式）
         if (c is not RadioButton)
-            FocusRing.FocusWithRing(c);
+            c.Focus(FocusState.Keyboard);
         EnsureVisible(c);
     }
 
-    /// <summary>高亮光标所在控件（白色描边 + 外侧柔光），让选中卡片轻微上浮，并在顶部标题栏居中显示该组件的说明</summary>
+    /// <summary>高亮光标所在卡片的外侧柔光，让选中卡片轻微上浮，并在顶部标题栏居中显示说明</summary>
     private void UpdateCursor(Control? cursor)
     {
         foreach (var ctl in _formControls)
         {
             var on = ReferenceEquals(ctl, cursor);
-            ctl.BorderBrush = on
-                ? SelectionGlow.CursorBrush
-                : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            AnimateLift(ctl, on ? -3 : 0);
+            var frame = _cardFrames[ctl];
+            Canvas.SetZIndex(frame, on ? 1 : 0);
+            AnimateLift(frame, on ? -3 : 0);
         }
-        if (cursor is not null) _glow?.Show(cursor, 10);
+        if (cursor is not null) _glow?.Show(cursor);
         else _glow?.Hide();
         SelDescText.Text = cursor is Button b && _descByCard.TryGetValue(b, out var desc) ? desc : "";
     }

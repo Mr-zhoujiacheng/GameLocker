@@ -1,4 +1,4 @@
-using GameLocker.Models;
+﻿using GameLocker.Models;
 using GameLocker.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -62,7 +62,7 @@ public sealed record ProxyNodeOption(string Value, string Label, int Delay)
 }
 
 /// <summary>
-/// 添加/编辑快捷项页（独立页面，完全手柄操作）。
+/// 添加/编辑页（独立页面，完全手柄操作）。
 /// 表单模式：方向=移动焦点，A=文本框聚焦输入/切换类型/按下按钮，B/Select=返回主页。
 /// 浏览模式：列出当前目录的文件夹与文件（按用途过滤），方向=选择，A=进入/选中，B=返回表单。
 /// 编辑模式：OnNavigatedTo 传入 LaunchItem 时预填表单，保存时更新原项。
@@ -3585,14 +3585,14 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         return string.IsNullOrEmpty(label) ? $"{type} ({root})" : $"{label} ({root})";
     }
 
-    /// <summary>编辑页标题：小组件统一显示“小组件设置”，其余保持各自标题；副标题为对应英文标签</summary>
+    /// <summary>编辑页标题：小组件显示"组件设置"，自定义磁贴显示"项目编辑"，其余保持各自标题；副标题为对应英文标签</summary>
     private void ApplyEditPageTitle()
     {
         var (title, subtitle) = _editing is null ? ("添加快捷项", "NEW SHORTCUT")
             : _isGroup ? ("编辑磁贴组", "TILE GROUP")
             : _isWidget && _editing.WidgetKind == WidgetKind.Drawer ? ("编辑磁贴抽屉", "DRAWER")
-            : _isWidget ? ("编辑", "WIDGET")
-            : ("编辑快捷项", "SHORTCUT");
+            : _isWidget ? ("组件设置", "WIDGET SETTINGS")
+            : ("项目编辑", "ITEM EDIT");
         PageTitle.Text = title;
         PageSubtitle.Text = subtitle;
     }

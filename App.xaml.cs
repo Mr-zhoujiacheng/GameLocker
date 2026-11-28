@@ -113,10 +113,10 @@ public partial class App : Application
             return;
         }
 
-        // 仅测试打开系统托盘（--open-tray-preview）：验证 Win+B 注入是否可用。
+        // 仅测试打开系统托盘（--open-tray-preview）。
         if (Array.IndexOf(argv, "--open-tray-preview") >= 0)
         {
-            TrayAppService.OpenSystemTray();
+            _ = TrayIconService.SetSystemTrayOpenAsync(true);
             return;
         }
 
@@ -135,6 +135,48 @@ public partial class App : Application
             preview.Content = new Frame();
             if (preview.Content is Frame frame) frame.Navigate(typeof(StatusBarSettingsPage));
             preview.Activate();
+            return;
+        }
+
+        // 仅显示磁贴编辑页（--edit-preview app|widget）：用于截图"项目编辑"/"组件设置"两页，
+        // 不启动启动器；页面标题与表单由 AddItemPage 自身按传入条目决定。
+        var editPreviewIndex = Array.IndexOf(argv, "--edit-preview");
+        if (editPreviewIndex >= 0)
+        {
+            var wantWidget = editPreviewIndex + 1 < argv.Length
+                && string.Equals(argv[editPreviewIndex + 1], "widget", StringComparison.OrdinalIgnoreCase);
+            Models.LaunchItem? target = null;
+            try
+            {
+                var saved = ConfigService.Load();
+                target = wantWidget
+                    ? saved.FirstOrDefault(i => i.Kind == Models.LaunchKind.Widget && i.WidgetKind == Models.WidgetKind.Weather)
+                    : saved.FirstOrDefault(i => i.Kind == Models.LaunchKind.App);
+            }
+            catch (Exception ex) { DebugLog.Write("[预览] 编辑页读取条目失败：" + ex); }
+            target ??= wantWidget
+                ? new Models.LaunchItem { Kind = Models.LaunchKind.Widget, WidgetKind = Models.WidgetKind.Weather, Name = "天气" }
+                : new Models.LaunchItem { Kind = Models.LaunchKind.App, Name = "Microsoft Edge" };
+            var editPreview = new Window { Title = wantWidget ? "组件设置预览" : "项目编辑预览" };
+            // 与主窗口一致：无边框 + 玻璃底 + 背景色叠色，页面本身是透明底
+            editPreview.ExtendsContentIntoTitleBar = true;
+            if (editPreview.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
+            {
+                presenter.SetBorderAndTitleBar(false, false);
+                presenter.IsResizable = false;
+            }
+            try { editPreview.SystemBackdrop = new AlwaysActiveAcrylicBackdrop(); } catch { }
+            var editHost = new Grid();
+            editHost.Children.Add(new Microsoft.UI.Xaml.Shapes.Rectangle
+            {
+                Fill = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(0x40, 0x20, 0x20, 0x20))
+            });
+            var editFrame = new Frame();
+            editHost.Children.Add(editFrame);
+            editPreview.Content = editHost;
+            editFrame.Navigate(typeof(AddItemPage), target);
+            editPreview.AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(0, 0, 1024, 1600));
+            editPreview.Activate();
             return;
         }
 
@@ -211,7 +253,8 @@ public partial class App : Application
         var main = Main;
         _tray = new TrayHotkeyService(
             () => main.DispatcherQueue.TryEnqueue(main.ShowFromTray),
-            () => main.DispatcherQueue.TryEnqueue(main.ExitApp));
+            () => main.DispatcherQueue.TryEnqueue(main.ExitApp),
+            () => main.DispatcherQueue.TryEnqueue(main.OpenHomeGamepadHelp));
         main.HideToTray(animate: false);
 
         var token = _startupCancellation.Token;

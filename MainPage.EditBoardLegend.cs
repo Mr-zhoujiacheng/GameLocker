@@ -170,7 +170,7 @@ public sealed partial class MainPage
         {
             WidgetKind.Music => ("播放/暂停", ""),   // Y 对音乐组件无动作，切歌实际在 LB/RB
             WidgetKind.Photos => ("下一张", "上一张"),
-            WidgetKind.Settings => ("设置", "编辑"),
+            WidgetKind.Settings => item.SubPageSettings ? ("设置", "编辑") : ("设置", "键位帮助"),
             WidgetKind.Weather => ("刷新", ""),
             WidgetKind.Mapping => ("触发", ""),
             WidgetKind.Trainer => ("打开", "关闭"),

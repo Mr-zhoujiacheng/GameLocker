@@ -237,7 +237,7 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         FocusRing.HideCurrent(XamlRoot);
         for (var i = 0; i < _cards.Length; i++)
             _cards[i].BorderBrush = i == index ? CursorBrush : ClearBrush;
-        if (index >= 0 && index < _cards.Length) _glow?.Show(_cards[index], 10);
+        if (index >= 0 && index < _cards.Length) _glow?.Show(_cards[index]);
         else _glow?.Hide();
     }
 

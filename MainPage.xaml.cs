@@ -297,6 +297,7 @@ public sealed partial class MainPage : Page
                 LayoutTiles();
             }
             ResumePageWork();
+            ShowHomeGamepadHelp(firstVisit: true);
             if (!_configurationWarningShown && (SettingsService.IsRecovering || ConfigService.IsRecovering))
             {
                 _configurationWarningShown = true;
@@ -952,6 +953,7 @@ public sealed partial class MainPage : Page
         SetGamepadStatus(App.Main?.Gamepad.HasGamepad ?? false);
         ApplyTopbarVisibility();
         ResumePageWork();
+        ShowHomeGamepadHelp(firstVisit: true);
     }
 
     private void ResumePageWork()
@@ -1080,8 +1082,14 @@ public sealed partial class MainPage : Page
         // 磁贴少时整组居中，提示条就跟着那条竖线走，而不是死贴窗口右边）。
         var right = Math.Max(8, availableWidth + padding.Right - tileOffset - tileWidth);
         HomeHintShell.Margin = new Thickness(padding.Left, margin.Top, right, margin.Bottom);
-        // 宽度策略：优先"拉长"而不是"缩小"，上限给到整窗可用宽；只有窗口真的塞不下时才由 Viewbox 缩字兜底。
-        HomeHintPlate.MaxWidth = Math.Max(220, availableWidth + 24 - padding.Left - right);
+        // 还原页面宽度后扣掉提示条外边距，布局按实际可用宽度取舍次要键位。
+        var width = Math.Floor(Math.Max(0, availableWidth + padding.Right - right));
+        HomeHintPlate.MaxWidth = width;
+        if (_homeHintWidth != width)
+        {
+            _homeHintWidth = width;
+            RefreshHomeHints();
+        }
         UpdateMascotDuck(); // 窗口尺寸变了：重新判断提示条有没有压到猫娘
     }
 
@@ -1278,6 +1286,7 @@ public sealed partial class MainPage : Page
 
     private void PausePageWork()
     {
+        HideHomeGamepadHelp();
         if (!_pageWorkActive) return;
         _pageWorkActive = false;
         PauseIdleFileTransfer();
@@ -1779,14 +1788,16 @@ public sealed partial class MainPage : Page
         if (buttons.HasFlag(GamepadButtons.DPadLeft)) { MoveSelection(-1, 0); return true; }
         if (buttons.HasFlag(GamepadButtons.DPadRight)) { MoveSelection(1, 0); return true; }
         if (buttons.HasFlag(GamepadButtons.A)) { ActivateSelected(); return true; }
-        // 常规模式 Y：OptiScaler 磁贴=注入；游戏存档磁贴=同步存档（用最近一份备份覆盖回本地）；
-        // 回收站磁贴=一键清空回收站；前台应用磁贴=强制结束当前前台应用；系统磁贴无定义（消费按键）；
-        // 壁纸磁贴=收藏当前壁纸；否则关闭选中磁贴对应的运行中程序
+        // 常规模式 Y：主页主设置磁贴=显示键位帮助；其余磁贴保留各自次要动作（注入/同步/关闭等）。
         if (buttons.HasFlag(GamepadButtons.Y))
         {
             if (_selected >= 0 && _selected < _display.Count)
             {
-                HandleItemY(_display[_selected].item);
+                var item = _display[_selected].item;
+                if (item is { Kind: LaunchKind.Widget, WidgetKind: WidgetKind.Settings, SubPageSettings: false })
+                    ShowHomeGamepadHelp();
+                else
+                    HandleItemY(item);
             }
             return true;
         }
@@ -4389,7 +4400,7 @@ public sealed partial class MainPage : Page
         OpenEditorAt(index);
     }
 
-    /// <summary>双击磁贴：进入编辑快捷项页（等同 R3）；展开组内的成员同样可编辑</summary>
+    /// <summary>双击磁贴：进入编辑页（等同 R3）；展开组内的成员同样可编辑</summary>
     private void OpenEditorAt(int index)
     {
         if (index < 0 || index >= _display.Count) return;
@@ -8613,9 +8624,9 @@ public sealed partial class MainPage : Page
             // 焦点在抽屉区域时不点亮磁贴区选中框（避免与内层焦点/面板强调色混淆）
             if (!_inDrawer && i == _selected)
             {
-                // 选中效果：细描边 + 外侧柔光 + 提升 Z 序。
+                // 选中效果：2px 实线描边 + 内侧 1px 过渡线 + 外侧柔光 + 提升 Z 序。
                 // 颜色固定白色：三种主题下磁贴配色差异大，跟随磁贴强调色会"同色不突出"。
-                t.BorderThickness = new Thickness(2.5);
+                t.BorderThickness = new Thickness(2);
                 t.BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.White);
                 Microsoft.UI.Xaml.Controls.Canvas.SetZIndex(t, 1);
                 ShowSelectionHalo(TileHost, t, Microsoft.UI.Colors.White, TileStyle.Radius);
@@ -8672,9 +8683,12 @@ public sealed partial class MainPage : Page
         });
     }
 
-    /// <summary>选中框柔光：多层同色圆环叠出"由内向外渐隐"的光晕（不遮内容、不占布局）。</summary>
-    private static readonly double[] HaloThickness = { 2, 5, 9, 14, 20 };
-    private static readonly byte[] HaloAlpha = { 0x40, 0x22, 0x14, 0x0A, 0x05 };
+    /// <summary>选中框柔光：多层同色圆环叠出"由内向外渐隐"的光晕（不遮内容、不占布局）。
+    /// 首项为负值：贴着描边内侧加一圈 1px 半透明白过渡线，柔化 2px 实线的生硬感。</summary>
+    private static readonly double[] HaloThickness = { -2, 2, 5, 9, 14, 20 };
+    private static readonly byte[] HaloAlpha = { 0x52, 0x40, 0x22, 0x14, 0x0A, 0x05 };
+    /// <summary>每层圆环的描边带宽（外圈=外扩深度；内圈过渡线固定 1px）</summary>
+    private static readonly double[] HaloBand = { 1, 2, 5, 9, 14, 20 };
     private readonly Dictionary<Canvas, Border?[]> _haloRings = new();
 
     /// <summary>把颜色往白里提亮，避免暗色强调色的光晕看起来像一圈黑影。</summary>
@@ -8719,8 +8733,8 @@ public sealed partial class MainPage : Page
 
             ring.Width = rect.Width + grow * 2;
             ring.Height = rect.Height + grow * 2;
-            ring.CornerRadius = new CornerRadius(radius + grow);
-            ring.BorderThickness = new Thickness(grow);
+            ring.CornerRadius = new CornerRadius(Math.Max(1, radius + grow));
+            ring.BorderThickness = new Thickness(HaloBand[i]);
             ((SolidColorBrush)ring.BorderBrush!).Color =
                 Windows.UI.Color.FromArgb(HaloAlpha[i], glow.R, glow.G, glow.B);
             Canvas.SetLeft(ring, rect.X - grow);

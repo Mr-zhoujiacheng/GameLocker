@@ -219,97 +219,53 @@
             </Grid>
         </Grid>
 
-        <!-- 顶部提示条（双区 HUD）：左 = 动态区（随选中磁贴刷新：启动/播放、最小化、切歌…），
-             右 = 固定键位（选择/添加/编辑/返回）。居中悬浮，不贴窗口边；内容由 RefreshHomeHints() 写入。 -->
+        <!-- 常驻操作跟随磁贴，并与磁贴区右沿对齐。 -->
         <Grid x:Name="HomeHintShell" Grid.Row="0" HorizontalAlignment="Right"
               Margin="12,0,12,0" IsHitTestVisible="False">
             <Grid.RenderTransform>
                 <TranslateTransform x:Name="HomeHintSlide"/>
             </Grid.RenderTransform>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="*"/>
-                <RowDefinition Height="Auto"/>
-            </Grid.RowDefinitions>
-            <!-- 背景与设置页提示条统一：半透明黑底、无描边（原来是上亮下暗渐变 + 1px 高光描边） -->
-            <Border x:Name="HomeHintPlate" Grid.Row="1" Margin="0,0,0,22"
-                    Padding="0" CornerRadius="12" SizeChanged="OnHomeHintSizeChanged"
-                    Background="#26000000" BorderThickness="0">
-                <Border.RenderTransform>
-                    <ScaleTransform x:Name="HomeHintPlateScale"/>
-                </Border.RenderTransform>
-                <Grid>
-                    <!-- 固定高度（而不是 MaxHeight）：窗口变窄时只有内容等比缩小，盘面高度保持不变，
-                         侧边栏 / 居中 / 开始菜单三种模式看起来一样高。
-                         高度从 32 提到 44，配合下面各 GamepadHintBar 的 BadgeScale / TextScale 一起放大整条提示条。 -->
-                    <Viewbox Height="36" Margin="12,4,12,4"
-                             Stretch="Uniform" StretchDirection="DownOnly">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="10">
-                        <!-- 动态区在左、固定区在右：整条右沿钉在窗口边缘，动态区变宽只向左长，
-                             右侧固定区的位置不随内容变化而跳动。 -->
-                        <Border x:Name="HomeHintDynamicHost" CornerRadius="7" VerticalAlignment="Center"
-                                Background="#14FFC24D" BorderBrush="#CCFFC24D"
-                                BorderThickness="2,0,0,0" Padding="8,4,8,4">
-                            <Border.RenderTransform>
-                                <TranslateTransform x:Name="HomeHintDynamicSlide"/>
-                            </Border.RenderTransform>
-                            <!-- 主键徽章比固定区大一档（1.2 vs 0.9）：一眼看出"这几条是当前磁贴的" -->
-                            <ctl:GamepadHintBar x:Name="HomeHintDynamic" BadgeScale="1.2" Highlight="True"/>
-                        </Border>
-                        <!-- 分隔线只做"两区"的弱提示：右侧已有键位盘承托，这条线再重就抢戏 -->
-                        <Border x:Name="HomeHintDivider" Width="1" Margin="0,3"
-                                Background="#26FFFFFF" VerticalAlignment="Stretch"/>
-                        <!-- 固定区：2×2 网格（上＝字母键，下＝十字/L3），中间用一横一竖两条细线分成四格。
-                             面板上下内边距让给了这一块，所以 4 个键位比单排时大而不撑大整条。
-                             外观做成"内凹键区"：底色比提示条更深 + 顶部内阴影 + 下沿一线微光，
-                             像 4 个键嵌进一条浅槽里；不去和左侧橙色动态区抢注意力。 -->
-                        <Border x:Name="HomeHintFixed" CornerRadius="7" VerticalAlignment="Center"
-                                Background="#1A000000" Padding="6,2" Opacity="0.9">
-                        <Border.RenderTransform>
-                            <ScaleTransform x:Name="HomeHintFixedScale"/>
-                        </Border.RenderTransform>
-                        <Grid>
-                        <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="1"/>
-                                <RowDefinition Height="Auto"/>
-                            </Grid.RowDefinitions>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="1"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <ctl:GamepadHintBar x:Name="HomeHintChipX" Grid.Row="0" Grid.Column="0" BadgeScale="0.9"
-                                                Margin="0,1,11,1" Hints="X:添加"/>
-                            <ctl:GamepadHintBar x:Name="HomeHintChipB" Grid.Row="0" Grid.Column="2" BadgeScale="0.9"
-                                                Margin="11,1,0,1" Hints="B:返回"/>
-                            <ctl:GamepadHintBar x:Name="HomeHintChipDpad" Grid.Row="2" Grid.Column="0" BadgeScale="0.9"
-                                                Margin="0,1,11,1" Hints="DPAD:选择"/>
-                            <ctl:GamepadHintBar x:Name="HomeHintChipL3" Grid.Row="2" Grid.Column="2" BadgeScale="0.9"
-                                                Margin="11,1,0,1" Hints="L3:编辑"/>
-                            <Border Grid.Row="0" Grid.RowSpan="3" Grid.Column="1"
-                                    Width="1" Background="#1FFFFFFF"/>
-                            <Border Grid.Row="1" Grid.ColumnSpan="3"
-                                    Height="1" Background="#1FFFFFFF"/>
-                        </Grid>
-                        <!-- 顶部内阴影：凹槽上沿压暗，做出"陷进去"的深度 -->
-                        <Border Height="9" VerticalAlignment="Top" IsHitTestVisible="False"
-                                CornerRadius="7,7,0,0">
-                            <Border.Background>
-                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                    <GradientStop Color="#3D000000" Offset="0"/>
-                                    <GradientStop Color="#00000000" Offset="1"/>
-                                </LinearGradientBrush>
-                            </Border.Background>
-                        </Border>
-                        </Grid>
-                        </Border>
-                    </StackPanel>
-                    </Viewbox>
-                </Grid>
+            <Border x:Name="HomeHintPlate" VerticalAlignment="Bottom" HorizontalAlignment="Right"
+                    Margin="0,0,0,18" Padding="10,6" CornerRadius="12" MinHeight="36"
+                    Loaded="OnHomeHintLoaded" SizeChanged="OnHomeHintSizeChanged"
+                    BorderBrush="#30FFFFFF" BorderThickness="1">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#C7232630" Offset="0"/>
+                        <GradientStop Color="#DF17191F" Offset="1"/>
+                    </LinearGradientBrush>
+                </Border.Background>
+                <StackPanel x:Name="HomeHintDynamicHost" Orientation="Horizontal"
+                            VerticalAlignment="Center" Spacing="7">
+                    <StackPanel.RenderTransform>
+                        <TranslateTransform x:Name="HomeHintDynamicSlide"/>
+                    </StackPanel.RenderTransform>
+                    <ctl:GamepadHintBar BadgeScale="0.9" Highlight="True" KeycapStyle="True" TextScale="1.25"/>
+                    <ctl:GamepadHintBar BadgeScale="0.8" Highlight="True" KeycapStyle="True" TextScale="1.40625"/>
+                    <ctl:GamepadHintBar BadgeScale="0.8" Highlight="True" KeycapStyle="True" TextScale="1.40625"/>
+                    <ctl:GamepadHintBar BadgeScale="0.8" Highlight="True" KeycapStyle="True" TextScale="1.40625"/>
+                    <ctl:GamepadHintBar BadgeScale="0.8" Highlight="True" KeycapStyle="True" TextScale="1.40625"/>
+                </StackPanel>
             </Border>
         </Grid>
 
+
+        <!-- 通用按键帮助：首次进入或按设置磁贴的 Y 时，底部中央临时展示。 -->
+        <Border x:Name="HomeHintHelp" Grid.Row="0" Grid.RowSpan="3" Visibility="Collapsed"
+                MaxWidth="{Binding ActualWidth, ElementName=TileArea}"
+                HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12,0,12,34"
+                Padding="10,4" CornerRadius="10" BorderThickness="1" IsHitTestVisible="False"
+                Background="#EF232630" BorderBrush="#30FFFFFF"
+                AutomationProperties.Name="手柄帮助。方向键选择，X 添加，L3 编辑，B 收起。">
+            <Viewbox Stretch="Uniform" StretchDirection="DownOnly">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <ctl:GamepadHintBar BadgeScale="0.7" Highlight="True" KeycapStyle="True" TextScale="1.45" Hints="DPAD:选择"/>
+                    <ctl:GamepadHintBar BadgeScale="0.7" Highlight="True" KeycapStyle="True" TextScale="1.45" Hints="X:添加"/>
+                    <ctl:GamepadHintBar BadgeScale="0.7" Highlight="True" KeycapStyle="True" TextScale="1.45" Hints="L3:编辑"/>
+                    <ctl:GamepadHintBar BadgeScale="0.7" Highlight="True" KeycapStyle="True" TextScale="1.45" Hints="B:收起"/>
+                </StackPanel>
+            </Viewbox>
+        </Border>
 
         <!-- 添加方式选择遮罩：X 键 / 编辑模式"添加磁贴"弹出，三选一（自定义 / 小组件 / 副页块），手柄可操作。
              玻璃质感面板 + 强调色图标徽章；选中项用强调色描边 + 底色高亮（见 UpdateChoiceCursor） -->
@@ -785,7 +741,7 @@
                     <!-- 按键提示：收进面板底部，与内容同宽居中 -->
                     <Border Grid.Row="3" HorizontalAlignment="Center" Margin="0"
                             Padding="12,2" CornerRadius="10" Background="#1F0A0C10">
-                        <ctl:GamepadHintBar x:Name="PerformanceHintBar" BadgeScale="0.9"
+                        <ctl:GamepadHintBar x:Name="PerformanceHintBar" BadgeScale="0.8"
                                             Hints="UD:选择|A:应用|RS:调值|B:关闭"/>
                     </Border>
                 </Grid>
@@ -876,7 +832,7 @@
                                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
 
-                    <ctl:GamepadHintBar x:Name="DownloadSetupHint" HorizontalAlignment="Center" BadgeScale="0.9"
+                    <ctl:GamepadHintBar x:Name="DownloadSetupHint" HorizontalAlignment="Center" BadgeScale="0.8"
                                         Hints="UD:选择|LB/RB:调整|A:确认|B:取消"/>
                 </StackPanel>
             </Grid>
@@ -931,7 +887,7 @@
                             </StackPanel>
                         </Border>
                     </StackPanel>
-                    <ctl:GamepadHintBar x:Name="DownloadRunningHint" HorizontalAlignment="Center" BadgeScale="0.9"
+                    <ctl:GamepadHintBar x:Name="DownloadRunningHint" HorizontalAlignment="Center" BadgeScale="0.8"
                                         Hints="LR:选择|A:确认|B:关闭下载模式"/>
                 </StackPanel>
             </Grid>

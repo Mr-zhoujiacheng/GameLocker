@@ -223,7 +223,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
             s.StatusBarShowNotifications, v => SettingsService.Update(x => x.StatusBarShowNotifications = v), _topControlsPanel));
         _topControlRows.Add(AddToggle("专注模式", "开启后通知段变免打扰（只影响本程序，不改系统勿扰）", "\uE7ED",
             s.StatusBarFocusMode, v => SettingsService.Update(x => x.StatusBarFocusMode = v), _topControlsPanel));
-        _topControlRows.Add(AddToggle("托盘图标", "在顶栏显示托盘图标；点击直接打开 Windows 系统托盘（Win+B）", "\uE8B7",
+        _topControlRows.Add(AddToggle("托盘图标", "在顶栏显示托盘图标，点击展开或收起 Windows 系统托盘", "\uE8B7",
             s.StatusBarShowTray, v => SettingsService.Update(x => x.StatusBarShowTray = v), _topControlsPanel));
         _topControlRows.Add(AddToggle("控制中心入口", "Wi-Fi / 蓝牙 / 夜间模式 / 静音 / 音量 / 亮度", "\uE890",
             s.StatusBarShowControlCenter, v => SettingsService.Update(x => x.StatusBarShowControlCenter = v), _topControlsPanel));
@@ -629,6 +629,13 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
     private void OnRowClicked(object sender, RoutedEventArgs e)
     {
         if (sender is not Button row) return;
+        // 子按钮 Click 会冒泡到外层行，避免「修改」导航两次或「录制」立即启动又取消。
+        for (var node = e.OriginalSource as DependencyObject; node is not null; node = VisualTreeHelper.GetParent(node))
+        {
+            if (node is not Button sourceButton) continue;
+            if (!ReferenceEquals(sourceButton, row)) return;
+            break;
+        }
         var index = _rows.IndexOf(row);
         if (index < 0) return;
         _index = index;
@@ -772,7 +779,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         FocusRing.HideCurrent(XamlRoot);
         for (var i = 0; i < _rows.Count; i++)
             _rows[i].BorderBrush = i == _index ? FocusBrush : IdleBrush;
-        if (_index >= 0 && _index < _rows.Count) _glow?.Show(_rows[_index], 10);
+        if (_index >= 0 && _index < _rows.Count) _glow?.Show(_rows[_index]);
         else _glow?.Hide();
         if (_index < 0 || _index >= _rows.Count) return;
 

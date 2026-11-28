@@ -210,6 +210,9 @@ public class AppSettings
     /// <summary>顶栏显示手柄连接图标</summary>
     public bool ShowGamepadIcon { get; set; } = true;
 
+    /// <summary>用户已完整看过的首页通用手柄帮助版本。</summary>
+    public int HomeGamepadHelpVersion { get; set; }
+
     /// <summary>顶栏显示电池图标</summary>
     public bool ShowBattery { get; set; } = true;
 

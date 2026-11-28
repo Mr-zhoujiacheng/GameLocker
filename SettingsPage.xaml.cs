@@ -18,6 +18,7 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
     private Control[] _cards = [];
     private int _index;
     private bool _ready;
+    private bool _openingCategory;
     private bool _twoColumn = true;
     private SelectionGlow? _glow;
 
@@ -28,6 +29,7 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
         FocusRing.Attach(this);
         if (Content is Panel root) _glow = SelectionGlow.Attach(root);
         _cards = [GeneralCard, AppearanceCard, SystemCard, ControlCard, DrawerCard, AboutCard];
+        foreach (var card in _cards) card.UseSystemFocusVisuals = false;
         // 选中上浮作用在 RenderTransform 上，不影响卡片排布
         foreach (var c in _cards) c.RenderTransform = new CompositeTransform();
         // 卡片网格宽度跟随可用宽度（窄侧边栏/宽悬浮都对齐），避免两列被窗口裁掉
@@ -70,6 +72,7 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
     {
         base.OnNavigatedTo(e);
         _ready = true;
+        _openingCategory = false;
         LayoutCategories();
         UpdateCursor();
     }
@@ -82,7 +85,7 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
 
     public void HandleGamepad(GamepadButtons buttons)
     {
-        if (!_ready) return;
+        if (!_ready || _openingCategory) return;
 
         // 单列上下逐项移动；双列左右换列、上下换行。
         var col = _index % 2;
@@ -105,7 +108,7 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
     private void OnCategoryCardClick(object sender, RoutedEventArgs e)
     {
         var idx = Array.IndexOf(_cards, sender);
-        if (idx < 0) return;
+        if (idx < 0 || _openingCategory) return;
         _index = idx;
         UpdateCursor();
         OpenCategory(idx);
@@ -122,7 +125,7 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
                 : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             AnimateLift(_cards[i], on ? -3 : 0);
         }
-        _glow?.Show(_cards[_index], 10);
+        _glow?.Show(_cards[_index]);
         FocusRing.HideCurrent(XamlRoot);
         if (_ready) _cards[_index].StartBringIntoView();
     }
@@ -146,6 +149,8 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
 
     private void OpenCategory(int index)
     {
+        if (_openingCategory) return;
+        _openingCategory = true;
         var page = index switch
         {
             1 => typeof(AppearancePage),

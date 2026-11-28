@@ -668,7 +668,7 @@ public sealed partial class StatusBarWindow : Window
 
     private void UpdateTrayState()
     {
-        var open = TrayAppService.IsSystemTrayOpen();
+        var open = TrayIconService.IsSystemTrayOpen();
         TrayIcon.Glyph = open ? "\uE70D" : "\uE70E"; // 打开=向下，关闭=向上
     }
 
@@ -854,15 +854,64 @@ public sealed partial class StatusBarWindow : Window
         UpdateNotifications();
     }
 
-    private async void OnTrayTapped(object sender, TappedRoutedEventArgs e)
+    private uint? _trayPressedPointer;
+    private bool _trayOpenOnPress;
+    private bool? _trayRequestedOpen;
+
+    private void OnTrayPointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        // 只打开 / 关闭 Windows 自己的通知区域
+        if (_trayPressedPointer.HasValue) return;
+        var point = e.GetCurrentPoint(TraySegment);
+        if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse &&
+            !point.Properties.IsLeftButtonPressed) return;
+        if (!TraySegment.CapturePointer(e.Pointer)) return;
+
+        _trayPressedPointer = e.Pointer.PointerId;
+        _trayOpenOnPress = TrayIconService.IsSystemTrayOpen();
+        TraySegment.Opacity = 0.72;
+        e.Handled = true;
+    }
+
+    private void OnTrayPointerCanceled(object sender, PointerRoutedEventArgs e)
+    {
+        if (_trayPressedPointer != e.Pointer.PointerId) return;
+        _trayPressedPointer = null;
+        TraySegment.Opacity = 1;
+    }
+
+    private async void OnTrayPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (_trayPressedPointer != e.Pointer.PointerId) return;
+        OnTrayPointerCanceled(sender, e);
+        TraySegment.ReleasePointerCapture(e.Pointer);
+        e.Handled = true;
+        var point = e.GetCurrentPoint(TraySegment).Position;
+        if (point.X < 0 || point.Y < 0 || point.X >= TraySegment.ActualWidth || point.Y >= TraySegment.ActualHeight)
+            return;
+
         StatusBarControlCenterWindow.CloseIfOpen();
 
-        if (TrayAppService.IsSystemTrayOpen()) TrayAppService.CloseSystemTray();
-        else await TrayAppService.OpenSystemTrayAsync();
+        // 切换途中再次点击，按上次请求的状态计算方向，避免读到动画中的可见状态。
+        if (_trayRequestedOpen is bool requested)
+        {
+            _trayRequestedOpen = !requested;
+            return;
+        }
 
-        UpdateTrayState();
+        _trayRequestedOpen = !(_trayOpenOnPress || TrayIconService.IsSystemTrayOpen());
+        try
+        {
+            while (_trayRequestedOpen is bool open)
+            {
+                await TrayIconService.SetSystemTrayOpenAsync(open);
+                UpdateTrayState();
+                if (_trayRequestedOpen == open) break;
+            }
+        }
+        finally
+        {
+            _trayRequestedOpen = null;
+        }
     }
 
     private void OnControlCenterTapped(object sender, TappedRoutedEventArgs e)

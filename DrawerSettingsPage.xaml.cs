@@ -300,7 +300,7 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
                 ctl.BorderBrush = ClearBrush;
             }
         }
-        if (cursor is not null) _glow?.Show(cursor, 10);
+        if (cursor is not null) _glow?.Show(cursor);
         else _glow?.Hide();
     }
 

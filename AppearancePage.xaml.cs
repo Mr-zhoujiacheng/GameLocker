@@ -91,6 +91,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
             (GroupAnimCard, GroupAnimToggle),
             (RandomColorCard, RandomColorToggle),
         ];
+        foreach (var (_, toggle) in _switchCards) toggle.IsTabStop = false;
 
         var s = SettingsService.Current;
         GlassToggle.IsOn = s.GlassEffect;
@@ -209,6 +210,9 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         controls.AddRange([CornerCard, NameCard, GroupAnimCard, RandomColorCard,
             TileOpacityDownButton, TileOpacityUpButton, SpacingDownButton, SpacingUpButton]);
         _controls = controls;
+        // 这些控件只由手柄路由和自绘光标管理，阻止原生焦点导航用同一 A 键再触发一次。
+        foreach (var control in _controls)
+            if (control is Control tabStop) tabStop.IsTabStop = false;
     }
 
     /// <summary>色值 → 勾选对应色卡（找不到预设时回落到深灰）</summary>
@@ -232,6 +236,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         base.OnNavigatedTo(e);
         _ready = true;
         _index = 0;
+        Focus(FocusState.Programmatic);
         FocusIndex(0);
     }
 
@@ -504,7 +509,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
                     break;
             }
         }
-        if (cursor is not null) _glow?.Show(cursor, 10);
+        if (cursor is not null) _glow?.Show(cursor);
         else _glow?.Hide();
     }
 
@@ -695,7 +700,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         var row = new Border
         {
             Padding = new Thickness(10),
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(8),
             BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             BorderThickness = new Thickness(1.5),
             MinHeight = 78,

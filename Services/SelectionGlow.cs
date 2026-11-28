@@ -84,7 +84,15 @@ internal sealed class SelectionGlow
         return null;
     }
 
-    /// <summary>把光晕贴到控件上（cornerRadius 传该控件自己的圆角）。</summary>
+    /// <summary>把光晕贴到使用等圆角的控件上。</summary>
+    public void Show(FrameworkElement target) => Show(target, target switch
+    {
+        Control control => control.CornerRadius.TopLeft,
+        Border border => border.CornerRadius.TopLeft,
+        _ => 0
+    });
+
+    /// <summary>把光晕贴到控件上，也可显式指定圆角。</summary>
     public void Show(FrameworkElement target, double cornerRadius)
     {
         if (!ReferenceEquals(_target, target))

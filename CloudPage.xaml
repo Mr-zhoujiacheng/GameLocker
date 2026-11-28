@@ -45,7 +45,7 @@
                 HorizontalAlignment="Right" VerticalAlignment="Top"
                 Margin="0,14,20,0" Padding="14,9" CornerRadius="12"
                 Background="#26000000">
-            <ctl:GamepadHintBar BadgeScale="1" Hints="DPAD:选择|A:确认/输入|B:返回"/>
+            <ctl:GamepadHintBar BadgeScale="0.85" Hints="DPAD:选择|A:确认/输入|B:返回"/>
         </Border>
     </Grid>
 </Page>

@@ -118,6 +118,18 @@ public sealed partial class GamepadHintBar : UserControl
         set => SetValue(HighlightProperty, value);
     }
 
+    /// <summary>键帽拟物风：按键画成带 3D 底缘的实体键帽（A/B/X/Y 用按键本色，其余深灰），
+    /// 与像素/街机主题同一套语言。默认开启——所有页面与弹窗（含触屏胶囊）统一键帽。</summary>
+    public static readonly DependencyProperty KeycapStyleProperty = DependencyProperty.Register(
+        nameof(KeycapStyle), typeof(bool), typeof(GamepadHintBar),
+        new PropertyMetadata(true, (d, e) => ((GamepadHintBar)d).SetHints(((GamepadHintBar)d).Hints)));
+
+    public bool KeycapStyle
+    {
+        get => (bool)GetValue(KeycapStyleProperty);
+        set => SetValue(KeycapStyleProperty, value);
+    }
+
     /// <summary>触屏点按某个图标（参数为按键标识 A/B/X/Y/DPAD/VIEW/MENU/LB/RB/L3/R3），
     /// 弹窗据此执行与手柄按键完全相同的指令</summary>
     public event Action<string>? HintTapped;
@@ -165,7 +177,7 @@ public sealed partial class GamepadHintBar : UserControl
             var kv = part.Split(':', 2);
             var key = kv[0].Trim();
             var label = kv.Length > 1 ? kv[1].Trim() : "";
-            RootPanel.Children.Add(BuildBadge(key, _scale, Highlight));
+            RootPanel.Children.Add(BuildBadge(key, _scale, Highlight, KeycapStyle));
             if (label.Length > 0)
                 RootPanel.Children.Add(new TextBlock
                 {
@@ -191,7 +203,7 @@ public sealed partial class GamepadHintBar : UserControl
             Spacing = 7,
             VerticalAlignment = VerticalAlignment.Center
         };
-        row.Children.Add(BuildBadge(key, 1.0));
+        row.Children.Add(BuildBadge(key, 1.0, false, KeycapStyle));
         if (label.Length > 0)
             row.Children.Add(new TextBlock
             {
@@ -209,7 +221,7 @@ public sealed partial class GamepadHintBar : UserControl
     private FrameworkElement BuildCapsuleChip(string key, string label)
     {
         var stack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        stack.Children.Add(BuildBadge(key, 1.9));
+        stack.Children.Add(BuildBadge(key, 1.7, false, KeycapStyle));
         if (label.Length > 0)
             stack.Children.Add(new TextBlock
             {
@@ -232,13 +244,15 @@ public sealed partial class GamepadHintBar : UserControl
     }
 
     /// <summary>按按键标识生成对应徽章：所有按键一律同直径圆形（字母、十字、肩键、摇杆、View/Menu），
-    /// "LB/RB" 这类"A 或 B"的组合键拆成并排两个圆；只有中文等非按键文字才退回胶囊。</summary>
-    internal static FrameworkElement BuildBadge(string key, double scale = DefaultScale, bool highlight = false)
+    /// "LB/RB" 这类"A 或 B"的组合键拆成并排两个圆；只有中文等非按键文字才退回胶囊。
+    /// keycap=true 时改画键帽拟物徽章（KeycapBadge）。</summary>
+    internal static FrameworkElement BuildBadge(string key, double scale = DefaultScale, bool highlight = false,
+        bool keycap = false)
     {
         var parts = key.ToUpperInvariant()
             .Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (parts.Length == 0) return Pill(key, scale: scale, highlight: highlight);
-        if (parts.Length == 1) return BuildKeyBadge(parts[0], scale, highlight);
+        if (parts.Length == 1) return BuildKeyBadge(parts[0], scale, highlight, keycap);
         var row = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -246,12 +260,13 @@ public sealed partial class GamepadHintBar : UserControl
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center
         };
-        foreach (var part in parts) row.Children.Add(BuildKeyBadge(part, scale, highlight));
+        foreach (var part in parts) row.Children.Add(BuildKeyBadge(part, scale, highlight, keycap));
         return row;
     }
 
-    private static FrameworkElement BuildKeyBadge(string key, double scale, bool highlight) => key switch
-    {
+    private static FrameworkElement BuildKeyBadge(string key, double scale, bool highlight, bool keycap = false)
+        => keycap ? KeycapBadge(key, scale) : key switch
+        {
         "A" => LetterCircle("A", ColorFromRgb(0x10, 0x7C, 0x10), scale, highlight),            // 绿
         "B" => LetterCircle("B", ColorFromRgb(0xD8, 0x3B, 0x01), scale, highlight),            // 红
         "X" => LetterCircle("X", ColorFromRgb(0x00, 0x78, 0xD4), scale, highlight),            // 蓝
@@ -265,6 +280,128 @@ public sealed partial class GamepadHintBar : UserControl
         "LB" or "RB" or "L3" or "R3" => WordCircle(key, scale, highlight),                     // 两字母按键盘位
         _ => Pill(key, scale: scale, highlight: highlight)                                     // 中文等文字仍是胶囊
     };
+
+    /// <summary>键帽拟物徽章：方形键帽 + 底部错位的暗色层形成 3D 厚度。
+    /// A/B/X/Y 用手柄按键本色（Y 配深色字），十字/L3 等用深灰键帽 —— 和像素猫娘同一套街机语言。</summary>
+    private static FrameworkElement KeycapBadge(string key, double scale)
+    {
+        var side = 22 * scale;
+        var edge = Math.Max(2, 2.5 * scale);
+        var fill = key switch
+        {
+            "A" => ColorFromRgb(0x10, 0x7C, 0x10),
+            "B" => ColorFromRgb(0xD8, 0x3B, 0x01),
+            "X" => ColorFromRgb(0x00, 0x78, 0xD4),
+            "Y" => ColorFromRgb(0xFF, 0xB9, 0x00),
+            _ => ColorFromRgb(0x3A, 0x3A, 0x40)
+        };
+        var radius = new CornerRadius(side * 0.28);
+        var grid = new Grid { Width = side, Height = side + edge, VerticalAlignment = VerticalAlignment.Center };
+
+        // 底缘：同形状暗色层往下错 edge，形成"键帽有厚度"的错觉
+        grid.Children.Add(new Border
+        {
+            Width = side,
+            Height = side,
+            CornerRadius = radius,
+            Background = new SolidColorBrush(Color.FromArgb(0x55, 0x00, 0x00, 0x00)),
+            VerticalAlignment = VerticalAlignment.Bottom
+        });
+
+        var cap = new Border
+        {
+            Width = side,
+            Height = side,
+            CornerRadius = radius,
+            Background = new SolidColorBrush(Color.FromArgb(0xE8, fill.R, fill.G, fill.B)),
+            VerticalAlignment = VerticalAlignment.Top
+        };
+
+        if (key == "DPAD")
+        {
+            // 十字键：两条线段几何居中，不受字体基线影响
+            var arm = side * 0.52;
+            var thick = Math.Max(1.5, side * 0.12);
+            var cross = new Grid();
+            cross.Children.Add(new Rectangle
+            {
+                Width = arm, Height = thick, RadiusX = thick / 2, RadiusY = thick / 2,
+                Fill = new SolidColorBrush(White),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            cross.Children.Add(new Rectangle
+            {
+                Width = thick, Height = arm, RadiusX = thick / 2, RadiusY = thick / 2,
+                Fill = new SolidColorBrush(White),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            cap.Child = cross;
+        }
+        else if (key is "VIEW" or "MENU" or "UD" or "LR")
+        {
+            var (glyph, ratio) = key switch
+            {
+                "VIEW" => ("\uE713", 0.58),
+                "MENU" => ("\uE700", 0.58),
+                "UD" => ("\u2195", 0.56),
+                _ => ("\u2194", 0.56)
+            };
+            cap.Child = new TextBlock
+            {
+                Text = glyph,
+                FontSize = side * ratio,
+                FontFamily = new FontFamily("Segoe MDL2 Assets"),
+                Foreground = new SolidColorBrush(White),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+        }
+        else if (key == "RS")
+        {
+            // 右摇杆：小圆环 + 中心点
+            var ringSize = side * 0.6;
+            cap.Child = new Border
+            {
+                Width = ringSize,
+                Height = ringSize,
+                CornerRadius = new CornerRadius(ringSize / 2),
+                BorderBrush = new SolidColorBrush(White),
+                BorderThickness = new Thickness(Math.Max(1, side * 0.07)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new Border
+                {
+                    Width = side * 0.2,
+                    Height = side * 0.2,
+                    CornerRadius = new CornerRadius(side * 0.1),
+                    Background = new SolidColorBrush(White),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+        }
+        else
+        {
+            // 字母 / 两字母键帽字：Y 按键本色偏亮，配深色字
+            var dark = key == "Y";
+            cap.Child = new TextBlock
+            {
+                Text = key,
+                FontSize = side * (key.Length > 1 ? 0.36 : 0.5),
+                FontWeight = FontWeights.Bold,
+                FontFamily = new FontFamily("Segoe UI"),
+                Foreground = new SolidColorBrush(dark ? Color.FromArgb(0xFF, 0x20, 0x20, 0x20) : White),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, -side * 0.03, 0, 0)
+            };
+        }
+
+        grid.Children.Add(cap);
+        return grid;
+    }
 
     /// <summary>圆形底座：固定直径、无内边距，内容在正中</summary>
     private static Border BadgeCircle(double scale, bool highlight, Color? fill = null)

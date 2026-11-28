@@ -7,10 +7,11 @@
     xmlns:ctl="using:GameLocker.Controls">
 
     <Page.Resources>
-        <!-- 小组件卡片：直角 + 类型色底（各卡片本地覆盖 Background）；
-             背后两层错位卡片由代码统一加到每张卡片上（WidgetPage.WrapStack），"多个"角标只给可重复添加的卡片 -->
+        <!-- 小组件卡片：轻微圆角 + 类型色底（各卡片本地覆盖 Background）；
+             背后两层错位卡片由 WidgetPage.WrapStack 添加，“多个”角标只给可重复添加的卡片 -->
         <Style x:Key="WidgetCardStyle" TargetType="Button">
-            <Setter Property="CornerRadius" Value="0"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="UseSystemFocusVisuals" Value="False"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="Background" Value="#14FFFFFF"/>
@@ -68,15 +69,18 @@
                         ToolTipService.ToolTip="控制正在播放的音乐：播放 / 暂停、上一首 / 下一首，A 键执行播放暂停">
                     <Button.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#38FF7ABF" Offset="1"/>
+                            <GradientStop Color="#08FFFFFF" Offset="0"/>
+                            <GradientStop Color="#1EFF7ABF" Offset="1"/>
                         </LinearGradientBrush>
                     </Button.Background>
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="TilePreviewHost"/>
                         </Viewbox>
-                        <TextBlock Text="音乐控制器" FontSize="14" HorizontalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
+                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E6FF7ABF" VerticalAlignment="Center"/>
+                            <TextBlock Text="音乐控制器" FontSize="15" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </StackPanel>
                 </Button>
 
@@ -85,15 +89,18 @@
                         ToolTipService.ToolTip="轮番展示指定文件夹中的图片：添加后按 R3 选择图片文件夹">
                     <Button.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#3857E0C9" Offset="1"/>
+                            <GradientStop Color="#08FFFFFF" Offset="0"/>
+                            <GradientStop Color="#1E57E0C9" Offset="1"/>
                         </LinearGradientBrush>
                     </Button.Background>
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="PhotoPreviewHost"/>
                         </Viewbox>
-                        <TextBlock Text="图片组" FontSize="14" HorizontalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
+                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E657E0C9" VerticalAlignment="Center"/>
+                            <TextBlock Text="图片组" FontSize="15" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </StackPanel>
                 </Button>
 
@@ -102,15 +109,18 @@
                         ToolTipService.ToolTip="显示当前位置当天的天气、温度、湿度与风力">
                     <Button.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#38FFD166" Offset="1"/>
+                            <GradientStop Color="#08FFFFFF" Offset="0"/>
+                            <GradientStop Color="#1EFFD166" Offset="1"/>
                         </LinearGradientBrush>
                     </Button.Background>
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="WeatherPreviewHost"/>
                         </Viewbox>
-                        <TextBlock Text="天气" FontSize="14" HorizontalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
+                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E6FFD166" VerticalAlignment="Center"/>
+                            <TextBlock Text="天气" FontSize="15" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </StackPanel>
                 </Button>
 
@@ -119,15 +129,18 @@
                         ToolTipService.ToolTip="把手柄或键盘按键映射成一个宏，点按即触发；可添加多个">
                     <Button.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#3858C7E8" Offset="1"/>
+                            <GradientStop Color="#08FFFFFF" Offset="0"/>
+                            <GradientStop Color="#1E58C7E8" Offset="1"/>
                         </LinearGradientBrush>
                     </Button.Background>
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="MappingPreviewHost"/>
                         </Viewbox>
-                        <TextBlock Text="磁贴映射" FontSize="14" HorizontalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
+                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E658C7E8" VerticalAlignment="Center"/>
+                            <TextBlock Text="磁贴映射" FontSize="15" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </StackPanel>
                 </Button>
 
@@ -136,15 +149,18 @@
                         ToolTipService.ToolTip="自动下载并打开当前游戏的修改器">
                     <Button.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#388FE388" Offset="1"/>
+                            <GradientStop Color="#08FFFFFF" Offset="0"/>
+                            <GradientStop Color="#1E8FE388" Offset="1"/>
                         </LinearGradientBrush>
                     </Button.Background>
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="TrainerPreviewHost"/>
                         </Viewbox>
-                        <TextBlock Text="修改器" FontSize="14" HorizontalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
+                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E68FE388" VerticalAlignment="Center"/>
+                            <TextBlock Text="修改器" FontSize="15" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </StackPanel>
                 </Button>
 
@@ -153,15 +169,18 @@
                         ToolTipService.ToolTip="一键备份当前游戏存档；退出游戏后按 Y 键从最新备份恢复（覆盖本地）">
                     <Button.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#386FA8FF" Offset="1"/>
+                            <GradientStop Color="#08FFFFFF" Offset="0"/>
+                            <GradientStop Color="#1E6FA8FF" Offset="1"/>
                         </LinearGradientBrush>
                     </Button.Background>
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="BackupPreviewHost"/>
                         </Viewbox>
-                        <TextBlock Text="游戏存档" FontSize="14" HorizontalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
+                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E66FA8FF" VerticalAlignment="Center"/>
+                            <TextBlock Text="游戏存档" FontSize="15" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </StackPanel>
                 </Button>
 
@@ -170,15 +189,18 @@
                         ToolTipService.ToolTip="把手柄按键映射成键盘 / 鼠标操作；可添加多个">
                     <Button.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#38A48CFF" Offset="1"/>
+                            <GradientStop Color="#08FFFFFF" Offset="0"/>
+                            <GradientStop Color="#1EA48CFF" Offset="1"/>
                         </LinearGradientBrush>
                     </Button.Background>
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="GamepadMapPreviewHost"/>
                         </Viewbox>
-                        <TextBlock Text="手柄映射" FontSize="14" HorizontalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
+                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E6A48CFF" VerticalAlignment="Center"/>
+                            <TextBlock Text="手柄映射" FontSize="15" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </StackPanel>
                 </Button>
 
@@ -187,15 +209,18 @@
                         ToolTipService.ToolTip="检测当前游戏适配性，一键注入 / 还原 OptiScaler">
                     <Button.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#387DE8FF" Offset="1"/>
+                            <GradientStop Color="#08FFFFFF" Offset="0"/>
+                            <GradientStop Color="#1E7DE8FF" Offset="1"/>
                         </LinearGradientBrush>
                     </Button.Background>
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="OptiScalerPreviewHost"/>
                         </Viewbox>
-                        <TextBlock Text="OptiScaler" FontSize="14" HorizontalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
+                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E67DE8FF" VerticalAlignment="Center"/>
+                            <TextBlock Text="OptiScaler" FontSize="15" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </StackPanel>
                 </Button>
 
@@ -204,15 +229,18 @@
                         ToolTipService.ToolTip="A 打开回收站，Y 一键清空回收站">
                     <Button.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#389FB6C9" Offset="1"/>
+                            <GradientStop Color="#08FFFFFF" Offset="0"/>
+                            <GradientStop Color="#1E9FB6C9" Offset="1"/>
                         </LinearGradientBrush>
                     </Button.Background>
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="RecycleBinPreviewHost"/>
                         </Viewbox>
-                        <TextBlock Text="回收站" FontSize="14" HorizontalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
+                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E69FB6C9" VerticalAlignment="Center"/>
+                            <TextBlock Text="回收站" FontSize="15" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </StackPanel>
                 </Button>
 
@@ -221,15 +249,18 @@
                         ToolTipService.ToolTip="监测当前前台应用；A 冻结 / 解冻，Y 结束进程">
                     <Button.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#386FE3A0" Offset="1"/>
+                            <GradientStop Color="#08FFFFFF" Offset="0"/>
+                            <GradientStop Color="#1E6FE3A0" Offset="1"/>
                         </LinearGradientBrush>
                     </Button.Background>
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="ForegroundPreviewHost"/>
                         </Viewbox>
-                        <TextBlock Text="前台应用" FontSize="14" HorizontalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
+                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E66FE3A0" VerticalAlignment="Center"/>
+                            <TextBlock Text="前台应用" FontSize="15" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </StackPanel>
                 </Button>
 
@@ -238,15 +269,18 @@
                         ToolTipService.ToolTip="系统面板：设置、电脑、音量、亮度、WiFi、蓝牙、热点、夜间模式">
                     <Button.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#388FB3FF" Offset="1"/>
+                            <GradientStop Color="#08FFFFFF" Offset="0"/>
+                            <GradientStop Color="#1E8FB3FF" Offset="1"/>
                         </LinearGradientBrush>
                     </Button.Background>
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="SystemPreviewHost"/>
                         </Viewbox>
-                        <TextBlock Text="系统" FontSize="14" HorizontalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
+                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E68FB3FF" VerticalAlignment="Center"/>
+                            <TextBlock Text="系统" FontSize="15" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </StackPanel>
                 </Button>
 
@@ -255,15 +289,18 @@
                         ToolTipService.ToolTip="根据 CPU、GPU 型号，自动使用对应厂家技术优化和控制性能调度">
                     <Button.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#38FF9A4D" Offset="1"/>
+                            <GradientStop Color="#08FFFFFF" Offset="0"/>
+                            <GradientStop Color="#1EFF9A4D" Offset="1"/>
                         </LinearGradientBrush>
                     </Button.Background>
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="PerformancePreviewHost"/>
                         </Viewbox>
-                        <TextBlock Text="性能控制" FontSize="14" HorizontalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
+                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E6FF9A4D" VerticalAlignment="Center"/>
+                            <TextBlock Text="性能控制" FontSize="15" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </StackPanel>
                 </Button>
 
@@ -272,15 +309,18 @@
                         ToolTipService.ToolTip="A 进入：设定下载时长与完成动作，熄屏静音只留剩余时间、网速与时钟">
                     <Button.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#38A98BFF" Offset="1"/>
+                            <GradientStop Color="#08FFFFFF" Offset="0"/>
+                            <GradientStop Color="#1EA98BFF" Offset="1"/>
                         </LinearGradientBrush>
                     </Button.Background>
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="DownloadPreviewHost"/>
                         </Viewbox>
-                        <TextBlock Text="下载模式" FontSize="14" HorizontalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
+                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E6A98BFF" VerticalAlignment="Center"/>
+                            <TextBlock Text="下载模式" FontSize="15" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </StackPanel>
                 </Button>
 
@@ -289,15 +329,18 @@
                         ToolTipService.ToolTip="A 开启置顶监控条：帧率、CPU、GPU、电池、内存与当前时间">
                     <Button.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#38A8E86F" Offset="1"/>
+                            <GradientStop Color="#08FFFFFF" Offset="0"/>
+                            <GradientStop Color="#1EA8E86F" Offset="1"/>
                         </LinearGradientBrush>
                     </Button.Background>
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="MonitorPreviewHost"/>
                         </Viewbox>
-                        <TextBlock Text="性能监控" FontSize="14" HorizontalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
+                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E6A8E86F" VerticalAlignment="Center"/>
+                            <TextBlock Text="性能监控" FontSize="15" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </StackPanel>
                 </Button>
 
@@ -306,15 +349,18 @@
                         ToolTipService.ToolTip="局域网互传文件：搜索设备、连接、发送与接收">
                     <Button.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#384CC2FF" Offset="1"/>
+                            <GradientStop Color="#08FFFFFF" Offset="0"/>
+                            <GradientStop Color="#1E4CC2FF" Offset="1"/>
                         </LinearGradientBrush>
                     </Button.Background>
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="FileTransferPreviewHost"/>
                         </Viewbox>
-                        <TextBlock Text="文件传输" FontSize="14" HorizontalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
+                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E64CC2FF" VerticalAlignment="Center"/>
+                            <TextBlock Text="文件传输" FontSize="15" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </StackPanel>
                 </Button>
 
@@ -323,15 +369,18 @@
                         ToolTipService.ToolTip="窗口捕获插帧：一键启动小黄鸭并发送热键">
                     <Button.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#38FFC46B" Offset="1"/>
+                            <GradientStop Color="#08FFFFFF" Offset="0"/>
+                            <GradientStop Color="#1EFFC46B" Offset="1"/>
                         </LinearGradientBrush>
                     </Button.Background>
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="LosslessScalPreviewHost"/>
                         </Viewbox>
-                        <TextBlock Text="小黄鸭" FontSize="14" HorizontalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
+                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E6FFC46B" VerticalAlignment="Center"/>
+                            <TextBlock Text="小黄鸭" FontSize="15" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </StackPanel>
                 </Button>
 
@@ -340,15 +389,18 @@
                         ToolTipService.ToolTip="贴边竖向屏幕键盘，点按直接输入到当前前台应用">
                     <Button.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#389B9BFF" Offset="1"/>
+                            <GradientStop Color="#08FFFFFF" Offset="0"/>
+                            <GradientStop Color="#1E9B9BFF" Offset="1"/>
                         </LinearGradientBrush>
                     </Button.Background>
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="KeyboardPreviewHost"/>
                         </Viewbox>
-                        <TextBlock Text="屏幕键盘" FontSize="14" HorizontalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
+                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E69B9BFF" VerticalAlignment="Center"/>
+                            <TextBlock Text="屏幕键盘" FontSize="15" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </StackPanel>
                 </Button>
                 <!-- 小猫咪：蓝紫 -->
@@ -356,15 +408,18 @@
                         ToolTipService.ToolTip="Clash：A 开关系统代理连接，Y 测速并自动选择最快的服务器">
                     <Button.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#386E7BFF" Offset="1"/>
+                            <GradientStop Color="#08FFFFFF" Offset="0"/>
+                            <GradientStop Color="#1E6E7BFF" Offset="1"/>
                         </LinearGradientBrush>
                     </Button.Background>
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="ClashPreviewHost"/>
                         </Viewbox>
-                        <TextBlock Text="Clash" FontSize="14" HorizontalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
+                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E66E7BFF" VerticalAlignment="Center"/>
+                            <TextBlock Text="Clash" FontSize="15" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </StackPanel>
                 </Button>
                 <!-- 壁纸：青蓝 -->
@@ -372,15 +427,18 @@
                         ToolTipService.ToolTip="轮番展示 Bing / Picsum 壁纸，固定大磁贴；A 可设为桌面或锁屏壁纸">
                     <Button.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#384CC2FF" Offset="1"/>
+                            <GradientStop Color="#08FFFFFF" Offset="0"/>
+                            <GradientStop Color="#1E4CC2FF" Offset="1"/>
                         </LinearGradientBrush>
                     </Button.Background>
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="WallpaperPreviewHost"/>
                         </Viewbox>
-                        <TextBlock Text="壁纸" FontSize="14" HorizontalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
+                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E64CC2FF" VerticalAlignment="Center"/>
+                            <TextBlock Text="壁纸" FontSize="15" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </StackPanel>
                 </Button>
                 <!-- 屏幕翻译：青绿 -->
@@ -388,15 +446,18 @@
                         ToolTipService.ToolTip="实时翻译聚焦窗口：A 开关，识别窗口文字并在窗口下方显示译文字幕条">
                     <Button.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#3841D1A8" Offset="1"/>
+                            <GradientStop Color="#08FFFFFF" Offset="0"/>
+                            <GradientStop Color="#1E41D1A8" Offset="1"/>
                         </LinearGradientBrush>
                     </Button.Background>
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="ScreenTranslatePreviewHost"/>
                         </Viewbox>
-                        <TextBlock Text="屏幕翻译" FontSize="14" HorizontalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
+                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E641D1A8" VerticalAlignment="Center"/>
+                            <TextBlock Text="屏幕翻译" FontSize="15" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </StackPanel>
                 </Button>
             </Canvas>
@@ -414,9 +475,9 @@
         <!-- 悬浮放大的按键提示：浮在内容之上，不占布局行（与主页一致） -->
         <Border Grid.Row="0" Grid.RowSpan="99"
                 HorizontalAlignment="Right" VerticalAlignment="Top"
-                Margin="0,14,20,0" Padding="14,9" CornerRadius="12"
+                Margin="0,5,20,0" Padding="14,9" CornerRadius="12"
                 Background="#26000000">
-            <ctl:GamepadHintBar BadgeScale="1"
+            <ctl:GamepadHintBar BadgeScale="0.85"
                                 Hints="A:添加到主页|B:返回"/>
         </Border>
     </Grid>

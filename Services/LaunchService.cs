@@ -43,12 +43,7 @@ public static class LaunchService
     private static readonly ConcurrentDictionary<string, LaunchRecord> Records = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, byte> InFlight = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <param name="allowTrayWake">
-    /// 目标只有后台进程、没有可见窗口时，是否允许模拟点击通知区托盘图标来唤醒。
-    /// 底栏传 false：先尝试显示被隐藏的窗口，再退回到重开入口，全程不动鼠标。
-    /// </param>
-    public static async Task<LaunchResult> LaunchOrActivateAsync(LaunchItem item, CancellationToken token,
-        bool allowTrayWake = true)
+    public static async Task<LaunchResult> LaunchOrActivateAsync(LaunchItem item, CancellationToken token, bool fromDock = false)
     {
         if (!InFlight.TryAdd(item.Target, 0)) return new(LaunchOutcome.Failed, "该程序正在处理中，请稍候");
         var started = false;
@@ -62,7 +57,7 @@ public static class LaunchService
             {
                 var hostedWindow = AppWindows.ForAppId(appId).FirstOrDefault();
                 if (hostedWindow.Handle != IntPtr.Zero)
-                    return await ActivateResultAsync(hostedWindow.Handle, token);
+                    return await ActivateResultAsync(hostedWindow.Handle, token, fromDock: fromDock);
             }
 
             var shortcut = Path.GetExtension(item.Target).Equals(".lnk", StringComparison.OrdinalIgnoreCase);
@@ -81,21 +76,19 @@ public static class LaunchService
             token.ThrowIfCancellationRequested();
             var hwnd = FindProcessWindow(state.Pids);
             Diag($"打开 {item.Name}: pids=[{string.Join(",", state.Pids)}] uncertain={state.Uncertain} hwnd=0x{hwnd.ToInt64():X}");
-            if (hwnd != 0) return await ActivateResultAsync(hwnd, token);
+            if (hwnd != 0) return await ActivateResultAsync(hwnd, token, fromDock: fromDock);
             if (state.Pids.Count > 0)
             {
-                if (path is not null && TrayAppService.UsesOwnTrayRestore(path))
-                {
-                    token.ThrowIfCancellationRequested();
-                    await Task.Run(() => TrayAppService.RequestNativeOpen(path), token);
-                    return new(LaunchOutcome.Launched);
-                }
-                // 按 MiniDock 的 RevealHiddenWindow 做法：应用关到托盘只是把主窗口 Hide 了，
-                // 直接把窗口 Show 出来再拉前台，不动鼠标、不点托盘、不重开实例。
-                var hidden = await RevealHiddenWindowAsync(item, state.Pids, token);
-                if (hidden != 0) return await ActivateResultAsync(hidden, token, restoredFromHidden: true);
-                if (allowTrayWake) return await WakeTrayAsync(item, path, token);
-                Diag($"{item.Name}: 只有后台进程、没有可显示窗口，跳过托盘唤醒，直接重开入口");
+                var wake = await Task.Run(() => TrayIconService.WakeInBackground(path, state.Pids, token), token);
+                Diag($"后台托盘唤醒 {item.Name}: {wake}");
+                if (wake == TrayIconService.BackgroundWake.Requested)
+                    return await WaitForNativeWindowAsync(item.Name, () => FindProcessWindow(state.Pids), token, fromDock);
+
+                if (wake == TrayIconService.BackgroundWake.Unavailable || TrayIconService.RequiresNativeRestore(path))
+                    return new(LaunchOutcome.Failed, $"暂时无法在后台唤出 {item.Name}");
+
+                // 普通应用仍可用原入口。例如浏览器后台进程需要入口请求创建新窗口。
+                token.ThrowIfCancellationRequested();
                 Start(item, path);
                 return new(LaunchOutcome.Launched);
             }
@@ -120,7 +113,7 @@ public static class LaunchService
                     stableSince.Restart();
                 }
                 if (hwnd == 0 || i < 9 || stableSince.ElapsedMilliseconds < 1000) continue;
-                var result = await ActivateResultAsync(hwnd, token);
+                var result = await ActivateResultAsync(hwnd, token, fromDock: fromDock);
                 // 启动请求已成功，窗口暂时忙或拒绝抢焦点不等于启动失败。
                 if (!result.Success) Diag($"已启动 {item.Name}，窗口切换未确认: {result.Message}");
                 return new(LaunchOutcome.Launched);
@@ -146,11 +139,14 @@ public static class LaunchService
     /// 点击切换：目标此刻就占着前台就收起它，否则走原来的激活/启动。
     /// 对应 MiniDock 的 clickToggle —— 同一个图标连点两下等于开关。
     /// </summary>
-    public static async Task<LaunchResult> ToggleAsync(LaunchItem item, CancellationToken token,
-        bool allowTrayWake = true)
+    public static async Task<LaunchResult> ToggleAsync(LaunchItem item, CancellationToken token)
     {
+        // Folders and URLs are shell destinations, not process identities.
+        if (item.Kind is LaunchKind.Folder or LaunchKind.Url || IsDirectoryTarget(item.Target))
+            return await LaunchOrActivateAsync(item, token, fromDock: true);
         try
         {
+            token.ThrowIfCancellationRequested();
             if (item.Kind == LaunchKind.Tray)
             {
                 var entry = TrayAppService.FindEntry(item.Target);
@@ -172,11 +168,12 @@ public static class LaunchService
                     var foregroundHosted = GetForegroundWindow();
                     if (foregroundHosted == hosted.Handle && !IsIconic(foregroundHosted) && IsWindowVisible(foregroundHosted))
                     {
-                        Minimize(item);
+                        token.ThrowIfCancellationRequested();
+                        ShowWindowAsync(hosted.Handle, 6);
                         Diag($"{item.Name}: 已在前台，收起");
                         return new(LaunchOutcome.Activated);
                     }
-                    return await ActivateResultAsync(hosted.Handle, token);
+                    return await ActivateResultAsync(hosted.Handle, token, fromDock: true);
                 }
             }
 
@@ -193,82 +190,45 @@ public static class LaunchService
                 // 用户看到的就是"点了没反应"。
                 if (state.Pids.Contains((int)foregroundPid) && !IsIconic(foreground) && IsWindowVisible(foreground))
                 {
+                    token.ThrowIfCancellationRequested();
                     Minimize(item);
                     Diag($"{item.Name}: 已在前台，收起");
                     return new(LaunchOutcome.Activated);
                 }
             }
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (Exception ex) { Diag($"切换 {item.Name} 失败: {ex.Message}"); }
 
-        return await LaunchOrActivateAsync(item, token, allowTrayWake);
+        token.ThrowIfCancellationRequested();
+        return await LaunchOrActivateAsync(item, token, fromDock: true);
     }
 
-    /// <summary>
-    /// 找出该进程组里"被隐藏、但窗口仍然存在"的主窗口（关到托盘 / 后台驻留的常见形态），
-    /// 直接 Show 出来并返回句柄；没有可用的隐藏窗口时返回 0。
-    /// 判定条件与 MiniDock 的 HiddenProc 一致：排除工具窗、有 owner 的浮层、外壳窗口，
-    /// 要求有标题且尺寸不小于 160×100，多个候选取面积最大的那个。
-    /// </summary>
-    private static async Task<IntPtr> RevealHiddenWindowAsync(LaunchItem item, HashSet<int> pids,
-        CancellationToken token)
+    internal static async Task<LaunchResult> WaitForNativeWindowAsync(string name, Func<IntPtr> findWindow,
+        CancellationToken token, bool fromDock = false)
     {
-        var best = IntPtr.Zero;
-        double bestArea = -1;
-        EnumWindows((hwnd, _) =>
-        {
-            GetWindowThreadProcessId(hwnd, out var pid);
-            if (!pids.Contains((int)pid) || IsWindowVisible(hwnd) || IsCloaked(hwnd) || IsShellWindow(hwnd))
-                return true;
-            var exStyle = GetWindowLongPtrW(hwnd, -20).ToInt64();
-            if ((exStyle & 0x80) != 0) return true;                  // WS_EX_TOOLWINDOW：托盘提示、输入法之类
-            if (GetWindow(hwnd, 4) != IntPtr.Zero) return true;      // 有 owner：对话框 / 浮层，不是主窗
-            if (WindowText(hwnd).Length == 0) return true;
-            if (!GetWindowRect(hwnd, out var rect)) return true;
-            int width = rect.Right - rect.Left, height = rect.Bottom - rect.Top;
-            if (width < 160 || height < 100) return true;
-            var area = (double)width * height;
-            if (area <= bestArea) return true;
-            bestArea = area;
-            best = hwnd;
-            return true;
-        }, 0);
-        if (best == IntPtr.Zero) return IntPtr.Zero;
-
-        Diag($"显示隐藏窗口 {item.Name}: hwnd=0x{best.ToInt64():X}");
-        ShowWindowAsync(best, IsIconic(best) ? 9 : 1);   // SW_RESTORE / SW_SHOWNORMAL
-        // ShowWindowAsync 是投递消息：等窗口真正可见，否则紧接着的激活会以为它不存在。
-        for (var i = 0; i < 10 && !IsWindowVisible(best); i++) await Task.Delay(20, token);
-        return IsWindowVisible(best) ? best : IntPtr.Zero;
-    }
-
-    private static async Task<LaunchResult> WakeTrayAsync(LaunchItem item, string? path, CancellationToken token)
-    {
-        var names = new[] { item.Name, path is null ? null : Path.GetFileNameWithoutExtension(path) };
-        // 先尝试一次托盘默认动作；无效时让原启动入口处理唤醒。
-        for (var attempt = 0; attempt < 1; attempt++)
+        var deadline = Environment.TickCount64 + 2500;
+        IntPtr focusRequested = 0;
+        do
         {
             token.ThrowIfCancellationRequested();
-            var state = CollectTargetProcesses(item, path);
-            var hwnd = FindProcessWindow(state.Pids);
-            if (hwnd != 0) return await ActivateResultAsync(hwnd, token);
-            var clicked = TrayIconService.Click(token, attempt == 1, path, state.Pids, names);
-            Diag($"托盘 {item.Name}: attempt={attempt + 1} clicked={clicked}");
-            if (!clicked) continue;
-            for (var i = 0; i < 20; i++)
+            var hwnd = findWindow();
+            if (IsUsableWindow(hwnd) && !IsIconic(hwnd) && IsWindowEnabled(hwnd) && !IsHungAppWindow(hwnd))
             {
-                await Task.Delay(150, token);
-                state = CollectTargetProcesses(item, path);
-                hwnd = FindProcessWindow(state.Pids);
-                if (hwnd != 0) return await ActivateResultAsync(hwnd, token);
+                var foreground = GetForegroundWindow();
+                if (hwnd == foreground || (foreground != IntPtr.Zero && GetAncestor(hwnd, 3) == GetAncestor(foreground, 3)))
+                    return new(LaunchOutcome.Activated);
+                if (focusRequested != hwnd)
+                {
+                    token.ThrowIfCancellationRequested();
+                    focusRequested = hwnd;
+                    if (fromDock) AppWindows.RequestForeground(hwnd);
+                    else AppWindows.BringToFront(hwnd);
+                }
             }
-        }
-        // 浏览器后台模式、单实例应用和托盘应用可能没有可操作的托盘图标。
-        // 按用户本次点击重新交给原入口一次，由应用自身处理激活/新窗口请求。
-        token.ThrowIfCancellationRequested();
-        Diag($"重新打开入口 {item.Name}: 后台进程存在但无窗口");
-        Start(item, path);
-        return new(LaunchOutcome.Launched);
+            await Task.Delay(75, token);
+        } while (Environment.TickCount64 < deadline);
+        return new(LaunchOutcome.Failed, $"{name} 未能及时恢复到前台");
     }
 
     private static void Start(LaunchItem item, string? path)
@@ -525,12 +485,42 @@ public static class LaunchService
         return found;
     }
 
-    private static async Task<LaunchResult> ActivateResultAsync(IntPtr hwnd, CancellationToken token,
-        bool restoredFromHidden = false)
+    internal static Task<LaunchResult> ActivateWindowAsync(IntPtr hwnd, CancellationToken token) =>
+        ActivateResultAsync(hwnd, token, maximize: false, fromDock: true);
+
+    internal static Task<LaunchResult> ToggleKnownWindowAsync(IntPtr hwnd, int pid, CancellationToken token) =>
+        ToggleKnownWindowCoreAsync(hwnd, pid, explorer: false, token);
+
+    internal static Task<LaunchResult> ToggleExplorerWindowAsync(IntPtr hwnd, int pid, CancellationToken token) =>
+        ToggleKnownWindowCoreAsync(hwnd, pid, explorer: true, token);
+
+    private static Task<LaunchResult> ToggleKnownWindowCoreAsync(IntPtr hwnd, int pid, bool explorer, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!(explorer ? AppWindows.IsExplorerWindow(hwnd, pid) : AppWindows.IsWindowForProcess(hwnd, pid)))
+            return Task.FromResult(new LaunchResult(LaunchOutcome.Failed));
+        var foreground = GetForegroundWindow();
+        var iconic = IsIconic(hwnd);
+        if (foreground == hwnd && !iconic)
+        {
+            token.ThrowIfCancellationRequested();
+            var queued = ShowWindowAsync(hwnd, 6);
+            Diag($"[DockTap] minimize target=0x{hwnd:X} queued={queued}");
+            return Task.FromResult(new LaunchResult(LaunchOutcome.Activated));
+        }
+        Diag($"[DockTap] open target=0x{hwnd:X} priorForeground=0x{foreground:X} iconic={iconic}");
+        return ActivateResultAsync(hwnd, token, fromDock: true, expectedPid: pid, explorer: explorer);
+    }
+
+    private static async Task<LaunchResult> ActivateResultAsync(IntPtr hwnd, CancellationToken token, bool maximize = true,
+        bool fromDock = false, int expectedPid = 0, bool explorer = false)
     {
         for (var attempt = 0; attempt < 3; attempt++)
         {
             token.ThrowIfCancellationRequested();
+            if (expectedPid != 0 && !(explorer ? AppWindows.IsExplorerWindow(hwnd, expectedPid)
+                    : AppWindows.IsWindowForProcess(hwnd, expectedPid)))
+                return new(LaunchOutcome.Failed);
             if (!IsUsableWindow(hwnd)) break;
             if (IsHungAppWindow(hwnd))
             {
@@ -541,71 +531,27 @@ public static class LaunchService
             // 最大化主窗口，模态对话框仍保留焦点与原尺寸；不强显托盘隐藏窗。
             var main = GetAncestor(hwnd, 3);
             if (!IsUsableWindow(main)) main = hwnd;
-            var canMaximize = (GetWindowLongPtrW(main, -16).ToInt64() & 0x10000) != 0;
-            if (restoredFromHidden)
-            {
-                // 刚从托盘/隐藏状态"捞"出来的窗口：只做最小还原，不再替它最大化。
-                // 这类窗口（QQ/Electron 一类）被外部强行 Show + 最大化后，自身状态机常常停在
-                // 隐藏时的布局上，表现为窗口出来了但界面卡住不刷新。
-                if (IsIconic(main)) ShowWindowAsync(main, 9);
-                // 仅对普通窗口做 1px 往返调整，触发 Chromium/Electron 的尺寸变化刷新；
-                // 不移动窗口、不改 Z 序、不抢焦点，也不改变最大化窗口的几何状态。
-                if (!IsZoomed(main) && GetWindowRect(main, out var rect))
-                {
-                    var width = rect.Right - rect.Left;
-                    var height = rect.Bottom - rect.Top;
-                    if (width > 0 && height > 0)
-                    {
-                        const uint noMoveNoZOrderNoActivate = 0x0002 | 0x0004 | 0x0010;
-                        SetWindowPos(main, IntPtr.Zero, 0, 0, width + 1, height,
-                            noMoveNoZOrderNoActivate);
-                        SetWindowPos(main, IntPtr.Zero, 0, 0, width, height,
-                            noMoveNoZOrderNoActivate);
-                    }
-                }
-            }
-            else if (canMaximize)
+            var canMaximize = maximize && (GetWindowLongPtrW(main, -16).ToInt64() & 0x10000) != 0;
+            token.ThrowIfCancellationRequested();
+            if (canMaximize)
             {
                 if (!IsZoomed(main) || IsIconic(main)) ShowWindowAsync(main, 3);
             }
             else if (IsIconic(main)) ShowWindowAsync(main, 9);
             if (hwnd != main && IsIconic(hwnd)) ShowWindowAsync(hwnd, 9);
 
-            // 真正置前：内部会处理 Windows 前台锁、必要时把它抬到普通窗口最上层
-            var brought = AppWindows.BringToFront(hwnd);
+            token.ThrowIfCancellationRequested();
+            var brought = fromDock ? AppWindows.RequestForeground(hwnd) : AppWindows.BringToFront(hwnd);
             await Task.Delay(140, token);
             var fg = GetForegroundWindow();
             var success = fg == hwnd
                           || (IsUsableWindow(fg) && GetAncestor(fg, 3) == GetAncestor(hwnd, 3))
                           // 抢不到焦点至少要让窗口露出来（否则用户就是"点了没反应"）
                           || AppWindows.IsAboveNormalWindows(hwnd);
-            Diag($"激活 hwnd=0x{hwnd.ToInt64():X} attempt={attempt + 1} brought={brought} foreground=0x{fg.ToInt64():X} success={success} canMaximize={canMaximize} maximized={IsZoomed(main)} restoredFromHidden={restoredFromHidden}");
-            if (success)
-            {
-                if (restoredFromHidden) _ = VerifyRevealedAsync(hwnd);
-                return new(LaunchOutcome.Activated);
-            }
+            Diag($"激活 hwnd=0x{hwnd.ToInt64():X} attempt={attempt + 1} brought={brought} foreground=0x{fg.ToInt64():X} success={success} canMaximize={canMaximize} maximized={IsZoomed(main)}");
+            if (success) return new(LaunchOutcome.Activated);
         }
         return new(LaunchOutcome.Failed, "窗口存在，但未能完成前台切换或最大化；请检查程序权限或手动点击任务栏");
-    }
-
-    /// <summary>
-    /// "从隐藏窗口恢复"之后的自检：一秒后再看这扇窗是不是卡住了（不刷新、不响应消息）。
-    /// 只写诊断日志，不改变行为——用来定位"点第二次后应用界面卡死"这类只在个别应用上出现的问题。
-    /// </summary>
-    private static async Task VerifyRevealedAsync(IntPtr hwnd)
-    {
-        try
-        {
-            await Task.Delay(1000);
-            if (!IsWindow(hwnd)) { Diag("恢复自检：窗口已关闭"); return; }
-            IntPtr result;
-            var sw = Stopwatch.StartNew();
-            var responds = SendMessageTimeout(hwnd, 0, IntPtr.Zero, IntPtr.Zero, 0x0002, 800, out result) != IntPtr.Zero;
-            sw.Stop();
-            Diag($"恢复自检 hwnd=0x{hwnd.ToInt64():X} hung={IsHungAppWindow(hwnd)} responds={responds}({sw.ElapsedMilliseconds}ms) visible={IsWindowVisible(hwnd)} iconic={IsIconic(hwnd)} zoomed={IsZoomed(hwnd)}");
-        }
-        catch { }
     }
 
     public static int Minimize(LaunchItem item)
@@ -726,15 +672,7 @@ public static class LaunchService
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsHungAppWindow(IntPtr hwnd);
-    [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SendMessageTimeout(
-        IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
-    [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
-    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter,
-        int x, int y, int cx, int cy, uint flags);
-
-    private const uint WM_ACTIVATE = 0x0006;
-    private const uint WM_ACTIVATEAPP = 0x001C;
-    private const int WA_ACTIVE = 1;
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr hwnd, int command);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hwnd, uint command);

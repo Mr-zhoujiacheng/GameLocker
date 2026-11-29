@@ -60,6 +60,17 @@ public sealed partial class DockSettingsPage : Page, ISettingsGamepad
             s.DockAutoHide,
             v => SettingsService.Update(x => x.DockAutoHide = v));
 
+        AddCycle("显示位置", "选择在哪块屏幕显示底栏", "\uE7F4",
+            ["主屏", "鼠标所在屏", "指定屏幕", "所有屏幕"], s.DockMonitorMode,
+            v => SettingsService.Update(x => x.DockMonitorMode = v));
+        var screens = Monitors.All();
+        if (screens.Count > 1)
+        {
+            var labels = screens.Select((screen, i) => $"屏幕 {i + 1}{(screen.Primary ? "（主屏）" : "")}").ToArray();
+            AddCycle("指定屏幕", "切换到指定屏幕并应用", "\uE7F4", labels, s.DockMonitorIndex,
+                v => SettingsService.Update(x => { x.DockMonitorIndex = v; x.DockMonitorMode = 2; }));
+        }
+
         AddDockSizeRows(s);
     }
 

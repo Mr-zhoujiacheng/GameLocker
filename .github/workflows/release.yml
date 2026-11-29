@@ -9,7 +9,7 @@ on:
       release_tag:
         description: Release tag to publish
         required: true
-        default: v3.4.4
+        default: v3.5.0
         type: string
 
 permissions:
@@ -65,6 +65,8 @@ jobs:
         shell: pwsh
         run: |
           dotnet run --project tests/SaveRestore.Tests/SaveRestore.Tests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet run --project tests/DockTouch.Tests/DockTouch.Tests.csproj -c Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\tests\ProxyLifecycle.Tests\Test-ProxyLifecycleSource.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

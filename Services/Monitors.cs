@@ -1,4 +1,4 @@
-﻿using System.Runtime.InteropServices;
+using System.Runtime.InteropServices;
 
 namespace GameLocker.Services;
 
@@ -35,6 +35,16 @@ internal static class Monitors
     {
         var all = All();
         return all.FirstOrDefault(m => m.Primary, all.Count > 0 ? all[0] : default);
+    }
+
+    public static MonitorInfo At(int x, int y)
+    {
+        var handle = MonitorFromPoint(new POINT { X = x, Y = y }, 0);
+        if (handle == IntPtr.Zero) return default;
+        var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        return GetMonitorInfo(handle, ref info)
+            ? new MonitorInfo(handle, info.rcMonitor, info.rcWork, (info.dwFlags & MONITORINFOF_PRIMARY) != 0)
+            : default;
     }
 
     /// <summary>鼠标当前所在的显示器。</summary>

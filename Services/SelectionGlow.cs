@@ -13,8 +13,24 @@ namespace GameLocker.Services;
 internal sealed class SelectionGlow
 {
     // 与主页磁贴选中框保持同一组参数（厚度 / 透明度）
-    private static readonly double[] RingThickness = { 2, 5, 9, 14, 20 };
-    private static readonly byte[] RingAlpha = { 0x40, 0x22, 0x14, 0x0A, 0x05 };
+    private static readonly double[] FullThickness = { 2, 5, 9, 14, 20 };
+    private static readonly byte[] FullAlpha = { 0x40, 0x22, 0x14, 0x0A, 0x05 };
+    // 紧凑档：整行卡片 / 输入框这类大控件用 3 环，避免"双层厚边框"抢过内容
+    private static readonly double[] CompactThickness = { 3, 8, 15 };
+    private static readonly byte[] CompactAlpha = { 0x26, 0x12, 0x06 };
+
+    // 紧致档：底栏这种矮条用（空间小，环更紧、透明度更高，不然几乎看不见）
+    private static readonly double[] TightThickness = { 2, 5, 9 };
+    private static readonly byte[] TightAlpha = { 0x70, 0x38, 0x18 };
+
+    /// <summary>光晕档位：Full = 主页磁贴同款 5 环；Compact = 表单里的大控件用 3 环</summary>
+    public enum GlowProfile
+    {
+        Full,
+        Tight,
+        Compact
+    }
+
 
     /// <summary>光标描边的统一白色（页面自己的 CursorBrush 也用它，保证一致）</summary>
     public static readonly SolidColorBrush CursorBrush =
@@ -49,14 +65,41 @@ internal sealed class SelectionGlow
     }
 
     private readonly Canvas _layer = new() { IsHitTestVisible = false, IsTabStop = false };
-    private readonly Border?[] _rings = new Border?[RingThickness.Length];
+    private readonly Border?[] _rings;
+    private readonly double[] _thickness;
+    private readonly byte[] _alpha;
     private FrameworkElement? _target;
+    private ScrollViewer? _host;
     private double _radius = 8;
+    /// <summary>光环颜色：页面默认白色；底栏等场景可指定蓝色</summary>
+    private Windows.UI.Color _color = Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF);
+    /// <summary>是否按滚动容器裁剪：底栏这种不滚动的容器要关掉，否则裁剪矩形算错会把光环整块裁没</summary>
+    private bool _clipToScrollHost = true;
+
+    private SelectionGlow(GlowProfile profile)
+    {
+        _thickness = profile switch
+        {
+            GlowProfile.Compact => CompactThickness,
+            GlowProfile.Tight => TightThickness,
+            _ => FullThickness
+        };
+        _alpha = profile switch
+        {
+            GlowProfile.Compact => CompactAlpha,
+            GlowProfile.Tight => TightAlpha,
+            _ => FullAlpha
+        };
+        _rings = new Border?[_thickness.Length];
+    }
 
     /// <summary>在页面根 Grid 上挂一层光晕；根不是 Panel 时返回 null（页面自己判断）。</summary>
-    public static SelectionGlow? Attach(Panel root)
+    public static SelectionGlow? Attach(Panel root, GlowProfile profile = GlowProfile.Full,
+        Windows.UI.Color? color = null, bool clipToScrollHost = true)
     {
-        var glow = new SelectionGlow();
+        var glow = new SelectionGlow(profile);
+        if (color is { } c) glow._color = c;
+        glow._clipToScrollHost = clipToScrollHost;
         Grid.SetRowSpan(glow._layer, 99);
         Grid.SetColumnSpan(glow._layer, 99);
         Canvas.SetZIndex(glow._layer, 1000);
@@ -84,6 +127,14 @@ internal sealed class SelectionGlow
         return null;
     }
 
+    /// <summary>光标控件所在的滚动容器：光晕层要按它的可视区裁剪，否则控件滚出视野后光晕会露在标题上</summary>
+    private static ScrollViewer? FindAncestorScrollViewer(DependencyObject node)
+    {
+        for (var parent = VisualTreeHelper.GetParent(node); parent is not null; parent = VisualTreeHelper.GetParent(parent))
+            if (parent is ScrollViewer sv) return sv;
+        return null;
+    }
+
     /// <summary>把光晕贴到使用等圆角的控件上。</summary>
     public void Show(FrameworkElement target) => Show(target, target switch
     {
@@ -106,6 +157,7 @@ internal sealed class SelectionGlow
             // 页面构造/首次布局阶段拿到的控件可能还没测量，等它 Loaded/尺寸变化后再贴
             target.SizeChanged += OnTargetSizeChanged;
             target.Loaded += OnTargetLoaded;
+            _host = FindAncestorScrollViewer(target);
         }
         _radius = cornerRadius;
         // 描边统一成 2.5px（原本多细都先记下来，移走时还原）
@@ -122,6 +174,9 @@ internal sealed class SelectionGlow
 
     private void OnTargetLoaded(object sender, RoutedEventArgs e) => Move();
 
+    /// <summary>滚动后由页面主动刷新一次（程序化滚动时 ViewChanged 可能早于布局，自己那次算出来还是旧位置）</summary>
+    public void Refresh() => Move();
+
     public void Hide()
     {
         if (_target is not null)
@@ -132,6 +187,8 @@ internal sealed class SelectionGlow
                 WriteThickness(_target, rest.Value);
         }
         _target = null;
+        _host = null;
+        _layer.Clip = null;
         SetRingsVisible(false);
     }
 
@@ -155,15 +212,27 @@ internal sealed class SelectionGlow
         {
             rect = _target.TransformToVisual(_layer)
                 .TransformBounds(new Rect(0, 0, _target.ActualWidth, _target.ActualHeight));
+            // 光晕层在页面根部、不受滚动容器裁剪：这里按滚动可视区自己裁一次，
+            // 否则控件滚出视野后白圈会盖在标题/导航条上
+            if (_clipToScrollHost && _host is { } host && host.ActualWidth > 0 && host.ActualHeight > 0)
+            {
+                var hostRect = host.TransformToVisual(_layer)
+                    .TransformBounds(new Rect(0, 0, host.ActualWidth, host.ActualHeight));
+                _layer.Clip = new RectangleGeometry { Rect = hostRect };
+            }
+            else
+            {
+                _layer.Clip = null;
+            }
         }
         catch
         {
             return;
         }
 
-        for (var i = 0; i < RingThickness.Length; i++)
+        for (var i = 0; i < _thickness.Length; i++)
         {
-            var grow = RingThickness[i];
+            var grow = _thickness[i];
             var ring = _rings[i] ??= new Border
             {
                 IsHitTestVisible = false,
@@ -176,7 +245,7 @@ internal sealed class SelectionGlow
             ring.CornerRadius = new CornerRadius(_radius + grow);
             ring.BorderThickness = new Thickness(grow);
             ((SolidColorBrush)ring.BorderBrush!).Color =
-                Windows.UI.Color.FromArgb(RingAlpha[i], 0xFF, 0xFF, 0xFF);
+                Windows.UI.Color.FromArgb(_alpha[i], _color.R, _color.G, _color.B);
             Canvas.SetLeft(ring, rect.X - grow);
             Canvas.SetTop(ring, rect.Y - grow);
             ring.Visibility = Visibility.Visible;

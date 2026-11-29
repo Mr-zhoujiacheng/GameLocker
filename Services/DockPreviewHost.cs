@@ -19,7 +19,7 @@ namespace GameLocker.Services;
 /// 弹层是 WS_EX_LAYERED + WS_EX_NOACTIVATE + WS_EX_TOOLWINDOW 的逐像素透明窗口，
 /// 不抢焦点、卡片外的区域完全透明。卡片里的窗口画面用 PrintWindow(PW_RENDERFULLCONTENT)
 /// 抓取一张快照（不注入目标进程）；鼠标换到另一张卡时只刷新那一张，兼顾观感与开销。
-/// 所有方法都必须在 UI 线程调用（窗口在 UI 线程创建）。
+/// 卡片状态与绘图只能在 UI 线程访问。OwnsWindow 可在鼠标钩子线程调用。
 /// </summary>
 internal static class DockPreviewHost
 {
@@ -84,8 +84,14 @@ internal static class DockPreviewHost
         public float TargetPush;
     }
 
+    private readonly record struct TouchTarget(Card Card, int Index, bool Close);
+    private readonly record struct TouchPress(int ScreenX, int ScreenY, TouchTarget Target);
+
     private static readonly List<Card> Cards = [];
-    private static IntPtr _hwnd;
+    private static readonly SemaphoreSlim CaptureGate = new(1);
+    private static CancellationTokenSource? _previewLoad;
+    private static TouchPress? _touchPress;
+    private static volatile IntPtr _hwnd;
     private static bool _classRegistered;
     private static WndProc? _wndProc;
 
@@ -130,7 +136,40 @@ internal static class DockPreviewHost
     private static Font? _titleFont;
     private static double _fontDpi = -1;
 
-    public static bool IsVisible => _hwnd != IntPtr.Zero && IsWindowVisible(_hwnd);
+    public static bool IsVisible => OwnsWindow(_hwnd);
+    internal static double TouchScale => _dpi;
+
+    /// <summary>供全局鼠标钩子比对 WindowFromPoint 的结果，不访问卡片状态。</summary>
+    public static bool OwnsWindow(nint hwnd) => hwnd != IntPtr.Zero && hwnd == _hwnd && IsWindowVisible(hwnd);
+
+    /// <summary>UI 线程：只命中可见卡面，保持与鼠标悬停使用的宽松 Contains 判定独立。</summary>
+    public static bool HitTouch(int screenX, int screenY) => TryHitTouch(screenX, screenY, out _);
+
+    /// <summary>UI 线程：在 Raw HID 按下时记录实际命中的卡片和按钮。</summary>
+    public static bool BeginTouch(int screenX, int screenY)
+    {
+        CancelTouch();
+        if (!TryHitTouch(screenX, screenY, out var target)) return false;
+        _touchPress = new TouchPress(screenX, screenY, target);
+        return true;
+    }
+
+    /// <summary>UI 线程：放弃当前卡片手势。</summary>
+    public static void CancelTouch() => _touchPress = null;
+
+    /// <summary>UI 线程：抬起仍命中同一张卡的同一区域时才响应轻触。</summary>
+    public static void TapTouch(int pressX, int pressY, int screenX, int screenY)
+    {
+        var press = _touchPress;
+        CancelTouch();
+        if (press is not { } start || start.ScreenX != pressX || start.ScreenY != pressY
+            || !TryHitTouch(screenX, screenY, out var target) || target != start.Target)
+            return;
+
+        if (SelectOnClick(target.Index)) return;
+        if (target.Close) CloseCard(target.Index);
+        else ActivateCard(target.Index);
+    }
 
     /// <summary>手柄/键盘选卡：左右移动高亮，第一次选中会先把卡片弹出来。</summary>
     public static void SelectRelative(int delta)
@@ -221,15 +260,15 @@ internal static class DockPreviewHost
                 Cards.Add(new Card
                 {
                     Window = window,
-                    Title = TitleOf(window),
-                    Snapshot = CaptureWindow(window),
-                    Icon = IconOf(window)
+                    Title = TitleOf(window)
                 });
             }
             if (Cards.Count == 0) { Hide(); return; }
 
             _selectionMode = selectionMode;
             Present(anchorX, anchorY, dockTop, dockBottom);
+            var load = _previewLoad = new CancellationTokenSource();
+            _ = LoadCardImagesAsync(Cards.ToArray(), load.Token);
             DebugLog.Write($"[底栏] 预览显示 idx={_hot} windows={Cards.Count} select={selectionMode} hand={_windowW}x{_windowH}");
         }
         catch (Exception ex)
@@ -323,6 +362,10 @@ internal static class DockPreviewHost
 
     private static void CleanupCards()
     {
+        _previewLoad?.Cancel();
+        _previewLoad?.Dispose();
+        _previewLoad = null;
+        CancelTouch();
         foreach (var card in Cards)
         {
             card.Snapshot?.Dispose();
@@ -659,7 +702,7 @@ internal static class DockPreviewHost
 
         // 中间卡最高；选中的卡永远最后画；刚落下的上一张卡动画期间仍压在邻居上面
         var order = Enumerable.Range(0, Cards.Count)
-            .OrderBy(i => i == _hot ? 3000 : i == _lastHot ? 2000 : Cards[i].Z)
+            .OrderBy(CardZ)
             .ThenBy(i => i)
             .ToList();
         foreach (var i in order) DrawCard(_graphics, Cards[i], i == _hot);
@@ -955,10 +998,79 @@ internal static class DockPreviewHost
         }
     }
 
-    // ---------------- 鼠标 ----------------
+    // ---------------- 卡片输入 ----------------
+
+    private static int CardZ(int index) => index == _hot ? 3000 : index == _lastHot ? 2000 : Cards[index].Z;
+
+    private static bool TryHitTouch(int screenX, int screenY, out TouchTarget target)
+    {
+        target = default;
+        var hwnd = _hwnd;
+        if (hwnd == IntPtr.Zero || Cards.Count == 0 || !_placed) return false;
+
+        // 先用原生窗口命中排除盖住预览的底栏和其它窗口，再检查实际画出来的卡面。
+        var point = new POINT { X = screenX, Y = screenY };
+        if (WindowFromPoint(point) != hwnd || !ScreenToClient(hwnd, ref point)) return false;
+        if (point.X < 0 || point.X >= _windowW || point.Y < 0 || point.Y >= _windowH) return false;
+
+        // 与 Render 一样，层级相同时索引较大的卡片在上面。
+        var bestIndex = -1;
+        var bestZ = int.MinValue;
+        for (var i = Cards.Count - 1; i >= 0; i--)
+        {
+            var z = CardZ(i);
+            if (z <= bestZ) continue;
+
+            var card = Cards[i];
+            var local = ToCardPoint(card, point.X, point.Y);
+            if (!InCardFace(card.Rect, local)) continue;
+
+            bestIndex = i;
+            bestZ = z;
+            target = new TouchTarget(card, i, i == _hot && !card.IsCommand && CloseRect(card).Contains(local));
+        }
+        return bestIndex >= 0;
+    }
+
+    private static PointF ToCardPoint(Card card, int x, int y)
+    {
+        // 逆向应用 DrawCard 的推挤、抬起、旋转、缩放，使用当前动画帧而非目标位置。
+        var cx = card.Rect.Left + card.Rect.Width / 2f;
+        var by = card.Rect.Bottom;
+        var dx = x - card.Push - cx;
+        var dy = y + card.Lift - by;
+        var (sin, cos) = MathF.SinCos(card.Angle * (MathF.PI / 180f));
+        return new PointF(cx + (dx * cos + dy * sin) / card.Scale,
+                          by + (dy * cos - dx * sin) / card.Scale);
+    }
+
+    private static bool InCardFace(RectangleF rect, PointF point)
+    {
+        if (!rect.Contains(point)) return false;
+        // 与 RoundRect 同半径：只在四个圆角处需要进一步判断。
+        var radius = Px(CornerDip);
+        var dx = point.X - Math.Clamp(point.X, rect.Left + radius, rect.Right - radius);
+        var dy = point.Y - Math.Clamp(point.Y, rect.Top + radius, rect.Bottom - radius);
+        return dx * dx + dy * dy <= radius * radius;
+    }
+
+    private static bool SelectOnClick(int index)
+    {
+        // 长按/Y 弹出的卡片是两步：第一次点只把卡片弹出来，再点同一张才打开。
+        if (!_selectionMode || index == _hot) return false;
+        SetHot(index);
+        return true;
+    }
+
+    private static void CloseCard(int index)
+    {
+        CloseWindow(Cards[index].Window);
+        Hide();
+    }
 
     private static IntPtr WindowProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
+        if (DockNativeTouch.Handle(hwnd, msg, wParam)) return IntPtr.Zero;
         switch (msg)
         {
             case WM_MOUSEMOVE:
@@ -983,47 +1095,23 @@ internal static class DockPreviewHost
 
             case WM_LBUTTONUP:
                 {
+                    if (DockInputHook.IsPromotedTouch(GetMessageExtraInfo())) return IntPtr.Zero;
                     var x = SignedLoWord(lParam);
                     var y = SignedHiWord(lParam);
                     DebugLog.Write($"[底栏] 预览点击 {x},{y} hot={_hot} select={_selectionMode}");
                     var index = IndexAtFan(x, y);
-                    if (_selectionMode)
-                    {
-                        // 长按/Y 弹出的卡片是两步：第一次点只把卡片弹出来，再点同一张才打开
-                        if (index < 0)
-                        {
-                            Hide();
-                            return IntPtr.Zero;
-                        }
-                        if (index != _hot)
-                        {
-                            SetHot(index);
-                            return IntPtr.Zero;
-                        }
-                    }
-                    if (_hot >= 0 && Cards[_hot].IsCommand)
-                    {
-                        var command = Cards[_hot].CommandId;
-                        var pick = _onCommandPick;
-                        Hide();
-                        pick?.Invoke(command);
-                        return IntPtr.Zero;
-                    }
-                    if (_hot >= 0 && HitClose(x, y))
-                    {
-                        var window = Cards[_hot].Window;
-                        CloseWindow(window);
-                        Hide();
-                        return IntPtr.Zero;
-                    }
-                    if (index < 0)
+                    if (_selectionMode && index < 0)
                     {
                         Hide();
                         return IntPtr.Zero;
                     }
-                    var target = Cards[index].Window;
-                    Hide();
-                    ActivateWindow(target);
+                    if (SelectOnClick(index)) return IntPtr.Zero;
+
+                    if (_hot >= 0 && Cards[_hot].IsCommand) ActivateCard(_hot);
+                    else if (_hot >= 0 && HitClose(x, y)) CloseCard(_hot);
+                    else if (index < 0) Hide();
+                    else if (Cards[index].IsCommand) Hide(); // 鼠标的添加命令仍需先悬停选中。
+                    else ActivateCard(index);
                     return IntPtr.Zero;
                 }
 
@@ -1108,37 +1196,63 @@ internal static class DockPreviewHost
     /// </summary>
     private static void RefreshHotSnapshot()
     {
-        if (_hot < 0 || _hot >= Cards.Count) return;
+        if (_hot < 0 || _hot >= Cards.Count || _previewLoad is null) return;
         var card = Cards[_hot];
-        if (card.IsCommand) return;
-        var window = card.Window;
-        var version = ++card.SnapshotVersion;
+        if (!card.IsCommand && card.Snapshot is not null)
+            _ = LoadCardImagesAsync([card], _previewLoad.Token, refresh: true);
+    }
 
-        _ = Task.Run(() => CaptureWindow(window)).ContinueWith(task =>
+    private static async Task LoadCardImagesAsync(Card[] cards, CancellationToken token, bool refresh = false)
+    {
+        var queue = _uiQueue;
+        if (queue is null) return;
+        // Assign versions on the UI thread before any background work starts.
+        var jobs = cards.Select(card => (Card: card, Version: ++card.SnapshotVersion)).ToArray();
+        try
         {
-            var snapshot = task.Result;
-            if (snapshot is null) return;
-            _uiQueue?.TryEnqueue(() =>
+            await Task.Run(async () =>
             {
-                if (version != card.SnapshotVersion || !Cards.Contains(card))
+                await CaptureGate.WaitAsync(token);
+                try
                 {
-                    snapshot.Dispose();
-                    return;
+                    foreach (var (card, version) in jobs)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        var snapshot = CaptureWindow(card.Window);
+                        var icon = !refresh ? IconOf(card.Window) : null;
+                        if (snapshot is null && icon is null) continue;
+                        if (token.IsCancellationRequested || !queue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+                        {
+                            if (token.IsCancellationRequested || version != card.SnapshotVersion || !Cards.Contains(card))
+                            {
+                                snapshot?.Dispose();
+                                icon?.Dispose();
+                                return;
+                            }
+                            if (snapshot is not null)
+                            {
+                                card.Snapshot?.Dispose();
+                                card.Snapshot = snapshot;
+                            }
+                            if (icon is not null)
+                            {
+                                card.Icon?.Dispose();
+                                card.Icon = icon;
+                            }
+                            if (_animating) card.FaceDirty = true;
+                            else { BuildFace(card); Render(); }
+                        }))
+                        {
+                            snapshot?.Dispose();
+                            icon?.Dispose();
+                        }
+                    }
                 }
-                card.Snapshot?.Dispose();
-                card.Snapshot = snapshot;
-                if (_animating)
-                {
-                    // 动画期间绝不重绘卡面：一次 BuildFace 足够让 300ms 里掉十几帧
-                    card.FaceDirty = true;
-                }
-                else
-                {
-                    BuildFace(card);
-                    if (_hot >= 0 && Cards[_hot] == card) Render();
-                }
-            });
-        }, TaskScheduler.Default);
+                finally { CaptureGate.Release(); }
+            }, token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex) { DebugLog.Write("[底栏] 预览加载失败：" + ex.Message); }
     }
 
     // ---------------- 快照 / 图标 ----------------
@@ -1207,8 +1321,8 @@ internal static class DockPreviewHost
         try
         {
             if (window == IntPtr.Zero || !IsWindow(window)) return IntPtr.Zero;
-            var icon = SendMessage(window, WM_GETICON, ICON_SMALL2, IntPtr.Zero);
-            if (icon == IntPtr.Zero) icon = SendMessage(window, WM_GETICON, ICON_SMALL, IntPtr.Zero);
+            var icon = QueryWindowIcon(window, ICON_SMALL2);
+            if (icon == IntPtr.Zero) icon = QueryWindowIcon(window, ICON_SMALL);
             if (icon == IntPtr.Zero) icon = GetClassLongPtr(window, GCLP_HICONSM);
             if (icon == IntPtr.Zero) icon = GetClassLongPtr(window, GCLP_HICON);
             return icon;
@@ -1222,14 +1336,21 @@ internal static class DockPreviewHost
         return GetWindowTextW(window, buffer, buffer.Capacity) > 0 ? buffer.ToString() : "（无标题）";
     }
 
-    private static void ActivateWindow(IntPtr window)
+    private static IntPtr QueryWindowIcon(IntPtr hwnd, int size) =>
+        SendMessageTimeout(hwnd, WM_GETICON, size, IntPtr.Zero, 0x0003 /* SMTO_BLOCK | SMTO_ABORTIFHUNG */,
+            30, out var icon) != IntPtr.Zero ? icon : IntPtr.Zero;
+
+    private static async void ActivateWindow(IntPtr window)
     {
         try
         {
             if (window == IntPtr.Zero || !IsWindow(window)) return;
-            var ok = AppWindows.BringToFront(window);
-            if (!ok) AppWindows.BringToFrontSoon(window);
-            DebugLog.Write($"[底栏] 预览激活 hwnd=0x{window.ToInt64():X} ok={ok}");
+            await DockHost.WindowActions.RunAsync(async token =>
+            {
+                var result = await LaunchService.ActivateWindowAsync(window, token);
+                if (!token.IsCancellationRequested)
+                    DebugLog.Write($"[底栏] 预览激活 hwnd=0x{window.ToInt64():X} ok={result.Success}");
+            });
         }
         catch (Exception ex) { DebugLog.Write("[底栏] 预览激活失败：" + ex.Message); }
     }
@@ -1363,6 +1484,9 @@ internal static class DockPreviewHost
     private const int WM_GETICON = 0x007F;
     private const int WM_MOUSEMOVE = 0x0200;
     private const int WM_MOUSELEAVE = 0x02A3;
+    [DllImport("user32.dll")]
+    private static extern nint GetMessageExtraInfo();
+
     private const int WM_LBUTTONUP = 0x0202;
     private const int WM_MBUTTONUP = 0x0208;
     private const uint WM_CLOSE = 0x0010;
@@ -1403,11 +1527,18 @@ internal static class DockPreviewHost
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(POINT point);
+
+    [DllImport("user32.dll")]
+    private static extern bool ScreenToClient(IntPtr hwnd, ref POINT point);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowTextW(IntPtr hwnd, StringBuilder text, int count);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr SendMessage(IntPtr hwnd, int msg, int wParam, IntPtr lParam);
+    private static extern IntPtr SendMessageTimeout(IntPtr hwnd, int msg, nint wParam, IntPtr lParam,
+        uint flags, uint timeout, out IntPtr result);
 
     [DllImport("user32.dll", EntryPoint = "GetClassLongPtrW")]
     private static extern IntPtr GetClassLongPtr(IntPtr hwnd, int index);

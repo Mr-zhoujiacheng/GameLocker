@@ -25,6 +25,7 @@ public sealed partial class DockPopupWindow : Window
     private const int Gap = 10;
 
     private static DockPopupWindow? _current;
+    private (nint DockHwnd, object Slot)? _folderAnchor;
 
     private readonly List<DockPopupEntry> _entries = [];
     private bool _isArc;
@@ -75,8 +76,17 @@ public sealed partial class DockPopupWindow : Window
         => Show(title, entries, anchorX, screenBottom, arc: false, arcAngle: 0);
 
     /// <summary>弧形布局（文件夹展开）；angle 为扇形张开角度，0 表示竖排一列。</summary>
-    public static void ShowArc(string title, IReadOnlyList<DockPopupEntry> entries, int anchorX, int screenBottom, int arcAngle)
-        => Show(title, entries, anchorX, screenBottom, arc: true, arcAngle: arcAngle);
+    internal static void ShowArc(string title, IReadOnlyList<DockPopupEntry> entries, int anchorX, int screenBottom,
+        int arcAngle, nint dockHwnd, object slot)
+        => Show(title, entries, anchorX, screenBottom, arc: true, arcAngle: arcAngle, folderAnchor: (dockHwnd, slot));
+
+    internal static bool IsFolderOpenFor(nint dockHwnd, object slot)
+        => _current?._folderAnchor is { } anchor && anchor.DockHwnd == dockHwnd && ReferenceEquals(anchor.Slot, slot);
+
+    internal static void HideFolderForDock(nint dockHwnd)
+    {
+        if (_current?._folderAnchor is { } anchor && anchor.DockHwnd == dockHwnd) HideCurrent();
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT
@@ -91,7 +101,8 @@ public sealed partial class DockPopupWindow : Window
     /// 竖排菜单（右键菜单用它）。
     /// 不用 MenuFlyout：底栏是 NOACTIVATE 窗口，WinUI 的 flyout 在这里弹不出来（实测抛异常）。
     /// </summary>
-    public static void ShowMenu(string title, IReadOnlyList<DockPopupEntry> entries, int anchorX, int screenBottom)
+    public static void ShowMenu(string title, IReadOnlyList<DockPopupEntry> entries, int anchorX, int screenBottom,
+        bool scrollable = false)
     {
         try
         {
@@ -103,8 +114,13 @@ public sealed partial class DockPopupWindow : Window
             _current = window;
 
             window.TitleText.Text = title;
-            var (width, height) = window.LayoutMenu();
-            window.MoveTo(anchorX - width / 2, screenBottom - height, width, height);
+            var work = Monitors.At(anchorX, screenBottom).Work;
+            int? availableHeight = scrollable && screenBottom > work.Top ? screenBottom - work.Top : null;
+            var (width, height) = window.LayoutMenu(availableHeight);
+            var x = anchorX - width / 2;
+            if (scrollable && work.Right > work.Left)
+                x = Math.Clamp(x, work.Left, Math.Max(work.Left, work.Right - width));
+            window.MoveTo(x, screenBottom - height, width, height);
             window.Activate();
         }
         catch (Exception ex) { DebugLog.Write("[底栏] 菜单打开失败：" + ex.Message); }
@@ -131,10 +147,12 @@ public sealed partial class DockPopupWindow : Window
     }
 
     /// <summary>竖排菜单布局：每项一行，宽度固定。</summary>
-    private (int Width, int Height) LayoutMenu()
+    private ScrollViewer? _menuScroll;
+
+    private (int Width, int Height) LayoutMenu(int? availableHeight = null)
     {
         const int rowHeight = 34;
-        const int menuWidth = 210;
+        var menuWidth = availableHeight.HasValue ? 280 : 210;
 
         ItemsCanvas.Children.Clear();
         _padButtons.Clear();
@@ -148,8 +166,27 @@ public sealed partial class DockPopupWindow : Window
         ItemsCanvas.Height = _entries.Count * rowHeight;
 
         var scale = Scale;
+        const int chromeHeight = 28 + 34;
+        var contentHeight = _entries.Count * rowHeight;
+        var viewportHeight = availableHeight is int pixels
+            ? Math.Clamp((int)(pixels / scale) - chromeHeight, 1, contentHeight)
+            : contentHeight;
+        if (viewportHeight < contentHeight && ItemsCanvas.Parent is Panel parent)
+        {
+            parent.Children.Remove(ItemsCanvas);
+            _menuScroll = new ScrollViewer
+            {
+                Width = menuWidth + 12,
+                Height = viewportHeight,
+                HorizontalScrollMode = ScrollMode.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = ItemsCanvas
+            };
+            parent.Children.Add(_menuScroll);
+            menuWidth += 12;
+        }
         return ((int)Math.Round((menuWidth + 28) * scale),
-                (int)Math.Round((_entries.Count * rowHeight + 28 + 34) * scale));
+                (int)Math.Round((viewportHeight + chromeHeight) * scale));
     }
 
     private void PlaceMenuRow(int index, int y, int width, int height)
@@ -389,6 +426,14 @@ public sealed partial class DockPopupWindow : Window
         var button = _padButtons[index];
         button.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF));
         button.BorderThickness = new Thickness(2);
+        if (_menuScroll is not null)
+        {
+            var itemTop = Canvas.GetTop(button);
+            var offset = _menuScroll.VerticalOffset;
+            if (itemTop < offset) _menuScroll.ChangeView(null, itemTop, null, true);
+            else if (itemTop + button.Height > offset + _menuScroll.ViewportHeight)
+                _menuScroll.ChangeView(null, itemTop + button.Height - _menuScroll.ViewportHeight, null, true);
+        }
     }
 
     private bool HandleStartMenuGamepad(GamepadButtons buttons)
@@ -436,16 +481,17 @@ public sealed partial class DockPopupWindow : Window
 
     private static void Show(
         string title, IReadOnlyList<DockPopupEntry> entries, int anchorX, int screenBottom,
-        bool arc, int arcAngle)
+        bool arc, int arcAngle, (nint DockHwnd, object Slot)? folderAnchor = null)
     {
+        DockPopupWindow? window = null;
         try
         {
-            _current?.Close();
+            HideCurrent();
             if (entries.Count == 0) return;
 
-            var window = new DockPopupWindow { _isArc = arc };
-            window._entries.AddRange(entries);
+            window = new DockPopupWindow { _isArc = arc, _folderAnchor = folderAnchor };
             _current = window;
+            window._entries.AddRange(entries);
 
             window.TitleText.Text = title;
             var (width, height) = window.Layout(entries.Count, arcAngle);
@@ -454,7 +500,11 @@ public sealed partial class DockPopupWindow : Window
             window.MoveTo(anchorX - width / 2, screenBottom - height, width, height);
             window.Activate();
         }
-        catch (Exception ex) { DebugLog.Write("[底栏] 弹层打开失败：" + ex.Message); }
+        catch (Exception ex)
+        {
+            if (window is not null && ReferenceEquals(_current, window)) HideCurrent();
+            DebugLog.Write("[底栏] 弹层打开失败：" + ex.Message);
+        }
     }
 
     /// <summary>
@@ -618,8 +668,10 @@ public sealed partial class DockPopupWindow : Window
             }
 
             if (entry.Item is not null)
-                await LaunchService.LaunchOrActivateAsync(entry.Item, CancellationToken.None,
-                    SettingsService.Current.DockTrayWake);
+            {
+                var result = await LaunchService.LaunchOrActivateAsync(entry.Item, CancellationToken.None);
+                if (!result.Success) FloatingToastService.Show(result.Message, warning: true);
+            }
             else
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
                 {

@@ -56,7 +56,7 @@ internal static class DockDropTarget
     }
 
     /// <summary>底栏自身窗口 + 它名下的 WinUI 内容桥窗口。</summary>
-    private static List<IntPtr> Candidates(IntPtr dockHwnd)
+    internal static List<IntPtr> Candidates(IntPtr dockHwnd)
     {
         var list = new List<IntPtr> { dockHwnd };
 

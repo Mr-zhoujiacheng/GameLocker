@@ -59,7 +59,9 @@ internal static class GameSwipeService
 
         var dockX = dy < 0 ? startX : endX;
         var dockY = dy < 0 ? startY : endY;
-        var dockHandled = !barHandled && DockHost.IsVisible && dockX >= bounds.Left && dockX < bounds.Right && AtBottom(dockY);
+        var dockDisplay = Monitors.At(dockX, dockY);
+        var dockHandled = !barHandled && DockHost.HasBarOn(dockDisplay.Handle)
+            && dockDisplay.Bounds.Bottom - dockY <= EdgeZone;
         if (!barHandled && !dockHandled) return false;
 
         if (elapsedMs <= MaxDurationMs && Math.Abs(dy) >= SwipeDistance && Math.Abs(dx) < Math.Abs(dy))
@@ -72,6 +74,24 @@ internal static class GameSwipeService
 
         bool AtTop(int y) => y >= bounds.Top && y < bounds.Bottom && y - bounds.Top <= EdgeZone;
         bool AtBottom(int y) => y >= bounds.Top && y < bounds.Bottom && bounds.Bottom - y <= EdgeZone;
+    }
+
+    // A press on the dock itself is owned by the dock rather than the global edge listener.
+    internal static bool TryHideDockFromBar(int startX, int startY, int endX, int endY, long elapsedMs)
+    {
+        if (!SettingsService.Current.SystemEnabled || !GamePresence.InGame || elapsedMs > MaxDurationMs)
+            return false;
+
+        var dy = endY - startY;
+        if (dy < SwipeDistance || Math.Abs(endX - startX) >= dy) return false;
+
+        var start = Monitors.At(startX, startY);
+        var end = Monitors.At(endX, endY);
+        if (start.Handle != end.Handle || !DockHost.HasBarOn(end.Handle) || end.Bounds.Bottom - endY > EdgeZone)
+            return false;
+
+        Dispatch(DockHideRequested, "底栏收起");
+        return true;
     }
 
     private static void Dispatch(Action? handler, string log)

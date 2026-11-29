@@ -7,7 +7,7 @@ public enum SummonEdge { Left, Right, Top, Bottom }
 
 /// <summary>
 /// 平板边缘手势呼出：双通道监听"从屏幕边缘向中心"的滑动即触发呼出。
-/// ① 全局低级鼠标钩子（WH_MOUSE_LL）：捕获鼠标拖动及触摸合成的鼠标消息（桌面/无触摸处理的前台时有效）；
+/// ① 全局低级鼠标钩子（WH_MOUSE_LL）：捕获鼠标拖动，触屏使用原始触摸通道；
 /// ② <see cref="TouchInputHook"/> 提供原始触摸按下和抬起，不受窗口命中测试影响。
 /// 触摸坐标投递到鼠标钩子线程，两通道共用 600ms 冷却。事件在该线程触发，订阅方需 marshal 回 UI 线程。
 /// 仅监听手势；系统边缘滑动策略由设置开关通过独立提权助手管理。
@@ -21,6 +21,8 @@ public sealed class EdgeGestureService : IDisposable
     private const uint WM_QUIT = 0x0012;
     private const uint WM_TOUCH_DOWN = 0x8001;
     private const uint WM_TOUCH_UP = 0x8002;
+    private const uint WM_TOUCH_CANCEL = 0x8003;
+    private const uint WM_DOCK_TOUCH_DOWN = 0x8004;
 
     /// <summary>按下点距边缘在此范围内（物理像素）才视为边缘手势起点</summary>
     private const int EdgeZone = 70;
@@ -132,6 +134,7 @@ public sealed class EdgeGestureService : IDisposable
             }
             TouchInputHook.Down += QueueTouchDown;
             TouchInputHook.Up += QueueTouchUp;
+            TouchInputHook.Cancelled += QueueTouchCancel;
             TouchInputHook.Start();
 
             while (_running && GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0)
@@ -143,6 +146,10 @@ public sealed class EdgeGestureService : IDisposable
                         break;
                     case WM_TOUCH_UP:
                         OnTouchUp(msg.wParam.ToInt32(), msg.lParam.ToInt32());
+                        break;
+                    case WM_TOUCH_CANCEL:
+                    case WM_DOCK_TOUCH_DOWN:
+                        _tDown = false;
                         break;
                     default:
                         TranslateMessage(ref msg);
@@ -157,6 +164,8 @@ public sealed class EdgeGestureService : IDisposable
             _running = false;
             TouchInputHook.Down -= QueueTouchDown;
             TouchInputHook.Up -= QueueTouchUp;
+            TouchInputHook.Cancelled -= QueueTouchCancel;
+            _tDown = false;
             UnhookWindowsHookEx(_hook);
             _hook = 0;
             _threadId = 0;
@@ -164,8 +173,10 @@ public sealed class EdgeGestureService : IDisposable
         }
     }
 
-    private void QueueTouchDown(int x, int y) => QueueTouch(WM_TOUCH_DOWN, x, y);
+    private void QueueTouchDown(int x, int y) => QueueTouch(
+        DockInputHook.SurfaceAt(x, y) != 0 ? WM_DOCK_TOUCH_DOWN : WM_TOUCH_DOWN, x, y);
     private void QueueTouchUp(int x, int y) => QueueTouch(WM_TOUCH_UP, x, y);
+    private void QueueTouchCancel() => QueueTouch(WM_TOUCH_CANCEL, 0, 0);
 
     private void QueueTouch(uint message, int x, int y)
     {
@@ -247,9 +258,13 @@ public sealed class EdgeGestureService : IDisposable
         {
             var info = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
             var msgId = (int)wParam;
+            if (DockInputHook.IsPromotedTouch(info.dwExtraInfo)) return CallNextHookEx(_hook, nCode, wParam, lParam);
 
             if (msgId == WM_LBUTTONDOWN)
             {
+                _tracking = false;
+                if (DockInputHook.SurfaceAt(info.ptX, info.ptY) != 0)
+                    return CallNextHookEx(_hook, nCode, wParam, lParam);
                 // 每次都记起点：抬起时按起点是否在边缘带内，判呼出或收起
                 _downX = info.ptX; _downY = info.ptY;
                 _downAt = Environment.TickCount64;

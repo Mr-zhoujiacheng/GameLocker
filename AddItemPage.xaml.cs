@@ -1,9 +1,11 @@
-﻿using GameLocker.Models;
+using System.Linq;
+using GameLocker.Models;
 using GameLocker.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Navigation;
 using Windows.ApplicationModel.DataTransfer;
@@ -70,8 +72,29 @@ public sealed record ProxyNodeOption(string Value, string Label, int Delay)
 public sealed partial class AddItemPage : Page, ISettingsGamepad
 {
     private Control[] _formControls = [];
+    /// <summary>与 _formControls 平行的分区归属（0 概览 / 1 启动 / 2 外观 / 3 专属 / 4 高级 / -1 无分区）</summary>
+    private int[] _formZones = [];
     private int _formIndex;
     private bool _browsing;
+    /// <summary>文本框编辑态：此时 B 只退出输入，不退出页面</summary>
+    private bool _editingText;
+    /// <summary>卡片栈当前页下标（0=基本 1=专属 2=高级 3=外观）</summary>
+    private int _pageIndex;
+
+    /// <summary>用户是否手动切过页：没切过时前台始终是第一张可见页（外观只待在后面）</summary>
+    private bool _pageSwitchedByUser;
+    /// <summary>当前可见页（首页永远是 0；其余页有内容才出现）</summary>
+    private readonly List<int> _visiblePages = [0];
+    /// <summary>卡片右上角的翻页圆点：只做进度展示，不可聚焦、不可点击</summary>
+    private readonly List<Border> _pageDots = [];
+    /// <summary>是否有未保存的修改（B / 返回时用于守卫）</summary>
+    private bool _dirty;
+    /// <summary>初始化填表期间不记改动</summary>
+    private bool _suppressDirty;
+    private readonly HashSet<Control> _dirtyHooked = [];
+    /// <summary>窄窗口下的等价按键列表：按钮 → 对应手柄键</summary>
+    private readonly Dictionary<Button, GamepadButtons> _mapKeyListButtons = [];
+    private double _lastMapScale = -1;
     private BrowseMode _browseMode;
     private string _currentDir = "";
 
@@ -226,6 +249,10 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     private readonly List<MapZoneUi> _mapZones = [];
 
     /// <summary>手柄图底图在画布中的尺寸（Assets/gamepad-base.png 为 460×311.6，1:1 铺满画布）</summary>
+    /// <summary>前卡顶部内缩量：有后卡时露出后卡的一条头（40），单页时只留常规间距（18）。
+    /// 用来算"卡片底边贴底"所需的最小高度</summary>
+    private double _cardTopInset = 18;
+
     private const double PadCanvasWidth = 460;
 
     private const double PadCanvasHeight = 311.6;
@@ -303,10 +330,17 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         // 页面用手绘光标：控件被自动聚焦时不再画系统焦点框，避免两个框
         // （FocusWithRing 指定的光标控件与文本输入框仍保留焦点框）
         FocusRing.Attach(this);
-        if (Content is Panel root) _glow = SelectionGlow.Attach(root);
+        if (Content is Panel root) _glow = SelectionGlow.Attach(root, SelectionGlow.GlowProfile.Compact);
         _dockAdd = PendingDockAdd;
         PendingDockAdd = false;
         _perfSeparateCardBorder = PerfSeparateCard.BorderBrush;
+        // 用户第一次真实交互（焦点进入 / 指针 / 键盘）之后才开始记录"未保存改动"；手柄在 HandleGamepad 里解除
+        AddHandler(PointerPressedEvent, new PointerEventHandler(OnPagePointerPressed), true);
+        Loaded += (_, _) => WireFieldKeyboardButtons();
+        GotFocus += OnPageGotFocus;
+        KeyDown += (_, _) => _suppressDirty = false;
+        // 触屏滚动指示条：滚动与尺寸变化时重算；滚动停下后再把光标光晕贴一次
+        FormScroll.ViewChanged += (_, _) => OnFormScrollChanged();
         HintBar.HintTapped += key =>
         {
             if (_browsing)
@@ -360,6 +394,8 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         MonSizeMinus.Click += (_, _) => SetMonSizePercent(_monSizePercent - 10);
         MonSizePlus.Click += (_, _) => SetMonSizePercent(_monSizePercent + 10);
         BuildGamepadMapDiagram();
+        // 手柄图随窗口缩放：热区按实际缩放补偿，窄到一定程度改用 2 列按键列表（G12 / G13）
+        GamepadMapViewbox.SizeChanged += (_, _) => RefreshGamepadMapLayout();
         // 屏幕键盘·接管系统键盘是全局设置，从设置读取；回填期间不回写
         _syncingKbTakeOver = true;
         KbTakeOverToggle.IsOn = SettingsService.Current.TakeOverSystemKeyboard;
@@ -389,6 +425,10 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         UpdateOptiFsr4Row();  // 画质提升默认"自动" → 先收起 FSR4 画质档
         UpdateOptiFgRows();   // 帧生成默认关闭 → 先收起输入/输出/倍数三项（内部会重建手柄导航序列）
 
+        // 概览卡摘要：名称/类型/大小/颜色变化时刷新（分区卡头部右侧）
+        foreach (var kindRadio in new[] { AppRadio, UrlRadio, FolderRadio })
+            foreach (var sizeRadio in new[] { SmallSizeRadio, WideSizeRadio, LargeSizeRadio })
+    
         // 排版自适应：窗口宽度变化（侧边栏 ↔ 全屏/居中）时重算表单宽度并居中，三种模式排版一致
         FormScroll.SizeChanged += (_, _) => LayoutForm();
         Loaded += (_, _) =>
@@ -406,13 +446,48 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     private void LayoutForm()
     {
         if (FormHost is null || FormPanel is null || FormScroll is null) return;
+        MigrateWidgetNameBox();
         var avail = FormScroll.ViewportWidth;   // 已扣除 ScrollViewer 的 Padding
         if (avail <= 0) return;
         FormHost.Width = avail;
-        FormPanel.Width = Math.Min(FormMaxWidth, avail);
+        // 三档响应式（T6）：窄侧栏收紧间距；常规 640；宽窗口放宽到 720，触屏更好点
+        var maxWidth = avail >= 1000 ? 720 : FormMaxWidth;
+        FormPanel.Spacing = avail < 520 ? 12 : 16;
+        FormPanel.Width = Math.Min(maxWidth, avail);
         LayoutOptiCaptureOptions(FormPanel.Width);
-        // 保存按钮与表单同宽居中：窄窗口下占满可用宽（与原样式一致的大按钮），宽窗口下不超过表单宽
-        SaveButton.Width = FormPanel.Width;
+        // 卡片底边统一"贴到底"：内容不够高时也撑满可视区（像外观页那样一直到底部），
+        // 内容更多时卡片自然变高、交给外层滚动（MinHeight 不封顶）
+        var viewport = FormScroll.ViewportHeight;
+        if (viewport > 120)
+            CardFront.MinHeight = Math.Max(240, viewport - _cardTopInset);
+        // 保存按钮 + 两侧 LT/RT 键帽整体与表单同宽
+        UpdateFooterActionsWidth();
+    }
+
+    // ---- 程序路径行拖放（T7）：把 exe / 文件夹直接拖进来当启动目标 ----
+
+    private void OnTargetDragOver(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        e.DragUIOverride.Caption = "拖进来作为启动目标";
+        e.DragUIOverride.IsCaptionVisible = true;
+    }
+
+    private async void OnTargetDrop(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        try
+        {
+            var items = await e.DataView.GetStorageItemsAsync();
+            var path = items.FirstOrDefault()?.Path;
+            if (string.IsNullOrEmpty(path)) return;
+            if (Directory.Exists(path)) FolderRadio.IsChecked = true;
+            else AppRadio.IsChecked = true;
+            TargetBox.Text = path;
+            MarkDirty();
+        }
+        catch { /* 虚拟项目等读不到路径时忽略 */ }
     }
 
     /// <summary>八个磁贴颜色单选（Tag=#RRGGBB）+ 无颜色（Tag=none）</summary>
@@ -505,6 +580,8 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     private void RebuildFormControls()
     {
         var vis = Microsoft.UI.Xaml.Visibility.Visible;
+        // 先按当前内容刷新卡片栈（页显隐 / 标题 / 圆点），下面的序列才能拿到最新的圆点
+        RefreshPages();
         var list = new List<Control>();
         if (NameBox.Visibility == vis) list.Add(NameBox);
         // 路径 + 浏览（手柄映射/小组件/磁贴组编辑时整块隐藏，按容器判定）
@@ -661,6 +738,8 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         {
             foreach (var zone in _mapZones)
                 list.Add(zone.Hit);
+            // 窄窗口等价列表：每一行也是可聚焦按钮
+            if (GamepadMapKeyList.Visibility == vis) list.AddRange(_mapKeyListButtons.Keys);
             if (GamepadMapEditor.Visibility == vis)
             {
                 list.Add(GamepadMapKeyRadio);
@@ -731,17 +810,530 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             list.Add(CoverButton);
             if (CoverClearButton.Visibility == vis) list.Add(CoverClearButton);
         }
-        list.Add(SaveButton);
+        // 保存按钮不进手柄导航序列：手柄保存走 X 键，方向键停在页面最后一项
+
+        // 父级被折叠（例如卡片切走的那一页）时，控件自身的 Visibility 仍是 Visible，必须按祖先判定
+        list = list.Where(IsEffectivelyShown).ToList();
 
         // 重建后按"控件引用"回填光标下标：列表顺序变化/条目增减都不会让光标跳到别的控件
         var prev = _formControls is { Length: > 0 } && _formIndex >= 0 && _formIndex < _formControls.Length
             ? _formControls[_formIndex] : null;
         _formControls = list.ToArray();
+        _formZones = new int[_formControls.Length];
+        for (var i = 0; i < _formControls.Length; i++)
+            _formZones[i] = ZoneOf(_formControls[i]);
         if (prev is not null)
         {
             var i = Array.IndexOf(_formControls, prev);
             _formIndex = i >= 0 ? i : Math.Clamp(_formIndex, 0, _formControls.Length - 1);
         }
+
+        HookDirtyTracking();
+        // 内容高度变了 → 滚动指示条长度/位置跟着变
+        // 模板里的键盘按钮：布局完成后挂一次 Click（重复调用幂等）
+        DispatcherQueue.TryEnqueue(WireFieldKeyboardButtons);
+        // 新出现的输入框也补上键盘图标
+    }
+
+    /// <summary>给新出现的控件挂"有改动"监听（每控件只挂一次）；初始化填表期间由 _suppressDirty 屏蔽</summary>
+    private void HookDirtyTracking()
+    {
+        foreach (var control in _formControls)
+        {
+            if (!_dirtyHooked.Add(control)) continue;
+            switch (control)
+            {
+                case TextBox tb: tb.TextChanged += (_, _) => MarkDirty(); break;
+                case ComboBox cb: cb.SelectionChanged += (_, _) => MarkDirty(); break;
+                case ToggleSwitch ts: ts.Toggled += (_, _) => MarkDirty(); break;
+                case ToggleButton tgb:
+                    tgb.Checked += (_, _) => MarkDirty();
+                    tgb.Unchecked += (_, _) => MarkDirty();
+                    break;
+                // 页脚两侧键帽不改数据，不算改动
+                case Button btn when ReferenceEquals(btn, PrevCardButton) || ReferenceEquals(btn, NextCardButton):
+                    break;
+                case Button btn: btn.Click += (_, _) => MarkDirty(); break;
+            }
+        }
+    }
+
+    private void MarkDirty()
+    {
+        if (_suppressDirty || _dirty) return;
+        _dirty = true;
+        UpdateFooterStatus();
+        UpdateSaveButtonState();
+    }
+
+    /// <summary>控件及其所有祖先都可见（折叠页/折叠行里的控件不能进导航序列）</summary>
+    private static bool IsEffectivelyShown(Control control)
+    {
+        for (DependencyObject? node = control; node is not null;
+             node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+        {
+            if (node is FrameworkElement fe && fe.Visibility != Microsoft.UI.Xaml.Visibility.Visible) return false;
+            if (node is Page) break;
+        }
+        return true;
+    }
+
+    /// <summary>光标落在输入框时用它自己的描边表示（外面不再套一圈粗白圈，避免双框）</summary>
+    private void HighlightTextBox(TextBox? box)
+    {
+        if (_accentTextBox is not null && !ReferenceEquals(_accentTextBox, box))
+        {
+            _accentTextBox.BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                Windows.UI.Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
+            _accentTextBox.BorderThickness = new Thickness(1);
+        }
+        _accentTextBox = box;
+        if (box is not null)
+        {
+            box.BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                Windows.UI.Color.FromArgb(0x7F, 0xBB, 0xD8, 0xFF));
+            box.BorderThickness = new Thickness(1.5);
+        }
+    }
+
+    private TextBox? _accentTextBox;
+
+    /// <summary>给输入框模板里的键盘图标按钮挂 Click（模板不能直接绑事件，运行时补挂；幂等）</summary>
+    private void WireFieldKeyboardButtons()
+    {
+        foreach (var button in FindDescendants<Button>(FormPanel))
+        {
+            if (button.Name != "FieldKeyboardButton" || (button.Tag as string) == "wired") continue;
+            button.Tag = "wired";
+            button.Click += (s, _) =>
+            {
+                if (s is not Button b) return;
+                for (var node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(b);
+                     node is not null;
+                     node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+                {
+                    if (node is TextBox box)
+                    {
+                        box.Focus(FocusState.Programmatic);
+                        break;
+                    }
+                }
+                OnScreenKeyboard.Toggle(dockRight: true, qwerty: true, KeyboardMode.Full);
+            };
+        }
+    }
+
+    private static IEnumerable<T> FindDescendants<T>(DependencyObject root) where T : DependencyObject
+    {
+        var count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is T hit) yield return hit;
+            foreach (var nested in FindDescendants<T>(child)) yield return nested;
+        }
+    }
+
+    /// <summary>页面级指针按下：解除改动屏蔽；点在输入框的键盘图标上则调起屏幕键盘</summary>
+    private void OnPagePointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        _suppressDirty = false;
+        // 模板里的按钮不能直接绑事件：这里顺着 OriginalSource 往上找"键盘图标"按钮
+        for (var node = e.OriginalSource as DependencyObject; node is not null;
+             node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+        {
+            if (node is Button { Name: "FieldKeyboardButton" } button)
+            {
+                for (var up = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(button);
+                     up is not null;
+                     up = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(up))
+                {
+                    if (up is TextBox box)
+                    {
+                        box.Focus(FocusState.Programmatic);
+                        break;
+                    }
+                }
+                return;   // 开关键盘交给 Click（抬起）处理，避免"按下开、抬起关"
+            }
+            if (node is TextBox || node is Page) break;
+        }
+    }
+
+    /// <summary>焦点进入：解除改动屏蔽；文本框获焦（触屏点进来）时把该行滚到视口上三分之一，
+    /// 给系统软键盘留出空间（T5）</summary>
+    private void OnPageGotFocus(object sender, RoutedEventArgs e)
+    {
+        _suppressDirty = false;
+        if (e.OriginalSource is not TextBox box) return;
+        try
+        {
+            var p = box.TransformToVisual(FormScroll).TransformPoint(new Windows.Foundation.Point(0, 0));
+            var target = FormScroll.VerticalOffset + p.Y - FormScroll.ViewportHeight / 3;
+            FormScroll.ChangeView(null, Math.Clamp(target, 0, FormScroll.ScrollableHeight), null, false);
+        }
+        catch { }
+    }
+
+    // ---- 滚动时刷新光标（不再画滚动指示条）----
+
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _scrollSettleTimer;
+
+    /// <summary>滚动停稳后把光标重贴一次（早期 ViewChanged 拿不到最终偏移）</summary>
+    private void OnFormScrollChanged()
+    {
+        if (_scrollSettleTimer is null)
+        {
+            _scrollSettleTimer = DispatcherQueue.CreateTimer();
+            _scrollSettleTimer.IsRepeating = false;
+            _scrollSettleTimer.Tick += (_, _) => _glow?.Refresh();
+        }
+        _scrollSettleTimer.Stop();
+        _scrollSettleTimer.Interval = TimeSpan.FromMilliseconds(140);
+        _scrollSettleTimer.Start();
+    }
+
+    /// <summary>页脚状态行：确认态 / 编辑态 / 有改动 三选一（都为空时整行收起，页脚保持原高）</summary>
+    private void UpdateFooterStatus()
+    {
+        // 页脚不再显示任何状态文字：未保存状态由保存按钮自身表达，编辑态只看输入框光标
+    }
+
+    /// <summary>保存按钮自身兼作状态灯：无改动=绿色"保存"，有改动=黄色"未保存"</summary>
+    private void UpdateSaveButtonState()
+    {
+        if (SaveButton is null || SaveText is null) return;
+        var dirty = _dirty;
+        SaveText.Text = dirty ? "未保存" : "保存";
+        SaveIcon.Glyph = dirty ? "\uE7BA" : "\uE74E";   // 警告图标 / 保存图标
+        var fg = Windows.UI.Color.FromArgb(0xFF, dirty ? (byte)0xFF : (byte)0xB9, dirty ? (byte)0xE9 : (byte)0xF6, dirty ? (byte)0xA3 : (byte)0xCA);
+        var bg = Windows.UI.Color.FromArgb(0x33, dirty ? (byte)0xE3 : (byte)0x43, dirty ? (byte)0xB3 : (byte)0xC4, dirty ? (byte)0x41 : (byte)0x63);
+        var border = Windows.UI.Color.FromArgb(0x66, dirty ? (byte)0xE3 : (byte)0x43, dirty ? (byte)0xB3 : (byte)0xC4, dirty ? (byte)0x41 : (byte)0x63);
+        // 颜色铺在整条上（含两端 LT/RT），整条才是"一个按钮"；内层保存区保持透明
+        FooterSaveBar.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(bg);
+        FooterSaveBar.BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(border);
+        SaveButton.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        SaveButton.BorderThickness = new Thickness(0);
+        SaveText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(fg);
+        SaveIcon.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(fg);
+    }
+
+    /// <summary>页面容器（卡片栈的一页一张内容）</summary>
+    private StackPanel[] PageBodies => [PageBasic, SectionExtraBody, SectionAdvancedBody, SectionLookBody];
+
+    /// <summary>控件所属页（用于方向导航的"同页优先"屏障）</summary>
+    private int ZoneOf(Control control)
+    {
+        var pages = PageBodies;
+        for (var i = 0; i < pages.Length; i++)
+            if (IsInsidePanel(control, pages[i])) return i;
+        return -1;
+    }
+
+    // ---- 卡片栈（基本 / 外观 / 专属 / 高级，一次只在前台放一张）----
+
+    /// <summary>刷新卡片栈：有内容的页才显示；当前页失效回第一页；标题与圆点同步</summary>
+    private void RefreshPages()
+    {
+        var pages = PageBodies;
+        var vis = Microsoft.UI.Xaml.Visibility.Visible;
+
+        MigrateWidgetNameBox();
+
+        _visiblePages.Clear();
+        // "基本"页（名称 + 启动与来源）只有普通项目才有
+        if (!_isWidget) _visiblePages.Add(0);
+        for (var i = 1; i < pages.Length; i++)
+        {
+            var any = pages[i].Children.Any(c => c is UIElement el && el.Visibility == vis);
+            // 小组件的名称框被挪进了专属页：即使别的专属项都隐藏，这一页也要在（否则改不了名字）
+            if (i == 1 && ReferenceEquals(NameBox.Parent, pages[1])) any = true;
+            if (any) _visiblePages.Add(i);
+        }
+        if (!_pageSwitchedByUser || !_visiblePages.Contains(_pageIndex)) _pageIndex = _visiblePages[0];
+        ApplyPageState();
+    }
+
+    /// <summary>把当前页号应用到界面：内容显隐、标题、圆点、后卡边缘</summary>
+    private void ApplyPageState()
+    {
+        var pages = PageBodies;
+        var vis = Microsoft.UI.Xaml.Visibility.Visible;
+        var col = Microsoft.UI.Xaml.Visibility.Collapsed;
+        for (var i = 0; i < pages.Length; i++)
+            pages[i].Visibility = i == _pageIndex ? vis : col;
+        CardTitle.Text = PageTitleOf(_pageIndex);
+        BuildPageDots();
+        // 后卡：露出"下一张"的标题当背影；只有一页时整张后卡收起，前卡也回到常规上边距
+        var stacked = _visiblePages.Count > 1;
+        CardBack.Visibility = stacked ? vis : col;
+        _cardTopInset = stacked ? 40 : 18;
+        CardFront.Margin = new Thickness(0, _cardTopInset, 0, 0);
+        var backPage = BackCardPage();
+        if (stacked && backPage >= 0) CardBackTitle.Text = PageTitleOf(backPage);
+        if (FormScroll.ViewportHeight > 120)
+            CardFront.MinHeight = Math.Max(240, FormScroll.ViewportHeight - _cardTopInset);
+        UpdateFooterActionsWidth();
+    }
+
+    /// <summary>页脚保存条：与表单同宽；卡片多于一张时两端显示 LT / RT 键帽</summary>
+    private void UpdateFooterActionsWidth()
+    {
+        if (FooterSaveBar is null || SaveButton is null) return;
+        var vis = Microsoft.UI.Xaml.Visibility.Visible;
+        var col = Microsoft.UI.Xaml.Visibility.Collapsed;
+        var stacked = _visiblePages.Count > 1;
+        PrevCardButton.Visibility = stacked ? vis : col;
+        NextCardButton.Visibility = stacked ? vis : col;
+        if (FormPanel.Width > 0)
+            FooterSaveBar.Width = FormPanel.Width;
+    }
+
+    /// <summary>后卡代表哪一页：当前页的下一张（到末尾回到第一张），没有后卡时返回 -1</summary>
+    private int BackCardPage()
+    {
+        if (_visiblePages.Count <= 1) return -1;
+        var at = _visiblePages.IndexOf(_pageIndex);
+        if (at < 0) return -1;
+        return _visiblePages[(at + 1) % _visiblePages.Count];
+    }
+
+    /// <summary>小组件的"基本"页只有名称框：把名称框挪到专属页顶部，"基本"页整页去掉（幂等）</summary>
+    private void MigrateWidgetNameBox()
+    {
+        if (!_isWidget) return;
+        if (ReferenceEquals(NameBox.Parent, SectionExtraBody)) return;
+        if (!ReferenceEquals(NameBox.Parent, PageBasic)) return;
+        PageBasic.Children.Remove(NameBox);
+        SectionExtraBody.Children.Insert(0, NameBox);
+    }
+
+    /// <summary>页标题（专属页跟着磁贴类型变）</summary>
+    private string PageTitleOf(int page) => page switch
+    {
+        0 => "基本",
+        1 => ExtraSectionName(),
+        2 => "高级",
+        _ => "外观"
+    };
+
+    /// <summary>按可见页画圆点：当前页是长条、其余是圆点；纯展示，不接收焦点与点击</summary>
+    private void BuildPageDots()
+    {
+        // 页集合没变就不重建，避免无谓的重建；页数变化时整组重画
+        var same = _pageDots.Count == _visiblePages.Count;
+        if (same)
+        {
+            for (var i = 0; i < _visiblePages.Count; i++)
+                if (!ReferenceEquals((string?)_pageDots[i].Tag, _visiblePages[i].ToString()))
+                { same = false; break; }
+        }
+        if (!same)
+        {
+            PageDots.Children.Clear();
+            _pageDots.Clear();
+        }
+        if (_visiblePages.Count <= 1) { PageDots.Children.Clear(); _pageDots.Clear(); return; }
+        if (!same)
+        {
+            foreach (var page in _visiblePages)
+            {
+                var dot = new Border
+                {
+                    Width = 8,
+                    Height = 8,
+                    CornerRadius = new CornerRadius(4),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    IsHitTestVisible = false,
+                    Tag = page.ToString(),
+                    Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                        Windows.UI.Color.FromArgb(0x59, 0xFF, 0xFF, 0xFF))
+                };
+                PageDots.Children.Add(dot);
+                _pageDots.Add(dot);
+            }
+        }
+        for (var i = 0; i < _pageDots.Count && i < _visiblePages.Count; i++)
+        {
+            var current = _visiblePages[i] == _pageIndex;
+            _pageDots[i].Width = current ? 18 : 8;
+            _pageDots[i].Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(current
+                ? Windows.UI.Color.FromArgb(0xFF, 0xBB, 0xD8, 0xFF)
+                : Windows.UI.Color.FromArgb(0x59, 0xFF, 0xFF, 0xFF));
+        }
+    }
+
+    private bool _pageSwitching;
+
+    /// <summary>切到指定页：卡片先向一侧滑出（旧页退场），换页后从另一侧滑入（新页进场）</summary>
+    private void SwitchPage(int page)
+    {
+        if (_pageSwitching || !_visiblePages.Contains(page) || page == _pageIndex) return;
+        _pageSwitchedByUser = true;
+        var from = _visiblePages.IndexOf(_pageIndex);
+        var to = _visiblePages.IndexOf(page);
+        if (from < 0 || to < 0) return;
+        _ = AnimatePageSwitchAsync(page, to > from ? 1 : -1);
+    }
+
+    private async Task AnimatePageSwitchAsync(int page, int dir)
+    {
+        _pageSwitching = true;
+        EndTextEditing(focusCursor: false);   // 正在输入时切页：先把键盘焦点收回来
+        _glow?.Hide();                        // 旧卡的光标不要留到新卡上
+        HighlightTextBox(null);
+        try
+        {
+            await RunStoryboardAsync(BuildCardStoryboard(dir, outgoing: true));
+            _pageIndex = page;
+            ApplyPageState();
+            RebuildFormControls();
+            FormScroll.ChangeView(null, 0, null, true);
+            await RunStoryboardAsync(BuildCardStoryboard(dir, outgoing: false));
+            for (var i = 0; i < _formControls.Length; i++)
+            {
+                if (ZoneOf(_formControls[i]) != page) continue;
+                _formIndex = i;
+                FocusForm(i);
+                break;
+            }
+        }
+        finally
+        {
+            CardTransform.TranslateX = 0;
+            CardTransform.ScaleX = 1;
+            CardTransform.ScaleY = 1;
+            CardFront.Opacity = 1;
+            CardBackTransform.Y = 0;
+            _pageSwitching = false;
+        }
+    }
+
+    /// <summary>卡片切换动画：出=向对侧滑出 + 微缩 + 淡出，后卡轻轻上浮；入=从另一侧滑回 + 还原</summary>
+    private Storyboard BuildCardStoryboard(int dir, bool outgoing)
+    {
+        var sb = new Storyboard();
+        var ease = new CubicEase { EasingMode = outgoing ? EasingMode.EaseIn : EasingMode.EaseOut };
+        var ms = outgoing ? 150 : 220;
+        var dx = 46 * dir;
+        // 旧卡：往侧后方沉下去（下移 + 微缩 + 淡出）；新卡：从下方抬起来归位
+        AddAnim(sb, CardTransform, "TranslateX", outgoing ? 0 : dx, outgoing ? -dx : 0, ms, ease);
+        AddAnim(sb, CardTransform, "TranslateY", outgoing ? 0 : -26, outgoing ? 30 : 0, ms, ease);
+        AddAnim(sb, CardTransform, "ScaleX", outgoing ? 1 : 0.95, outgoing ? 0.95 : 1, ms, ease);
+        AddAnim(sb, CardTransform, "ScaleY", outgoing ? 1 : 0.95, outgoing ? 0.95 : 1, ms, ease);
+        AddAnim(sb, CardFront, "Opacity", outgoing ? 1 : 0, outgoing ? 0 : 1, ms, ease);
+        // 后卡不往上抬（往上会被标题栏/滚动区裁掉），改成轻微下沉再归位
+        AddAnim(sb, CardBackTransform, "Y", outgoing ? 0 : 10, outgoing ? 10 : 0, ms, ease);
+        return sb;
+    }
+
+    private static void AddAnim(Storyboard sb, DependencyObject target, string property,
+        double from, double to, int ms, EasingFunctionBase ease)
+    {
+        var animation = new DoubleAnimation
+        {
+            From = from,
+            To = to,
+            Duration = new Duration(TimeSpan.FromMilliseconds(ms)),
+            EasingFunction = ease,
+            EnableDependentAnimation = true
+        };
+        Storyboard.SetTarget(animation, target);
+        Storyboard.SetTargetProperty(animation, property);
+        sb.Children.Add(animation);
+    }
+
+    private static Task RunStoryboardAsync(Storyboard sb)
+    {
+        var tcs = new TaskCompletionSource<bool>();
+        void Done(object? sender, object e)
+        {
+            sb.Completed -= Done;
+            tcs.TrySetResult(true);
+        }
+        sb.Completed += Done;
+        sb.Begin();
+        return tcs.Task;
+    }
+    /// <summary>点上面露出的后卡：切到它代表的那一页（所以来回点就能来回切）</summary>
+    private void OnCardBackClick(object sender, RoutedEventArgs e)
+    {
+        var target = BackCardPage();
+        if (target >= 0) SwitchPage(target);
+    }
+
+    /// <summary>相邻页切换（LT/RT、键帽点按、左右滑动、点后卡共用）：到头就停，不循环</summary>
+    /// <summary>相邻页切换（LT/RT、键帽点按、左右滑动共用）：到头就停，不循环</summary>
+    private void SwitchPageRelative(int delta)
+    {
+        var at = _visiblePages.IndexOf(_pageIndex);
+        if (at < 0) return;
+        var next = at + delta;
+        if (next < 0 || next >= _visiblePages.Count) return;
+        SwitchPage(_visiblePages[next]);
+    }
+
+    private void OnPrevCardClick(object sender, RoutedEventArgs e) => SwitchPageRelative(-1);
+
+    private void OnNextCardClick(object sender, RoutedEventArgs e) => SwitchPageRelative(1);
+
+    /// <summary>左右滑动卡片切页（触摸 / 触控笔）</summary>
+    private void OnCardSwipe(object sender, ManipulationCompletedRoutedEventArgs e)
+    {
+        var dx = e.Cumulative.Translation.X;
+        if (Math.Abs(dx) < 56) return;
+        var at = _visiblePages.IndexOf(_pageIndex);
+        if (at < 0) return;
+        var next = dx < 0 ? at + 1 : at - 1;
+        if (next < 0 || next >= _visiblePages.Count) return;
+        SwitchPage(_visiblePages[next]);
+    }
+
+
+    /// <summary>控件（按导航目标）是否落在指定页容器内</summary>
+    private bool IsInsidePanel(Control control, DependencyObject section)
+    {
+        for (var node = FormNavigationTarget(control) as DependencyObject;
+             node is not null;
+             node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+        {
+            if (ReferenceEquals(node, section)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>专属设置分区标题跟着磁贴类型走（小黄鸭 / 性能监控 / 手柄映射……）</summary>
+    private string ExtraSectionName()
+    {
+        if (!_isWidget) return "专属设置";
+        var kind = _editing?.WidgetKind ?? WidgetKind.Music;
+        return kind switch
+        {
+            WidgetKind.Music => "音乐组件",
+            WidgetKind.Photos => "图片组",
+            WidgetKind.Wallpaper => "壁纸",
+            WidgetKind.Mapping => "按键映射",
+            WidgetKind.Trainer => "修改器",
+            WidgetKind.Backup => "存档备份",
+            WidgetKind.GamepadMap => "手柄映射",
+            WidgetKind.OptiScaler => "小黄鸭",
+            WidgetKind.LosslessScaling => "小黄鸭",
+            WidgetKind.Drawer => "磁贴抽屉",
+            WidgetKind.System => "系统面板",
+            WidgetKind.Performance => "性能控制",
+            WidgetKind.Monitor => "性能监控",
+            WidgetKind.FileTransfer => "文件传输",
+            WidgetKind.Keyboard => "屏幕键盘",
+            WidgetKind.Clash => "小猫咪",
+            WidgetKind.ScreenTranslate => "屏幕翻译",
+            WidgetKind.DownloadMode => "下载模式",
+            WidgetKind.Foreground => "前台监测",
+            WidgetKind.RecycleBin => "回收站",
+            WidgetKind.Settings => "设置",
+            WidgetKind.Weather => "天气",
+            WidgetKind.Power => "电源",
+            _ => "专属设置"
+        };
     }
 
     /// <summary>系统小组件：按位掩码勾选"显示的项目"（bit = 面板项序号）</summary>
@@ -1145,6 +1737,9 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     {
         base.OnNavigatedTo(e);
         _formIndex = 0;
+        _suppressDirty = true;   // 下面填表过程不算"用户改动"
+        _dirty = false;
+        _pageSwitchedByUser = false;   // 每次进来都从第一张卡开始（外观留在后面）
         // 弹窗提示条始终使用可点按的胶囊样式（表单、浏览两种模式保持一致）
         HintBar.TouchMode = true;
         HintBar.SetHints("DPAD:选择|A:确认/切换|X:保存|B:返回");
@@ -1222,11 +1817,16 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         RebuildFormControls(); // 导航序列只含有效可见控件，并按页面视觉顺序排列
         _formIndex = 0;        // 最上面的第一个可聚焦控件（手柄映射编辑时=手柄图上的 LT 热区）
         FocusForm(_formIndex);
+        // 初始化填表结束：从这里开始任何改动才算"未保存"
+        _dirty = false;
+        UpdateFooterStatus();
+        UpdateSaveButtonState();
     }
 
     /// <summary>手柄按键（MainWindow 转发，已在 UI 线程）</summary>
     public void HandleGamepad(GamepadButtons buttons)
     {
+        _suppressDirty = false;   // 手柄开始操作 → 之后的改动都算用户改动
         if (_browsing) HandleBrowse(buttons);
         else HandleForm(buttons);
     }
@@ -1238,6 +1838,26 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         // OptiScaler 下拉展开中：方向键在选项内移动，A 确认，B/Select 取消（不走表单导航）
         if (_openCombo != null) { HandleOpenCombo(b); return; }
 
+        // LT / RT：上一张 / 下一张卡片（与左右滑动、圆点、页脚键帽等价）
+        if (b.HasFlag(GamepadButtons.LeftTrigger)) { SwitchPageRelative(-1); return; }
+        if (b.HasFlag(GamepadButtons.RightTrigger)) { SwitchPageRelative(1); return; }
+
+        // 文本框编辑态：B 只退出输入（不退出页面、不丢修改），X 直接保存，方向键退出编辑并移动光标
+        if (_editingText)
+        {
+            if (b.HasFlag(GamepadButtons.B) || b.HasFlag(GamepadButtons.View))
+            {
+                EndTextEditing(focusCursor: true);
+                return;
+            }
+            if (b.HasFlag(GamepadButtons.X)) { EndTextEditing(focusCursor: false); _ = SaveAsync(); return; }
+            if (b.HasFlag(GamepadButtons.A)) return;
+            var isDPad = b.HasFlag(GamepadButtons.DPadUp) || b.HasFlag(GamepadButtons.DPadDown)
+                || b.HasFlag(GamepadButtons.DPadLeft) || b.HasFlag(GamepadButtons.DPadRight);
+            if (!isDPad) return;
+            EndTextEditing(focusCursor: false);   // 退出编辑后继续走下面的方向导航
+        }
+
         if (b.HasFlag(GamepadButtons.DPadUp)) MoveRow(-1);
         else if (b.HasFlag(GamepadButtons.DPadDown)) MoveRow(1);
         else if (b.HasFlag(GamepadButtons.DPadLeft)) MoveCol(-1);
@@ -1247,6 +1867,26 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         else if (b.HasFlag(GamepadButtons.X)) _ = SaveAsync();
         else if (b.HasFlag(GamepadButtons.B) || b.HasFlag(GamepadButtons.View))
             Cancel();
+    }
+
+    /// <summary>进入文本编辑态：页脚左侧提示"B 完成输入"，此时 B 不再退出页面</summary>
+    private void BeginTextEditing()
+    {
+        _editingText = true;
+        UpdateFooterStatus();
+    }
+
+    /// <summary>退出文本编辑态（focusCursor=true 时把光标框还原到当前行）</summary>
+    private void EndTextEditing(bool focusCursor)
+    {
+        if (!_editingText) return;
+        _editingText = false;
+        UpdateFooterStatus();
+        // 把实际键盘焦点从文本框收回页面，否则退出编辑后打字仍会写进输入框
+        IsTabStop = true;
+        UseSystemFocusVisuals = false;
+        Focus(FocusState.Programmatic);
+        if (focusCursor && _formIndex >= 0 && _formIndex < _formControls.Length) FocusForm(_formIndex);
     }
 
     private void MoveForm(int delta)
@@ -1272,12 +1912,14 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     private void MoveDirection(int dx, int dy)
     {
         if (_formControls.Length == 0) return;
+
         if (!TryRect(_formControls[_formIndex], out var cr)) { MoveForm(dx != 0 ? dx : dy); return; }
 
         var curX = cr.X + cr.Width / 2;
         var curY = cr.Y + cr.Height / 2;
         var horizontal = dx != 0;
         var sign = horizontal ? dx : dy;
+        var currentZone = _formZones.Length == _formControls.Length ? _formZones[_formIndex] : -1;
 
         var best = -1;
         var bestScore = double.MaxValue;
@@ -1286,7 +1928,6 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         for (var i = 0; i < _formControls.Length; i++)
         {
             if (i == _formIndex) continue;
-            if (ReferenceEquals(_formControls[i], SaveButton)) continue;
             if (!TryRect(_formControls[i], out var r)) continue; // 折叠/未布局控件自动跳过
 
             var cx = r.X + r.Width / 2;
@@ -1307,7 +1948,10 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
                 : Math.Min(cr.X + cr.Width, r.X + r.Width) - Math.Max(cr.X, r.X);
             var crossGap = crossOverlap > 0 ? 0 : -crossOverlap;
 
-            var score = Math.Max(0, edge) + crossGap * 3;
+            // 分区屏障：同区候选优先（跨区加一个大惩罚，只有该方向没有同区控件时才会跨区）
+            var zonePenalty = currentZone >= 0 && _formZones[i] != currentZone ? 600 : 0;
+
+            var score = Math.Max(0, edge) + crossGap * 3 + zonePenalty;
             if (score < bestScore - 0.001 ||
                 (Math.Abs(score - bestScore) <= 0.001 && centerDelta < bestPrimary))
             {
@@ -1319,13 +1963,9 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
 
         if (best >= 0) { _formIndex = best; FocusForm(best); return; }
 
-        // 找不到候选：向下（含右下方）兜底到页脚保存按钮，其余方向不移动
-        if (dy > 0)
-        {
-            var saveIdx = Array.IndexOf(_formControls, SaveButton);
-            if (saveIdx >= 0 && saveIdx != _formIndex) { _formIndex = saveIdx; FocusForm(saveIdx); }
-        }
+        // 找不到候选就停在原地（保存按钮不在导航序列里）
     }
+
 
     /// <summary>整行开关以外层卡片作为导航范围，避免右侧小开关被向下导航跳过。</summary>
     private FrameworkElement FormNavigationTarget(Control control) =>
@@ -1336,9 +1976,11 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         rect = default;
         var target = FormNavigationTarget(c);
         if (target.ActualWidth <= 0 || target.ActualHeight <= 0) return false;
+        // 统一换到页面根坐标：吸顶导航胶囊在滚动区之外，只有同一个参照系才能和表单项比较上下关系
+        var frame = Content as FrameworkElement ?? FormPanel;
         try
         {
-            rect = target.TransformToVisual(FormPanel)
+            rect = target.TransformToVisual(frame)
                      .TransformBounds(new Windows.Foundation.Rect(0, 0, target.ActualWidth, target.ActualHeight));
             return true;
         }
@@ -1610,7 +2252,10 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         switch (_formControls[_formIndex])
         {
             case TextBox tb:
-                FocusRing.FocusWithRing(tb); // 弹出输入法后可物理键盘输入
+                BeginTextEditing();           // B 只退出输入，不退出页面
+                FocusRing.FocusWithRing(tb);  // 弹出输入法后可物理键盘输入
+                // 手柄 A 也要能叫出屏幕键盘（已经开着就不再切换，避免一按就关）
+                if (!OnScreenKeyboard.IsVisible) OnScreenKeyboard.Toggle(dockRight: true, qwerty: true, KeyboardMode.Full);
                 break;
             // OptiScaler 下拉框：A 键展开选项列表（展开后由 HandleOpenCombo 接管按键）
             case ComboBox cb:
@@ -1628,6 +2273,10 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             // 手柄映射：手柄图上的按键热区（A 键即选中该键并展开其编辑面板）
             case Button btn0 when _mapZones.Any(z => ReferenceEquals(z.Hit, btn0)):
                 SelectGamepadMapSource(_mapZones.First(z => ReferenceEquals(z.Hit, btn0)).Button);
+                break;
+            // 窄窗口等价列表：点行 = 选中该手柄键
+            case Button listBtn when _mapKeyListButtons.TryGetValue(listBtn, out var listSource):
+                SelectGamepadMapSource(listSource);
                 break;
             case RadioButton rb:
                 if (rb.IsChecked != true)
@@ -1775,7 +2424,18 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     private void FocusForm(int i)
     {
         var c = _formControls[i];
-        _glow?.Show(c, 8);
+        // 任何光标移动都结束文本编辑态
+        if (_editingText) { _editingText = false; UpdateFooterStatus(); }
+        if (c is TextBox focusBox)
+        {
+            _glow?.Hide();
+            HighlightTextBox(focusBox);
+        }
+        else
+        {
+            HighlightTextBox(null);
+            _glow?.Show(c, 8);
+        }
         // 手柄图热区（Button）的"光标"用热区自身描边表达：默认焦点视觉在 BorderThickness=0 的
         // 透明按钮上看不见，必须显式画一圈白框
         UpdateZoneCursor(_mapZones.FirstOrDefault(z => ReferenceEquals(z.Hit, c))?.Hit);
@@ -1966,6 +2626,8 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
 
     private void Cancel()
     {
+        // 直接放弃本次编辑（不再弹"放弃修改 / 继续编辑"确认）
+        _dirty = false;
         // 图标文件按目标路径哈希命名，可能被多个快捷项共用，取消时不删除（孤立文件无害）
         if (App.Main is { } main) main.PendingDrawerInsert = null;   // 放弃本次新建：连带放弃"放进抽屉"的一次性请求
         if (_dockAdd) App.Main?.ReturnToDock(this);
@@ -2373,6 +3035,8 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         }
 
         ConfigService.Save(items);
+        _dirty = false;                 // 已落盘，离开时不再拦截
+        UpdateSaveButtonState();
         MonitorService.ApplySettings(); // 监控正在运行时：位置/大小/透明度立即生效
         if (_dockAdd)
         {
@@ -3244,7 +3908,6 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             else if (_captureMode == CaptureMode.MapTargetKey)
                 GamepadMapHintText.Text = KeySendService.Describe(vk, _liveMods);
         }
-        e.Handled = true;
     }
 
     protected override void OnKeyUp(KeyRoutedEventArgs e)
@@ -3254,7 +3917,6 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         var vk = (int)e.Key;
         if (KeySendService.IsModifier(vk)) { _liveMods &= ~KeySendService.ModFlag(vk); return; }
         if (_pendingKey == vk) EndMappingCapture(); // 主键抬起即定格（此时修饰键仍按住，组合已记录）
-        e.Handled = true;
     }
 
     // ---- 手柄映射：可视化手柄图编辑（按键热区参考 YeManCC 的 GamepadVisualizer）----
@@ -3281,10 +3943,14 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         foreach (var (btn, x, y, w, h, text, round) in ZoneLayout)
         {
             // 扳机/肩键在底图上挨得很近，留白收紧以免热区互相压盖
-            var pad = btn is GamepadButtons.LeftTrigger or GamepadButtons.RightTrigger
+            var basePad = btn is GamepadButtons.LeftTrigger or GamepadButtons.RightTrigger
                 or GamepadButtons.LeftShoulder or GamepadButtons.RightShoulder
                 ? ShoulderHitPadding
                 : ZoneHitPadding;
+            // 缩放补偿：Viewbox 缩小后热区也等比缩小，按实际比例把留白补到"渲染后 ≥48dp"（上限 16 避免互相压盖）
+            var scale = CurrentMapScale();
+            var neededPad = scale > 0.01 ? Math.Max(0, (48 / scale - w) / 2) : 0;
+            var pad = Math.Min(Math.Max(basePad, neededPad), 16);
 
             Microsoft.UI.Xaml.Shapes.Shape visual = round
                 ? new Microsoft.UI.Xaml.Shapes.Ellipse { Width = w, Height = h }
@@ -3334,14 +4000,76 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         }
     }
 
-    /// <summary>手柄图 + 编辑面板 + 概要一起刷新（选中/输出/删除变化后统一调用）</summary>
+    /// <summary>手柄图当前渲染缩放（1 = 460dp 画布原尺寸）</summary>
+    private double CurrentMapScale()
+    {
+        var width = GamepadMapViewbox.ActualWidth;
+        return width > 1 ? width / PadCanvasWidth : 1;
+    }
+
+    /// <summary>按可用宽度切换"手柄图 / 2 列按键列表"，并在缩放变化时重建热区（G12 / G13）</summary>
+    private void RefreshGamepadMapLayout(bool force = false)
+    {
+        if (GamepadMapRow.Visibility != Microsoft.UI.Xaml.Visibility.Visible) return;
+        var scale = CurrentMapScale();
+        if (!force && Math.Abs(scale - _lastMapScale) < 0.04) return;
+        _lastMapScale = scale;
+        var useList = scale > 0.01 && scale < 0.72;   // 缩到 72% 以下时手柄图热区已不足 48dp，改用列表
+        GamepadMapViewbox.Visibility = useList
+            ? Microsoft.UI.Xaml.Visibility.Collapsed
+            : Microsoft.UI.Xaml.Visibility.Visible;
+        GamepadMapKeyList.Visibility = useList
+            ? Microsoft.UI.Xaml.Visibility.Visible
+            : Microsoft.UI.Xaml.Visibility.Collapsed;
+        if (useList) BuildGamepadMapKeyList();
+        else BuildGamepadMapDiagram();
+        RefreshGamepadMapDiagram();   // 重建后补颜色（已映射 / 当前选中）
+        RebuildFormControls();
+    }
+
+    /// <summary>窄窗口等价视图：2 列按键胶囊，点按或手柄 A 都等于"选中这个键"</summary>
+    private void BuildGamepadMapKeyList()
+    {
+        GamepadMapKeyList.Children.Clear();
+        _mapKeyListButtons.Clear();
+        for (var i = 0; i < ZoneLayout.Length; i += 2)
+        {
+            var row = new Grid { ColumnSpacing = 8 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            GamepadMapKeyList.Children.Add(row);
+            for (var col = 0; col < 2 && i + col < ZoneLayout.Length; col++)
+            {
+                var (source, _, _, _, _, text, _) = ZoneLayout[i + col];
+                var mapped = MapFor(source);
+                var label = string.IsNullOrEmpty(text) ? GamepadService.Describe(source) : text;
+                var button = new Button
+                {
+                    Content = HasTarget(mapped) ? $"{label}  →  {TargetTextOf(mapped!)}" : $"{label}  ·  未映射",
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Left,
+                    FontSize = 13,
+                    Padding = new Thickness(12, 0, 12, 0)
+                };
+                var captured = source;
+                button.Click += (_, _) => SelectGamepadMapSource(captured);
+                Grid.SetColumn(button, col);
+                row.Children.Add(button);
+                _mapKeyListButtons[button] = source;
+            }
+        }
+    }
+
+    /// <summary>手柄图 + 列表 + 编辑面板 + 概要一起刷新（选中/输出/删除变化后统一调用）</summary>
     private void RefreshGamepadMapAll()
     {
         RefreshGamepadMapDiagram();
+        if (GamepadMapKeyList.Visibility == Microsoft.UI.Xaml.Visibility.Visible) BuildGamepadMapKeyList();
         RefreshGamepadMapEditor();
         RefreshGamepadMapSummary();
         RebuildFormControls();
     }
+
 
     /// <summary>刷新手柄图配色：已设好输出=强调蓝，当前选中=琥珀描边</summary>
     private void RefreshGamepadMapDiagram()
@@ -3522,7 +4250,11 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         _browseMode = mode;
         FormScroll.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
         FooterBar.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed; // 选文件时页脚让位给列表
+        _glow?.Hide(); // 表单被遮住后不能留下上一次的光标光晕
+        _editingText = false;
+        UpdateFooterStatus();
         BrowsePanel.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
+        PlayBrowseCardEnter();
         PageTitle.Text = mode switch
         {
             BrowseMode.Icon => "选择图标（exe / ico / 图片）",
@@ -3597,6 +4329,37 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         PageSubtitle.Text = subtitle;
     }
 
+    /// <summary>浏览卡片从下方弹上来（和卡片切换同一套缓动）</summary>
+    private void PlayBrowseCardEnter()
+    {
+        if (BrowseCard is null || BrowseCardTransform is null) return;
+        BrowseCard.Opacity = 0;
+        BrowseCardTransform.TranslateY = 320;
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var sb = new Storyboard();
+        AddAnim(sb, BrowseCardTransform, "TranslateY", 320, 0, 300, ease);
+        AddAnim(sb, BrowseCard, "Opacity", 0, 1, 190, ease);
+        _ = RunStoryboardAsync(sb);
+    }
+
+    /// <summary>浏览卡片落回下方（和弹出对称；落完把面板藏掉并复位变换）</summary>
+    private async void PlayBrowseCardExit()
+    {
+        if (BrowseCard is null || BrowseCardTransform is null || BrowsePanel.Visibility != Microsoft.UI.Xaml.Visibility.Visible)
+        {
+            BrowsePanel.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+            return;
+        }
+        var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
+        var sb = new Storyboard();
+        AddAnim(sb, BrowseCardTransform, "TranslateY", 0, 320, 210, ease);
+        AddAnim(sb, BrowseCard, "Opacity", 1, 0, 170, ease);
+        await RunStoryboardAsync(sb);
+        BrowsePanel.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+        BrowseCardTransform.TranslateY = 0;
+        BrowseCard.Opacity = 1;
+    }
+
     private void ExitBrowse()
     {
         _browsing = false;
@@ -3606,9 +4369,11 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         _pickingFtRecvFolder = false;
         _pickingLosslessPath = false;
         _pickingRtssDirectory = false;
-        BrowsePanel.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+        // 卡片先往下落（落完再隐藏），表单立刻恢复，和弹出动画对称
+        PlayBrowseCardExit();
         FormScroll.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
         FooterBar.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
+        RefreshPages();
         ApplyEditPageTitle();
         // 弹窗提示条始终使用可点按的胶囊样式（表单、浏览两种模式保持一致）
         HintBar.TouchMode = true;

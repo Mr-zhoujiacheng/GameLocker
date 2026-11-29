@@ -1591,6 +1591,26 @@ public sealed partial class MainWindow : Window
         // 已呼出显示：恢复手柄对启动器的操作。只跟显示状态走，不依赖抢前台是否成功
         // （抢前台失败时窗口照样显示，若不在这里打开门控，手柄就会永久失效）
         SetGamepadRouting(true);
+        ScheduleForegroundRetries();
+    }
+
+    /// <summary>呼出后再补抢几次前台：系统第一次常以"后台进程"为由拒绝，重试能显著提高命中率</summary>
+    private void ScheduleForegroundRetries()
+    {
+        foreach (var delayMs in new[] { 260, 700, 1500 })
+        {
+            var timer = DispatcherQueue.CreateTimer();
+            timer.Interval = TimeSpan.FromMilliseconds(delayMs);
+            timer.IsRepeating = false;
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                if (_exiting || !_shown) return;
+                if (GetForegroundWindow() == _hwnd) return;
+                BringToForeground();
+            };
+            timer.Start();
+        }
     }
 
     /// <summary>滑入动画结束：开始菜单模式恢复置顶（动画期间临时取消），再抢一次前台焦点</summary>
@@ -1779,6 +1799,14 @@ public sealed partial class MainWindow : Window
     /// 滑动呼出都是后台进程发起），表现为窗口显示出来了但没有键盘焦点。这里临时把本线程挂到当前
     /// 前台线程的输入队列上，借对方的前台权限把焦点抢过来，随后立刻解除挂接。
     /// </summary>
+    /// <summary>底栏浮上来之后把启动器重新提到最前：窗口在屏幕上时它必须一直在最上层并持有焦点，
+    /// 只有用户按底栏呼出组合键（切换手柄焦点到底栏）时才把前台让给底栏。</summary>
+    internal void RaiseAboveDock()
+    {
+        if (!Visible) return;
+        BringToForeground();
+    }
+
     private void BringToForeground()
     {
         if (_hwnd == IntPtr.Zero) return;
@@ -2299,6 +2327,9 @@ public sealed partial class MainWindow : Window
             if (DockPopupWindow.IsOpen) return false;
             GetWindowThreadProcessId(foreground, out var pid);
             if (pid == (uint)OwnProcessId) return true;
+            // 启动器已经显示在屏幕上（置顶）却没抢到前台：Windows 会拒绝后台进程的 SetForegroundWindow，
+            // 此时仍然把手柄交给启动器，否则必须先用鼠标点一下窗口才能操作。
+            if (_shown && IsWindowVisibleForLaunch(_hwnd)) return true;
             // Allow the activation/animation to settle, and keep existing in-game overlay navigation.
             return Environment.TickCount64 - Interlocked.Read(ref _pageSummonedAt) < 600 || GamePresence.InGame;
         }

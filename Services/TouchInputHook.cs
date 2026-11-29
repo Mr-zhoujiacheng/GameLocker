@@ -2,75 +2,54 @@ using System.Runtime.InteropServices;
 
 namespace GameLocker.Services;
 
-/// <summary>
-/// 底栏和边缘手势共用的全局触摸输入通道（原始输入 HID 触摸屏）。
-/// 每个进程对同类设备只能登记一个接收窗口；两个功能都订阅这里，不能各自注册。
-/// 在屏外窗口接收原始 HID 报文并分发首触点的按下、移动和抬起，不依赖前台窗口或鼠标提升。
-/// </summary>
-internal static class TouchInputHook
+/// <summary>底栏和边缘手势共用的全局触摸输入通道。每个进程只登记一个触摸屏原始输入窗口。</summary>
+internal static partial class TouchInputHook
 {
     /// <summary>首触点按下（屏幕物理像素）。</summary>
     public static event Action<int, int>? Down;
-
-    /// <summary>手指按住期间移动（屏幕物理像素）。</summary>
+    /// <summary>同一触点移动（屏幕物理像素）。</summary>
     public static event Action<int, int>? Move;
-
-    /// <summary>手指抬起（最后一个已知位置的屏幕物理像素）。</summary>
+    /// <summary>同一触点抬起（屏幕物理像素）。</summary>
     public static event Action<int, int>? Up;
+    /// <summary>当前触点丢失。取消手势而不将其视为一次抬手或点击。</summary>
+    public static event Action? Cancelled;
 
-    private const uint WM_INPUT = 0x00FF;
-    private const uint WM_DESTROY = 0x0002;
-    private const uint WM_QUIT = 0x0012;
-    private const uint RIDEV_INPUTSINK = 0x00000100;
-    private const uint RID_INPUT = 0x10000003;
-    private const int RIM_TYPEHID = 2;
-    private const uint RIDI_PREPARSEDDATA = 0x20000005;
-    private const uint HidP_Input = 0;
-
-    private const ushort UsagePageDesktop = 0x01;
-    private const ushort UsagePageDigitizer = 0x0D;
-    private const ushort UsageTouchScreen = 0x04;
-    private const ushort UsageContactCount = 0x54;
-    private const ushort UsageTipSwitch = 0x42;
-    private const ushort UsageX = 0x30;
-    private const ushort UsageY = 0x31;
-    private const int HIDP_STATUS_SUCCESS = 0x00110000;
-
-    private const int WS_POPUP = unchecked((int)0x80000000);
-    private const int WS_EX_TOOLWINDOW = 0x00000080;
-    private const int WS_EX_NOACTIVATE = 0x08000000;
-    private const int SW_SHOWNOACTIVATE = 4;
-
+    private const uint WmInput = 0x00FF;
+    private const uint WmInputDeviceChange = 0x00FE;
+    private const uint WmPointerDeviceChange = 0x0238;
+    private const uint WmDisplayChange = 0x007E;
+    private const uint WmTimer = 0x0113;
+    private const uint WmQuit = 0x0012;
+    private const uint RidevRemove = 0x00000001;
+    private const uint RidevInputSink = 0x00000100;
+    private const uint RidevDevNotify = 0x00002000;
+    private const uint RidInput = 0x10000003;
+    private const uint RimTypeHid = 2;
+    private const long GidcRemoval = 2;
+    private const uint FrameTimerInterval = 100;
+    private const long IncompleteFrameTimeout = 250;
+    private const int MaxRawInputBytes = 1_048_576;
+    private static readonly uint RawHeaderSize = (uint)Marshal.SizeOf<RawInputHeader>();
+    private static readonly object StartGate = new();
+    private static readonly string SinkClassName = $"GLDockTouchSink_{Guid.NewGuid():N}";
+    private static readonly WndProcDelegate SinkProc = SinkWndProc;
     private static Thread? _thread;
     private static volatile bool _running;
     private static volatile uint _threadId;
 
-    private static IntPtr _sink;
-    private static WndProcDelegate? _sinkProc; // 窗口类存在期间保持同一个委托
-    private static readonly string _sinkClassName = $"GLDockTouchSink_{Guid.NewGuid():N}";
-
-    private static IntPtr _rawBuf;
-    private static uint _rawBufSize;
-    private static IntPtr _capsBuf;
-    private static readonly ushort[] _usageList = new ushort[64];
-
-    /// <summary>hDevice → HID preparsed data（-1 = 已判定非触摸屏，跳过）</summary>
-    private static readonly Dictionary<IntPtr, IntPtr> _preparsed = new();
-    /// <summary>hDevice → 含 TipSwitch 的 Finger 集合索引</summary>
-    private static readonly Dictionary<IntPtr, ushort[]> _fingerLc = new();
-
-    // HID 触摸 X/Y 逻辑单位 → 屏幕像素的线性换算（_lxMax=0 未初始化，-1 取不到范围保持原始值）
-    private static int _lxMin, _lxMax, _lyMin, _lyMax;
-
-    /// <summary>当前是否有手指按着（只跟踪首指）。</summary>
-    private static bool _down;
-    private static int _lastX, _lastY;
-
+    // The following state is confined to the sink thread.
+    private static IntPtr _sink, _rawBuffer;
+    private static uint _rawCapacity;
+    private static bool _classRegistered;
+    private static volatile bool _rawRegistered;
+    private static UIntPtr _frameTimer;
+    private static readonly Dictionary<IntPtr, TouchDevice?> Devices = new();
+    private static ContactOwner? _owner;
+    private static (int X, int Y) _last;
     private static int _logCount;
 
-    private static readonly object StartGate = new();
+    private readonly record struct ContactOwner(IntPtr Device, long Id);
 
-    /// <summary>启动进程共用的触摸监听；关闭边缘手势不影响底栏。</summary>
     public static void Start()
     {
         lock (StartGate)
@@ -84,332 +63,369 @@ internal static class TouchInputHook
         }
     }
 
-    /// <summary>停止监听并清理 sink 窗口。</summary>
     public static void Stop()
     {
-        _running = false;
-        var id = _threadId;
-        if (id != 0) PostThreadMessage(id, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
-        var thread = _thread;
-        if (thread is not null && thread != Thread.CurrentThread)
+        Thread? thread;
+        lock (StartGate)
         {
-            try { thread.Join(2000); } catch { }
+            _running = false;
+            thread = _thread;
+            var id = _threadId;
+            if (id != 0) PostThreadMessage(id, WmQuit, IntPtr.Zero, IntPtr.Zero);
         }
-        _thread = null;
+        if (thread is not null && thread != Thread.CurrentThread) thread.Join(2000);
     }
 
     private static void Run()
     {
         try
         {
-            // 先取一次消息：让线程拥有消息队列，PostThreadMessage(WM_QUIT) 才能生效
+            // Use physical coordinates even if the hosting thread/process changes its DPI context.
+            SetThreadDpiAwarenessContext(PerMonitorV2);
+            // Create the message queue before publishing the thread ID to Stop().
             PeekMessage(out _, IntPtr.Zero, 0, 0, 0);
             _threadId = GetCurrentThreadId();
+            if (!_running) return;
             CreateSink();
-
-            while (_running && GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0)
+            int status;
+            while (_running && (status = GetMessage(out var msg, IntPtr.Zero, 0, 0)) != 0)
             {
+                if (status < 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
                 TranslateMessage(ref msg);
                 DispatchMessage(ref msg);
             }
         }
-        catch (Exception ex)
-        {
-            Log("触摸 sink 失败：" + ex.Message);
-        }
+        catch (Exception ex) { Log("触摸 sink 失败：" + ex.Message); }
         finally
         {
+            CancelOwner();
             Cleanup();
             _threadId = 0;
             _running = false;
         }
     }
 
-    /// <summary>创建屏外 1x1 sink 窗口并注册全局触摸屏原始输入（RIDEV_INPUTSINK：非前台也收 WM_INPUT）。</summary>
     private static void CreateSink()
     {
-        _sinkProc ??= SinkWndProc;
-        var hInst = GetModuleHandle(null);
-        var cls = new WNDCLASSEX
+        var instance = GetModuleHandle(null);
+        var cls = new WindowClass
         {
-            cbSize = (uint)Marshal.SizeOf<WNDCLASSEX>(),
-            lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_sinkProc),
-            hInstance = hInst,
-            lpszClassName = _sinkClassName
+            Size = (uint)Marshal.SizeOf<WindowClass>(),
+            WndProc = Marshal.GetFunctionPointerForDelegate(SinkProc),
+            Instance = instance,
+            ClassName = SinkClassName
         };
         if (RegisterClassEx(ref cls) == 0)
             throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        _classRegistered = true;
 
-        var hwnd = CreateWindowEx(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-            _sinkClassName, "", WS_POPUP,
-            -32000, -32000, 1, 1, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
-        if (hwnd == IntPtr.Zero)
+        const int wsExToolWindow = 0x00000080, wsExNoActivate = 0x08000000;
+        const int wsPopup = unchecked((int)0x80000000);
+        _sink = CreateWindowEx(wsExToolWindow | wsExNoActivate, SinkClassName, "", wsPopup,
+            -32000, -32000, 1, 1, IntPtr.Zero, IntPtr.Zero, instance, IntPtr.Zero);
+        if (_sink == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        ShowWindow(_sink, 4 /* SW_SHOWNOACTIVATE */);
+
+        if (!RegisterTouch(RidevInputSink | RidevDevNotify, _sink))
             throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-        _sink = hwnd;
-
-        // 屏外 1x1 也必须 Show：从未显示的窗口可能收不到 WM_INPUT
-        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-
-        _rawBufSize = 16384;
-        _rawBuf = Marshal.AllocHGlobal((int)_rawBufSize);
-        _capsBuf = Marshal.AllocHGlobal(128); // HIDP_VALUE_CAPS 原生仅 72 字节
-
-        // 只注册触摸屏（页 0x0D / 用法 0x04）；通配 UsagePage=0/Usage=0 非法（err=87）
-        var devices = new[]
-        {
-            new RAWINPUTDEVICE
-            {
-                UsagePage = UsagePageDigitizer,
-                Usage = UsageTouchScreen,
-                Flags = RIDEV_INPUTSINK,
-                Target = hwnd
-            }
-        };
-        var ok = RegisterRawInputDevices(devices, 1, (uint)Marshal.SizeOf<RAWINPUTDEVICE>());
-        if (!ok) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-        Log($"shared touch sink registered hwnd=0x{hwnd.ToInt64():X}");
+        _rawRegistered = true;
+        if (!RegisterPointerDeviceNotifications(_sink, false)) Log("无法注册触摸设备映射变更通知");
+        _frameTimer = SetTimer(_sink, (UIntPtr)1, FrameTimerInterval, IntPtr.Zero);
+        Log($"shared touch sink registered hwnd=0x{_sink.ToInt64():X}");
     }
+
+    private static bool RegisterTouch(uint flags, IntPtr target) => RegisterRawInputDevices(
+        [new RawInputDevice { Page = UsagePageDigitizer, Usage = UsageTouchScreen, Flags = flags, Target = target }],
+        1, (uint)Marshal.SizeOf<RawInputDevice>());
 
     private static void Cleanup()
     {
-        try
+        foreach (var device in Devices.Values) device?.Dispose();
+        Devices.Clear();
+        if (_rawBuffer != IntPtr.Zero) Marshal.FreeHGlobal(_rawBuffer);
+        _rawBuffer = IntPtr.Zero;
+        _rawCapacity = 0;
+        if (_rawRegistered) RegisterTouch(RidevRemove, IntPtr.Zero);
+        _rawRegistered = false;
+        InvalidatePointerRouting();
+        if (_sink != IntPtr.Zero)
         {
-            if (_sink != IntPtr.Zero)
-            {
-                DestroyWindow(_sink);
-                _sink = IntPtr.Zero;
-            }
-            if (_rawBuf != IntPtr.Zero) { Marshal.FreeHGlobal(_rawBuf); _rawBuf = IntPtr.Zero; }
-            if (_capsBuf != IntPtr.Zero) { Marshal.FreeHGlobal(_capsBuf); _capsBuf = IntPtr.Zero; }
-            UnregisterClass(_sinkClassName, GetModuleHandle(null));
+            if (_frameTimer != UIntPtr.Zero) KillTimer(_sink, _frameTimer);
+            DestroyWindow(_sink);
+            _sink = IntPtr.Zero;
         }
-        catch { }
+        _frameTimer = UIntPtr.Zero;
+        if (_classRegistered) UnregisterClass(SinkClassName, GetModuleHandle(null));
+        _classRegistered = false;
     }
 
-    private static IntPtr SinkWndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+    private static IntPtr SinkWndProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)
     {
-        switch (msg)
+        if (_running)
         {
-            case WM_INPUT:
-                if (_running)
+            try
+            {
+                switch (message)
                 {
-                    // 解析异常绝不往上传：钩子/窗口过程里抛异常会直接打断输入线程
-                    try { ParseRawInput(lParam); }
-                    catch (Exception ex) { Log("触摸解析异常：" + ex.GetType().Name + ": " + ex.Message); }
+                    case WmInput:
+                        ParseRawInput(lParam);
+                        break;
+                    case WmInputDeviceChange:
+                        if (wParam.ToInt64() == GidcRemoval)
+                        {
+                            if (Devices.Remove(lParam, out var removed)) removed?.Dispose();
+                            if (_owner is { } owner && owner.Device == lParam) CancelOwner();
+                        }
+                        else if (Devices.TryGetValue(lParam, out var device) && device is null)
+                            Devices.Remove(lParam);
+                        InvalidatePointerRouting();
+                        ForgetUnresolvedRoutes();
+                        return IntPtr.Zero;
+                    case WmPointerDeviceChange:
+                    case WmDisplayChange:
+                        InvalidatePointerRouting();
+                        CancelOwner();
+                        foreach (var current in Devices.Values)
+                        {
+                            if (current is null) continue;
+                            // Preserve IDs for held fingers so a remap cannot masquerade as a fresh Down.
+                            DiscardPendingFrame(current);
+                            current.MappingResolved = false;
+                            current.Route = null;
+                        }
+                        break;
+                    case WmTimer when unchecked((ulong)wParam.ToInt64()) == _frameTimer.ToUInt64():
+                        var now = Environment.TickCount64;
+                        foreach (var (handle, current) in Devices)
+                            if (current is not null) ExpireFrame(handle, current, now);
+                        return IntPtr.Zero;
                 }
-                return wParam == IntPtr.Zero ? DefWindowProc(hwnd, msg, wParam, lParam) : IntPtr.Zero;
-            case WM_DESTROY:
-                PostQuitMessage(0);
-                return IntPtr.Zero;
-            default:
-                return DefWindowProc(hwnd, msg, wParam, lParam);
+            }
+            catch (Exception ex)
+            {
+                if (_owner is { } owner && Devices.TryGetValue(owner.Device, out var active) && active is not null)
+                    DiscardPendingFrame(active);
+                CancelOwner();
+                Log("触摸解析异常：" + ex.GetType().Name + ": " + ex.Message);
+            }
         }
+        // Win32 requires DefWindowProc for foreground RIM_INPUT so it can clean up the message.
+        return message == WmInput && (wParam.ToInt64() & 0xff) != 0
+            ? IntPtr.Zero : DefWindowProc(hwnd, message, wParam, lParam);
     }
 
-    /// <summary>解析 WM_INPUT：HID 触摸屏报告 → 首触点坐标 → 按下/移动/抬起。</summary>
-    private static void ParseRawInput(IntPtr lParam)
+    private static void ForgetUnresolvedRoutes()
+    {
+        foreach (var device in Devices.Values)
+            if (device is not null && device.Route is null) device.MappingResolved = false;
+    }
+
+    private static void ParseRawInput(IntPtr input)
     {
         uint size = 0;
-        GetRawInputData(lParam, RID_INPUT, IntPtr.Zero, ref size, (uint)Marshal.SizeOf<RAWINPUTHEADER>());
-        if (size < 32 || size > _rawBufSize) return;
-        if (GetRawInputData(lParam, RID_INPUT, _rawBuf, ref size, (uint)Marshal.SizeOf<RAWINPUTHEADER>()) != size) return;
-
-        // x64 RAWINPUT 布局：header 24 字节（dwType@0 dwSize@4 hDevice@8 wParam@16）
-        // | RAWHID: SizeHid@24 Count@28 数据@32
-        if (Marshal.ReadInt32(_rawBuf, 0) != RIM_TYPEHID) return;
-        var hDevice = Marshal.ReadIntPtr(_rawBuf, 8);
-        var sizeHid = Marshal.ReadInt32(_rawBuf, 24);
-        var count = Marshal.ReadInt32(_rawBuf, 28);
-        var data = _rawBuf + 32;
-        if (sizeHid <= 0 || count <= 0 || 32L + (long)sizeHid * count > size) return;
-
-        // 设备 → 预解析数据缓存；-1 表示已判定非触摸屏（没有 Contact Count 字段）
-        if (!_preparsed.TryGetValue(hDevice, out var pp))
+        var dataOffset = RawHeaderSize + 8;
+        if (GetRawInputData(input, RidInput, IntPtr.Zero, ref size, RawHeaderSize) != 0
+            || size < dataOffset || size > MaxRawInputBytes) return;
+        if (size > _rawCapacity)
         {
-            pp = LoadPreparsed(hDevice);
-            _preparsed[hDevice] = pp;
+            var capacity = Math.Max(size, Math.Min((uint)MaxRawInputBytes, Math.Max(4096, _rawCapacity * 2)));
+            var buffer = Marshal.AllocHGlobal((int)capacity);
+            if (_rawBuffer != IntPtr.Zero) Marshal.FreeHGlobal(_rawBuffer);
+            _rawBuffer = buffer;
+            _rawCapacity = capacity;
         }
-        if (pp == new IntPtr(-1)) return;
-
-        // Contact Count（页 0x0D 用法 0x54）：读不到就不是触摸屏
-        var st = HidP_GetUsageValue(HidP_Input, UsagePageDigitizer, 0, UsageContactCount,
-            out var contactCount, pp, data, (uint)sizeHid);
-        if (st != HIDP_STATUS_SUCCESS)
+        if (GetRawInputData(input, RidInput, _rawBuffer, ref size, RawHeaderSize) != size) return;
+        var header = Marshal.PtrToStructure<RawInputHeader>(_rawBuffer);
+        if (header.Type != RimTypeHid || header.Device == IntPtr.Zero) return;
+        var bytesPerReport = Marshal.ReadInt32(_rawBuffer, (int)RawHeaderSize);
+        var reportCount = Marshal.ReadInt32(_rawBuffer, (int)RawHeaderSize + 4);
+        if (bytesPerReport <= 0 || reportCount <= 0 || dataOffset + (long)bytesPerReport * reportCount > size)
         {
-            _preparsed[hDevice] = new IntPtr(-1);
-            Log($"device 0x{hDevice.ToInt64():X} 不是触摸屏 (status 0x{st:X})");
+            if (Devices.TryGetValue(header.Device, out var damaged) && damaged is not null)
+                LoseContact(header.Device, damaged);
             return;
         }
 
-        // 首触点：TipSwitch(0x0D/0x42) 是数组用法，按 Finger 集合枚举；X/Y(0x01/0x30,0x31) 是变量字段。
-        if (contactCount > 0 && !_fingerLc.ContainsKey(hDevice))
+        if (!Devices.TryGetValue(header.Device, out var device))
         {
-            var lcs = ProbeFingerCollections(pp, data, (uint)sizeHid);
-            if (lcs.Length > 0) _fingerLc[hDevice] = lcs;
+            device = LoadDevice(header.Device);
+            Devices.Add(header.Device, device);
+            if (device is null) Log($"无法读取触摸设备描述符 0x{header.Device.ToInt64():X}");
+        }
+        if (device is null) return;
+
+        var report = _rawBuffer + (int)dataOffset;
+        for (var i = 0; i < reportCount; i++, report += bytesPerReport)
+        {
+            if (!_running) return;
+            try
+            {
+                if (device.TryReadReport(report, (uint)bytesPerReport, out var count, out var snapshot))
+                    AcceptReport(header.Device, device, count, snapshot, Environment.TickCount64);
+            }
+            catch (InvalidDataException ex)
+            {
+                LoseContact(header.Device, device);
+                Log(ex.Message);
+            }
+        }
+    }
+
+    private static void AcceptReport(IntPtr handle, TouchDevice device, int? count, bool snapshot, long now)
+    {
+        ExpireFrame(handle, device, now);
+        if (count is > 0)
+        {
+            // A nonzero count begins a complete frame. It includes explicit tip-off records.
+            if (device.ExpectedContacts != 0) LoseContact(handle, device);
+            device.ExpectedContacts = count.Value;
+            device.FrameStarted = now;
+        }
+        if (device.ExpectedContacts != 0)
+        {
+            // In hybrid mode continuation packets advertise zero (or omit the count).
+            var take = Math.Min(device.ExpectedContacts - device.Frame.Count, device.ReportContacts.Count);
+            for (var i = 0; i < take; i++) device.Frame.Add(device.ReportContacts[i]);
+            if (device.Frame.Count < device.ExpectedContacts) return;
+            device.ExpectedContacts = 0;
+            if (device.Frame.Any(contact => contact.Id == long.MinValue)
+                || device.Frame.Select(contact => contact.Id).Distinct().Count() != device.Frame.Count)
+            {
+                LoseContact(handle, device);
+                return;
+            }
+            ProcessContacts(handle, device, device.Frame, snapshot: true, emptyFrame: false);
+            device.Frame.Clear();
+        }
+        else if (count == 0)
+        {
+            // Some descriptors send an empty frame on lift without an explicit tip-off slot.
+            // Nonempty zero-count packets without a pending frame may be orphaned continuations.
+            if (device.ReportContacts.Any(contact => contact.Tip)) return;
+            ProcessContacts(handle, device, device.Frame, snapshot: true, emptyFrame: true);
+        }
+        else
+        {
+            // Legacy serial descriptors without Contact Count carry one contact update at a time.
+            ProcessContacts(handle, device, device.ReportContacts, snapshot, emptyFrame: false);
+        }
+    }
+
+    private static void ProcessContacts(IntPtr handle, TouchDevice device, List<Contact> contacts, bool snapshot,
+        bool emptyFrame)
+    {
+        var hadOwner = _owner.HasValue;
+        if (_owner is { } owner && owner.Device == handle)
+        {
+            var index = contacts.FindIndex(contact => contact.Id == owner.Id);
+            if (index >= 0)
+            {
+                var contact = contacts[index];
+                if (!contact.Confident) CancelOwner();
+                else if (!contact.Tip)
+                {
+                    // Some legacy descriptors zero both axes on tip-off. Preserve the last point
+                    // in that case. A valid final position otherwise belongs to Up itself.
+                    if (contact.X is { } upX && contact.Y is { } upY && (upX != 0 || upY != 0)
+                        && device.Route is { } upRoute)
+                        _last = upRoute.Map(upX, upY);
+                    ReleaseOwner();
+                }
+                else if (contact.X is { } x && contact.Y is { } y && device.Route is { } route)
+                {
+                    var point = route.Map(x, y);
+                    if (point != _last)
+                    {
+                        _last = point;
+                        Invoke(Move, point.X, point.Y);
+                    }
+                }
+                else CancelOwner();
+            }
+            else if (emptyFrame) ReleaseOwner();
+            else if (snapshot) CancelOwner();
         }
 
-        var tip = false;
-        int x = 0, y = 0;
-        var okX = false;
-        var okY = false;
-        if (contactCount > 0 && _fingerLc.TryGetValue(hDevice, out var fingerLcs))
+        // Never transfer a gesture to a contact already held on either screen. Only new contacts
+        // can become the first contact, and a frame ending the previous gesture does not start another.
+        if (!hadOwner && !emptyFrame)
         {
-            ushort tipLc = 0;
-            foreach (var lc in fingerLcs)
+            foreach (var contact in contacts)
             {
-                if (!HasTipSwitch(lc, pp, data, (uint)sizeHid)) continue;
-                tip = true;
-                tipLc = lc;
+                if (!contact.Tip || !contact.Confident || contact.Id == long.MinValue || device.ActiveContacts.Contains(contact.Id)
+                    || contact.X is not { } x || contact.Y is not { } y) continue;
+                if (!device.MappingResolved)
+                {
+                    device.Route = ResolveDisplay(handle);
+                    device.MappingResolved = true;
+                    if (device.Route is null) Log($"无法确认触摸设备 0x{handle.ToInt64():X} 对应的显示器");
+                }
+                if (device.Route is not { } route) break;
+                _last = route.Map(x, y);
+                _owner = new ContactOwner(handle, contact.Id);
+                Invoke(Down, _last.X, _last.Y);
                 break;
             }
-            if (tip)
-            {
-                okX = TryReadXY(UsageX, tipLc, pp, data, (uint)sizeHid, out x);
-                okY = TryReadXY(UsageY, tipLc, pp, data, (uint)sizeHid, out y);
-                if (okX && okY) MapTouchXY(tipLc, pp, ref x, ref y);
-            }
         }
-
-        if (tip && okX && okY)
+        if (snapshot) device.ActiveContacts.Clear();
+        foreach (var contact in contacts)
         {
-            _lastX = x;
-            _lastY = y;
-            if (!_down)
-            {
-                _down = true;
-                Invoke(Down, x, y);
-                LogFirst($"[底栏] 触摸按下 ({x},{y})");
-            }
-            else
-            {
-                Invoke(Move, x, y);
-            }
-        }
-        else if (_down)
-        {
-            // 手指抬起（或本帧已无触点）：用最后已知位置收尾
-            _down = false;
-            Invoke(Up, _lastX, _lastY);
-            LogFirst($"[底栏] 触摸抬起 ({_lastX},{_lastY})");
+            if (contact.Id == long.MinValue) continue;
+            if (contact.Tip) device.ActiveContacts.Add(contact.Id);
+            else device.ActiveContacts.Remove(contact.Id);
         }
     }
 
-    /// <summary>读取设备的 HID preparsed data；失败/非触摸设备返回 -1。</summary>
-    private static IntPtr LoadPreparsed(IntPtr hDevice)
+    private static void ExpireFrame(IntPtr handle, TouchDevice device, long now)
     {
-        uint ppSize = 0;
-        // 先传 NULL 取所需大小，再拷入自分配缓冲（API 不返回内部指针）
-        GetRawInputDeviceInfo(hDevice, RIDI_PREPARSEDDATA, IntPtr.Zero, ref ppSize);
-        if (ppSize == 0) { Log("preparse size=0"); return new IntPtr(-1); }
-
-        var buf = Marshal.AllocHGlobal((int)ppSize);
-        var r = GetRawInputDeviceInfo(hDevice, RIDI_PREPARSEDDATA, buf, ref ppSize);
-        if (r == 0 || r == 0xFFFFFFFF)
-        {
-            Marshal.FreeHGlobal(buf);
-            Log($"preparse 读取失败 r={r} err={Marshal.GetLastWin32Error()}");
-            return new IntPtr(-1);
-        }
-        return buf;
+        if (device.ExpectedContacts != 0 && now - device.FrameStarted >= IncompleteFrameTimeout)
+            LoseContact(handle, device);
     }
 
-    /// <summary>探测含 TipSwitch 数组用法的 LinkCollection 索引（即 Finger 集合）；空结果不缓存，下帧重试。</summary>
-    private static ushort[] ProbeFingerCollections(IntPtr pp, IntPtr data, uint sizeHid)
+    private static void LoseContact(IntPtr handle, TouchDevice device)
     {
-        var found = new List<ushort>();
-        // 0 = 顶层搜索，Finger 字段必然失败，从 1 起
-        for (ushort lc = 1; lc < 64; lc++)
-        {
-            if (HasTipSwitch(lc, pp, data, sizeHid)) found.Add(lc);
-        }
-        return found.ToArray();
+        DiscardPendingFrame(device);
+        if (_owner is { } owner && owner.Device == handle) CancelOwner();
     }
 
-    /// <summary>指定 Finger 集合当前帧的数组用法列表中是否含 TipSwitch(0x42)=触点按下。</summary>
-    private static bool HasTipSwitch(ushort lc, IntPtr pp, IntPtr data, uint sizeHid)
+    private static void DiscardPendingFrame(TouchDevice device)
     {
-        uint len = (uint)_usageList.Length;
-        if (HidP_GetUsages(HidP_Input, UsagePageDigitizer, lc, _usageList, ref len, pp, data, sizeHid) != HIDP_STATUS_SUCCESS)
-            return false;
-        for (uint i = 0; i < len && i < (uint)_usageList.Length; i++)
-        {
-            if (_usageList[i] == UsageTipSwitch) return true;
-        }
-        return false;
+        device.ExpectedContacts = 0;
+        device.Frame.Clear();
     }
 
-    /// <summary>
-    /// X/Y 读取：0x30/0x31 属于 0x01（通用桌面）页，位于各 Finger 集合内，逐集合读取；
-    /// 读不到再退回顶层集合。与 EdgeGestureService 的修正一致（早期误用 0x09 Button 页 → 永远读不到坐标）。
-    /// </summary>
-    private static bool TryReadXY(ushort usage, ushort tipLc, IntPtr pp, IntPtr data, uint sizeHid, out int value)
+    private static void ReleaseOwner()
     {
-        if (HidP_GetUsageValue(HidP_Input, UsagePageDesktop, tipLc, usage, out var v, pp, data, sizeHid) == HIDP_STATUS_SUCCESS)
-        {
-            value = (int)v;
-            return true;
-        }
-        if (HidP_GetUsageValue(HidP_Input, UsagePageDesktop, 0, usage, out v, pp, data, sizeHid) == HIDP_STATUS_SUCCESS)
-        {
-            value = (int)v;
-            return true;
-        }
-        value = 0;
-        return false;
+        _owner = null;
+        Invoke(Up, _last.X, _last.Y);
     }
 
-    /// <summary>HID 逻辑单位 → 屏幕像素线性映射（主屏；范围取不到则保持原始值并记一次日志）。</summary>
-    private static void MapTouchXY(ushort lc, IntPtr pp, ref int x, ref int y)
+    private static void CancelOwner()
     {
-        if (_lxMax == 0)
+        if (_owner is null) return;
+        _owner = null;
+        if (Cancelled is not { } handlers) return;
+        foreach (Action handler in handlers.GetInvocationList())
         {
-            ushort n = 1;
-            var stX = HidP_GetSpecificValueCaps(HidP_Input, UsagePageDesktop, lc, UsageX, _capsBuf, ref n, pp);
-            if (stX == HIDP_STATUS_SUCCESS)
-            {
-                _lxMin = Marshal.ReadInt32(_capsBuf, 40);
-                _lxMax = Marshal.ReadInt32(_capsBuf, 44);
-            }
-            n = 1;
-            var stY = HidP_GetSpecificValueCaps(HidP_Input, UsagePageDesktop, lc, UsageY, _capsBuf, ref n, pp);
-            if (stY == HIDP_STATUS_SUCCESS)
-            {
-                _lyMin = Marshal.ReadInt32(_capsBuf, 40);
-                _lyMax = Marshal.ReadInt32(_capsBuf, 44);
-            }
-            if (!(stX == HIDP_STATUS_SUCCESS && stY == HIDP_STATUS_SUCCESS && _lxMax > _lxMin && _lyMax > _lyMin))
-            {
-                _lxMax = -1;
-                Log($"触摸逻辑范围读取失败 X=0x{stX:X} Y=0x{stY:X}，坐标按原始值使用");
-            }
+            try { handler(); }
+            catch (Exception ex) { Log("触摸取消回调异常：" + ex.Message); }
         }
-        // 逻辑范围缺失时不做换算（退化为原始值），至少不会把坐标全压到屏幕左上角
-        if (_lxMax <= 0 || _lyMax <= 0) return;
-
-        x = (int)Math.Round((x - _lxMin) * (double)(GetSystemMetrics(0) - 1) / (_lxMax - _lxMin));
-        y = (int)Math.Round((y - _lyMin) * (double)(GetSystemMetrics(1) - 1) / (_lyMax - _lyMin));
     }
 
-    private static void Invoke(Action<int, int>? handler, int x, int y)
+    private static void Invoke(Action<int, int>? handlers, int x, int y)
     {
-        if (handler is null) return;
-        foreach (Action<int, int> subscriber in handler.GetInvocationList())
+        if (handlers is null) return;
+        foreach (Action<int, int> handler in handlers.GetInvocationList())
         {
-            try { subscriber(x, y); }
-            catch (Exception ex) { Log("触摸回调异常：" + ex.GetType().Name + ": " + ex.Message); }
+            try { handler(x, y); }
+            catch (Exception ex) { Log("触摸回调异常：" + ex.Message); }
         }
     }
 
-    /// <summary>
-    /// 诊断日志：写 DebugLog（设置里开启"记录运行日志"时才落盘），并另行写一份
-    /// %APPDATA%\GameLocker\touch.log（与 EdgeGestureService 的 edge.log 同理，默认就写，
-    /// 便于在没有开启运行日志的机器上确认"触摸帧到底有没有进来"）。高频帧限流 40 条。
-    /// </summary>
     private static void Log(string text)
     {
+        if (_logCount++ >= 40) return;
         try { DebugLog.Write("[触摸] " + text); } catch { }
-        if (_logCount > 40) return;
-        _logCount++;
         try
         {
             var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GameLocker");
@@ -420,134 +436,80 @@ internal static class TouchInputHook
         catch { }
     }
 
-    /// <summary>高频帧日志限流（最多 20 条）。</summary>
-    private static void LogFirst(string text)
-    {
-        if (_logCount >= 20) return;
-        Log(text);
-    }
-
-    private delegate IntPtr WndProcDelegate(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+    private delegate IntPtr WndProcDelegate(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct RAWINPUTDEVICE
+    private struct RawInputDevice
     {
-        public ushort UsagePage;
-        public ushort Usage;
+        public ushort Page, Usage;
         public uint Flags;
         public IntPtr Target;
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct RAWINPUTHEADER
+    private struct RawInputHeader
     {
-        public uint dwType;
-        public uint dwSize;
-        public IntPtr hDevice;
-        public IntPtr wParam;
+        public uint Type, Size;
+        public IntPtr Device, WParam;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct WNDCLASSEX
+    private struct WindowClass
     {
-        public uint cbSize;
-        public uint style;
-        public IntPtr lpfnWndProc;
-        public int cbClsExtra;
-        public int cbWndExtra;
-        public IntPtr hInstance;
-        public IntPtr hIcon;
-        public IntPtr hCursor;
-        public IntPtr hbrBackground;
-        public string? lpszMenuName;
-        public string? lpszClassName;
-        public IntPtr hIconSm;
+        public uint Size, Style;
+        public IntPtr WndProc;
+        public int ClassExtra, WindowExtra;
+        public IntPtr Instance, Icon, Cursor, Background;
+        public string? MenuName, ClassName;
+        public IntPtr SmallIcon;
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct MSG
+    private struct Message
     {
-        public IntPtr hwnd;
-        public uint message;
-        public IntPtr wParam;
-        public IntPtr lParam;
-        public uint time;
-        public int ptX, ptY;
+        public IntPtr Window;
+        public uint Id;
+        public IntPtr WParam, LParam;
+        public uint Time;
+        public int X, Y;
+        public uint Private;
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern ushort RegisterClassEx(ref WNDCLASSEX lpwcx);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern ushort RegisterClassEx(ref WindowClass windowClass);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern bool UnregisterClass(string className, IntPtr instance);
-
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern IntPtr CreateWindowEx(int dwExStyle, string lpClassName, string lpWindowName,
-        int dwStyle, int x, int y, int nWidth, int nHeight,
-        IntPtr hWndParent, IntPtr hMenu, IntPtr hInstance, IntPtr lpParam);
-
+    private static extern IntPtr CreateWindowEx(int exStyle, string className, string windowName,
+        int style, int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
     [DllImport("user32.dll")]
-    private static extern bool DestroyWindow(IntPtr hWnd);
-
+    private static extern bool DestroyWindow(IntPtr hwnd);
     [DllImport("user32.dll")]
-    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-
+    private static extern bool ShowWindow(IntPtr hwnd, int command);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr DefWindowProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern int GetMessage(out Message message, IntPtr hwnd, uint min, uint max);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool PeekMessage(out Message message, IntPtr hwnd, uint min, uint max, uint remove);
     [DllImport("user32.dll")]
-    private static extern IntPtr DefWindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-
+    private static extern bool TranslateMessage(ref Message message);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr DispatchMessage(ref Message message);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool PostThreadMessage(uint thread, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")]
-    private static extern int GetMessage(out MSG lpMsg, IntPtr hWnd, uint min, uint max);
-
+    private static extern bool RegisterPointerDeviceNotifications(IntPtr hwnd, bool notifyRange);
     [DllImport("user32.dll")]
-    private static extern bool PeekMessage(out MSG lpMsg, IntPtr hWnd, uint min, uint max, uint remove);
-
+    private static extern UIntPtr SetTimer(IntPtr hwnd, UIntPtr id, uint milliseconds, IntPtr callback);
     [DllImport("user32.dll")]
-    private static extern bool TranslateMessage(ref MSG lpMsg);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr DispatchMessage(ref MSG lpMsg);
-
-    [DllImport("user32.dll")]
-    private static extern bool PostThreadMessage(uint idThread, uint msg, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("user32.dll")]
-    private static extern void PostQuitMessage(int exitCode);
-
+    private static extern bool KillTimer(IntPtr hwnd, UIntPtr id);
     [DllImport("kernel32.dll")]
     private static extern uint GetCurrentThreadId();
-
-    [DllImport("user32.dll")]
-    private static extern int GetSystemMetrics(int index);
-
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr GetModuleHandle(string? lpModuleName);
-
+    private static extern IntPtr GetModuleHandle(string? name);
     [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool RegisterRawInputDevices(RAWINPUTDEVICE[] pRawInputDeviceList,
-        uint uiNumDevices, uint cbSize);
-
+    private static extern bool RegisterRawInputDevices(RawInputDevice[] devices, uint count, uint size);
     [DllImport("user32.dll")]
-    private static extern uint GetRawInputData(IntPtr hRawInput, uint uiCommand,
-        IntPtr pData, ref uint pcbSize, uint cbSizeHeader);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern uint GetRawInputDeviceInfo(IntPtr hDevice, uint uiCommand,
-        IntPtr pData, ref uint pcbSize);
-
-    [DllImport("hid.dll")]
-    private static extern int HidP_GetUsageValue(uint reportType, ushort usagePage, ushort linkCollection,
-        ushort usage, out uint usageValue, IntPtr preparsedData, IntPtr report, uint reportLength);
-
-    [DllImport("hid.dll")]
-    private static extern int HidP_GetUsages(uint reportType, ushort usagePage, ushort linkCollection,
-        ushort[] usageList, ref uint usageListLength, IntPtr preparsedData, IntPtr report, uint reportLength);
-
-    /// <summary>
-    /// HIDP_VALUE_CAPS（hidpi.h pack=4，共 72 字节）用裸缓冲输出，杜绝结构体编组。
-    /// 原生签名 7 个参数：ValueCapsLength 是 in/out 的结构体个数，漏传会让原生把
-    /// preprased 缓冲当长度指针写、返回 INVALID_PREPARSED_DATA 并破坏缓存数据。
-    /// </summary>
-    [DllImport("hid.dll")]
-    private static extern int HidP_GetSpecificValueCaps(uint reportType, ushort usagePage, ushort linkCollection,
-        ushort usage, IntPtr valueCaps, ref ushort valueCapsLength, IntPtr preparsedData);
+    private static extern uint GetRawInputData(IntPtr input, uint command, IntPtr data, ref uint size, uint headerSize);
 }

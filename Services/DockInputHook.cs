@@ -2,114 +2,36 @@ using System.Runtime.InteropServices;
 
 namespace GameLocker.Services;
 
-/// <summary>
-/// 底栏的全局鼠标 / 触摸输入接管。
-/// 原因：WinUI 的内容实际托管在独立的 <c>Microsoft.UI.Content.DesktopChildSiteBridge</c> 窗口里，
-/// 而且底栏是 WS_EX_NOACTIVATE、从不激活的窗口——实测鼠标消息既不进顶层窗口过程，
-/// WinUI 的指针事件也不投递，XAML 拖放同样收不到。
-/// 因此改用 WH_MOUSE_LL：在钩子里判断坐标是否落在底栏矩形内，命中就吞掉消息并自行处理，
-/// 保证点击启动与拖拽排序在任何前台应用下都可靠。
-///
-/// 触摸要另走一条路：触摸帧被 WinUI 的指针管道消费后不会再提升成鼠标消息，WH_MOUSE_LL 收不到，
-/// 表现为"鼠标能点、手指点不了"。这里转接 <see cref="TouchInputHook"/> 的原始输入触摸通道，
-/// 把一次点按（按下→抬起、位移没超出抖动范围）合成为与鼠标完全相同的左键按下/抬起，
-/// 底栏的命中判定、按压反馈、启动逻辑都复用同一套代码。
-/// </summary>
+/// <summary>Global observation for non-activating dock windows; the UI thread owns all gesture state.</summary>
 internal static class DockInputHook
 {
-    /// <summary>左键按下；参数为屏幕物理坐标，返回 true 表示已消费（不再下发）。</summary>
-    public static Func<int, int, bool>? LeftDown;
+    public static Action<int, int, nint>? LeftDown;
+    public static Action<int, int>? LeftMove;
+    public static Action<int, int, nint>? LeftUp;
+    public static Action<int, int, nint>? Hover;
+    internal static Action<PromotedGesture>? PromotedTouch;
+    internal static Action<string>? Trace;
 
-    /// <summary>鼠标移动（仅左键按下期间会被调用）；返回 true 表示已消费。</summary>
-    public static Func<int, int, bool>? LeftMove;
+    internal readonly record struct PromotedGesture(int StartX, int StartY, int FarthestX, int FarthestY,
+        int EndX, int EndY, nint StartWindow, nint EndWindow, long StartedAt, long EndedAt);
 
-    /// <summary>左键抬起；返回 true 表示已消费。</summary>
-    public static Func<int, int, bool>? LeftUp;
+    private static PromotedGesture _promoted;
 
-    /// <summary>右键按下；返回 true 表示已消费。</summary>
-
-
-    /// <summary>
-    /// 按下被取消（触摸滑走、滑出底栏等）：实现方应清掉按下态与按压反馈。
-    /// 鼠标不会走这里——鼠标的取消由"抬起时位移"自然判成拖拽。
-    /// </summary>
-    public static Action? PressCancelled;
-
-    /// <summary>鼠标在未拖拽状态下移动（用于悬停预览）；不会消费消息。</summary>
-    public static Action<int, int>? Hover;
-
-    /// <summary>
-    /// 触摸长按图标（屏幕坐标）。长按成功后本次抬起不会再触发点击，
-    /// 与鼠标悬停预览/手柄 Y 共用同一张窗口卡片。
-    /// </summary>
-    public static Action<int, int>? LongPress;
-
-    /// <summary>
-    /// 非消费式的鼠标移动通知（屏幕 x, 屏幕 y），未拖拽时逐条触发。
-    /// 顶栏用它做悬停高亮：窗口是 NOACTIVATE 且内容托管在子窗口里，拿不到 WinUI 指针事件。
-    /// 观察者应自己先做矩形粗筛，避免每条移动消息都跨线程投递。
-    /// </summary>
     public static event Action<int, int>? Moved;
-
-    /// <summary>
-    /// 非消费式的鼠标按下通知（消息号, 屏幕 x, 屏幕 y）。
-    /// 顶栏用它做点击命中：它不夺焦点、也没有 WinUI 指针事件，只能靠这里拿到点击。
-    /// 观察者不参与"是否消费"的决定。
-    /// </summary>
     public static event Action<int, int, int>? Pressed;
 
-    private static IntPtr _hook;
+    private static nint _hook;
     private static Thread? _thread;
     private static HookProc? _proc;
+    private static nint[] _dockWindows = [];
+    private static bool _mouseCaptured;
+    private static bool _promotedCaptured;
 
-    /// <summary>
-    /// 自己记录"左键按下已被我们吞掉"。
-    /// 不能用 GetAsyncKeyState 判断：低级钩子吞掉 LBUTTONDOWN 后，系统不再更新按键状态表，
-    /// 于是 GetAsyncKeyState 会一直返回"未按下"（实测如此）。
-    /// </summary>
-    private static bool _dragging;
-
-    // ---- 触摸（原始输入通道）状态 ----
-    /// <summary>本次点按允许的抖动半径（物理像素）：超出即视为滑动，不触发点击。</summary>
-    private const int TouchTapSlop = 32;
-
-    /// <summary>当前有手指按着（只跟踪首指）。</summary>
-    private static bool _touchDown;
-
-    /// <summary>本次按下是否由底栏消费（没命中底栏时不做任何后续动作）。</summary>
-    private static bool _touchConsumed;
-
-    /// <summary>按下点（用于判定是否滑走）。</summary>
-    private static int _touchDownX, _touchDownY;
-
-    /// <summary>触摸长按判定时长（毫秒）：按住图标不动超过这个时间就弹出卡片。</summary>
-    private const int LongPressMs = 550;
-
-    /// <summary>长按计时器：只在本次触摸仍按着、没滑走时触发一次。</summary>
-    private static Timer? _longPressTimer;
-
-    /// <summary>每次按下/抬起/取消都递增，用来让已经排队的旧计时器回调作废。</summary>
-    private static long _longPressVersion;
-
-    /// <summary>本次触摸已经触发过长按：抬起时不再当成点击。</summary>
-    private static bool _touchLongPressed;
-
-    /// <summary>
-    /// 触摸处理期间吞掉它可能"提升"出来的鼠标消息的截止时间（TickCount64）。
-    /// 只在本进程确实消费了触摸时设置，避免误吞别处的真实鼠标操作。
-    /// </summary>
-    private static long _suppressMouseUntil;
+    public static void SetWindows(nint[] windows) => Volatile.Write(ref _dockWindows, windows);
 
     public static void Start()
     {
         if (_thread is not null) return;
-
-        // 触摸通道只接一次：本方法在每块底栏创建时都会被调用
-        TouchInputHook.Down += OnTouchDown;
-        TouchInputHook.Move += OnTouchMove;
-        TouchInputHook.Up += OnTouchUp;
-        TouchInputHook.Start();
-
         _thread = new Thread(Run) { IsBackground = true, Name = "DockInputHook" };
         _thread.SetApartmentState(ApartmentState.STA);
         _thread.Start();
@@ -118,244 +40,170 @@ internal static class DockInputHook
     private static void Run()
     {
         _proc = Callback;
-        _hook = SetWindowsHookEx(WH_MOUSE_LL, _proc, GetModuleHandle(null), 0);
-        if (_hook == IntPtr.Zero)
+        _hook = SetWindowsHookEx(14, _proc, GetModuleHandle(null), 0);
+        if (_hook == 0)
+        {
             DebugLog.Write("[底栏] 鼠标钩子安装失败，err=" + Marshal.GetLastWin32Error());
-
-        while (GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0)
+            return;
+        }
+        while (GetMessage(out var msg, 0, 0, 0) > 0)
         {
             TranslateMessage(ref msg);
             DispatchMessage(ref msg);
         }
-
         UnhookWindowsHookEx(_hook);
-        _hook = IntPtr.Zero;
     }
 
-    private static IntPtr Callback(int code, IntPtr wParam, IntPtr lParam)
+    // Windows uses this signature for mouse messages promoted from touch or pen. Bit 7 distinguishes touch from pen.
+    internal static bool IsPromotedTouch(nint extraInfo) => ((ulong)extraInfo.ToInt64() & 0xFFFFFF80UL) == 0xFF515780UL;
+
+    internal static nint SurfaceAt(int x, int y)
+    {
+        var hit = WindowFromPoint(new POINT(x, y));
+        if (hit == 0) return 0;
+        var root = GetAncestor(hit, 2); // GA_ROOT, so WinUI content child is matched to its parent dock.
+        if (root == 0) root = hit;
+        foreach (var hwnd in Volatile.Read(ref _dockWindows))
+            if (hwnd == root || IsChild(hwnd, hit) || GetWindow(root, 4) == hwnd) return hwnd;
+        return DockPreviewHost.OwnsWindow(root) ? root : 0;
+    }
+
+    private static nint Callback(int code, nint wParam, nint lParam)
     {
         if (code < 0) return CallNextHookEx(_hook, code, wParam, lParam);
-
-        var msg = wParam.ToInt32();
-        if (msg != WM_LBUTTONDOWN && msg != WM_LBUTTONUP && msg != WM_MOUSEMOVE && msg != WM_RBUTTONDOWN)
+        var message = wParam.ToInt32();
+        if (message is not (WM_LBUTTONDOWN or WM_LBUTTONUP or WM_MOUSEMOVE or WM_RBUTTONDOWN))
             return CallNextHookEx(_hook, code, wParam, lParam);
 
-        MSLLHOOKSTRUCT data;
-        try { data = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam); }
-        catch { return CallNextHookEx(_hook, code, wParam, lParam); }
-
-        // 只看真实的左键：MOUSEMOVE 也只在按键按下时进入判定
-        var point = data.pt;
-
-        // 触摸已被原始输入通道接管：触摸可能"提升"出来的重复鼠标消息一并吞掉，
-        // 否则一次点按会当成两次（低级钩子吞掉按下后系统不再更新按键状态，只能靠自己记的时间窗去重）。
-        if ((msg is WM_LBUTTONDOWN or WM_LBUTTONUP or WM_MOUSEMOVE) && TouchOwnsMouse())
-            return (IntPtr)1;
-
-        // 非消费式观察者（顶栏点击等）：异常不影响后续处理
-        if (msg is WM_LBUTTONDOWN or WM_RBUTTONDOWN)
-        {
-            try { Pressed?.Invoke(msg, point.X, point.Y); } catch { }
-        }
-
-        bool consumed;
         try
         {
-            switch (msg)
+            var data = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+            var (x, y) = (data.pt.X, data.pt.Y);
+            var windows = Volatile.Read(ref _dockWindows);
+            var surface = windows.Length == 0 ? 0 : SurfaceAt(x, y);
+            bool onDock = surface != 0 && Array.IndexOf(windows, surface) >= 0;
+            if ((message is WM_LBUTTONDOWN or WM_LBUTTONUP) && (surface != 0 || _mouseCaptured || _promotedCaptured))
+                Trace?.Invoke($"ll={message:X} ({x},{y}) surface=0x{surface:X} extra=0x{data.dwExtraInfo:X}");
+            if (IsPromotedTouch(data.dwExtraInfo))
+            {
+                // Raw HID handles touch on our surfaces. Remember only the promoted sequence that began there.
+                // Never suppress an unrelated mouse, pen, touchpad or input in another app.
+                if (message == WM_LBUTTONDOWN)
+                {
+                    _promotedCaptured = surface != 0;
+                    _promoted = new(x, y, x, y, x, y, surface, surface, Environment.TickCount64, 0);
+                }
+                if (message is WM_LBUTTONDOWN or WM_LBUTTONUP or WM_MOUSEMOVE)
+                {
+                    bool suppress = _promotedCaptured;
+                    if (suppress && message != WM_LBUTTONDOWN && FartherFromStart(x, y))
+                        _promoted = _promoted with { FarthestX = x, FarthestY = y };
+                    if (message == WM_LBUTTONUP)
+                    {
+                        _promotedCaptured = false;
+                        if (suppress) PromotedTouch?.Invoke(_promoted with
+                        {
+                            EndX = x, EndY = y, EndWindow = surface, EndedAt = Environment.TickCount64
+                        });
+                    }
+                    return suppress ? 1 : CallNextHookEx(_hook, code, wParam, lParam);
+                }
+                return surface != 0 ? 1 : CallNextHookEx(_hook, code, wParam, lParam);
+            }
+
+            if (message is WM_LBUTTONDOWN or WM_RBUTTONDOWN)
+            {
+                try { Pressed?.Invoke(message, x, y); } catch { }
+            }
+            switch (message)
             {
                 case WM_LBUTTONDOWN:
-                    consumed = LeftDown?.Invoke(point.X, point.Y) ?? false;
-                    if (consumed) _dragging = true;
+                    _mouseCaptured = onDock;
+                    LeftDown?.Invoke(x, y, surface);
+                    // Let the non-activating dock receive its own mouse input. Swallowing
+                    // the entire click can leave foreground permission with the old app.
                     break;
                 case WM_LBUTTONUP:
-                    _dragging = false;
-                    consumed = LeftUp?.Invoke(point.X, point.Y) ?? false;
+                    var captured = _mouseCaptured;
+                    _mouseCaptured = false;
+                    if (captured) LeftUp?.Invoke(x, y, surface);
                     break;
-                case WM_RBUTTONDOWN:
-                    // 右键永远放行：顺手清掉可能卡住的拖拽状态，避免后续鼠标移动被 LeftMove 吞掉
-                    DebugLog.Write($"[底栏] 右键放行 dragging={_dragging} pos={point.X},{point.Y}");
-                    _dragging = false;
-                    consumed = false;
+                case WM_MOUSEMOVE when _mouseCaptured:
+                    LeftMove?.Invoke(x, y);
                     break;
-                default:
-                    if (_dragging)
-                    {
-                        consumed = LeftMove?.Invoke(point.X, point.Y) ?? false;
-                    }
-                    else
-                    {
-                        // 悬停：不消费消息，只是通知坐标变化
-                        try { Hover?.Invoke(point.X, point.Y); } catch { }
-                        try { Moved?.Invoke(point.X, point.Y); } catch { }
-                        consumed = false;
-                    }
+                case WM_MOUSEMOVE:
+                    Hover?.Invoke(x, y, surface);
+                    try { Moved?.Invoke(x, y); } catch { }
                     break;
             }
         }
-        catch
-        {
-            _dragging = false;
-            consumed = false;
-        }
-
-        return consumed ? (IntPtr)1 : CallNextHookEx(_hook, code, wParam, lParam);
+        catch (Exception ex) { DebugLog.Write("[底栏] 鼠标处理失败：" + ex.Message); }
+        return CallNextHookEx(_hook, code, wParam, lParam);
     }
 
-    /// <summary>触摸期间（含结束后极短时间窗）是否应由触摸通道独占鼠标消息。</summary>
-    private static bool TouchOwnsMouse()
-        => _touchDown ? _touchConsumed : Environment.TickCount64 < _suppressMouseUntil;
-
-    /// <summary>
-    /// 触摸按下：直接走鼠标左键按下，命中判定、按压反馈与鼠标完全一致。
-    /// 按下后记录起点，用来区分"点按"和"在底栏上滑动"。
-    /// </summary>
-    private static void OnTouchDown(int screenX, int screenY)
+    private static bool FartherFromStart(int x, int y)
     {
-        if (_touchDown) return; // 只跟踪首指
-        _touchDown = true;
-        _touchConsumed = false;
-        _touchDownX = screenX;
-        _touchDownY = screenY;
-
-        try
-        {
-            _touchConsumed = LeftDown?.Invoke(screenX, screenY) ?? false;
-        }
-        catch
-        {
-            _touchConsumed = false;
-        }
-
-        if (_touchConsumed)
-        {
-            _suppressMouseUntil = Environment.TickCount64 + 300;
-            StartLongPressTimer(screenX, screenY);
-        }
+        double dx = (double)x - _promoted.StartX;
+        double dy = (double)y - _promoted.StartY;
+        double previousX = (double)_promoted.FarthestX - _promoted.StartX;
+        double previousY = (double)_promoted.FarthestY - _promoted.StartY;
+        return dx * dx + dy * dy > previousX * previousX + previousY * previousY;
     }
 
-    /// <summary>触摸移动：一旦位移超出抖动半径就取消这次点按，避免滑动页面时误启动图标。</summary>
-    private static void OnTouchMove(int screenX, int screenY)
-    {
-        if (!_touchDown || !_touchConsumed) return;
-        if (Math.Abs(screenX - _touchDownX) <= TouchTapSlop &&
-            Math.Abs(screenY - _touchDownY) <= TouchTapSlop) return;
+    private const int WM_MOUSEMOVE = 0x0200;
+    private const int WM_LBUTTONDOWN = 0x0201;
+    private const int WM_LBUTTONUP = 0x0202;
+    private const int WM_RBUTTONDOWN = 0x0204;
 
-        _touchConsumed = false;
-        _touchLongPressed = false;
-        StopLongPressTimer();
-        _suppressMouseUntil = Environment.TickCount64 + 300;
-        try { PressCancelled?.Invoke(); } catch { }
-    }
-
-    /// <summary>触摸抬起：没滑走、也没触发长按时才当作一次左键点击（启动 / 切换 / 分组展开等走原有逻辑）。</summary>
-    private static void OnTouchUp(int screenX, int screenY)
-    {
-        if (!_touchDown) return;
-        _touchDown = false;
-        StopLongPressTimer();
-
-        var consumed = _touchConsumed;
-        _touchConsumed = false;
-        if (!consumed) return;
-
-        _suppressMouseUntil = Environment.TickCount64 + 300;
-        if (_touchLongPressed)
-        {
-            // 长按已经弹出卡片：这次抬起只结束按压态，不再启动图标
-            _touchLongPressed = false;
-            try { PressCancelled?.Invoke(); } catch { }
-            return;
-        }
-
-        try
-        {
-            LeftUp?.Invoke(screenX, screenY);
-        }
-        catch { }
-    }
-
-    /// <summary>开始长按计时：按住图标不动 550ms 后回调一次，期间抬起/滑动都会取消。</summary>
-    private static void StartLongPressTimer(int screenX, int screenY)
-    {
-        StopLongPressTimer();
-        _touchLongPressed = false;
-        var version = _longPressVersion;
-        _longPressTimer = new Timer(_ =>
-        {
-            if (version != Interlocked.Read(ref _longPressVersion)) return;
-            if (!_touchDown || !_touchConsumed) return;
-            _touchLongPressed = true;
-            _suppressMouseUntil = Environment.TickCount64 + 500;
-            DebugLog.Write($"[底栏] 触摸长按触发 {screenX},{screenY}");
-            try { LongPress?.Invoke(screenX, screenY); } catch { }
-        }, null, LongPressMs, Timeout.Infinite);
-    }
-
-    /// <summary>取消长按计时（抬起、滑走、下一次按下都会调用）。</summary>
-    private static void StopLongPressTimer()
-    {
-        Interlocked.Increment(ref _longPressVersion);
-        var timer = _longPressTimer;
-        _longPressTimer = null;
-        if (timer is null) return;
-        try { timer.Dispose(); } catch { }
-    }
-
-    private delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
+    private delegate nint HookProc(int code, nint wParam, nint lParam);
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct POINT
+    private struct POINT(int x, int y)
     {
-        public int X;
-        public int Y;
+        public int X = x;
+        public int Y = y;
     }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MSLLHOOKSTRUCT
     {
         public POINT pt;
-        public uint mouseData;
-        public uint flags;
-        public uint time;
-        public IntPtr dwExtraInfo;
+        public uint mouseData, flags, time;
+        public nint dwExtraInfo;
     }
-
-    private const int WH_MOUSE_LL = 14;
-    private const int WM_MOUSEMOVE = 0x0200;
-    private const int WM_LBUTTONDOWN = 0x0201;
-    private const int WM_LBUTTONUP = 0x0202;
-    private const int WM_RBUTTONDOWN = 0x0204;
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr SetWindowsHookEx(int hook, HookProc proc, IntPtr module, uint threadId);
-
-    [DllImport("user32.dll")]
-    private static extern bool UnhookWindowsHookEx(IntPtr hook);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr GetModuleHandle(string? name);
-
-    [DllImport("user32.dll")]
-    private static extern sbyte GetMessage(out MSG msg, IntPtr hwnd, uint filterMin, uint filterMax);
-
-    [DllImport("user32.dll")]
-    private static extern bool TranslateMessage(ref MSG msg);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr DispatchMessage(ref MSG msg);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MSG
     {
-        public IntPtr hwnd;
+        public nint hwnd;
         public uint message;
-        public IntPtr wParam;
-        public IntPtr lParam;
+        public nint wParam, lParam;
         public uint time;
-        public int ptX;
-        public int ptY;
+        public POINT pt;
+        public uint privateData;
     }
+
+    [DllImport("user32.dll")]
+    private static extern nint WindowFromPoint(POINT point);
+    [DllImport("user32.dll")]
+    private static extern nint GetAncestor(nint hwnd, uint flags);
+    [DllImport("user32.dll")]
+    private static extern nint GetWindow(nint hwnd, uint command);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsChild(nint parent, nint child);
+    [DllImport("user32.dll", EntryPoint = "SetWindowsHookExW", SetLastError = true)]
+    private static extern nint SetWindowsHookEx(int hook, HookProc proc, nint module, uint threadId);
+    [DllImport("user32.dll")]
+    private static extern bool UnhookWindowsHookEx(nint hook);
+    [DllImport("user32.dll")]
+    private static extern nint CallNextHookEx(nint hook, int code, nint wParam, nint lParam);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern nint GetModuleHandle(string? name);
+    [DllImport("user32.dll", EntryPoint = "GetMessageW")]
+    private static extern int GetMessage(out MSG msg, nint hwnd, uint filterMin, uint filterMax);
+    [DllImport("user32.dll")]
+    private static extern bool TranslateMessage(ref MSG msg);
+    [DllImport("user32.dll", EntryPoint = "DispatchMessageW")]
+    private static extern nint DispatchMessage(ref MSG msg);
 }

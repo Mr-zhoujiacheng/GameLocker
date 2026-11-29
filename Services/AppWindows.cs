@@ -276,7 +276,7 @@ internal static class AppWindows
         var family = PackageFamilyOfAppId(appId);
         if (family.Length == 0) return [];
         return Enumerate()
-            .Where(w => w.AppId.Length > 0 && string.Equals(w.AppId, family, StringComparison.OrdinalIgnoreCase))
+            .Where(w => w.AppId.Length > 0 && string.Equals(PackageFamilyOfAppId(w.AppId), family, StringComparison.OrdinalIgnoreCase))
             .ToList();
     }
 
@@ -310,6 +310,35 @@ internal static class AppWindows
     }
 
 
+    public static bool IsWindowForProcess(IntPtr hwnd, int expectedPid)
+    {
+        if (hwnd == IntPtr.Zero || expectedPid <= 0 || !IsWindowVisible(hwnd)) return false;
+        GetWindowThreadProcessId(hwnd, out var pid);
+        return pid == (uint)expectedPid;
+    }
+
+    public static bool IsExplorerWindow(IntPtr hwnd, int expectedPid) =>
+        IsWindowForProcess(hwnd, expectedPid) && (ClassNameOf(hwnd) is "CabinetWClass" or "ExploreWClass")
+        && string.Equals(ProcessNameOfPid(expectedPid), "explorer", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Request foreground without attaching to another application's input queue.</summary>
+    public static bool RequestForeground(IntPtr hwnd)
+    {
+        if (IsHungWindow(hwnd) || !IsWindowVisible(hwnd)) return false;
+        if (IsForeground(hwnd)) return true;
+        var requested = SetForegroundWindow(hwnd);
+        if (!requested)
+        {
+            // The no-activate dock consumes the click before another window receives it.
+            // Use the existing shell switch on the worker without attaching input queues.
+            SwitchToThisWindow(hwnd, true);
+            if (IsForeground(hwnd)) return true;
+            SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
+        }
+        return requested;
+    }
+
     /// <summary>把某个窗口切到前台；最小化的先还原。</summary>
     public static void Activate(IntPtr hwnd) => BringToFront(hwnd);
 
@@ -324,9 +353,9 @@ internal static class AppWindows
         if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return false;
         try
         {
-            // 最小化的先还原；被 Hide 到托盘的直接显示出来
-            if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
-            else if (!IsWindowVisible(hwnd)) ShowWindow(hwnd, SW_SHOW);
+            // 已收进托盘的窗口必须由应用自行恢复，缓存的窗口句柄不能用于强显。
+            if (!IsWindowVisible(hwnd)) return false;
+            if (IsIconic(hwnd)) ShowWindowAsync(hwnd, SW_RESTORE);
 
             if (IsForeground(hwnd)) return true;
             if (TryForceForeground(hwnd)) return true;
@@ -492,7 +521,7 @@ internal static class AppWindows
     }
 
     /// <summary>进程的完整 exe 路径（读不到时返回空串）；底栏把运行中的程序临时加进来要用它取图标/点击目标。</summary>
-    private static string ExePathOf(int pid)
+    internal static string ExePathOf(int pid)
     {
         // QueryFullProcessImageName 对提权进程也能拿到路径（LimitedInformation 权限），
         // 比 Process.MainModule 快且不会因为拒绝访问抛异常——运行指示每拍都要走这里。
@@ -654,7 +683,6 @@ internal static class AppWindows
     private const uint GW_OWNER = 4;
     private const int DWMWA_CLOAKED = 14;
     private const int SW_RESTORE = 9;
-    private const int SW_SHOW = 5;
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
     private const uint TH32CS_SNAPPROCESS = 0x00000002;
     private const int ErrorInsufficientBuffer = 122;
@@ -738,7 +766,7 @@ internal static class AppWindows
     private static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
 
     [DllImport("user32.dll")]
-    private static extern bool ShowWindow(IntPtr hwnd, int cmd);
+    private static extern bool ShowWindowAsync(IntPtr hwnd, int cmd);
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hwnd);

@@ -142,7 +142,6 @@ internal static class TrayAppService
             var match = Find(entry);
             if (match is null) return "没有登记这个应用";
             window = match.Window;
-            if (window == IntPtr.Zero && !IsProcessAlive(match) && !UsesOwnTrayRestore(entry.ExePath)) return "应用没有在运行";
             pid = match.Pid;
             if (!Switching.Add(entry.ExePath)) return "";
         }
@@ -154,7 +153,7 @@ internal static class TrayAppService
             if (window == IntPtr.Zero || !IsWindowVisible(window))
             {
                 var visibleWindow = FindVisibleTrayWindow(entry, pid);
-                if (visibleWindow == IntPtr.Zero) return await WakeFromTrayAsync(entry, pid, token);
+                if (visibleWindow == IntPtr.Zero) return await WakeFromTrayAsync(entry, token);
                 window = visibleWindow;
                 GetWindowThreadProcessId(window, out pid);
             }
@@ -200,70 +199,28 @@ internal static class TrayAppService
     internal static bool ShouldMinimize(bool visible, bool minimized, bool foreground) =>
         visible && !minimized && foreground;
 
-    internal static bool UsesOwnTrayRestore(string? path) =>
-        !string.IsNullOrEmpty(path) && string.Equals(Path.GetFileName(path), "QQ.exe", StringComparison.OrdinalIgnoreCase);
-
-    internal static void RequestNativeOpen(string path)
+    private static async Task<string> WakeFromTrayAsync(TrayAppEntry entry, CancellationToken token)
     {
-        // The desktop entry lets QQ's single-instance handling wake its existing UI.
-        using var process = Process.Start(new ProcessStartInfo(path)
+        var wake = await Task.Run(() =>
         {
-            UseShellExecute = true,
-            WorkingDirectory = Path.GetDirectoryName(path) ?? ""
-        });
-    }
-
-    private static async Task<string> WakeFromTrayAsync(TrayAppEntry entry, uint pid, CancellationToken token)
-    {
-        var ownRestore = UsesOwnTrayRestore(entry.ExePath);
-        var taskbar = FindWindow("Shell_TrayWnd", null);
-        // The taskbar replacement can hide the notification area from UI Automation.
-        var tryTrayFirst = !ownRestore || IsWindowVisible(taskbar);
-        if (tryTrayFirst && await TryTrayIconAsync(entry, pid, token)) return "";
-
-        if (ownRestore && Path.IsPathFullyQualified(entry.ExePath) && File.Exists(entry.ExePath))
-        {
-            token.ThrowIfCancellationRequested();
-            DebugLog.Write($"[底栏] 请求应用原生入口恢复：{entry.DisplayName}");
-            await Task.Run(() => RequestNativeOpen(entry.ExePath), token);
-            if (await WaitForTrayRestoreAsync(entry, pid, token)) return "";
-        }
-
-        if (!tryTrayFirst && await TryTrayIconAsync(entry, pid, token)) return "";
-        return $"未能从托盘唤出 {entry.DisplayName}，请尝试 Windows 托盘中的原应用图标。";
-    }
-
-    private static async Task<bool> TryTrayIconAsync(TrayAppEntry entry, uint pid, CancellationToken token)
-    {
-        var pids = pid == 0 ? new HashSet<int>() : new HashSet<int> { (int)pid };
-        using var trayTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var trayToken = trayTimeout.Token;
-        trayTimeout.CancelAfter(3500);
-        try
-        {
-            var clicked = await Task.Run(() => TrayIconService.Click(trayToken, false,
-                entry.ExePath, pids, entry.DisplayName, Path.GetFileNameWithoutExtension(entry.ExePath)), trayToken)
-                .WaitAsync(trayToken);
-            return clicked && await WaitForTrayRestoreAsync(entry, pid, token);
-        }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return false; }
-    }
-
-    private static async Task<bool> WaitForTrayRestoreAsync(TrayAppEntry entry, uint pid, CancellationToken token)
-    {
-        var deadline = Environment.TickCount64 + 2400;
-        do
-        {
-            token.ThrowIfCancellationRequested();
-            var window = FindVisibleTrayWindow(entry, pid);
-            if (window != IntPtr.Zero && !IsIconic(window) && !IsHungAppWindow(window) && IsForeground(window))
+            var pids = new HashSet<int>();
+            foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(entry.ExePath)))
             {
-                DebugLog.Write($"[底栏] 应用已自行从托盘恢复：{entry.DisplayName}");
-                return true;
+                using (process)
+                {
+                    if (string.Equals(ExePathOf((uint)process.Id), entry.ExePath, StringComparison.OrdinalIgnoreCase))
+                        pids.Add(process.Id);
+                }
             }
-            await Task.Delay(100, token);
-        } while (Environment.TickCount64 < deadline);
-        return false;
+            return pids.Count == 0 ? (TrayIconService.BackgroundWake?)null
+                : TrayIconService.WakeInBackground(entry.ExePath, pids, token);
+        }, token);
+        if (wake is null) return "应用没有在运行";
+        if (wake != TrayIconService.BackgroundWake.Requested) return $"暂时无法在后台唤出 {entry.DisplayName}";
+
+        var result = await LaunchService.WaitForNativeWindowAsync(entry.DisplayName,
+            () => FindVisibleTrayWindow(entry, 0), token, fromDock: true);
+        return result.Message;
     }
 
     private static IntPtr FindVisibleTrayWindow(TrayAppEntry entry, uint knownPid)

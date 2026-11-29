@@ -394,11 +394,11 @@ public class AppSettings
     /// <summary>任务栏隐藏：0 不隐藏 / 2 彻底隐藏（旧值 1 自动隐藏已废弃，加载时归零）</summary>
     public int DockTaskbarMode { get; set; }
 
-    /// <summary>底栏所在屏幕（固定主屏）</summary>
-    public int DockMonitorMode { get => 0; set { } }
+    /// <summary>底栏所在屏幕：0 主屏、1 鼠标所在屏、2 指定屏、3 所有屏幕。</summary>
+    public int DockMonitorMode { get; set; }
 
-    /// <summary>指定屏序号（固定 0）</summary>
-    public int DockMonitorIndex { get => 0; set { } }
+    /// <summary>指定屏序号。</summary>
+    public int DockMonitorIndex { get; set; }
 
     /// <summary>在已运行应用图标下方显示标记（固定开启）</summary>
     public bool DockShowRunning { get => true; set { } }

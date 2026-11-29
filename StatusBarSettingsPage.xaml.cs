@@ -283,7 +283,11 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
             CornerRadius = new CornerRadius(8),
             Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
             BorderThickness = new Thickness(0),
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            // 行内按钮不参与焦点：本页用手绘光标 + A 激活"当前行"，
+            // 按钮一旦拿到焦点，A/Enter 会把它当成默认按钮直接点下去（在页面任何位置都会触发录制）。
+            IsTabStop = false,
+            AllowFocusOnInteraction = false
         };
         _comboButton.Click += (_, _) => StartComboCapture();
 
@@ -320,6 +324,8 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         _comboPhase = 1;
         _comboSecondsLeft = 5;
         _capturedCombo = GamepadButtons.None;
+        // 诊断：记录是"光标在这一行按 A"还是别处误触发（行内按钮已不参与焦点）
+        DebugLog.Write($"[系统] 开始录制呼出组合键 cursor={_index}");
         // 先恢复默认：5 秒内没录到组合键就停在默认呼出键
         ApplyDockCombo(DefaultDockCombo);
         UpdateComboText();
@@ -402,7 +408,10 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
             CornerRadius = new CornerRadius(8),
             Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
             BorderThickness = new Thickness(0),
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            // 同上：行内按钮不抢焦点，A 只激活手柄光标所在的那一行
+            IsTabStop = false,
+            AllowFocusOnInteraction = false
         };
         button.Click += (_, _) => App.Main?.NavigateSettings(page);
         AddRow(title, subtitle, glyph, button, () => App.Main?.NavigateSettings(page));

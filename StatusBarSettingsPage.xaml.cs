@@ -16,6 +16,8 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
 {
     private readonly List<Button> _rows = [];
     private readonly List<Action> _activate = [];
+    /// <summary>与 <see cref="_rows"/> 平行的栏归属，光标上下/左右移动按它判断。</summary>
+    private readonly List<RowSection> _rowSections = [];
 
     private readonly DispatcherTimer _applyDebounce = new() { Interval = TimeSpan.FromMilliseconds(250) };
 
@@ -31,8 +33,15 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
     private DispatcherTimer? _comboTimer;
     private StackPanel? _topControlsPanel;
     private readonly List<ToggleSwitch> _topControlRows = [];
-    /// <summary>Rows 里按顺序排布的设置行；FullWidth 的条目（分区标题、展开的控件组）始终独占整行。</summary>
-    private readonly List<(FrameworkElement Element, bool FullWidth)> _layoutItems = [];
+    /// <summary>Rows 里按顺序排布的设置行及其所属栏（宽窗口左顶栏 / 右底栏）。</summary>
+    private readonly List<(FrameworkElement Element, RowSection Section)> _layoutItems = [];
+    /// <summary>当前是不是左右两栏（null = 还没排过）；模式不变时不搬动控件。</summary>
+    private bool? _twoPane;
+    /// <summary>AddRow 时该行归到哪一栏，由 AddSection 切换。</summary>
+    private RowSection _section = RowSection.Wide;
+
+    /// <summary>设置行所属栏：Wide = 横跨两栏（总开关），其余按顶栏 / 底栏分。</summary>
+    private enum RowSection { Wide, Top, Dock }
     private bool _topControlsExpanded;
     private TextBlock? _topControlsLabel;
     private FontIcon? _topControlsChevron;
@@ -105,7 +114,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
 
         var currentTop = !TaskbarEdgeService.TryGet(out var edge, out _) || edge == TaskbarEdge.Top;
 
-        AddSection("顶栏设置", "TOP BAR");
+        AddSection("顶栏设置", "TOP BAR", RowSection.Top);
 
         AddCycle("顶栏位置", "上 / 下；切换会同步 Windows 任务栏位置", "\uE8A9",
             new[] { "上", "下" }, currentTop ? 0 : 1,
@@ -123,7 +132,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
 
         BuildTopControlsGroup(s);
 
-        AddSection("底栏设置", "DOCK");
+        AddSection("底栏设置", "DOCK", RowSection.Dock);
 
         AddComboCapture();
 
@@ -214,7 +223,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
             pill, ToggleTopControls);
 
         _topControlsPanel = new StackPanel { Spacing = 12, Visibility = Visibility.Collapsed };
-        AppendToRows(_topControlsPanel, fullWidth: true);
+        AppendToRows(_topControlsPanel, _section);
 
         _topControlRows.Add(AddToggle("时间日期", "左侧显示当前时间与日期", "\uE787",
             s.StatusBarShowClock, v => SettingsService.Update(x => x.StatusBarShowClock = v), _topControlsPanel));
@@ -246,8 +255,9 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
             _topControlsChevron.Glyph = _topControlsExpanded ? "\uE70E" : "\uE70D";
     }
 
-    private void AddSection(string title, string subtitle)
+    private void AddSection(string title, string subtitle, RowSection section)
     {
+        _section = section;
         var panel = new StackPanel { Spacing = 1, Margin = new Thickness(2, 14, 2, 0) };
         panel.Children.Add(new TextBlock
         {
@@ -262,7 +272,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
             Opacity = 0.5,
             CharacterSpacing = 140
         });
-        AppendToRows(panel, fullWidth: true);
+        AppendToRows(panel, section);
     }
 
     private void AddComboCapture()
@@ -636,73 +646,45 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
 
         _rows.Add(row);
         _activate.Add(activate);
-        if (container is null) AppendToRows(row, fullWidth);
+        _rowSections.Add(container is null ? (fullWidth ? RowSection.Wide : _section) : _section);
+        if (container is null) AppendToRows(row, fullWidth ? RowSection.Wide : _section);
         else container.Children.Add(row);
         return row;
     }
 
-    /// <summary>要把设置行排成两列的最小可用宽度：再窄文字会被右侧控件挤扁。</summary>
-    private const double TwoColumnMinWidth = 640;
+    /// <summary>要把设置行排成两栏的最小可用宽度：再窄每栏的"图标 + 文字 + 控件"会被挤扁。</summary>
+    private const double TwoColumnMinWidth = 720;
 
-    /// <summary>把一行登记到 <see cref="Rows"/>；先按一列顺序摆好，再交给 <see cref="LayoutRows"/> 重排。</summary>
-    private void AppendToRows(FrameworkElement element, bool fullWidth)
+    /// <summary>把一行登记到对应栏；具体摆位由 <see cref="LayoutRows"/> 决定。</summary>
+    private void AppendToRows(FrameworkElement element, RowSection section)
     {
-        var row = _layoutItems.Count;
-        _layoutItems.Add((element, fullWidth));
-        while (Rows.RowDefinitions.Count <= row)
-            Rows.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        Grid.SetRow(element, row);
-        Grid.SetColumn(element, 0);
-        Grid.SetColumnSpan(element, 1);
-        Rows.Children.Add(element);
+        _layoutItems.Add((element, section));
+        (section == RowSection.Wide ? RowsWide : RowsLeft).Children.Add(element);
     }
 
     /// <summary>
-    /// 按可用宽度重排设置行：宽窗口（居中 / 开始菜单模式）两列并排，窄窗口回成一列；
-    /// 分区标题和展开的控件组独占整行，不会被拆散到两列里。
+    /// 宽窗口（居中 / 开始菜单模式）左右分栏：左栏顶栏设置、右栏底栏设置，「启用系统」横跨两栏；
+    /// 窄窗口（侧边栏）所有设置行按原顺序回成一列。
     /// </summary>
     private void LayoutRows()
     {
-        if (Rows is null || ContentScroll is null || _layoutItems.Count == 0) return;
+        if (RowsHost is null || ContentScroll is null || _layoutItems.Count == 0) return;
         var avail = ContentScroll.ViewportWidth;
         if (avail <= 0) return;
         var two = avail >= TwoColumnMinWidth;
-        Rows.ColumnDefinitions[1].Width = two ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        if (_twoPane == two) return;   // 模式没变：不要无谓地搬动控件
+        _twoPane = two;
 
-        var placements = new List<(FrameworkElement Element, int Row, int Column, int Span)>(_layoutItems.Count);
-        var row = 0;
-        var column = 0;
-        foreach (var (element, fullWidth) in _layoutItems)
+        PaneGrid.ColumnDefinitions[1].Width = two ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        RowsWide.Children.Clear();
+        RowsLeft.Children.Clear();
+        RowsRight.Children.Clear();
+        foreach (var (element, section) in _layoutItems)
         {
-            if (fullWidth || !two)
-            {
-                if (column != 0)
-                {
-                    column = 0;
-                    row++;
-                }
-                placements.Add((element, row, 0, two ? 2 : 1));
-                row++;
-            }
-            else
-            {
-                placements.Add((element, row, column, 1));
-                if (++column == 2)
-                {
-                    column = 0;
-                    row++;
-                }
-            }
-        }
-        if (column != 0) row++;
-
-        Rows.RowDefinitions.Clear();
-        for (var i = 0; i < row; i++) Rows.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        foreach (var (element, r, c, span) in placements)
-        {
-            Grid.SetRow(element, r);
-            Grid.SetColumn(element, c);
-            Grid.SetColumnSpan(element, span);
+            // 单列：总开关 + 顶栏 + 底栏按登记顺序一列到底；两栏：顶栏留左，底栏进右
+            if (section == RowSection.Wide) RowsWide.Children.Add(element);
+            else if (!two || section != RowSection.Dock) RowsLeft.Children.Add(element);
+            else RowsRight.Children.Add(element);
         }
     }
 
@@ -884,6 +866,9 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
 
         if (buttons.HasFlag(GamepadButtons.DPadUp)) Move(-1);
         else if (buttons.HasFlag(GamepadButtons.DPadDown)) Move(1);
+        // 两栏时左右切栏（单列没有另一栏，直接忽略）
+        else if (buttons.HasFlag(GamepadButtons.DPadLeft)) MoveSideways(-1);
+        else if (buttons.HasFlag(GamepadButtons.DPadRight)) MoveSideways(1);
         else if (buttons.HasFlag(GamepadButtons.A))
         {
             if (_index < 0 || _index >= _rows.Count || !_rows[_index].IsEnabled) return;
@@ -891,18 +876,108 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         }
     }
 
+    /// <summary>
+    /// 上下：单列时沿整页顺序走；两栏时只在本栏内上下，「启用系统」往下进左栏，
+    /// 栏末就停住（换栏用左右），避免光标从右栏底部突然跳回左栏顶部。
+    /// </summary>
     private void Move(int delta)
     {
-        var next = _index;
-        for (var step = 0; step < _rows.Count; step++)
+        if (_index < 0 || _index >= _rows.Count) return;
+
+        if (!_twoPane.GetValueOrDefault())
         {
-            next += delta;
-            if (next < 0 || next >= _rows.Count) return;
-            if (IsRowVisible(_rows[next])) break;
+            var next = _index;
+            for (var step = 0; step < _rows.Count; step++)
+            {
+                next += delta;
+                if (next < 0 || next >= _rows.Count) return;
+                if (IsRowVisible(_rows[next])) break;
+            }
+            if (next == _index) return;
+            _index = next;
+            UpdateCursor();
+            return;
         }
-        if (next == _index) return;
-        _index = next;
+
+        var section = _rowSections[_index];
+        var target = -1;
+        if (section == RowSection.Wide)
+        {
+            if (delta < 0) return;
+            // 总开关独占整行：往下进入左栏第一行
+            for (var i = 0; i < _rows.Count; i++)
+            {
+                if (_rowSections[i] == RowSection.Wide || !IsRowVisible(_rows[i])) continue;
+                target = i;
+                break;
+            }
+        }
+        else
+        {
+            for (var i = _index + delta; i >= 0 && i < _rows.Count; i += delta)
+            {
+                if (_rowSections[i] != section || !IsRowVisible(_rows[i])) continue;
+                target = i;
+                break;
+            }
+        }
+        if (target < 0) return;
+        _index = target;
         UpdateCursor();
+    }
+
+    /// <summary>
+    /// 左右：切到另一栏里纵向最接近的那一行（左栏只能往右、右栏只能往左，栏内到边就停）。
+    /// 单列时没有另一栏，直接忽略。用实际屏幕坐标判断，行内嵌套行（展开的顶栏控件）也适用。
+    /// </summary>
+    private void MoveSideways(int direction)
+    {
+        if (!_twoPane.GetValueOrDefault()) return;
+        if (_index < 0 || _index >= _rows.Count) return;
+        var section = _rowSections[_index];
+        RowSection targetSection;
+        if (direction > 0)
+        {
+            if (section == RowSection.Dock) return;   // 已在右栏
+            targetSection = RowSection.Dock;
+        }
+        else
+        {
+            if (section != RowSection.Dock) return;   // 已在左栏（或整行总开关）
+            targetSection = RowSection.Top;
+        }
+
+        var origin = CenterOf(_rows[_index]);
+        var best = -1;
+        var bestDistance = double.MaxValue;
+        for (var i = 0; i < _rows.Count; i++)
+        {
+            if (_rowSections[i] != targetSection || !IsRowVisible(_rows[i])) continue;
+            var distance = origin is null || CenterOf(_rows[i]) is not { } point
+                ? i   // 还没排版好：退化成"该栏第一行"
+                : Math.Abs(point.Y - origin.Value.Y);
+            if (distance >= bestDistance) continue;
+            bestDistance = distance;
+            best = i;
+        }
+        if (best < 0) return;
+        _index = best;
+        UpdateCursor();
+    }
+
+    /// <summary>控件中心在当前滚动容器里的位置；还没排版好时返回 null。</summary>
+    private Windows.Foundation.Point? CenterOf(FrameworkElement element)
+    {
+        if (element.ActualWidth <= 0 || element.ActualHeight <= 0) return null;
+        try
+        {
+            return element.TransformToVisual(ContentScroll).TransformPoint(
+                new Windows.Foundation.Point(element.ActualWidth / 2, element.ActualHeight / 2));
+        }
+        catch
+        {
+            return null;   // 控件还没挂进视觉树
+        }
     }
 
     private bool IsRowVisible(Button row)

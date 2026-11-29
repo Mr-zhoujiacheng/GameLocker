@@ -138,16 +138,19 @@
                 </StackPanel>
 
                 <!-- 设置行由代码构建（开关 / 循环 / 滑杆），与底栏设置页同一套版式；
-                     宽窗口（居中 / 开始菜单模式）由代码排成两列，窄窗口回成一列 -->
-                <Grid x:Name="Rows" ColumnSpacing="10" RowSpacing="10" Padding="0,0,4,8" VerticalAlignment="Top">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="0"/>
-                    </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                    </Grid.RowDefinitions>
-                </Grid>
+                     宽窗口（居中 / 开始菜单模式）左右分栏：左边顶栏设置、右边底栏设置，
+                     窄窗口（侧边栏）回成一列；「启用系统」始终横跨整行 -->
+                <StackPanel x:Name="RowsHost" Spacing="10" Padding="0,0,4,8" VerticalAlignment="Top">
+                    <StackPanel x:Name="RowsWide" Spacing="10"/>
+                    <Grid x:Name="PaneGrid" ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="0"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel x:Name="RowsLeft" Grid.Column="0" Spacing="10"/>
+                        <StackPanel x:Name="RowsRight" Grid.Column="1" Spacing="10"/>
+                    </Grid>
+                </StackPanel>
             </StackPanel>
         </ScrollViewer>
 
@@ -157,7 +160,7 @@
                 Margin="0,14,20,0" Padding="14,9" CornerRadius="12"
                 Background="#26000000">
             <ctl:GamepadHintBar BadgeScale="0.85"
-                                Hints="A:切换|B:返回"/>
+                                Hints="方向:移动|A:切换|B:返回"/>
         </Border>
     </Grid>
 </Page>

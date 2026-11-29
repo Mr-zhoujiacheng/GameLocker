@@ -17,7 +17,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
     private readonly List<Button> _rows = [];
     private readonly List<Action> _activate = [];
     /// <summary>与 <see cref="_rows"/> 平行的栏归属，光标上下/左右移动按它判断。</summary>
-    private readonly List<RowSection> _rowSections = [];
+    private readonly List<SettingsRowSection> _rowSections = [];
 
     private readonly DispatcherTimer _applyDebounce = new() { Interval = TimeSpan.FromMilliseconds(250) };
 
@@ -34,14 +34,11 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
     private StackPanel? _topControlsPanel;
     private readonly List<ToggleSwitch> _topControlRows = [];
     /// <summary>Rows 里按顺序排布的设置行及其所属栏（宽窗口左顶栏 / 右底栏）。</summary>
-    private readonly List<(FrameworkElement Element, RowSection Section)> _layoutItems = [];
+    private readonly List<(FrameworkElement Element, SettingsRowSection Section)> _layoutItems = [];
     /// <summary>当前是不是左右两栏（null = 还没排过）；模式不变时不搬动控件。</summary>
     private bool? _twoPane;
     /// <summary>AddRow 时该行归到哪一栏，由 AddSection 切换。</summary>
-    private RowSection _section = RowSection.Wide;
-
-    /// <summary>设置行所属栏：Wide = 横跨两栏（总开关），其余按顶栏 / 底栏分。</summary>
-    private enum RowSection { Wide, Top, Dock }
+    private SettingsRowSection _section = SettingsRowSection.Wide;
     private bool _topControlsExpanded;
     private TextBlock? _topControlsLabel;
     private FontIcon? _topControlsChevron;
@@ -114,7 +111,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
 
         var currentTop = !TaskbarEdgeService.TryGet(out var edge, out _) || edge == TaskbarEdge.Top;
 
-        AddSection("顶栏设置", "TOP BAR", RowSection.Top);
+        AddSection("顶栏设置", "TOP BAR", SettingsRowSection.Top);
 
         AddCycle("顶栏位置", "上 / 下；切换会同步 Windows 任务栏位置", "\uE8A9",
             new[] { "上", "下" }, currentTop ? 0 : 1,
@@ -132,7 +129,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
 
         BuildTopControlsGroup(s);
 
-        AddSection("底栏设置", "DOCK", RowSection.Dock);
+        AddSection("底栏设置", "DOCK", SettingsRowSection.Dock);
 
         AddComboCapture();
 
@@ -255,7 +252,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
             _topControlsChevron.Glyph = _topControlsExpanded ? "\uE70E" : "\uE70D";
     }
 
-    private void AddSection(string title, string subtitle, RowSection section)
+    private void AddSection(string title, string subtitle, SettingsRowSection section)
     {
         _section = section;
         var panel = new StackPanel { Spacing = 1, Margin = new Thickness(2, 14, 2, 0) };
@@ -646,8 +643,8 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
 
         _rows.Add(row);
         _activate.Add(activate);
-        _rowSections.Add(container is null ? (fullWidth ? RowSection.Wide : _section) : _section);
-        if (container is null) AppendToRows(row, fullWidth ? RowSection.Wide : _section);
+        _rowSections.Add(container is null ? (fullWidth ? SettingsRowSection.Wide : _section) : _section);
+        if (container is null) AppendToRows(row, fullWidth ? SettingsRowSection.Wide : _section);
         else container.Children.Add(row);
         return row;
     }
@@ -656,10 +653,10 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
     private const double TwoColumnMinWidth = 720;
 
     /// <summary>把一行登记到对应栏；具体摆位由 <see cref="LayoutRows"/> 决定。</summary>
-    private void AppendToRows(FrameworkElement element, RowSection section)
+    private void AppendToRows(FrameworkElement element, SettingsRowSection section)
     {
         _layoutItems.Add((element, section));
-        (section == RowSection.Wide ? RowsWide : RowsLeft).Children.Add(element);
+        (section == SettingsRowSection.Wide ? RowsWide : RowsLeft).Children.Add(element);
     }
 
     /// <summary>
@@ -682,8 +679,8 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         foreach (var (element, section) in _layoutItems)
         {
             // 单列：总开关 + 顶栏 + 底栏按登记顺序一列到底；两栏：顶栏留左，底栏进右
-            if (section == RowSection.Wide) RowsWide.Children.Add(element);
-            else if (!two || section != RowSection.Dock) RowsLeft.Children.Add(element);
+            if (section == SettingsRowSection.Wide) RowsWide.Children.Add(element);
+            else if (!two || section != SettingsRowSection.Dock) RowsLeft.Children.Add(element);
             else RowsRight.Children.Add(element);
         }
     }
@@ -877,51 +874,16 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
     }
 
     /// <summary>
-    /// 上下：单列时沿整页顺序走；两栏时只在本栏内上下，「启用系统」往下进左栏，
-    /// 栏末就停住（换栏用左右），避免光标从右栏底部突然跳回左栏顶部。
+    /// 上下移动：实际规则见 <see cref="SettingsRowNavigation.NextVertical"/>（纯逻辑，有单测）——
+    /// 单列沿整页走；两栏只在本栏内走，栏末停住、栏首再往上回到「启用系统」。
     /// </summary>
     private void Move(int delta)
     {
         if (_index < 0 || _index >= _rows.Count) return;
-
-        if (!_twoPane.GetValueOrDefault())
-        {
-            var next = _index;
-            for (var step = 0; step < _rows.Count; step++)
-            {
-                next += delta;
-                if (next < 0 || next >= _rows.Count) return;
-                if (IsRowVisible(_rows[next])) break;
-            }
-            if (next == _index) return;
-            _index = next;
-            UpdateCursor();
-            return;
-        }
-
-        var section = _rowSections[_index];
-        var target = -1;
-        if (section == RowSection.Wide)
-        {
-            if (delta < 0) return;
-            // 总开关独占整行：往下进入左栏第一行
-            for (var i = 0; i < _rows.Count; i++)
-            {
-                if (_rowSections[i] == RowSection.Wide || !IsRowVisible(_rows[i])) continue;
-                target = i;
-                break;
-            }
-        }
-        else
-        {
-            for (var i = _index + delta; i >= 0 && i < _rows.Count; i += delta)
-            {
-                if (_rowSections[i] != section || !IsRowVisible(_rows[i])) continue;
-                target = i;
-                break;
-            }
-        }
-        if (target < 0) return;
+        var visible = new bool[_rows.Count];
+        for (var i = 0; i < _rows.Count; i++) visible[i] = IsRowVisible(_rows[i]);
+        var target = SettingsRowNavigation.NextVertical(_rowSections, visible, _index, delta, _twoPane.GetValueOrDefault());
+        if (target < 0 || target == _index) return;
         _index = target;
         UpdateCursor();
     }
@@ -935,16 +897,16 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         if (!_twoPane.GetValueOrDefault()) return;
         if (_index < 0 || _index >= _rows.Count) return;
         var section = _rowSections[_index];
-        RowSection targetSection;
+        SettingsRowSection targetSection;
         if (direction > 0)
         {
-            if (section == RowSection.Dock) return;   // 已在右栏
-            targetSection = RowSection.Dock;
+            if (section == SettingsRowSection.Dock) return;   // 已在右栏
+            targetSection = SettingsRowSection.Dock;
         }
         else
         {
-            if (section != RowSection.Dock) return;   // 已在左栏（或整行总开关）
-            targetSection = RowSection.Top;
+            if (section != SettingsRowSection.Dock) return;   // 已在左栏（或整行总开关）
+            targetSection = SettingsRowSection.Top;
         }
 
         var origin = CenterOf(_rows[_index]);

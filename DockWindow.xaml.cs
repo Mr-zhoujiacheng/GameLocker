@@ -328,6 +328,9 @@ public sealed partial class DockWindow : Window
 		}
 		set
 		{
+			// 「自动隐藏」开关优先级最高：用户关掉之后，开始菜单绑定、退出游戏、
+			// 跟随启动器收起这些来源都不能再把底栏收起来（否则开关看起来是关的，底栏照样消失）。
+			value = value && SettingsService.Current.DockAutoHide;
 			_autoHide = value;
 			if (value)
 			{
@@ -2387,7 +2390,10 @@ public sealed partial class DockWindow : Window
 
 	internal void EndPress(int screenX, int screenY, nint releasedSurface)
 	{
-		bool surfaceMatches = releasedSurface == Hwnd;
+		bool surfaceMatches = releasedSurface == Hwnd
+			// 触摸抬起时命中的窗口可能已经变成 0（前台切走 / 弹层刚收起）：
+			// 只要落点还在底栏矩形里，就按"点在底栏上"处理，不能把这次点击吞掉。
+			|| (releasedSurface == 0 && HitDock(screenX, screenY));
 		if (!_touchPress) MovePress(screenX, screenY);
 		int from = _pressIndex;
 		var slot = _pressSlot;

@@ -521,7 +521,12 @@ public static class LaunchService
             if (expectedPid != 0 && !(explorer ? AppWindows.IsExplorerWindow(hwnd, expectedPid)
                     : AppWindows.IsWindowForProcess(hwnd, expectedPid)))
                 return new(LaunchOutcome.Failed);
-            if (!IsUsableWindow(hwnd)) break;
+            if (!IsWindow(hwnd)) break;
+            // 最小化的窗口先还原再判断：最小化态可能被 DWM 标记为 cloaked，
+            // 而 IsUsableWindow 会把 cloaked 当成"不可用"，直接 break 就是"点图标没反应"。
+            var minimized = IsIconic(hwnd);
+            if (minimized) ShowWindowAsync(hwnd, 9);
+            if (!IsUsableWindow(hwnd) && !minimized) break;
             if (IsHungAppWindow(hwnd))
             {
                 // 加载期间可能暂时被 Windows 标记为忙，短暂等待，避免第一次采样就误报。

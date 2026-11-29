@@ -1421,7 +1421,9 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             KindColumn.Visibility = w;
             var isPhoto = item.WidgetKind == WidgetKind.Photos;
             var isWallpaper = item.WidgetKind == WidgetKind.Wallpaper;
-            // 图标/图片：小组件均不可换（固定样式或整块铺图）
+            // 图标/图片：小组件均不可换（固定样式或整块铺图）。
+            // 两张卡片的容器也要一起收起，否则"外观"页在磁贴颜色下面会留下两个空白卡片。
+            IconCoverSection.Visibility = w;
             IconHeaderText.Visibility = w;
             IconRow.Visibility = w;
             CoverHeaderText.Visibility = w;
@@ -1713,6 +1715,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             SizeColumn.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
             ColorColumn.Visibility = TileStyle.HidesTileColor
                 ? Microsoft.UI.Xaml.Visibility.Collapsed : Microsoft.UI.Xaml.Visibility.Visible;
+            IconCoverSection.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
             IconHeaderText.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
             IconRow.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
             CoverHeaderText.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
@@ -1796,6 +1799,12 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             TitleColumn.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
             SystemOptionsPanel.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
             PerformanceOptionsPanel.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+            // 上一次编辑的是小组件时这块是收起的，新建快捷项要恢复
+            IconCoverSection.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
+            IconHeaderText.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
+            IconRow.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
+            CoverHeaderText.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
+            CoverRow.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
             WidgetTitleBox.Text = "";
             _pendingIcon = null;
             _pendingCover = null;

@@ -31,6 +31,8 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
     private DispatcherTimer? _comboTimer;
     private StackPanel? _topControlsPanel;
     private readonly List<ToggleSwitch> _topControlRows = [];
+    /// <summary>Rows 里按顺序排布的设置行；FullWidth 的条目（分区标题、展开的控件组）始终独占整行。</summary>
+    private readonly List<(FrameworkElement Element, bool FullWidth)> _layoutItems = [];
     private bool _topControlsExpanded;
     private TextBlock? _topControlsLabel;
     private FontIcon? _topControlsChevron;
@@ -49,6 +51,9 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         FocusRing.Attach(this);
         if (Content is Panel root) _glow = SelectionGlow.Attach(root);
         Build();
+        // 设置行会随窗口宽度在两列 / 一列之间重排（居中、开始菜单模式下窗口很宽）
+        ContentScroll.SizeChanged += (_, _) => LayoutRows();
+        Loaded += (_, _) => LayoutRows();
 
         _applyDebounce.Tick += (_, _) =>
         {
@@ -96,7 +101,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
                 // 关闭「启用系统」后，下面所有设置项一起变灰且不可操作
                 UpdateMasterGate(v);
                 if (SettingsService.Current.StartMenuMode) App.Main?.ApplySidebarLayout();
-            });
+            }, fullWidth: true);   // 总开关独占整行
 
         var currentTop = !TaskbarEdgeService.TryGet(out var edge, out _) || edge == TaskbarEdge.Top;
 
@@ -209,7 +214,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
             pill, ToggleTopControls);
 
         _topControlsPanel = new StackPanel { Spacing = 12, Visibility = Visibility.Collapsed };
-        Rows.Children.Add(_topControlsPanel);
+        AppendToRows(_topControlsPanel, fullWidth: true);
 
         _topControlRows.Add(AddToggle("时间日期", "左侧显示当前时间与日期", "\uE787",
             s.StatusBarShowClock, v => SettingsService.Update(x => x.StatusBarShowClock = v), _topControlsPanel));
@@ -257,7 +262,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
             Opacity = 0.5,
             CharacterSpacing = 140
         });
-        Rows.Children.Add(panel);
+        AppendToRows(panel, fullWidth: true);
     }
 
     private void AddComboCapture()
@@ -465,7 +470,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
     }
 
     private ToggleSwitch AddToggle(string title, string subtitle, string glyph, bool initial,
-        Action<bool> apply, Panel? container = null)
+        Action<bool> apply, Panel? container = null, bool fullWidth = false)
     {
         var toggle = new ToggleSwitch
         {
@@ -484,7 +489,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
             ApplyNow();
         };
 
-        AddRow(title, subtitle, glyph, toggle, () => toggle.IsOn = !toggle.IsOn, container);
+        AddRow(title, subtitle, glyph, toggle, () => toggle.IsOn = !toggle.IsOn, container, fullWidth);
         return toggle;
     }
 
@@ -551,7 +556,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
     }
 
     private Button AddRow(string title, string subtitle, string glyph, FrameworkElement control,
-        Action activate, Panel? container = null)
+        Action activate, Panel? container = null, bool fullWidth = false)
     {
         var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(new TextBlock
@@ -622,8 +627,74 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
 
         _rows.Add(row);
         _activate.Add(activate);
-        (container ?? Rows).Children.Add(row);
+        if (container is null) AppendToRows(row, fullWidth);
+        else container.Children.Add(row);
         return row;
+    }
+
+    /// <summary>要把设置行排成两列的最小可用宽度：再窄文字会被右侧控件挤扁。</summary>
+    private const double TwoColumnMinWidth = 640;
+
+    /// <summary>把一行登记到 <see cref="Rows"/>；先按一列顺序摆好，再交给 <see cref="LayoutRows"/> 重排。</summary>
+    private void AppendToRows(FrameworkElement element, bool fullWidth)
+    {
+        var row = _layoutItems.Count;
+        _layoutItems.Add((element, fullWidth));
+        while (Rows.RowDefinitions.Count <= row)
+            Rows.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(element, row);
+        Grid.SetColumn(element, 0);
+        Grid.SetColumnSpan(element, 1);
+        Rows.Children.Add(element);
+    }
+
+    /// <summary>
+    /// 按可用宽度重排设置行：宽窗口（居中 / 开始菜单模式）两列并排，窄窗口回成一列；
+    /// 分区标题和展开的控件组独占整行，不会被拆散到两列里。
+    /// </summary>
+    private void LayoutRows()
+    {
+        if (Rows is null || ContentScroll is null || _layoutItems.Count == 0) return;
+        var avail = ContentScroll.ViewportWidth;
+        if (avail <= 0) return;
+        var two = avail >= TwoColumnMinWidth;
+        Rows.ColumnDefinitions[1].Width = two ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+
+        var placements = new List<(FrameworkElement Element, int Row, int Column, int Span)>(_layoutItems.Count);
+        var row = 0;
+        var column = 0;
+        foreach (var (element, fullWidth) in _layoutItems)
+        {
+            if (fullWidth || !two)
+            {
+                if (column != 0)
+                {
+                    column = 0;
+                    row++;
+                }
+                placements.Add((element, row, 0, two ? 2 : 1));
+                row++;
+            }
+            else
+            {
+                placements.Add((element, row, column, 1));
+                if (++column == 2)
+                {
+                    column = 0;
+                    row++;
+                }
+            }
+        }
+        if (column != 0) row++;
+
+        Rows.RowDefinitions.Clear();
+        for (var i = 0; i < row; i++) Rows.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        foreach (var (element, r, c, span) in placements)
+        {
+            Grid.SetRow(element, r);
+            Grid.SetColumn(element, c);
+            Grid.SetColumnSpan(element, span);
+        }
     }
 
     private void OnRowClicked(object sender, RoutedEventArgs e)

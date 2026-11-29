@@ -138,6 +138,16 @@ public partial class App : Application
             return;
         }
 
+        // 仅显示「关于」页（--about-preview）：用于检查卡片圆角等版式，不启动启动器。
+        if (Array.IndexOf(argv, "--about-preview") >= 0)
+        {
+            var preview = new Window { Title = "关于 设置预览" };
+            preview.Content = new Frame();
+            if (preview.Content is Frame frame) frame.Navigate(typeof(AboutPage));
+            preview.Activate();
+            return;
+        }
+
         // 仅显示磁贴编辑页（--edit-preview app|widget）：用于截图"项目编辑"/"组件设置"两页，
         // 不启动启动器；页面标题与表单由 AddItemPage 自身按传入条目决定。
         var editPreviewIndex = Array.IndexOf(argv, "--edit-preview");

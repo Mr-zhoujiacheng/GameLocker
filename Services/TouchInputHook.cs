@@ -20,6 +20,8 @@ internal static partial class TouchInputHook
     private const uint WmDisplayChange = 0x007E;
     private const uint WmTimer = 0x0113;
     private const uint WmQuit = 0x0012;
+    /// <summary>别处确认这次点击是新的一次接触：让 sink 线程丢掉可能挂着的旧接触。</summary>
+    private const uint WmAbandonOwner = 0x8000 + 0x21;
     private const uint RidevRemove = 0x00000001;
     private const uint RidevInputSink = 0x00000100;
     private const uint RidevDevNotify = 0x00002000;
@@ -198,6 +200,9 @@ internal static partial class TouchInputHook
                         var now = Environment.TickCount64;
                         foreach (var (handle, current) in Devices)
                             if (current is not null) ExpireFrame(handle, current, now);
+                        return IntPtr.Zero;
+                    case WmAbandonOwner:
+                        CancelOwner();
                         return IntPtr.Zero;
                 }
             }
@@ -412,6 +417,18 @@ internal static partial class TouchInputHook
         }
     }
 
+    /// <summary>
+    /// 另一条输入通道（触摸提升出来的鼠标消息）已经确认这是新的一次点击：
+    /// 放弃还挂着的旧接触。抬起报告在前台切换时可能整个丢掉，若不放弃，
+    /// HID 侧会把后面每一次点击都当成"同一根手指还在动"，表现为点图标一直没反应。
+    /// 接触状态只属于 sink 线程，这里投递消息让它自己去清。
+    /// </summary>
+    internal static void AbandonOwner()
+    {
+        var sink = _sink;
+        if (sink != IntPtr.Zero && _running) PostMessage(sink, WmAbandonOwner, IntPtr.Zero, IntPtr.Zero);
+    }
+
     private static void Invoke(Action<int, int>? handlers, int x, int y)
     {
         if (handlers is null) return;
@@ -498,6 +515,8 @@ internal static partial class TouchInputHook
     private static extern IntPtr DispatchMessage(ref Message message);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern bool PostThreadMessage(uint thread, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")]
     private static extern bool RegisterPointerDeviceNotifications(IntPtr hwnd, bool notifyRange);
     [DllImport("user32.dll")]

@@ -89,8 +89,8 @@
         <ScrollViewer x:Name="ContentScroll" Grid.Row="1" Padding="20,8,20,10" VerticalScrollBarVisibility="Hidden">
             <StackPanel x:Name="ContentStack" Spacing="10">
 
-                <!-- 软件标识卡：图标 + 名称 + 版本胶囊 + 一句话介绍 -->
-                <Border CornerRadius="0" BorderThickness="2" BorderBrush="Transparent" Padding="16,14">
+                <!-- 软件标识卡：图标 + 名称 + 版本胶囊 + 一句话介绍；与其他卡片同样圆角 -->
+                <Border CornerRadius="14" BorderThickness="2" BorderBrush="Transparent" Padding="16,14">
                     <Border.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                             <GradientStop Color="#22FFFFFF" Offset="0"/>

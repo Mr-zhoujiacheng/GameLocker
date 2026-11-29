@@ -51,7 +51,14 @@ internal static class DockHost
         if (DockInputHook.SurfaceAt(gesture.StartX, gesture.StartY) != gesture.StartWindow) return;
 
         // Complete an outstanding raw press if only the compatibility release arrived.
-        if (!sameRawContact) TouchDown(gesture.StartX, gesture.StartY, gesture.StartWindow);
+        if (!sameRawContact)
+        {
+            // 上一次接触的抬起被前台切换吞掉了：先彻底放弃，再按新点击重新开始，
+            // 否则 HID 侧会一直把之后每次点击当成"同一根手指在动"（点了没反应）。
+            _rawTouch = false;
+            TouchInputHook.AbandonOwner();
+            TouchDown(gesture.StartX, gesture.StartY, gesture.StartWindow);
+        }
         _rawTouch = false;
         if (Touch.Active) _touchStartedAt = gesture.StartedAt;
         TouchMove(gesture.FarthestX, gesture.FarthestY);
@@ -282,7 +289,9 @@ internal static class DockHost
         _touchOwner = null;
         _touchCard = false;
         Touch.Cancel();
-        owner?.EndPress(x, y, hwnd);
+        // 抬起时 WindowFromPoint 可能已经落到别的窗口上（前台刚被切走、预览/弹层盖住一角），
+        // 但这次接触明确是落在这条底栏上的：用底栏自己的句柄兜底，否则这次点击会被静默丢掉。
+        owner?.EndPress(x, y, hwnd != 0 ? hwnd : owner.Hwnd);
     }
 
     private static void CancelTouch()
@@ -442,6 +451,8 @@ internal static class DockHost
     public static void CollapseWithLauncher()
     {
         if (!LauncherBound || _gameMode) return;
+        // 用户关掉「自动隐藏」时底栏永不隐藏：开始菜单模式只跟随展开，不跟随收起
+        if (!EffectiveAutoHide) return;
         foreach (var bar in Bars)
         {
             try

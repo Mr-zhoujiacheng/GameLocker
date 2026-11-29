@@ -1035,8 +1035,8 @@
                                             </Border>
                                         </StackPanel>
 
-                                        <!-- 图标 / 磁贴图片：左右并排，标题都在卡片里 -->
-                                        <Grid ColumnSpacing="12">
+                                        <!-- 图标 / 磁贴图片：左右并排，标题都在卡片里；小组件没有这两项，整块收起 -->
+                                        <Grid x:Name="IconCoverSection" ColumnSpacing="12">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="*"/>

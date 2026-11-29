@@ -137,8 +137,17 @@
                     </Border>
                 </StackPanel>
 
-                <!-- 设置行由代码构建（开关 / 循环 / 滑杆），与底栏设置页同一套版式 -->
-                <StackPanel x:Name="Rows" Spacing="10" Padding="0,0,4,8"/>
+                <!-- 设置行由代码构建（开关 / 循环 / 滑杆），与底栏设置页同一套版式；
+                     宽窗口（居中 / 开始菜单模式）由代码排成两列，窄窗口回成一列 -->
+                <Grid x:Name="Rows" ColumnSpacing="10" RowSpacing="10" Padding="0,0,4,8" VerticalAlignment="Top">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="0"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                </Grid>
             </StackPanel>
         </ScrollViewer>
 

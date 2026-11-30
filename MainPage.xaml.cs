@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Navigation;
 
 namespace GameLocker;
@@ -194,19 +195,7 @@ public sealed partial class MainPage : Page
 
         // 系统小组件读数刷新：音量/亮度/射频被外部改动（系统音量键、设置页、硬件开关）时同步磁贴
         _sysTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
-        _sysTimer.Tick += async (_, _) =>
-        {
-            if (!_pageWorkActive || _sysRefreshBusy || _sysRefs.Count == 0) return;
-            _sysRefreshBusy = true;
-            try
-            {
-                await SystemPanelService.RefreshRadiosAsync();
-                if (!_pageWorkActive) return;
-                await SystemPanelService.RefreshBrightnessAsync();
-                if (_pageWorkActive) RefreshSystemTiles();
-            }
-            finally { _sysRefreshBusy = false; }
-        };
+        _sysTimer.Tick += async (_, _) => await SampleSystemTilesAsync();
 
         // 抽屉"自动隐藏"：开关开启时，启动就处于收起状态（由右摇杆↑ / 底部上划呼出）
         _autoHidePrev = SettingsService.Current.DrawerAutoHide;
@@ -277,12 +266,15 @@ public sealed partial class MainPage : Page
 
     private readonly DispatcherTimer _clockTimer;
     private readonly DispatcherTimer _sysTimer;
+    private long _nextRadioSampleAt;
     private bool _lastOnAc;           // 上一次采样到的供电方式（插电/电池），用于检测切换
     private bool _pageWorkActive;
     private bool _sysRefreshBusy;
     private bool _perfRefreshBusy;
     private bool _perfRefreshAgain;   // 刷新进行中又被请求：本轮结束后再补一次
     private bool _imagesReleased;
+    private bool _layoutPendingWhileHidden;
+    private readonly List<Action> _restoreTileImages = [];
     private int _backgroundVersion;
     private bool _configurationWarningShown;
 
@@ -294,7 +286,12 @@ public sealed partial class MainPage : Page
             if (_imagesReleased)
             {
                 _imagesReleased = false;
-                LayoutTiles();
+                if (_layoutPendingWhileHidden)
+                    LayoutTiles();
+                else
+                    foreach (var restore in _restoreTileImages) restore();
+                _restoreTileImages.Clear();
+                _layoutPendingWhileHidden = false;
             }
             ResumePageWork();
             ShowHomeGamepadHelp(firstVisit: true);
@@ -309,7 +306,7 @@ public sealed partial class MainPage : Page
         PausePageWork();
         // 快速切换时保留图片；持续隐藏后再释放，避开收起动画。
         await Task.Delay(TimeSpan.FromSeconds(10));
-        if (version != _backgroundVersion || _pageWorkActive) return;
+        if (version != _backgroundVersion || _pageWorkActive || _imagesReleased) return;
         ReleaseTileImages(TileHost);
         ReleaseTileImages(DrawerHost);
         SlideshowService.ReleaseImageCache();
@@ -317,13 +314,48 @@ public sealed partial class MainPage : Page
         _imagesReleased = true;
     }
 
-    private static void ReleaseTileImages(DependencyObject root)
+    private void ReleaseTileImages(DependencyObject root)
     {
-        if (root is Image image) image.Source = null;
-        if (root is Border { Background: ImageBrush brush }) brush.ImageSource = null;
-        if (root is Panel { Background: ImageBrush panelBrush }) panelBrush.ImageSource = null;
+        if (root is Image image && image.GetBindingExpression(Image.SourceProperty) is null)
+            ReleaseTileImage(image.Source, () => image.Source, source => image.Source = source);
+        var background = root switch
+        {
+            Border border => border.Background,
+            Panel panel => panel.Background,
+            _ => null
+        };
+        if (background is ImageBrush brush)
+            ReleaseTileImage(brush.ImageSource, () => brush.ImageSource, source => brush.ImageSource = source);
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
             ReleaseTileImages(VisualTreeHelper.GetChild(root, i));
+    }
+
+    private void ReleaseTileImage(ImageSource? source, Func<ImageSource?> read, Action<ImageSource?> write)
+    {
+        // 流加载的封面没有可重新读取的 URI，交给原有小组件刷新逻辑处理。
+        if (source is not BitmapImage { UriSource: { IsAbsoluteUri: true } uri } bitmap) return;
+        var width = bitmap.DecodePixelWidth;
+        var height = bitmap.DecodePixelHeight;
+        var pixelType = bitmap.DecodePixelType;
+        var options = bitmap.CreateOptions;
+        var previous = new WeakReference<BitmapImage>(bitmap);
+        write(null);
+        _restoreTileImages.Add(() =>
+        {
+            if (read() is not null) return;
+            if (!previous.TryGetTarget(out var restored))
+            {
+                restored = new BitmapImage
+                {
+                    DecodePixelWidth = width,
+                    DecodePixelHeight = height,
+                    DecodePixelType = pixelType,
+                    CreateOptions = options,
+                    UriSource = uri
+                };
+            }
+            write(restored);
+        });
     }
 
     private void UpdateClock()
@@ -513,7 +545,11 @@ public sealed partial class MainPage : Page
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             _resizeQueued = false;
-            if (_imagesReleased) return;
+            if (_imagesReleased)
+            {
+                _layoutPendingWhileHidden = true;
+                return;
+            }
             var availW = TileAvailWidth();
             if (availW <= 0) return;
             var cols = Math.Max(2, (int)((availW + Gap) / (Unit + Gap)));
@@ -947,6 +983,8 @@ public sealed partial class MainPage : Page
         if (SettingsService.Current.DrawerEnabled && DrawerService.EnsureHost(_items, _page))
             ConfigService.Save(_items.ToList());
         _imagesReleased = false;
+        _layoutPendingWhileHidden = false;
+        _restoreTileImages.Clear();
         Reload();
         LayoutPageDots();
         // 页面实例可能重建：主动同步手柄连接状态，避免图标回退默认白色
@@ -999,8 +1037,9 @@ public sealed partial class MainPage : Page
         ForegroundWatcherService.Start();
         RefreshForegroundTiles();
         // 系统小组件：定时刷新读数（音量/亮度/射频被外部改动时同步磁贴）
-        _sysTimer.Start();
-        _ = InitSystemReadingsAsync();
+        _nextRadioSampleAt = 0;
+        if (_sysRefs.Count > 0) _sysTimer.Start();
+        _ = SampleSystemTilesAsync();
         RefreshSystemTiles();
         // 性能控制小组件：后台读一次当前电源方案（磁贴"档位"读数先显示缓存）
         RefreshPerformanceCacheAsync();
@@ -1011,19 +1050,50 @@ public sealed partial class MainPage : Page
         UpdateSelection(scrollToSelection: false);
     }
 
-    /// <summary>系统小组件首次读数：射频 + 亮度都在后台线程读，读完刷新磁贴（避免 UI 线程做 WMI 调用）</summary>
-    private async Task InitSystemReadingsAsync()
+    private async Task SampleSystemTilesAsync()
     {
         if (!_pageWorkActive || _sysRefreshBusy || _sysRefs.Count == 0) return;
+        var brightness = false;
+        var radios = false;
+        foreach (var (refs, item) in _sysRefs)
+        {
+            if (!IsSystemTileShown(refs.SlideRow)) continue;
+            var panel = SystemPanelService.FromOption(
+                SystemPanelService.NormalizeOption(item.SystemOptionMask, item.SystemOption));
+            brightness |= panel == SystemPanel.Brightness;
+            radios |= panel is SystemPanel.Wifi or SystemPanel.Bluetooth or SystemPanel.MobileHotspot;
+        }
+
         _sysRefreshBusy = true;
         try
         {
-            await SystemPanelService.RefreshRadiosAsync();
+            var now = Environment.TickCount64;
+            if (radios && now >= _nextRadioSampleAt)
+            {
+                _nextRadioSampleAt = now + 3000;
+                await SystemPanelService.RefreshRadiosAsync();
+            }
             if (!_pageWorkActive) return;
-            await SystemPanelService.RefreshBrightnessAsync();
-            if (_pageWorkActive) RefreshSystemTiles();
+            if (brightness) await SystemPanelService.RefreshBrightnessAsync();
+            if (!_pageWorkActive) return;
+            foreach (var (refs, item) in _sysRefs)
+                if (IsSystemTileShown(refs.SlideRow)) TileStyle.FillSystemTile(refs, item);
         }
         finally { _sysRefreshBusy = false; }
+    }
+
+    private static bool IsSystemTileShown(FrameworkElement tile)
+    {
+        if (!tile.IsLoaded) return false;
+        for (DependencyObject? parent = tile; parent is UIElement element; parent = VisualTreeHelper.GetParent(parent))
+            if (element.Visibility != Visibility.Visible) return false;
+        return true;
+    }
+
+    private void RegisterSystemTile(TileStyle.SystemTileRefs refs, LaunchItem item)
+    {
+        _sysRefs[refs] = item;
+        if (_pageWorkActive && !_sysTimer.IsEnabled) _sysTimer.Start();
     }
 
     private void QueuePageRefresh(Action refresh) =>
@@ -1192,7 +1262,7 @@ public sealed partial class MainPage : Page
         var anim = new DoubleAnimation
         {
             To = target,
-            Duration = new Duration(TimeSpan.FromMilliseconds(240)),
+            Duration = new Duration(TimeSpan.FromMilliseconds(FanCardStyle.SlideMilliseconds)),
             EasingFunction = new CubicEase { EasingMode = hidden ? EasingMode.EaseIn : EasingMode.EaseOut },
             EnableDependentAnimation = true
         };
@@ -1788,14 +1858,14 @@ public sealed partial class MainPage : Page
         if (buttons.HasFlag(GamepadButtons.DPadLeft)) { MoveSelection(-1, 0); return true; }
         if (buttons.HasFlag(GamepadButtons.DPadRight)) { MoveSelection(1, 0); return true; }
         if (buttons.HasFlag(GamepadButtons.A)) { ActivateSelected(); return true; }
-        // 常规模式 Y：主页主设置磁贴=显示键位帮助；其余磁贴保留各自次要动作（注入/同步/关闭等）。
+        // 常规模式 Y：主页主设置磁贴=打开控制页；其余磁贴保留各自次要动作（注入/同步/关闭等）。
         if (buttons.HasFlag(GamepadButtons.Y))
         {
             if (_selected >= 0 && _selected < _display.Count)
             {
                 var item = _display[_selected].item;
                 if (item is { Kind: LaunchKind.Widget, WidgetKind: WidgetKind.Settings, SubPageSettings: false })
-                    ShowHomeGamepadHelp();
+                    App.Main?.OpenGamepadHelp();
                 else
                     HandleItemY(item);
             }
@@ -1951,7 +2021,11 @@ public sealed partial class MainPage : Page
     /// <summary>自动流式排布：每个磁贴放入第一个能容纳它的空位（按 _display 显示序列）</summary>
     private void LayoutTiles(bool scrollToSelection = true)
     {
-        if (_imagesReleased) return;
+        if (_imagesReleased)
+        {
+            _layoutPendingWhileHidden = true;
+            return;
+        }
         if (_lpTile is { } pressed && _tiles.Contains(pressed)) CancelLongPress();
         TileHost.Children.Clear();
         _placedTiles.Clear();
@@ -1962,6 +2036,7 @@ public sealed partial class MainPage : Page
         _remapRefs.Clear();
         _fgRefs.Clear();
         _sysRefs.Clear();
+        _sysTimer.Stop();
         _perfRefs.Clear();
         _monRefs.Clear();
         _dlRefs.Clear();
@@ -2397,7 +2472,7 @@ public sealed partial class MainPage : Page
         {
             var (sysTile, sysRefs) = TileStyle.BuildSystemTile(item, width, height, accent, noColor);
             sysTile.Tag = index;
-            _sysRefs[sysRefs] = item;
+            RegisterSystemTile(sysRefs, item);
             sysTile.Tapped += (_, _) => OnTileTapped(index, () => ActivateAt(index));
             sysTile.DoubleTapped += (_, _) => HandleDoubleTap(index);
             AttachEditGestures(sysTile, item, group, index, false);
@@ -2545,15 +2620,15 @@ public sealed partial class MainPage : Page
     /// <summary>收起时扇形卡牌区高度</summary>
     private const double DrawerFanHeight = 240;
     /// <summary>参考 DropShelf FanPanel：中心间距上限 / 每张倾斜角 / 两侧下沉 / 选中上提 / 选中放大 / 邻居让位</summary>
-    private const double DrawerFanMaxSpacing = 98;
-    private const double DrawerFanTilt = 2.2;
-    private const double DrawerFanEdgeDrop = 34;
+    private const double DrawerFanMaxSpacing = FanCardStyle.MaxSpacing;
+    private const double DrawerFanTilt = FanCardStyle.Tilt;
+    private const double DrawerFanEdgeDrop = FanCardStyle.EdgeDrop;
     private const double DrawerFanLift = 60;
-    private const double DrawerFanHotScale = 1.14;
-    private const double DrawerFanPush = 42;
+    private const double DrawerFanHotScale = FanCardStyle.HotScale;
+    private const double DrawerFanPush = FanCardStyle.Push;
     /// <summary>卡牌常态顶边（卡底伸出可见区，下面由画布裁掉）</summary>
-    private const double DrawerFanRestTop = 116;
-    private const double DrawerCardHeight = 225;
+    private const double DrawerFanRestTop = DrawerFanHeight - FanCardStyle.ExposedHeight;
+    private const double DrawerCardHeight = FanCardStyle.Height;
     /// <summary>展开大卡下方每条牌边的常态高度 / 悬停多露出高度 / 每条左右递增缩进</summary>
     private const double DrawerEdgeHeight = 7;
     private const double DrawerEdgeReveal = 26;
@@ -2889,7 +2964,7 @@ public sealed partial class MainPage : Page
             var animation = new DoubleAnimation
             {
                 To = to,
-                Duration = TimeSpan.FromMilliseconds(300),
+                Duration = TimeSpan.FromMilliseconds(FanCardStyle.SelectionMilliseconds),
                 EasingFunction = ease
             };
             Storyboard.SetTarget(animation, target);
@@ -2916,8 +2991,8 @@ public sealed partial class MainPage : Page
             card.Opacity = 1; // 卡面保持不透明，叠压时后卡被完全遮住
             card.BorderThickness = new Thickness(hot ? 3 : 1.5);
             card.BorderBrush = new SolidColorBrush(hot
-                ? Windows.UI.Color.FromArgb(0xF0, 0xFF, 0xFF, 0xFF)
-                : Windows.UI.Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
+                ? Windows.UI.Color.FromArgb(FanCardStyle.HotBorderAlpha, 0xFF, 0xFF, 0xFF)
+                : Windows.UI.Color.FromArgb(FanCardStyle.RestBorderAlpha, 0xFF, 0xFF, 0xFF));
             // 选中卡最上；刚落下的卡仍压在邻居上面；其余按离中心远近排层级
             Canvas.SetZIndex(card, hot ? 1000
                 : i == lastHot ? 999
@@ -3002,39 +3077,13 @@ public sealed partial class MainPage : Page
     private Border BuildDrawerCard(DrawerPage page, int idx, double w, double h, Windows.UI.Color accent)
     {
         var bg = new LinearGradientBrush { StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = new Windows.Foundation.Point(0, 1) };
-        if (SettingsService.Current.DrawerTransparent)
-        {
-            // 卡片透明：恢复旧的半透明卡面，叠压处会透出后面的卡
-            bg.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0x3A, accent.R, accent.G, accent.B), Offset = 0 });
-            bg.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF), Offset = 1 });
-        }
-        else
-        {
-            // 不透明卡面：前面的卡要真正遮住后面的卡，不能透出叠压部分
-            byte Tone(double t, byte add) => (byte)Math.Clamp(accent.R * t + add, 0, 255);
-            byte ToneG(double t, byte add) => (byte)Math.Clamp(accent.G * t + add, 0, 255);
-            byte ToneB(double t, byte add) => (byte)Math.Clamp(accent.B * t + add, 0, 255);
-            bg.GradientStops.Add(new GradientStop
-            {
-                Color = Windows.UI.Color.FromArgb(0xFF, Tone(0.46, 30), ToneG(0.46, 30), ToneB(0.46, 30)),
-                Offset = 0
-            });
-            bg.GradientStops.Add(new GradientStop
-            {
-                Color = Windows.UI.Color.FromArgb(0xFF, Tone(0.24, 18), ToneG(0.24, 18), ToneB(0.24, 18)),
-                Offset = 0.55
-            });
-            bg.GradientStops.Add(new GradientStop
-            {
-                Color = Windows.UI.Color.FromArgb(0xFF, 0x12, 0x14, 0x1A),
-                Offset = 1
-            });
-        }
+        foreach (var (color, offset) in FanCardStyle.Gradient(accent, SettingsService.Current.DrawerTransparent))
+            bg.GradientStops.Add(new GradientStop { Color = color, Offset = offset });
         var card = new Border
         {
             Width = w,
             Height = h,
-            CornerRadius = new CornerRadius(12),
+            CornerRadius = new CornerRadius(FanCardStyle.CornerRadius),
             Background = bg,
             BorderThickness = new Thickness(1.5),
             BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)),
@@ -3663,7 +3712,7 @@ public sealed partial class MainPage : Page
                 var (sysTile, sysRefs) = TileStyle.BuildSystemTile(
                     b.Sub, w, h, TileStyle.AccentFor(b.Sub), TileStyle.IsNoColor(b.Sub));
                 TileStyle.FillSystemTile(sysRefs, b.Sub);
-                _sysRefs[sysRefs] = b.Sub;
+                RegisterSystemTile(sysRefs, b.Sub);
                 tile = sysTile;
             }
             // 性能控制同样用专属磁贴，登记到 _perfRefs 才能响应右摇杆切换 / A 打开调节
@@ -7570,7 +7619,7 @@ public sealed partial class MainPage : Page
                 refs.Img.Source = img;
                 refs.Img.Visibility = Visibility.Visible;
                 refs.Placeholder.Visibility = Visibility.Collapsed;
-                if (item.PhotoAnimation) FadeIn(refs.Img); // 轮播动画：淡入
+                FadeIn(refs.Img); // 图片组轮播统一使用淡入动画
             }
             else if (img == null)
             {
@@ -8612,7 +8661,7 @@ public sealed partial class MainPage : Page
 
     // ---- 选择 / 导航 ----
 
-    private void UpdateSelection(bool scrollToSelection = true)
+    private void UpdateSelection(bool scrollToSelection = true, int? previousSelection = null)
     {
         // 手柄光标是磁贴描边：先撤掉可能残留的系统焦点框（呼出/重建磁贴后音乐播放键等
         // 控件若曾拿到焦点，会多出一圈框，且随页面滚动和选中框一起移动）
@@ -8620,6 +8669,7 @@ public sealed partial class MainPage : Page
         HideSelectionHalo(TileHost);
         for (var i = 0; i < _tiles.Count; i++)
         {
+            if (previousSelection.HasValue && i != previousSelection.Value && i != _selected) continue;
             var t = _tiles[i];
             // 焦点在抽屉区域时不点亮磁贴区选中框（避免与内层焦点/面板强调色混淆）
             if (!_inDrawer && i == _selected)
@@ -8654,8 +8704,13 @@ public sealed partial class MainPage : Page
             }
         }
         if (scrollToSelection && !_inDrawer && _selected >= 0 && _selected < _tiles.Count)
-            TileScroll.ChangeView(null,
-                Math.Max(0, Canvas.GetTop(_tiles[_selected]) - 40), null, false);
+        {
+            var offset = Math.Max(0, Canvas.GetTop(_tiles[_selected]) - 40);
+            if (previousSelection.HasValue)
+                offset = Math.Min(offset, TileScroll.ScrollableHeight);
+            if (!previousSelection.HasValue || Math.Abs(offset - TileScroll.VerticalOffset) > 0.5)
+                TileScroll.ChangeView(null, offset, null, disableAnimation: previousSelection.HasValue);
+        }
         QueueSelectionHaloRefresh();  // 首次呼出/从设置页返回时磁贴还没测量，布局完成后再贴一次光晕
         UpdateDrawerSelection(); // 区域内部焦点描边 / 面板"在区域内"强调色
         UpdateWallpaperInfo();   // 壁纸磁贴：选中时显示标题与壁纸信息，光标移开即隐藏
@@ -8817,8 +8872,9 @@ public sealed partial class MainPage : Page
         var cur = Math.Clamp(_selected, 0, _tiles.Count - 1);
         var best = FindNearestTile(cur, dx, dy);
         if (best < 0) return false;
+        var previous = _selected;
         _selected = best;
-        UpdateSelection();
+        UpdateSelection(previousSelection: previous);
         return true;
     }
 

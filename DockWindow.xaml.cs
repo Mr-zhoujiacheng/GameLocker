@@ -48,10 +48,13 @@ public sealed partial class DockWindow : Window
 	}
 
 	private sealed record DockSlot(LaunchItem Item, nint Window, bool Dynamic = false, bool Start = false,
-		int ExplorerPid = 0, string? WindowKey = null, int RunningPid = 0, nint RunningWindow = 0)
+		bool ExplorerGroup = false, string? WindowKey = null, int RunningPid = 0, nint RunningWindow = 0)
 	{
 		public string Key => WindowKey ?? Item.Target;
 	}
+
+	private static readonly string ExplorerTarget =
+		Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
 
 	private struct POINT
 	{
@@ -143,6 +146,8 @@ public sealed partial class DockWindow : Window
 	private double _scale = 1.0;
 
 	private bool _autoHide;
+	private bool _visible;
+	private int _visibilityGeneration;
 
 	private DispatcherTimer? _watchTimer;
 
@@ -155,8 +160,6 @@ public sealed partial class DockWindow : Window
 	private List<AppWindow> _lastWindows = new List<AppWindow>();
 
 	private Dictionary<int, (int Parent, string Name)> _processTree = new Dictionary<int, (int, string)>();
-
-	private long _processTreeAt;
 
 	private readonly Dictionary<string, DateTime> _appMissingSince = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
 
@@ -186,34 +189,17 @@ public sealed partial class DockWindow : Window
 
 	private long _fastScanUntil;
 
-	private DateTime? _leaveAt;
-
-	private static readonly TimeSpan ScanInterval = TimeSpan.FromMilliseconds(250.0);
+	private static readonly TimeSpan ScanInterval = TimeSpan.FromMilliseconds(750);
 
 	private static readonly TimeSpan FastScanInterval = TimeSpan.FromMilliseconds(120.0);
 
 	private static readonly TimeSpan FastScanWindow = TimeSpan.FromSeconds(6.0);
 
+	private const int WindowChangeScanMs = 1350;
+
 	private static readonly TimeSpan IndicatorHold = TimeSpan.FromSeconds(1.0);
 
 	private static readonly TimeSpan RunningAppHold = TimeSpan.FromSeconds(1.0);
-
-	/// <summary>steamwebhelper 窗口归到 steam.exe 时用；路径只查一次。</summary>
-	private static string? _steamExePath;
-
-	/// <summary>
-	/// Steam 的界面窗口（SDL_app「Steam」）由 steamwebhelper.exe 创建，
-	/// steam.exe 本身没有顶层窗口；如果按窗口 exe 名归类，它会被 <see cref="ShellProcesses"/>
-	/// 当成系统宿主过滤掉，底栏就永远看不到 Steam。这里把这类窗口还原成 steam.exe 的身份，
-	/// 图标/标题/点击激活（按进程树找窗口）都按 Steam 走；其余 helper 行为不变。
-	/// </summary>
-	private static AppWindow NormalizeRunningWindow(AppWindow window)
-	{
-		if (!string.Equals(window.ExeName, "steamwebhelper", StringComparison.OrdinalIgnoreCase)) return window;
-		var steam = _steamExePath ??= AppWindows.ExePathOfProcess("steam");
-		if (string.IsNullOrEmpty(steam)) return window;
-		return window with { ExeName = "steam", ExePath = steam };
-	}
 
 	public const int RevealDip = 6;
 
@@ -237,7 +223,13 @@ public sealed partial class DockWindow : Window
 		"conhost", "ApplicationFrameHost", "cmd", "powershell", "pwsh", "WindowsTerminal", "wscript", "cscript", "OpenConsole"
 	};
 
-	private static readonly Dictionary<string, ImageSource> IconCache = new Dictionary<string, ImageSource>(StringComparer.OrdinalIgnoreCase);
+	private const int IconCacheLimit = 96;
+	private const double IconContentScale = 0.56;
+	private const float IconHoverScale = 1.18f;
+	private static readonly Dictionary<string, DockIconEntry> IconCache = new(StringComparer.OrdinalIgnoreCase);
+	private static long _iconUse;
+
+	private readonly record struct DockIconEntry(BitmapImage Image, DateTime LastWriteUtc, long Length, long LastUse);
 
 	private int _pressIndex = -1;
 
@@ -335,13 +327,12 @@ public sealed partial class DockWindow : Window
 			if (value)
 			{
 				SetCollapsed(collapsed: true);
-				StartWatch();
 			}
 			else
 			{
-				StopWatch();
 				SetCollapsed(collapsed: false);
 			}
+			UpdateWatch();
 		}
 	}
 
@@ -455,7 +446,6 @@ public sealed partial class DockWindow : Window
 		HookDrop();
 		Root.PointerEntered += delegate
 		{
-			_leaveAt = null;
 			if (IsCollapsed)
 			{
 				SetCollapsed(collapsed: false);
@@ -547,6 +537,14 @@ public sealed partial class DockWindow : Window
 
 	public void SetVisible(bool visible)
 	{
+		if (_visible != visible)
+		{
+			_visible = visible;
+			_visibilityGeneration++;
+			if (visible) DockWindowSnapshot.Subscribe(OnWindowChanged);
+			else DockWindowSnapshot.Unsubscribe(OnWindowChanged);
+		}
+		UpdateWatch();
 		if (!visible)
 		{
 			CancelFolderLoad();
@@ -566,6 +564,7 @@ public sealed partial class DockWindow : Window
 		else
 		{
 			_scanTimer?.Stop();
+			_fastScanUntil = 0;
 		}
 		ShowWindow(Hwnd, visible ? 4 : 0);
 	}
@@ -592,7 +591,6 @@ public sealed partial class DockWindow : Window
 		// 上边多留 3 DIP、下边收 1 DIP：条顶抬高一点，图标略下沉，底部不再显厚
 		ItemsPanel.Margin = new Thickness(_sidePadding, 6.0, _sidePadding, 2.0);
 		await RebuildAsync();
-		StartScanWatch();
 	}
 
 	private void ApplyTheme(DockTheme theme)
@@ -713,6 +711,7 @@ public sealed partial class DockWindow : Window
 	private void AddKnownDockIdentity(LaunchItem item)
 	{
 		if (item.Kind is not (LaunchKind.App or LaunchKind.Tray)) return;
+		if (IsExplorerLauncher(item)) _knownExes.Add("explorer");
 		var appId = AppWindows.AppIdOfTarget(item.Target);
 		if (appId.Length > 0) _knownFamilies.Add(AppWindows.PackageFamilyOfAppId(appId));
 		var target = item.Target;
@@ -721,6 +720,9 @@ public sealed partial class DockWindow : Window
 		if (!target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return;
 		_knownExes.Add(Path.IsPathFullyQualified(target) ? target : Path.GetFileNameWithoutExtension(target));
 	}
+
+	private static bool IsExplorerLauncher(LaunchItem item) => item.Kind == LaunchKind.App
+		&& AppWindows.ProcessNameOf(item.Target).Equals("explorer", StringComparison.OrdinalIgnoreCase);
 
 	private int MeasureSlotCapacity()
 	{
@@ -734,11 +736,11 @@ public sealed partial class DockWindow : Window
 		var apps = new Dictionary<string, AppWindow>(StringComparer.OrdinalIgnoreCase);
 		foreach (var raw in windows)
 		{
-			var window = NormalizeRunningWindow(raw);
+			var window = AppWindows.DockIdentityOf(raw);
 			if (window.ExeName.Length == 0 || ShellProcesses.Contains(window.ExeName)
 				|| _knownExes.Contains(window.ExePath) || _knownExes.Contains(window.ExeName)
 				|| _knownFamilies.Contains(AppWindows.PackageFamilyOfAppId(window.AppId))) continue;
-			if (IsExplorerApp(window) && !AppWindows.IsExplorerWindow(window.Handle, window.Pid)) continue;
+			if (AppWindows.IsExplorerApp(window) && !AppWindows.IsExplorerWindow(window.Handle, window.Pid)) continue;
 			apps.TryAdd(KeyOf(window), window);
 		}
 
@@ -808,7 +810,8 @@ public sealed partial class DockWindow : Window
 		var dockItems = source.Where(IsDockItem).ToList();
 		var widgets = dockItems.Where(item => item.Kind == LaunchKind.Widget).Take(5);
 		var apps = dockItems.Where(item => item.Kind != LaunchKind.Widget);
-		var fixedSlots = widgets.Concat(apps).Select(item => new DockSlot(item, IntPtr.Zero)).ToList();
+		var fixedSlots = widgets.Concat(apps)
+			.Select(item => new DockSlot(item, IntPtr.Zero, ExplorerGroup: IsExplorerLauncher(item))).ToList();
 		var trayEntries = TrayAppService.Snapshot().Where(entry => entry.Running).Select(entry => entry.Entry).ToList();
 		_trayRunning = new HashSet<string>(trayEntries.Select(entry => entry.ExePath), StringComparer.OrdinalIgnoreCase);
 		_knownExes.Clear();
@@ -840,7 +843,7 @@ public sealed partial class DockWindow : Window
 		}
 		_dividerAfter = _slots.Count(slot => slot.Item.Kind == LaunchKind.Widget);
 		_staticSlotCount = _slots.Count;
-		_lastWindows = AppWindows.Enumerate(allowUntitled: true);
+		(_lastWindows, _processTree) = await DockWindowSnapshot.ReadAsync(_indicatorStyle > 0 && _indicators.Count > 0);
 		await SyncDynamicSlotsAsync(_lastWindows);
 		UpdateIndicators(_lastWindows);
 		UpdateGroupDivider();
@@ -1062,8 +1065,8 @@ public sealed partial class DockWindow : Window
 				iconGrid.Children.Add(new Image
 				{
 					// 和开始图标的四格一样留出同样的底盘边距：统一 56% 大小
-					Width = (double)_iconSize * 0.56,
-					Height = (double)_iconSize * 0.56,
+					Width = _iconSize * IconContentScale,
+					Height = _iconSize * IconContentScale,
 					Stretch = Stretch.Uniform,
 					Source = imageSource
 				});
@@ -1122,34 +1125,37 @@ public sealed partial class DockWindow : Window
 	private async Task<ImageSource?> LoadIconAsync(LaunchItem item, string iconKey = "")
 	{
 		string key = ((iconKey.Length > 0) ? iconKey : ((item.Target.Length == 0) ? item.Name : item.Target));
-		if (IconCache.TryGetValue(key, out ImageSource value))
-		{
-			return value;
-		}
 		try
 		{
-			bool isShellItem = key.StartsWith("shell:AppsFolder", StringComparison.OrdinalIgnoreCase);
-			string path = (isShellItem
-				? IconExtractService.CachedShellIconPath(key)
-				: IconExtractService.CachedIconPath(key));
-			if (path == null)
-			{
-				// 原生/商店应用：包内 exe 不带真实图标，只有 Shell 的 AppsFolder 项才是设置/计算器那张图
-				string text = (isShellItem
-					? await IconExtractService.ExtractShellItemAsync(key)
-					: await IconExtractService.ExtractAsync(key));
-				if (text != null)
-				{
-					path = Path.Combine(LaunchItem.IconsDir, text);
-				}
-			}
+			var path = await IconExtractService.GetOrExtractIconPathAsync(key);
 			if (path == null)
 			{
 				return null;
 			}
-			BitmapImage bitmapImage = new BitmapImage(new Uri(path));
-			IconCache[key] = bitmapImage;
-			return bitmapImage;
+			// 按物理像素解码，预留悬停放大所需的像素。按 8 px 分档以便相近 DPI 共享图像。
+			var pixels = Math.Max(8, (int)Math.Ceiling(_iconSize * IconContentScale * Scale * IconHoverScale / 8) * 8);
+			var cacheKey = path + "#" + pixels;
+			var file = new FileInfo(path);
+			var length = file.Length;
+			var lastWrite = file.LastWriteTimeUtc;
+			var use = ++_iconUse;
+			if (IconCache.TryGetValue(cacheKey, out var cached) &&
+				cached.LastWriteUtc == lastWrite && cached.Length == length)
+			{
+				IconCache[cacheKey] = cached with { LastUse = use };
+				return cached.Image;
+			}
+			var image = new BitmapImage
+			{
+				DecodePixelType = DecodePixelType.Physical,
+				DecodePixelWidth = pixels,
+				CreateOptions = BitmapCreateOptions.IgnoreImageCache,
+				UriSource = new Uri(path)
+			};
+			if (IconCache.Count >= IconCacheLimit && !IconCache.ContainsKey(cacheKey))
+				IconCache.Remove(IconCache.MinBy(entry => entry.Value.LastUse).Key);
+			IconCache[cacheKey] = new DockIconEntry(image, lastWrite, length, use);
+			return image;
 		}
 		catch
 		{
@@ -1164,13 +1170,14 @@ public sealed partial class DockWindow : Window
 			_scanTimer = new DispatcherTimer { Interval = ScanInterval };
 			_scanTimer.Tick += (_, _) => ScanTick();
 		}
+		ApplyScanInterval();
 		if (!_scanTimer.IsEnabled) _scanTimer.Start();
 		ScanTick();
 	}
 
 	private async void ScanTick()
 	{
-		if (_rebuilding || _scanning)
+		if (!_visible || _rebuilding || _scanning)
 		{
 			return;
 		}
@@ -1178,17 +1185,11 @@ public sealed partial class DockWindow : Window
 		try
 		{
 			int generation = _slotGeneration;
-			long tickCount = Environment.TickCount64;
-			bool refreshTree = tickCount - _processTreeAt >= 1000;
-			var (list, processTree) = await Task.Run(() =>
-				(AppWindows.Enumerate(allowUntitled: true), refreshTree ? AppWindows.ProcessTree() : null));
-			if (_rebuilding || generation != _slotGeneration || _scanTimer?.IsEnabled != true) return;
+			int visibilityGeneration = _visibilityGeneration;
+			var (list, processTree) = await DockWindowSnapshot.ReadAsync(_indicatorStyle > 0 && _indicators.Count > 0);
+			if (_rebuilding || generation != _slotGeneration || visibilityGeneration != _visibilityGeneration) return;
 			_lastWindows = list;
-			if (processTree is not null)
-			{
-				_processTree = processTree;
-				_processTreeAt = tickCount;
-			}
+			_processTree = processTree;
 			if (_slotCapacity != MeasureSlotCapacity())
 			{
 				await RebuildAsync();
@@ -1212,6 +1213,13 @@ public sealed partial class DockWindow : Window
 	private void KickScan()
 	{
 		_fastScanUntil = Environment.TickCount64 + (long)FastScanWindow.TotalMilliseconds;
+		ApplyScanInterval();
+	}
+
+	private void OnWindowChanged()
+	{
+		if (!_visible) return;
+		_fastScanUntil = Math.Max(_fastScanUntil, Environment.TickCount64 + WindowChangeScanMs);
 		ApplyScanInterval();
 	}
 
@@ -1371,18 +1379,12 @@ public sealed partial class DockWindow : Window
 			if (desired.TryGetValue(key, out var app))
 			{
 				_appMissingSince.Remove(key);
+				if (slot.ExplorerGroup) continue;
 				var handle = WindowForDockApp(app);
 				if (slot.RunningWindow != 0 && slot.RunningWindow != app.Handle && !IsWindowVisible(slot.RunningWindow))
 					_slots[index] = RunningSlot(app, handle);
 				else if (slot.Window != handle && !IsWindowVisible(slot.Window))
 					_slots[index] = slot with { Window = handle };
-				if (slot.ExplorerPid != 0 && app.Title.Length > 0 && slot.Item.Name != app.Title)
-				{
-					slot.Item.Name = app.Title;
-					var element = ItemsPanel.Children[index];
-					Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(element, app.Title);
-					if (ToolTipService.GetToolTip(element) is ToolTip tip) tip.Content = app.Title;
-				}
 				continue;
 			}
 			// 有空位时才短暂保留刚消失的窗口，避免挤掉其它仍在运行的程序。
@@ -1421,19 +1423,22 @@ public sealed partial class DockWindow : Window
 		}
 	}
 
-	private static bool IsExplorerApp(AppWindow app) => string.Equals(app.ExeName, "explorer", StringComparison.OrdinalIgnoreCase);
-
 	private static nint WindowForDockApp(AppWindow app) =>
-		IsExplorerApp(app) || app.Hosted || app.ExePath.Length == 0 ? app.Handle : IntPtr.Zero;
+		app.Hosted || app.ExePath.Length == 0 ? app.Handle : IntPtr.Zero;
 
-	private static DockSlot RunningSlot(AppWindow app, nint window) =>
-		new(ItemForDockApp(app), window, Dynamic: true,
-			ExplorerPid: IsExplorerApp(app) ? app.Pid : 0, WindowKey: KeyOf(app),
-			RunningPid: app.Hosted ? 0 : app.Pid, RunningWindow: app.Handle);
+	private static DockSlot RunningSlot(AppWindow app, nint window)
+	{
+		if (AppWindows.IsExplorerApp(app))
+			return new(new LaunchItem { Name = "文件资源管理器", Target = ExplorerTarget }, IntPtr.Zero,
+				Dynamic: true, ExplorerGroup: true);
+
+		return new(ItemForDockApp(app), window, Dynamic: true,
+			WindowKey: KeyOf(app), RunningPid: app.WindowPid, RunningWindow: app.Handle);
+	}
 
 	private static LaunchItem ItemForDockApp(AppWindow app) => new()
 	{
-		Name = app.Title.Length > 0 ? app.Title : IsExplorerApp(app) ? "文件资源管理器" : app.ExeName,
+		Name = app.Title.Length > 0 ? app.Title : app.ExeName,
 		Target = AppTargetOf(app)
 	};
 
@@ -1486,8 +1491,7 @@ public sealed partial class DockWindow : Window
 		return _slots.FindIndex(s => s.Dynamic && string.Equals(s.Key, key, StringComparison.OrdinalIgnoreCase));
 	}
 
-	private static string KeyOf(AppWindow window) => IsExplorerApp(window)
-		? $"explorer:{window.Pid}:{window.Handle:X}" : AppTargetOf(window);
+	private static string KeyOf(AppWindow window) => AppWindows.IsExplorerApp(window) ? ExplorerTarget : AppTargetOf(window);
 
 	private static string AppTargetOf(AppWindow window)
 	{
@@ -1655,14 +1659,15 @@ public sealed partial class DockWindow : Window
 	}
 
 	/// <summary>收起预览卡片，并清掉"手柄/触摸固定显示"的状态。</summary>
-	private void HidePreview()
+	private void HidePreview(bool animate = false)
 	{
 		_previewPinned = false;
 		_previewIndex = -1;
 		_hoverIndex = -1;
 		_previewCts?.Cancel();
 		_previewCts = null;
-		DockPreviewHost.Hide();
+		if (animate) DockPreviewHost.Dismiss();
+		else DockPreviewHost.Hide();
 	}
 
 	// ---------------- 手柄操作 ----------------
@@ -1699,7 +1704,7 @@ public sealed partial class DockWindow : Window
 				{
 					// 收起卡片，但选中框回到弹出卡片的那个图标上，不要连图标选中一起消失
 					var returnIndex = _previewIndex;
-					HidePreview();
+					HidePreview(animate: true);
 					if (returnIndex >= 0 && returnIndex < _slots.Count)
 					{
 						_padIndex = returnIndex;
@@ -1848,7 +1853,7 @@ public sealed partial class DockWindow : Window
 		// 卡片还在：再按 Y 收起。卡片已被点击/× 关掉但固定标记还在：重新弹出来
 		if (_previewPinned && _previewIndex == _padIndex && DockPreviewHost.IsVisible)
 		{
-			HidePreview();
+			HidePreview(animate: true);
 			return;
 		}
 		ShowPreviewFor(_padIndex, pinned: true);
@@ -1887,7 +1892,7 @@ public sealed partial class DockWindow : Window
 			if (_hoverIndex != -1 && (!DockPreviewHost.IsVisible || !DockPreviewHost.Contains(screenX, screenY)))
 			{
 				_hoverIndex = -1;
-				_dispatcher?.TryEnqueue(HidePreview);
+				HidePreview(animate: true);
 			}
 		}
 		else
@@ -1901,7 +1906,7 @@ public sealed partial class DockWindow : Window
 			_previewCts = null;
 			if (num < 0 || num >= _slots.Count)
 			{
-				_dispatcher?.TryEnqueue(HidePreview);
+				_dispatcher?.TryEnqueue(() => HidePreview(animate: true));
 				return;
 			}
 			CancellationToken token = (_previewCts = new CancellationTokenSource()).Token;
@@ -1932,7 +1937,7 @@ public sealed partial class DockWindow : Window
 		{
 			if (index < 0 || index >= _slots.Count)
 			{
-				if (pinned) HidePreview(); else DockPreviewHost.Hide();
+				if (pinned) HidePreview(animate: true); else DockPreviewHost.Dismiss();
 				return;
 			}
 			DockSlot dockSlot = _slots[index];
@@ -1941,29 +1946,52 @@ public sealed partial class DockWindow : Window
 				ShowStartAddCards(index, pinned);
 				return;
 			}
-			List<nint> list = dockSlot.Window != IntPtr.Zero
-				? [dockSlot.Window]
-				: dockSlot.Item.Kind == LaunchKind.App
-					? _lastWindows.Where(w => string.Equals(w.ExeName, AppWindows.ProcessNameOf(dockSlot.Item.Target), StringComparison.OrdinalIgnoreCase))
-						.Select(w => w.Handle).Take(6).ToList()
-					: [];
+			List<nint> list = dockSlot.ExplorerGroup
+				? AppWindows.ExplorerWindows(_lastWindows).Select(window => window.Handle).ToList()
+				: dockSlot.Window != IntPtr.Zero && IsWindowVisible(dockSlot.Window)
+					? [dockSlot.Window]
+					: dockSlot.Item.Kind == LaunchKind.App
+						? AppWindows.MatchDockTarget(_lastWindows, dockSlot.Item.Target)
+							.Select(window => window.Handle).Distinct().Take(DockPreviewHost.MaxCards).ToList()
+						: [];
 			if (list.Count == 0)
 			{
-				if (pinned) HidePreview(); else DockPreviewHost.Hide();
+				if (pinned) HidePreview(animate: true); else DockPreviewHost.Dismiss();
 				return;
 			}
-			_previewPinned = pinned;
-			_previewIndex = index;
-			DebugLog.Write($"[底栏] 预览显示 idx={index} windows={list.Count} pinned={pinned}");
-			GetWindowRect(Hwnd, out var rect);
-			int anchorX = AnchorXFor(rect, index);
-			// 卡片强调色跟抽屉卡一致：取该条目的磁贴强调色
-			DockPreviewHost.Show(list, anchorX, rect.Top, rect.Top, rect.Bottom, Hwnd, Scale, TileStyle.AccentFor(dockSlot.Item), selectionMode: pinned);
+			ShowWindowPreview(dockSlot, index, list, pinned, selectionMode: pinned);
 		}
 		catch (Exception ex)
 		{
 			DebugLog.Write("[底栏] 悬停预览异常：" + ex.Message);
 		}
+	}
+
+	private void ShowWindowPreview(DockSlot slot, int index, IReadOnlyList<nint> windows, bool pinned, bool selectionMode)
+	{
+		if (!GetWindowRect(Hwnd, out var rect)) return;
+		_previewPinned = pinned;
+		_previewIndex = index;
+		DebugLog.Write($"[底栏] 预览显示 idx={index} windows={windows.Count} pinned={pinned}");
+		int anchorX = AnchorXFor(rect, index);
+		DockPreviewHost.Show(windows, slot.ExplorerGroup ? ExplorerTarget : slot.Item.Target,
+			anchorX, rect.Top, rect.Top, rect.Bottom, Hwnd, Scale, TileStyle.AccentFor(slot.Item), selectionMode,
+			showAll: slot.ExplorerGroup ? () => ShowExplorerWindowsMenu(slot, index) : null);
+	}
+
+	private void ShowExplorerWindowsMenu(DockSlot slot, int index)
+	{
+		if (!GetWindowRect(Hwnd, out var rect)) return;
+		var iconPath = IconPathOf(ExplorerTarget);
+		var entries = AppWindows.ExplorerWindows(_lastWindows).Select(window =>
+			new DockPopupEntry(string.IsNullOrWhiteSpace(window.Title) ? slot.Item.Name : window.Title,
+				null, ExplorerTarget, iconPath, Run: () =>
+				{
+					if (AppWindows.IsExplorerWindow(window.Handle, window.Pid))
+						_ = RunWindowActionAsync(slot.Item, token => LaunchService.ActivateWindowAsync(window.Handle, token));
+				})).ToList();
+		if (entries.Count > 0)
+			DockPopupWindow.ShowMenu(slot.Item.Name, entries, AnchorXFor(rect, index), rect.Top, scrollable: true);
 	}
 
 	/// <summary>开始按钮的添加手牌：自定义 / 小组件两张卡片，点哪张就走哪条添加流程。</summary>
@@ -2320,7 +2348,8 @@ public sealed partial class DockWindow : Window
 		DockHost.TraceInput($"begin dock=0x{Hwnd:X} touch={touch} ({screenX},{screenY}) slot={index}");
 		if (index < 0) return false;
 
-		HidePreview();
+		if (!_slots[index].ExplorerGroup || _previewIndex != index || !DockPreviewHost.IsVisibleFor(Hwnd))
+			HidePreview();
 		_pressIndex = index;
 		_pressSlot = _slots[index];
 		_pressScreenX = screenX;
@@ -2499,9 +2528,9 @@ public sealed partial class DockWindow : Window
 			App.Main?.ActivateDockWidget(slot.Item);
 			return;
 		}
-		if (slot.ExplorerPid != 0)
+		if (slot.ExplorerGroup)
 		{
-			_ = RunWindowActionAsync(slot.Item, token => LaunchService.ToggleExplorerWindowAsync(slot.Window, slot.ExplorerPid, token));
+			ActivateExplorerGroup(slot, index);
 			return;
 		}
 		if (slot.RunningPid != 0 && AppWindows.IsWindowForProcess(slot.RunningWindow, slot.RunningPid))
@@ -2525,6 +2554,36 @@ public sealed partial class DockWindow : Window
 			return;
 		}
 		ToggleLaunchAsync(slot.Item);
+	}
+
+	private void ActivateExplorerGroup(DockSlot slot, int index)
+	{
+		var windows = AppWindows.ExplorerWindows(_lastWindows).ToList();
+		if (windows.Count > 1)
+		{
+			if (_previewIndex == index && DockPreviewHost.IsVisibleFor(Hwnd))
+			{
+				if (_previewPinned) HidePreview(animate: true);
+				else _previewPinned = true;
+				return;
+			}
+
+			ShowWindowPreview(slot, index, windows.Select(window => window.Handle).ToList(),
+				pinned: true, selectionMode: false);
+			return;
+		}
+
+		HidePreview();
+		if (windows.Count == 1)
+		{
+			var window = windows[0];
+			_ = RunWindowActionAsync(slot.Item, token => LaunchService.ToggleExplorerWindowAsync(window.Handle, window.Pid, token));
+		}
+		else
+		{
+			// Shell 负责在没有文件夹窗口时打开资源管理器。
+			_ = RunWindowActionAsync(slot.Item, token => LaunchService.OpenExplorerAsync(slot.Item, token));
+		}
 	}
 
 	/// <summary>性能组件在底栏点击：桌面弹层里直接切电源模式，不打开启动器。</summary>
@@ -2675,7 +2734,7 @@ public sealed partial class DockWindow : Window
 
 	private void ApplyMagnify(FrameworkElement slot, bool inside)
 	{
-		float target = ((inside && _magnify) ? 1.18f : 1f);
+		float target = ((inside && _magnify) ? IconHoverScale : 1f);
 		if (!inside && _pressVisual == slot && _pressFeedback)
 		{
 			target = 0.92f;
@@ -2810,54 +2869,34 @@ public sealed partial class DockWindow : Window
 				ClearGamepadSelection();
 			}
 			CollapsedChanged?.Invoke();
+			UpdateWatch();
 		}
 	}
 
-	private void StartWatch()
+	private void UpdateWatch()
 	{
+		if (!_visible || !_autoHide || !IsCollapsed)
+		{
+			_watchTimer?.Stop();
+			return;
+		}
 		if ((object)_watchTimer == null)
 		{
 			_watchTimer = new DispatcherTimer
 			{
 				Interval = TimeSpan.FromMilliseconds(150.0)
 			};
+			_watchTimer.Tick += OnWatchTick;
 		}
-		_watchTimer.Tick -= OnWatchTick;
-		_watchTimer.Tick += OnWatchTick;
-		_watchTimer.Start();
-	}
-
-	private void StopWatch()
-	{
-		_watchTimer?.Stop();
-		_leaveAt = null;
+		if (!_watchTimer.IsEnabled) _watchTimer.Start();
 	}
 
 	private void OnWatchTick(object? sender, object e)
 	{
-		if (!_autoHide)
-		{
-			StopWatch();
-		}
-		else
-		{
-			if (!GetCursorPos(out var point))
-			{
-				return;
-			}
-			if (IsCollapsed)
-			{
-				int num = (int)Math.Round(6.0 * Scale) + 2;
-				if (point.X >= _x && point.X <= _x + _w && point.Y >= _y && point.Y <= _y + num)
-				{
-					_leaveAt = null;
-					SetCollapsed(collapsed: false);
-				}
-				return;
-			}
-			// 呼出后保持显示：不再因为鼠标离开而自动收起，只有手柄 B 或失焦时才隐藏
-			return;
-		}
+		if (!_visible || !_autoHide || !IsCollapsed || !GetCursorPos(out var point)) return;
+		int num = (int)Math.Round(6.0 * Scale) + 2;
+		if (point.X >= _x && point.X <= _x + _w && point.Y >= _y && point.Y <= _y + num)
+			SetCollapsed(collapsed: false);
 	}
 
 	private void HookDrop()

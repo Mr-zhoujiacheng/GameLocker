@@ -220,12 +220,7 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         var c = _cards[index];
         try
         {
-            var p = c.TransformToVisual(ContentScroll).TransformPoint(new Windows.Foundation.Point(0, 0));
-            var vh = ContentScroll.ViewportHeight;
-            if (p.Y < 0)
-                ContentScroll.ChangeView(null, Math.Max(0, ContentScroll.VerticalOffset + p.Y - 8), null);
-            else if (p.Y + c.ActualHeight > vh)
-                ContentScroll.ChangeView(null, ContentScroll.VerticalOffset + p.Y + c.ActualHeight - vh + 8, null);
+            SelectionGlow.ScrollIntoView(ContentScroll, c);
         }
         catch { }
     }

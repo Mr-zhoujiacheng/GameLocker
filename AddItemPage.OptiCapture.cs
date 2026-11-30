@@ -12,7 +12,7 @@ public sealed partial class AddItemPage
     private void LayoutOptiCaptureOptions(double width)
     {
         const double columnGap = 16;
-        const double minimumColumnWidth = 175;
+        const double minimumColumnWidth = 275;
         var twoColumns = width >= 2 * minimumColumnWidth + columnGap;
         OptiCaptureColumns.ColumnSpacing = twoColumns ? columnGap : 0;
         OptiCaptureRightColumn.Width = twoColumns ? new GridLength(1, GridUnitType.Star) : new GridLength(0);

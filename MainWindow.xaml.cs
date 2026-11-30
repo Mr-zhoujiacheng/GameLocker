@@ -34,6 +34,8 @@ public sealed partial class MainWindow : Window
     private EdgeGestureService? _edgeGesture;
 
     private readonly DispatcherTimer _foregroundFallback = new() { Interval = TimeSpan.FromSeconds(1) };
+    private long _lastForegroundDetailsAt;
+    private nint _lastForegroundDetailsWindow;
     private bool _foregroundRefreshQueued;
 
     /// <summary>手柄是否派发到页面（与 Gamepad.RoutingEnabled 同步；仅窗口已呼出显示时为 true）</summary>
@@ -148,10 +150,9 @@ public sealed partial class MainWindow : Window
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsIconic(IntPtr hwnd);
 
-    private void HideForMaximizedForeground()
+    private void HideForMaximizedForeground(nint foreground)
     {
         if (!_shown || _exiting || _summonPending || _animating) return;
-        var foreground = GetForegroundWindow();
         if (foreground == IntPtr.Zero || foreground == _hwnd || !IsZoomed(foreground)) return;
         GetWindowThreadProcessId(foreground, out var pid);
         if ((int)pid == OwnProcessId || foreground == _gameSwipeSource || IsActiveCaptureProcess(pid)) return;
@@ -559,7 +560,7 @@ public sealed partial class MainWindow : Window
 
         ForegroundWatcherService.ForegroundWindowChanged += QueueForegroundRefresh;
         ForegroundWatcherService.StartForegroundEvents();
-        _foregroundFallback.Tick += (_, _) => RefreshForeground();
+        _foregroundFallback.Tick += (_, _) => RefreshForeground(fromEvent: false);
         QueueForegroundRefresh();
         _foregroundFallback.Start();
 
@@ -659,20 +660,27 @@ public sealed partial class MainWindow : Window
         _foregroundRefreshQueued = DispatcherQueue.TryEnqueue(() =>
         {
             _foregroundRefreshQueued = false;
-            RefreshForeground();
+            RefreshForeground(fromEvent: true);
         });
     }
 
-    private void RefreshForeground()
+    private void RefreshForeground(bool fromEvent)
     {
         if (_exiting) return;
         var foreground = GetForegroundWindow();
         if (foreground != IntPtr.Zero && foreground != _hwnd && foreground != _gameSwipeSource)
             _gameSwipeSource = IntPtr.Zero;
         GamePresence.Refresh();
-        ForegroundWatcherService.RefreshFrameGenTarget();
-        TrainerService.CaptureForeground();
-        HideForMaximizedForeground();
+        var now = Environment.TickCount64;
+        if (fromEvent || foreground != _lastForegroundDetailsWindow || now - _lastForegroundDetailsAt >= 3000)
+        {
+            // 前台事件已用事件自带的 HWND 更新插帧目标，定时检查负责兜底。
+            if (!fromEvent) ForegroundWatcherService.RefreshFrameGenTarget();
+            TrainerService.CaptureForeground();
+            _lastForegroundDetailsWindow = foreground;
+            _lastForegroundDetailsAt = now;
+        }
+        HideForMaximizedForeground(foreground);
         UpdateFullscreenGame(foreground);
     }
 
@@ -2220,12 +2228,14 @@ public sealed partial class MainWindow : Window
             Root.Navigate(typeof(MainPage));
     }
 
-    internal void OpenHomeGamepadHelp()
+    internal void OpenGamepadHelp()
     {
-        if (_exiting || SettingsService.Current.TabletMode) return;
-        ShowFromTray();
+        if (_exiting) return;
+        if (!_shown || !IsLauncherForeground) ShowFromTray();
+        if (Root.Content is KeybindPage) return;
+
         ShowMainPage();
-        (Root.Content as MainPage)?.ShowHomeGamepadHelp();
+        NavigateSettings(typeof(KeybindPage));
     }
 
     /// <summary>设置子页 → 返回设置主页</summary>
@@ -2336,8 +2346,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>外部（手柄映射服务）把目标手柄键派发到当前页面（手柄输出仅在本启动器内生效）</summary>
-    public void DispatchGamepad(GamepadButtons buttons) =>
-        DispatcherQueue.TryEnqueue(() => OnGamepadButton(buttons));
+    public void DispatchGamepad(GamepadButtons buttons) => OnGamepadButton(buttons);
 
     /// <summary>顶栏显示开关变更后即时应用到主页（若已创建）</summary>
     public void ApplyTopbarVisibility()
@@ -2354,7 +2363,7 @@ public sealed partial class MainWindow : Window
     private void OnGamepadConnection(bool connected) =>
         DispatcherQueue.TryEnqueue(() => (Root.Content as MainPage)?.SetGamepadStatus(connected));
 
-    private bool _pageInputBlockedUntilRelease;
+    private volatile bool _pageInputBlockedUntilRelease;
 
     private void OnGamepadAllReleased() =>
         DispatcherQueue.TryEnqueue(() =>
@@ -2364,16 +2373,21 @@ public sealed partial class MainWindow : Window
         });
 
     private int _pageInputVersion;
+    private const long DirectionInputMaxAgeMs = 150;
 
     private void OnGamepadButton(GamepadButtons buttons)
     {
         // 切页前入队的输入不能落到切页后的新光标上。
         var version = Volatile.Read(ref _pageInputVersion);
         if (_pageInputBlockedUntilRelease || !OwnsPageGamepadInput) return;
+        var queuedAt = Environment.TickCount64;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (!_pageInputBlockedUntilRelease && version == _pageInputVersion)
-                DispatchButtons(buttons);
+            if (_pageInputBlockedUntilRelease || version != _pageInputVersion) return;
+            // 界面繁忙后跳过过期的光标移动，组合键和按键录制仍按原顺序处理。
+            if ((buttons & ~GamepadService.DirectionMask) == GamepadButtons.None &&
+                Environment.TickCount64 - queuedAt >= DirectionInputMaxAgeMs && !IsCapturingNow()) return;
+            DispatchButtons(buttons);
         });
     }
 

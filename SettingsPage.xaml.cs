@@ -127,7 +127,7 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
         }
         _glow?.Show(_cards[_index]);
         FocusRing.HideCurrent(XamlRoot);
-        if (_ready) _cards[_index].StartBringIntoView();
+        if (_ready) SelectionGlow.ScrollIntoView(CategoryScroll, _cards[_index]);
     }
 
     private static void AnimateLift(Control c, double to)

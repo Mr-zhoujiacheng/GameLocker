@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -9,7 +10,7 @@ using Microsoft.UI.Dispatching;
 namespace GameLocker.Services;
 
 /// <summary>
-/// 底栏窗口预览：一个窗口一张卡，在底栏上方摆成和主页抽屉一样的扇形手牌。
+/// 底栏窗口预览：一个窗口一张卡，沿用主页抽屉的扇形手牌和底边滑动动画。
 ///
 /// 卡面与 <see cref="GameLocker.MainPage.BuildDrawerCard"/> 完全同一套观感：
 /// 强调色三段渐变、12 DIP 圆角、半透明白描边、标题行（窗口图标 + 标题 + 关闭 ×）；
@@ -27,24 +28,23 @@ internal static class DockPreviewHost
 
     // ---- 手牌几何（DIP，实际像素按 DPI 缩放；与 MainPage 抽屉手牌同源）----
     private const double CardWidthDip = 200;
-    private const double CardHeightDip = 225;
+    private const double CardHeightDip = FanCardStyle.Height;
     private const double HeaderDip = 38;
-    private const double InnerPadDip = 8;
-    private const double StepDip = 98;          // 相邻卡中心间距（最大叠压量）
-    private const double EdgeDropDip = 34;      // 两侧比中间低多少
-    private const double TiltDeg = 2.2;         // 每偏离中心一张的倾斜角
-    private const double HotScale = 1.14;       // 选中卡放大倍率
+    private const double StepDip = FanCardStyle.MaxSpacing;
+    private const double EdgeDropDip = FanCardStyle.EdgeDrop;
+    private const double TiltDeg = FanCardStyle.Tilt;
+    private const double HotScale = FanCardStyle.HotScale;
     private const double PopGapDip = 10;        // 弹出后卡底与底栏上沿的间隙
     private const double TopMarginDip = 36;     // 弹出卡顶部到窗口上缘的余量
-    private const double PushDip = 42;          // 选中卡把邻居往两侧推开的距离
-    private const double CornerDip = 12;
+    private const double PushDip = FanCardStyle.Push;
+    private const double CornerDip = FanCardStyle.CornerRadius;
     private const double CloseDip = 26;
     private const double IconDip = 18;
     private const double ShadowMarginXDip = 42;
-    private const int MaxCards = 6;
+    internal const int MaxCards = 6;
 
     /// <summary>手牌动画时长与预览里抽屉手牌一致：300 ms。</summary>
-    private const int AnimMs = 300;
+    private const int AnimMs = FanCardStyle.SelectionMilliseconds;
     private const int AnimFrameMs = 16;
 
     private sealed class Card
@@ -53,10 +53,11 @@ internal static class DockPreviewHost
         public string Title = "";
         public Bitmap? Snapshot;
         public Bitmap? Icon;
-        /// <summary>烘焙好的卡面（渐变 + 快照 + 图标 + 标题），动画时只做一次 DrawImage，避免每帧重绘文字和图片。</summary>
+        /// <summary>动画只合成预绘制的卡面，描边与按钮一并缓存。</summary>
         public Bitmap? Face;
-        /// <summary>快照已更新但卡面还没重烘焙（动画结束后统一做，避免中途卡顿）。</summary>
+        public Bitmap? HotFace;
         public bool FaceDirty;
+        public long SnapshotAt;
         /// <summary>异步快照版本：换卡时旧任务回来要丢弃。</summary>
         public int SnapshotVersion;
         /// <summary>添加卡片（开始按钮手牌）：没有窗口，点击后回调 CommandId。</summary>
@@ -84,8 +85,8 @@ internal static class DockPreviewHost
         public float TargetPush;
     }
 
-    private readonly record struct TouchTarget(Card Card, int Index, bool Close);
-    private readonly record struct TouchPress(int ScreenX, int ScreenY, TouchTarget Target);
+    private readonly record struct CardTarget(Card Card, int Index, bool Close);
+    private readonly record struct TouchPress(int ScreenX, int ScreenY, CardTarget Target);
 
     private static readonly List<Card> Cards = [];
     private static readonly SemaphoreSlim CaptureGate = new(1);
@@ -107,27 +108,32 @@ internal static class DockPreviewHost
     private static bool _selectionMode;
     /// <summary>上一张弹出的卡：动画落下的 300 ms 内仍压在邻居上面，和抽屉手牌一致。</summary>
     private static int _lastHot = -1;
-    private static int _dockTop;
     private static IntPtr _dockHwnd;
     /// <summary>弹出卡底边在窗口内的 Y（底栏上沿上方 10 DIP）。</summary>
     private static int _hotBottomLocal;
     private static Action<int>? _onCommandPick;
     private static bool _renderingHooked;
     private static DispatcherQueueTimer? _frameFallback;
-    private static long _lastFrameTicks;
-    private static int _snapshotDebounce;
-    private static long _animStartMs;
+    private static long _lastFrame;
+    private static bool _faceRefreshQueued;
+    private static long _selectionStart;
     private static bool _animating;
 
-    private static Color _colorTop;
-    private static Color _colorMid;
-    private static Color _colorBottom = Color.FromArgb(0xFF, 0x12, 0x14, 0x1A);
+    private static ColorBlend _cardGradient = null!;
+    private static int[] _paintOrder = [];
+    private static long? _slideStart;
+    private static float _slideFromPx;
+    private static float _slideOffsetPx;
+    private static int _slideTravelPx;
+    private static int _slideExitPx;
+    private static int _presentedOffsetPx;
+    private static volatile bool _dismissing;
 
     private static IntPtr _memDc;
-    private static IntPtr _screenDc;
     private static IntPtr _dib;
     private static IntPtr _oldBitmap;
     private static Graphics? _graphics;
+    private static Bitmap? _surface;
     private static int _surfaceW;
     private static int _surfaceH;
     /// <summary>本次显示是否已经摆到屏幕并压到底栏后面（动画帧只更新像素，不再重复 SetWindowPos）。</summary>
@@ -136,7 +142,8 @@ internal static class DockPreviewHost
     private static Font? _titleFont;
     private static double _fontDpi = -1;
 
-    public static bool IsVisible => OwnsWindow(_hwnd);
+    public static bool IsVisible => !_dismissing && OwnsWindow(_hwnd);
+    public static bool IsVisibleFor(IntPtr dockHwnd) => IsVisible && _dockHwnd == dockHwnd;
     internal static double TouchScale => _dpi;
 
     /// <summary>供全局鼠标钩子比对 WindowFromPoint 的结果，不访问卡片状态。</summary>
@@ -224,22 +231,27 @@ internal static class DockPreviewHost
     /// <summary>屏幕坐标是否落在预览层上（含卡片之间与到底栏之间的缝隙）。</summary>
     public static bool Contains(int x, int y)
     {
-        if (_hwnd == IntPtr.Zero || !IsWindowVisible(_hwnd)) return false;
-        if (!GetWindowRect(_hwnd, out var rect)) return false;
+        if (!IsVisible) return false;
         var slack = Px(6);
-        if (y >= rect.Top - slack && y <= rect.Bottom + slack && x >= rect.Left - slack && x <= rect.Right + slack)
-            return true;
-        return y > rect.Bottom && y <= _dockTop && x >= rect.Left && x <= rect.Right;
+        return y >= _windowY - slack && y <= _windowY + _windowH + slack
+            && x >= _windowX - slack && x <= _windowX + _windowW + slack;
+    }
+
+    public static void HoverAt(int screenX, int screenY)
+    {
+        if (_selectionMode || !IsVisible) return;
+        SetHot(IndexAtFan(screenX - _windowX, screenY - _windowY - _presentedOffsetPx));
     }
 
     /// <summary>
     /// 显示手牌；windows 为要展示的窗口（一个窗口 = 一张卡），anchorX 是底栏图标中心，
-    /// dockTop/dockBottom 是底栏上/下沿，dockHwnd 是底栏窗口句柄（预览要排在它后面，
-    /// 让底栏底板自然挡住卡片下半截，而不是把卡片裁掉）；accent 用于卡面强调色。
+    /// dockTop/dockBottom 是底栏上/下沿，dockHwnd 用于将预览排在底栏后面。
+    /// accent 是未指定抽屉颜色时的卡面强调色。
     /// </summary>
-    public static void Show(IReadOnlyList<IntPtr> windows, int anchorX, int anchorY,
+    public static void Show(IReadOnlyList<IntPtr> windows, string iconTarget, int anchorX, int anchorY,
         int dockTop, int dockBottom, IntPtr dockHwnd,
-        double scale = 1, global::Windows.UI.Color? accent = null, bool selectionMode = false)
+        double scale = 1, global::Windows.UI.Color? accent = null, bool selectionMode = false,
+        Action? showAll = null)
     {
         if (windows.Count == 0) { Hide(); return; }
 
@@ -248,14 +260,12 @@ internal static class DockPreviewHost
             _dpi = Math.Max(1, scale);
             EnsureWindow();
 
-            var a = accent ?? global::Windows.UI.Color.FromArgb(0xFF, 0x4C, 0xC2, 0xFF);
-            BuildAccent(a);
-            _dockTop = dockTop;
             _dockHwnd = dockHwnd;
             _onCommandPick = null;
 
             CleanupCards();
-            foreach (var window in windows.Take(MaxCards))
+            var hasMore = windows.Count > MaxCards && showAll is not null;
+            foreach (var window in windows.Take(hasMore ? MaxCards - 1 : MaxCards))
             {
                 Cards.Add(new Card
                 {
@@ -263,12 +273,18 @@ internal static class DockPreviewHost
                     Title = TitleOf(window)
                 });
             }
-            if (Cards.Count == 0) { Hide(); return; }
+            var cards = Cards.ToArray();
+            if (hasMore)
+            {
+                _onCommandPick = _ => showAll!();
+                Cards.Add(new Card { Title = "更多窗口", Subtitle = $"查看全部 {windows.Count} 个窗口", IsCommand = true });
+            }
 
             _selectionMode = selectionMode;
-            Present(anchorX, anchorY, dockTop, dockBottom);
+            Present(anchorX, anchorY, dockTop, dockBottom, accent);
             var load = _previewLoad = new CancellationTokenSource();
-            _ = LoadCardImagesAsync(Cards.ToArray(), load.Token);
+            _ = LoadCardIconsAsync(cards, iconTarget, load.Token);
+            _ = LoadCardSnapshotsAsync(cards, load.Token);
             DebugLog.Write($"[底栏] 预览显示 idx={_hot} windows={Cards.Count} select={selectionMode} hand={_windowW}x{_windowH}");
         }
         catch (Exception ex)
@@ -282,16 +298,13 @@ internal static class DockPreviewHost
     /// 开始按钮的手牌：两张添加卡片（自定义 / 小组件）。点击哪张就把 CommandId 回调给底栏。
     /// </summary>
     public static void ShowAddCards(int anchorX, int anchorY, int dockTop, int dockBottom, IntPtr dockHwnd,
-        double scale = 1, global::Windows.UI.Color? accent = null, Action<int>? onPick = null, bool selectionMode = false)
+        double scale, global::Windows.UI.Color accent, Action<int> onPick, bool selectionMode = false)
     {
         try
         {
             _dpi = Math.Max(1, scale);
             EnsureWindow();
 
-            var a = accent ?? global::Windows.UI.Color.FromArgb(0xFF, 0x4C, 0xC2, 0xFF);
-            BuildAccent(a);
-            _dockTop = dockTop;
             _dockHwnd = dockHwnd;
             _onCommandPick = onPick;
 
@@ -312,7 +325,7 @@ internal static class DockPreviewHost
             });
 
             _selectionMode = selectionMode;
-            Present(anchorX, anchorY, dockTop, dockBottom);
+            Present(anchorX, anchorY, dockTop, dockBottom, accent);
             DebugLog.Write($"[底栏] 添加卡片显示 select={selectionMode} hand={_windowW}x{_windowH}");
         }
         catch (Exception ex)
@@ -322,18 +335,64 @@ internal static class DockPreviewHost
         }
     }
 
-    private static void Present(int anchorX, int anchorY, int dockTop, int dockBottom)
+    private static void Present(int anchorX, int anchorY, int dockTop, int dockBottom, global::Windows.UI.Color? accent)
     {
         StopFrameLoop();
-        ++_snapshotDebounce;
+        ResetSlide();
         _animating = false;
         _lastHot = -1;
+        _hot = -1;
         _placed = false;
+        var settings = SettingsService.Current;
+        var color = TileStyle.ParseTileColor(settings.DrawerColor) ?? accent
+            ?? global::Windows.UI.Color.FromArgb(0xFF, 0x4C, 0xC2, 0xFF);
+        var gradient = FanCardStyle.Gradient(color, settings.DrawerTransparent);
+        _cardGradient = new ColorBlend
+        {
+            Colors = gradient.Select(stop => Color.FromArgb(stop.Color.A, stop.Color.R, stop.Color.G, stop.Color.B)).ToArray(),
+            Positions = gradient.Select(stop => stop.Offset).ToArray()
+        };
         Layout(anchorX, anchorY, dockTop, dockBottom);
-        foreach (var card in Cards) BuildFace(card);
-        _hot = -1;   // 默认一张都不弹：全部保持缩小/倾斜的手牌状态，鼠标移到哪张才弹出哪张
+        foreach (var card in Cards) BuildFaces(card);
         EnsureSurface(_windowW, _windowH);
-        Render();
+        _slideFromPx = _slideOffsetPx = _slideTravelPx;
+        Render(redraw: true);
+        _slideStart = Stopwatch.GetTimestamp();
+        StartFrameLoop();
+    }
+
+    public static void Dismiss()
+    {
+        if (_uiQueue is { } queue && !queue.HasThreadAccess)
+        {
+            queue.TryEnqueue(Dismiss);
+            return;
+        }
+        if (!IsVisible) return;
+        if (Cards.Count == 0 || _slideOffsetPx >= _slideTravelPx)
+        {
+            Hide();
+            return;
+        }
+
+        _dismissing = true;
+        SetWindowLong(_hwnd, GWL_EXSTYLE, PreviewExStyle | WS_EX_TRANSPARENT);
+        _previewLoad?.Cancel();
+        CancelTouch();
+        _slideFromPx = _slideOffsetPx;
+        if (_hot < 0 && !_animating) _slideExitPx = _slideTravelPx;
+        _animating = false; // 滑出沿用最后一帧，滚动过程中无需再合成卡面。
+        _slideStart = Stopwatch.GetTimestamp();
+        StartFrameLoop();
+    }
+
+    private static void ResetSlide()
+    {
+        if (_dismissing)
+            SetWindowLong(_hwnd, GWL_EXSTYLE, PreviewExStyle);
+        _dismissing = false;
+        _slideStart = null;
+        _slideOffsetPx = 0;
     }
 
     public static void Hide()
@@ -347,7 +406,6 @@ internal static class DockPreviewHost
         try
         {
             StopFrameLoop();
-            ++_snapshotDebounce;
             _animating = false;
             _hot = -1;
             _lastHot = -1;
@@ -356,6 +414,7 @@ internal static class DockPreviewHost
             CleanupCards();
             DestroySurface();
             if (_hwnd != IntPtr.Zero) ShowWindow(_hwnd, SW_HIDE);
+            ResetSlide();
         }
         catch { }
     }
@@ -371,6 +430,7 @@ internal static class DockPreviewHost
             card.Snapshot?.Dispose();
             card.Icon?.Dispose();
             card.Face?.Dispose();
+            card.HotFace?.Dispose();
         }
         Cards.Clear();
     }
@@ -382,18 +442,11 @@ internal static class DockPreviewHost
         var cardH = Px(CardHeightDip);
         var step = Px(StepDip);
         var mid = (n - 1) / 2.0;
-        var fanW = cardW + step * Math.Max(0, n - 1);
         var marginX = Px(ShadowMarginXDip);
-        var dockH = Math.Max(0, dockBottom - dockTop);
-
-        // 窗口底边对齐底栏下沿，卡片完整画出来；预览窗口排在底栏窗口后面，
-        // 让底栏底板自然盖住卡片下半截，不再用窗口边界裁切。
-        _windowW = fanW + marginX * 2;
-        _windowH = dockH + Px(PopGapDip) + (int)Math.Ceiling(cardH * HotScale) + Px(TopMarginDip);
-        _hotBottomLocal = _windowH - dockH - Px(PopGapDip);
-
-        var x = anchorX - _windowW / 2;
-        var y = dockBottom - _windowH;
+        var windowBottom = dockBottom;
+        var screenBottom = dockBottom;
+        var y = dockTop - Px(PopGapDip) - (int)Math.Ceiling(cardH * HotScale) - Px(TopMarginDip);
+        RECT? workArea = null;
 
         if (MonitorFromPoint(new POINT { X = anchorX, Y = anchorY }, MONITOR_DEFAULTTONEAREST) is var monitor
             && monitor != IntPtr.Zero)
@@ -401,26 +454,37 @@ internal static class DockPreviewHost
             var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
             if (GetMonitorInfo(monitor, ref info))
             {
-                var bounds = info.rcWork;
-                if (x < bounds.Left) x = bounds.Left;
-                if (x + _windowW > bounds.Right) x = bounds.Right - _windowW;
-                if (y < bounds.Top) y = bounds.Top;
+                workArea = info.rcWork;
+                screenBottom = info.rcMonitor.Bottom;
+                y = Math.Max(y, info.rcWork.Top);
+                windowBottom = Math.Max(windowBottom, info.rcWork.Bottom);
+                if (n > 1)
+                {
+                    var available = info.rcWork.Right - info.rcWork.Left - cardW - marginX * 2;
+                    step = Math.Clamp(available / (n - 1), 0, step);
+                }
             }
         }
 
+        _windowW = cardW + step * (n - 1) + marginX * 2;
+        var x = anchorX - _windowW / 2;
+        if (workArea is { } bounds)
+            x = Math.Clamp(x, bounds.Left, Math.Max(bounds.Left, bounds.Right - _windowW));
         _windowX = x;
         _windowY = y;
+        _windowH = Math.Max(1, windowBottom - y);
+        _hotBottomLocal = dockTop - y - Px(PopGapDip);
+        var restTop = dockTop - y - Px(FanCardStyle.ExposedHeight);
+        // 整叠从显示器物理下沿升起，画面在工作区下沿裁切，避开系统任务栏。
+        _slideTravelPx = screenBottom - y - restTop + Px(CornerDip);
+        _slideExitPx = screenBottom - y;
 
-        // 单卡没有扇形下沉：卡底必须落在窗口底边，才能真正藏到一半在底栏后面
-        var maxDrop = n > 1 ? Px(EdgeDropDip) : 0;
         for (var i = 0; i < n; i++)
         {
             var dist = mid > 0 ? Math.Abs(i - mid) / mid : 0;
             var drop = (int)Math.Round(Math.Pow(dist, 2) * Px(EdgeDropDip));
             var card = Cards[i];
-            // 完整卡片的底边停在窗口底边（两侧/单卡）到窗口底边上方 34 DIP（多卡中心）之间；
-            // 下半截被底栏挡住，卡片本身不裁切。
-            var restBottom = _windowH - (maxDrop - drop);
+            var restBottom = restTop + drop + cardH;
             card.Rect = new RectangleF(
                 marginX + i * step,
                 restBottom - cardH,
@@ -440,6 +504,7 @@ internal static class DockPreviewHost
             card.StartLift = card.TargetLift = 0f;
             card.StartPush = card.TargetPush = 0f;
         }
+        _paintOrder = Enumerable.Range(0, n).OrderBy(i => Cards[i].Z).ToArray();
     }
 
     /// <summary>切换选中卡（含滑出所有卡），并启动 300 ms 手牌动画。</summary>
@@ -448,15 +513,6 @@ internal static class DockPreviewHost
         if (target == _hot) return;
         _lastHot = _hot;
         _hot = target;
-        // 快速扫过一排卡片时不要每张都立刻抓一次 PrintWindow，停留 70ms 再刷新
-        var token = ++_snapshotDebounce;
-        if (target >= 0)
-        {
-            _ = Task.Delay(70).ContinueWith(_ => _uiQueue?.TryEnqueue(() =>
-            {
-                if (token == _snapshotDebounce) RefreshHotSnapshot();
-            }));
-        }
         BeginAnimation();
     }
 
@@ -469,7 +525,6 @@ internal static class DockPreviewHost
         if (Cards.Count == 0) return;
 
         var n = Cards.Count;
-        var mid = (n - 1) / 2.0;
         var push = Px(PushDip);
         for (var i = 0; i < n; i++)
         {
@@ -491,11 +546,11 @@ internal static class DockPreviewHost
         if (_graphics is null)
         {
             ApplyAnimationTargets();
-            Render();
+            Render(redraw: true);
             return;
         }
 
-        _animStartMs = Environment.TickCount64;
+        _selectionStart = Stopwatch.GetTimestamp();
         _animating = true;
         StartFrameLoop();
     }
@@ -506,18 +561,19 @@ internal static class DockPreviewHost
         if (_renderingHooked) return;
         Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += OnAnimationFrame;
         _renderingHooked = true;
-        _lastFrameTicks = 0;
+        _lastFrame = Stopwatch.GetTimestamp();
 
         // 兜底：某些桌面合成场景下 Rendering 不触发时，仍用 16ms 计时器把动画推完
         if (_frameFallback is null && _uiQueue is { } queue)
         {
             _frameFallback = queue.CreateTimer();
-            _frameFallback.Interval = TimeSpan.FromMilliseconds(16);
+            _frameFallback.Interval = TimeSpan.FromMilliseconds(AnimFrameMs);
             _frameFallback.IsRepeating = true;
             _frameFallback.Tick += (_, _) =>
             {
-                if (!_animating) return;
-                if (Environment.TickCount64 - _lastFrameTicks > 40) AnimTick();
+                var now = Stopwatch.GetTimestamp();
+                if (Stopwatch.GetElapsedTime(_lastFrame, now).TotalMilliseconds >= AnimFrameMs - 1)
+                    AnimTick(now);
             };
         }
         _frameFallback?.Start();
@@ -531,48 +587,55 @@ internal static class DockPreviewHost
         _renderingHooked = false;
     }
 
-    private static void OnAnimationFrame(object? sender, object e)
-    {
-        _lastFrameTicks = Environment.TickCount64;
-        AnimTick();
-    }
+    private static void OnAnimationFrame(object? sender, object e) => AnimTick(Stopwatch.GetTimestamp());
 
-    private static void AnimTick()
+    private static void AnimTick(long now)
     {
-        if (!_animating)
+        // 合成回调与计时器可能紧挨着触发，避免同一帧刷两次。
+        if (Stopwatch.GetElapsedTime(_lastFrame, now).TotalMilliseconds < 4) return;
+        _lastFrame = now;
+        if (_slideStart is { } slideStart)
         {
-            StopFrameLoop();
-            return;
+            var t = Math.Min(1, Stopwatch.GetElapsedTime(slideStart, now).TotalMilliseconds / FanCardStyle.SlideMilliseconds);
+            _slideOffsetPx = _dismissing
+                ? Lerp(_slideFromPx, _slideExitPx, t * t * t)
+                : Lerp(_slideFromPx, 0, CubicOut(t));
+            if (t >= 1)
+            {
+                if (_dismissing)
+                {
+                    Hide();
+                    return;
+                }
+                _slideStart = null;
+            }
         }
 
-        var t = (Environment.TickCount64 - _animStartMs) / (double)AnimMs;
-        var done = t >= 1;
-        if (t > 1) t = 1;
-        var move = CubicOut(t);
-        var lift = BackOut(t);
-
-        foreach (var card in Cards)
+        var redraw = _animating;
+        if (redraw)
         {
-            card.Angle = Lerp(card.StartAngle, card.TargetAngle, move);
-            card.Push = Lerp(card.StartPush, card.TargetPush, move);
-            card.Scale = Lerp(card.StartScale, card.TargetScale, lift);
-            card.Lift = Lerp(card.StartLift, card.TargetLift, lift);
-        }
-        Render();
-
-        if (done)
-        {
-            _animating = false;
-            _lastHot = -1;
-            StopFrameLoop();
-            // 动画结束后再补上期间延迟的卡面
+            var t = Math.Min(1, Stopwatch.GetElapsedTime(_selectionStart, now).TotalMilliseconds / AnimMs);
+            var move = CubicOut(t);
+            var lift = BackOut(t);
             foreach (var card in Cards)
             {
-                if (!card.FaceDirty) continue;
-                BuildFace(card);
-                card.FaceDirty = false;
+                card.Angle = Lerp(card.StartAngle, card.TargetAngle, move);
+                card.Push = Lerp(card.StartPush, card.TargetPush, move);
+                card.Scale = Lerp(card.StartScale, card.TargetScale, lift);
+                card.Lift = Lerp(card.StartLift, card.TargetLift, lift);
             }
-            Render();   // 动画结束后让上一张卡真正落回邻居下面
+            if (t >= 1)
+            {
+                _animating = false;
+                _lastHot = -1;
+            }
+        }
+        Render(redraw);
+        if (!_animating && !_slideStart.HasValue)
+        {
+            StopFrameLoop();
+            ScheduleFaceRefresh();
+            RefreshHotSnapshot();
         }
     }
 
@@ -623,7 +686,7 @@ internal static class DockPreviewHost
         }
 
         _hwnd = CreateWindowEx(
-            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+            PreviewExStyle,
             ClassName, "", WS_POPUP,
             0, 0, 100, 100,
             IntPtr.Zero, IntPtr.Zero, GetModuleHandle(null), IntPtr.Zero);
@@ -654,19 +717,16 @@ internal static class DockPreviewHost
                 biCompression = BI_RGB
             }
         };
-        _dib = CreateDIBSection(_memDc, ref bmi, DIB_RGB_COLORS, out _, IntPtr.Zero, 0);
+        _dib = CreateDIBSection(_memDc, ref bmi, DIB_RGB_COLORS, out var bits, IntPtr.Zero, 0);
         if (_dib == IntPtr.Zero) { DestroySurface(); return; }
 
         _oldBitmap = SelectObject(_memDc, _dib);
-        _graphics = Graphics.FromHdc(_memDc);
-        _graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        // 卡面已按 1.3 倍烘焙，动画帧用双线性缩小即可；比每帧双三次插值更轻
-        // 卡面已按 1.3 倍预烘焙，逐帧只需双线性缩放；高质量插值会把 300ms 动画拖出掉帧
+        // 直接合成到预乘 Alpha 的 DIB，供分层窗口提交。
+        _surface = new Bitmap(width, height, width * 4, PixelFormat.Format32bppPArgb, bits);
+        _graphics = Graphics.FromImage(_surface);
         _graphics.InterpolationMode = InterpolationMode.Bilinear;
         _graphics.CompositingQuality = CompositingQuality.HighSpeed;
         _graphics.PixelOffsetMode = PixelOffsetMode.Half;
-        _graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        _graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         _surfaceW = width;
         _surfaceH = height;
     }
@@ -675,16 +735,13 @@ internal static class DockPreviewHost
     {
         try { _graphics?.Dispose(); } catch { }
         _graphics = null;
+        _surface?.Dispose();
+        _surface = null;
         if (_memDc != IntPtr.Zero)
         {
             if (_oldBitmap != IntPtr.Zero) SelectObject(_memDc, _oldBitmap);
             if (_dib != IntPtr.Zero) DeleteObject(_dib);
             DeleteDC(_memDc);
-        }
-        if (_screenDc != IntPtr.Zero)
-        {
-            ReleaseDC(IntPtr.Zero, _screenDc);
-            _screenDc = IntPtr.Zero;
         }
         _memDc = IntPtr.Zero;
         _dib = IntPtr.Zero;
@@ -693,79 +750,94 @@ internal static class DockPreviewHost
         _surfaceH = 0;
     }
 
-    private static void Render()
+    private static void Render(bool redraw)
     {
-        if (_graphics is null || _hwnd == IntPtr.Zero) return;
-
-        _graphics.ResetTransform();
-        _graphics.Clear(Color.Transparent);
-
-        // 中间卡最高；选中的卡永远最后画；刚落下的上一张卡动画期间仍压在邻居上面
-        var order = Enumerable.Range(0, Cards.Count)
-            .OrderBy(CardZ)
-            .ThenBy(i => i)
-            .ToList();
-        foreach (var i in order) DrawCard(_graphics, Cards[i], i == _hot);
-
-        if (_screenDc == IntPtr.Zero)
+        if (_graphics is not { } g || _hwnd == IntPtr.Zero) return;
+        if (redraw)
         {
-            _screenDc = GetDC(IntPtr.Zero);
-            if (_screenDc == IntPtr.Zero) return;
+            g.Clear(Color.Transparent);
+            foreach (var i in _paintOrder)
+                if (i != _hot && i != _lastHot)
+                    DrawCard(g, Cards[i], hot: false);
+            if (_lastHot >= 0 && _lastHot != _hot) DrawCard(g, Cards[_lastHot], hot: false);
+            if (_hot >= 0) DrawCard(g, Cards[_hot], hot: true);
+            g.Flush(FlushIntention.Sync);
         }
+
+        // 整叠滑动时复用已经合成的像素，逐帧只提交工作区底边以上的部分。
+        var offset = Math.Clamp((int)Math.Round(_slideOffsetPx), 0, _windowH - 1);
+        if (!redraw && _placed && offset == _presentedOffsetPx) return;
+        var size = new SIZE { CX = _windowW, CY = _windowH - offset };
+        var dst = new POINT { X = _windowX, Y = _windowY + offset };
+        var src = new POINT { X = 0, Y = 0 };
+        var blend = new BLENDFUNCTION
         {
-            var size = new SIZE { CX = _windowW, CY = _windowH };
-            var dst = new POINT { X = _windowX, Y = _windowY };
-            var src = new POINT { X = 0, Y = 0 };
-            var blend = new BLENDFUNCTION
-            {
-                BlendOp = AC_SRC_OVER,
-                BlendFlags = 0,
-                SourceConstantAlpha = 255,
-                AlphaFormat = AC_SRC_ALPHA
-            };
-            UpdateLayeredWindow(_hwnd, _screenDc, ref dst, ref size, _memDc, ref src, 0, ref blend, ULW_ALPHA);
-            if (!_placed)
-            {
-                ShowWindow(_hwnd, SW_SHOWNOACTIVATE);
-                // 排在底栏窗口正后面（同为置顶窗）：底栏底板盖住卡片下半截，卡片本身不裁切。
-                if (_dockHwnd != IntPtr.Zero)
-                    SetWindowPos(_hwnd, _dockHwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                _placed = true;
-            }
+            BlendOp = AC_SRC_OVER,
+            SourceConstantAlpha = 255,
+            AlphaFormat = AC_SRC_ALPHA
+        };
+        if (!UpdateLayeredWindow(_hwnd, IntPtr.Zero, ref dst, ref size, _memDc, ref src, 0, ref blend, ULW_ALPHA))
+            return;
+        _presentedOffsetPx = offset;
+        if (!_placed)
+        {
+            ShowWindow(_hwnd, SW_SHOWNOACTIVATE);
+            // 底栏在预览上方，卡片从它后面滑出来。
+            if (_dockHwnd != IntPtr.Zero)
+                SetWindowPos(_hwnd, _dockHwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            _placed = true;
         }
     }
 
-    private const float FaceScale = 1.3f;
+    private const float FaceScale = 1.2f;
 
-    /// <summary>把卡面（渐变/快照/标题）烘焙成一张位图，动画期间不再逐帧重绘文字和窗口图。</summary>
-    private static void BuildFace(Card card)
+    private static void BuildFaces(Card card)
     {
         var w = Math.Max(1, (int)Math.Round(card.Rect.Width * FaceScale));
         var h = Math.Max(1, (int)Math.Round(card.Rect.Height * FaceScale));
-        var face = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
-        using (var g = Graphics.FromImage(face))
+        var rect = new RectangleF(0, 0, card.Rect.Width, card.Rect.Height);
+        Bitmap? face = null;
+        Bitmap? hotFace = null;
+        try
         {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            g.ScaleTransform(w / card.Rect.Width, h / card.Rect.Height);
-            DrawFaceContent(g, card, new RectangleF(0, 0, card.Rect.Width, card.Rect.Height));
+            face = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+            using (var g = Graphics.FromImage(face))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.InterpolationMode = InterpolationMode.Bilinear;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                g.ScaleTransform(w / rect.Width, h / rect.Height);
+                DrawFaceContent(g, card, rect);
+            }
+            hotFace = face.Clone(new Rectangle(0, 0, w, h), PixelFormat.Format32bppPArgb);
+            DrawCardChrome(face, card, rect, hot: false);
+            DrawCardChrome(hotFace, card, rect, hot: true);
+        }
+        catch
+        {
+            face?.Dispose();
+            hotFace?.Dispose();
+            throw;
         }
         card.Face?.Dispose();
+        card.HotFace?.Dispose();
         card.Face = face;
+        card.HotFace = hotFace;
+        card.FaceDirty = false;
     }
 
     private static void DrawFaceContent(Graphics g, Card card, RectangleF r)
     {
         using var path = RoundRect(r, Px(CornerDip));
-        using (var fill = CardBrush(r))
+        using (var fill = new LinearGradientBrush(r, Color.Black, Color.Black, LinearGradientMode.Vertical))
         {
+            fill.InterpolationColors = _cardGradient;
             g.FillPath(fill, path);
         }
 
         // 内容区（窗口快照）先画，再画标题行，避免标题被图盖住
-        var pad = Px(InnerPadDip);
+        var pad = Px(13);
         var header = Px(HeaderDip);
         var content = new RectangleF(r.Left + pad, r.Top + header, r.Width - pad * 2, r.Height - header - pad);
         var clipState = g.Save();
@@ -798,7 +870,7 @@ internal static class DockPreviewHost
 
         // 关闭 × 由 DrawCard 动态叠加，这里始终给右上角留出位置
         var textX = iconX + iconSize + Px(8);
-        var textRight = r.Right - Px(12) - Px(CloseDip) - Px(4);
+        var textRight = r.Right - Px(12) - (card.IsCommand ? 0 : Px(CloseDip + 4));
         using (var sf = new StringFormat(StringFormatFlags.NoWrap)
                {
                    Trimming = StringTrimming.EllipsisCharacter,
@@ -814,85 +886,55 @@ internal static class DockPreviewHost
 
     private static void DrawCard(Graphics g, Card card, bool hot)
     {
+        if ((hot ? card.HotFace : card.Face) is not { } face) return;
         var r = card.Rect;
-        var cx = r.Left + r.Width / 2f;
-        var by = r.Bottom;
-
-        var state = g.Save();
-        try
-        {
-            // 依次：推挤/抬起 → 移到底边中心 → 旋转 → 缩放 → 移回。和 WPF 手牌的
-            // TransformGroup(Scale, Rotate, Translate) + RenderTransformOrigin(0.5,1) 等价。
-            g.TranslateTransform(card.Push, -card.Lift);
-            g.TranslateTransform(cx, by);
-            g.RotateTransform(card.Angle);
-            g.ScaleTransform(card.Scale, card.Scale);
-            g.TranslateTransform(-cx, -by);
-
-            // 卡面是烘焙好的位图：动画每帧只剩一次 DrawImage
-            if (card.Face is { } face) g.DrawImage(face, r);
-            else DrawFaceContent(g, card, r);
-
-            using var path = RoundRect(r, Px(CornerDip));
-            // 描边：普通卡很淡（#33FFFFFF），选中卡提亮并加粗（#F0FFFFFF）
-            using (var pen = new Pen(
-                       Color.FromArgb(hot ? 0xF0 : 0x33, 0xFF, 0xFF, 0xFF),
-                       Math.Max(1, Px(hot ? 3 : 1.5))))
-            {
-                pen.Alignment = PenAlignment.Inset;
-                g.DrawPath(pen, path);
-            }
-
-            // 关闭 ×：只给选中的窗口卡画；添加卡片没有窗口可关
-            if (hot && !card.IsCommand)
-            {
-                var close = CloseRect(card);
-                using var pen = new Pen(Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF), Math.Max(1, Px(1.6)))
-                {
-                    StartCap = LineCap.Round,
-                    EndCap = LineCap.Round
-                };
-                var inset = close.Width * 0.32f;
-                g.DrawLine(pen, close.Left + inset, close.Top + inset, close.Right - inset, close.Bottom - inset);
-                g.DrawLine(pen, close.Right - inset, close.Top + inset, close.Left + inset, close.Bottom - inset);
-            }
-        }
-        finally { g.Restore(state); }
+        var (sin, cos) = MathF.SinCos(card.Angle * (MathF.PI / 180f));
+        var width = r.Width * card.Scale;
+        var height = r.Height * card.Scale;
+        // 围绕下边中心变换，DrawImage 只需要左上、右上、左下三个角。
+        var left = r.Left + r.Width / 2f + card.Push - width / 2f * cos;
+        var bottom = r.Bottom - card.Lift - width / 2f * sin;
+        var topLeft = new PointF(left + height * sin, bottom - height * cos);
+        g.DrawImage(face, [topLeft, new PointF(topLeft.X + width * cos, topLeft.Y + width * sin), new PointF(left, bottom)],
+            new RectangleF(0, 0, face.Width, face.Height), GraphicsUnit.Pixel);
     }
 
-    /// <summary>添加卡片的卡面：深色底 + 大加号 + 一句说明。</summary>
+    private static void DrawCardChrome(Bitmap face, Card card, RectangleF r, bool hot)
+    {
+        using var g = Graphics.FromImage(face);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.ScaleTransform(face.Width / r.Width, face.Height / r.Height);
+        using var path = RoundRect(r, Px(CornerDip));
+        using (var border = new Pen(
+                   Color.FromArgb(hot ? FanCardStyle.HotBorderAlpha : FanCardStyle.RestBorderAlpha, 255, 255, 255),
+                   Math.Max(1f, (float)((hot ? 3 : 1.5) * _dpi))))
+        {
+            border.Alignment = PenAlignment.Inset;
+            g.DrawPath(border, path);
+        }
+        if (!hot || card.IsCommand) return;
+        var close = CloseRect(r);
+        using var pen = new Pen(Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF), Math.Max(1, Px(1.6)))
+        {
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round
+        };
+        var inset = close.Width * 0.32f;
+        g.DrawLine(pen, close.Left + inset, close.Top + inset, close.Right - inset, close.Bottom - inset);
+        g.DrawLine(pen, close.Right - inset, close.Top + inset, close.Left + inset, close.Bottom - inset);
+    }
+
+    /// <summary>和抽屉卡一样，把内容说明放在标题下方，图标作为浅色水印。</summary>
     private static void DrawCommandContent(Graphics g, Card card, RectangleF content)
     {
-        using (var dark = new SolidBrush(Color.FromArgb(0xFF, 0x0E, 0x0F, 0x13)))
-            g.FillRectangle(dark, content);
-
-        var box = Math.Min(content.Width, content.Height) * 0.38f;
-        var boxRect = new RectangleF(
-            content.Left + (content.Width - box) / 2f,
-            content.Top + content.Height * 0.30f - box / 2f,
-            box, box);
-        using (var path = RoundRect(boxRect, box * 0.24f))
-        using (var pen = new Pen(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF), Math.Max(1, Px(2))))
-        {
-            g.DrawPath(pen, path);
-        }
-        DrawPlus(g,
-            boxRect.Left + box * 0.30f,
-            boxRect.Top + box * 0.30f,
-            box * 0.40f,
-            Color.FromArgb(0xDC, 0xFF, 0xFF, 0xFF));
-
+        var watermark = Px(46);
+        DrawPlus(g, content.Right - watermark - Px(4), content.Top + Px(8), watermark,
+            Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF));
         using var font = new Font(TitleFont.FontFamily, Math.Max(1, Px(12)), FontStyle.Regular, GraphicsUnit.Pixel);
-        using var brush = new SolidBrush(Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF));
-        using var sf = new StringFormat
-        {
-            Alignment = StringAlignment.Center,
-            LineAlignment = StringAlignment.Center,
-            Trimming = StringTrimming.EllipsisCharacter
-        };
-        g.DrawString(card.Subtitle, font, brush,
-            new RectangleF(content.Left + Px(8), content.Top + content.Height * 0.58f,
-                content.Width - Px(16), content.Height * 0.22f), sf);
+        using var brush = new SolidBrush(Color.FromArgb(0xD9, 0xFF, 0xFF, 0xFF));
+        using var sf = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter };
+        g.DrawString("· " + card.Subtitle, font, brush,
+            new RectangleF(content.Left, content.Top + Px(4), content.Width, Px(22)), sf);
     }
 
     private static void DrawPlus(Graphics g, float x, float y, float size, Color color)
@@ -910,20 +952,19 @@ internal static class DockPreviewHost
 
     private static void DrawSnapshot(Graphics g, Card card, RectangleF content)
     {
+        using var dark = new SolidBrush(Color.FromArgb(0xFF, 0x0E, 0x0F, 0x13));
+        g.FillRectangle(dark, content);
         if (card.Snapshot is { Width: > 0, Height: > 0 } image)
         {
-            // 等比铺满内容区，居中裁切
-            var scale = Math.Max(content.Width / image.Width, content.Height / image.Height);
-            var srcW = content.Width / scale;
-            var srcH = content.Height / scale;
-            var srcX = (image.Width - srcW) / 2f;
-            var srcY = (image.Height - srcH) / 2f;
-            g.DrawImage(image, content, new RectangleF(srcX, srcY, srcW, srcH), GraphicsUnit.Pixel);
+            // 保留完整窗口画面和原始宽高比。
+            var scale = Math.Min(content.Width / image.Width, content.Height / image.Height);
+            var width = image.Width * scale;
+            var height = image.Height * scale;
+            g.DrawImage(image, new RectangleF(content.Left + (content.Width - width) / 2,
+                content.Top + (content.Height - height) / 2, width, height));
             return;
         }
 
-        using var dark = new SolidBrush(Color.FromArgb(0xFF, 0x0E, 0x0F, 0x13));
-        g.FillRectangle(dark, content);
         var minimized = IsIconic(card.Window);
         var hung = !minimized && IsHungAppWindow(card.Window);
         var iconSize = Math.Min(content.Width, content.Height) * 0.38f;
@@ -965,23 +1006,6 @@ internal static class DockPreviewHost
         return path;
     }
 
-    private static LinearGradientBrush CardBrush(RectangleF r)
-    {
-        // 所有预览/添加卡片固定灰色，不再跟随条目强调色
-        var brush = new LinearGradientBrush(r, Color.Black, Color.Black, LinearGradientMode.Vertical);
-        brush.InterpolationColors = new ColorBlend
-        {
-            Colors =
-            [
-                Color.FromArgb(0xFF, 0x2E, 0x30, 0x36),
-                Color.FromArgb(0xFF, 0x22, 0x24, 0x2A),
-                Color.FromArgb(0xFF, 0x15, 0x16, 0x1A)
-            ],
-            Positions = [0f, 0.55f, 1f]
-        };
-        return brush;
-    }
-
     private static Font TitleFont
     {
         get
@@ -1002,17 +1026,22 @@ internal static class DockPreviewHost
 
     private static int CardZ(int index) => index == _hot ? 3000 : index == _lastHot ? 2000 : Cards[index].Z;
 
-    private static bool TryHitTouch(int screenX, int screenY, out TouchTarget target)
+    private static bool TryHitTouch(int screenX, int screenY, out CardTarget target)
     {
         target = default;
         var hwnd = _hwnd;
-        if (hwnd == IntPtr.Zero || Cards.Count == 0 || !_placed) return false;
+        if (hwnd == IntPtr.Zero || Cards.Count == 0 || !_placed || _dismissing) return false;
 
         // 先用原生窗口命中排除盖住预览的底栏和其它窗口，再检查实际画出来的卡面。
         var point = new POINT { X = screenX, Y = screenY };
         if (WindowFromPoint(point) != hwnd || !ScreenToClient(hwnd, ref point)) return false;
-        if (point.X < 0 || point.X >= _windowW || point.Y < 0 || point.Y >= _windowH) return false;
+        return TryHitCard(point.X, point.Y, out target);
+    }
 
+    private static bool TryHitCard(int x, int y, out CardTarget target)
+    {
+        target = default;
+        if (x < 0 || x >= _windowW || y < 0 || y >= _windowH - _presentedOffsetPx) return false;
         // 与 Render 一样，层级相同时索引较大的卡片在上面。
         var bestIndex = -1;
         var bestZ = int.MinValue;
@@ -1022,12 +1051,12 @@ internal static class DockPreviewHost
             if (z <= bestZ) continue;
 
             var card = Cards[i];
-            var local = ToCardPoint(card, point.X, point.Y);
+            var local = ToCardPoint(card, x, y);
             if (!InCardFace(card.Rect, local)) continue;
 
             bestIndex = i;
             bestZ = z;
-            target = new TouchTarget(card, i, i == _hot && !card.IsCommand && CloseRect(card).Contains(local));
+            target = new CardTarget(card, i, i == _hot && !card.IsCommand && CloseRect(card.Rect).Contains(local));
         }
         return bestIndex >= 0;
     }
@@ -1070,59 +1099,31 @@ internal static class DockPreviewHost
 
     private static IntPtr WindowProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
+        if (_dismissing) return DefWindowProc(hwnd, msg, wParam, lParam);
         if (DockNativeTouch.Handle(hwnd, msg, wParam)) return IntPtr.Zero;
         switch (msg)
         {
-            case WM_MOUSEMOVE:
-                {
-                    var x = SignedLoWord(lParam);
-                    var y = SignedHiWord(lParam);
-                    // 选卡模式下鼠标/触摸不自动弹出，必须点击一次才选中
-                    if (!_selectionMode) SetHot(IndexAtFan(x, y));
-                    var track = new TRACKMOUSEEVENT
-                    {
-                        cbSize = Marshal.SizeOf<TRACKMOUSEEVENT>(),
-                        dwFlags = TME_LEAVE,
-                        hwndTrack = hwnd
-                    };
-                    TrackMouseEvent(ref track);
-                    return IntPtr.Zero;
-                }
-
-            case WM_MOUSELEAVE:
-                if (!_selectionMode) SetHot(-1);
-                return IntPtr.Zero;
-
             case WM_LBUTTONUP:
                 {
                     if (DockInputHook.IsPromotedTouch(GetMessageExtraInfo())) return IntPtr.Zero;
                     var x = SignedLoWord(lParam);
                     var y = SignedHiWord(lParam);
                     DebugLog.Write($"[底栏] 预览点击 {x},{y} hot={_hot} select={_selectionMode}");
-                    var index = IndexAtFan(x, y);
-                    if (_selectionMode && index < 0)
+                    if (!TryHitCard(x, y, out var target))
                     {
                         Hide();
                         return IntPtr.Zero;
                     }
-                    if (SelectOnClick(index)) return IntPtr.Zero;
-
-                    if (_hot >= 0 && Cards[_hot].IsCommand) ActivateCard(_hot);
-                    else if (_hot >= 0 && HitClose(x, y)) CloseCard(_hot);
-                    else if (index < 0) Hide();
-                    else if (Cards[index].IsCommand) Hide(); // 鼠标的添加命令仍需先悬停选中。
-                    else ActivateCard(index);
+                    if (SelectOnClick(target.Index)) return IntPtr.Zero;
+                    if (target.Close) CloseCard(target.Index);
+                    else ActivateCard(target.Index);
                     return IntPtr.Zero;
                 }
 
             case WM_MBUTTONUP:
                 {
-                    var index = IndexAtFan(SignedLoWord(lParam), SignedHiWord(lParam));
-                    if (index >= 0)
-                    {
-                        CloseWindow(Cards[index].Window);
-                        Hide();
-                    }
+                    if (TryHitCard(SignedLoWord(lParam), SignedHiWord(lParam), out var target) && !target.Card.IsCommand)
+                        CloseCard(target.Index);
                     return IntPtr.Zero;
                 }
         }
@@ -1138,12 +1139,8 @@ internal static class DockPreviewHost
         // 已经弹出的卡有"粘性"：鼠标在这张卡的实际显示区域内移动时不换卡。
         // 否则从卡中间移向右上角关闭 × 的途中，横坐标会先越过邻居中心，卡一换、× 也跟着跑，
         // 永远点不到关闭。这里只认弹出后的矩形本身（略微外扩），不覆盖邻居露出来的区域。
-        if (_hot >= 0 && _hot < Cards.Count)
-        {
-            var sticky = HotRect();
-            sticky.Inflate(Px(4), Px(4));
-            if (sticky.Contains(x, y)) return _hot;
-        }
+        if (_hot >= 0 && InCardFace(Cards[_hot].Rect, ToCardPoint(Cards[_hot], x, y)))
+            return _hot;
 
         var best = -1;
         var bestDist = double.MaxValue;
@@ -1156,38 +1153,26 @@ internal static class DockPreviewHost
         return bestDist <= Cards[0].Rect.Width * 0.62 ? best : -1;
     }
 
-    private static RectangleF HotRect()
+    private static RectangleF CloseRect(RectangleF r)
     {
-        var card = Cards[_hot];
-        var r = card.Rect;
-        var cx = r.Left + r.Width / 2f;
-        var by = _hotBottomLocal;
-        var w = r.Width * (float)HotScale;
-        var h = r.Height * (float)HotScale;
-        return new RectangleF(cx - w / 2f, by - h, w, h);
-    }
-
-    private static RectangleF CloseRect(Card card)
-    {
-        var r = card.Rect;
         var size = Px(CloseDip);
         return new RectangleF(r.Right - size - Px(6), r.Top + (Px(HeaderDip) - size) / 2f, size, size);
     }
 
-    private static bool HitClose(int x, int y)
+    private static void ScheduleFaceRefresh()
     {
-        if (_hot < 0) return false;
-        // 选中卡是转正 + 以底边中心放大，关闭按钮按同样比例换算到屏幕坐标
-        var card = Cards[_hot];
-        var baseRect = card.Rect;
-        var hotRect = HotRect();
-        var close = CloseRect(card);
-        var scale = (float)HotScale;
-        var screenX = hotRect.Left + (close.Left - baseRect.Left) * scale;
-        var screenY = hotRect.Top + (close.Top - baseRect.Top) * scale;
-        var screenW = close.Width * scale;
-        var screenH = close.Height * scale;
-        return x >= screenX && x <= screenX + screenW && y >= screenY && y <= screenY + screenH;
+        if (_faceRefreshQueued || _animating || _slideStart.HasValue
+            || Cards.FirstOrDefault(card => card.FaceDirty) is null || _uiQueue is not { } queue)
+            return;
+        _faceRefreshQueued = queue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            _faceRefreshQueued = false;
+            if (_animating || _slideStart.HasValue || Cards.FirstOrDefault(card => card.FaceDirty) is not { } card)
+                return;
+            BuildFaces(card);
+            Render(redraw: true);
+            ScheduleFaceRefresh();
+        });
     }
 
     /// <summary>
@@ -1198,16 +1183,65 @@ internal static class DockPreviewHost
     {
         if (_hot < 0 || _hot >= Cards.Count || _previewLoad is null) return;
         var card = Cards[_hot];
-        if (!card.IsCommand && card.Snapshot is not null)
-            _ = LoadCardImagesAsync([card], _previewLoad.Token, refresh: true);
+        if (card.Snapshot is not null && Environment.TickCount64 - card.SnapshotAt >= 1000)
+            _ = LoadCardSnapshotsAsync([card], _previewLoad.Token);
     }
 
-    private static async Task LoadCardImagesAsync(Card[] cards, CancellationToken token, bool refresh = false)
+    private static async Task LoadCardIconsAsync(Card[] cards, string iconTarget, CancellationToken token)
+    {
+        if (_uiQueue is not { } queue) return;
+        try
+        {
+            await Task.Run(async () =>
+            {
+                var preferAppIcon = AppWindows.AppIdOfTarget(iconTarget).Length > 0;
+                using var appIcon = await LoadAppIconAsync(iconTarget).ConfigureAwait(false);
+                foreach (var card in cards)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var icon = preferAppIcon && appIcon is not null
+                        ? new Bitmap(appIcon)
+                        : IconOf(card.Window) ?? (appIcon is null ? null : new Bitmap(appIcon));
+                    if (icon is null) continue;
+                    if (token.IsCancellationRequested || !queue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+                    {
+                        if (token.IsCancellationRequested || !Cards.Contains(card))
+                        {
+                            icon.Dispose();
+                            return;
+                        }
+                        card.Icon?.Dispose();
+                        card.Icon = icon;
+                        card.FaceDirty = true;
+                        ScheduleFaceRefresh();
+                    }))
+                        icon.Dispose();
+                }
+            }, token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex) { DebugLog.Write("[底栏] 预览图标加载失败：" + ex.Message); }
+    }
+
+    private static async Task<Bitmap?> LoadAppIconAsync(string target)
+    {
+        try
+        {
+            var path = await IconExtractService.GetOrExtractIconPathAsync(target).ConfigureAwait(false);
+            if (path is null) return null;
+            using var bitmap = new Bitmap(path);
+            return new Bitmap(bitmap); // 解码后解除缓存文件的占用
+        }
+        catch { return null; }
+    }
+
+    private static async Task LoadCardSnapshotsAsync(Card[] cards, CancellationToken token)
     {
         var queue = _uiQueue;
         if (queue is null) return;
         // Assign versions on the UI thread before any background work starts.
-        var jobs = cards.Select(card => (Card: card, Version: ++card.SnapshotVersion)).ToArray();
+        var jobs = cards.Select(card => (Card: card, Version: ++card.SnapshotVersion,
+            MaxSide: (int)Math.Ceiling(Math.Max(card.Rect.Width, card.Rect.Height) * FaceScale))).ToArray();
         try
         {
             await Task.Run(async () =>
@@ -1215,36 +1249,26 @@ internal static class DockPreviewHost
                 await CaptureGate.WaitAsync(token);
                 try
                 {
-                    foreach (var (card, version) in jobs)
+                    foreach (var (card, version, maxSide) in jobs)
                     {
                         token.ThrowIfCancellationRequested();
-                        var snapshot = CaptureWindow(card.Window);
-                        var icon = !refresh ? IconOf(card.Window) : null;
-                        if (snapshot is null && icon is null) continue;
+                        var snapshot = CaptureWindow(card.Window, maxSide);
+                        if (snapshot is null) continue;
                         if (token.IsCancellationRequested || !queue.TryEnqueue(DispatcherQueuePriority.Low, () =>
                         {
                             if (token.IsCancellationRequested || version != card.SnapshotVersion || !Cards.Contains(card))
                             {
-                                snapshot?.Dispose();
-                                icon?.Dispose();
+                                snapshot.Dispose();
                                 return;
                             }
-                            if (snapshot is not null)
-                            {
-                                card.Snapshot?.Dispose();
-                                card.Snapshot = snapshot;
-                            }
-                            if (icon is not null)
-                            {
-                                card.Icon?.Dispose();
-                                card.Icon = icon;
-                            }
-                            if (_animating) card.FaceDirty = true;
-                            else { BuildFace(card); Render(); }
+                            card.Snapshot?.Dispose();
+                            card.Snapshot = snapshot;
+                            card.SnapshotAt = Environment.TickCount64;
+                            card.FaceDirty = true;
+                            ScheduleFaceRefresh();
                         }))
                         {
-                            snapshot?.Dispose();
-                            icon?.Dispose();
+                            snapshot.Dispose();
                         }
                     }
                 }
@@ -1257,8 +1281,10 @@ internal static class DockPreviewHost
 
     // ---------------- 快照 / 图标 ----------------
 
-    private static Bitmap? CaptureWindow(IntPtr window)
+    private static Bitmap? CaptureWindow(IntPtr window, int maxSide)
     {
+        Bitmap? native = null;
+        Bitmap? thumb = null;
         try
         {
             if (window == IntPtr.Zero || !IsWindow(window)) return null;
@@ -1271,36 +1297,46 @@ internal static class DockPreviewHost
             var height = rect.Bottom - rect.Top;
             if (width <= 0 || height <= 0) return null;
 
-            var native = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+            native = new Bitmap(width, height, PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(native))
             {
                 var dc = g.GetHdc();
                 try
                 {
-                    if (!PrintWindow(window, dc, PW_RENDERFULLCONTENT))
-                        PrintWindow(window, dc, 0);
+                    if (!PrintWindow(window, dc, PW_RENDERFULLCONTENT) && !PrintWindow(window, dc, 0))
+                        return null;
                 }
                 finally { g.ReleaseHdc(dc); }
             }
 
-            const int maxSide = 1400;
-            if (width <= maxSide && height <= maxSide) return native;
+            if (width <= maxSide && height <= maxSide)
+            {
+                var fullSize = native;
+                native = null;
+                return fullSize;
+            }
 
             var scale = Math.Min((double)maxSide / width, (double)maxSide / height);
-            var thumb = new Bitmap(Math.Max(1, (int)(width * scale)), Math.Max(1, (int)(height * scale)),
+            thumb = new Bitmap(Math.Max(1, (int)(width * scale)), Math.Max(1, (int)(height * scale)),
                 PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(thumb))
             {
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.InterpolationMode = InterpolationMode.HighQualityBilinear;
                 g.DrawImage(native, 0, 0, thumb.Width, thumb.Height);
             }
-            native.Dispose();
-            return thumb;
+            var thumbnail = thumb;
+            thumb = null;
+            return thumbnail;
         }
         catch (Exception ex)
         {
             DebugLog.Write("[底栏] 预览快照失败：" + ex.Message);
             return null;
+        }
+        finally
+        {
+            thumb?.Dispose();
+            native?.Dispose();
         }
     }
 
@@ -1370,13 +1406,6 @@ internal static class DockPreviewHost
 
     private static int Px(double dip) => (int)Math.Round(dip * Math.Max(1, _dpi));
 
-    private static void BuildAccent(global::Windows.UI.Color accent)
-    {
-        static byte Tone(byte value, double t, byte add) => (byte)Math.Clamp(value * t + add, 0, 255);
-        _colorTop = Color.FromArgb(0xFF, Tone(accent.R, 0.46, 30), Tone(accent.G, 0.46, 30), Tone(accent.B, 0.46, 30));
-        _colorMid = Color.FromArgb(0xFF, Tone(accent.R, 0.24, 18), Tone(accent.G, 0.24, 18), Tone(accent.B, 0.24, 18));
-    }
-
     private static int SignedLoWord(IntPtr value) => (short)(value.ToInt64() & 0xFFFF);
     private static int SignedHiWord(IntPtr value) => (short)((value.ToInt64() >> 16) & 0xFFFF);
 
@@ -1411,15 +1440,6 @@ internal static class DockPreviewHost
         public RECT rcMonitor;
         public RECT rcWork;
         public uint dwFlags;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct TRACKMOUSEEVENT
-    {
-        public int cbSize;
-        public uint dwFlags;
-        public IntPtr hwndTrack;
-        public uint dwHoverTime;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -1476,21 +1496,21 @@ internal static class DockPreviewHost
     private const int WS_EX_TOOLWINDOW = 0x00000080;
     private const int WS_EX_NOACTIVATE = 0x08000000;
     private const int WS_EX_TOPMOST = 0x00000008;
+    private const int WS_EX_TRANSPARENT = 0x00000020;
+    private const int PreviewExStyle = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
+    private const int GWL_EXSTYLE = -20;
 
     private const int SW_HIDE = 0;
     private const int SW_SHOWNOACTIVATE = 4;
     private const uint MONITOR_DEFAULTTONEAREST = 2;
     private const int IDC_ARROW = 32512;
     private const int WM_GETICON = 0x007F;
-    private const int WM_MOUSEMOVE = 0x0200;
-    private const int WM_MOUSELEAVE = 0x02A3;
     [DllImport("user32.dll")]
     private static extern nint GetMessageExtraInfo();
 
     private const int WM_LBUTTONUP = 0x0202;
     private const int WM_MBUTTONUP = 0x0208;
     private const uint WM_CLOSE = 0x0010;
-    private const uint TME_LEAVE = 0x00000002;
     private const int ICON_SMALL = 0;
     private const int ICON_SMALL2 = 2;
     private const int GCLP_HICON = -14;
@@ -1508,6 +1528,9 @@ internal static class DockPreviewHost
 
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hwnd, int command);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongW")]
+    private static extern int SetWindowLong(IntPtr hwnd, int index, int value);
 
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
@@ -1545,15 +1568,6 @@ internal static class DockPreviewHost
 
     [DllImport("user32.dll")]
     private static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("user32.dll")]
-    private static extern bool TrackMouseEvent(ref TRACKMOUSEEVENT track);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetDC(IntPtr hwnd);
-
-    [DllImport("user32.dll")]
-    private static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
 
     [DllImport("user32.dll")]
     private static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr dstDc, ref POINT dst, ref SIZE size,

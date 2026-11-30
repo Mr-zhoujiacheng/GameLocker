@@ -844,17 +844,12 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
 
         var row = _rows[_index];
         ContentScroll.UpdateLayout();
-        var pos = row.TransformToVisual(ContentScroll).TransformPoint(new Windows.Foundation.Point(0, 0));
-        const double margin = 48;
-        var target = ContentScroll.VerticalOffset;
-        if (pos.Y < margin) target += pos.Y - margin;
-        else if (pos.Y + row.ActualHeight > ContentScroll.ViewportHeight - margin)
-            target += pos.Y + row.ActualHeight - ContentScroll.ViewportHeight + margin;
-
-        if (_index == 0) target = 0;
-        if (_index == _rows.Count - 1) target = ContentScroll.ScrollableHeight;
-        target = Math.Clamp(target, 0, ContentScroll.ScrollableHeight);
-        ContentScroll.ChangeView(null, target, null, disableAnimation: true);
+        if (_index == 0)
+            ContentScroll.ChangeView(null, 0, null, disableAnimation: true);
+        else if (_index == _rows.Count - 1)
+            ContentScroll.ChangeView(null, ContentScroll.ScrollableHeight, null, disableAnimation: true);
+        else
+            SelectionGlow.ScrollIntoView(ContentScroll, row, topMargin: 48, bottomMargin: 48);
     }
 
     public void HandleGamepad(GamepadButtons buttons)

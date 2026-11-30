@@ -7,7 +7,7 @@ using Microsoft.UI.Xaml.Navigation;
 
 namespace GameLocker;
 
-/// <summary>控制设置：上半区「快捷映射」= 呼出组合键 / 键盘呼出键 / 全屏组合键捕获 + 恢复默认；下半区「基本操作」= 简化后的通用操作说明。
+/// <summary>控制设置：上半区为基本操作图示，下半区为快捷映射。
 /// 手柄：方向键按行上下切换（快捷映射逐行选中，基本操作整卡选中），A=捕获当前行的键位 / 恢复默认，
 /// View/B=返回设置主页。键盘呼出键仅键盘有效，按下即刻呼出（无需长按），可含 Ctrl/Shift/Alt/Win 组合。</summary>
 public sealed partial class KeybindPage : Page, ISettingsGamepad
@@ -28,11 +28,12 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
     private CaptureTarget _target;
 
     /// <summary>手柄焦点：0=呼出键 1=键盘呼出键 2=全屏键 3=恢复默认 4=基本操作卡</summary>
-    private int _focus;
+    private int _focus = BasicFocus;
 
     private Border[] _cards = default!;
 
     private const int BasicFocus = 4;
+    private readonly ScrollingScrollOptions _scrollOptions = new(ScrollingAnimationMode.Disabled);
 
     private readonly Brush _cardIdleBg = CardGradient(0x22, 0x33);
     private readonly Brush _cardFocusBg = CardGradient(0x2E, 0x4D);
@@ -63,28 +64,28 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
         InitializeComponent();
         // 快捷映射卡片用手绘白框当光标：子控件（捕获按钮）拿到焦点时不再画系统焦点框
         FocusRing.Attach(this);
-        if (Content is Panel root) _glow = SelectionGlow.Attach(root);
+        if (Content is Panel root) _glow = SelectionGlow.Attach(root, viewport: PageScroller);
         CaptureText.Text = GamepadService.Describe(SettingsService.Current.SummonCombo);
         KeyCaptureText.Text = KeySendService.MappingLabel(0, SettingsService.Current.KeyboardSummonKey,
             SettingsService.Current.KeyboardSummonMods);
         FsCaptureText.Text = GamepadService.Describe(SettingsService.Current.FullscreenCombo);
 
-        // 说明数据源：只保留一份"基本操作"（快捷映射与说明分开，不细分到每个页面）
-        LvBasic.ItemsSource = ControlHelp.Basic;
+        ControlHelp.DrawController(ControllerDiagram);
 
         _cards = [CardSummon, CardKeySummon, CardFullscreen, CardReset, CardBasic];
         ApplyCardFocus();
 
         // 快捷映射四张卡：宽窗口两列，侧边栏窄窗口回成一列
         PageScroller.SizeChanged += (_, _) => LayoutCards();
+        PageScroller.ViewChanged += (_, _) => _glow?.Refresh();
 
         // 布局完成后再复位：OnNavigatedTo 时元素尚未排列，滚动偏移不可用
         Loaded += (_, _) =>
         {
             LayoutCards();
-            _focus = 0;
+            _focus = BasicFocus;
             ApplyCardFocus();
-            PageScroller.ScrollToVerticalOffset(0);
+            PageScroller.ScrollTo(0, 0, _scrollOptions);
             Focus(FocusState.Programmatic); // 键盘方向键等价于手柄方向键（整卡切换）
         };
     }
@@ -118,7 +119,7 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
     {
         base.OnNavigatedTo(e);
         _ready = true;
-        _focus = 0;
+        _focus = BasicFocus;
         ApplyCardFocus();
     }
 
@@ -126,6 +127,7 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
     {
         base.OnNavigatedFrom(e);
         _ready = false;
+        _glow?.Hide();
         IsCapturing = false;
         // 离开页面时确保钩子恢复，避免捕获中途返回导致呼出键永久失效
         App.Main?.KeyboardHook.SetSuspended(false);
@@ -239,12 +241,12 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
             switch (dir)
             {
                 case MoveDirection.Up:
-                    if (_focus == BasicFocus) next = 2;
-                    else if (_focus >= 2) next = _focus - 2;
+                    if (_focus < 2) next = BasicFocus;
+                    else if (_focus < BasicFocus) next = _focus - 2;
                     break;
                 case MoveDirection.Down:
-                    if (_focus < 2) next = _focus + 2;
-                    else if (_focus < BasicFocus) next = BasicFocus;
+                    if (_focus == BasicFocus) next = 0;
+                    else if (_focus < 2) next = _focus + 2;
                     break;
                 case MoveDirection.Left:
                     if (_focus is 1 or 3) next = _focus - 1;
@@ -256,13 +258,21 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
         }
         else if (dir is MoveDirection.Up or MoveDirection.Down)
         {
-            next = Math.Clamp(_focus + (dir == MoveDirection.Up ? -1 : 1), 0, BasicFocus);
+            if (dir == MoveDirection.Up)
+                next = _focus is 0 or BasicFocus ? BasicFocus : _focus - 1;
+            else
+                next = _focus == BasicFocus ? 0 : Math.Min(_focus + 1, BasicFocus - 1);
         }
 
-        if (next == _focus) return;
-        _focus = next;
+        if (next != _focus) SelectCard(next);
+    }
+
+    private void SelectCard(int index)
+    {
+        _focus = index;
         ApplyCardFocus();
-        EnsureCardVisible(_cards[_focus]);
+
+        BringSelectedCardIntoView(_cards[index]);
     }
 
     /// <summary>刷新选中样式：只有当前卡片有高亮描边与加亮底色</summary>
@@ -280,35 +290,55 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
         else _glow?.Hide();
     }
 
-    /// <summary>确保当前卡片完整可见：只在它超出可视区时才滚最小距离（留 8px 余量），
-    /// 和关于页/外观页一样不做"滚到顶部"，避免每按一次方向键整页跳动</summary>
-    private void EnsureCardVisible(FrameworkElement card)
+    /// <summary>小卡片滚动到完整可见，大卡片优先显示顶部。</summary>
+    private void BringSelectedCardIntoView(FrameworkElement card)
     {
-        try
-        {
-            var p = card.TransformToVisual(PageScroller)
-                .TransformPoint(new Windows.Foundation.Point(0, 0));
-            var vh = PageScroller.ViewportHeight;
-            if (vh <= 0) return;
-            if (p.Y < 0)
-                PageScroller.ChangeView(null, Math.Max(0, PageScroller.VerticalOffset + p.Y - 8), null);
-            else if (p.Y + card.ActualHeight > vh)
-                PageScroller.ChangeView(null, PageScroller.VerticalOffset + p.Y + card.ActualHeight - vh + 8, null);
-        }
-        catch { /* 未连接视觉树时忽略 */ }
+        // 将视口内的位置换算为绝对滚动偏移。
+        PageScroller.UpdateLayout();
+
+
+        const double margin = 12;
+        var viewport = PageScroller.ViewportHeight;
+        if (viewport <= 0) return;
+        var top = PageScroller.VerticalOffset + card.TransformToVisual(PageScroller).TransformPoint(new Windows.Foundation.Point()).Y;
+        var offset = PageScroller.VerticalOffset;
+        if (card.ActualHeight + margin * 2 > viewport || top < offset + margin)
+            offset = top - margin;
+        else if (top + card.ActualHeight + margin > offset + viewport)
+            offset = top + card.ActualHeight + margin - viewport;
+
+        PageScroller.ScrollTo(0, Math.Clamp(offset, 0, PageScroller.ScrollableHeight), _scrollOptions);
+        _glow?.Refresh();
     }
 
-    /// <summary>鼠标点击呼出键位按钮</summary>
-    private void OnCaptureClick(object sender, RoutedEventArgs e) => StartCapture(CaptureTarget.Summon);
 
-    /// <summary>鼠标点击键盘呼出键位按钮</summary>
-    private void OnKeyCaptureClick(object sender, RoutedEventArgs e) => StartCapture(CaptureTarget.KeySummon);
+    private void OnCaptureClick(object sender, RoutedEventArgs e)
+    {
+        if (IsCapturing) return;
+        SelectCard(0);
+        StartCapture(CaptureTarget.Summon);
+    }
 
-    /// <summary>鼠标点击全屏键位按钮</summary>
-    private void OnFsCaptureClick(object sender, RoutedEventArgs e) => StartCapture(CaptureTarget.Fullscreen);
+    private void OnKeyCaptureClick(object sender, RoutedEventArgs e)
+    {
+        if (IsCapturing) return;
+        SelectCard(1);
+        StartCapture(CaptureTarget.KeySummon);
+    }
 
-    /// <summary>鼠标点击"恢复默认键位"</summary>
-    private void OnResetClick(object sender, RoutedEventArgs e) => ResetDefaults();
+    private void OnFsCaptureClick(object sender, RoutedEventArgs e)
+    {
+        if (IsCapturing) return;
+        SelectCard(2);
+        StartCapture(CaptureTarget.Fullscreen);
+    }
+
+    private void OnResetClick(object sender, RoutedEventArgs e)
+    {
+        if (IsCapturing) return;
+        SelectCard(3);
+        ResetDefaults();
+    }
 
     /// <summary>还原全部键位到初始值（呼出=LT+RT，键盘=F7，全屏=Start+Select），保存并立即生效</summary>
     private void ResetDefaults()

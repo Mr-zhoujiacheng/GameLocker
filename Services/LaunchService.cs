@@ -164,17 +164,7 @@ public static class LaunchService
             {
                 var hosted = AppWindows.ForAppId(appId).FirstOrDefault();
                 if (hosted.Handle != IntPtr.Zero)
-                {
-                    var foregroundHosted = GetForegroundWindow();
-                    if (foregroundHosted == hosted.Handle && !IsIconic(foregroundHosted) && IsWindowVisible(foregroundHosted))
-                    {
-                        token.ThrowIfCancellationRequested();
-                        ShowWindowAsync(hosted.Handle, 6);
-                        Diag($"{item.Name}: 已在前台，收起");
-                        return new(LaunchOutcome.Activated);
-                    }
-                    return await ActivateResultAsync(hosted.Handle, token, fromDock: true);
-                }
+                    return await ToggleKnownWindowAsync(hosted.Handle, hosted.WindowPid, token);
             }
 
             // 程序自己（或它的子进程）此刻占着前台：收起，不再重新激活
@@ -494,21 +484,36 @@ public static class LaunchService
     internal static Task<LaunchResult> ToggleExplorerWindowAsync(IntPtr hwnd, int pid, CancellationToken token) =>
         ToggleKnownWindowCoreAsync(hwnd, pid, explorer: true, token);
 
+    internal static Task<LaunchResult> OpenExplorerAsync(LaunchItem item, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        try
+        {
+            Start(item, null);
+            return Task.FromResult(new LaunchResult(LaunchOutcome.Launched));
+        }
+        catch (Exception ex)
+        {
+            Diag($"打开文件资源管理器失败：{ex.Message}");
+            return Task.FromResult(new LaunchResult(LaunchOutcome.Failed, "未能打开文件资源管理器"));
+        }
+    }
+
     private static Task<LaunchResult> ToggleKnownWindowCoreAsync(IntPtr hwnd, int pid, bool explorer, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (!(explorer ? AppWindows.IsExplorerWindow(hwnd, pid) : AppWindows.IsWindowForProcess(hwnd, pid)))
             return Task.FromResult(new LaunchResult(LaunchOutcome.Failed));
-        var foreground = GetForegroundWindow();
         var iconic = IsIconic(hwnd);
-        if (foreground == hwnd && !iconic)
+        if (!iconic && AppWindows.IsForeground(hwnd))
         {
             token.ThrowIfCancellationRequested();
             var queued = ShowWindowAsync(hwnd, 6);
             Diag($"[DockTap] minimize target=0x{hwnd:X} queued={queued}");
-            return Task.FromResult(new LaunchResult(LaunchOutcome.Activated));
+            if (queued) return Task.FromResult(new LaunchResult(LaunchOutcome.Activated));
+            return Task.FromResult(new LaunchResult(LaunchOutcome.Failed, "窗口未能最小化"));
         }
-        Diag($"[DockTap] open target=0x{hwnd:X} priorForeground=0x{foreground:X} iconic={iconic}");
+        Diag($"[DockTap] open target=0x{hwnd:X} priorForeground=0x{GetForegroundWindow():X} iconic={iconic}");
         return ActivateResultAsync(hwnd, token, fromDock: true, expectedPid: pid, explorer: explorer);
     }
 

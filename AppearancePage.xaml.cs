@@ -530,13 +530,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
                 return;
             }
 
-            var p = c.TransformToVisual(ContentScroll).TransformPoint(new Windows.Foundation.Point(0, 0));
-            var vh = ContentScroll.ViewportHeight;
-            // 上方保留 44px 余量：控件的分组标题（如"磁贴透明度"）也能进入可视区
-            if (p.Y < 44)
-                ContentScroll.ChangeView(null, Math.Max(0, ContentScroll.VerticalOffset + p.Y - 44), null);
-            else if (p.Y + c.ActualHeight > vh)
-                ContentScroll.ChangeView(null, ContentScroll.VerticalOffset + p.Y + c.ActualHeight - vh + 8, null);
+            SelectionGlow.ScrollIntoView(ContentScroll, c, topMargin: 44);
         }
         catch { }
     }

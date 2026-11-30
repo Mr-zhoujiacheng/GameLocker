@@ -84,15 +84,14 @@ public sealed class GamepadService : IDisposable
     // 方向键长按连发（按住先走一格，延迟后按间隔连续走）
     private const long RepeatInitialDelayMs = 400;
     private const long RepeatIntervalMs = 130;
-    private const GamepadButtons DirectionMask =
+    internal const GamepadButtons DirectionMask =
         GamepadButtons.DPadUp | GamepadButtons.DPadDown |
         GamepadButtons.DPadLeft | GamepadButtons.DPadRight;
     private GamepadButtons _heldDirs;
     private long _repeatNextMs;
 
-    // 左摇杆方向迟滞状态（防松杆过冲触发反向，导致"下去又上来"）
-    private int _yDir, _yLastSign, _xDir, _xLastSign;
-    private long _yReleaseMs, _xReleaseMs;
+    private readonly NavigationStickAxis[] _leftX = new NavigationStickAxis[MaxUsers];
+    private readonly NavigationStickAxis[] _leftY = new NavigationStickAxis[MaxUsers];
 
     // 右摇杆上下迟滞状态（抽屉"自动隐藏"呼出/收起；与左摇杆同样走边沿触发，不参与方向键连发）
     private int _ryDir, _ryLastSign;
@@ -222,6 +221,8 @@ public sealed class GamepadService : IDisposable
             _slotLastProbeMs[i] = nowProbeMs;
             if (GetState(i, out var state) != ERROR_SUCCESS)
             {
+                _leftX[i] = default;
+                _leftY[i] = default;
                 _slotConnected[i] = false;
                 continue;
             }
@@ -235,10 +236,10 @@ public sealed class GamepadService : IDisposable
             if (gp.RightTrigger > TriggerThreshold) buttons |= GamepadButtons.RightTrigger;
 
             // 左摇杆 → 十字键方向（死区 + 迟滞 + 松杆过冲保护）
-            var ly = ReadStickAxis(gp.ThumbLY, ref _yDir, ref _yLastSign, ref _yReleaseMs);
+            var ly = _leftY[i].Read(gp.ThumbLY, nowProbeMs);
             if (ly > 0) buttons |= GamepadButtons.DPadUp;
             else if (ly < 0) buttons |= GamepadButtons.DPadDown;
-            var lx = ReadStickAxis(gp.ThumbLX, ref _xDir, ref _xLastSign, ref _xReleaseMs);
+            var lx = _leftX[i].Read(gp.ThumbLX, nowProbeMs);
             if (lx < 0) buttons |= GamepadButtons.DPadLeft;
             else if (lx > 0) buttons |= GamepadButtons.DPadRight;
 
@@ -370,7 +371,46 @@ public sealed class GamepadService : IDisposable
         _last = current;
     }
 
-    /// <summary>左摇杆单轴 → 方向（+1 正侧 / -1 负侧 / 0 中位）。
+    internal struct NavigationStickAxis
+    {
+        private const int FirmInputThreshold = 16000;
+        private int _direction;
+        private int _releasedDirection;
+        private long _releasedAt;
+        private int _pendingDirection;
+
+        internal int Read(short value, long now)
+        {
+            var magnitude = Math.Abs((int)value);
+            var sign = Math.Sign(value);
+            if (_direction != 0)
+            {
+                if (sign == _direction && magnitude > StickReleaseDeadzone) return _direction;
+                _releasedDirection = _direction;
+                _releasedAt = now;
+                _direction = 0;
+            }
+
+            if (magnitude <= StickDeadzone)
+            {
+                _pendingDirection = 0;
+                return 0;
+            }
+
+            // 大幅反推立即生效。释放后的轻微反向输入连续采到两次才算有意移动。
+            if (magnitude < FirmInputThreshold && sign == -_releasedDirection &&
+                now - _releasedAt < StickReversalGuardMs && _pendingDirection != sign)
+            {
+                _pendingDirection = sign;
+                return 0;
+            }
+
+            _pendingDirection = 0;
+            return _direction = sign;
+        }
+    }
+
+    /// <summary>右摇杆单轴 → 方向（+1 正侧 / -1 负侧 / 0 中位）。
     /// ① 迟滞：以 StickDeadzone 进入、StickReleaseDeadzone 退出，避免临界点抖动；
     /// ② 松杆过冲保护：刚松开（或刚换向）后 StickReversalGuardMs 内出现的反向输入判为回弹，丢弃并归零。
     /// 这是"往下摇一下光标下去又上来"的根因修复。</summary>

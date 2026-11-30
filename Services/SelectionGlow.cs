@@ -70,6 +70,10 @@ internal sealed class SelectionGlow
     private readonly byte[] _alpha;
     private FrameworkElement? _target;
     private ScrollViewer? _host;
+    private FrameworkElement? _viewport;
+    private Rect? _drawnBounds;
+    private Rect? _clipBounds;
+    private double _drawnRadius;
     private double _radius = 8;
     /// <summary>光环颜色：页面默认白色；底栏等场景可指定蓝色</summary>
     private Windows.UI.Color _color = Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF);
@@ -95,36 +99,17 @@ internal sealed class SelectionGlow
 
     /// <summary>在页面根 Grid 上挂一层光晕；根不是 Panel 时返回 null（页面自己判断）。</summary>
     public static SelectionGlow? Attach(Panel root, GlowProfile profile = GlowProfile.Full,
-        Windows.UI.Color? color = null, bool clipToScrollHost = true)
+        Windows.UI.Color? color = null, bool clipToScrollHost = true, FrameworkElement? viewport = null)
     {
         var glow = new SelectionGlow(profile);
         if (color is { } c) glow._color = c;
         glow._clipToScrollHost = clipToScrollHost;
+        glow._viewport = viewport;
         Grid.SetRowSpan(glow._layer, 99);
         Grid.SetColumnSpan(glow._layer, 99);
         Canvas.SetZIndex(glow._layer, 1000);
         root.Children.Add(glow._layer);
-        glow.HookScroll(root);
         return glow;
-    }
-
-    /// <summary>列表滚动时重新贴到光标控件上（只在滚动时做一次变换计算）。</summary>
-    private void HookScroll(Panel root)
-    {
-        root.Loaded += (_, _) =>
-        {
-            if (FindScrollViewer(root) is { } sv)
-                sv.ViewChanged += (_, _) => Move();
-        };
-    }
-
-    private static ScrollViewer? FindScrollViewer(DependencyObject node)
-    {
-        if (node is ScrollViewer sv) return sv;
-        var count = VisualTreeHelper.GetChildrenCount(node);
-        for (var i = 0; i < count; i++)
-            if (FindScrollViewer(VisualTreeHelper.GetChild(node, i)) is { } found) return found;
-        return null;
     }
 
     /// <summary>光标控件所在的滚动容器：光晕层要按它的可视区裁剪，否则控件滚出视野后光晕会露在标题上</summary>
@@ -148,16 +133,11 @@ internal sealed class SelectionGlow
     {
         if (!ReferenceEquals(_target, target))
         {
-            if (_target is not null)
-            {
-                _target.SizeChanged -= OnTargetSizeChanged;
-                _target.Loaded -= OnTargetLoaded;
-            }
+            Hide();
             _target = target;
-            // 页面构造/首次布局阶段拿到的控件可能还没测量，等它 Loaded/尺寸变化后再贴
-            target.SizeChanged += OnTargetSizeChanged;
             target.Loaded += OnTargetLoaded;
-            _host = FindAncestorScrollViewer(target);
+            target.Unloaded += OnTargetUnloaded;
+            TrackTargetLayout(target);
         }
         _radius = cornerRadius;
         // 描边统一成 2.5px（原本多细都先记下来，移走时还原）
@@ -170,9 +150,60 @@ internal sealed class SelectionGlow
         Move();
     }
 
+    /// <summary>普通控件完整滚入视口，大控件优先显示顶部。</summary>
+    internal static void ScrollIntoView(ScrollViewer scroll, FrameworkElement target,
+        double topMargin = 8, double bottomMargin = 8, bool disableAnimation = true)
+    {
+        var viewport = scroll.ViewportHeight;
+        if (viewport <= 0 || target.ActualHeight <= 0) return;
+        var top = target.TransformToVisual(scroll).TransformPoint(new Point(0, 0)).Y;
+        var delta = target.ActualHeight + topMargin + bottomMargin > viewport || top < topMargin
+            ? top - topMargin
+            : Math.Max(0, top + target.ActualHeight - viewport + bottomMargin);
+        var offset = Math.Clamp(scroll.VerticalOffset + delta, 0, scroll.ScrollableHeight);
+        if (Math.Abs(offset - scroll.VerticalOffset) > 0.5)
+            scroll.ChangeView(null, offset, null, disableAnimation);
+    }
+
+    private void TrackTargetLayout(FrameworkElement target)
+    {
+        target.SizeChanged -= OnTargetSizeChanged;
+        target.SizeChanged += OnTargetSizeChanged;
+        SetScrollHost(FindAncestorScrollViewer(target));
+    }
+
+    private void SetScrollHost(ScrollViewer? host)
+    {
+        if (ReferenceEquals(_host, host)) return;
+        if (_host is not null) _host.ViewChanged -= OnHostViewChanged;
+        _host = host;
+        if (_host is not null) _host.ViewChanged += OnHostViewChanged;
+    }
+
     private void OnTargetSizeChanged(object sender, SizeChangedEventArgs e) => Move();
 
-    private void OnTargetLoaded(object sender, RoutedEventArgs e) => Move();
+    private void OnHostViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+    {
+        Move();
+        if (!e.IsIntermediate)
+            _layer.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Move);
+    }
+
+    private void OnTargetUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (_target is not { } target) return;
+        target.SizeChanged -= OnTargetSizeChanged;
+        SetScrollHost(null);
+        _drawnBounds = null;
+        SetRingsVisible(false);
+    }
+
+    private void OnTargetLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_target is not { } target) return;
+        TrackTargetLayout(target);
+        Move();
+    }
 
     /// <summary>滚动后由页面主动刷新一次（程序化滚动时 ViewChanged 可能早于布局，自己那次算出来还是旧位置）</summary>
     public void Refresh() => Move();
@@ -182,12 +213,15 @@ internal sealed class SelectionGlow
         if (_target is not null)
         {
             _target.SizeChanged -= OnTargetSizeChanged;
+            _target.Unloaded -= OnTargetUnloaded;
             _target.Loaded -= OnTargetLoaded;
             if (Rest.TryGetValue(_target, out var rest))
                 WriteThickness(_target, rest.Value);
         }
         _target = null;
-        _host = null;
+        SetScrollHost(null);
+        _drawnBounds = null;
+        _clipBounds = null;
         _layer.Clip = null;
         SetRingsVisible(false);
     }
@@ -201,34 +235,49 @@ internal sealed class SelectionGlow
     private void Move()
     {
         if (_target is null) return;
-        if (!_target.IsLoaded || _target.ActualWidth <= 0 || _target.ActualHeight <= 0)
+        if (_target.ActualWidth <= 0 || _target.ActualHeight <= 0)
         {
+            _drawnBounds = null;
             SetRingsVisible(false);
             return;
         }
 
         Rect rect;
+        Rect? clip = null;
         try
         {
             rect = _target.TransformToVisual(_layer)
                 .TransformBounds(new Rect(0, 0, _target.ActualWidth, _target.ActualHeight));
             // 光晕层在页面根部、不受滚动容器裁剪：这里按滚动可视区自己裁一次，
             // 否则控件滚出视野后白圈会盖在标题/导航条上
-            if (_clipToScrollHost && _host is { } host && host.ActualWidth > 0 && host.ActualHeight > 0)
+            if (_clipToScrollHost && (_viewport ?? _host) is { } host && host.ActualWidth > 0 && host.ActualHeight > 0)
             {
                 var hostRect = host.TransformToVisual(_layer)
                     .TransformBounds(new Rect(0, 0, host.ActualWidth, host.ActualHeight));
-                _layer.Clip = new RectangleGeometry { Rect = hostRect };
-            }
-            else
-            {
-                _layer.Clip = null;
+                clip = hostRect;
             }
         }
-        catch
+        catch (InvalidOperationException)
         {
+            _drawnBounds = null;
+            SetRingsVisible(false);
             return;
         }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            _drawnBounds = null;
+            SetRingsVisible(false);
+            return;
+        }
+
+        if (!Nullable.Equals(_clipBounds, clip))
+        {
+            _clipBounds = clip;
+            _layer.Clip = clip is { } bounds ? new RectangleGeometry { Rect = bounds } : null;
+        }
+        if (_drawnBounds is { } previous && previous.Equals(rect) && _drawnRadius == _radius) return;
+        _drawnBounds = rect;
+        _drawnRadius = _radius;
 
         for (var i = 0; i < _thickness.Length; i++)
         {
@@ -236,7 +285,7 @@ internal sealed class SelectionGlow
             var ring = _rings[i] ??= new Border
             {
                 IsHitTestVisible = false,
-                BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent)
+                BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(_alpha[i], _color.R, _color.G, _color.B))
             };
             if (ring.Parent is null) _layer.Children.Add(ring);
 
@@ -244,8 +293,6 @@ internal sealed class SelectionGlow
             ring.Height = rect.Height + grow * 2;
             ring.CornerRadius = new CornerRadius(_radius + grow);
             ring.BorderThickness = new Thickness(grow);
-            ((SolidColorBrush)ring.BorderBrush!).Color =
-                Windows.UI.Color.FromArgb(_alpha[i], _color.R, _color.G, _color.B);
             Canvas.SetLeft(ring, rect.X - grow);
             Canvas.SetTop(ring, rect.Y - grow);
             ring.Visibility = Visibility.Visible;

@@ -34,15 +34,19 @@ internal static class UiSound
     private const uint WhdrInQueue = 0x00000010;
 
     private static readonly object Gate = new();
+    private static readonly object PlaybackQueueGate = new();
     private static readonly Dictionary<UiSoundKind, Buffer> Buffers = [];
     private static IntPtr _hwo;
     private static string? _defaultDeviceId;
+    private static UiSoundKind? _pendingSound;
+    private static bool _playbackWorkerRunning;
+    private static volatile bool _muted;
 
     /// <summary>静音开关：true 后不再发声</summary>
-    public static bool Muted { get; set; }
+    public static bool Muted { get => _muted; set => _muted = value; }
 
-    /// <summary>提前合成并打开音频设备：应用启动时调用一次</summary>
-    public static void Open()
+    /// <summary>合成缓冲并打开音频设备。</summary>
+    private static void Open()
     {
         lock (Gate)
         {
@@ -91,7 +95,8 @@ internal static class UiSound
     }
 
     private static Feedback? _feedback;
-    public static long PlayVersion { get; private set; }
+    private static long _playVersion;
+    public static long PlayVersion => Interlocked.Read(ref _playVersion);
 
     public static IDisposable BeginFeedback(UiSoundKind? fallback, bool immediate = false, bool alreadyPlayed = false)
         => new Feedback(fallback, immediate, alreadyPlayed);
@@ -136,7 +141,7 @@ internal static class UiSound
         }
     }
 
-    /// <summary>播放一次音效；缓存不存在时先补建</summary>
+    /// <summary>请求播放一次音效，音频设备操作由后台处理。</summary>
     public static void Play(UiSoundKind kind)
     {
         if (_feedback is { } feedback)
@@ -145,9 +150,42 @@ internal static class UiSound
             return;
         }
         if (Muted) return;
+        Interlocked.Increment(ref _playVersion);
+        lock (PlaybackQueueGate)
+        {
+            // 设备忙时只留一项，连续移动不会堆积，也不会覆盖待播的确认等反馈。
+            if (kind != UiSoundKind.Move || _pendingSound is null) _pendingSound = kind;
+            if (_playbackWorkerRunning) return;
+            _playbackWorkerRunning = true;
+            _ = Task.Run(ProcessPlaybackQueue);
+        }
+    }
+
+    private static void ProcessPlaybackQueue()
+    {
+        while (true)
+        {
+            UiSoundKind kind;
+            lock (PlaybackQueueGate)
+            {
+                if (_pendingSound is not { } pending)
+                {
+                    _playbackWorkerRunning = false;
+                    return;
+                }
+                kind = pending;
+                _pendingSound = null;
+            }
+
+            PlayOnWorker(kind);
+        }
+    }
+
+    private static void PlayOnWorker(UiSoundKind kind)
+    {
         lock (Gate)
         {
-            PlayVersion++;
+            if (Muted) return;
             try
             {
                 var deviceId = GetDefaultDeviceId();

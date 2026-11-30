@@ -43,9 +43,8 @@ public sealed partial class StatusBarWindow : Window
     private readonly DispatcherTimer _resourceTimer = new();
     private readonly DispatcherTimer _batteryHealthTimer = new();
     private readonly DispatcherTimer _timerTicker = new() { Interval = TimeSpan.FromSeconds(1) };
-    private readonly DispatcherTimer _trayStateTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
     /// <summary>前台最大化状态采样周期</summary>
-    private readonly DispatcherTimer _maximizedTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
+    private readonly DispatcherTimer _windowStateTimer = new() { Interval = TimeSpan.FromMilliseconds(750) };
     /// <summary>状态确认缓冲：采样到变化后先等一小段，状态稳定才真正切换底色</summary>
     private readonly DispatcherTimer _maximizedConfirmTimer = new() { Interval = TimeSpan.FromMilliseconds(MaximizedConfirmMs) };
     /// <summary>底色过渡逐帧推进</summary>
@@ -113,8 +112,7 @@ public sealed partial class StatusBarWindow : Window
         _imeTimer.Tick += (_, _) => UpdateIme();
         _notificationTimer.Interval = TimeSpan.FromSeconds(10);
         _notificationTimer.Tick += (_, _) => UpdateNotifications();
-        _trayStateTimer.Tick += (_, _) => UpdateTrayState();
-        _maximizedTimer.Tick += (_, _) => UpdateMaximizedState();
+        _windowStateTimer.Tick += (_, _) => RefreshWindowState();
         _maximizedConfirmTimer.Tick += (_, _) => ConfirmMaximizedState();
         _barFadeTimer.Tick += (_, _) => OnBarFadeTick();
         _resourceTimer.Interval = TimeSpan.FromSeconds(2);
@@ -480,8 +478,9 @@ public sealed partial class StatusBarWindow : Window
         if (s.StatusBarShowNetwork) _networkTimer.Start();
         if (s.StatusBarShowIme) _imeTimer.Start();
         if (s.StatusBarShowNotifications) _notificationTimer.Start();
-        if (s.StatusBarShowTray) _trayStateTimer.Start();
-        _maximizedTimer.Start();
+        _windowStateTimer.Start();
+        ForegroundWatcherService.ForegroundWindowChanged += RefreshWindowState;
+        RefreshWindowState();
         if (s.StatusBarShowResources) _resourceTimer.Start();
         if (s.StatusBarShowBatteryHealth)
         {
@@ -498,8 +497,8 @@ public sealed partial class StatusBarWindow : Window
         _networkTimer.Stop();
         _imeTimer.Stop();
         _notificationTimer.Stop();
-        _trayStateTimer.Stop();
-        _maximizedTimer.Stop();
+        _windowStateTimer.Stop();
+        ForegroundWatcherService.ForegroundWindowChanged -= RefreshWindowState;
         _resourceTimer.Stop();
         _batteryHealthTimer.Stop();
         _timerTicker.Stop();
@@ -669,7 +668,14 @@ public sealed partial class StatusBarWindow : Window
     private void UpdateTrayState()
     {
         var open = TrayIconService.IsSystemTrayOpen();
-        TrayIcon.Glyph = open ? "\uE70D" : "\uE70E"; // 打开=向下，关闭=向上
+        var glyph = open ? "\uE70D" : "\uE70E";
+        if (TrayIcon.Glyph != glyph) TrayIcon.Glyph = glyph;
+    }
+
+    private void RefreshWindowState()
+    {
+        UpdateMaximizedState();
+        if (SettingsService.Current.StatusBarShowTray) UpdateTrayState();
     }
 
     private void UpdateTimer()

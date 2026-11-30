@@ -410,7 +410,7 @@ public sealed partial class DockSettingsPage : Page, ISettingsGamepad
             _rows[i].BorderBrush = i == _index ? FocusBrush : IdleBrush;
         if (_index >= 0 && _index < _rows.Count) _glow?.Show(_rows[_index]);
         else _glow?.Hide();
-        if (_index >= 0 && _index < _rows.Count) _rows[_index].StartBringIntoView();
+        if (_index >= 0 && _index < _rows.Count) SelectionGlow.ScrollIntoView(ContentScroll, _rows[_index]);
     }
 
     public void HandleGamepad(GamepadButtons buttons)

@@ -749,12 +749,7 @@ public sealed partial class WidgetPage : Page
         // 三列等宽布局：光标控件超出可视区时自动垂直滚入
         try
         {
-            var p = c.TransformToVisual(FormScroll).TransformPoint(new Windows.Foundation.Point(0, 0));
-            var vh = FormScroll.ViewportHeight;
-            if (p.Y < 0)
-                FormScroll.ChangeView(null, FormScroll.VerticalOffset + p.Y - 8, null);
-            else if (p.Y + c.ActualHeight > vh)
-                FormScroll.ChangeView(null, FormScroll.VerticalOffset + p.Y + c.ActualHeight - vh + 8, null);
+            SelectionGlow.ScrollIntoView(FormScroll, c);
         }
         catch { }
     }

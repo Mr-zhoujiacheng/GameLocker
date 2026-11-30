@@ -38,7 +38,7 @@ public sealed partial class MainPage
             {
                 edit.Add(new("A", _marked.Count > 0 ? "移入抽屉" : "无"));
                 edit.Add(new("B", "回卡牌"));
-                edit.Add(new("Y", "删除磁贴"));
+                edit.Add(new("Y", "删除"));
                 edit.Add(new("R3", "编辑磁贴"));
                 AddWidgetHomeKeys(home, inner);
                 AddShoulderKeys(home, inner, quickFocus: true, inDrawer: true);
@@ -86,7 +86,7 @@ public sealed partial class MainPage
             edit.Add(new("X", _marked.Contains(item) ? "取消标记" : "标记"));
         if (item is not { Kind: LaunchKind.Widget, WidgetKind: WidgetKind.Power } &&
             item is not { Kind: LaunchKind.Widget, WidgetKind: WidgetKind.Settings, SubPageSettings: false })
-            edit.Add(new("Y", group is not null ? "移出组" : isGroup ? (groupOpen ? "拆组" : "删除整组") : "删除磁贴"));
+            edit.Add(new("Y", group is not null ? "移出组" : isGroup ? (groupOpen ? "拆组" : "删除整组") : "删除"));
         if (!fixedTile) edit.Add(new("R3", "编辑磁贴"));
         edit.Add(new("B", "退出编辑"));
 

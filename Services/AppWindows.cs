@@ -11,10 +11,14 @@ namespace GameLocker.Services;
 /// <paramref name="Hosted"/> 表示这是 UWP/商店应用：顶层窗口属于 ApplicationFrameHost，
 /// ExeName/ExePath 是真正那个应用的（如 SystemSettings.exe），Handle 仍是可以激活的顶层窗口。
 /// <paramref name="AppId"/> 是打包应用的包族名（只有 Hosted 窗口有），用于匹配 shell:AppsFolder 目标。
+/// <paramref name="FramePid"/> 是托管窗口外框的进程 ID，用于校验 Handle。
 /// </summary>
 internal readonly record struct AppWindow(
     int Pid, string ExeName, string ExePath, IntPtr Handle, string Title,
-    bool Hosted = false, string AppId = "");
+    bool Hosted = false, string AppId = "", int FramePid = 0)
+{
+    public int WindowPid => Hosted ? FramePid : Pid;
+}
 
 /// <summary>
 /// 枚举可见的顶层应用窗口，按 exe 名归组。
@@ -30,6 +34,7 @@ internal static class AppWindows
     /// 不解析出来的话，这类"系统原生应用"会被当成宿主进程整个丢掉。
     /// </summary>
     private const string FrameHostProcess = "ApplicationFrameHost";
+    private const string FrameWindowClass = "ApplicationFrameWindow";
     private const string CoreWindowClass = "Windows.UI.Core.CoreWindow";
 
     /// <summary>
@@ -49,6 +54,7 @@ internal static class AppWindows
     /// <summary>target → 进程名。扫描每 250 ms 一拍，每拍都会问到同一批 target，
     /// 特别是 .lnk 还要走一次 Shell 解析，缓存下来才不至于每拍都卡一下。</summary>
     private static readonly ConcurrentDictionary<string, string> NameCache = new(StringComparer.OrdinalIgnoreCase);
+    private static string? _steamExePath;
 
     /// <summary>
     /// pid → exe 路径缓存：每拍都要为每个窗口查一次进程路径（OpenProcess + QueryFullProcessImageName），
@@ -58,9 +64,10 @@ internal static class AppWindows
     private static readonly Dictionary<int, string> PathCache = [];
     private static readonly object PathCacheLock = new();
 
-    /// <summary>窗口句柄 → AUMID（原生应用取图标要用；COM 调用不算便宜，按窗口缓存）。</summary>
-    private static readonly Dictionary<IntPtr, string> AumidCache = [];
-    private static readonly object AumidCacheLock = new();
+    private readonly record struct HostedIdentity(int FramePid, IntPtr CoreWindow, AppWindow App);
+    // 最小化时 CoreWindow 可能被移出外框。记住实际应用身份，底栏继续使用同一个外框句柄。
+    private static readonly Dictionary<IntPtr, HostedIdentity> HostedCache = [];
+    private static readonly object HostedCacheLock = new();
 
     /// <summary>当前所有可作为"应用窗口"的顶层窗口。</summary>
     /// <param name="allowUntitled">
@@ -73,7 +80,7 @@ internal static class AppWindows
         // 同一个进程通常有多个窗口，进程路径只查一次；避开 Process.MainModule（受权限影响会抛异常）
         var paths = new Dictionary<int, string>();
         var seenPids = new HashSet<int>();
-        var seenHandles = new HashSet<IntPtr>();
+        Dictionary<IntPtr, IntPtr>? detachedCores = null;
 
         try
         {
@@ -95,20 +102,15 @@ internal static class AppWindows
 
                 // 系统原生应用（设置、计算器、照片…）：窗口宿主是 ApplicationFrameHost，
                 // 真正的应用在子 CoreWindow 的进程里，换成它的身份才能被底栏认出。
-                var hosted = false;
-                var appId = "";
+                var title = TitleOf(hwnd);
                 if (string.Equals(exe, FrameHostProcess, StringComparison.OrdinalIgnoreCase)
-                    && TryResolveHostedApp(hwnd, paths, seenPids, seenHandles,
-                        out var appPid, out var appExe, out var appPath, out var appAumid))
+                    && TryResolveHostedApp(hwnd, processId, title, paths, seenPids, ref detachedCores, out var app))
                 {
-                    processId = appPid;
-                    exe = appExe;
-                    path = appPath;
-                    appId = appAumid;
-                    hosted = true;
+                    result.Add(app);
+                    return true;
                 }
 
-                result.Add(new AppWindow(processId, exe, path, hwnd, TitleOf(hwnd), hosted, appId));
+                result.Add(new AppWindow(processId, exe, path, hwnd, title));
                 return true;
             }, IntPtr.Zero);
         }
@@ -123,13 +125,11 @@ internal static class AppWindows
                     PathCache.Remove(stale);
             }
         }
-        lock (AumidCacheLock)
+        lock (HostedCacheLock)
         {
-            if (AumidCache.Count > 0)
-            {
-                foreach (var stale in AumidCache.Keys.Where(h => !seenHandles.Contains(h)).ToList())
-                    AumidCache.Remove(stale);
-            }
+            foreach (var (frame, identity) in HostedCache.ToArray())
+                if (GetWindowThreadProcessId(frame, out var framePid) == 0 || framePid != (uint)identity.FramePid)
+                    HostedCache.Remove(frame);
         }
 
         return result;
@@ -153,44 +153,92 @@ internal static class AppWindows
         return path;
     }
 
-    /// <summary>
-    /// 从 UWP 的框架窗口里找出真正应用的进程（ApplicationFrameHost 下的 CoreWindow）。
-    /// 找不到时返回 false，调用方继续按宿主处理（至少不会崩）。
-    /// </summary>
-    private static bool TryResolveHostedApp(IntPtr frame, Dictionary<int, string> local,
-        HashSet<int> seenPids, HashSet<IntPtr> seenHandles,
-        out int pid, out string exe, out string path, out string appId)
+    private static bool TryResolveHostedApp(IntPtr frame, int framePid, string title,
+        Dictionary<int, string> local, HashSet<int> seenPids, ref Dictionary<IntPtr, IntPtr>? detachedCores,
+        out AppWindow app)
     {
-        pid = 0;
-        exe = "";
-        path = "";
-        appId = "";
+        app = default;
+        HostedIdentity cached;
+        lock (HostedCacheLock) HostedCache.TryGetValue(frame, out cached);
 
         var core = FindWindowEx(frame, IntPtr.Zero, CoreWindowClass, null);
+        var detached = core == IntPtr.Zero;
+        if (detached && IsIconic(frame))
+        {
+            if (cached.FramePid == framePid
+                && GetWindowThreadProcessId(cached.CoreWindow, out var cachedPid) != 0
+                && cachedPid == (uint)cached.App.Pid
+                && GetAncestor(cached.CoreWindow, GA_ROOT) == cached.CoreWindow)
+                core = cached.CoreWindow;
+            else
+                (detachedCores ??= FindDetachedCoreWindows()).TryGetValue(frame, out core);
+        }
         if (core == IntPtr.Zero) return false;
 
         GetWindowThreadProcessId(core, out var corePidValue);
         var corePid = (int)corePidValue;
         if (corePid == 0 || corePid == OwnPid) return false;
 
-        path = CachedPathOf(corePid, local, seenPids);
-        exe = string.IsNullOrEmpty(path) ? ProcessNameOfPid(corePid) : Path.GetFileNameWithoutExtension(path);
+        if (cached.FramePid == framePid && cached.CoreWindow == core && cached.App.Pid == corePid)
+        {
+            seenPids.Add(corePid);
+            app = cached.App with { Title = title };
+            return true;
+        }
+
+        var path = CachedPathOf(corePid, local, seenPids);
+        var exe = string.IsNullOrEmpty(path) ? ProcessNameOfPid(corePid) : Path.GetFileNameWithoutExtension(path);
         if (exe.Length == 0) return false;
 
-        pid = corePid;
-        seenHandles.Add(frame);
-
-        // 完整 AUMID 用来取真实图标；拿不到就退回包族名（至少能让固定项的运行条对上）
-        string? cached;
-        lock (AumidCacheLock) AumidCache.TryGetValue(frame, out cached);
-        if (cached is null)
+        var appId = AumidOfWindow(frame);
+        if (detached || appId.Length == 0)
         {
-            cached = AumidOfWindow(frame);
-            if (cached.Length == 0) cached = PackageFamilyOf(corePid);
-            lock (AumidCacheLock) AumidCache[frame] = cached;
+            var family = PackageFamilyOf(corePid);
+            // 首次扫描已最小化时，外框和内容需要能确定属于同一应用。
+            if (detached && (family.Length == 0
+                || (appId.Length > 0 && !string.Equals(PackageFamilyOfAppId(appId), family, StringComparison.OrdinalIgnoreCase))))
+                return false;
+            if (appId.Length == 0) appId = family;
         }
-        appId = cached;
+        app = new AppWindow(corePid, exe, path, frame, title, Hosted: true, AppId: appId, FramePid: framePid);
+        lock (HostedCacheLock) HostedCache[frame] = new HostedIdentity(framePid, core, app);
         return true;
+    }
+
+    /// <summary>首次遇到已最小化的应用时，只配对标题一致且唯一的外框与独立 CoreWindow。</summary>
+    private static Dictionary<IntPtr, IntPtr> FindDetachedCoreWindows()
+    {
+        var candidates = new List<(string Title, IntPtr Handle, bool Frame)>();
+        EnumWindows((hwnd, _) =>
+        {
+            var className = ClassNameOf(hwnd);
+            var frame = className == FrameWindowClass;
+            if (frame)
+            {
+                if (!IsIconic(hwnd) || FindWindowEx(hwnd, IntPtr.Zero, CoreWindowClass, null) != IntPtr.Zero)
+                    return true;
+            }
+            else if (className != CoreWindowClass
+                || DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out var cloak, sizeof(int)) != 0
+                || (cloak & DWM_CLOAKED_SHELL) == 0)
+            {
+                return true;
+            }
+
+            var title = TitleOf(hwnd);
+            if (title.Length > 0) candidates.Add((title, hwnd, frame));
+            return true;
+        }, IntPtr.Zero);
+
+        var pairs = new Dictionary<IntPtr, IntPtr>();
+        foreach (var group in candidates.GroupBy(window => window.Title, StringComparer.Ordinal))
+        {
+            var match = group.Take(3).ToArray();
+            if (match.Length == 2 && match[0].Frame != match[1].Frame)
+                pairs.Add(match[0].Frame ? match[0].Handle : match[1].Handle,
+                    match[0].Frame ? match[1].Handle : match[0].Handle);
+        }
+        return pairs;
     }
 
     /// <summary>
@@ -290,6 +338,33 @@ internal static class AppWindows
 
     /// <summary>该 target 是否有可见窗口在运行。</summary>
     public static bool IsRunning(string target) => ForTarget(target).Count > 0;
+
+    /// <summary>底栏按 Steam 主程序归组，窗口句柄和进程 ID 仍属于实际运行的 helper。</summary>
+    internal static AppWindow DockIdentityOf(AppWindow window)
+    {
+        if (!string.Equals(window.ExeName, "steamwebhelper", StringComparison.OrdinalIgnoreCase)) return window;
+        var steam = _steamExePath ??= ExePathOfProcess("steam");
+        return steam.Length == 0 ? window : window with { ExeName = "steam", ExePath = steam };
+    }
+
+    internal static IEnumerable<AppWindow> MatchDockTarget(IEnumerable<AppWindow> windows, string target)
+    {
+        var family = PackageFamilyOfAppId(AppIdOfTarget(target));
+        if (family.Length > 0)
+            return windows.Where(window => string.Equals(PackageFamilyOfAppId(window.AppId), family, StringComparison.OrdinalIgnoreCase));
+
+        var exe = ProcessNameOf(target);
+        if (exe.Length == 0) return [];
+        if (string.Equals(exe, "explorer", StringComparison.OrdinalIgnoreCase)) return ExplorerWindows(windows);
+        return windows.Where(window => string.Equals(DockIdentityOf(window).ExeName, exe, StringComparison.OrdinalIgnoreCase));
+    }
+
+    internal static bool IsExplorerApp(AppWindow app) =>
+        string.Equals(app.ExeName, "explorer", StringComparison.OrdinalIgnoreCase);
+
+    internal static IEnumerable<AppWindow> ExplorerWindows(IEnumerable<AppWindow> windows) =>
+        windows.Where(window => IsExplorerApp(window) && IsExplorerWindow(window.Handle, window.Pid))
+            .DistinctBy(window => window.Handle);
 
     /// <summary>
     /// 按进程名取主程序 exe 路径。给「窗口由 helper 子进程创建」的应用还原身份用：
@@ -422,7 +497,7 @@ internal static class AppWindows
         return order;
     }
 
-    private static bool IsForeground(IntPtr hwnd)
+    internal static bool IsForeground(IntPtr hwnd)
     {
         var foreground = GetForegroundWindow();
         if (foreground == hwnd) return true;
@@ -682,6 +757,7 @@ internal static class AppWindows
     private const long WS_EX_TOPMOST = 0x00000008L;
     private const uint GW_OWNER = 4;
     private const int DWMWA_CLOAKED = 14;
+    private const int DWM_CLOAKED_SHELL = 2;
     private const int SW_RESTORE = 9;
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
     private const uint TH32CS_SNAPPROCESS = 0x00000002;

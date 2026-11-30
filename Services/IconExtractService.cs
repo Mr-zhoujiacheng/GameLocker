@@ -77,6 +77,16 @@ public static class IconExtractService
         catch { return null; }
     }
 
+    internal static async Task<string?> GetOrExtractIconPathAsync(string target)
+    {
+        var isShellItem = AppWindows.AppIdOfTarget(target).Length > 0;
+        var cached = isShellItem ? CachedShellIconPath(target) : CachedIconPath(target);
+        if (cached is not null) return cached;
+
+        var file = await (isShellItem ? ExtractShellItemAsync(target) : ExtractAsync(target)).ConfigureAwait(false);
+        return file is null ? null : Path.Combine(LaunchItem.IconsDir, file);
+    }
+
     private static async Task<string?> ExtractShellItemCoreAsync(string shellTarget)
     {
         try

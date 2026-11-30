@@ -223,8 +223,10 @@ internal static class DockHost
             if (Touch.Active || _mouseOwner is not null) return;
             var next = FindWindow(point.Hwnd);
             if (_hoverOwner != next) _hoverOwner?.HoverAt(point.X, point.Y, overDock: false);
-            _hoverOwner = next;
+            // 从图标移到预览卡后继续跟踪，直到鼠标也离开卡片。
+            _hoverOwner = next ?? (DockPreviewHost.Contains(point.X, point.Y) ? _hoverOwner : null);
             next?.HoverAt(point.X, point.Y, overDock: true);
+            if (DockPreviewHost.OwnsWindow(point.Hwnd)) DockPreviewHost.HoverAt(point.X, point.Y);
         });
     }
 

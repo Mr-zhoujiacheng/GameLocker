@@ -82,12 +82,10 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     /// <summary>卡片栈当前页下标（0=基本 1=专属 2=高级 3=外观）</summary>
     private int _pageIndex;
 
-    /// <summary>用户是否手动切过页：没切过时前台始终是第一张可见页（外观只待在后面）</summary>
+    /// <summary>用户是否手动切过页：没切过时始终显示第一张可见页</summary>
     private bool _pageSwitchedByUser;
-    /// <summary>当前可见页（首页永远是 0；其余页有内容才出现）</summary>
+    /// <summary>当前可用的分类页，根据条目类型和可见内容确定</summary>
     private readonly List<int> _visiblePages = [0];
-    /// <summary>卡片右上角的翻页圆点：只做进度展示，不可聚焦、不可点击</summary>
-    private readonly List<Border> _pageDots = [];
     /// <summary>是否有未保存的修改（B / 返回时用于守卫）</summary>
     private bool _dirty;
     /// <summary>初始化填表期间不记改动</summary>
@@ -112,7 +110,6 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
 
     /// <summary>编辑对象为小组件磁贴：仅可改名称与颜色，隐藏路径/类型/大小/图标/图片区</summary>
     private bool _isWidget;
-    private bool UsesEditCategoryTabs => _editing is not null;
 
     /// <summary>正在按全局设置回填"接管系统屏幕键盘"开关：此时不回写设置</summary>
     private bool _syncingKbTakeOver;
@@ -253,11 +250,10 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     private readonly SolidColorBrush MapGreenBrush = MakeBrush(0xA0, 0xE5, 0x9E);
     private readonly SolidColorBrush MapRedBrush = MakeBrush(0xFF, 0x97, 0x97);
 
-    /// <summary>手柄图底图在画布中的尺寸（Assets/gamepad-base.png 为 460×311.6，1:1 铺满画布）</summary>
-    /// <summary>前卡顶部内缩量：有后卡时露出后卡的一条头（40），单页时只留常规间距（18）。
-    /// 用来算"卡片底边贴底"所需的最小高度</summary>
+    /// <summary>卡片上边距，单分类时保留常规间距，也用于计算卡片最小高度</summary>
     private double _cardTopInset = 18;
 
+    /// <summary>手柄图底图在画布中的尺寸（Assets/gamepad-base.png 为 460×311.6，1:1 铺满画布）</summary>
     private const double PadCanvasWidth = 460;
 
     private const double PadCanvasHeight = 311.6;
@@ -573,7 +569,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     private void RebuildFormControls()
     {
         var vis = Microsoft.UI.Xaml.Visibility.Visible;
-        // 先按当前内容刷新卡片栈（页显隐 / 标题 / 圆点），下面的序列才能拿到最新的圆点
+        // 先按当前内容刷新页签和页面显隐，再重建导航序列。
         RefreshPages();
         var list = new List<Control>();
         if (NameBox.Visibility == vis) list.Add(NameBox);
@@ -1033,7 +1029,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
 
     // ---- 卡片栈（基本 / 外观 / 专属 / 高级，一次只在前台放一张）----
 
-    /// <summary>刷新卡片栈：有内容的页才显示；当前页失效回第一页；标题与圆点同步</summary>
+    /// <summary>根据内容刷新可用页签，当前页不可用时回到第一页</summary>
     private void RefreshPages()
     {
         var pages = PageBodies;
@@ -1066,7 +1062,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         };
     }
 
-    /// <summary>把当前页号应用到界面：内容显隐、标题、圆点、后卡边缘</summary>
+    /// <summary>显示当前分类，并更新页签与卡片标题</summary>
     private void ApplyPageState()
     {
         var pages = PageBodies;
@@ -1077,18 +1073,10 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         CardStack.Visibility = _pageIndex >= 0 ? vis : col;
         CardTitle.Text = _pageIndex >= 0 ? PageTitleOf(_pageIndex) : "";
         UpdateEditCategoryTabs();
-        PageDots.Visibility = UsesEditCategoryTabs ? col : vis;
-        var showCategoryTabs = UsesEditCategoryTabs && _visiblePages.Count > 1;
+        var showCategoryTabs = _visiblePages.Count > 1;
         CardHeading.Visibility = showCategoryTabs ? col : vis;
-        if (!UsesEditCategoryTabs) BuildPageDots();
-        // 后卡：露出"下一张"的标题当背影；只有一页时整张后卡收起，前卡也回到常规上边距
-        var stacked = !UsesEditCategoryTabs && _visiblePages.Count > 1;
-        CardBack.Visibility = stacked ? vis : col;
-        CardBackButton.Visibility = CardBack.Visibility;
-        _cardTopInset = stacked ? 40 : showCategoryTabs ? 0 : 18;
+        _cardTopInset = showCategoryTabs ? 0 : 18;
         CardFront.Margin = new Thickness(0, _cardTopInset, 0, 0);
-        var backPage = BackCardPage();
-        if (stacked && backPage >= 0) CardBackTitle.Text = PageTitleOf(backPage);
         if (FormScroll.ViewportHeight > 120)
             CardFront.MinHeight = Math.Max(240, FormScroll.ViewportHeight - _cardTopInset);
         UpdateAppearancePreview();
@@ -1104,15 +1092,6 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         NextCardButton.IsEnabled = index >= 0 && index < _visiblePages.Count - 1;
         if (FormPanel.Width > 0)
             FooterSaveBar.Width = FormPanel.Width;
-    }
-
-    /// <summary>后卡代表哪一页：当前页的下一张（到末尾回到第一张），没有后卡时返回 -1</summary>
-    private int BackCardPage()
-    {
-        if (_visiblePages.Count <= 1) return -1;
-        var at = _visiblePages.IndexOf(_pageIndex);
-        if (at < 0) return -1;
-        return _visiblePages[(at + 1) % _visiblePages.Count];
     }
 
     /// <summary>小组件的"基本"页只有名称框：把名称框挪到专属页顶部，"基本"页整页去掉（幂等）</summary>
@@ -1135,52 +1114,6 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         2 => _editing?.WidgetKind is WidgetKind.ScreenTranslate or WidgetKind.Clash ? ExtraSectionName() : "高级",
         _ => "外观"
     };
-
-    /// <summary>按可见页画圆点：当前页是长条、其余是圆点；纯展示，不接收焦点与点击</summary>
-    private void BuildPageDots()
-    {
-        // 页集合没变就不重建，避免无谓的重建；页数变化时整组重画
-        var same = _pageDots.Count == _visiblePages.Count;
-        if (same)
-        {
-            for (var i = 0; i < _visiblePages.Count; i++)
-                if (!ReferenceEquals((string?)_pageDots[i].Tag, _visiblePages[i].ToString()))
-                { same = false; break; }
-        }
-        if (!same)
-        {
-            PageDots.Children.Clear();
-            _pageDots.Clear();
-        }
-        if (_visiblePages.Count <= 1) { PageDots.Children.Clear(); _pageDots.Clear(); return; }
-        if (!same)
-        {
-            foreach (var page in _visiblePages)
-            {
-                var dot = new Border
-                {
-                    Width = 8,
-                    Height = 8,
-                    CornerRadius = new CornerRadius(4),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    IsHitTestVisible = false,
-                    Tag = page.ToString(),
-                    Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
-                        Windows.UI.Color.FromArgb(0x59, 0xFF, 0xFF, 0xFF))
-                };
-                PageDots.Children.Add(dot);
-                _pageDots.Add(dot);
-            }
-        }
-        for (var i = 0; i < _pageDots.Count && i < _visiblePages.Count; i++)
-        {
-            var current = _visiblePages[i] == _pageIndex;
-            _pageDots[i].Width = current ? 18 : 8;
-            _pageDots[i].Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(current
-                ? Windows.UI.Color.FromArgb(0xFF, 0xBB, 0xD8, 0xFF)
-                : Windows.UI.Color.FromArgb(0x59, 0xFF, 0xFF, 0xFF));
-        }
-    }
 
     private bool _pageSwitching;
 
@@ -1223,12 +1156,11 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             CardTransform.ScaleX = 1;
             CardTransform.ScaleY = 1;
             CardFront.Opacity = 1;
-            CardBackTransform.Y = 0;
             _pageSwitching = false;
         }
     }
 
-    /// <summary>卡片切换动画：出=向对侧滑出 + 微缩 + 淡出，后卡轻轻上浮；入=从另一侧滑回 + 还原</summary>
+    /// <summary>卡片切换动画：当前卡滑出、缩小并淡出，目标卡从另一侧滑入</summary>
     private Storyboard BuildCardStoryboard(int dir, bool outgoing)
     {
         var sb = new Storyboard();
@@ -1241,8 +1173,6 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         AddAnim(sb, CardTransform, "ScaleX", outgoing ? 1 : 0.95, outgoing ? 0.95 : 1, ms, ease);
         AddAnim(sb, CardTransform, "ScaleY", outgoing ? 1 : 0.95, outgoing ? 0.95 : 1, ms, ease);
         AddAnim(sb, CardFront, "Opacity", outgoing ? 1 : 0, outgoing ? 0 : 1, ms, ease);
-        // 后卡不往上抬（往上会被标题栏/滚动区裁掉），改成轻微下沉再归位
-        AddAnim(sb, CardBackTransform, "Y", outgoing ? 0 : 10, outgoing ? 10 : 0, ms, ease);
         return sb;
     }
 
@@ -1274,14 +1204,6 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         sb.Begin();
         return tcs.Task;
     }
-    /// <summary>点上面露出的后卡：切到它代表的那一页（所以来回点就能来回切）</summary>
-    private void OnCardBackClick(object sender, RoutedEventArgs e)
-    {
-        var target = BackCardPage();
-        if (target >= 0) SwitchPage(target);
-    }
-
-    /// <summary>相邻页切换（LT/RT、键帽点按、左右滑动、点后卡共用）：到头就停，不循环</summary>
     /// <summary>相邻页切换（LT/RT、键帽点按、左右滑动共用）：到头就停，不循环</summary>
     private void SwitchPageRelative(int delta)
     {
@@ -1773,7 +1695,6 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         if (e.Parameter is LaunchItem item)
         {
             InitForEdit(item);
-            ApplyEditPageTitle();
         }
         else
         {
@@ -1830,8 +1751,6 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             WidgetTitleBox.Text = "";
             _pendingIcon = null;
             _pendingCover = null;
-            PageTitle.Text = "添加快捷项";
-            PageSubtitle.Text = "NEW SHORTCUT";
             NameBox.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
             NameBox.Header = "显示名称";
             NameBox.PlaceholderText = "例如：Steam";
@@ -1845,6 +1764,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             TargetRow.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
             KindColumn.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
         }
+        ApplyPageTitle();
         _appearancePreviewReady = true;
         if (_editing is { Kind: LaunchKind.Widget, WidgetKind: WidgetKind.Photos })
             SlideshowService.CurrentChanged += OnAppearancePhotoChanged;
@@ -1873,7 +1793,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         if (_widgetChoiceSource is not null) { HandleWidgetChoiceGamepad(b); return; }
         if (_pageSwitching) return;
 
-        // LT / RT：上一张 / 下一张卡片（与左右滑动、圆点、页脚键帽等价）
+        // LT / RT：上一张 / 下一张卡片，也可以通过顶部页签或左右滑动切换。
         if (b.HasFlag(GamepadButtons.LeftTrigger)) { SwitchPageRelative(-1); return; }
         if (b.HasFlag(GamepadButtons.RightTrigger)) { SwitchPageRelative(1); return; }
 
@@ -4377,10 +4297,10 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         return string.IsNullOrEmpty(label) ? $"{type} ({root})" : $"{label} ({root})";
     }
 
-    /// <summary>编辑页标题：小组件显示"组件设置"，自定义磁贴显示"项目编辑"，其余保持各自标题；副标题为对应英文标签</summary>
-    private void ApplyEditPageTitle()
+    /// <summary>按新增或编辑的条目类型设置页头标题</summary>
+    private void ApplyPageTitle()
     {
-        var (title, subtitle) = _editing is null ? ("添加快捷项", "NEW SHORTCUT")
+        var (title, subtitle) = _editing is null ? ("自定义添加", "NEW ITEM")
             : _isGroup ? ("编辑磁贴组", "TILE GROUP")
             : _isWidget && _editing.WidgetKind == WidgetKind.Drawer ? ("编辑磁贴抽屉", "DRAWER")
             : _isWidget ? ("组件设置", "WIDGET SETTINGS")
@@ -4434,7 +4354,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         FormScroll.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
         FooterBar.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
         RefreshPages();
-        ApplyEditPageTitle();
+        ApplyPageTitle();
         // 弹窗提示条始终使用可点按的胶囊样式（表单、浏览两种模式保持一致）
         HintBar.TouchMode = true;
         HintBar.SetHints("DPAD:选择|A:确认/切换|B:返回");

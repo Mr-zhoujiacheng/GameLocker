@@ -10,6 +10,8 @@ namespace GameLocker.Services;
 /// </summary>
 public static class SettingsService
 {
+    internal const string AutoStartArgument = "--autostart";
+
     private static readonly string Dir =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GameLocker");
     private static readonly string FilePath = Path.Combine(Dir, "settings.json");
@@ -228,7 +230,7 @@ public static class SettingsService
             if (enable)
             {
                 if (AutoStartExecutable() is not { } executable) return;
-                var command = $"\"{executable}\"";
+                var command = $"\"{executable}\" {AutoStartArgument}";
                 if (!string.Equals(run.GetValue("GameLocker") as string, command, StringComparison.OrdinalIgnoreCase))
                     run.SetValue("GameLocker", command);
             }

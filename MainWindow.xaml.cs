@@ -614,8 +614,6 @@ public sealed partial class MainWindow : Window
                 BringToForeground();
         };
 
-        // 启动：先把窗口移到屏外，App.Activate 显示时不在原位（无虚影），Activated 后滑入
-        PrepareSummon();
         Activated += (_, e) =>
         {
             if (_exiting) return;
@@ -1984,7 +1982,7 @@ public sealed partial class MainWindow : Window
     {
         // 必须带窗口类，否则部分 WinUI 顶层窗用 FindWindow(null, title) 会返回 0
         var hwnd = FindWindow("WinUIDesktopWin32WindowClass", "Game Locker Dock");
-        if (hwnd == IntPtr.Zero) return 0;
+        if (hwnd == IntPtr.Zero || !IsWindowVisibleForLaunch(hwnd)) return 0;
         return GetWindowRect(hwnd, out var rect) ? rect.Top : 0;
     }
 
@@ -2000,9 +1998,9 @@ public sealed partial class MainWindow : Window
         if (presenter != null)
         {
             presenter.IsMaximizable = false;
-            // 隐藏窗口调用 Restore() 会直接把窗口显示出来（在停靠位露一帧黑框）。
-            // 呼出准备期间的显隐统一交给 PrepareSummon/Activate 控制，这里跳过。
-            if (!_preparingSummon) presenter.Restore();
+            // 登录时任务栏就绪会触发重排。还原操作只用于已经呼出的窗口。
+            if (_shown && !_preparingSummon && presenter.State != OverlappedPresenterState.Restored)
+                presenter.Restore();
         }
 
         // OuterBounds 是整屏（含任务栏占用的下沿）；WorkArea 会少掉任务栏那条，
@@ -2630,7 +2628,6 @@ public sealed partial class MainWindow : Window
             if (_fullscreen)
             {
                 _fullscreen = false;
-                p.Restore();
                 ApplySidebarLayout(); // 退出全屏回到侧边栏位置
             }
             else
@@ -2643,7 +2640,7 @@ public sealed partial class MainWindow : Window
                 AppWindow.Resize(new Windows.Graphics.SizeInt32(bounds.Width, bounds.Height));
                 AppWindow.Move(new Windows.Graphics.PointInt32(bounds.X, bounds.Y));
                 _homePos = new Windows.Graphics.PointInt32(bounds.X, bounds.Y);
-                if (AppWindow.Presenter is OverlappedPresenter p2) p2.IsAlwaysOnTop = true;
+                p.IsAlwaysOnTop = true;
                 RemoveTitleBarStyle(); // 尺寸变化可能恢复标题栏样式
             }
         }

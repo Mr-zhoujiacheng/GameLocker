@@ -12,7 +12,7 @@ function Assert-SourcePattern {
 }
 
 Assert-SourcePattern 'App.xaml.cs' 'ProcessExit\s*\+=\s*\(.*?\)\s*=>\s*\{\s*if\s*\(!_ownsMainInstance\)\s*return;\s*try\s*\{\s*SystemKeyboardWatcher\.Apply\(false\)' 'process exit restores desktop state only for its owner'
-Assert-SourcePattern 'App.xaml.cs' 'BeginDesktopSession\(\)\s*\{\s*if\s*\(!AcquireSingleInstance\(\)\).*?return false;\s*\}\s*TopTaskbarMode\.SetRestoreOwner\(true\);\s*_ownsMainInstance\s*=\s*true;' 'mutex acquisition precedes ownership'
+Assert-SourcePattern 'App.xaml.cs' 'BeginDesktopSession\(bool\s+fromAutoStart\s*=\s*false\)\s*\{\s*if\s*\(!AcquireSingleInstance\(showDuplicateMessage:\s*!fromAutoStart\)\).*?return false;\s*\}\s*TopTaskbarMode\.SetRestoreOwner\(true\);\s*_ownsMainInstance\s*=\s*true;' 'mutex acquisition precedes ownership and duplicate autostart stays silent'
 Assert-SourcePattern 'App.xaml.cs' '"--restore-taskbar"\)\s*>=\s*0\)\s*\{\s*try\s*\{\s*if\s*\(AcquireSingleInstance\(\)\)\s*\{\s*TopTaskbarMode\.SetRestoreOwner\(true\);\s*TopTaskbarMode\.ForceRestore\(\)' 'explicit recovery shares the instance mutex'
 Assert-SourcePattern 'App.xaml.cs' 'Main\.Closed\s*\+=\s*\(_,\s*_\)\s*=>\s*SystemKeyboardWatcher\.Apply\(false\)' 'closing the main window restores the keyboard setting'
 Assert-SourcePattern 'Services/TaskbarControl.cs' 'ApplyRequestedMode\(\)\s*\{\s*if\s*\(_requestedMode\s*==\s*_applied\)\s*return;\s*_applied\s*=\s*-1;.*?tray\s*==\s*IntPtr\.Zero\)\s*\{[^}]*return;[^}]*\}.*?if\s*\(!SetState\(tray,\s*ABS_AUTOHIDE\)\s*\|\|\s*!HideTaskbars\(\).*?\)\s*return;.*?_applied\s*=\s*_requestedMode;' 'missing Explorer and failed hiding leave the request pending'

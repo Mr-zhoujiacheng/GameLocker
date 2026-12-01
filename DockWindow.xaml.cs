@@ -140,7 +140,6 @@ public sealed partial class DockWindow : Window
 
 	private const uint KEYEVENTF_KEYUP = 2u;
 
-	private double _lastScale = 1.0;
 
 	/// <summary>内容排版/窗口尺寸用的缩放；只在 UI 线程写，钩子线程只读（x64 上 double 读写是原子的）。</summary>
 	private double _scale = 1.0;
@@ -153,7 +152,7 @@ public sealed partial class DockWindow : Window
 
 	private DispatcherTimer? _slideTimer;
 	private long _slideStartMs;
-	private int _slideFromY, _slideToY, _slideX, _slideW, _slideH;
+	private int _slideFromY, _slideToY;
 
 	private readonly List<(string Target, string Key, FrameworkElement Dot)> _indicators = new();
 
@@ -304,9 +303,9 @@ public sealed partial class DockWindow : Window
 
 	private const int DWMWCP_ROUND = 2;
 
-	private const int SW_SHOWNOACTIVATE = 4;
+	private const uint SWP_SHOWWINDOW = 0x0040;
 
-	private const int SW_HIDE = 0;
+	private const uint SWP_HIDEWINDOW = 0x0080;
 
 	private static readonly nint HWND_TOPMOST = new IntPtr(-1);
 
@@ -460,21 +459,23 @@ public sealed partial class DockWindow : Window
 		root.Loaded += delegate
 		{
 			DockNativeTouch.Attach(Hwnd);
-			RefreshScale();
-			if ((object)root.XamlRoot != null)
+			if (root.XamlRoot is { } xamlRoot)
 			{
-				root.XamlRoot.Changed += delegate
-				{
-					RefreshScale();
-					double scale = Scale;
-					if (!(Math.Abs(scale - _lastScale) < 0.01))
-					{
-						_lastScale = scale;
-						LayoutInvalidated?.Invoke();
-					}
-				};
+				xamlRoot.Changed -= OnRootScaleChanged;
+				xamlRoot.Changed += OnRootScaleChanged;
 			}
+			RefreshLayoutScale();
 		};
+	}
+
+	private void OnRootScaleChanged(XamlRoot sender, XamlRootChangedEventArgs args) => RefreshLayoutScale();
+
+	private void RefreshLayoutScale()
+	{
+		var previous = Scale;
+		RefreshScale();
+		if (Math.Abs(Scale - previous) >= 0.01)
+			_dispatcher?.TryEnqueue(() => LayoutInvalidated?.Invoke());
 	}
 
 	public void MoveTo(int x, int y, int width, int height)
@@ -486,16 +487,14 @@ public sealed partial class DockWindow : Window
 	/// <summary>带轻快滑入/滑出动画的移动，仅用于自动隐藏的收起/呼出。</summary>
 	public void MoveToAnimated(int x, int y, int width, int height)
 	{
-		RefreshScale();
-		if (!_autoHide || Math.Abs(y - _y) < 2)
+		// 首次显示和尺寸变化先直接落位，只有可见底栏的收起、展开才滑动。
+		if (!_visible || !_autoHide || x != _x || width != _w || height != _h || Math.Abs(y - _y) < 2)
 		{
 			MoveTo(x, y, width, height);
 			return;
 		}
+		if (_slideTimer?.IsEnabled == true && _slideToY == y) return;
 
-		_slideX = x;
-		_slideW = width;
-		_slideH = height;
 		_slideFromY = _y;
 		_slideToY = y;
 		_slideStartMs = Environment.TickCount64;
@@ -512,7 +511,7 @@ public sealed partial class DockWindow : Window
 		var t = Math.Min(1.0, (Environment.TickCount64 - _slideStartMs) / duration);
 		var eased = 1 - Math.Pow(1 - t, 3);
 		var y = _slideFromY + (int)Math.Round((_slideToY - _slideFromY) * eased);
-		ApplyMove(_slideX, y, _slideW, _slideH);
+		ApplyMove(_x, y, _w, _h);
 		if (t >= 1.0) StopSlide();
 	}
 
@@ -523,12 +522,12 @@ public sealed partial class DockWindow : Window
 
 	private void ApplyMove(int x, int y, int width, int height)
 	{
+		if (!SetWindowPos(Hwnd, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE)) return;
 		bool flag = width != _w || height != _h;
 		_x = x;
 		_y = y;
 		_w = width;
 		_h = height;
-		SetWindowPos(Hwnd, HWND_TOPMOST, x, y, width, height, 16u);
 		if (flag)
 		{
 			DebugLog.Write($"[底栏] 尺寸变化：{width}x{height}（图标 {_itemCount} 个，缩放 {Scale:0.##}）");
@@ -537,6 +536,10 @@ public sealed partial class DockWindow : Window
 
 	public void SetVisible(bool visible)
 	{
+		if (visible && (_w <= 0 || _h <= 0)) return;
+		// 只切换显隐，保留刚算好的窗口位置和尺寸。
+		SetWindowPos(Hwnd, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+			| (visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
 		if (_visible != visible)
 		{
 			_visible = visible;
@@ -547,6 +550,7 @@ public sealed partial class DockWindow : Window
 		UpdateWatch();
 		if (!visible)
 		{
+			StopSlide();
 			CancelFolderLoad();
 			DockPopupWindow.HideFolderForDock(Hwnd);
 			CancelPress();
@@ -566,7 +570,6 @@ public sealed partial class DockWindow : Window
 			_scanTimer?.Stop();
 			_fastScanUntil = 0;
 		}
-		ShowWindow(Hwnd, visible ? 4 : 0);
 	}
 
 	public async Task ApplySettingsAsync()
@@ -821,6 +824,7 @@ public sealed partial class DockWindow : Window
 
 		_slots.Add(new DockSlot(new LaunchItem { Name = "开始", Target = StartTarget }, IntPtr.Zero, Start: true));
 		ItemsPanel.Children.Add(CreateStartSlot());
+		_itemCount = _slots.Count;
 		foreach (var entry in trayEntries)
 		{
 			var item = new LaunchItem
@@ -874,11 +878,15 @@ public sealed partial class DockWindow : Window
 		GroupDivider.Visibility = Visibility.Visible;
 	}
 
-	private double DividerExtraFor(int index) =>
-		_dividerAfter >= 0 && index > _dividerAfter && _dividerAfter + 1 < _slots.Count ? DividerExtra : 0;
+	private double SlotOffset(int index) => index * (_iconSize + ItemSpacing)
+		+ (_dividerAfter >= 0 && index > _dividerAfter && _dividerAfter + 1 < _slots.Count ? DividerExtra : 0);
+
+	private Windows.Foundation.Point ItemsOrigin() => ItemsPanel.IsLoaded
+		? ItemsPanel.TransformToVisual(Root).TransformPoint(default)
+		: new Windows.Foundation.Point(_sidePadding, ItemsPanel.Margin.Top);
 
 	private int AnchorXFor(RECT rect, int index) =>
-		rect.Left + (int)((_sidePadding + index * (_iconSize + ItemSpacing) + DividerExtraFor(index) + _iconSize / 2.0) * Scale);
+		rect.Left + (int)((ItemsOrigin().X + SlotOffset(index) + _iconSize / 2.0) * Scale);
 
 	private FrameworkElement CreateStartSlot()
 	{
@@ -2462,17 +2470,16 @@ public sealed partial class DockWindow : Window
 
 	private int SlotAt(int screenX, int screenY)
 	{
-		if (!HitDock(screenX, screenY) || !GetWindowRect(Hwnd, out var rect)) return -1;
+		if (!ItemsPanel.IsLoaded || !HitDock(screenX, screenY) || !GetWindowRect(Hwnd, out var rect)) return -1;
+		var origin = ItemsOrigin();
 		var scale = Scale;
-		var x = (screenX - rect.Left) / scale;
-		var y = (screenY - rect.Top) / scale;
-		var yStart = Math.Max(0, (rect.Bottom - rect.Top) / scale - _iconSize - _indicatorExtra - 8) / 2 + 6;
-		if (y < yStart || y >= yStart + _iconSize + Math.Max(0, _indicatorExtra)) return -1;
+		var x = (screenX - rect.Left) / scale - origin.X;
+		var y = (screenY - rect.Top) / scale - origin.Y;
+		if (y < 0 || y >= _iconSize + _indicatorExtra) return -1;
 
-		var step = _iconSize + ItemSpacing;
 		for (int i = 0; i < _itemCount && i < _slots.Count; i++)
 		{
-			var left = _sidePadding + i * step + DividerExtraFor(i);
+			var left = SlotOffset(i);
 			if (x >= left && x < left + _iconSize) return i;
 		}
 		return -1;
@@ -2653,13 +2660,12 @@ public sealed partial class DockWindow : Window
 		}
 		double scale = Scale;
 		if (scale <= 0) return -1;
-		double x = clientX / scale;
-		double step = _iconSize + ItemSpacing;
+		double x = clientX / scale - ItemsOrigin().X;
 		int best = 0;
 		double bestDistance = double.MaxValue;
 		for (var i = 0; i < _itemCount; i++)
 		{
-			double center = _sidePadding + i * step + DividerExtraFor(i) + _iconSize / 2.0;
+			double center = SlotOffset(i) + _iconSize / 2.0;
 			double distance = Math.Abs(x - center);
 			if (distance < bestDistance)
 			{
@@ -3025,9 +3031,6 @@ public sealed partial class DockWindow : Window
 
 	[DllImport("user32.dll")]
 	private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
-
-	[DllImport("user32.dll")]
-	private static extern bool ShowWindow(nint hwnd, int cmd);
 
 	[DllImport("dwmapi.dll")]
 	private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);

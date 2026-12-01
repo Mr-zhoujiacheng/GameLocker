@@ -79,7 +79,7 @@ public sealed partial class AddItemPage
 
     private void UpdateEditCategoryTabs()
     {
-        var visible = UsesEditCategoryTabs && !_browsing && _visiblePages.Count > 1;
+        var visible = !_browsing && _visiblePages.Count > 1;
         EditCategoryTabs.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         if (!visible) return;
 

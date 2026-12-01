@@ -36,7 +36,7 @@ public partial class App : Application
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool SetCursorPos(int x, int y);
 
-    private bool AcquireSingleInstance()
+    private bool AcquireSingleInstance(bool showDuplicateMessage = true)
     {
         try
         {
@@ -57,13 +57,14 @@ public partial class App : Application
         }
         _instanceMutex?.Dispose();
         _instanceMutex = null;
-        MessageBoxW(IntPtr.Zero, "软件已在运行，请使用托盘图标打开现有窗口。", "GameLocker", 0x00000040 | 0x00010000);
+        if (showDuplicateMessage)
+            MessageBoxW(IntPtr.Zero, "软件已在运行，请使用托盘图标打开现有窗口。", "GameLocker", 0x00000040 | 0x00010000);
         return false;
     }
 
-    private bool BeginDesktopSession()
+    private bool BeginDesktopSession(bool fromAutoStart = false)
     {
-        if (!AcquireSingleInstance())
+        if (!AcquireSingleInstance(showDuplicateMessage: !fromAutoStart))
         {
             Exit();
             return false;
@@ -276,18 +277,19 @@ public partial class App : Application
             Environment.Exit(0);
         }
 
-        if (!BeginDesktopSession()) return;
-
-        DebugLog.Write($"启动：PID={Environment.ProcessId} 程序={Environment.ProcessPath}");
+        var fromAutoStart = Array.IndexOf(argv, SettingsService.AutoStartArgument) >= 0;
+        if (!BeginDesktopSession(fromAutoStart)) return;
         MigrateLegacyConfig();
+        var settings = SettingsService.Current;
+        DebugLog.Write($"启动：PID={Environment.ProcessId} 自启={fromAutoStart} 程序={Environment.ProcessPath}");
         Main = new MainWindow();
         Main.Closed += (_, _) => SystemKeyboardWatcher.Apply(false);
         var main = Main;
+        main.HideToTray(animate: false);
         _tray = new TrayHotkeyService(
             () => main.DispatcherQueue.TryEnqueue(main.ShowFromTray),
             () => main.DispatcherQueue.TryEnqueue(main.ExitApp),
             () => main.DispatcherQueue.TryEnqueue(main.OpenGamepadHelp));
-        main.HideToTray(animate: false);
 
         var token = _startupCancellation.Token;
         _startupWork = Task.Run(() => InitializeBackground(token));
@@ -301,7 +303,7 @@ public partial class App : Application
             try { await StatusBarHost.InitializeAsync(); }
             catch (Exception ex) { DebugLog.Write("顶栏初始化失败：" + ex); }
         });
-        if (SettingsService.Current.AutoCheckUpdates)
+        if (settings.AutoCheckUpdates)
             _ = CheckUpdatesAfterStartupAsync(token);
     }
 

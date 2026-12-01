@@ -158,6 +158,8 @@ internal static class DockHost
         });
         DockInputHook.Start();
         TouchInputHook.Start();
+        ShellRestartWatcher.TaskbarRecreated += OnTaskbarRecreated;
+        ShellRestartWatcher.Start();
     }
 
     private static int _touchTraceRemaining = 160;
@@ -536,6 +538,11 @@ internal static class DockHost
     private static readonly SemaphoreSlim ApplyGate = new(1);
     private static bool _displayChangeQueued;
 
+    private static void OnTaskbarRecreated() => PostInput(() =>
+    {
+        if (App.Main?.IsExiting != true) Relayout();
+    });
+
     internal static void DisplayChanged()
     {
         if (_displayChangeQueued || App.Main?.IsExiting == true) return;
@@ -670,6 +677,7 @@ internal static class DockHost
 
     public static void Shutdown()
     {
+        ShellRestartWatcher.TaskbarRecreated -= OnTaskbarRecreated;
         TaskbarControl.Shutdown();
         CloseAll();
     }

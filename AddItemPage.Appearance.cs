@@ -7,6 +7,8 @@ namespace GameLocker;
 
 public sealed partial class AddItemPage
 {
+    private const double ColorSwatchMinWidth = 64;
+
     private bool _appearancePreviewReady;
     private int _appearanceColorColumns;
 
@@ -29,7 +31,13 @@ public sealed partial class AddItemPage
         var hasColors = ColorColumn.Visibility == Visibility.Visible;
         var hasControls = hasSize || hasColors;
         const double gap = 12;
-        var split = hasControls && width >= 440;
+        var controlsInsets = AppearanceControls.Padding.Left + AppearanceControls.Padding.Right
+            + AppearanceControls.BorderThickness.Left + AppearanceControls.BorderThickness.Right;
+        // 并排时给色板留出至少三列的空间。
+        var splitMinWidth = hasColors
+            ? 2 * (controlsInsets + 3 * ColorSwatchMinWidth + 2 * ColorGrid.ColumnSpacing) + gap
+            : 440;
+        var split = hasControls && width >= splitMinWidth;
         var cardWidth = split ? (width - gap) / 2 : width;
 
         var height = EditorContentHeight();
@@ -59,8 +67,7 @@ public sealed partial class AddItemPage
         Grid.SetColumnSpan(AppearancePreviewCard, split ? 1 : 2);
 
         if (!hasControls) return;
-        var controlsWidth = cardWidth - AppearanceControls.Padding.Left - AppearanceControls.Padding.Right
-            - AppearanceControls.BorderThickness.Left - AppearanceControls.BorderThickness.Right;
+        var controlsWidth = cardWidth - controlsInsets;
         var controlsHeight = !_isWidget ? height * 0.52
             : split ? height
             : height - previewHeight - 52 - gap;
@@ -100,12 +107,11 @@ public sealed partial class AddItemPage
     {
         var count = ColorGrid.Children.Count;
         var gap = ColorGrid.ColumnSpacing;
-        var columns = width >= 390 ? 5 : 2;
+        var columns = Math.Clamp((int)((width + gap) / (ColorSwatchMinWidth + gap)), 1, 5);
         var rows = (count + columns - 1) / columns;
         var cellWidth = (width - (columns - 1) * gap) / columns;
         var rowHeightBudget = (heightBudget - (rows - 1) * ColorGrid.RowSpacing) / rows;
         var cellHeight = Math.Clamp(Math.Min(rowHeightBudget, cellWidth * 0.62), 42, 58);
-        var fontSize = Math.Clamp(cellHeight * 0.29, 14, 16);
         if (columns != _appearanceColorColumns)
         {
             _appearanceColorColumns = columns;
@@ -123,7 +129,6 @@ public sealed partial class AddItemPage
             Grid.SetColumn(swatch, i % columns);
             Grid.SetRow(swatch, i / columns);
             swatch.Height = cellHeight;
-            swatch.FontSize = fontSize;
         }
     }
 

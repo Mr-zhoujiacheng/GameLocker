@@ -679,20 +679,18 @@
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
             <Setter Property="MinWidth" Value="0"/>
             <Setter Property="MinHeight" Value="0"/>
-            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontSize" Value="14"/>
             <Setter Property="Foreground" Value="#E6EEF8"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
                         <Grid x:Name="Root" Background="#14FFFFFF" CornerRadius="8"
                               BorderThickness="1" BorderBrush="#26FFFFFF">
-                            <Grid HorizontalAlignment="Center" ColumnDefinitions="Auto,Auto"
-                                  RowDefinitions="*,2*,*" ColumnSpacing="6">
-                                <Viewbox Grid.Row="1" Stretch="Uniform">
-                                    <Border Width="25" Height="22" CornerRadius="4" Background="{TemplateBinding Background}"
-                                            BorderBrush="#38FFFFFF" BorderThickness="1"/>
-                                </Viewbox>
-                                <ContentPresenter Grid.Row="1" Grid.Column="1" Content="{TemplateBinding Content}"
+                            <Grid HorizontalAlignment="Center" VerticalAlignment="Center" ColumnDefinitions="Auto,Auto"
+                                  ColumnSpacing="5" Margin="3,0">
+                                <Border Width="20" Height="18" CornerRadius="4" Background="{TemplateBinding Background}"
+                                        BorderBrush="#38FFFFFF" BorderThickness="1"/>
+                                <ContentPresenter Grid.Column="1" Content="{TemplateBinding Content}"
                                                   FontSize="{TemplateBinding FontSize}" Foreground="{TemplateBinding Foreground}"
                                                   VerticalAlignment="Center"/>
                             </Grid>
@@ -903,10 +901,10 @@
             </Button>
 
             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                <TextBlock x:Name="PageTitle" Text="添加快捷项" FontSize="23" FontWeight="Bold"
+                <TextBlock x:Name="PageTitle" FontSize="23" FontWeight="Bold"
                            Foreground="#F7F5FF" CharacterSpacing="60"
                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                <TextBlock x:Name="PageSubtitle" Text="NEW SHORTCUT" FontSize="9" Foreground="#9C8FD0"
+                <TextBlock x:Name="PageSubtitle" FontSize="9" Foreground="#9C8FD0"
                            CharacterSpacing="240" TextTrimming="CharacterEllipsis"/>
             </StackPanel>
 
@@ -944,30 +942,9 @@
             <Grid x:Name="FormHost">
                 <!-- 表单内容限宽居中：窗口变宽（全屏/居中模式）时保持与侧边栏下一致的排版 -->
                 <StackPanel x:Name="FormPanel" Spacing="16" HorizontalAlignment="Center">
-                        <!-- 卡片栈：一次只在前台放一张卡（基本 / 外观 / 专属 / 高级），后面的卡只露一条上边；
-                             左右滑动卡片、点右侧圆点、或手柄 A 在圆点上，都能自由切换 -->
+                        <!-- 分类内容一次显示一张卡，通过顶部页签、LT/RT 或滑动切换。 -->
                         <Grid x:Name="CardStack">
-                            <Border x:Name="CardBack" Margin="16,0,16,0" Height="40" VerticalAlignment="Top" Padding="16,0,16,0"
-                            CornerRadius="12,12,0,0" BorderThickness="1,1,1,0" BorderBrush="#33FFFFFF" >
-                                <Border.RenderTransform>
-                                    <TranslateTransform x:Name="CardBackTransform"/>
-                                </Border.RenderTransform>
-                                <Border.Background>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                        <GradientStop Color="#2E12161F" Offset="0"/>
-                                        <GradientStop Color="#1C101520" Offset="1"/>
-                                    </LinearGradientBrush>
-                                </Border.Background>
-                                <Grid>
-                                    <!-- 后卡只露出上沿：用另一页的标题当"背影"，一眼能看出下面压着一张卡 -->
-                                    <StackPanel Margin="0,9,0,0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
-                                        <Border Width="3" Height="14" CornerRadius="1.5" Background="#66BBD8FF" VerticalAlignment="Center"/>
-                                        <TextBlock x:Name="CardBackTitle" Text="外观" FontSize="15" FontWeight="SemiBold" Opacity="0.5"
-                                                   Foreground="#E6EEF8" VerticalAlignment="Center"/>
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
-                            <Border x:Name="CardFront" Margin="0,40,0,0" Padding="16" CornerRadius="12,12,0,0"
+                            <Border x:Name="CardFront" Margin="0,18,0,0" Padding="16" CornerRadius="12,12,0,0"
                                         BorderThickness="1,1,1,0" BorderBrush="#33FFFFFF" RenderTransformOrigin="0.5,0.5"
                                         ManipulationMode="System,TranslateX" ManipulationCompleted="OnCardSwipe">
                                 <Border.RenderTransform>
@@ -983,18 +960,10 @@
                                             <ThemeShadow/>
                                     </Border.Shadow>
                                     <StackPanel Spacing="14">
-                                            <Grid x:Name="CardHeading">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                                    <Border Width="3" Height="16" CornerRadius="1.5" Background="#BBD8FF" VerticalAlignment="Center"/>
-                                                    <TextBlock x:Name="CardTitle" Text="基本" Style="{StaticResource SectionTitleStyle}"/>
-                                                </StackPanel>
-                                                <StackPanel x:Name="PageDots" Grid.Column="1" Orientation="Horizontal" Spacing="6"
-                                                            VerticalAlignment="Center" HorizontalAlignment="Right"/>
-                                            </Grid>
+                                            <StackPanel x:Name="CardHeading" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                <Border Width="3" Height="16" CornerRadius="1.5" Background="#BBD8FF" VerticalAlignment="Center"/>
+                                                <TextBlock x:Name="CardTitle" Text="基本" Style="{StaticResource SectionTitleStyle}"/>
+                                            </StackPanel>
                                             <Grid x:Name="PageHost">
                                                 <StackPanel x:Name="PageBasic" Spacing="12">
                                                     <Grid x:Name="ProjectBasicCards" ColumnSpacing="12" RowSpacing="12">
@@ -2785,11 +2754,6 @@
                                             </Grid>
                                     </StackPanel>
                             </Border>
-                            <!-- 后卡露出带 = 「点它切到这张卡」：透明按钮只盖这一条，不进手柄导航 -->
-                            <Button x:Name="CardBackButton" VerticalAlignment="Top" HorizontalAlignment="Stretch"
-                                    Margin="16,0,16,0" Height="40" Background="Transparent" BorderThickness="0"
-                                    Padding="0" IsTabStop="False" Click="OnCardBackClick"
-                                    ToolTipService.ToolTip="点这里切到这张卡"/>
                         </Grid>
             </StackPanel>
             </Grid>

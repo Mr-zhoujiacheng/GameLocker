@@ -7,7 +7,7 @@ namespace GameLocker.Services;
 
 /// <summary>
 /// 页面级"选中框柔光"：在页面根 Grid 上盖一层不参与布局、不接收点击的 Canvas，
-/// 用多层白色圆环围着当前光标控件画出由内向外渐隐的光晕（和主页磁贴选中框同款）。
+/// 用多层圆环围着当前光标控件画出由内向外渐隐的光晕。
 /// 页面只需要在光标变化时调用 <see cref="Show"/> / <see cref="Hide"/>。
 /// </summary>
 internal sealed class SelectionGlow
@@ -31,10 +31,6 @@ internal sealed class SelectionGlow
         Compact
     }
 
-
-    /// <summary>光标描边的统一白色（页面自己的 CursorBrush 也用它，保证一致）</summary>
-    public static readonly SolidColorBrush CursorBrush =
-        new(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
 
     /// <summary>光标描边统一粗细（和主页磁贴选中框一致）</summary>
     public const double CursorThickness = 2.5;
@@ -66,6 +62,14 @@ internal sealed class SelectionGlow
 
     private readonly Canvas _layer = new() { IsHitTestVisible = false, IsTabStop = false };
     private readonly Border?[] _rings;
+    private Microsoft.UI.Xaml.Shapes.Path? _mechaFrame;
+    private Microsoft.UI.Xaml.Shapes.Path? _cyberFrame;
+    private Microsoft.UI.Xaml.Shapes.Path? _cyberRail;
+    private Microsoft.UI.Xaml.Shapes.Path? _arcadeFrame;
+    private bool _mechaStyle;
+    private bool _cyberStyle;
+    private bool _arcadeStyle;
+    private bool _compactStyle;
     private readonly double[] _thickness;
     private readonly byte[] _alpha;
     private FrameworkElement? _target;
@@ -77,6 +81,7 @@ internal sealed class SelectionGlow
     private double _radius = 8;
     /// <summary>光环颜色：页面默认白色；底栏等场景可指定蓝色</summary>
     private Windows.UI.Color _color = Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF);
+    private SolidColorBrush? _themeBrush;
     /// <summary>是否按滚动容器裁剪：底栏这种不滚动的容器要关掉，否则裁剪矩形算错会把光环整块裁没</summary>
     private bool _clipToScrollHost = true;
 
@@ -99,10 +104,13 @@ internal sealed class SelectionGlow
 
     /// <summary>在页面根 Grid 上挂一层光晕；根不是 Panel 时返回 null（页面自己判断）。</summary>
     public static SelectionGlow? Attach(Panel root, GlowProfile profile = GlowProfile.Full,
-        Windows.UI.Color? color = null, bool clipToScrollHost = true, FrameworkElement? viewport = null)
+        Windows.UI.Color? color = null, bool clipToScrollHost = true, FrameworkElement? viewport = null,
+        SolidColorBrush? themeBrush = null)
     {
         var glow = new SelectionGlow(profile);
         if (color is { } c) glow._color = c;
+        glow._themeBrush = themeBrush;
+        if (themeBrush is not null) glow._layer.Tag = new WeakReference<SelectionGlow>(glow);
         glow._clipToScrollHost = clipToScrollHost;
         glow._viewport = viewport;
         Grid.SetRowSpan(glow._layer, 99);
@@ -146,7 +154,7 @@ internal sealed class SelectionGlow
             rest = new RestThickness { Value = ReadThickness(target) };
             Rest.Add(target, rest);
         }
-        WriteThickness(target, new Thickness(CursorThickness));
+        WriteThickness(target, new Thickness(PageCursorThickness));
         Move();
     }
 
@@ -208,6 +216,25 @@ internal sealed class SelectionGlow
     /// <summary>滚动后由页面主动刷新一次（程序化滚动时 ViewChanged 可能早于布局，自己那次算出来还是旧位置）</summary>
     public void Refresh() => Move();
 
+    private double PageCursorThickness => _cyberStyle || _arcadeStyle ? 0 : _mechaStyle ? 1 : _compactStyle ? 1.5 : CursorThickness;
+
+    internal void SetPageStyle(Models.TileTheme theme)
+    {
+        var mecha = theme == Models.TileTheme.MechaWorkshop;
+        var cyber = theme == Models.TileTheme.Cyberpunk;
+        var arcade = theme == Models.TileTheme.PixelArcade;
+        var compact = theme is Models.TileTheme.BlackGold or Models.TileTheme.NightVoyage or Models.TileTheme.NeonCyber;
+        if (_mechaStyle == mecha && _cyberStyle == cyber && _arcadeStyle == arcade && _compactStyle == compact) return;
+        _mechaStyle = mecha;
+        _cyberStyle = cyber;
+        _arcadeStyle = arcade;
+        _compactStyle = compact;
+        if (_target is not null) WriteThickness(_target, new Thickness(PageCursorThickness));
+        _drawnBounds = null;
+        SetRingsVisible(false);
+        Move();
+    }
+
     public void Hide()
     {
         if (_target is not null)
@@ -228,6 +255,10 @@ internal sealed class SelectionGlow
 
     private void SetRingsVisible(bool visible)
     {
+        if (_mechaFrame is not null) _mechaFrame.Visibility = Visibility.Collapsed;
+        if (_cyberFrame is not null) _cyberFrame.Visibility = Visibility.Collapsed;
+        if (_cyberRail is not null) _cyberRail.Visibility = Visibility.Collapsed;
+        if (_arcadeFrame is not null) _arcadeFrame.Visibility = Visibility.Collapsed;
         foreach (var ring in _rings)
             if (ring is not null) ring.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -279,13 +310,50 @@ internal sealed class SelectionGlow
         _drawnBounds = rect;
         _drawnRadius = _radius;
 
-        for (var i = 0; i < _thickness.Length; i++)
+        if (_cyberStyle)
+        {
+            DrawCyberFocus(rect);
+            return;
+        }
+
+        if (_arcadeStyle)
+        {
+            if (_arcadeFrame is null)
+            {
+                _arcadeFrame = PixelArcadeVisuals.CreateCursor();
+                _layer.Children.Add(_arcadeFrame);
+            }
+            _arcadeFrame.Data = PixelArcadeVisuals.CursorGeometry(rect.Width, rect.Height);
+            Canvas.SetLeft(_arcadeFrame, rect.X);
+            Canvas.SetTop(_arcadeFrame, rect.Y);
+            _arcadeFrame.Visibility = Visibility.Visible;
+            return;
+        }
+
+        if (_mechaStyle)
+        {
+            if (_mechaFrame is null)
+            {
+                _mechaFrame = MechaConsole.CreateFocusFrame();
+                _layer.Children.Add(_mechaFrame);
+            }
+            MechaConsole.PositionFocusFrame(_mechaFrame, rect.Width, rect.Height);
+            Canvas.SetLeft(_mechaFrame, rect.X);
+            Canvas.SetTop(_mechaFrame, rect.Y);
+            _mechaFrame.Visibility = Visibility.Visible;
+            return;
+        }
+
+        var ringCount = _compactStyle ? 1 : _thickness.Length;
+        for (var i = 0; i < ringCount; i++)
         {
             var grow = _thickness[i];
             var ring = _rings[i] ??= new Border
             {
                 IsHitTestVisible = false,
-                BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(_alpha[i], _color.R, _color.G, _color.B))
+                BorderBrush = _themeBrush ?? new SolidColorBrush(
+                    Windows.UI.Color.FromArgb(_alpha[i], _color.R, _color.G, _color.B)),
+                Opacity = _themeBrush is null ? 1 : _alpha[i] / 255.0
             };
             if (ring.Parent is null) _layer.Children.Add(ring);
 
@@ -297,5 +365,28 @@ internal sealed class SelectionGlow
             Canvas.SetTop(ring, rect.Y - grow);
             ring.Visibility = Visibility.Visible;
         }
+    }
+
+    private void DrawCyberFocus(Rect rect)
+    {
+        if (_cyberFrame is null || _cyberRail is null)
+        {
+            _cyberFrame = new Microsoft.UI.Xaml.Shapes.Path
+            {
+                Stroke = new SolidColorBrush(CyberInventorySlot.FocusColor),
+                StrokeThickness = 1.75
+            };
+            _cyberRail = new Microsoft.UI.Xaml.Shapes.Path { Fill = new SolidColorBrush(CyberInventorySlot.ActiveRail) };
+            _layer.Children.Add(_cyberFrame);
+            _layer.Children.Add(_cyberRail);
+        }
+        _cyberFrame.Data = CyberInventorySlot.CreateFocusMarks(rect.Width, rect.Height);
+        _cyberRail.Data = CyberInventorySlot.CreateRail(rect.Width);
+        Canvas.SetLeft(_cyberFrame, rect.X);
+        Canvas.SetTop(_cyberFrame, rect.Y);
+        Canvas.SetLeft(_cyberRail, rect.X);
+        Canvas.SetTop(_cyberRail, rect.Y);
+        _cyberFrame.Visibility = Visibility.Visible;
+        _cyberRail.Visibility = Visibility.Visible;
     }
 }

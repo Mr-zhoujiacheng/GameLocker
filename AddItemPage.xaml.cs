@@ -49,8 +49,7 @@ public sealed record ProxyNodeOption(string Value, string Label, int Delay)
         new(Windows.UI.Color.FromArgb(0xFF, 0xE8, 0xB3, 0x3B));
     private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush SlowBrush =
         new(Windows.UI.Color.FromArgb(0xFF, 0xE8, 0x55, 0x55));
-    private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush UnknownBrush =
-        new(Windows.UI.Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF));
+    private static SolidColorBrush UnknownBrush => LauncherPageTheme.MutedInk;
 
     /// <summary>延迟文字：自动项留空，超时显示"—"</summary>
     public string DelayText => Value.Length == 0 ? "" : Delay > 0 ? $"{Delay} ms" : "—";
@@ -198,14 +197,6 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         MonitorMetric.TdpLimit, MonitorMetric.CpuBoost
     ];
 
-    // 胶囊选中/未选视觉（代码直设，不走 VisualState）
-    private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush SysChipOnBrush = MakeBrush(0x33, 0x2E, 0x6B, 0xE6);
-    private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush SysChipOffBrush = MakeBrush(0x0F, 0xFF, 0xFF, 0xFF);
-    private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush SysChipOnTextBrush = MakeBrush(0xFF, 0xFF, 0xFF, 0xFF);
-    private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush SysChipOffTextBrush = MakeBrush(0xE6, 0xEE, 0xF9);
-    private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush SysChipOnMarkBrush = MakeBrush(0xBB, 0xD8, 0xFF);
-    private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush SysChipOffMarkBrush = MakeBrush(0x59, 0xFF, 0xFF, 0xFF);
-
     // ---- 映射小组件的按键捕获状态（实现 ISettingsGamepad，MainWindow 据此转发原始手柄按键） ----
 
     /// <summary>是否处于映射按键捕获模式</summary>
@@ -310,7 +301,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     private readonly Microsoft.UI.Xaml.Media.SolidColorBrush LabelMappedBrush = MakeBrush(0xFF, 0xFF, 0xFF);
 
     // 手柄导航光标描边（白色 0xCC，与全局卡片式控件的光标高亮一致）
-    private readonly Microsoft.UI.Xaml.Media.SolidColorBrush CursorBrush = SelectionGlow.CursorBrush;
+    private readonly Microsoft.UI.Xaml.Media.SolidColorBrush CursorBrush = LauncherPageTheme.Accent;
     private SelectionGlow? _glow;
     /// <summary>电源参数卡片的默认描边（光标移走时恢复）</summary>
     private readonly Microsoft.UI.Xaml.Media.Brush _perfSeparateCardBorder;
@@ -331,7 +322,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         // 页面用手绘光标：控件被自动聚焦时不再画系统焦点框，避免两个框
         // （FocusWithRing 指定的光标控件与文本输入框仍保留焦点框）
         FocusRing.Attach(this);
-        if (Content is Panel root) _glow = SelectionGlow.Attach(root, SelectionGlow.GlowProfile.Compact);
+        if (Content is Panel root) _glow = SelectionGlow.Attach(root, SelectionGlow.GlowProfile.Compact, themeBrush: LauncherPageTheme.Accent);
         _dockAdd = PendingDockAdd;
         PendingDockAdd = false;
         _perfSeparateCardBorder = PerfSeparateCard.BorderBrush;
@@ -342,10 +333,13 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         KeyDown += (_, _) => _suppressDirty = false;
         // 触屏滚动指示条：滚动与尺寸变化时重算；滚动停下后再把光标光晕贴一次
         FormScroll.ViewChanged += (_, _) => OnFormScrollChanged();
+        HintBar.CanTapHeaderHint = key => _browsing || (_isWidget && key is "LB" or "RB");
         HintBar.HintTapped += key =>
         {
             if (_browsing)
                 HandleBrowse(Controls.GamepadHintBar.ToGamepadButtons(key));
+            else if (_isWidget && (key is "LB" or "RB"))
+                HandleForm(Controls.GamepadHintBar.ToGamepadButtons(key));
         };
         _sysOptBoxes = [SysOptSettings, SysOptThisPc, SysOptVolume, SysOptBrightness, SysOptWifi, SysOptBluetooth, SysOptHotspot, SysOptNightLight];
         _sysOptMarks = [SysOptSettingsMark, SysOptThisPcMark, SysOptVolumeMark, SysOptBrightnessMark, SysOptWifiMark, SysOptBluetoothMark, SysOptHotspotMark, SysOptNightLightMark];
@@ -443,7 +437,6 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         Loaded += (_, _) => LayoutForm();
     }
 
-    private const double InlineEditHeaderMinWidth = 430;
 
     /// <summary>按视口宽度重排表单、页签和保存栏。</summary>
     private void LayoutForm()
@@ -455,7 +448,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         FormHost.Width = avail;
         FormPanel.Spacing = avail < 520 ? 12 : 16;
         FormPanel.Width = avail;
-        LayoutEditHeader(FormPanel.Width);
+        EditHeader.Width = FormPanel.Width;
         LayoutAppearance(FormPanel.Width);
         LayoutProjectSettings(FormPanel.Width);
         EditPageNavigation.Width = FormPanel.Width;
@@ -477,18 +470,6 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             : FolderRadio.IsChecked == true
                 ? ("文件夹路径", @"例如 C:\Games")
                 : ("程序路径", @"例如 C:\Games\Game.exe");
-    }
-
-    private void LayoutEditHeader(double width)
-    {
-        EditHeader.Width = width;
-        var stacked = width < InlineEditHeaderMinWidth;
-        Grid.SetRow(EditHeaderHints, stacked ? 1 : 0);
-        Grid.SetColumn(EditHeaderHints, stacked ? 0 : 2);
-        Grid.SetColumnSpan(EditHeaderHints, stacked ? 3 : 1);
-        EditHeader.RowSpacing = stacked ? 4 : 0;
-        EditHeaderHints.HorizontalAlignment = stacked ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-        EditHeaderHints.MaxWidth = stacked ? width : 300;
     }
 
     // ---- 程序路径行拖放（T7）：把 exe / 文件夹直接拖进来当启动目标 ----
@@ -717,7 +698,9 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
                 list.Add(BackupFolderButton);
                 list.Add(OpenBackupFolderButton);
             }
-            if (BackupCloudPanel.Visibility == vis) list.Add(CloudSettingsButton);
+            if (BackupCloudPanel.Visibility == vis)
+                list.AddRange([TianyiProviderRadio, BaiduProviderRadio, CloudLoginButton, CloudLogoutButton,
+                    CloudTestButton, CloudRootBox, CloudSaveButton]);
             list.Add(Keep3Radio);
             list.Add(Keep5Radio);
             list.Add(Keep10Radio);
@@ -827,7 +810,8 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     {
         foreach (var control in _formControls)
         {
-            if (!_dirtyHooked.Add(control)) continue;
+            if (ReferenceEquals(control, CloudRootBox) || ReferenceEquals(control, TianyiProviderRadio)
+                || ReferenceEquals(control, BaiduProviderRadio) || IsCloudBackupAction(control) || !_dirtyHooked.Add(control)) continue;
             switch (control)
             {
                 case TextBox tb: tb.TextChanged += (_, _) => MarkDirty(); break;
@@ -1010,10 +994,8 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         }
     }
 
-    private static readonly SolidColorBrush UnsavedChangesBrush =
-        new(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xD2, 0x80));
-    private static readonly SolidColorBrush SavedChangesBrush =
-        new(Windows.UI.Color.FromArgb(0xFF, 0xBB, 0xD8, 0xFF));
+    private static SolidColorBrush UnsavedChangesBrush => LauncherPageTheme.Warning;
+    private static SolidColorBrush SavedChangesBrush => LauncherPageTheme.Accent;
 
     /// <summary>页面容器（卡片栈的一页一张内容）</summary>
     private StackPanel[] PageBodies => [PageBasic, SectionExtraBody, SectionAdvancedBody, SectionLookBody];
@@ -1292,10 +1274,10 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     /// 该自定义模板下 VisualState 的 Setter 实测不生效，改为代码直设。</summary>
     private static void ApplySysChipVisual(ToggleButton chip, FontIcon mark, bool on)
     {
-        chip.Background = on ? SysChipOnBrush : SysChipOffBrush;
-        chip.Foreground = on ? SysChipOnTextBrush : SysChipOffTextBrush;
+        chip.Background = on ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface;
+        chip.Foreground = LauncherPageTheme.Ink;
         mark.Glyph = on ? "\uE73E" : "\uE711";
-        mark.Foreground = on ? SysChipOnMarkBrush : SysChipOffMarkBrush;
+        mark.Foreground = on ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
     }
 
     /// <summary>系统小组件：把勾选结果读成位掩码（0 = 一个都没勾）</summary>
@@ -1683,15 +1665,12 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+        LauncherPageTheme.ApplyPopup(WidgetChoiceOverlay);
         _appearancePreviewReady = false;
         _formIndex = 0;
         _suppressDirty = true;   // 下面填表过程不算"用户改动"
         _dirty = false;
         _pageSwitchedByUser = false;   // 每次进来都从第一张卡开始（外观留在后面）
-        // 弹窗提示条始终使用可点按的胶囊样式（表单、浏览两种模式保持一致）
-        HintBar.TouchMode = true;
-        HintBar.SetHints("DPAD:选择|A:确认/切换|B:返回");
-
         if (e.Parameter is LaunchItem item)
         {
             InitForEdit(item);
@@ -1765,6 +1744,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             KindColumn.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
         }
         ApplyPageTitle();
+        UpdateFormHints();
         _appearancePreviewReady = true;
         if (_editing is { Kind: LaunchKind.Widget, WidgetKind: WidgetKind.Photos })
             SlideshowService.CurrentChanged += OnAppearancePhotoChanged;
@@ -1787,6 +1767,12 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     }
 
     // ---- 表单模式 ----
+
+    private void UpdateFormHints()
+    {
+        HintBar.TouchMode = true;
+        HintBar.SetHints(_isWidget ? "DPAD:选择|A:确认|B:返回" : "DPAD:选择|A:确认/切换|B:返回");
+    }
 
     private void HandleForm(GamepadButtons b)
     {
@@ -1812,6 +1798,9 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             if (!isDPad) return;
             EndTextEditing(focusCursor: false);   // 退出编辑后继续走下面的方向导航
         }
+
+        if (_isWidget && b.HasFlag(GamepadButtons.LeftShoulder)) { ScrollWidgetForm(-1); return; }
+        if (_isWidget && b.HasFlag(GamepadButtons.RightShoulder)) { ScrollWidgetForm(1); return; }
 
         if (b.HasFlag(GamepadButtons.DPadUp)) MoveRow(-1);
         else if (b.HasFlag(GamepadButtons.DPadDown)) MoveRow(1);
@@ -1842,12 +1831,22 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         if (focusCursor && _formIndex >= 0 && _formIndex < _formControls.Length) FocusForm(_formIndex);
     }
 
-    private void MoveForm(int delta)
+    private bool MoveForm(int delta)
     {
         var next = Math.Clamp(_formIndex + delta, 0, _formControls.Length - 1);
-        if (next == _formIndex) return;
+        if (next == _formIndex) return false;
         _formIndex = next;
         FocusForm(next);
+        return true;
+    }
+
+    private void ScrollWidgetForm(int direction)
+    {
+        if (!_isWidget || direction == 0 || FormScroll.ViewportHeight <= 0) return;
+        // 相邻视口留一点重叠，长说明可以连续读下去。
+        var current = FormScroll.VerticalOffset;
+        var offset = Math.Clamp(current + direction * FormScroll.ViewportHeight * 0.8, 0, FormScroll.ScrollableHeight);
+        if (Math.Abs(offset - current) > 0.5) FormScroll.ChangeView(null, offset, null, true);
     }
 
     /// <summary>上下：按方向取最近控件</summary>
@@ -1860,13 +1859,17 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     /// 方向最近邻导航（实时取控件在页面中的实际矩形，滚动/缩放后依然准确）：
     /// 只在移动方向一侧的控件里，按"边缘推进距离 + 侧向错开量"取最近者。
     /// 不用中心点距离——新版面两列宽窄不一，中心距离会把旁边更宽的控件算远、跳过紧邻的小控件。
-    /// 找不到候选时可向下落到保存按钮。
+    /// 组件设置没有可选项时，上下键继续滚动说明文字。
     /// </summary>
     private void MoveDirection(int dx, int dy)
     {
-        if (_formControls.Length == 0) return;
+        if (_formControls.Length == 0) { ScrollWidgetForm(dy); return; }
 
-        if (!TryRect(_formControls[_formIndex], out var cr)) { MoveForm(dx != 0 ? dx : dy); return; }
+        if (!TryRect(_formControls[_formIndex], out var cr))
+        {
+            if (!MoveForm(dx != 0 ? dx : dy)) ScrollWidgetForm(dy);
+            return;
+        }
 
         var curX = cr.X + cr.Width / 2;
         var curY = cr.Y + cr.Height / 2;
@@ -1916,7 +1919,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
 
         if (best >= 0) { _formIndex = best; FocusForm(best); return; }
 
-        // 找不到候选就停在原地（保存按钮不在导航序列里）
+        ScrollWidgetForm(dy);
     }
 
 
@@ -2172,7 +2175,14 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     private void ActivateForm()
     {
         if (_formControls.Length == 0) return;
-        switch (_formControls[_formIndex])
+        var control = _formControls[_formIndex];
+        // 翻看说明后，先找回滚出视口的选中项，避免在看不见按钮时误执行操作。
+        if (_isWidget && !IsFormControlInView(control))
+        {
+            EnsureVisible(control, alignFirstToTop: false);
+            return;
+        }
+        switch (control)
         {
             case TextBox tb:
                 BeginTextEditing();           // B 只退出输入，不退出页面
@@ -2326,9 +2336,8 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             case Button btn when ReferenceEquals(btn, ProxyCoreUpdateButton):
                 OnProxyCoreUpdateClick(btn, new RoutedEventArgs());
                 break;
-            case Button btn when ReferenceEquals(btn, CloudSettingsButton):
-                // 游戏存档：A 键跳到 设置 → 云端备份 配置 天翼云
-                App.Main?.NavigateSettings(typeof(CloudPage));
+            case Button btn when IsCloudBackupAction(btn):
+                ActivateCloudBackupAction(btn);
                 break;
             // 性能监控：悬浮条大小 −/+ 各调一档
             case Button btn when ReferenceEquals(btn, MonSizeMinus):
@@ -2514,16 +2523,34 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         }
     }
 
-    /// <summary>把控件滚动到可视区，并保留上下文：上方留 44px 余量（保证分组标题/说明不在视野外），
-    /// 下方留 8px；光标在首个控件时整页滚回顶部、在页脚保存按钮时滚到底（与外观页同款行为），
-    /// 目标偏移钳在可滚动范围并关闭滚动动画——方向键连发时不会丢滚动请求。</summary>
-    private void EnsureVisible(Control c)
+    private bool IsFormControlInView(Control control)
+    {
+        var target = FormNavigationTarget(control);
+        if (!IsEffectivelyShown(target) || target.ActualHeight <= 0 || FormScroll.ViewportHeight <= 0) return false;
+        try
+        {
+            var top = target.TransformToVisual(FormScroll).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+            return top < FormScroll.ViewportHeight && top + target.ActualHeight > 0;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>把选中项和它附近的内容滚入可视区，选中首项时滚回表单顶部。</summary>
+    private void EnsureVisible(Control c, bool alignFirstToTop = true)
     {
         try
         {
-            // 首个/末个控件：直接滚到顶/底，避免"往下走了再往上回不到上方"
-            if (_formIndex == 0) { FormScroll.ChangeView(null, 0, null, true); return; }
-            SelectionGlow.ScrollIntoView(FormScroll, FormNavigationTarget(c), topMargin: 44);
+            if (alignFirstToTop && _formIndex == 0) { FormScroll.ChangeView(null, 0, null, true); return; }
+            var target = FormNavigationTarget(c);
+            // 空间足够时，备份卡片上的按钮、说明和状态一并进入视口。
+            if ((ReferenceEquals(c, OptiRestoreCombo) || ReferenceEquals(c, OptiRestoreButton)
+                || ReferenceEquals(c, OptiOpenFolderButton)) && OptiBackupCard.ActualHeight > 0
+                && OptiBackupCard.ActualHeight + 52 <= FormScroll.ViewportHeight)
+                target = OptiBackupCard;
+            SelectionGlow.ScrollIntoView(FormScroll, target, topMargin: 44);
         }
         catch { }
     }
@@ -3633,15 +3660,26 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     {
         if (OptiRestoreCombo.Items.Count == 0)
         {
-            OptiRestoreStatus.Text = "没有可还原的备份";
+            ShowOptiRestoreResult("没有可还原的备份");
             return;
         }
         var key = OptiComboValue(OptiRestoreCombo);
         var result = OptiScalerService.Restore(key);
         RefreshOptiBackups();
         // 还原成功后该备份目录会被删除；Refresh 在无备份时会写"暂无备份"，这里以还原结果为准
-        OptiRestoreStatus.Text = OptiRestoreCombo.Items.Count == 0
-            ? $"{result}（没有其他备份了）" : result;
+        ShowOptiRestoreResult(OptiRestoreCombo.Items.Count == 0
+            ? $"{result}（没有其他备份了）" : result);
+    }
+
+    private void ShowOptiRestoreResult(string text)
+    {
+        OptiRestoreStatus.Text = text;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (_browsing || _pageSwitching || OptiRestoreStatus.XamlRoot is null || !IsEffectivelyShown(OptiRestoreStatus)) return;
+            FormScroll.UpdateLayout();
+            SelectionGlow.ScrollIntoView(FormScroll, OptiRestoreStatus);
+        });
     }
 
     /// <summary>刷新"已备份的游戏"下拉：按时间倒序，优先保持当前选中；没有备份时禁用下拉并给提示</summary>
@@ -3663,35 +3701,6 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     }
 
     private void OnOptiOpenFolderClick(object sender, Microsoft.UI.Xaml.RoutedEventArgs e) => OptiScalerService.OpenFolder();
-
-    // 备份方式切换：本地面板 / 云端面板互换（云端面板只展示 天翼云 配置状态）
-    private void OnBackupModeChanged(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
-    {
-        if (BackupCloudPanel is null) return; // XAML 解析阶段（IsChecked="True" 触发）此时控件尚未创建
-        UpdateBackupPanels();
-        RebuildFormControls();
-    }
-
-    /// <summary>按当前备份方式切换面板，并刷新云端（天翼云）配置状态</summary>
-    private void UpdateBackupPanels()
-    {
-        var cloud = BackupCloudRadio.IsChecked == true;
-        var visible = Microsoft.UI.Xaml.Visibility.Visible;
-        var collapsed = Microsoft.UI.Xaml.Visibility.Collapsed;
-        BackupLocalPanel.Visibility = cloud ? collapsed : visible;
-        BackupCloudPanel.Visibility = cloud ? visible : collapsed;
-
-        var name = CloudBackupProvider.DisplayName;
-        CloudStateText.Text = !CloudBackupProvider.IsSignedIn
-            ? $"{name}未登录（无法云端备份）"
-            : $"{name}：{CloudBackupProvider.AccountName} → {CloudBackupProvider.RootFolder}";
-        CloudHintText.Text = $"备份会上传到{(name == "百度网盘" ? "百度网盘" : "天翼云盘")}；" +
-            "请先打开上方「云端备份设置」，用对应网盘 App 扫码登录。";
-    }
-
-    // 游戏存档编辑：「打开云端备份设置」跳到 设置 → 云端备份
-    private void OnCloudSettingsClick(object sender, Microsoft.UI.Xaml.RoutedEventArgs e) =>
-        App.Main?.NavigateSettings(typeof(CloudPage));
 
     /// <summary>打开当前编辑中的备份目标目录（按未保存的方式/文件夹选择计算，不写回配置）</summary>
     private void OpenBackupFolder()
@@ -3909,7 +3918,6 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             var source = GamepadService.Describe(zone.Button);
             var name = mapped ? $"{source} → {TargetTextOf(mapping!)}" : source;
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(zone.Hit, name);
-            ToolTipService.SetToolTip(zone.Hit, name);
         }
 
         RefreshGamepadMapLayout();
@@ -4213,6 +4221,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         _appearancePreviewReady = false;
         SlideshowService.CurrentChanged -= OnAppearancePhotoChanged;
         CloseWidgetChoice(restoreFocus: false);
+        SetCloudBackupActive(false);
         _optiCaptureUpdateCancellation?.Cancel();
         _mappingCapturing = false;
         _captureMapping = null;
@@ -4355,9 +4364,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         FooterBar.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
         RefreshPages();
         ApplyPageTitle();
-        // 弹窗提示条始终使用可点按的胶囊样式（表单、浏览两种模式保持一致）
-        HintBar.TouchMode = true;
-        HintBar.SetHints("DPAD:选择|A:确认/切换|B:返回");
+        UpdateFormHints();
         FocusForm(_formIndex);
     }
 

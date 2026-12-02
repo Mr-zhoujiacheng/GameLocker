@@ -12,25 +12,39 @@ public enum DockSide
     Center
 }
 
-/// <summary>磁贴主题：彩色（强调色纯色块，圆角）/ 液态玻璃（通透玻璃卡片 + accent 描边，圆角）/
-/// 金属拉丝（横向拉丝纹理 + 工业风，微直角）/ 像素街机（硬色块 + 内阴影凸起，直角）</summary>
+/// <summary>启动器外观中的磁贴主题。</summary>
 public enum TileTheme
 {
-    Colorful,
-    NeonCyber,
-    MetalBrushed,
-    PixelArcade
+    NeonCyber = 1,
+    MechaWorkshop = 4,
+    WarmPaper = 6,
+    NightVoyage = 7,
+    SilverMist = 8,
+    BlackGold = 9,
+    PixelArcade = 10,
+    Cyberpunk = 11
 }
 
-/// <summary>磁贴主题兼容读取：旧配置里已删除的主题值（纯黑/全息/亚克力/极光/蒸汽波/线框/拟物）
-/// 自动回退为彩色，避免整份设置 JSON 因未知枚举值反序列化失败而被重置。</summary>
+/// <summary>迁移已移除的主题，保留同一配置文件的其他设置。</summary>
 public sealed class TileThemeCompatConverter : JsonConverter<TileTheme>
 {
-    public override TileTheme Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
-        reader.TokenType == JsonTokenType.String
-        && Enum.TryParse(reader.GetString(), out TileTheme value)
-            ? value
-            : TileTheme.Colorful;
+    public override TileTheme Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            var name = reader.GetString()?.Trim();
+            if (name == "GraphiteMatte") return TileTheme.MechaWorkshop;
+            if (name == "Blueprint") return TileTheme.SilverMist;
+            if (name is "CocoaCeramic" or "SunsetEnamel") return TileTheme.BlackGold;
+            if (name is "TacticalTerminal" or "AdventureJournal") return TileTheme.Cyberpunk;
+            if (Enum.TryParse(name, out TileTheme value) && Enum.IsDefined(value)) return value;
+        }
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var id) &&
+            Enum.IsDefined((TileTheme)id)) return (TileTheme)id;
+
+        reader.Skip();
+        return TileTheme.MechaWorkshop;
+    }
 
     public override void Write(Utf8JsonWriter writer, TileTheme value, JsonSerializerOptions options) =>
         writer.WriteStringValue(value.ToString());
@@ -162,11 +176,11 @@ public class AppSettings
     /// <summary>主页总页数（含主主页；副页块在添加方式（X 键）里新增，主页用 LT/RT 循环切换）</summary>
     public int HomePageCount { get; set; } = 1;
 
-    /// <summary>磁贴主题（彩色 / 液态玻璃 / 金属拉丝 / 像素街机）；旧主题值读取时自动回退彩色</summary>
+    /// <summary>当前磁贴主题。</summary>
     [JsonConverter(typeof(TileThemeCompatConverter))]
-    public TileTheme TileTheme { get; set; } = TileTheme.Colorful;
+    public TileTheme TileTheme { get; set; } = TileTheme.MechaWorkshop;
 
-    /// <summary>磁贴圆角样式：未设置时按主题默认（彩色/液态玻璃=圆角，金属拉丝=微直角，像素街机=直角）</summary>
+    /// <summary>磁贴形状，未设置时使用主题默认样式。</summary>
     public TileCorner? TileCornerShape { get; set; }
 
     /// <summary>磁贴透明度（0.3~1.0，1 为完全不透明）</summary>
@@ -316,7 +330,7 @@ public class AppSettings
     public string NotificationSeenTime { get; set; } = "";
 
     /// <summary>窗口背景颜色（#RRGGBB 十六进制）</summary>
-    public string BackgroundColor { get; set; } = "#202020";
+    public string BackgroundColor { get; set; } = LauncherAppearance.MechaBackground;
 
     /// <summary>玻璃（Acrylic 磨砂）效果，可与背景颜色叠加</summary>
     public bool GlassEffect { get; set; } = true;

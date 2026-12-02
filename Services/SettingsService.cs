@@ -42,8 +42,7 @@ public static class SettingsService
             }
 
             using var document = JsonDocument.Parse(original);
-            var loaded = ParseSettings(document.RootElement);
-            var changed = false;
+            var loaded = ParseSettings(document.RootElement, out var changed);
             // 旧默认（单 Start）升级为 Start+Select，避免老配置继续用旧快捷键
             if (loaded.FullscreenCombo == GamepadButtons.Menu)
             {
@@ -106,15 +105,17 @@ public static class SettingsService
         var saved = ConfigurationFile.Read(FilePath);
         if (saved is null) return null;
         using var document = JsonDocument.Parse(saved);
-        return ParseSettings(document.RootElement);
+        return ParseSettings(document.RootElement, out _);
     }
 
-    private static AppSettings ParseSettings(JsonElement root)
+    private static AppSettings ParseSettings(JsonElement root, out bool appearanceMigrated)
     {
         var settings = root.Deserialize<AppSettings>(Options);
         if (settings is null || settings.AcProfile is null || settings.BatteryProfile is null
             || settings.SharedProfile is null || settings.CoreParkingOriginals is null)
             throw new JsonException("设置结构无效");
+
+        appearanceMigrated = LauncherAppearance.MigrateWindowColor(settings, root);
         return settings;
     }
 
@@ -172,7 +173,7 @@ public static class SettingsService
                 if (original is not null)
                 {
                     using var document = JsonDocument.Parse(original);
-                    ParseSettings(document.RootElement);
+                    ParseSettings(document.RootElement, out _);
                 }
             }
             catch (Exception ex)

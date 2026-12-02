@@ -9,13 +9,13 @@ namespace GameLocker;
 
 /// <summary>
 /// 设置主页：左右侧边栏单列，居中/全屏双列分类卡片（常规 / 外观 / 顶栏 / 控制 / 抽屉 / 关于）。
-/// 云端备份不在此列出，只能从「游戏存档小组件」编辑页进入 CloudPage。
+/// 云端备份设置位于「游戏存档」组件编辑页。
 /// 手柄：方向跟随列数移动光标，A=进入子页，View(Select)/B=返回主页。
 /// </summary>
 public sealed partial class SettingsPage : Page, ISettingsGamepad
 {
     /// <summary>卡片顺序与 OpenCategory 的分支编号一致（0=常规 … 7=底栏）</summary>
-    private Control[] _cards = [];
+    private Button[] _cards = [];
     private int _index;
     private bool _ready;
     private bool _openingCategory;
@@ -27,7 +27,7 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
         InitializeComponent();
         // 分类卡片用手绘白框当光标：子控件拿到焦点时不再画系统焦点框（避免两个框）
         FocusRing.Attach(this);
-        if (Content is Panel root) _glow = SelectionGlow.Attach(root);
+        if (Content is Panel root) _glow = SelectionGlow.Attach(root, themeBrush: LauncherPageTheme.Accent);
         _cards = [GeneralCard, AppearanceCard, SystemCard, ControlCard, DrawerCard, AboutCard];
         foreach (var card in _cards) card.UseSystemFocusVisuals = false;
         // 选中上浮作用在 RenderTransform 上，不影响卡片排布
@@ -48,6 +48,8 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
         var avail = CategoryScroll.ViewportWidth;   // 已扣除 ScrollViewer 的 Padding
         if (avail <= 0) return;
         _twoColumn = App.Main?.IsWideOverlay != false;
+        var gold = SettingsService.Current.TileTheme == Models.TileTheme.BlackGold;
+        CategoryPanel.RowSpacing = gold ? 9 : 12;
         CategoryPanel.ColumnDefinitions[1].Width = _twoColumn
             ? new GridLength(1, GridUnitType.Star)
             : new GridLength(0);
@@ -59,6 +61,8 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
             CategoryPanel.RowDefinitions.RemoveAt(CategoryPanel.RowDefinitions.Count - 1);
         for (var i = 0; i < _cards.Length; i++)
         {
+            if (gold) _cards[i].MinHeight = 68;
+            else _cards[i].ClearValue(MinHeightProperty);
             Grid.SetRow(_cards[i], _twoColumn ? i / 2 : i);
             Grid.SetColumn(_cards[i], _twoColumn ? i % 2 : 0);
         }
@@ -118,12 +122,15 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
     private void UpdateCursor()
     {
         if (_cards.Length == 0) return;
+        var cyber = SettingsService.Current.TileTheme == Models.TileTheme.Cyberpunk;
+        var idle = LauncherPageTheme.MaterialCardEdge ?? new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         for (var i = 0; i < _cards.Length; i++)
         {
             var on = i == _index;
-            _cards[i].BorderBrush = on ? SelectionGlow.CursorBrush
-                : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            AnimateLift(_cards[i], on ? -3 : 0);
+            GameThemeVisuals.ApplyCyberCategoryFrame(_cards[i], cyber, on);
+            _cards[i].BorderBrush = on ? LauncherPageTheme.Accent : idle;
+            AnimateLift(_cards[i], on && SettingsService.Current.TileTheme is not
+                (Models.TileTheme.MechaWorkshop or Models.TileTheme.BlackGold or Models.TileTheme.Cyberpunk or Models.TileTheme.PixelArcade) ? -3 : 0);
         }
         _glow?.Show(_cards[_index]);
         FocusRing.HideCurrent(XamlRoot);

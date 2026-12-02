@@ -35,36 +35,16 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
     private const int BasicFocus = 4;
     private readonly ScrollingScrollOptions _scrollOptions = new(ScrollingAnimationMode.Disabled);
 
-    private readonly Brush _cardIdleBg = CardGradient(0x22, 0x33);
-    private readonly Brush _cardFocusBg = CardGradient(0x2E, 0x4D);
-    private readonly Brush _lineIdle = new SolidColorBrush(Windows.UI.Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
-    private readonly Brush _lineFocus = SelectionGlow.CursorBrush;
+    private readonly Brush _lineIdle = LauncherPageTheme.Border;
+    private readonly Brush _lineFocus = LauncherPageTheme.Accent;
     private SelectionGlow? _glow;
-
-    /// <summary>卡片底色：白→浅灰竖向渐变（与关于页同一套灰阶）</summary>
-    private static LinearGradientBrush CardGradient(byte topAlpha, byte bottomAlpha) => new()
-    {
-        StartPoint = new Windows.Foundation.Point(0, 0),
-        EndPoint = new Windows.Foundation.Point(0, 1),
-        GradientStops =
-        {
-            new GradientStop
-            {
-                Color = Windows.UI.Color.FromArgb(topAlpha, 0xFF, 0xFF, 0xFF), Offset = 0
-            },
-            new GradientStop
-            {
-                Color = Windows.UI.Color.FromArgb(bottomAlpha, 0xB7, 0xE6, 0xB0), Offset = 1
-            }
-        }
-    };
 
     public KeybindPage()
     {
         InitializeComponent();
         // 快捷映射卡片用手绘白框当光标：子控件（捕获按钮）拿到焦点时不再画系统焦点框
         FocusRing.Attach(this);
-        if (Content is Panel root) _glow = SelectionGlow.Attach(root, viewport: PageScroller);
+        if (Content is Panel root) _glow = SelectionGlow.Attach(root, viewport: PageScroller, themeBrush: LauncherPageTheme.Accent);
         CaptureText.Text = GamepadService.Describe(SettingsService.Current.SummonCombo);
         KeyCaptureText.Text = KeySendService.MappingLabel(0, SettingsService.Current.KeyboardSummonKey,
             SettingsService.Current.KeyboardSummonMods);
@@ -284,7 +264,7 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
         {
             var on = i == _focus;
             _cards[i].BorderBrush = on ? _lineFocus : _lineIdle;
-            _cards[i].Background = on ? _cardFocusBg : _cardIdleBg;
+            _cards[i].Background = on ? LauncherPageTheme.AccentTint : LauncherPageTheme.Card;
         }
         if (_focus >= 0 && _focus < _cards.Length) _glow?.Show(_cards[_focus]);
         else _glow?.Hide();

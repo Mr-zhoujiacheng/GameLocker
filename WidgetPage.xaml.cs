@@ -218,9 +218,6 @@ public sealed partial class WidgetPage : Page
     /// <summary>性能控制预览引用（后台刷新电源状态后更新档位读数）</summary>
     private TileStyle.PerformanceTileRefs? _perfPreviewRefs;
 
-    /// <summary>每张卡片的说明文案：从 XAML 的 ToolTip 读一次后清空 ToolTip（避免选中时弹小提示），说明改为显示在顶栏居中位置</summary>
-    private readonly Dictionary<Button, string> _descByCard = [];
-
     /// <summary>与 _formControls 同序的组件类型，用来在"从底栏添加"时隐藏不支持的类型。</summary>
     private static readonly WidgetKind[] CardKinds =
     [
@@ -250,7 +247,7 @@ public sealed partial class WidgetPage : Page
         InitializeComponent();
         // 卡片用自绘圆角光标；仍可聚焦以支持键盘和手柄输入。
         FocusRing.Attach(this);
-        if (Content is Panel root) _glow = SelectionGlow.Attach(root);
+        if (Content is Panel root) _glow = SelectionGlow.Attach(root, themeBrush: LauncherPageTheme.Accent);
         _dockAdd = PendingDockAdd;
         PendingDockAdd = false;
         _formControls = [MusicWidgetCard, PhotoWidgetCard, WeatherWidgetCard, MappingWidgetCard, TrainerWidgetCard, BackupWidgetCard, GamepadMapWidgetCard, OptiScalerWidgetCard, RecycleBinWidgetCard, ForegroundWidgetCard, SystemWidgetCard, PerformanceWidgetCard, DownloadModeWidgetCard, MonitorWidgetCard, FileTransferWidgetCard, LosslessScalWidgetCard, KeyboardWidgetCard, ClashWidgetCard, WallpaperWidgetCard, ScreenTranslateWidgetCard];
@@ -269,7 +266,7 @@ public sealed partial class WidgetPage : Page
             _formControls = visible.ToArray();
         }
 
-        // 说明条：有文案才显示（"已在主页"之类的提示也走这里），没文案时不留空条
+        // 状态条仅在添加操作需要反馈时显示。
         SelDescText.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) =>
         {
             DescBar.Visibility = string.IsNullOrEmpty(SelDescText.Text) ? Visibility.Collapsed : Visibility.Visible;
@@ -277,12 +274,7 @@ public sealed partial class WidgetPage : Page
 
         // 每张卡片：包框并挂"可多个"角标（不再垫错位堆叠卡）
         foreach (var c in _formControls.OfType<Button>())
-        {
-            _descByCard[c] = ToolTipService.GetToolTip(c) as string ?? "";
-            ToolTipService.SetToolTip(c, null);
             WrapStack(c);
-        }
-
 
         // 磁贴式自适应：窗口宽度变化（侧边栏 ↔ 全屏/居中）时按可用宽度重排列数
         FormScroll.SizeChanged += (_, _) => LayoutCards();
@@ -318,34 +310,31 @@ public sealed partial class WidgetPage : Page
         grid.Children.Add(new Border
         {
             BorderThickness = new Thickness(1),
-            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)),
+            BorderBrush = LauncherPageTheme.Border,
             CornerRadius = b.CornerRadius,
             Background = fill,
             Padding = new Thickness(10),
             Child = content
         });
 
-        // 可重复添加的组件：右上角类型色"可多个"胶囊（类型色取自卡片渐变的末端色）
+        // 可重复添加的组件在右上角显示主题色胶囊。
         if (b.Tag as string is "mapping" or "gamepadmap")
         {
-            var stops = (fill as LinearGradientBrush)?.GradientStops;
-            var accent = stops is { Count: > 1 } ? stops[stops.Count - 1].Color
-                : Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF);
             grid.Children.Add(new Border
             {
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Top,
                 Margin = new Thickness(0, 9, 9, 0),
                 CornerRadius = new CornerRadius(8),
-                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x3C, accent.R, accent.G, accent.B)),
+                Background = LauncherPageTheme.AccentTint,
                 BorderThickness = new Thickness(1),
-                BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x66, accent.R, accent.G, accent.B)),
+                BorderBrush = LauncherPageTheme.AccentBorder,
                 Padding = new Thickness(7, 1, 7, 2),
                 Child = new TextBlock
                 {
                     Text = "可多个",
                     FontSize = 10,
-                    Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xF0, accent.R, accent.G, accent.B))
+                    Foreground = LauncherPageTheme.Accent
                 }
             });
         }
@@ -422,6 +411,16 @@ public sealed partial class WidgetPage : Page
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+        var previewBackdrop = TileStyle.PreviewBackdrop;
+        ContentPresenter[] previews =
+        [
+            TilePreviewHost, PhotoPreviewHost, WeatherPreviewHost, MappingPreviewHost, TrainerPreviewHost,
+            BackupPreviewHost, GamepadMapPreviewHost, OptiScalerPreviewHost, RecycleBinPreviewHost,
+            ForegroundPreviewHost, SystemPreviewHost, PerformancePreviewHost, DownloadPreviewHost,
+            MonitorPreviewHost, FileTransferPreviewHost, LosslessScalPreviewHost, KeyboardPreviewHost,
+            ClashPreviewHost, WallpaperPreviewHost, ScreenTranslatePreviewHost
+        ];
+        foreach (var preview in previews) preview.Background = previewBackdrop;
         // 磁贴预览：与主页同一套样式构建（按钮传 null → 预览中禁用；图片组固定居中裁切）
         var (w, h) = (2 * TileStyle.Unit + TileStyle.Gap, 2 * TileStyle.Unit + TileStyle.Gap);
         TilePreviewHost.Content = TileStyle.BuildMusicTile(
@@ -693,7 +692,7 @@ public sealed partial class WidgetPage : Page
         EnsureVisible(c);
     }
 
-    /// <summary>高亮光标所在卡片的外侧柔光，让选中卡片轻微上浮，并在顶部标题栏居中显示说明</summary>
+    /// <summary>显示选中卡片的柔光，并让卡片轻微上浮。</summary>
     private void UpdateCursor(Control? cursor)
     {
         foreach (var ctl in _formControls)
@@ -705,7 +704,7 @@ public sealed partial class WidgetPage : Page
         }
         if (cursor is not null) _glow?.Show(cursor);
         else _glow?.Hide();
-        SelDescText.Text = cursor is Button b && _descByCard.TryGetValue(b, out var desc) ? desc : "";
+        SelDescText.Text = "";
     }
 
     /// <summary>选中上浮：选中卡片 TranslateY 缓动到 -3，其余回落到 0</summary>
@@ -1138,7 +1137,7 @@ public sealed partial class WidgetPage : Page
     // ---- 鼠标 ----
     private void OnAddClick(object sender, RoutedEventArgs e)
     {
-        // 触屏 / 鼠标：第一次点按只选中（白框 + 底部说明），再点一次才真正添加
+        // 触屏 / 鼠标：第一次点按只选中，再点一次才添加。
         if (sender is Button b && !ReferenceEquals(b, _formControls[_formIndex]))
         {
             var i = Array.IndexOf(_formControls, b);

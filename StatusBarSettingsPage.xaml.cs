@@ -43,7 +43,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
     private TextBlock? _topControlsLabel;
     private FontIcon? _topControlsChevron;
 
-    private static readonly SolidColorBrush FocusBrush = SelectionGlow.CursorBrush;
+    private static readonly SolidColorBrush FocusBrush = LauncherPageTheme.Accent;
     private SelectionGlow? _glow;
     private static readonly SolidColorBrush IdleBrush =
         new(Microsoft.UI.Colors.Transparent);
@@ -55,7 +55,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         InitializeComponent();
         // 设置项行用手绘白框当光标：子控件拿到焦点时不再画系统焦点框
         FocusRing.Attach(this);
-        if (Content is Panel root) _glow = SelectionGlow.Attach(root);
+        if (Content is Panel root) _glow = SelectionGlow.Attach(root, themeBrush: LauncherPageTheme.Accent);
         Build();
         // 设置行会随窗口宽度在两列 / 一列之间重排（居中、开始菜单模式下窗口很宽）
         ContentScroll.SizeChanged += (_, _) => LayoutRows();
@@ -207,8 +207,8 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
 
         var pill = new Border
         {
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x1A, 0x7A, 0xD9, 0xC4)),
-            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x33, 0x7A, 0xD9, 0xC4)),
+            Background = LauncherPageTheme.AccentTint,
+            BorderBrush = LauncherPageTheme.AccentBorder,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(10, 4, 8, 4),
@@ -288,7 +288,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
             MinHeight = 30,
             Padding = new Thickness(12, 4, 12, 4),
             CornerRadius = new CornerRadius(8),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
+            Background = LauncherPageTheme.Surface,
             BorderThickness = new Thickness(0),
             VerticalAlignment = VerticalAlignment.Center,
             // 行内按钮不参与焦点：本页用手绘光标 + A 激活"当前行"，
@@ -413,7 +413,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
             MinHeight = 30,
             Padding = new Thickness(12, 4, 12, 4),
             CornerRadius = new CornerRadius(8),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
+            Background = LauncherPageTheme.Surface,
             BorderThickness = new Thickness(0),
             VerticalAlignment = VerticalAlignment.Center,
             // 同上：行内按钮不抢焦点，A 只激活手柄光标所在的那一行
@@ -461,6 +461,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
             Maximum = max,
             Value = Math.Clamp(initial, min, max),
             StepFrequency = 1,
+            IsThumbToolTipEnabled = false,
             Width = 150,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -537,8 +538,8 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
 
         var pill = new Border
         {
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x1A, 0x7A, 0xD9, 0xC4)),
-            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x33, 0x7A, 0xD9, 0xC4)),
+            Background = LauncherPageTheme.AccentTint,
+            BorderBrush = LauncherPageTheme.AccentBorder,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(10, 4, 8, 4),
@@ -594,7 +595,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         {
             Width = 3,
             Height = 40,
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x66, 0x7A, 0xD9, 0xC4)),
+            Background = LauncherPageTheme.AccentBorder,
             VerticalAlignment = VerticalAlignment.Center
         };
 
@@ -602,9 +603,9 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         {
             Width = 34,
             Height = 34,
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x1F, 0x7A, 0xD9, 0xC4)),
+            Background = LauncherPageTheme.AccentTint,
             BorderThickness = new Thickness(1),
-            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x3D, 0x7A, 0xD9, 0xC4)),
+            BorderBrush = LauncherPageTheme.AccentBorder,
             VerticalAlignment = VerticalAlignment.Center,
             Child = new FontIcon { Glyph = glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 16 }
         };
@@ -627,16 +628,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         {
             Style = (Style)Resources["SettingRowStyle"],
             BorderBrush = IdleBrush,
-            Background = new LinearGradientBrush
-            {
-                StartPoint = new Windows.Foundation.Point(0, 0),
-                EndPoint = new Windows.Foundation.Point(0, 1),
-                GradientStops =
-                {
-                    new GradientStop { Color = Windows.UI.Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF), Offset = 0 },
-                    new GradientStop { Color = Windows.UI.Color.FromArgb(0x22, 0x7A, 0xD9, 0xC4), Offset = 1 }
-                }
-            },
+            Background = LauncherPageTheme.Card,
             Content = grid
         };
         row.Click += OnRowClicked;

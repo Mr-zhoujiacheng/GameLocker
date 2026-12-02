@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Windows.Foundation;
+using Windows.UI;
 
 namespace GameLocker;
 
@@ -18,6 +19,62 @@ public sealed partial class MainPage
     private Storyboard? _homeHintTransition;
     private const int HomeGamepadHelpVersion = 1;
     private DispatcherTimer? _homeHintHelpTimer;
+
+    private void ApplyHomeHintTheme()
+    {
+        var settings = SettingsService.Current;
+        var palette = LauncherAppearance.HomeHints(settings);
+        var mecha = settings.TileTheme == Models.TileTheme.MechaWorkshop;
+        var flatKeycaps = mecha || LauncherAppearance.UsesSharedPanelMaterial(settings.TileTheme) ||
+            settings.TileTheme is Models.TileTheme.Cyberpunk or Models.TileTheme.BlackGold or Models.TileTheme.PixelArcade;
+        var background = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(0, 1),
+            GradientStops =
+            {
+                new GradientStop { Color = palette.Top, Offset = 0 },
+                new GradientStop { Color = palette.Bottom, Offset = 1 }
+            }
+        };
+        var edge = new SolidColorBrush(palette.Edge);
+        var ink = new SolidColorBrush(palette.Ink);
+        foreach (var plate in new[] { HomeHintPlate, HomeHintHelp, HomePageNavigation, MoveHintBar })
+        {
+            plate.Background = background;
+            plate.BorderBrush = edge;
+            plate.CornerRadius = new CornerRadius(palette.Radius);
+            plate.BorderThickness = mecha ? new Thickness(1, 1, 1, 3) : new Thickness(1);
+        }
+        foreach (var chip in HomeHintDynamicHost.Children.Concat(HomeHintHelpHost.Children).OfType<GamepadHintBar>())
+            chip.SetHomeStyle(ink, palette.Keycap, flatKeycaps, settings.TileTheme);
+        PreviousHomePageHint.SetHomeStyle(ink, palette.Keycap, flatKeycaps, settings.TileTheme);
+        NextHomePageHint.SetHomeStyle(ink, palette.Keycap, flatKeycaps, settings.TileTheme);
+        _homeHintAppliedWidth = double.NaN;
+        HomePagePosition.Foreground = ink;
+        PreviousHomePageArrow.Foreground = ink;
+        NextHomePageArrow.Foreground = ink;
+        var buttonRadius = new CornerRadius(settings.TileTheme == Models.TileTheme.PixelArcade ? 0 : Math.Max(2, palette.Radius - 3));
+        foreach (var button in new[] { PreviousHomePageButton, NextHomePageButton })
+        {
+            button.Background = ink;
+            button.CornerRadius = buttonRadius;
+        }
+
+        MoveHintText.Foreground = ink;
+        var color = palette.Ink;
+        MoveHintProgress.Background = new SolidColorBrush(Color.FromArgb(0x32, color.R, color.G, color.B));
+        ApplyHomeToastAccent(palette);
+    }
+
+    private void ApplyHomeToastAccent(LauncherAppearance.HintPalette palette)
+    {
+        var color = _toastWarning ? palette.Warning : palette.Accent;
+        var accent = new SolidColorBrush(color);
+        MoveHintIcon.Foreground = accent;
+        MoveHintProgress.Foreground = accent;
+        MoveHintBadge.Background = new SolidColorBrush(Color.FromArgb(0x28, color.R, color.G, color.B));
+    }
 
     private void RefreshHomeHints(bool force = false)
     {
@@ -33,6 +90,7 @@ public sealed partial class MainPage
 
     private void RefreshHomeHintsCore(bool force)
     {
+        MechaDeckTitle.Text = _moving ? "编辑磁贴" : "机甲装备";
         var (edit, home) = GetBoardLegend();
         var rows = _moving ? edit : home;
         var items = rows.Where(row => row.Key is not ("B" or "L3") && row.Text != "无").ToList();
@@ -315,7 +373,7 @@ public sealed partial class MainPage
 
         var fullHeight = MascotLayer.Height;
         // 磁贴上沿每次都现算：窗口缩放/滚动后缓存值可能过期，算不出来就按"精灵图底边 8 行是手指"估
-        var keepAtFull = FirstTileEdgeY() - MascotLayer.Margin.Top;
+        var keepAtFull = _firstTileEdgeY - MascotLayer.Margin.Top;
         if (!double.IsFinite(keepAtFull) || keepAtFull <= 0) keepAtFull = fullHeight - 8;
         keepAtFull = Math.Clamp(keepAtFull, 16, fullHeight);
 
@@ -333,15 +391,4 @@ public sealed partial class MainPage
         };
     }
 
-    /// <summary>第一块磁贴上沿的窗口坐标；没有磁贴时返回 NaN</summary>
-    private double FirstTileEdgeY()
-    {
-        if (_placedTiles.Count > 0)
-        {
-            var (tile, _, _) = _placedTiles[0];
-            var top = Microsoft.UI.Xaml.Controls.Canvas.GetTop(tile) - TileScroll.VerticalOffset;
-            if (double.IsFinite(top)) return MascotSpacer.Height + TileScroll.Padding.Top + top;
-        }
-        return double.IsFinite(_firstTileEdgeY) ? _firstTileEdgeY : double.NaN;
-    }
 }

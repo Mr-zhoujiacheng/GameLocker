@@ -12,7 +12,7 @@
             <Setter Property="CornerRadius" Value="8"/>
             <Setter Property="BorderThickness" Value="2"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
-            <Setter Property="Background" Value="#14FFFFFF"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
             <Setter Property="Padding" Value="12,10"/>
             <Setter Property="MinHeight" Value="84"/>
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
@@ -21,8 +21,7 @@
         </Style>
     </Page.Resources>
 
-    <Grid Background="Transparent"
-          RequestedTheme="Dark" XYFocusKeyboardNavigation="Enabled">
+    <Grid Background="{StaticResource LauncherPageBackground}" XYFocusKeyboardNavigation="Enabled">
 
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -31,19 +30,16 @@
         </Grid.RowDefinitions>
 
         <!-- 顶栏 -->
-        <Grid Grid.Row="0" Padding="20,14,20,6">
-            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <Border Width="4" Height="22" VerticalAlignment="Center">
-                    <Border.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#FFFF7ABF" Offset="0"/>
-                            <GradientStop Color="#FF57E0C9" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Border.Background>
-                </Border>
-                <TextBlock Text="设置" FontSize="24" FontWeight="Bold"
-                           VerticalAlignment="Center" CharacterSpacing="40"/>
-            </StackPanel>
+        <Grid Grid.Row="0" Padding="20,14,20,6" Background="{StaticResource LauncherGalleryHeader}">
+            <ctl:PageHeaderPanel>
+                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <Border Width="4" Height="22" VerticalAlignment="Center" Background="{StaticResource LauncherPageAccent}">
+                    </Border>
+                    <TextBlock x:Name="CategoryTitle" Text="设置" FontSize="24" FontWeight="Bold"
+                               VerticalAlignment="Center" CharacterSpacing="40"/>
+                </StackPanel>
+                <ctl:GamepadHintBar CompactHeader="True" Hints="DPAD:选择|A:进入|B:返回"/>
+            </ctl:PageHeaderPanel>
         </Grid>
 
         <!-- 分类入口：两列卡片（图标色块 + 标题 + 描述 + 箭头） -->
@@ -67,27 +63,21 @@
 
                 <!-- 常规 -->
                 <Button x:Name="GeneralCard" Grid.Row="0" Grid.Column="0"
-                        Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#3858C7E8" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                        Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick" Background="{StaticResource LauncherPageCard}">
                     <Grid ColumnSpacing="10">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Border Width="34" Height="34" Background="#26FFFFFF" BorderThickness="1"
-                                BorderBrush="#33FFFFFF" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE713;" FontSize="18"/>
+                        <Border Width="34" Height="34" Background="{StaticResource LauncherPageSurface}" BorderThickness="1"
+                                BorderBrush="{StaticResource LauncherPageBorder}" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE713;" FontSize="18" Foreground="{StaticResource LauncherCategoryIcon}"/>
                         </Border>
                         <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                             <TextBlock Text="常规" FontSize="16" FontWeight="SemiBold"/>
                             <TextBlock Text="开机自启 · 启动行为 · 停靠位置" FontSize="11"
-                                       Opacity="0.55" TextTrimming="CharacterEllipsis"/>
+                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                         <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" Opacity="0.45"
                                   VerticalAlignment="Center"/>
@@ -96,27 +86,21 @@
 
                 <!-- 外观 -->
                 <Button x:Name="AppearanceCard" Grid.Row="0" Grid.Column="1"
-                        Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#38A48CFF" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                        Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick" Background="{StaticResource LauncherPageCard}">
                     <Grid ColumnSpacing="10">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Border Width="34" Height="34" Background="#26FFFFFF" BorderThickness="1"
-                                BorderBrush="#33FFFFFF" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE790;" FontSize="18"/>
+                        <Border Width="34" Height="34" Background="{StaticResource LauncherPageSurface}" BorderThickness="1"
+                                BorderBrush="{StaticResource LauncherPageBorder}" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE790;" FontSize="18" Foreground="{StaticResource LauncherCategoryIcon}"/>
                         </Border>
                         <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                             <TextBlock Text="外观" FontSize="16" FontWeight="SemiBold"/>
                             <TextBlock Text="玻璃效果 · 背景颜色 · 窗口透明度" FontSize="11"
-                                       Opacity="0.55" TextTrimming="CharacterEllipsis"/>
+                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                         <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" Opacity="0.45"
                                   VerticalAlignment="Center"/>
@@ -125,27 +109,21 @@
 
                 <!-- 控制 -->
                 <Button x:Name="ControlCard" Grid.Row="1" Grid.Column="1"
-                        Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#386FE3A0" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                        Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick" Background="{StaticResource LauncherPageCard}">
                     <Grid ColumnSpacing="10">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Border Width="34" Height="34" Background="#26FFFFFF" BorderThickness="1"
-                                BorderBrush="#33FFFFFF" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE7FC;" FontSize="18"/>
+                        <Border Width="34" Height="34" Background="{StaticResource LauncherPageSurface}" BorderThickness="1"
+                                BorderBrush="{StaticResource LauncherPageBorder}" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE7FC;" FontSize="18" Foreground="{StaticResource LauncherCategoryIcon}"/>
                         </Border>
                         <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                             <TextBlock Text="控制" FontSize="16" FontWeight="SemiBold"/>
                             <TextBlock Text="呼出组合键 · 手柄/触控操作对照" FontSize="11"
-                                       Opacity="0.55" TextTrimming="CharacterEllipsis"/>
+                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                         <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" Opacity="0.45"
                                   VerticalAlignment="Center"/>
@@ -154,27 +132,21 @@
 
                 <!-- 抽屉 -->
                 <Button x:Name="DrawerCard" Grid.Row="2" Grid.Column="0"
-                        Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#38FFD166" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                        Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick" Background="{StaticResource LauncherPageCard}">
                     <Grid ColumnSpacing="10">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Border Width="34" Height="34" Background="#26FFFFFF" BorderThickness="1"
-                                BorderBrush="#33FFFFFF" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE8A4;" FontSize="18"/>
+                        <Border Width="34" Height="34" Background="{StaticResource LauncherPageSurface}" BorderThickness="1"
+                                BorderBrush="{StaticResource LauncherPageBorder}" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE8A4;" FontSize="18" Foreground="{StaticResource LauncherCategoryIcon}"/>
                         </Border>
                         <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                             <TextBlock Text="抽屉" FontSize="16" FontWeight="SemiBold"/>
                             <TextBlock Text="开启卡片抽屉，主页底部生成一副卡片" FontSize="11"
-                                       Opacity="0.55" TextTrimming="CharacterEllipsis"/>
+                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                         <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" Opacity="0.45"
                                   VerticalAlignment="Center"/>
@@ -183,27 +155,21 @@
 
                 <!-- 关于 -->
                 <Button x:Name="AboutCard" Grid.Row="2" Grid.Column="1"
-                        Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#389FB6C9" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                        Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick" Background="{StaticResource LauncherPageCard}">
                     <Grid ColumnSpacing="10">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Border Width="34" Height="34" Background="#26FFFFFF" BorderThickness="1"
-                                BorderBrush="#33FFFFFF" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE946;" FontSize="18"/>
+                        <Border Width="34" Height="34" Background="{StaticResource LauncherPageSurface}" BorderThickness="1"
+                                BorderBrush="{StaticResource LauncherPageBorder}" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE946;" FontSize="18" Foreground="{StaticResource LauncherCategoryIcon}"/>
                         </Border>
                         <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                             <TextBlock Text="关于" FontSize="16" FontWeight="SemiBold"/>
                             <TextBlock Text="软件信息 · GitHub · QQ 群" FontSize="11"
-                                       Opacity="0.55" TextTrimming="CharacterEllipsis"/>
+                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                         <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" Opacity="0.45"
                                   VerticalAlignment="Center"/>
@@ -212,27 +178,21 @@
 
                 <!-- 系统：顶栏2 + 底栏合并 -->
                 <Button x:Name="SystemCard" Grid.Row="1" Grid.Column="0"
-                        Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#12FFFFFF" Offset="0"/>
-                            <GradientStop Color="#387AD9C4" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                        Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick" Background="{StaticResource LauncherPageCard}">
                     <Grid ColumnSpacing="10">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Border Width="34" Height="34" Background="#26FFFFFF" BorderThickness="1"
-                                BorderBrush="#33FFFFFF" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE8A9;" FontSize="18" Foreground="White"/>
+                        <Border Width="34" Height="34" Background="{StaticResource LauncherPageSurface}" BorderThickness="1"
+                                BorderBrush="{StaticResource LauncherPageBorder}" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE8A9;" FontSize="18" Foreground="{StaticResource LauncherCategoryIcon}"/>
                         </Border>
                         <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                             <TextBlock Text="系统" FontSize="16" FontWeight="SemiBold"/>
                             <TextBlock Text="接管win任务栏，开启全新任务栏体验" FontSize="11"
-                                       Opacity="0.55" TextTrimming="CharacterEllipsis"/>
+                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                         <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" Opacity="0.45"
                                   VerticalAlignment="Center"/>
@@ -242,13 +202,5 @@
             </Grid>
         </ScrollViewer>
 
-        <!-- 悬浮放大的按键提示：浮在内容之上，不占布局行（与主页一致） -->
-        <Border Grid.Row="0" Grid.RowSpan="99"
-                HorizontalAlignment="Right" VerticalAlignment="Top"
-                Margin="0,14,20,0" Padding="14,9" CornerRadius="12"
-                Background="#26000000">
-            <ctl:GamepadHintBar BadgeScale="0.85"
-                                Hints="DPAD:选择|A:进入|B:返回"/>
-        </Border>
     </Grid>
 </Page>

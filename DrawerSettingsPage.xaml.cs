@@ -23,17 +23,16 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
     /// <summary>预设色：色值（"none"=默认，用抽屉自身的强调色） → 大色卡 + 勾选标记</summary>
     private readonly (string Hex, Button Card, FontIcon Check)[] Palette;
 
-    private static readonly SolidColorBrush CursorBrush = SelectionGlow.CursorBrush;
+    private static readonly SolidColorBrush CursorBrush = LauncherPageTheme.Accent;
     private SelectionGlow? _glow;
-    private static readonly SolidColorBrush SelectedBrush =
-        new(Windows.UI.Color.FromArgb(0xE6, 0xFF, 0xE9, 0xA0));
+    private static SolidColorBrush SelectedBrush => LauncherPageTheme.AccentBorder;
     private static readonly SolidColorBrush ClearBrush =
         new(Microsoft.UI.Colors.Transparent);
 
     public DrawerSettingsPage()
     {
         InitializeComponent();
-        if (Content is Panel root) _glow = SelectionGlow.Attach(root);
+        if (Content is Panel root) _glow = SelectionGlow.Attach(root, themeBrush: LauncherPageTheme.Accent);
 
         Palette =
         [

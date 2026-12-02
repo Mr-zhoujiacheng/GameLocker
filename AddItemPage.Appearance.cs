@@ -142,6 +142,7 @@ public sealed partial class AddItemPage
             _ => null,
         };
         if (canvas is null) return;
+        canvas.Background = TileStyle.PreviewBackdrop;
 
         var item = _editing?.Clone() ?? new LaunchItem();
         if (!_isWidget && !_isGroup)

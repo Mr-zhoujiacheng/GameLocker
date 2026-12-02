@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.Foundation;
 using Windows.UI;
+using GameLocker.Services;
 
 namespace GameLocker;
 
@@ -93,7 +94,7 @@ internal static class ControlHelp
     {
         var line = new Polyline
         {
-            Stroke = new SolidColorBrush(Color.FromArgb(255, 183, 230, 176)),
+            Stroke = LauncherPageTheme.Accent,
             StrokeThickness = 1.5,
             IsHitTestVisible = false,
         };
@@ -104,19 +105,18 @@ internal static class ControlHelp
     internal static StackPanel CreateCalloutLabel(string? button, string action, double width = double.NaN,
         TextAlignment alignment = TextAlignment.Left, string? touch = null)
     {
-        var accent = new SolidColorBrush(Color.FromArgb(255, 183, 230, 176));
         var label = new StackPanel { Spacing = 1, Width = width, IsHitTestVisible = false };
         if (button is not null)
         {
             label.Children.Add(new TextBlock
             {
-                Text = button, Foreground = accent, FontSize = 15, TextAlignment = alignment,
+                Text = button, Foreground = LauncherPageTheme.Accent, FontSize = 15, TextAlignment = alignment,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             });
         }
         label.Children.Add(new TextBlock
         {
-            Text = action, Foreground = accent, FontSize = 14, TextAlignment = alignment,
+            Text = action, Foreground = LauncherPageTheme.Ink, FontSize = 14, TextAlignment = alignment,
             TextWrapping = double.IsNaN(width) ? TextWrapping.NoWrap : TextWrapping.Wrap,
         });
         if (touch is not null)
@@ -124,7 +124,7 @@ internal static class ControlHelp
             label.Children.Add(new TextBlock
             {
                 Text = touch, FontSize = 13,
-                Foreground = new SolidColorBrush(Color.FromArgb(255, 160, 210, 255)),
+                Foreground = LauncherPageTheme.MutedInk,
             });
         }
         return label;

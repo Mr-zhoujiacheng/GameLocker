@@ -28,10 +28,14 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
     /// <summary>磁贴主题可选项（名称 + 说明 + 迷你预览条）</summary>
     private static readonly TileThemeOption[] ThemeOptions =
     [
-        new(TileTheme.Colorful, "彩色", "强调色纯色块 · 圆角"),
-        new(TileTheme.NeonCyber, "液态玻璃", "通透玻璃卡片 · 彩色描边 · 圆角"),
-        new(TileTheme.MetalBrushed, "金属拉丝", "accent 色金属板 · 拉丝质感 · 微直角"),
-        new(TileTheme.PixelArcade, "像素街机", "硬色块 · 内阴影凸起 · 直角切角"),
+        new(TileTheme.NeonCyber, "液态玻璃", "半透明玻璃 · 带色高光"),
+        new(TileTheme.MechaWorkshop, "机甲装备", "钛灰装甲与深蓝舱体 · 橙色锁定角标"),
+        new(TileTheme.WarmPaper, "暖白纸面", "淡暖白铺底 · 纸面微染"),
+        new(TileTheme.NightVoyage, "深黑夜航", "午夜黑仪表面 · 琥珀航标"),
+        new(TileTheme.SilverMist, "雾银柔光", "半透明银灰 · 单色图标着色"),
+        new(TileTheme.BlackGold, "黑金臻选", "暖黑釉面 · 香槟金镶边"),
+        new(TileTheme.PixelArcade, "像素街机", "深紫机台 · 像素阶梯边框和金黄选框"),
+        new(TileTheme.Cyberpunk, "赛博朋克", "深蓝黑面板 · 青色角标与磁贴配色短条"),
     ];
 
     /// <summary>主题预览用的示例颜色（固定，避免预览随磁贴随机配色变化）</summary>
@@ -43,7 +47,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
     private readonly Dictionary<TileTheme, FontIcon> _themeChecks = [];
     private readonly List<Border> _themeRows = [];
     private bool _themeExpanded;
-    private TileTheme _currentTheme = TileTheme.Colorful;
+    private TileTheme _currentTheme = TileTheme.MechaWorkshop;
 
     /// <summary>预设色：色值 → 大色卡 + 勾</summary>
     private readonly (string Hex, Button Card, FontIcon Check)[] Palette;
@@ -53,9 +57,8 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
 
     private string _selectedColorHex = "#202020";
 
-    private static readonly SolidColorBrush CursorBrush = SelectionGlow.CursorBrush;
-    private static readonly SolidColorBrush SelectedBrush =
-        new(Windows.UI.Color.FromArgb(0xFF, 0xB9, 0xA0, 0xFF));
+    private static readonly SolidColorBrush CursorBrush = LauncherPageTheme.Accent;
+    private static SolidColorBrush SelectedBrush => LauncherPageTheme.AccentBorder;
     private static readonly SolidColorBrush TransparentBrush =
         new(Microsoft.UI.Colors.Transparent);
     private SelectionGlow? _glow;
@@ -65,7 +68,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         InitializeComponent();
         // 页面用手绘白框当光标：非光标控件被焦点时不再画系统焦点框，避免两个框
         FocusRing.Attach(this);
-        if (Content is Panel root) _glow = SelectionGlow.Attach(root);
+        if (Content is Panel root) _glow = SelectionGlow.Attach(root, themeBrush: LauncherPageTheme.Accent);
 
         Palette =
         [
@@ -74,13 +77,13 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
             ("#102A43", BlueCard, BlueCheck),
             ("#2D1B4E", PurpleCard, PurpleCheck),
             ("#1B3A2A", GreenCard, GreenCheck),
-            ("#3E2723", BrownCard, BrownCheck),
+            (LauncherAppearance.BlackGoldBackground, BrownCard, BrownCheck),
             ("#0E1B2A", InkBlueCard, InkBlueCheck),
             ("#33141C", WineCard, WineCheck),
             ("#16323A", TealCard, TealCheck),
-            ("#2C3220", OliveCard, OliveCheck),
-            ("#262332", SlateCard, SlateCheck),
-            ("#3A3226", SandCard, SandCheck),
+            AddLightColorCard(1, LauncherAppearance.MechaBackground, "钛灰"),
+            AddLightColorCard(2, LauncherAppearance.SilverMistBackground, "雾蓝"),
+            AddLightColorCard(3, LauncherAppearance.WarmPaperBackground, "暖白"),
         ];
 
         _switchCards =
@@ -100,7 +103,6 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         TileNameToggle.IsOn = s.ShowTileName;
         GroupAnimToggle.IsOn = s.GroupExpandAnimation;
         RandomColorToggle.IsOn = s.RandomTileColor;
-        _selectedColorHex = s.BackgroundColor;
         CheckColor(s.BackgroundColor);
         _opacity = Math.Clamp(s.WindowOpacity, 0.3, 1.0);
         OpacityText.Text = $"{(int)Math.Round(_opacity * 100)}%";
@@ -116,6 +118,36 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         // 卡片网格：宽窗口两列并整块居中，侧边栏窄窗口回成一列靠上
         ContentScroll.SizeChanged += (_, _) => { LayoutCards(); LayoutThemeOptions(); UpdateBars(); };
         Loaded += (_, _) => { LayoutCards(); LayoutThemeOptions(); UpdateBars(); };
+    }
+
+    private (string, Button, FontIcon) AddLightColorCard(int column, string hex, string name)
+    {
+        var ink = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 26, 39, 48));
+        var check = new FontIcon
+        {
+            Glyph = "\uE73E", FontSize = 13, Foreground = ink, Visibility = Visibility.Collapsed,
+            VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 0, 8, 0)
+        };
+        var swatch = new Grid();
+        swatch.Children.Add(new Border
+        {
+            Background = new SolidColorBrush(TileStyle.ParseTileColor(hex)!.Value),
+            CornerRadius = new CornerRadius(6)
+        });
+        swatch.Children.Add(check);
+        swatch.Children.Add(new TextBlock
+        {
+            Text = name, FontSize = 11.5, Foreground = ink,
+            VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(8, 0, 2, 5),
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        var button = new Button { Tag = hex, Style = (Style)Resources["ColorCardStyle"], Content = swatch };
+        button.Click += OnColorCardClick;
+        Grid.SetRow(button, 2);
+        Grid.SetColumn(button, column);
+        ColorGrid.Children.Add(button);
+        return (hex, button, check);
     }
 
     /// <summary>可否排两列的最小可用宽度（低于此宽度文字会被挤压，改回单列）</summary>
@@ -215,17 +247,14 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
             if (control is Control tabStop) tabStop.IsTabStop = false;
     }
 
-    /// <summary>色值 → 勾选对应色卡（找不到预设时回落到深灰）</summary>
+    /// <summary>勾选与当前窗口色匹配的色卡。</summary>
     private void CheckColor(string hex)
     {
-        var match = hex;
-        if (Array.FindIndex(Palette, p => string.Equals(p.Hex, hex, StringComparison.OrdinalIgnoreCase)) < 0)
-            match = Palette[0].Hex;
-        _selectedColorHex = match;
+        _selectedColorHex = hex;
 
         foreach (var (value, card, check) in Palette)
         {
-            var on = string.Equals(value, match, StringComparison.OrdinalIgnoreCase);
+            var on = string.Equals(value, hex, StringComparison.OrdinalIgnoreCase);
             check.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
             card.BorderBrush = on ? SelectedBrush : TransparentBrush;
         }
@@ -321,11 +350,24 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         }
     }
 
-    /// <summary>选择主题：立即保存、刷新选中标记与标题预览，并收起列表</summary>
+    /// <summary>切换主题时同时应用其推荐窗口色。</summary>
     private void SelectTheme(TileTheme theme)
     {
+        if (_ready && SettingsService.Current.TileTheme != theme)
+        {
+            var background = LauncherAppearance.ThemeBackground(theme);
+            SettingsService.Update(s =>
+            {
+                s.TileTheme = theme;
+                s.BackgroundColor = background;
+            });
+            CheckColor(background);
+            App.Main?.ApplyBackground();
+            _ready = false;
+            try { TileCornerToggle.IsOn = TileStyle.IsSquareRadius; }
+            finally { _ready = true; }
+        }
         ApplyThemeSelection(theme);
-        if (_ready) SettingsService.Update(s => s.TileTheme = theme);
         CollapseThemeList(true);
         if (_ready && SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
     }
@@ -490,6 +532,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
     /// <summary>高亮当前光标所在控件：卡片/步进按钮=白框；色卡未被选中时恢复浅紫框</summary>
     private void UpdateCursor(FrameworkElement? cursor)
     {
+        var idleCard = LauncherPageTheme.MaterialCardEdge ?? TransparentBrush;
         foreach (var ctl in _controls)
         {
             var on = ReferenceEquals(ctl, cursor);
@@ -505,7 +548,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
                     break;
                 // 主题卡片与展开的选项行：描边直接画在该行 Border 上
                 case Border bd:
-                    bd.BorderBrush = on ? CursorBrush : TransparentBrush;
+                    bd.BorderBrush = on ? CursorBrush : ReferenceEquals(bd.Background, LauncherPageTheme.Card) ? idleCard : TransparentBrush;
                     break;
             }
         }
@@ -541,6 +584,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         if (!_ready) return;
         SettingsService.Update(s => s.GlassEffect = GlassToggle.IsOn);
         App.Main?.ApplyBackground();
+        UpdateCurrentThemeSwatch();
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
     }
 
@@ -596,6 +640,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         CheckColor(hex);
         SettingsService.Update(s => s.BackgroundColor = hex);
         App.Main?.ApplyBackground();
+        UpdateCurrentThemeSwatch();
         UpdateCursor(_controls.Count > _index ? _controls[_index] : null);
         if (_ready && SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
     }
@@ -648,12 +693,23 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         {
             Width = 52,
             Height = 52,
-            CornerRadius = new CornerRadius(opt.Theme == TileTheme.NeonCyber || opt.Theme == TileTheme.PixelArcade ? 0 : 8),
+            CornerRadius = new CornerRadius(opt.Theme switch
+            {
+                TileTheme.NeonCyber => 0,
+                TileTheme.MechaWorkshop => 5,
+                TileTheme.NightVoyage => 3,
+                TileTheme.BlackGold => 10,
+                TileTheme.PixelArcade => 0,
+                TileTheme.Cyberpunk => 2,
+                _ => 8
+            }),
             Background = TileStyle.FillFor(opt.Theme, PreviewAccent),
-            BorderBrush = new SolidColorBrush(TileStyle.TileBorderColorFor(PreviewAccent)),
-            BorderThickness = new Thickness(TileStyle.TileBorderThickness),
+            Child = BuildThemeSwatchGlyph(opt.Theme, 19),
+            BorderBrush = new SolidColorBrush(TileStyle.TileBorderColorFor(opt.Theme, PreviewAccent)),
+            BorderThickness = new Thickness(TileStyle.TileBorderThicknessFor(opt.Theme)),
             VerticalAlignment = VerticalAlignment.Center
         };
+        GameThemeVisuals.ApplyTile(swatch, opt.Theme);
 
         var name = new TextBlock
         {
@@ -665,7 +721,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         {
             Text = opt.Desc,
             FontSize = 11.5,
-            Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF)),
+            Foreground = LauncherPageTheme.MutedInk,
             TextWrapping = TextWrapping.Wrap,
             MaxLines = 2
         };
@@ -715,6 +771,37 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         return row;
     }
 
+    private static FontIcon? BuildThemeSwatchGlyph(TileTheme theme, double size)
+    {
+        var glyph = theme switch
+        {
+            TileTheme.MechaWorkshop => "\uE90F",
+            TileTheme.SilverMist => "\uE8EC",
+            TileTheme.PixelArcade => "\uE7FC",
+            TileTheme.Cyberpunk => "\uE945",
+            TileTheme.BlackGold => "\uE735",
+            _ => null
+        };
+        if (glyph is null) return null;
+
+        return new FontIcon
+        {
+            Glyph = glyph,
+            FontSize = size,
+            Foreground = new SolidColorBrush(theme switch
+            {
+                TileTheme.MechaWorkshop => Windows.UI.Color.FromArgb(255, 34, 65, 82),
+                TileTheme.SilverMist => TileStyle.SilverGlyphColor(PreviewAccent, darkInk: true),
+                TileTheme.Cyberpunk => CyberInventorySlot.Glyph,
+                TileTheme.BlackGold => TileStyle.BlackGoldGlyph,
+                _ => Microsoft.UI.Colors.White
+            }),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+    }
+
     /// <summary>刷新选中状态（选项行底色 + 勾）+ 标题行的当前主题名称与预览</summary>
     private void ApplyThemeSelection(TileTheme current)
     {
@@ -722,13 +809,21 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         foreach (var (theme, row) in _themeOptionBorders)
         {
             var on = theme == current;
-            row.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(
-                on ? (byte)0x2E : (byte)0x14, 0xFF, 0xFF, 0xFF));
+            row.Background = on ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface;
             _themeChecks[theme].Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         }
-        ThemeCurrentSwatch.Background = TileStyle.FillFor(current, PreviewAccent);
+        UpdateCurrentThemeSwatch();
+        ThemeCurrentSwatch.Child = BuildThemeSwatchGlyph(current, 11);
+        ThemeCurrentSwatch.BorderBrush = new SolidColorBrush(TileStyle.TileBorderColorFor(current, PreviewAccent));
         ThemeCurrentText.Text = System.Array.Find(ThemeOptions, o => o.Theme == current)?.Name
                                 ?? ThemeOptions[0].Name;
+    }
+
+    private void UpdateCurrentThemeSwatch()
+    {
+        var settings = SettingsService.Current;
+        ThemeCurrentSwatch.Background = TileStyle.FillFor(_currentTheme, PreviewAccent,
+            settings.TileTheme == _currentTheme ? settings : null);
     }
 
     private void OnTileNameChanged(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)

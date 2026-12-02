@@ -9,15 +9,8 @@
     <Page.Resources>
         <!-- 卡片：手柄焦点以"整张卡片"为一个选中框（代码里只改描边与底色），卡内内容只读 -->
         <Style x:Key="CardStyle" TargetType="Border">
-            <Setter Property="Background">
-                <Setter.Value>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#22FFFFFF" Offset="0"/>
-                        <GradientStop Color="#33B7E6B0" Offset="1"/>
-                    </LinearGradientBrush>
-                </Setter.Value>
-            </Setter>
-            <Setter Property="BorderBrush" Value="#3DFFFFFF"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageCard}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
             <Setter Property="BorderThickness" Value="2"/>
             <Setter Property="CornerRadius" Value="8"/>
             <Setter Property="Padding" Value="16,12,14,12"/>
@@ -28,9 +21,9 @@
             <Setter Property="Width" Value="20"/>
             <Setter Property="Height" Value="20"/>
             <Setter Property="CornerRadius" Value="6"/>
-            <Setter Property="Background" Value="#33B7E6B0"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageAccentTint}"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="BorderBrush" Value="#59B7E6B0"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageAccentBorder}"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
         <Style x:Key="CardTitleStyle" TargetType="TextBlock">
@@ -40,7 +33,7 @@
         </Style>
         <Style x:Key="RowDescStyle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="12.5"/>
-            <Setter Property="Opacity" Value="0.6"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageMutedInk}"/>
             <Setter Property="TextWrapping" Value="Wrap"/>
         </Style>
 
@@ -49,9 +42,9 @@
             <Setter Property="Width" Value="28"/>
             <Setter Property="Height" Value="28"/>
             <Setter Property="CornerRadius" Value="8"/>
-            <Setter Property="Background" Value="#33B7E6B0"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageAccentTint}"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="BorderBrush" Value="#59B7E6B0"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageAccentBorder}"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
         <Style x:Key="SectionTitleStyle" TargetType="TextBlock">
@@ -62,8 +55,8 @@
 
         <!-- 键位捕获按钮：外形像一枚键帽，可点可按 A -->
         <Style x:Key="KeyCapStyle" TargetType="Button">
-            <Setter Property="Background" Value="#26B7E6B0"/>
-            <Setter Property="BorderBrush" Value="#59B7E6B0"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageAccentTint}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageAccentBorder}"/>
             <Setter Property="BorderThickness" Value="1,1,1,2"/>
             <Setter Property="CornerRadius" Value="8"/>
             <Setter Property="Padding" Value="14,6"/>
@@ -71,8 +64,7 @@
         </Style>
     </Page.Resources>
 
-    <Grid Background="Transparent"
-          RequestedTheme="Dark" XYFocusKeyboardNavigation="Enabled">
+    <Grid Background="{StaticResource LauncherPageBackground}" XYFocusKeyboardNavigation="Enabled">
 
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -80,7 +72,7 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <ctl:SettingsHeader Grid.Row="0" Title="控制" Subtitle="CONTROLS"/>
+        <ctl:SettingsHeader Grid.Row="0" Title="控制" Subtitle="CONTROLS" Hints="DPAD:切换|A:捕获/恢复|B:返回"/>
 
         <!-- 内容区：每张卡片就是一个手柄选中框，方向键整卡上下切换 -->
         <ScrollView x:Name="PageScroller" Grid.Row="1" ContentOrientation="Vertical" VerticalScrollBarVisibility="Auto">
@@ -89,7 +81,7 @@
                 <!-- 一、基本操作 -->
                 <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,2,0,0">
                     <Border Style="{StaticResource SectionBadgeStyle}">
-                        <FontIcon Glyph="&#xE71D;" FontSize="14" Foreground="#FFDDF4D6"/>
+                        <FontIcon Glyph="&#xE71D;" FontSize="14" Foreground="{StaticResource LauncherPageAccent}"/>
                     </Border>
                     <TextBlock Text="基本操作" Style="{StaticResource SectionTitleStyle}"/>
                 </StackPanel>
@@ -104,22 +96,22 @@
                             </Canvas>
                         </Viewbox>
                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14">
-                            <Border Grid.Column="1" Height="1" Background="#26FFFFFF" VerticalAlignment="Center"/>
+                            <Border Grid.Column="1" Height="1" Background="{StaticResource LauncherPageSurface}" VerticalAlignment="Center"/>
                             <StackPanel Orientation="Horizontal" Spacing="16">
-                                <TextBlock Text="●  手柄" Foreground="#B7E6B0" FontSize="13"/>
-                                <TextBlock Text="●  触屏" Foreground="#A0D2FF" FontSize="13"/>
+                                <TextBlock Text="●  手柄" Foreground="{StaticResource LauncherPageAccent}" FontSize="13"/>
+                                <TextBlock Text="●  触屏" Foreground="{StaticResource LauncherPageAccent}" FontSize="13"/>
                             </StackPanel>
                         </Grid>
                     </StackPanel>
                 </Border>
 
                 <!-- 分隔：基本操作 / 快捷映射 -->
-                <Border Height="1" Background="#1FB7E6B0" Margin="0,6"/>
+                <Border Height="1" Background="{StaticResource LauncherPageAccentTint}" Margin="0,6"/>
 
                 <!-- 二、快捷映射 -->
                 <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,2,0,0">
                     <Border Style="{StaticResource SectionBadgeStyle}">
-                        <FontIcon Glyph="&#xE7FC;" FontSize="14" Foreground="#FFDDF4D6"/>
+                        <FontIcon Glyph="&#xE7FC;" FontSize="14" Foreground="{StaticResource LauncherPageAccent}"/>
                     </Border>
                     <TextBlock Text="快捷映射" Style="{StaticResource SectionTitleStyle}"/>
                 </StackPanel>
@@ -142,13 +134,13 @@
                         <StackPanel Spacing="8">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <Border Style="{StaticResource CardBadgeStyle}">
-                                    <FontIcon Glyph="&#xE7FC;" FontSize="11" Foreground="#FFDDF4D6"/>
+                                    <FontIcon Glyph="&#xE7FC;" FontSize="11" Foreground="{StaticResource LauncherPageAccent}"/>
                                 </Border>
                                 <TextBlock Text="呼出窗口" Style="{StaticResource CardTitleStyle}"/>
                             </StackPanel>
                             <Button x:Name="CaptureButton" Style="{StaticResource KeyCapStyle}"
                                     Click="OnCaptureClick" HorizontalAlignment="Left">
-                                <TextBlock x:Name="CaptureText" FontSize="16" FontWeight="SemiBold" Foreground="#F0F0F0"/>
+                                <TextBlock x:Name="CaptureText" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
                             </Button>
                             <TextBlock Text="长按 1 秒呼出或收起启动器" Style="{StaticResource RowDescStyle}"/>
                         </StackPanel>
@@ -159,13 +151,13 @@
                         <StackPanel Spacing="8">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <Border Style="{StaticResource CardBadgeStyle}">
-                                    <FontIcon Glyph="&#xE765;" FontSize="11" Foreground="#FFDDF4D6"/>
+                                    <FontIcon Glyph="&#xE765;" FontSize="11" Foreground="{StaticResource LauncherPageAccent}"/>
                                 </Border>
                                 <TextBlock Text="键盘呼出键" Style="{StaticResource CardTitleStyle}"/>
                             </StackPanel>
                             <Button x:Name="KeyCaptureButton" Style="{StaticResource KeyCapStyle}"
                                     Click="OnKeyCaptureClick" HorizontalAlignment="Left">
-                                <TextBlock x:Name="KeyCaptureText" FontSize="16" FontWeight="SemiBold" Foreground="#F0F0F0"/>
+                                <TextBlock x:Name="KeyCaptureText" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
                             </Button>
                             <TextBlock Text="按下即刻呼出，可带 Ctrl / Shift / Alt / Win" Style="{StaticResource RowDescStyle}"/>
                         </StackPanel>
@@ -176,13 +168,13 @@
                         <StackPanel Spacing="8">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <Border Style="{StaticResource CardBadgeStyle}">
-                                    <FontIcon Glyph="&#xE740;" FontSize="11" Foreground="#FFDDF4D6"/>
+                                    <FontIcon Glyph="&#xE740;" FontSize="11" Foreground="{StaticResource LauncherPageAccent}"/>
                                 </Border>
                                 <TextBlock Text="切换全屏" Style="{StaticResource CardTitleStyle}"/>
                             </StackPanel>
                             <Button x:Name="FsCaptureButton" Style="{StaticResource KeyCapStyle}"
                                     Click="OnFsCaptureClick" HorizontalAlignment="Left">
-                                <TextBlock x:Name="FsCaptureText" FontSize="16" FontWeight="SemiBold" Foreground="#F0F0F0"/>
+                                <TextBlock x:Name="FsCaptureText" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
                             </Button>
                             <TextBlock Text="长按 1 秒在全屏与侧边栏之间切换" Style="{StaticResource RowDescStyle}"/>
                         </StackPanel>
@@ -193,13 +185,13 @@
                         <StackPanel Spacing="8">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <Border Style="{StaticResource CardBadgeStyle}">
-                                    <FontIcon Glyph="&#xE7A7;" FontSize="11" Foreground="#FFDDF4D6"/>
+                                    <FontIcon Glyph="&#xE7A7;" FontSize="11" Foreground="{StaticResource LauncherPageAccent}"/>
                                 </Border>
                                 <TextBlock Text="恢复默认" Style="{StaticResource CardTitleStyle}"/>
                             </StackPanel>
                             <Button x:Name="ResetButton" Content="恢复默认键位" Style="{StaticResource KeyCapStyle}"
                                     Click="OnResetClick" HorizontalAlignment="Left"
-                                    FontSize="14" Foreground="#F0F0F0"/>
+                                    FontSize="14" Foreground="{StaticResource LauncherPageInk}"/>
                             <TextBlock Text="呼出键、键盘呼出键、全屏键都还原为初始值" Style="{StaticResource RowDescStyle}"/>
                         </StackPanel>
                     </Border>
@@ -207,13 +199,5 @@
             </StackPanel>
         </ScrollView>
 
-        <!-- 悬浮放大的按键提示：浮在内容之上，不占布局行（与主页一致） -->
-        <Border Grid.Row="0" Grid.RowSpan="99"
-                HorizontalAlignment="Right" VerticalAlignment="Top"
-                Margin="0,14,20,0" Padding="14,9" CornerRadius="12"
-                Background="#26000000">
-            <ctl:GamepadHintBar BadgeScale="0.85"
-                                Hints="DPAD:切换|A:捕获/恢复|B:返回"/>
-        </Border>
     </Grid>
 </Page>

@@ -41,7 +41,7 @@ public sealed partial class DockNoteWindow : Window
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
 
-        _status = new TextBlock { FontSize = 11, Opacity = 0.55 };
+        _status = new TextBlock { FontSize = 11, Foreground = LauncherPageTheme.MutedInk };
 
         var exportTxt = new Button { Content = "导出 txt", FontSize = 12 };
         exportTxt.Click += async (_, _) => await ExportAsync(".txt");
@@ -58,7 +58,7 @@ public sealed partial class DockNoteWindow : Window
 
         var root = new Grid
         {
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x14, 0x14, 0x18)),
+            Background = LauncherPageTheme.Popup,
             Padding = new Thickness(16),
             RowDefinitions =
             {
@@ -80,6 +80,8 @@ public sealed partial class DockNoteWindow : Window
         Grid.SetRow((FrameworkElement)root.Children[1], 1);
 
         Content = root;
+        AlwaysActiveAcrylicBackdrop? acrylic = null;
+        LauncherPageTheme.ApplyPopupWindow(this, root, null, ref acrylic);
 
         Load();
         _editor.TextChanged += (_, _) => { _dirty = true; UpdateStatus(); };

@@ -35,7 +35,7 @@ public sealed partial class StatusBarControlCenterWindow : Window
 
     private static StatusBarControlCenterWindow? _current;
 
-    private readonly AlwaysActiveAcrylicBackdrop _acrylic = new();
+    private AlwaysActiveAcrylicBackdrop? _acrylic;
     private readonly DispatcherTimer _brightnessDebounce = new() { Interval = TimeSpan.FromMilliseconds(150) };
 
     private bool _visible;
@@ -65,22 +65,20 @@ public sealed partial class StatusBarControlCenterWindow : Window
         LoadLayout();
         RelayoutTiles();
         AttachTilePointerHandlers();
-        SystemBackdrop = _acrylic;
+        LauncherPageTheme.ApplyPopupWindow(this, Root, PanelPlate, ref _acrylic);
 
-        // 滑杆统一用顶栏的青色
-        var accent = Windows.UI.Color.FromArgb(0xFF, 0x7A, 0xD9, 0xC4);
+        var accent = LauncherPageTheme.Accent;
         foreach (var slider in new[] { VolumeSlider, BrightnessSlider })
         {
-            slider.Resources["SliderThumbBackground"] = new SolidColorBrush(accent);
-            slider.Resources["SliderThumbBackgroundPointerOver"] = new SolidColorBrush(accent);
-            slider.Resources["SliderThumbBackgroundPressed"] = new SolidColorBrush(accent);
+            slider.Resources["SliderThumbBackground"] = accent;
+            slider.Resources["SliderThumbBackgroundPointerOver"] = accent;
+            slider.Resources["SliderThumbBackgroundPressed"] = accent;
             slider.Resources["SliderOuterThumbBackground"] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             slider.Resources["SliderThumbBorderBrush"] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            slider.Resources["SliderTrackValueFill"] = new SolidColorBrush(accent);
-            slider.Resources["SliderTrackValueFillPointerOver"] = new SolidColorBrush(accent);
-            slider.Resources["SliderTrackValueFillPressed"] = new SolidColorBrush(accent);
-            slider.Resources["SliderTrackFill"] =
-                new SolidColorBrush(Windows.UI.Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
+            slider.Resources["SliderTrackValueFill"] = accent;
+            slider.Resources["SliderTrackValueFillPointerOver"] = accent;
+            slider.Resources["SliderTrackValueFillPressed"] = accent;
+            slider.Resources["SliderTrackFill"] = LauncherPageTheme.Border;
         }
 
         _brightnessDebounce.Tick += async (_, _) =>
@@ -120,6 +118,7 @@ public sealed partial class StatusBarControlCenterWindow : Window
 
     private void ShowAt(int right, int barTop, int barBottom, bool upward)
     {
+        LauncherPageTheme.ApplyPopupWindow(this, Root, PanelPlate, ref _acrylic);
         _upward = upward;
         var scale = GetDpiForWindow(Hwnd) / 96.0;
         if (scale <= 0) scale = 1;
@@ -291,9 +290,7 @@ public sealed partial class StatusBarControlCenterWindow : Window
     {
         stateText.Text = state;
         var enabled = on ?? state.Contains("已开启") || state.Contains("已连接");
-        tile.BorderBrush = new SolidColorBrush(enabled
-            ? Windows.UI.Color.FromArgb(0x80, 0x7A, 0xD9, 0xC4)
-            : Windows.UI.Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
+        tile.BorderBrush = enabled ? LauncherPageTheme.Accent : LauncherPageTheme.Border;
     }
 
     private async void OnWifiClick(object sender, RoutedEventArgs e)
@@ -640,7 +637,7 @@ public sealed partial class StatusBarControlCenterWindow : Window
         HideForScreenshot();
         await Task.Delay(180);
         var ok = ScreenshotService.CaptureToClipboard();
-        FloatingToastService.Show(ok ? "已截取当前屏幕并复制到剪贴板" : "截图失败");
+        FloatingToastService.Show(ok ? "已截取当前屏幕并复制到剪贴板" : "截图失败", warning: !ok);
     }
 
     private void OnThemeClick(object sender, RoutedEventArgs e)
@@ -656,7 +653,7 @@ public sealed partial class StatusBarControlCenterWindow : Window
         if (SuppressTileClick()) return;
         var (ok, state) = await NetworkModeService.ToggleHotspotAsync();
         HotspotState.Text = ok ? state : "不可用";
-        if (!ok) FloatingToastService.Show("热点切换失败：" + state);
+        if (!ok) FloatingToastService.Show("热点切换失败：" + state, warning: true);
     }
 
     private async void OnAirplaneClick(object sender, RoutedEventArgs e)
@@ -664,7 +661,7 @@ public sealed partial class StatusBarControlCenterWindow : Window
         if (SuppressTileClick()) return;
         var (ok, on, state) = await NetworkModeService.ToggleAirplaneAsync();
         AirplaneState.Text = ok ? state : "不可用";
-        if (!ok) FloatingToastService.Show("飞行模式切换失败：" + state);
+        if (!ok) FloatingToastService.Show("飞行模式切换失败：" + state, warning: true);
     }
 
     private void OnEnergyClick(object sender, RoutedEventArgs e)
@@ -673,7 +670,7 @@ public sealed partial class StatusBarControlCenterWindow : Window
         var enable = !EnergySaverService.IsEnergySaver();
         var ok = EnergySaverService.SetEnergySaver(enable);
         EnergyState.Text = ok ? (enable ? "已开启" : "已关闭") : "不可用";
-        if (!ok) FloatingToastService.Show("节能模式切换失败");
+        if (!ok) FloatingToastService.Show("节能模式切换失败", warning: true);
     }
 
     private async Task RefreshExtrasAsync()
@@ -699,7 +696,7 @@ public sealed partial class StatusBarControlCenterWindow : Window
         }
         catch (Exception ex)
         {
-            FloatingToastService.Show("打开我的电脑失败：" + ex.Message);
+            FloatingToastService.Show("打开我的电脑失败：" + ex.Message, warning: true);
         }
     }
 

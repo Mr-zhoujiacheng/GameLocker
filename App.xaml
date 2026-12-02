@@ -10,9 +10,85 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
 
-            <!-- 卡片式单选项：圆角边框 + 半透明底色与背景区分 + 选中态左侧青色竖条 -->
+            <LinearGradientBrush x:Key="LauncherPageBackground" StartPoint="0,0" EndPoint="0,1">
+                <GradientStop Color="#DE2A2C30" Offset="0"/>
+                <GradientStop Color="#DE1D1F21" Offset="1"/>
+            </LinearGradientBrush>
+            <LinearGradientBrush x:Key="LauncherPageCard" StartPoint="0,0" EndPoint="0,1">
+                <GradientStop Color="#EE36393D" Offset="0"/>
+                <GradientStop Color="#EE36393D" Offset="0"/>
+                <GradientStop Color="#EE36393D" Offset="0"/>
+                <GradientStop Color="#EE36393D" Offset="0"/>
+                <GradientStop Color="#EF232528" Offset="1"/>
+                <GradientStop Color="#EF232528" Offset="1"/>
+            </LinearGradientBrush>
+            <LinearGradientBrush x:Key="LauncherPageWorkSurface" StartPoint="0,0" EndPoint="0,1">
+                <GradientStop Color="#DE2A2C30" Offset="0"/>
+                <GradientStop Color="#DE1D1F21" Offset="1"/>
+            </LinearGradientBrush>
+            <SolidColorBrush x:Key="LauncherGalleryHeader" Color="Transparent"/>
+            <SolidColorBrush x:Key="LauncherCategoryIcon" Color="#FFF5F3EE"/>
+            <SolidColorBrush x:Key="LauncherGalleryStatus" Color="#18F5F3EE"/>
+            <SolidColorBrush x:Key="LauncherPageSurface" Color="#18F5F3EE"/>
+            <SolidColorBrush x:Key="LauncherPageBorder" Color="#806D7075"/>
+            <SolidColorBrush x:Key="LauncherPageInk" Color="#FFF5F3EE"/>
+            <SolidColorBrush x:Key="LauncherPageMutedInk" Color="#BFF5F3EE"/>
+            <SolidColorBrush x:Key="LauncherPageAccent" Color="#FFDAD6CA"/>
+            <SolidColorBrush x:Key="LauncherPageAccentTint" Color="#2BDAD6CA"/>
+            <SolidColorBrush x:Key="LauncherPageAccentBorder" Color="#77DAD6CA"/>
+            <SolidColorBrush x:Key="LauncherCyberRail" Color="#FF404040"/>
+            <SolidColorBrush x:Key="LauncherPageOnAccent" Color="#FF161616"/>
+            <SolidColorBrush x:Key="LauncherPageKeycap" Color="#E842454A"/>
+            <SolidColorBrush x:Key="LauncherPageWarning" Color="#FFFFD484"/>
+            <SolidColorBrush x:Key="LauncherPageDanger" Color="#FFFF868A"/>
+            <SolidColorBrush x:Key="LauncherPageSuccess" Color="#FF8BE7AC"/>
+            <LinearGradientBrush x:Key="LauncherPopupBackground" StartPoint="0,0" EndPoint="0.3,1">
+                <GradientStop Color="#F12A2E36" Offset="0"/>
+                <GradientStop Color="#F11A1D23" Offset="1"/>
+            </LinearGradientBrush>
+            <AcrylicBrush x:Key="ComboBoxDropDownBackground" TintColor="#FF242430"
+                          FallbackColor="#FF242430" TintOpacity="0.6" TintLuminosityOpacity="0.86"/>
+            <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#806D7075"/>
+            <SolidColorBrush x:Key="LauncherPopupMask" Color="#920A0C10"/>
+
+            <Style x:Key="LauncherBackButtonStyle" TargetType="Button">
+                <Setter Property="MinWidth" Value="0"/>
+                <Setter Property="MinHeight" Value="0"/>
+                <Setter Property="CornerRadius" Value="11"/>
+                <Setter Property="IsTabStop" Value="False"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Grid Padding="{TemplateBinding Padding}" Background="Transparent">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal"/>
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="Plate.Background" Value="{StaticResource LauncherPageAccentTint}"/>
+                                                <Setter Target="Plate.BorderBrush" Value="{StaticResource LauncherPageAccent}"/>
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="Plate.Background" Value="{StaticResource LauncherPageAccentBorder}"/>
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <Border x:Name="Plate" CornerRadius="{TemplateBinding CornerRadius}" BorderThickness="1"
+                                        Background="{StaticResource LauncherPageCard}" BorderBrush="{StaticResource LauncherPageBorder}">
+                                    <FontIcon Glyph="&#xE72B;" FontSize="15" Foreground="{StaticResource LauncherPageInk}"/>
+                                </Border>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
             <Style TargetType="RadioButton">
-                <Setter Property="Background" Value="#1FFFFFFF"/>
+                <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
+                <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
                 <Setter Property="BorderBrush" Value="Transparent"/>
                 <Setter Property="BorderThickness" Value="1.5"/>
                 <Setter Property="Padding" Value="14,10"/>
@@ -33,11 +109,12 @@
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
                                     <Border x:Name="Accent" Width="4" CornerRadius="2"
-                                            Margin="2,4,0,4" Background="#4CC2FF"
+                                            Margin="2,4,0,4" Background="{StaticResource LauncherPageAccent}"
                                             Visibility="Collapsed"/>
                                     <ContentPresenter Grid.Column="1" Margin="12,0,4,0"
                                                       VerticalAlignment="Center"
                                                       HorizontalAlignment="Left"
+                                                      Foreground="{TemplateBinding Foreground}"
                                                       Content="{TemplateBinding Content}"
                                                       ContentTemplate="{TemplateBinding ContentTemplate}"/>
                                 </Grid>
@@ -61,9 +138,10 @@
                 </Setter>
             </Style>
 
-            <!-- 卡片式开关：圆角边框 + 半透明底色与背景区分 + 开启时左侧青色竖条 + 右侧药丸 -->
+            <!-- 卡片式开关：开启时显示强调色竖条和开关轨道。 -->
             <Style TargetType="ToggleSwitch">
-                <Setter Property="Background" Value="#1FFFFFFF"/>
+                <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
+                <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
                 <Setter Property="BorderBrush" Value="Transparent"/>
                 <Setter Property="BorderThickness" Value="1.5"/>
                 <Setter Property="HorizontalAlignment" Value="Stretch"/>
@@ -91,18 +169,19 @@
                                           Control.IsTemplateFocusTarget="True"/>
 
                                     <Border x:Name="Accent" Width="4" CornerRadius="2"
-                                            Margin="2,4,0,4" Background="#4CC2FF"
+                                            Margin="2,4,0,4" Background="{StaticResource LauncherPageAccent}"
                                             Visibility="Collapsed"/>
                                     <ContentPresenter Grid.Column="1" Margin="12,0,8,0"
                                                       VerticalAlignment="Center"
+                                                      Foreground="{TemplateBinding Foreground}"
                                                       Content="{TemplateBinding Header}"/>
                                     <Border Grid.Column="2" Width="44" Height="22"
                                             CornerRadius="11" VerticalAlignment="Center">
                                         <Grid>
                                             <Border x:Name="Pill" CornerRadius="11"
-                                                    Background="#33FFFFFF"
-                                                    BorderBrush="#88FFFFFF" BorderThickness="1"/>
-                                            <Ellipse x:Name="Knob" Width="12" Height="12" Fill="White"
+                                                    Background="{StaticResource LauncherPageSurface}"
+                                                    BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"/>
+                                            <Ellipse x:Name="Knob" Width="12" Height="12" Fill="{StaticResource LauncherPageInk}"
                                                      HorizontalAlignment="Left" VerticalAlignment="Center"
                                                      Margin="5,0,0,0">
                                                 <Ellipse.RenderTransform>
@@ -139,11 +218,14 @@
                                                 </ObjectAnimationUsingKeyFrames>
                                                 <ObjectAnimationUsingKeyFrames Storyboard.TargetName="Pill"
                                                                                Storyboard.TargetProperty="Background">
-                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="#33FFFFFF"/>
+                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource LauncherPageSurface}"/>
                                                 </ObjectAnimationUsingKeyFrames>
                                                 <ObjectAnimationUsingKeyFrames Storyboard.TargetName="Pill"
                                                                                Storyboard.TargetProperty="BorderBrush">
-                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="#88FFFFFF"/>
+                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource LauncherPageBorder}"/>
+                                                </ObjectAnimationUsingKeyFrames>
+                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="Knob" Storyboard.TargetProperty="Fill">
+                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource LauncherPageInk}"/>
                                                 </ObjectAnimationUsingKeyFrames>
                                                 <DoubleAnimation Storyboard.TargetName="KnobT"
                                                                  Storyboard.TargetProperty="X" To="0"
@@ -159,11 +241,14 @@
                                                 </ObjectAnimationUsingKeyFrames>
                                                 <ObjectAnimationUsingKeyFrames Storyboard.TargetName="Pill"
                                                                                Storyboard.TargetProperty="Background">
-                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="#FF4CC2FF"/>
+                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource LauncherPageAccent}"/>
                                                 </ObjectAnimationUsingKeyFrames>
                                                 <ObjectAnimationUsingKeyFrames Storyboard.TargetName="Pill"
                                                                                Storyboard.TargetProperty="BorderBrush">
-                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="#FF4CC2FF"/>
+                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource LauncherPageAccent}"/>
+                                                </ObjectAnimationUsingKeyFrames>
+                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="Knob" Storyboard.TargetProperty="Fill">
+                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource LauncherPageOnAccent}"/>
                                                 </ObjectAnimationUsingKeyFrames>
                                                 <DoubleAnimation Storyboard.TargetName="KnobT"
                                                                  Storyboard.TargetProperty="X" To="22"

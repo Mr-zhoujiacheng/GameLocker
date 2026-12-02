@@ -25,12 +25,12 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="ToggleSwitch">
                         <Grid Width="44" Height="22" Background="Transparent">
-                            <Border Width="40" Height="20" CornerRadius="10" Background="#2AFFFFFF"
-                                    BorderThickness="1" BorderBrush="#4DFFFFFF"
+                            <Border Width="40" Height="20" CornerRadius="10" Background="{StaticResource LauncherPageSurface}"
+                                    BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
                                     HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            <Border x:Name="Fill" Width="40" Height="20" CornerRadius="10" Background="#C67AD9C4"
+                            <Border x:Name="Fill" Width="40" Height="20" CornerRadius="10" Background="{StaticResource LauncherPageAccent}"
                                     Opacity="0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            <Ellipse x:Name="Knob" Width="14" Height="14" Fill="#FFFFFF"
+                            <Ellipse x:Name="Knob" Width="14" Height="14" Fill="{StaticResource LauncherPageInk}"
                                      HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,0,0">
                                 <Ellipse.RenderTransform>
                                     <CompositeTransform/>
@@ -40,7 +40,7 @@
                                 <VisualStateGroup x:Name="ToggleStates">
                                     <VisualState x:Name="Off">
                                         <VisualState.Setters>
-                                            <Setter Target="Knob.Fill" Value="#FFFFFF"/>
+                                            <Setter Target="Knob.Fill" Value="{StaticResource LauncherPageInk}"/>
                                         </VisualState.Setters>
                                         <Storyboard>
                                             <DoubleAnimation Storyboard.TargetName="Knob"
@@ -53,7 +53,7 @@
                                     </VisualState>
                                     <VisualState x:Name="On">
                                         <VisualState.Setters>
-                                            <Setter Target="Knob.Fill" Value="#1F1F1F"/>
+                                            <Setter Target="Knob.Fill" Value="{StaticResource LauncherPageOnAccent}"/>
                                         </VisualState.Setters>
                                         <Storyboard>
                                             <DoubleAnimation Storyboard.TargetName="Knob"
@@ -73,8 +73,7 @@
         </Style>
     </Page.Resources>
 
-    <Grid Background="Transparent"
-          RequestedTheme="Dark" XYFocusKeyboardNavigation="Enabled">
+    <Grid Background="{StaticResource LauncherPageBackground}" XYFocusKeyboardNavigation="Enabled">
 
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -82,7 +81,7 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <ctl:SettingsHeader Grid.Row="0" Title="系统" Subtitle="SYSTEM"/>
+        <ctl:SettingsHeader Grid.Row="0" Title="系统" Subtitle="SYSTEM" Hints="方向:移动|A:切换|B:返回"/>
 
         <ScrollViewer x:Name="ContentScroll" Grid.Row="1" Padding="20,8,20,10"
                       HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
@@ -92,10 +91,10 @@
                 <!-- 规划样张：说明目标形态，不代表已实现 -->
                 <StackPanel Spacing="6">
                     <Grid>
-                        <TextBlock Text="系统预览（顶栏 + 底栏）" FontSize="11.5" Opacity="0.55"
+                        <TextBlock Text="系统预览（顶栏 + 底栏）" FontSize="11.5" Foreground="{StaticResource LauncherPageMutedInk}"
                                    VerticalAlignment="Center"/>
                         <Border HorizontalAlignment="Right" Padding="9,3" CornerRadius="8"
-                                Background="#14FFFFFF" BorderThickness="1" BorderBrush="#1FFFFFFF">
+                                Background="{StaticResource LauncherPageSurface}" BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}">
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                 <Ellipse x:Name="StatusDot" Width="6" Height="6" Fill="#FF8A8A92"
                                          VerticalAlignment="Center"/>
@@ -105,16 +104,16 @@
                         </Border>
                     </Grid>
 
-                    <Border Padding="12,10" CornerRadius="8" Background="#14FFFFFF"
-                            BorderBrush="#1FFFFFFF" BorderThickness="1" MinHeight="66">
+                    <Border Padding="12,10" CornerRadius="8" Background="{StaticResource LauncherPageSurface}"
+                            BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" MinHeight="66">
                         <Border x:Name="PreviewBar" Height="44" CornerRadius="12" Padding="14,0"
-                                Background="#E6101013" BorderThickness="1" BorderBrush="#26FFFFFF"
+                                Background="#E6101013" BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
                                 HorizontalAlignment="Stretch" VerticalAlignment="Center">
                             <Grid>
                                 <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                                     <TextBlock Text="10:14" FontSize="17" FontWeight="SemiBold"/>
                                     <TextBlock x:Name="PreviewDate" Text="周五 11/21" FontSize="11.5"
-                                               Opacity="0.65" VerticalAlignment="Center"/>
+                                               Foreground="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center"/>
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" Spacing="10"
                                             HorizontalAlignment="Right" VerticalAlignment="Center">
@@ -124,7 +123,7 @@
                                         <TextBlock Text="86%" FontSize="11.5" VerticalAlignment="Center"/>
                                         <TextBlock Text="⚡" FontSize="10" VerticalAlignment="Center"/>
                                     </StackPanel>
-                                    <Border CornerRadius="5" Background="#33FFFFFF" Padding="6,2">
+                                    <Border CornerRadius="5" Background="{StaticResource LauncherPageSurface}" Padding="6,2">
                                         <TextBlock Text="中" FontSize="10.5"/>
                                     </Border>
                                     <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
@@ -154,13 +153,5 @@
             </StackPanel>
         </ScrollViewer>
 
-        <!-- 悬浮按键提示：与其它设置子页一致 -->
-        <Border Grid.Row="0" Grid.RowSpan="99"
-                HorizontalAlignment="Right" VerticalAlignment="Top"
-                Margin="0,14,20,0" Padding="14,9" CornerRadius="12"
-                Background="#26000000">
-            <ctl:GamepadHintBar BadgeScale="0.85"
-                                Hints="方向:移动|A:切换|B:返回"/>
-        </Border>
     </Grid>
 </Page>

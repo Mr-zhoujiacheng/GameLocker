@@ -14,7 +14,7 @@
             <Setter Property="UseSystemFocusVisuals" Value="False"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
-            <Setter Property="Background" Value="#14FFFFFF"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
             <Setter Property="Padding" Value="10"/>
             <Setter Property="VerticalAlignment" Value="Top"/>
             <Setter Property="HorizontalContentAlignment" Value="Center"/>
@@ -22,7 +22,7 @@
         </Style>
     </Page.Resources>
 
-    <Grid Background="Transparent" RequestedTheme="Dark">
+    <Grid Background="{StaticResource LauncherPageBackground}">
 
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -32,28 +32,18 @@
         </Grid.RowDefinitions>
 
         <!-- 顶栏：左侧标题（彩条 + 渐变字 + 入场动效） -->
-        <Grid Grid.Row="0" Padding="20,12,20,6">
-            <StackPanel x:Name="TitlePanel" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <StackPanel.RenderTransform>
-                    <CompositeTransform/>
-                </StackPanel.RenderTransform>
-                <Border Width="4" Height="22" VerticalAlignment="Center">
-                    <Border.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#FF7ABF" Offset="0"/>
-                            <GradientStop Color="#58C7E8" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Border.Background>
-                </Border>
-                <TextBlock Text="小组件" FontSize="22" FontWeight="SemiBold" CharacterSpacing="40">
-                    <TextBlock.Foreground>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                            <GradientStop Color="#FFFFFFFF" Offset="0"/>
-                            <GradientStop Color="#B9D9FF" Offset="1"/>
-                        </LinearGradientBrush>
-                    </TextBlock.Foreground>
-                </TextBlock>
-            </StackPanel>
+        <Grid Grid.Row="0" Padding="20,12,20,6" Background="{StaticResource LauncherGalleryHeader}">
+            <ctl:PageHeaderPanel>
+                <StackPanel x:Name="TitlePanel" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <StackPanel.RenderTransform>
+                        <CompositeTransform/>
+                    </StackPanel.RenderTransform>
+                    <Border Width="4" Height="22" VerticalAlignment="Center" Background="{StaticResource LauncherPageAccent}">
+                    </Border>
+                    <TextBlock x:Name="WidgetTitle" Text="小组件" FontSize="22" FontWeight="SemiBold" CharacterSpacing="40" Foreground="{StaticResource LauncherPageInk}"/>
+                </StackPanel>
+                <ctl:GamepadHintBar CompactHeader="True" Hints="A:添加到主页|B:返回"/>
+            </ctl:PageHeaderPanel>
         </Grid>
 
         <!-- 组件列表：磁贴式自适应排布 —— 卡片尺寸固定，列数按可用宽度算（侧边栏 3 列、全屏/居中更多列），
@@ -65,14 +55,7 @@
             <Canvas x:Name="FormPanel">
 
                 <!-- 音乐控制器：粉 -->
-                <Button x:Name="MusicWidgetCard" Tag="music" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick"
-                        ToolTipService.ToolTip="控制正在播放的音乐：播放 / 暂停、上一首 / 下一首，A 键执行播放暂停">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#08FFFFFF" Offset="0"/>
-                            <GradientStop Color="#1EFF7ABF" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                <Button x:Name="MusicWidgetCard" Tag="music" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="TilePreviewHost"/>
@@ -85,14 +68,7 @@
                 </Button>
 
                 <!-- 图片组：青绿 -->
-                <Button x:Name="PhotoWidgetCard" Tag="photo" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick"
-                        ToolTipService.ToolTip="轮番展示指定文件夹中的图片：添加后按 R3 选择图片文件夹">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#08FFFFFF" Offset="0"/>
-                            <GradientStop Color="#1E57E0C9" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                <Button x:Name="PhotoWidgetCard" Tag="photo" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="PhotoPreviewHost"/>
@@ -105,14 +81,7 @@
                 </Button>
 
                 <!-- 天气：黄 -->
-                <Button x:Name="WeatherWidgetCard" Tag="weather" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick"
-                        ToolTipService.ToolTip="显示当前位置当天的天气、温度、湿度与风力">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#08FFFFFF" Offset="0"/>
-                            <GradientStop Color="#1EFFD166" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                <Button x:Name="WeatherWidgetCard" Tag="weather" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="WeatherPreviewHost"/>
@@ -125,14 +94,7 @@
                 </Button>
 
                 <!-- 磁贴映射：青，可多个 -->
-                <Button x:Name="MappingWidgetCard" Tag="mapping" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick"
-                        ToolTipService.ToolTip="把手柄或键盘按键映射成一个宏，点按即触发；可添加多个">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#08FFFFFF" Offset="0"/>
-                            <GradientStop Color="#1E58C7E8" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                <Button x:Name="MappingWidgetCard" Tag="mapping" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="MappingPreviewHost"/>
@@ -145,14 +107,7 @@
                 </Button>
 
                 <!-- 修改器：绿 -->
-                <Button x:Name="TrainerWidgetCard" Tag="trainer" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick"
-                        ToolTipService.ToolTip="自动下载并打开当前游戏的修改器">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#08FFFFFF" Offset="0"/>
-                            <GradientStop Color="#1E8FE388" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                <Button x:Name="TrainerWidgetCard" Tag="trainer" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="TrainerPreviewHost"/>
@@ -165,14 +120,7 @@
                 </Button>
 
                 <!-- 游戏存档：蓝 -->
-                <Button x:Name="BackupWidgetCard" Tag="backup" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick"
-                        ToolTipService.ToolTip="一键备份当前游戏存档；退出游戏后按 Y 键从最新备份恢复（覆盖本地）">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#08FFFFFF" Offset="0"/>
-                            <GradientStop Color="#1E6FA8FF" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                <Button x:Name="BackupWidgetCard" Tag="backup" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="BackupPreviewHost"/>
@@ -185,14 +133,7 @@
                 </Button>
 
                 <!-- 手柄映射：紫，可多个 -->
-                <Button x:Name="GamepadMapWidgetCard" Tag="gamepadmap" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick"
-                        ToolTipService.ToolTip="把手柄按键映射成键盘 / 鼠标操作；可添加多个">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#08FFFFFF" Offset="0"/>
-                            <GradientStop Color="#1EA48CFF" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                <Button x:Name="GamepadMapWidgetCard" Tag="gamepadmap" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="GamepadMapPreviewHost"/>
@@ -205,14 +146,7 @@
                 </Button>
 
                 <!-- OptiScaler：青蓝 -->
-                <Button x:Name="OptiScalerWidgetCard" Tag="optiscaler" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick"
-                        ToolTipService.ToolTip="检测当前游戏适配性，一键注入 / 还原 OptiScaler">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#08FFFFFF" Offset="0"/>
-                            <GradientStop Color="#1E7DE8FF" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                <Button x:Name="OptiScalerWidgetCard" Tag="optiscaler" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="OptiScalerPreviewHost"/>
@@ -225,14 +159,7 @@
                 </Button>
 
                 <!-- 回收站：灰蓝 -->
-                <Button x:Name="RecycleBinWidgetCard" Tag="recyclebin" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick"
-                        ToolTipService.ToolTip="A 打开回收站，Y 一键清空回收站">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#08FFFFFF" Offset="0"/>
-                            <GradientStop Color="#1E9FB6C9" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                <Button x:Name="RecycleBinWidgetCard" Tag="recyclebin" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="RecycleBinPreviewHost"/>
@@ -245,14 +172,7 @@
                 </Button>
 
                 <!-- 前台应用：绿 -->
-                <Button x:Name="ForegroundWidgetCard" Tag="foreground" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick"
-                        ToolTipService.ToolTip="监测当前前台应用；A 冻结 / 解冻，Y 结束进程">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#08FFFFFF" Offset="0"/>
-                            <GradientStop Color="#1E6FE3A0" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                <Button x:Name="ForegroundWidgetCard" Tag="foreground" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="ForegroundPreviewHost"/>
@@ -265,14 +185,7 @@
                 </Button>
 
                 <!-- 系统：蓝紫 -->
-                <Button x:Name="SystemWidgetCard" Tag="system" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick"
-                        ToolTipService.ToolTip="系统面板：设置、电脑、音量、亮度、WiFi、蓝牙、热点、夜间模式">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#08FFFFFF" Offset="0"/>
-                            <GradientStop Color="#1E8FB3FF" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                <Button x:Name="SystemWidgetCard" Tag="system" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="SystemPreviewHost"/>
@@ -285,14 +198,7 @@
                 </Button>
 
                 <!-- 性能控制：橙 -->
-                <Button x:Name="PerformanceWidgetCard" Tag="performance" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick"
-                        ToolTipService.ToolTip="根据 CPU、GPU 型号，自动使用对应厂家技术优化和控制性能调度">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#08FFFFFF" Offset="0"/>
-                            <GradientStop Color="#1EFF9A4D" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                <Button x:Name="PerformanceWidgetCard" Tag="performance" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="PerformancePreviewHost"/>
@@ -305,14 +211,7 @@
                 </Button>
 
                 <!-- 下载模式：紫 -->
-                <Button x:Name="DownloadModeWidgetCard" Tag="downloadmode" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick"
-                        ToolTipService.ToolTip="A 进入：设定下载时长与完成动作，熄屏静音只留剩余时间、网速与时钟">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#08FFFFFF" Offset="0"/>
-                            <GradientStop Color="#1EA98BFF" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                <Button x:Name="DownloadModeWidgetCard" Tag="downloadmode" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="DownloadPreviewHost"/>
@@ -325,14 +224,7 @@
                 </Button>
 
                 <!-- 性能监控：黄绿 -->
-                <Button x:Name="MonitorWidgetCard" Tag="monitor" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick"
-                        ToolTipService.ToolTip="A 开启置顶监控条：帧率、CPU、GPU、电池、内存与当前时间">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#08FFFFFF" Offset="0"/>
-                            <GradientStop Color="#1EA8E86F" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                <Button x:Name="MonitorWidgetCard" Tag="monitor" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="MonitorPreviewHost"/>
@@ -345,34 +237,20 @@
                 </Button>
 
                 <!-- 文件传输：天蓝 -->
-                <Button x:Name="FileTransferWidgetCard" Tag="filetransfer" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick"
-                        ToolTipService.ToolTip="局域网互传文件：搜索设备、连接、发送与接收">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#08FFFFFF" Offset="0"/>
-                            <GradientStop Color="#1E4CC2FF" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                <Button x:Name="FileTransferWidgetCard" Tag="filetransfer" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="FileTransferPreviewHost"/>
                         </Viewbox>
                         <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
-                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E64CC2FF" VerticalAlignment="Center"/>
+                            <Border Width="9" Height="9" CornerRadius="4.5" Background="{StaticResource LauncherPageAccentTint}" VerticalAlignment="Center"/>
                             <TextBlock Text="文件传输" FontSize="15" VerticalAlignment="Center"/>
                         </StackPanel>
                     </StackPanel>
                 </Button>
 
                 <!-- 小黄鸭：橙 -->
-                <Button x:Name="LosslessScalWidgetCard" Tag="lossless" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick"
-                        ToolTipService.ToolTip="窗口捕获插帧：一键启动小黄鸭并发送热键">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#08FFFFFF" Offset="0"/>
-                            <GradientStop Color="#1EFFC46B" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                <Button x:Name="LosslessScalWidgetCard" Tag="lossless" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="LosslessScalPreviewHost"/>
@@ -385,14 +263,7 @@
                 </Button>
 
                 <!-- 屏幕键盘：淡紫 -->
-                <Button x:Name="KeyboardWidgetCard" Tag="keyboard" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick"
-                        ToolTipService.ToolTip="贴边竖向屏幕键盘，点按直接输入到当前前台应用">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#08FFFFFF" Offset="0"/>
-                            <GradientStop Color="#1E9B9BFF" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                <Button x:Name="KeyboardWidgetCard" Tag="keyboard" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="KeyboardPreviewHost"/>
@@ -404,14 +275,7 @@
                     </StackPanel>
                 </Button>
                 <!-- 小猫咪：蓝紫 -->
-                <Button x:Name="ClashWidgetCard" Tag="clash" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick"
-                        ToolTipService.ToolTip="Clash：A 开关系统代理连接，Y 测速并自动选择最快的服务器">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#08FFFFFF" Offset="0"/>
-                            <GradientStop Color="#1E6E7BFF" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                <Button x:Name="ClashWidgetCard" Tag="clash" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="ClashPreviewHost"/>
@@ -423,33 +287,19 @@
                     </StackPanel>
                 </Button>
                 <!-- 壁纸：青蓝 -->
-                <Button x:Name="WallpaperWidgetCard" Tag="wallpaper" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick"
-                        ToolTipService.ToolTip="轮番展示 Bing / Picsum 壁纸，固定大磁贴；A 可设为桌面或锁屏壁纸">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#08FFFFFF" Offset="0"/>
-                            <GradientStop Color="#1E4CC2FF" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                <Button x:Name="WallpaperWidgetCard" Tag="wallpaper" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="WallpaperPreviewHost"/>
                         </Viewbox>
                         <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
-                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E64CC2FF" VerticalAlignment="Center"/>
+                            <Border Width="9" Height="9" CornerRadius="4.5" Background="{StaticResource LauncherPageAccentTint}" VerticalAlignment="Center"/>
                             <TextBlock Text="壁纸" FontSize="15" VerticalAlignment="Center"/>
                         </StackPanel>
                     </StackPanel>
                 </Button>
                 <!-- 屏幕翻译：青绿 -->
-                <Button x:Name="ScreenTranslateWidgetCard" Tag="screentranslate" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick"
-                        ToolTipService.ToolTip="实时翻译聚焦窗口：A 开关，识别窗口文字并在窗口下方显示译文字幕条">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#08FFFFFF" Offset="0"/>
-                            <GradientStop Color="#1E41D1A8" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                <Button x:Name="ScreenTranslateWidgetCard" Tag="screentranslate" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
                     <StackPanel Spacing="10">
                         <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
                             <ContentPresenter x:Name="ScreenTranslatePreviewHost"/>
@@ -463,22 +313,14 @@
             </Canvas>
         </ScrollViewer>
 
-        <!-- 底部：选中组件的说明条 -->
+        <!-- 底部：添加组件的状态反馈 -->
         <Border x:Name="DescBar" Grid.Row="2" HorizontalAlignment="Center" Margin="20,0,20,8"
-                Background="#14FFFFFF" BorderThickness="1" BorderBrush="#1FFFFFFF" Padding="16,6"
+                Background="{StaticResource LauncherGalleryStatus}" BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}" Padding="16,6"
                 Visibility="Collapsed">
             <TextBlock x:Name="SelDescText" MaxWidth="640" FontSize="16" FontWeight="Bold"
-                       CharacterSpacing="10" Foreground="#F0FFFFFF" Opacity="0.92"
+                       CharacterSpacing="10" Foreground="{StaticResource LauncherPageInk}" Opacity="0.92"
                        TextTrimming="CharacterEllipsis"/>
         </Border>
 
-        <!-- 悬浮放大的按键提示：浮在内容之上，不占布局行（与主页一致） -->
-        <Border Grid.Row="0" Grid.RowSpan="99"
-                HorizontalAlignment="Right" VerticalAlignment="Top"
-                Margin="0,5,20,0" Padding="14,9" CornerRadius="12"
-                Background="#26000000">
-            <ctl:GamepadHintBar BadgeScale="0.85"
-                                Hints="A:添加到主页|B:返回"/>
-        </Border>
     </Grid>
 </Page>

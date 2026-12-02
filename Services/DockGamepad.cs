@@ -126,13 +126,11 @@ internal static class DockGamepad
         DockHost.HandleGamepad(dir);
     }
 
-    internal static bool CanRouteDockInput()
-    {
-        var gameDockRevealed = DockHost.GamepadInputRevealed;
-        return SettingsService.Current.DockGamepadEnabled && DockHost.IsVisible
-            && (gameDockRevealed || App.Main?.OwnsPageGamepadInput != true)
-            && (gameDockRevealed || ForegroundAllowsDock());
-    }
+    internal static bool CanApplyDockInput() => SettingsService.Current.DockGamepadEnabled
+        && DockHost.IsVisible && App.Main?.OwnsPageGamepadInput != true;
+
+    private static bool CanRouteDockInput() => CanApplyDockInput()
+        && (DockHost.GamepadInputRevealed || ForegroundAllowsDock());
 
     /// <summary>
     /// 前台是否允许底栏接管手柄：桌面/本进程窗口直接放行；全屏游戏、游戏引擎窗口、

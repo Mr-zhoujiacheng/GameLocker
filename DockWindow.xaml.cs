@@ -9,7 +9,6 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using GameLocker.Models;
@@ -937,10 +936,7 @@ public sealed partial class DockWindow : Window
 			VerticalAlignment = VerticalAlignment.Top,
 			Children = { (UIElement)grid }
 		};
-		ToolTipService.SetToolTip(obj, new ToolTip
-		{
-			Content = "开始"
-		});
+		Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(obj, "开始");
 		return obj;
 	}
 
@@ -1027,7 +1023,7 @@ public sealed partial class DockWindow : Window
 		_ => "\uE9CE",
 	};
 
-	private async Task<(FrameworkElement Element, FrameworkElement? Dot)> CreateSlotAsync(LaunchItem item, nint window, string iconKey = "")
+	private async Task<(FrameworkElement Element, FrameworkElement? Dot)> CreateSlotAsync(LaunchItem item, string iconKey)
 	{
 		Grid iconGrid = new Grid
 		{
@@ -1114,18 +1110,6 @@ public sealed partial class DockWindow : Window
 			frameworkElement.Visibility = Visibility.Collapsed;
 			grid.Children.Add(frameworkElement);
 			item2 = frameworkElement;
-		}
-		if (!_windowPreview || item.Target == OverflowTarget)
-		{
-			string text = ((window != IntPtr.Zero) ? WindowTitleOf(window) : item.Name);
-			if (string.IsNullOrWhiteSpace(text))
-			{
-				text = item.Name;
-			}
-			ToolTipService.SetToolTip(grid, new ToolTip
-			{
-				Content = text
-			});
 		}
 		return (Element: grid, Dot: item2);
 	}
@@ -1452,7 +1436,7 @@ public sealed partial class DockWindow : Window
 
 	private async Task<bool> AddSlotAsync(DockSlot slot, int generation, string iconKey = "")
 	{
-		var (element, indicator) = await CreateSlotAsync(slot.Item, slot.Window, iconKey);
+		var (element, indicator) = await CreateSlotAsync(slot.Item, iconKey);
 		if (generation != _slotGeneration) return false;
 		var index = slot.Item.Target == OverflowTarget ? _slots.Count : IndexOfDynamicSlot(OverflowTarget);
 		if (index < 0) index = _slots.Count;
@@ -1748,8 +1732,7 @@ public sealed partial class DockWindow : Window
 		return true;
 	}
 
-	private bool CanApplyGamepadInput() => SettingsService.Current.SystemEnabled
-		&& (DockHost.GamepadInputRevealed || App.Main?.OwnsPageGamepadInput != true) && IsWindowVisible(Hwnd);
+	private bool CanApplyGamepadInput() => DockGamepad.CanApplyDockInput() && IsWindowVisible(Hwnd);
 
 	/// <summary>清掉手柄选中框（鼠标/触摸接管、重建格子、收起时调用）。</summary>
 	public void ClearGamepadSelection()
@@ -2840,26 +2823,6 @@ public sealed partial class DockWindow : Window
 			DebugLog.Write("[底栏] 切换失败：" + ex.Message);
 		}
 	}
-
-	private static string WindowTitleOf(nint hwnd)
-	{
-		if (hwnd == IntPtr.Zero)
-		{
-			return "";
-		}
-		try
-		{
-			StringBuilder stringBuilder = new StringBuilder(256);
-			return (GetWindowTextRaw(hwnd, stringBuilder, stringBuilder.Capacity) > 0) ? stringBuilder.ToString() : "";
-		}
-		catch
-		{
-			return "";
-		}
-	}
-
-	[DllImport("user32.dll", CharSet = CharSet.Unicode)]
-	private static extern int GetWindowTextRaw(nint hwnd, StringBuilder text, int count);
 
 	private void SetCollapsed(bool collapsed)
 	{

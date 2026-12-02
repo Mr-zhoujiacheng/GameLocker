@@ -1,10 +1,12 @@
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.UI;
 using GameLocker.Services;
+using GameLocker.Models;
 
 namespace GameLocker.Controls;
 
@@ -21,6 +23,21 @@ public sealed partial class GamepadHintBar : UserControl
     private double _scale = DefaultScale;
     /// <summary>只作用于说明文字的额外缩放（不动徽章），主页提示条据此单独放大字号</summary>
     private double _textScale = 1;
+    private Brush? _homeLabelBrush;
+    private Brush? _homeKeycapBrush;
+    private bool _flatHomeKeycaps;
+    private TileTheme _panelTheme;
+    private bool _cyberPopupStyle;
+    private double? PanelKeycapRadius => _panelTheme switch
+    {
+        TileTheme.PixelArcade => 0,
+        TileTheme.NeonCyber => 4,
+        TileTheme.NightVoyage or TileTheme.MechaWorkshop => 1,
+        _ => null
+    };
+    private bool UsesPanelKeycaps => _cyberPopupStyle || PanelKeycapRadius is not null;
+    private string _currentHints = "";
+    private HeaderHintPanel? _headerPanel;
 
     public GamepadHintBar()
     {
@@ -151,13 +168,60 @@ public sealed partial class GamepadHintBar : UserControl
         _ => GamepadButtons.None
     };
 
-    /// <summary>提示条文字统一用像素字体（与"像素街机"主题、像素猫娘同一套语言；不用于 MDL2 图标）</summary>
-    private static readonly FontFamily PixelFont =
-        new("ms-appx:///Assets/Fonts/fusion-pixel-10px-proportional-zh_hans.ttf#Fusion Pixel 10px Prop zh-Hans");
+    /// <summary>提示条文字使用像素字体，图标使用 MDL2。</summary>
+    private static readonly FontFamily PixelFont = PixelArcadeVisuals.Type;
+    private static readonly FontFamily ReadingFont = new("Segoe UI");
+
+    internal void SetHomeStyle(Brush labelBrush, Color keycapColor, bool flatKeycaps, TileTheme theme = default)
+    {
+        _homeLabelBrush = labelBrush;
+        _homeKeycapBrush = new SolidColorBrush(Color.FromArgb(0xE8, keycapColor.R, keycapColor.G, keycapColor.B));
+        _flatHomeKeycaps = flatKeycaps;
+        _panelTheme = theme;
+        SetHints(Hints);
+    }
+
+    public static readonly DependencyProperty UseLauncherThemeProperty = DependencyProperty.Register(
+        nameof(UseLauncherTheme), typeof(bool), typeof(GamepadHintBar),
+        new PropertyMetadata(false, (d, _) => ((GamepadHintBar)d).SetHints(((GamepadHintBar)d).Hints)));
+
+    public bool UseLauncherTheme
+    {
+        get => (bool)GetValue(UseLauncherThemeProperty);
+        set => SetValue(UseLauncherThemeProperty, value);
+    }
+
+    public static readonly DependencyProperty CompactHeaderProperty = DependencyProperty.Register(
+        nameof(CompactHeader), typeof(bool), typeof(GamepadHintBar),
+        new PropertyMetadata(false, (d, _) => ((GamepadHintBar)d).SetHints(((GamepadHintBar)d).Hints)));
+
+    public bool CompactHeader
+    {
+        get => (bool)GetValue(CompactHeaderProperty);
+        set => SetValue(CompactHeaderProperty, value);
+    }
+
+    internal Func<string, bool>? CanTapHeaderHint { get; set; }
+
+    internal void ApplyPanelStyle(TileTheme theme, bool popup = false)
+    {
+        var cyberPopup = popup && theme == TileTheme.Cyberpunk;
+        if (_panelTheme == theme && _cyberPopupStyle == cyberPopup) return;
+        _panelTheme = theme;
+        _cyberPopupStyle = cyberPopup;
+        SetHints(_currentHints);
+    }
 
     /// <summary>用竖线分隔的多组 "键:说明" 配置提示内容，说明可省略（只显示按键图标）；键名为中文时渲染为文字胶囊徽章</summary>
     public void SetHints(string spec)
     {
+        _currentHints = spec;
+        if (CompactHeader)
+        {
+            RenderHeaderHints(spec);
+            return;
+        }
+        if (!ReferenceEquals(Content, RootPanel)) Content = RootPanel;
         RootPanel.Children.Clear();
         if (TouchMode)
         {
@@ -172,23 +236,109 @@ public sealed partial class GamepadHintBar : UserControl
             return;
         }
         RootPanel.Spacing = (Highlight ? 9 : 7) * _scale;
+        var labelBrush = UseLauncherTheme ? LauncherPageTheme.Ink : _homeLabelBrush;
+        var keycapBrush = UseLauncherTheme ? LauncherPageTheme.Keycap : _homeKeycapBrush;
         foreach (var part in spec.Split('|'))
         {
             var kv = part.Split(':', 2);
             var key = kv[0].Trim();
             var label = kv.Length > 1 ? kv[1].Trim() : "";
-            RootPanel.Children.Add(BuildBadge(key, _scale, Highlight, KeycapStyle));
+            RootPanel.Children.Add(BuildBadge(key, _scale, Highlight, KeycapStyle, keycapBrush, _flatHomeKeycaps, PanelKeycapRadius));
             if (label.Length > 0)
-                RootPanel.Children.Add(new TextBlock
+            {
+                var text = new TextBlock
                 {
                     Text = label,
                     FontSize = (Highlight ? 12.5 : 11) * _scale * _textScale,
-                    FontFamily = PixelFont,
+                    FontFamily = _flatHomeKeycaps && _panelTheme != TileTheme.PixelArcade ? ReadingFont : PixelFont,
                     FontWeight = Highlight ? FontWeights.SemiBold : FontWeights.Normal,
                     Opacity = Highlight ? 0.95 : 0.75,
                     VerticalAlignment = VerticalAlignment.Center
-                });
+                };
+                if (labelBrush is not null) text.Foreground = labelBrush;
+                RootPanel.Children.Add(text);
+            }
         }
+    }
+
+    private void RenderHeaderHints(string spec)
+    {
+        var panel = _headerPanel ??= new HeaderHintPanel();
+        if (!ReferenceEquals(Content, panel)) Content = panel;
+        panel.Children.Clear();
+        foreach (var part in spec.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var fields = part.Split(':', 2, StringSplitOptions.TrimEntries);
+            var key = fields[0];
+            if (key.Length == 0) continue;
+            panel.Children.Add(BuildHeaderHint(key, fields.Length > 1 ? fields[1] : ""));
+        }
+    }
+
+    private FrameworkElement BuildHeaderHint(string key, string label)
+    {
+        var keyLabel = key.ToUpperInvariant() switch
+        {
+            "DPAD" => "✚",
+            "UD" => "↕",
+            "LR" => "↔",
+            "VIEW" => "View",
+            "MENU" => "Menu",
+            var name => name.Replace("/", " / ")
+        };
+        var emphasized = key is "A" or "X";
+        var arcade = _panelTheme == TileTheme.PixelArcade;
+        var arcadeAction = arcade && emphasized;
+        var row = new Grid
+        {
+            ColumnSpacing = 5,
+            MinHeight = TouchMode ? (SettingsService.Current.TabletMode ? 44 : 32) : 20
+        };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var capLabel = new TextBlock
+        {
+            Text = keyLabel, FontSize = 11, FontWeight = FontWeights.SemiBold,
+            Foreground = arcadeAction ? LauncherPageTheme.OnAccent : emphasized ? LauncherPageTheme.Accent : LauncherPageTheme.Ink,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+        };
+        if (arcade && key != "DPAD") capLabel.FontFamily = PixelFont;
+        row.Children.Add(new Border
+        {
+            MinWidth = 18,
+            MinHeight = 18,
+            Padding = new Thickness(4, 0, 4, 0),
+            BorderThickness = PanelKeycapRadius == 1 ? new Thickness(1, 1, 1, 2) : new Thickness(1),
+            BorderBrush = emphasized ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border,
+            Background = arcadeAction ? LauncherPageTheme.Accent : emphasized ? LauncherPageTheme.AccentTint
+                : PanelKeycapRadius is not null ? LauncherPageTheme.Keycap : LauncherPageTheme.Surface,
+            CornerRadius = new CornerRadius(PanelKeycapRadius ?? 4),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = capLabel
+        });
+        if (label.Length > 0)
+        {
+            var text = new TextBlock
+            {
+                Text = label, FontSize = 12, TextWrapping = TextWrapping.Wrap,
+                Foreground = LauncherPageTheme.MutedInk, VerticalAlignment = VerticalAlignment.Center
+            };
+            if (arcade) text.FontFamily = PixelFont;
+            Grid.SetColumn(text, 1);
+            row.Children.Add(text);
+        }
+
+        if (!TouchMode || CanTapHeaderHint?.Invoke(key) == false) return row;
+        var button = new Button
+        {
+            Content = row, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0), Padding = new Thickness(2, 0, 2, 0),
+            MinWidth = 0, MinHeight = row.MinHeight, CornerRadius = new CornerRadius(5),
+            IsTabStop = false, AllowFocusOnInteraction = false
+        };
+        AutomationProperties.SetName(button, key == "DPAD" ? $"方向键 {label}" : $"{key} {label}");
+        button.Click += (_, _) => HintTapped?.Invoke(key);
+        return button;
     }
 
     /// <summary>触屏徽章：弹窗用"放大图标 + 下方说明"的可点按胶囊；页面用与主页一致的极简单行</summary>
@@ -203,16 +353,11 @@ public sealed partial class GamepadHintBar : UserControl
             Spacing = 7,
             VerticalAlignment = VerticalAlignment.Center
         };
-        row.Children.Add(BuildBadge(key, 1.0, false, KeycapStyle));
+        row.Children.Add(BuildBadge(key, 1.0, false, KeycapStyle,
+            UseLauncherTheme || UsesPanelKeycaps ? LauncherPageTheme.Keycap : null,
+            UsesPanelKeycaps, PanelKeycapRadius));
         if (label.Length > 0)
-            row.Children.Add(new TextBlock
-            {
-                Text = label,
-                FontSize = 11 * _textScale,
-                FontFamily = PixelFont,
-                Opacity = 0.75,
-                VerticalAlignment = VerticalAlignment.Center
-            });
+            row.Children.Add(BuildTouchLabel(label, 11));
         row.Tapped += (_, _) => HintTapped?.Invoke(key);
         return row;
     }
@@ -221,21 +366,21 @@ public sealed partial class GamepadHintBar : UserControl
     private FrameworkElement BuildCapsuleChip(string key, string label)
     {
         var stack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        stack.Children.Add(BuildBadge(key, 1.7, false, KeycapStyle));
+        stack.Children.Add(BuildBadge(key, 1.7, false, KeycapStyle,
+            UseLauncherTheme || UsesPanelKeycaps ? LauncherPageTheme.Keycap : null,
+            UsesPanelKeycaps, PanelKeycapRadius));
         if (label.Length > 0)
-            stack.Children.Add(new TextBlock
-            {
-                Text = label,
-                FontSize = 11.5 * _textScale,
-                FontFamily = PixelFont,
-                Opacity = 0.75,
-                HorizontalAlignment = HorizontalAlignment.Center
-            });
+        {
+            var text = BuildTouchLabel(label, 11.5);
+            text.HorizontalAlignment = HorizontalAlignment.Center;
+            stack.Children.Add(text);
+        }
         var chip = new Border
         {
             // 贴着弹窗底边的两组底角改为直角，让徽章背景融进窗口下边缘
-            CornerRadius = new CornerRadius(14, 14, 0, 0),
-            Background = new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
+            CornerRadius = UsesPanelKeycaps ? new CornerRadius(_panelTheme == TileTheme.NeonCyber ? 6 : 0) : new CornerRadius(14, 14, 0, 0),
+            Background = UseLauncherTheme || UsesPanelKeycaps ? LauncherPageTheme.Surface
+                : new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
             Padding = new Thickness(10, 6, 10, 2),
             Child = stack
         };
@@ -243,16 +388,31 @@ public sealed partial class GamepadHintBar : UserControl
         return chip;
     }
 
+    private TextBlock BuildTouchLabel(string label, double fontSize)
+    {
+        var themed = UseLauncherTheme || UsesPanelKeycaps;
+        var text = new TextBlock
+        {
+            Text = label,
+            FontSize = fontSize * _textScale,
+            FontFamily = themed && _panelTheme != TileTheme.PixelArcade ? ReadingFont : PixelFont,
+            Opacity = themed ? 1 : 0.75,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        if (themed) text.Foreground = LauncherPageTheme.Ink;
+        return text;
+    }
+
     /// <summary>按按键标识生成对应徽章：所有按键一律同直径圆形（字母、十字、肩键、摇杆、View/Menu），
     /// "LB/RB" 这类"A 或 B"的组合键拆成并排两个圆；只有中文等非按键文字才退回胶囊。
     /// keycap=true 时改画键帽拟物徽章（KeycapBadge）。</summary>
-    internal static FrameworkElement BuildBadge(string key, double scale = DefaultScale, bool highlight = false,
-        bool keycap = false)
+    private static FrameworkElement BuildBadge(string key, double scale = DefaultScale, bool highlight = false,
+        bool keycap = false, Brush? neutralKeycap = null, bool flatKeycaps = false, double? panelRadius = null)
     {
         var parts = key.ToUpperInvariant()
             .Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (parts.Length == 0) return Pill(key, scale: scale, highlight: highlight);
-        if (parts.Length == 1) return BuildKeyBadge(parts[0], scale, highlight, keycap);
+        if (parts.Length == 1) return BuildKeyBadge(parts[0], scale, highlight, keycap, neutralKeycap, flatKeycaps, panelRadius);
         var row = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -260,12 +420,13 @@ public sealed partial class GamepadHintBar : UserControl
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center
         };
-        foreach (var part in parts) row.Children.Add(BuildKeyBadge(part, scale, highlight, keycap));
+        foreach (var part in parts) row.Children.Add(BuildKeyBadge(part, scale, highlight, keycap, neutralKeycap, flatKeycaps, panelRadius));
         return row;
     }
 
-    private static FrameworkElement BuildKeyBadge(string key, double scale, bool highlight, bool keycap = false)
-        => keycap ? KeycapBadge(key, scale) : key switch
+    private static FrameworkElement BuildKeyBadge(string key, double scale, bool highlight, bool keycap,
+        Brush? neutralKeycap, bool flatKeycaps, double? panelRadius)
+        => keycap ? KeycapBadge(key, scale, neutralKeycap, flatKeycaps, panelRadius) : key switch
         {
         "A" => LetterCircle("A", ColorFromRgb(0x10, 0x7C, 0x10), scale, highlight),            // 绿
         "B" => LetterCircle("B", ColorFromRgb(0xD8, 0x3B, 0x01), scale, highlight),            // 红
@@ -283,37 +444,42 @@ public sealed partial class GamepadHintBar : UserControl
 
     /// <summary>键帽拟物徽章：方形键帽 + 底部错位的暗色层形成 3D 厚度。
     /// A/B/X/Y 用手柄按键本色（Y 配深色字），十字/L3 等用深灰键帽 —— 和像素猫娘同一套街机语言。</summary>
-    private static FrameworkElement KeycapBadge(string key, double scale)
+    private static FrameworkElement KeycapBadge(string key, double scale, Brush? neutralKeycap, bool flat, double? panelRadius)
     {
+        var arcadeAction = panelRadius == 0 && key is ("A" or "X");
         var side = 22 * scale;
-        var edge = Math.Max(2, 2.5 * scale);
+        var edge = flat ? 0 : Math.Max(2, 2.5 * scale);
         var fill = key switch
         {
-            "A" => ColorFromRgb(0x10, 0x7C, 0x10),
-            "B" => ColorFromRgb(0xD8, 0x3B, 0x01),
-            "X" => ColorFromRgb(0x00, 0x78, 0xD4),
-            "Y" => ColorFromRgb(0xFF, 0xB9, 0x00),
-            _ => ColorFromRgb(0x3A, 0x3A, 0x40)
+            "A" => Color.FromArgb(0xE8, 0x10, 0x7C, 0x10),
+            "B" => Color.FromArgb(0xE8, 0xD8, 0x3B, 0x01),
+            "X" => Color.FromArgb(0xE8, 0x00, 0x78, 0xD4),
+            "Y" => Color.FromArgb(0xE8, 0xFF, 0xB9, 0x00),
+            _ => Color.FromArgb(0xE8, 0x3A, 0x3A, 0x40)
         };
-        var radius = new CornerRadius(side * 0.28);
+        var radius = new CornerRadius(panelRadius ?? side * (flat ? 0.16 : 0.28));
         var grid = new Grid { Width = side, Height = side + edge, VerticalAlignment = VerticalAlignment.Center };
 
         // 底缘：同形状暗色层往下错 edge，形成"键帽有厚度"的错觉
-        grid.Children.Add(new Border
-        {
-            Width = side,
-            Height = side,
-            CornerRadius = radius,
-            Background = new SolidColorBrush(Color.FromArgb(0x55, 0x00, 0x00, 0x00)),
-            VerticalAlignment = VerticalAlignment.Bottom
-        });
+        if (!flat)
+            grid.Children.Add(new Border
+            {
+                Width = side,
+                Height = side,
+                CornerRadius = radius,
+                Background = new SolidColorBrush(Color.FromArgb(0x55, 0x00, 0x00, 0x00)),
+                VerticalAlignment = VerticalAlignment.Bottom
+            });
 
         var cap = new Border
         {
             Width = side,
             Height = side,
             CornerRadius = radius,
-            Background = new SolidColorBrush(Color.FromArgb(0xE8, fill.R, fill.G, fill.B)),
+            Background = arcadeAction ? LauncherPageTheme.Accent : !flat && key is ("A" or "B" or "X" or "Y")
+                ? new SolidColorBrush(fill) : neutralKeycap ?? new SolidColorBrush(fill),
+            BorderBrush = panelRadius is not null ? LauncherPageTheme.Border : null,
+            BorderThickness = panelRadius is not null ? new Thickness(1, 1, 1, panelRadius == 1 ? 2 : 1) : new Thickness(0),
             VerticalAlignment = VerticalAlignment.Top
         };
 
@@ -385,14 +551,15 @@ public sealed partial class GamepadHintBar : UserControl
         else
         {
             // 字母 / 两字母键帽字：Y 按键本色偏亮，配深色字
-            var dark = key == "Y";
+            var dark = !flat && key == "Y";
             cap.Child = new TextBlock
             {
                 Text = key,
                 FontSize = side * (key.Length > 1 ? 0.36 : 0.5),
                 FontWeight = FontWeights.Bold,
-                FontFamily = new FontFamily("Segoe UI"),
-                Foreground = new SolidColorBrush(dark ? Color.FromArgb(0xFF, 0x20, 0x20, 0x20) : White),
+                FontFamily = panelRadius == 0 ? PixelFont : ReadingFont,
+                Foreground = arcadeAction ? LauncherPageTheme.OnAccent
+                    : new SolidColorBrush(dark ? Color.FromArgb(0xFF, 0x20, 0x20, 0x20) : White),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, -side * 0.03, 0, 0)

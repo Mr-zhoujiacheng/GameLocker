@@ -8,52 +8,15 @@
 
     <Page.Resources>
     <ResourceDictionary>
-        <!-- 输入框：覆盖 Fluent 的浅色描边 + 蓝色底线（ThemeResource 要先在 Dark 主题字典里盖住） -->
-        <ResourceDictionary.ThemeDictionaries>
-            <ResourceDictionary x:Key="Dark">
-                <SolidColorBrush x:Key="TextControlBackground" Color="#12FFFFFF"/>
-                <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#1CFFFFFF"/>
-                <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#1AFFFFFF"/>
-                <SolidColorBrush x:Key="TextControlBackgroundDisabled" Color="#0AFFFFFF"/>
-                <SolidColorBrush x:Key="TextControlBorderBrush" Color="#26FFFFFF"/>
-                <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#40FFFFFF"/>
-                <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#7FBBD8FF"/>
-                <SolidColorBrush x:Key="TextControlBorderBrushDisabled" Color="#14FFFFFF"/>
-                <SolidColorBrush x:Key="TextControlForeground" Color="#F2F6FB"/>
-                <SolidColorBrush x:Key="TextControlForegroundPointerOver" Color="#FFFFFF"/>
-                <SolidColorBrush x:Key="TextControlForegroundFocused" Color="#FFFFFF"/>
-                <SolidColorBrush x:Key="TextControlForegroundDisabled" Color="#59FFFFFF"/>
-                <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#66FFFFFF"/>
-                <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="#80FFFFFF"/>
-                <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="#80FFFFFF"/>
-                <SolidColorBrush x:Key="TextControlButtonBackground" Color="Transparent"/>
-                <SolidColorBrush x:Key="TextControlButtonBackgroundPointerOver" Color="#1FFFFFFF"/>
-                <SolidColorBrush x:Key="TextControlButtonBackgroundPressed" Color="#2EFFFFFF"/>
-                <SolidColorBrush x:Key="TextControlButtonForeground" Color="#99FFFFFF"/>
-                <SolidColorBrush x:Key="TextControlButtonForegroundPointerOver" Color="#FFFFFF"/>
-                <SolidColorBrush x:Key="TextControlButtonForegroundPressed" Color="#FFFFFF"/>
-                <SolidColorBrush x:Key="TextControlElevationBorderBrush" Color="#26FFFFFF"/>
-                <SolidColorBrush x:Key="TextControlElevationBorderFocusedBrush" Color="#7FBBD8FF"/>
-                <SolidColorBrush x:Key="TextControlSelectionHighlightColor" Color="#662E6BE6"/>
-                <SolidColorBrush x:Key="TextControlHeaderForeground" Color="#B3FFFFFF"/>
-                <SolidColorBrush x:Key="TextControlHeaderForegroundDisabled" Color="#59FFFFFF"/>
-                <Thickness x:Key="TextControlBorderThemeThickness">1</Thickness>
-                <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
-                <x:Double x:Key="TextControlThemeMinHeight">48</x:Double>
-            </ResourceDictionary>
-        </ResourceDictionary.ThemeDictionaries>
-
-
-        <SolidColorBrush x:Key="EditFieldLabelBrush" Color="#DCE6F3"/>
         <Style x:Key="EditFieldLabelStyle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="14"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="{StaticResource EditFieldLabelBrush}"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
             <Setter Property="TextWrapping" Value="Wrap"/>
         </Style>
         <Style x:Key="EditFieldHelpStyle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="13"/>
-            <Setter Property="Foreground" Value="#B9C6D7"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageMutedInk}"/>
             <Setter Property="TextWrapping" Value="Wrap"/>
             <Setter Property="LineHeight" Value="19"/>
             <Setter Property="LineStackingStrategy" Value="BlockLineHeight"/>
@@ -62,13 +25,13 @@
 
         <!-- 输入框：整块重画模板，跟页面同一套玻璃卡片语言（深底 + 1px 高光边 + 10 圆角 + 左侧键盘图标） -->
         <Style TargetType="TextBox">
-            <Setter Property="Background" Value="#12FFFFFF"/>
-            <Setter Property="BorderBrush" Value="#26FFFFFF"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="10"/>
-            <Setter Property="Foreground" Value="#F2F6FB"/>
-            <Setter Property="PlaceholderForeground" Value="#66FFFFFF"/>
-            <Setter Property="SelectionHighlightColor" Value="#662E6BE6"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
+            <Setter Property="PlaceholderForeground" Value="{StaticResource LauncherPageMutedInk}"/>
+            <Setter Property="SelectionHighlightColor" Value="{StaticResource LauncherPageAccentBorder}"/>
             <Setter Property="MinHeight" Value="48"/>
             <Setter Property="FontSize" Value="14.5"/>
             <Setter Property="Padding" Value="8,7,10,7"/>
@@ -82,7 +45,7 @@
                             </Grid.RowDefinitions>
                             <ContentPresenter x:Name="HeaderContentPresenter" Grid.Row="0"
                                               Content="{TemplateBinding Header}"
-                                              Foreground="{StaticResource EditFieldLabelBrush}" FontSize="14" FontWeight="SemiBold"
+                                              Foreground="{StaticResource LauncherPageInk}" FontSize="14" FontWeight="SemiBold"
                                               Margin="2,0,2,3"/>
                             <Border x:Name="BorderElement" Grid.Row="1" MinHeight="48"
                                     Background="{TemplateBinding Background}"
@@ -102,8 +65,8 @@
                                             HorizontalAlignment="Left" VerticalAlignment="Center"
                                             Background="Transparent" BorderThickness="0" CornerRadius="8"
                                             IsTabStop="False" AllowFocusOnInteraction="False"
-                                            ToolTipService.ToolTip="屏幕键盘">
-                                        <FontIcon Glyph="&#xE765;" FontSize="15" Foreground="#99FFFFFF"/>
+                                            AutomationProperties.Name="屏幕键盘">
+                                        <FontIcon Glyph="&#xE765;" FontSize="15" Foreground="{StaticResource LauncherPageMutedInk}"/>
                                     </Button>
                                     <ScrollViewer x:Name="ContentElement" Grid.Column="1"
                                                   Margin="{TemplateBinding Padding}"
@@ -122,7 +85,7 @@
                                             HorizontalAlignment="Right" VerticalAlignment="Center"
                                             Background="Transparent" BorderThickness="0" CornerRadius="8"
                                             IsTabStop="False" Visibility="Collapsed">
-                                        <FontIcon Glyph="&#xE711;" FontSize="12" Foreground="#99FFFFFF"/>
+                                        <FontIcon Glyph="&#xE711;" FontSize="12" Foreground="{StaticResource LauncherPageMutedInk}"/>
                                     </Button>
                                 </Grid>
                             </Border>
@@ -133,9 +96,9 @@
         </Style>
 
         <Style x:Key="EditPageTriggerStyle" TargetType="Button">
-            <Setter Property="Background" Value="#14FFFFFF"/>
-            <Setter Property="Foreground" Value="#DCEAFF"/>
-            <Setter Property="BorderBrush" Value="#26FFFFFF"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="8"/>
             <Setter Property="MinWidth" Value="36"/>
@@ -148,8 +111,8 @@
 
         <Style x:Key="SaveButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="#BCC8D7"/>
-            <Setter Property="BorderBrush" Value="#33FFFFFF"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageMutedInk}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="12"/>
             <Setter Property="Padding" Value="12,6"/>
@@ -175,14 +138,14 @@
                                     <VisualState x:Name="Normal"/>
                                     <VisualState x:Name="PointerOver">
                                         <VisualState.Setters>
-                                            <Setter Target="Overlay.Background" Value="#0FFFFFFF"/>
-                                            <Setter Target="Overlay.BorderBrush" Value="#4C9AFF"/>
+                                            <Setter Target="Overlay.Background" Value="{StaticResource LauncherPageSurface}"/>
+                                            <Setter Target="Overlay.BorderBrush" Value="{StaticResource LauncherPageAccent}"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Pressed">
                                         <VisualState.Setters>
-                                            <Setter Target="Overlay.Background" Value="#1FFFFFFF"/>
-                                            <Setter Target="Overlay.BorderBrush" Value="#4C9AFF"/>
+                                            <Setter Target="Overlay.Background" Value="{StaticResource LauncherPageSurface}"/>
+                                            <Setter Target="Overlay.BorderBrush" Value="{StaticResource LauncherPageAccent}"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Disabled">
@@ -196,7 +159,7 @@
                                     <VisualState x:Name="PointerFocused"/>
                                     <VisualState x:Name="Focused">
                                         <VisualState.Setters>
-                                            <Setter Target="Overlay.BorderBrush" Value="#BCC8D7"/>
+                                            <Setter Target="Overlay.BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                 </VisualStateGroup>
@@ -212,9 +175,9 @@
              StateRing 表达选中/键盘焦点态——VisualState 的 Setter 优先级高于本地值，
              若两者共用一个 Border，手柄光标就会被选中态覆盖而看不见（用户实测）。 -->
         <Style x:Key="ChipRadioStyle" TargetType="RadioButton">
-            <Setter Property="Background" Value="#0FFFFFFF"/>
-            <Setter Property="Foreground" Value="#E6EEF9"/>
-            <Setter Property="BorderBrush" Value="#26FFFFFF"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
             <Setter Property="BorderThickness" Value="1.5"/>
             <Setter Property="CornerRadius" Value="10"/>
             <Setter Property="Padding" Value="18,8"/>
@@ -246,12 +209,12 @@
                                     <VisualState x:Name="Normal"/>
                                     <VisualState x:Name="PointerOver">
                                         <VisualState.Setters>
-                                            <Setter Target="Root.Background" Value="#1AFFFFFF"/>
+                                            <Setter Target="Root.Background" Value="{StaticResource LauncherPageSurface}"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Pressed">
                                         <VisualState.Setters>
-                                            <Setter Target="Root.Background" Value="#26FFFFFF"/>
+                                            <Setter Target="Root.Background" Value="{StaticResource LauncherPageSurface}"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Disabled">
@@ -264,9 +227,9 @@
                                     <VisualState x:Name="Unchecked"/>
                                     <VisualState x:Name="Checked">
                                         <VisualState.Setters>
-                                            <Setter Target="Root.Background" Value="#332E6BE6"/>
-                                            <Setter Target="StateRing.BorderBrush" Value="#BBD8FF"/>
-                                            <Setter Target="Presenter.Foreground" Value="#FFFFFF"/>
+                                            <Setter Target="Root.Background" Value="{StaticResource LauncherPageAccentTint}"/>
+                                            <Setter Target="StateRing.BorderBrush" Value="{StaticResource LauncherPageAccent}"/>
+                                            <Setter Target="Presenter.Foreground" Value="{StaticResource LauncherPageInk}"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Indeterminate"/>
@@ -276,7 +239,7 @@
                                     <VisualState x:Name="PointerFocused"/>
                                     <VisualState x:Name="Focused">
                                         <VisualState.Setters>
-                                            <Setter Target="StateRing.BorderBrush" Value="#BBD8FF"/>
+                                            <Setter Target="StateRing.BorderBrush" Value="{StaticResource LauncherPageAccent}"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                 </VisualStateGroup>
@@ -292,9 +255,9 @@
              该自定义模板下 VisualState 的 Setter 实测不生效（IsChecked 已翻转但界面无变化），故不走 VisualState。
              光标描边单独一层，只跟控件本地 BorderBrush 走，不会和选中态互相覆盖。 -->
         <Style x:Key="SysOptionChipStyle" TargetType="ToggleButton">
-            <Setter Property="Background" Value="#0FFFFFFF"/>
-            <Setter Property="Foreground" Value="#E6EEF9"/>
-            <Setter Property="BorderBrush" Value="#26FFFFFF"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
             <Setter Property="BorderThickness" Value="1.5"/>
             <Setter Property="CornerRadius" Value="10"/>
             <Setter Property="Padding" Value="14,10"/>
@@ -328,7 +291,7 @@
         <!-- 手柄映射编辑面板·次操作（删除映射）：透明底 + 柔红描边 -->
         <Style x:Key="ChipButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="#FFC9BE"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageWarning}"/>
             <Setter Property="BorderBrush" Value="#3DFF8A7A"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="10"/>
@@ -353,13 +316,13 @@
                                     <VisualState x:Name="Normal"/>
                                     <VisualState x:Name="PointerOver">
                                         <VisualState.Setters>
-                                            <Setter Target="Overlay.Background" Value="#14FFFFFF"/>
-                                            <Setter Target="Overlay.BorderBrush" Value="#BBD8FF"/>
+                                            <Setter Target="Overlay.Background" Value="{StaticResource LauncherPageSurface}"/>
+                                            <Setter Target="Overlay.BorderBrush" Value="{StaticResource LauncherPageAccent}"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Pressed">
                                         <VisualState.Setters>
-                                            <Setter Target="Overlay.Background" Value="#22FFFFFF"/>
+                                            <Setter Target="Overlay.Background" Value="{StaticResource LauncherPageSurface}"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Disabled">
@@ -373,7 +336,7 @@
                                     <VisualState x:Name="PointerFocused"/>
                                     <VisualState x:Name="Focused">
                                         <VisualState.Setters>
-                                            <Setter Target="Overlay.BorderBrush" Value="#BBD8FF"/>
+                                            <Setter Target="Overlay.BorderBrush" Value="{StaticResource LauncherPageAccent}"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                 </VisualStateGroup>
@@ -386,8 +349,8 @@
 
         <!-- 手柄映射编辑面板·主操作（设置/切换输出目标）：实心强调蓝 -->
         <Style x:Key="ChipPrimaryButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="#2E6BE6"/>
-            <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageAccent}"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageOnAccent}"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="10"/>
@@ -409,12 +372,12 @@
                                     <VisualState x:Name="Normal"/>
                                     <VisualState x:Name="PointerOver">
                                         <VisualState.Setters>
-                                            <Setter Target="Root.Background" Value="#3D7BF2"/>
+                                            <Setter Target="Root.Opacity" Value="0.86"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Pressed">
                                         <VisualState.Setters>
-                                            <Setter Target="Root.Background" Value="#2459C4"/>
+                                            <Setter Target="Root.Opacity" Value="0.73"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Disabled">
@@ -444,12 +407,12 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="ToggleSwitch">
                         <Grid Width="44" Height="22" Background="Transparent">
-                            <Border Width="40" Height="20" CornerRadius="10" Background="#2AFFFFFF"
-                                    BorderThickness="1" BorderBrush="#4DFFFFFF"
+                            <Border Width="40" Height="20" CornerRadius="10" Background="{StaticResource LauncherPageSurface}"
+                                    BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
                                     HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            <Border x:Name="Fill" Width="40" Height="20" CornerRadius="10" Background="#C64CC2FF"
+                            <Border x:Name="Fill" Width="40" Height="20" CornerRadius="10" Background="{StaticResource LauncherPageAccent}"
                                     Opacity="0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            <Ellipse x:Name="Knob" Width="14" Height="14" Fill="#FFFFFF"
+                            <Ellipse x:Name="Knob" Width="14" Height="14" Fill="{StaticResource LauncherPageInk}"
                                      HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,0,0">
                                 <Ellipse.RenderTransform>
                                     <CompositeTransform/>
@@ -461,7 +424,7 @@
                                 <VisualStateGroup x:Name="ToggleStates">
                                     <VisualState x:Name="Off">
                                         <VisualState.Setters>
-                                            <Setter Target="Knob.Fill" Value="#FFFFFF"/>
+                                            <Setter Target="Knob.Fill" Value="{StaticResource LauncherPageInk}"/>
                                         </VisualState.Setters>
                                         <Storyboard>
                                             <DoubleAnimation Storyboard.TargetName="Knob"
@@ -474,7 +437,7 @@
                                     </VisualState>
                                     <VisualState x:Name="On">
                                         <VisualState.Setters>
-                                            <Setter Target="Knob.Fill" Value="#1F1F1F"/>
+                                            <Setter Target="Knob.Fill" Value="{StaticResource LauncherPageOnAccent}"/>
                                         </VisualState.Setters>
                                         <Storyboard>
                                             <DoubleAnimation Storyboard.TargetName="Knob"
@@ -505,15 +468,8 @@
 
 
         <Style x:Key="SectionCardStyle" TargetType="Border">
-            <Setter Property="Background">
-                <Setter.Value>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#14FFFFFF" Offset="0"/>
-                        <GradientStop Color="#08FFFFFF" Offset="1"/>
-                    </LinearGradientBrush>
-                </Setter.Value>
-            </Setter>
-            <Setter Property="BorderBrush" Value="#1FFFFFFF"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageCard}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="14"/>
             <Setter Property="Padding" Value="16"/>
@@ -521,9 +477,9 @@
         </Style>
 
         <Style x:Key="WidgetSettingButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="#14FFFFFF"/>
-            <Setter Property="Foreground" Value="#F3F6FC"/>
-            <Setter Property="BorderBrush" Value="#26FFFFFF"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="10"/>
             <Setter Property="MinHeight" Value="48"/>
@@ -568,8 +524,8 @@
         </Style>
 
         <Style x:Key="MonitorControlCardStyle" TargetType="Border">
-            <Setter Property="Background" Value="#14FFFFFF"/>
-            <Setter Property="BorderBrush" Value="#26FFFFFF"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="10"/>
             <Setter Property="Padding" Value="9,9,9,8"/>
@@ -584,7 +540,7 @@
         </Style>
 
         <Style x:Key="OptiGuideKeycapStyle" TargetType="Border">
-            <Setter Property="Background" Value="#26FFFFFF"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
             <Setter Property="BorderBrush" Value="#32FFFFFF"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="5"/>
@@ -596,14 +552,14 @@
         <Style x:Key="SectionTitleStyle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="16"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="#F7F5FF"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
 
         <!-- 分区摘要 / 帮助文字 -->
         <Style x:Key="SectionHintStyle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="12"/>
-            <Setter Property="Foreground" Value="#9C8FD0"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageAccent}"/>
         </Style>
 
 
@@ -611,9 +567,9 @@
 
         <!-- 选项卡单选：整卡可点、48 高；选中 = 强调色底 + 高光描边 + 左侧竖条 -->
         <Style TargetType="RadioButton">
-            <Setter Property="Background" Value="#14FFFFFF"/>
-            <Setter Property="Foreground" Value="#E6EEF9"/>
-            <Setter Property="BorderBrush" Value="#26FFFFFF"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
             <Setter Property="BorderThickness" Value="1.5"/>
             <Setter Property="CornerRadius" Value="10"/>
             <Setter Property="Padding" Value="16,0"/>
@@ -631,7 +587,7 @@
                                 CornerRadius="{TemplateBinding CornerRadius}">
                             <Grid>
                                 <Border x:Name="Accent" Width="3" MaxHeight="34" CornerRadius="1.5"
-                                        Background="#BBD8FF" Margin="4,14,0,14" HorizontalAlignment="Left"
+                                        Background="{StaticResource LauncherPageAccent}" Margin="4,14,0,14" HorizontalAlignment="Left"
                                         Visibility="Collapsed"/>
                                 <ContentPresenter Content="{TemplateBinding Content}" Margin="{TemplateBinding Padding}"
                                                   ContentTemplate="{TemplateBinding ContentTemplate}"
@@ -642,12 +598,12 @@
                                     <VisualState x:Name="Normal"/>
                                     <VisualState x:Name="PointerOver">
                                         <VisualState.Setters>
-                                            <Setter Target="Root.Background" Value="#1FFFFFFF"/>
+                                            <Setter Target="Root.Background" Value="{StaticResource LauncherPageSurface}"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Pressed">
                                         <VisualState.Setters>
-                                            <Setter Target="Root.Background" Value="#2AFFFFFF"/>
+                                            <Setter Target="Root.Background" Value="{StaticResource LauncherPageSurface}"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Disabled">
@@ -661,8 +617,8 @@
                                     <VisualState x:Name="Indeterminate"/>
                                     <VisualState x:Name="Checked">
                                         <VisualState.Setters>
-                                            <Setter Target="Root.Background" Value="#332E6BE6"/>
-                                            <Setter Target="Root.BorderBrush" Value="#BBD8FF"/>
+                                            <Setter Target="Root.Background" Value="{StaticResource LauncherPageAccentTint}"/>
+                                            <Setter Target="Root.BorderBrush" Value="{StaticResource LauncherPageAccent}"/>
                                             <Setter Target="Accent.Visibility" Value="Visible"/>
                                         </VisualState.Setters>
                                     </VisualState>
@@ -680,12 +636,12 @@
             <Setter Property="MinWidth" Value="0"/>
             <Setter Property="MinHeight" Value="0"/>
             <Setter Property="FontSize" Value="14"/>
-            <Setter Property="Foreground" Value="#E6EEF8"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
-                        <Grid x:Name="Root" Background="#14FFFFFF" CornerRadius="8"
-                              BorderThickness="1" BorderBrush="#26FFFFFF">
+                        <Grid x:Name="Root" Background="{StaticResource LauncherPageSurface}" CornerRadius="8"
+                              BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}">
                             <Grid HorizontalAlignment="Center" VerticalAlignment="Center" ColumnDefinitions="Auto,Auto"
                                   ColumnSpacing="5" Margin="3,0">
                                 <Border Width="20" Height="18" CornerRadius="4" Background="{TemplateBinding Background}"
@@ -694,7 +650,7 @@
                                                   FontSize="{TemplateBinding FontSize}" Foreground="{TemplateBinding Foreground}"
                                                   VerticalAlignment="Center"/>
                             </Grid>
-                            <FontIcon x:Name="Badge" Glyph="&#xE73E;" FontSize="10" Foreground="#C9E3FF"
+                            <FontIcon x:Name="Badge" Glyph="&#xE73E;" FontSize="10" Foreground="{StaticResource LauncherPageAccent}"
                                       HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,4,5,0"
                                       Visibility="Collapsed" IsHitTestVisible="False"/>
                             <Border x:Name="Interaction" CornerRadius="8" IsHitTestVisible="False"/>
@@ -703,7 +659,7 @@
                                     <VisualState x:Name="Normal"/>
                                     <VisualState x:Name="PointerOver">
                                         <VisualState.Setters>
-                                            <Setter Target="Interaction.Background" Value="#12FFFFFF"/>
+                                            <Setter Target="Interaction.Background" Value="{StaticResource LauncherPageSurface}"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Pressed">
@@ -722,7 +678,7 @@
                                     <VisualState x:Name="Indeterminate"/>
                                     <VisualState x:Name="Checked">
                                         <VisualState.Setters>
-                                            <Setter Target="Root.BorderBrush" Value="#BBD8FF"/>
+                                            <Setter Target="Root.BorderBrush" Value="{StaticResource LauncherPageAccent}"/>
                                             <Setter Target="Root.Background" Value="#307AA7EB"/>
                                             <Setter Target="Badge.Visibility" Value="Visible"/>
                                         </VisualState.Setters>
@@ -737,7 +693,7 @@
 
         <!-- 次级按钮：玻璃底 + 10 圆角 + 48 高（替换系统默认 32 高灰按钮） -->
         <Style TargetType="Button">
-            <Setter Property="Background" Value="#14FFFFFF"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
             <Setter Property="BorderBrush" Value="#29FFFFFF"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="10"/>
@@ -745,7 +701,7 @@
             <Setter Property="MinHeight" Value="48"/>
             <Setter Property="MinWidth" Value="0"/>
             <Setter Property="FontSize" Value="14"/>
-            <Setter Property="Foreground" Value="#F0EEF9"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
             <Setter Property="HorizontalContentAlignment" Value="Center"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="Template">
@@ -767,13 +723,13 @@
                                     <VisualState x:Name="Normal"/>
                                     <VisualState x:Name="PointerOver">
                                         <VisualState.Setters>
-                                            <Setter Target="Root.Background" Value="#1FFFFFFF"/>
-                                            <Setter Target="Ring.BorderBrush" Value="#4DFFFFFF"/>
+                                            <Setter Target="Root.Background" Value="{StaticResource LauncherPageSurface}"/>
+                                            <Setter Target="Ring.BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Pressed">
                                         <VisualState.Setters>
-                                            <Setter Target="Root.Background" Value="#2AFFFFFF"/>
+                                            <Setter Target="Root.Background" Value="{StaticResource LauncherPageSurface}"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Disabled">
@@ -794,7 +750,7 @@
             <Setter Property="MinHeight" Value="48"/>
             <Setter Property="FontSize" Value="14"/>
             <Setter Property="CornerRadius" Value="8"/>
-            <Setter Property="Background" Value="#14FFFFFF"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
             <Setter Property="BorderBrush" Value="#29FFFFFF"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Padding" Value="12,0"/>
@@ -837,8 +793,7 @@
     </ResourceDictionary>
     </Page.Resources>
 
-    <Grid Background="Transparent"
-          RequestedTheme="Dark">
+    <Grid Background="{StaticResource LauncherPageBackground}">
 
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>  <!-- 顶栏（标题 + 返回） -->
@@ -848,74 +803,29 @@
         </Grid.RowDefinitions>
 
         <!-- 标题和按键提示共用表单宽度。窄窗口中提示下移一行。 -->
-        <Grid x:Name="EditHeader" Grid.Row="0" HorizontalAlignment="Center" Margin="24,14,24,12" ColumnSpacing="8">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-            </Grid.RowDefinitions>
+        <ctl:PageHeaderPanel x:Name="EditHeader" Grid.Row="0" HorizontalAlignment="Center" Margin="24,14,24,12">
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
 
-            <!-- 返回按钮：圆角白色描边徽章，悬停提亮（与设置子页返回按钮一致；手柄仍用 B 返回） -->
-            <Button x:Name="PageBackButton" Width="48" Height="48" MinWidth="0" MinHeight="0" Padding="6"
-                    Click="OnPageBackClick" IsTabStop="False"
-                    UseSystemFocusVisuals="False" AllowFocusOnInteraction="False"
-                    VerticalAlignment="Center" AutomationProperties.Name="返回">
-                <Button.Template>
-                    <ControlTemplate TargetType="Button">
-                        <Grid Padding="{TemplateBinding Padding}" Background="Transparent">
-                            <Border x:Name="Ring" CornerRadius="11" Padding="1.5">
-                                <Border.Background>
-                                    <SolidColorBrush Color="#4DFFFFFF"/>
-                                </Border.Background>
-                                <Border x:Name="Inner" CornerRadius="9.5" Background="#1A1A1C">
-                                    <FontIcon x:Name="BackArrow" Glyph="&#xE72B;" FontSize="15"
-                                              Foreground="#FFFFFFFF"/>
-                                </Border>
-                            </Border>
+                <!-- 返回按钮：圆角白色描边徽章，悬停提亮（与设置子页返回按钮一致；手柄仍用 B 返回） -->
+                <Button x:Name="PageBackButton" Width="48" Height="48" MinWidth="0" MinHeight="0" Padding="6"
+                        Click="OnPageBackClick" IsTabStop="False"
+                        UseSystemFocusVisuals="False" AllowFocusOnInteraction="False"
+                        VerticalAlignment="Center" AutomationProperties.Name="返回" Style="{StaticResource LauncherBackButtonStyle}"/>
 
-                            <VisualStateManager.VisualStateGroups>
-                                <VisualStateGroup x:Name="CommonStates">
-                                    <VisualState x:Name="Normal"/>
-                                    <VisualState x:Name="PointerOver">
-                                        <VisualState.Setters>
-                                            <Setter Target="Ring.Background" Value="#8CFFFFFF"/>
-                                            <Setter Target="Inner.Background" Value="#2A2A2E"/>
-                                        </VisualState.Setters>
-                                    </VisualState>
-                                    <VisualState x:Name="Pressed">
-                                        <VisualState.Setters>
-                                            <Setter Target="Ring.Background" Value="#33FFFFFF"/>
-                                            <Setter Target="Inner.Background" Value="#121214"/>
-                                        </VisualState.Setters>
-                                    </VisualState>
-                                    <VisualState x:Name="Disabled"/>
-                                </VisualStateGroup>
-                            </VisualStateManager.VisualStateGroups>
-                        </Grid>
-                    </ControlTemplate>
-                </Button.Template>
-            </Button>
-
-            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                <TextBlock x:Name="PageTitle" FontSize="23" FontWeight="Bold"
-                           Foreground="#F7F5FF" CharacterSpacing="60"
-                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                <TextBlock x:Name="PageSubtitle" FontSize="9" Foreground="#9C8FD0"
-                           CharacterSpacing="240" TextTrimming="CharacterEllipsis"/>
-            </StackPanel>
-
-            <Border x:Name="EditHeaderHints" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"
-                    Padding="14,9" CornerRadius="12" Background="#26000000">
-                <ScrollViewer HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Hidden"
-                              VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" IsTabStop="False">
-                    <ctl:GamepadHintBar x:Name="HintBar" BadgeScale="1"/>
-                </ScrollViewer>
-            </Border>
-        </Grid>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock x:Name="PageTitle" FontSize="23" FontWeight="Bold"
+                               Foreground="{StaticResource LauncherPageInk}" CharacterSpacing="60"
+                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="PageSubtitle" FontSize="9" Foreground="{StaticResource LauncherPageAccent}"
+                               CharacterSpacing="240" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+            </Grid>
+            <ctl:GamepadHintBar x:Name="HintBar" CompactHeader="True"/>
+        </ctl:PageHeaderPanel>
 
         <Grid x:Name="EditPageNavigation" Grid.Row="1" HorizontalAlignment="Center" ColumnSpacing="8"
               Margin="24,0,24,4" Visibility="Collapsed">
@@ -925,11 +835,11 @@
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <Button x:Name="PrevCardButton" Content="LT" Style="{StaticResource EditPageTriggerStyle}"
-                    AutomationProperties.Name="上一页" ToolTipService.ToolTip="LT 上一页" Click="OnPrevCardClick"/>
+                    AutomationProperties.Name="上一页" Click="OnPrevCardClick"/>
             <Grid x:Name="EditCategoryTabs" Grid.Column="1" ColumnSpacing="8"
                   Visibility="Collapsed" AutomationProperties.Name="编辑分类"/>
             <Button x:Name="NextCardButton" Grid.Column="2" Content="RT" Style="{StaticResource EditPageTriggerStyle}"
-                    AutomationProperties.Name="下一页" ToolTipService.ToolTip="RT 下一页" Click="OnNextCardClick"/>
+                    AutomationProperties.Name="下一页" Click="OnNextCardClick"/>
         </Grid>
 
         <!-- 表单状态（ScrollViewer 包裹：窄窗口下内容超出可滚动，控件不被遮盖）；
@@ -944,24 +854,18 @@
                 <StackPanel x:Name="FormPanel" Spacing="16" HorizontalAlignment="Center">
                         <!-- 分类内容一次显示一张卡，通过顶部页签、LT/RT 或滑动切换。 -->
                         <Grid x:Name="CardStack">
-                            <Border x:Name="CardFront" Margin="0,18,0,0" Padding="16" CornerRadius="12,12,0,0"
-                                        BorderThickness="1,1,1,0" BorderBrush="#33FFFFFF" RenderTransformOrigin="0.5,0.5"
+                            <Border x:Name="CardFront" Background="{StaticResource LauncherPageCard}" Margin="0,18,0,0" Padding="16" CornerRadius="12,12,0,0"
+                                        BorderThickness="1,1,1,0" BorderBrush="{StaticResource LauncherPageBorder}" RenderTransformOrigin="0.5,0.5"
                                         ManipulationMode="System,TranslateX" ManipulationCompleted="OnCardSwipe">
                                 <Border.RenderTransform>
                                     <CompositeTransform x:Name="CardTransform"/>
                                 </Border.RenderTransform>
-                                    <Border.Background>
-                                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                                <GradientStop Color="#4A171D2B" Offset="0"/>
-                                                <GradientStop Color="#2E0E1220" Offset="1"/>
-                                            </LinearGradientBrush>
-                                    </Border.Background>
                                     <Border.Shadow>
                                             <ThemeShadow/>
                                     </Border.Shadow>
                                     <StackPanel Spacing="14">
                                             <StackPanel x:Name="CardHeading" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                                <Border Width="3" Height="16" CornerRadius="1.5" Background="#BBD8FF" VerticalAlignment="Center"/>
+                                                <Border Width="3" Height="16" CornerRadius="1.5" Background="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
                                                 <TextBlock x:Name="CardTitle" Text="基本" Style="{StaticResource SectionTitleStyle}"/>
                                             </StackPanel>
                                             <Grid x:Name="PageHost">
@@ -1035,7 +939,7 @@
                                                         <Viewbox x:Name="SmallSizeGlyph" Height="22">
                                                             <Grid Width="34" Height="28">
                                                                 <Rectangle Width="14" Height="14" RadiusX="2" RadiusY="2"
-                                                                           Fill="#30BBD8FF" Stroke="#C9E3FF" StrokeThickness="1.5"/>
+                                                                           Fill="{StaticResource LauncherPageAccentTint}" Stroke="#C9E3FF" StrokeThickness="1.5"/>
                                                             </Grid>
                                                         </Viewbox>
                                                         <TextBlock Text="小" FontSize="14" VerticalAlignment="Center"/>
@@ -1047,7 +951,7 @@
                                                         <Viewbox x:Name="WideSizeGlyph" Height="22">
                                                             <Grid Width="34" Height="28">
                                                                 <Rectangle Width="29" Height="14" RadiusX="2" RadiusY="2"
-                                                                           Fill="#30BBD8FF" Stroke="#C9E3FF" StrokeThickness="1.5"/>
+                                                                           Fill="{StaticResource LauncherPageAccentTint}" Stroke="#C9E3FF" StrokeThickness="1.5"/>
                                                             </Grid>
                                                         </Viewbox>
                                                         <TextBlock Text="长方形" FontSize="14" VerticalAlignment="Center"/>
@@ -1059,7 +963,7 @@
                                                         <Viewbox x:Name="LargeSizeGlyph" Height="22">
                                                             <Grid Width="34" Height="28">
                                                                 <Rectangle Width="24" Height="24" RadiusX="2" RadiusY="2"
-                                                                           Fill="#30BBD8FF" Stroke="#C9E3FF" StrokeThickness="1.5"/>
+                                                                           Fill="{StaticResource LauncherPageAccentTint}" Stroke="#C9E3FF" StrokeThickness="1.5"/>
                                                             </Grid>
                                                         </Viewbox>
                                                         <TextBlock Text="大" FontSize="14" VerticalAlignment="Center"/>
@@ -1098,7 +1002,7 @@
                                                         Width="156" Height="156"
                                                         HorizontalAlignment="Center" VerticalAlignment="Center"
                                                         Padding="12" CornerRadius="12" BorderThickness="1"
-                                                        Background="#17101929" BorderBrush="#26BBD8FF">
+                                                        Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageAccentBorder}">
                                                     <Viewbox Stretch="Uniform">
                                                         <Grid x:Name="AppearancePreviewCanvas"/>
                                                     </Viewbox>
@@ -1113,7 +1017,7 @@
                                                 <StackPanel Spacing="10">
                                                     <TextBlock x:Name="IconHeaderText" Text="图标" Style="{StaticResource SectionTitleStyle}"/>
                                                     <Grid x:Name="IconRow" ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                                        <Border Width="48" Height="48" CornerRadius="12" Background="#22FFFFFF" VerticalAlignment="Center">
+                                                        <Border Width="48" Height="48" CornerRadius="12" Background="{StaticResource LauncherPageSurface}" VerticalAlignment="Center">
                                                             <Grid>
                                                                 <FontIcon x:Name="PreviewGlyph" Glyph="&#xE7F8;" FontSize="26"/>
                                                                 <Image x:Name="PreviewImage" Stretch="Uniform" Visibility="Collapsed"/>
@@ -1125,10 +1029,9 @@
                                             </Border>
                                             <Border Style="{StaticResource SectionCardStyle}">
                                                 <StackPanel Spacing="10">
-                                                    <TextBlock x:Name="CoverHeaderText" Text="图片" Style="{StaticResource SectionTitleStyle}"
-                                                               ToolTipService.ToolTip="设置后整块磁贴显示图片"/>
+                                                    <TextBlock x:Name="CoverHeaderText" Text="图片" Style="{StaticResource SectionTitleStyle}"/>
                                                     <Grid x:Name="CoverRow" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-                                                        <Border Width="48" Height="48" CornerRadius="12" Background="#22FFFFFF" VerticalAlignment="Center">
+                                                        <Border Width="48" Height="48" CornerRadius="12" Background="{StaticResource LauncherPageSurface}" VerticalAlignment="Center">
                                                             <Grid>
                                                                 <FontIcon x:Name="CoverPreviewGlyph" Glyph="&#xEB9F;" FontSize="22" Opacity="0.5"/>
                                                                 <Image x:Name="CoverPreviewImage" Stretch="UniformToFill" Visibility="Collapsed"/>
@@ -1224,15 +1127,15 @@
                                             <Border Style="{StaticResource SectionCardStyle}">
                                                 <StackPanel Spacing="10">
                                                     <TextBlock Text="壁纸预览与喜好" Style="{StaticResource SectionTitleStyle}"/>
-                                                    <Border CornerRadius="8" Background="#18FFFFFF" BorderBrush="#22FFFFFF" BorderThickness="1">
+                                                    <Border CornerRadius="8" Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
                                                         <Image x:Name="WpPreview" Height="150" Stretch="Uniform"/>
                                                     </Border>
                                                     <TextBlock x:Name="WpCurrentText" FontSize="12" Opacity="0.7" TextTrimming="CharacterEllipsis"
                                                                Text="当前壁纸：—"/>
                                                     <TextBlock x:Name="WpPreferenceText" FontSize="12" Opacity="0.7" Text="已收藏 0 张 · 已排除 0 张"/>
                                                     <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
-                                                        <Button x:Name="WpLikeButton" Click="OnWpLikeClick" ToolTipService.ToolTip="收藏后这张壁纸在轮播中出现得更频繁" Content="收藏当前" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="6,8" Style="{StaticResource WidgetSettingButtonStyle}"/>
-                                                        <Button x:Name="WpBlockButton" Click="OnWpBlockClick" ToolTipService.ToolTip="排除后这张壁纸不再参与轮播" Content="排除当前" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="6,8" Style="{StaticResource WidgetSettingButtonStyle}" Grid.Column="1"/>
+                                                        <Button x:Name="WpLikeButton" Click="OnWpLikeClick" Content="收藏当前" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="6,8" Style="{StaticResource WidgetSettingButtonStyle}"/>
+                                                        <Button x:Name="WpBlockButton" Click="OnWpBlockClick" Content="排除当前" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="6,8" Style="{StaticResource WidgetSettingButtonStyle}" Grid.Column="1"/>
                                                         <Button x:Name="WpClearButton" Click="OnWpClearClick" Content="清空喜好" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="6,8" Style="{StaticResource WidgetSettingButtonStyle}" Grid.Column="2"/>
                                                     </Grid>
                                                 </StackPanel>
@@ -1241,9 +1144,9 @@
                                                 <StackPanel Spacing="10">
                                                     <TextBlock Text="本地缓存" Style="{StaticResource SectionTitleStyle}"/>
                                                     <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
-                                                        <Button x:Name="WpDownloadButton" Click="OnWpDownloadClick" ToolTipService.ToolTip="立即下载多张壁纸到本地缓存目录" Content="下载壁纸" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="6,8" Style="{StaticResource WidgetSettingButtonStyle}"/>
-                                                        <Button x:Name="WpOpenFolderButton" Click="OnWpOpenFolderClick" ToolTipService.ToolTip="在资源管理器中打开壁纸缓存目录" Content="打开目录" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="6,8" Style="{StaticResource WidgetSettingButtonStyle}" Grid.Column="1"/>
-                                                        <Button x:Name="WpClearCacheButton" Click="OnWpClearCacheClick" ToolTipService.ToolTip="删除本地缓存的壁纸，之后会重新下载（收藏与排除名单保留）" Content="清除缓存" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="6,8" Style="{StaticResource WidgetSettingButtonStyle}" Grid.Column="2"/>
+                                                        <Button x:Name="WpDownloadButton" Click="OnWpDownloadClick" Content="下载壁纸" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="6,8" Style="{StaticResource WidgetSettingButtonStyle}"/>
+                                                        <Button x:Name="WpOpenFolderButton" Click="OnWpOpenFolderClick" Content="打开目录" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="6,8" Style="{StaticResource WidgetSettingButtonStyle}" Grid.Column="1"/>
+                                                        <Button x:Name="WpClearCacheButton" Click="OnWpClearCacheClick" Content="清除缓存" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="6,8" Style="{StaticResource WidgetSettingButtonStyle}" Grid.Column="2"/>
                                                     </Grid>
                                                     <TextBlock x:Name="WpStatusText" FontSize="12" Opacity="0.7" TextWrapping="Wrap"/>
                                                 </StackPanel>
@@ -1260,7 +1163,7 @@
                                                     <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
                                                         <Button x:Name="MappingCaptureButton" Click="OnMappingCaptureClick" Content="捕获按键…" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="6,8" Style="{StaticResource WidgetSettingButtonStyle}"/>
                                                         <Button x:Name="MappingKeyboardButton" Click="OnMappingKeyboardClick"
-                                                                ToolTipService.ToolTip="打开屏幕键盘，方便触屏输入" Content="显示键盘" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="6,8" Style="{StaticResource WidgetSettingButtonStyle}" Grid.Column="1"/>
+                                                                Content="显示键盘" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="6,8" Style="{StaticResource WidgetSettingButtonStyle}" Grid.Column="1"/>
                                                     </Grid>
                                                 </StackPanel>
                                             </Border>
@@ -1297,51 +1200,51 @@
                                                             </Grid.RowDefinitions>
 
                                                             <RadioButton x:Name="MonPosTopLeft" Grid.Row="0" Grid.Column="0" GroupName="MonitorPos"
-                                                                         Padding="4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTipService.ToolTip="左上">
-                                                                <Border Width="52" Height="34" CornerRadius="5" Background="#22000000"
-                                                                        BorderBrush="#66FFFFFF" BorderThickness="1">
-                                                                    <Border Width="20" Height="5" CornerRadius="2.5" Background="#FF2E6BE6"
+                                                                         Padding="4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" AutomationProperties.Name="左上">
+                                                                <Border Width="52" Height="34" CornerRadius="5" Background="{StaticResource LauncherPageSurface}"
+                                                                        BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
+                                                                    <Border Width="20" Height="5" CornerRadius="2.5" Background="{StaticResource LauncherPageAccent}"
                                                                             HorizontalAlignment="Left" VerticalAlignment="Top" Margin="3"/>
                                                                 </Border>
                                                             </RadioButton>
                                                             <RadioButton x:Name="MonPosTopCenter" Grid.Row="0" Grid.Column="1" GroupName="MonitorPos"
-                                                                         Padding="4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTipService.ToolTip="上居中">
-                                                                <Border Width="52" Height="34" CornerRadius="5" Background="#22000000"
-                                                                        BorderBrush="#66FFFFFF" BorderThickness="1">
-                                                                    <Border Width="20" Height="5" CornerRadius="2.5" Background="#FF2E6BE6"
+                                                                         Padding="4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" AutomationProperties.Name="上居中">
+                                                                <Border Width="52" Height="34" CornerRadius="5" Background="{StaticResource LauncherPageSurface}"
+                                                                        BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
+                                                                    <Border Width="20" Height="5" CornerRadius="2.5" Background="{StaticResource LauncherPageAccent}"
                                                                             HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,3,0,0"/>
                                                                 </Border>
                                                             </RadioButton>
                                                             <RadioButton x:Name="MonPosTopRight" Grid.Row="0" Grid.Column="2" GroupName="MonitorPos"
-                                                                         Padding="4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTipService.ToolTip="右上">
-                                                                <Border Width="52" Height="34" CornerRadius="5" Background="#22000000"
-                                                                        BorderBrush="#66FFFFFF" BorderThickness="1">
-                                                                    <Border Width="20" Height="5" CornerRadius="2.5" Background="#FF2E6BE6"
+                                                                         Padding="4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" AutomationProperties.Name="右上">
+                                                                <Border Width="52" Height="34" CornerRadius="5" Background="{StaticResource LauncherPageSurface}"
+                                                                        BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
+                                                                    <Border Width="20" Height="5" CornerRadius="2.5" Background="{StaticResource LauncherPageAccent}"
                                                                             HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,3,3,0"/>
                                                                 </Border>
                                                             </RadioButton>
 
                                                             <RadioButton x:Name="MonPosBottomLeft" Grid.Row="1" Grid.Column="0" GroupName="MonitorPos"
-                                                                         Padding="4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTipService.ToolTip="左下">
-                                                                <Border Width="52" Height="34" CornerRadius="5" Background="#22000000"
-                                                                        BorderBrush="#66FFFFFF" BorderThickness="1">
-                                                                    <Border Width="20" Height="5" CornerRadius="2.5" Background="#FF2E6BE6"
+                                                                         Padding="4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" AutomationProperties.Name="左下">
+                                                                <Border Width="52" Height="34" CornerRadius="5" Background="{StaticResource LauncherPageSurface}"
+                                                                        BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
+                                                                    <Border Width="20" Height="5" CornerRadius="2.5" Background="{StaticResource LauncherPageAccent}"
                                                                             HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="3,0,0,3"/>
                                                                 </Border>
                                                             </RadioButton>
                                                             <RadioButton x:Name="MonPosBottomCenter" Grid.Row="1" Grid.Column="1" GroupName="MonitorPos"
-                                                                         Padding="4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTipService.ToolTip="下居中">
-                                                                <Border Width="52" Height="34" CornerRadius="5" Background="#22000000"
-                                                                        BorderBrush="#66FFFFFF" BorderThickness="1">
-                                                                    <Border Width="20" Height="5" CornerRadius="2.5" Background="#FF2E6BE6"
+                                                                         Padding="4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" AutomationProperties.Name="下居中">
+                                                                <Border Width="52" Height="34" CornerRadius="5" Background="{StaticResource LauncherPageSurface}"
+                                                                        BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
+                                                                    <Border Width="20" Height="5" CornerRadius="2.5" Background="{StaticResource LauncherPageAccent}"
                                                                             HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,3"/>
                                                                 </Border>
                                                             </RadioButton>
                                                             <RadioButton x:Name="MonPosBottomRight" Grid.Row="1" Grid.Column="2" GroupName="MonitorPos"
-                                                                         Padding="4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTipService.ToolTip="右下">
-                                                                <Border Width="52" Height="34" CornerRadius="5" Background="#22000000"
-                                                                        BorderBrush="#66FFFFFF" BorderThickness="1">
-                                                                    <Border Width="20" Height="5" CornerRadius="2.5" Background="#FF2E6BE6"
+                                                                         Padding="4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" AutomationProperties.Name="右下">
+                                                                <Border Width="52" Height="34" CornerRadius="5" Background="{StaticResource LauncherPageSurface}"
+                                                                        BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
+                                                                    <Border Width="20" Height="5" CornerRadius="2.5" Background="{StaticResource LauncherPageAccent}"
                                                                             HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,3,3"/>
                                                                 </Border>
                                                             </RadioButton>
@@ -1354,20 +1257,17 @@
                                                                 <Grid ColumnDefinitions="32,*,32" ColumnSpacing="2">
                                                                     <Button x:Name="MonSizeMinus" Content="−"
                                                                             Style="{StaticResource MonitorStepperButtonStyle}"
-                                                                            AutomationProperties.Name="缩小监控条"
-                                                                            ToolTipService.ToolTip="缩小 10%"/>
+                                                                            AutomationProperties.Name="缩小监控条"/>
                                                                     <TextBlock x:Name="MonSizeValueText" Grid.Column="1" Text="100%" FontSize="15"
                                                                                FontWeight="SemiBold" TextAlignment="Center" VerticalAlignment="Center"/>
                                                                     <Button x:Name="MonSizePlus" Grid.Column="2" Content="+"
                                                                             Style="{StaticResource MonitorStepperButtonStyle}"
-                                                                            AutomationProperties.Name="放大监控条"
-                                                                            ToolTipService.ToolTip="放大 10%"/>
+                                                                            AutomationProperties.Name="放大监控条"/>
                                                                 </Grid>
                                                             </StackPanel>
                                                         </Border>
                                                         <Border x:Name="MonAlwaysOnCard" Grid.Column="1"
-                                                                Style="{StaticResource MonitorControlCardStyle}" Tapped="OnWidgetToggleCardTapped"
-                                                                ToolTipService.ToolTip="开启后，主窗口切到后台也保留悬浮条。">
+                                                                Style="{StaticResource MonitorControlCardStyle}" Tapped="OnWidgetToggleCardTapped">
                                                             <StackPanel Spacing="6">
                                                                 <TextBlock Text="监控条常开" Style="{StaticResource EditFieldLabelStyle}"/>
                                                                 <ToggleSwitch x:Name="MonAlwaysOnToggle" MinHeight="36" HorizontalAlignment="Center"
@@ -1654,7 +1554,7 @@
                                                         <RadioButton x:Name="KbDockLeft" Content="贴左侧" GroupName="KeyboardDock" IsChecked="True" Padding="6,8" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
                                                         <RadioButton x:Name="KbDockRight" Content="贴右侧" GroupName="KeyboardDock" Padding="6,8" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Grid.Column="1"/>
                                                     </Grid>
-                                                    <Border x:Name="KeyboardTakeOverCard" Background="#14FFFFFF" BorderBrush="#26FFFFFF" BorderThickness="1" CornerRadius="10" Padding="12,8" Tapped="OnWidgetToggleCardTapped">
+                                                    <Border x:Name="KeyboardTakeOverCard" Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" CornerRadius="10" Padding="12,8" Tapped="OnWidgetToggleCardTapped">
                                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                                             <StackPanel Spacing="3" VerticalAlignment="Center">
                                                                 <TextBlock Text="接管系统屏幕键盘" Style="{StaticResource EditFieldLabelStyle}"/>
@@ -1700,8 +1600,7 @@
                                                     <StackPanel Spacing="4">
                                                         <TextBlock Text="插帧引擎" Style="{StaticResource SectionTitleStyle}"/>
                                                         <ComboBox x:Name="LosslessEngineCombo" HorizontalAlignment="Stretch"
-                                                                  SelectionChanged="OnLosslessEngineChanged"
-                                                                  ToolTipService.ToolTip="OptiScaler 使用窗口捕获，支持窗口化或无边框窗口化。">
+                                                                  SelectionChanged="OnLosslessEngineChanged">
                                                             <!-- 小黄鸭（LSFG）与 OptiScaler 都用 SVG 图标，和磁贴上的引擎图标风格一致 -->
                                                             <ComboBoxItem Tag="LSFG">
                                                                 <StackPanel Orientation="Horizontal" Spacing="8">
@@ -1742,15 +1641,13 @@
                                                     <Border Style="{StaticResource SectionCardStyle}">
                                                         <StackPanel Spacing="10">
                                                             <TextBlock Text="画面与插帧" Style="{StaticResource SectionTitleStyle}"/>
-                                                            <ComboBox x:Name="OptiCaptureFrameGenCombo" Header="帧生成" HorizontalAlignment="Stretch"
-                                                                      ToolTipService.ToolTip="FSR FG 和 DLSS FG 需要额外运行库；设置在宿主下次启动时生效。">
+                                                            <ComboBox x:Name="OptiCaptureFrameGenCombo" Header="帧生成" HorizontalAlignment="Stretch">
                                                                 <ComboBoxItem Content="XeFG 2×" Tag="xefg"/>
                                                                 <ComboBoxItem Content="FSR FG" Tag="fsrfg"/>
                                                                 <ComboBoxItem Content="DLSS FG" Tag="dlssg"/>
                                                                 <ComboBoxItem Content="关闭" Tag="nofg"/>
                                                             </ComboBox>
-                                                            <ComboBox x:Name="OptiCaptureUpscalerCombo" Header="超分后端" HorizontalAlignment="Stretch"
-                                                                      ToolTipService.ToolTip="选择 OptiScaler 的 DX12 超分后端，不会更改游戏窗口尺寸。">
+                                                            <ComboBox x:Name="OptiCaptureUpscalerCombo" Header="超分后端" HorizontalAlignment="Stretch">
                                                                 <ComboBoxItem Content="AMD FSR（自动版本）" Tag="ffx"/>
                                                                 <ComboBoxItem Content="AMD FSR 3.1" Tag="fsr3"/>
                                                                 <ComboBoxItem Content="Intel XeSS" Tag="xess"/>
@@ -1856,11 +1753,9 @@
                                                                 <ColumnDefinition Width="*"/>
                                                                 <ColumnDefinition Width="Auto"/>
                                                             </Grid.ColumnDefinitions>
-                                                            <ComboBox x:Name="LosslessProfileCombo" Grid.Column="0" HorizontalAlignment="Stretch"
-                                                                      ToolTipService.ToolTip="读取小黄鸭 Settings.xml 里的 Game Profiles。选中后按 A 时先把该配置的参数应用到当前游戏（没有对应游戏配置就写入「默认」），再启动小黄鸭。"/>
+                                                            <ComboBox x:Name="LosslessProfileCombo" Grid.Column="0" HorizontalAlignment="Stretch"/>
                                                             <Button x:Name="LosslessNewProfileButton" Grid.Column="1" MinHeight="48"
-                                                                    Click="OnLosslessNewProfileClick"
-                                                                    ToolTipService.ToolTip="打开小黄鸭，在小黄鸭里新建/编辑配置；建好后回到这里重新展开下拉框即可刷新。">
+                                                                    Click="OnLosslessNewProfileClick">
                                                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                                                     <FontIcon Glyph="&#xE710;" FontSize="14"/>
                                                                     <TextBlock Text="新建配置"/>
@@ -1882,8 +1777,8 @@
                                                         <!-- 优化勾选项：圆角卡片 + 左侧方形勾选框，文字与勾选框垂直居中对齐 -->
                                                         <Style x:Key="LosslessOptCheckStyle" TargetType="CheckBox">
                                                                         <Setter Property="MinHeight" Value="48"/>
-                                                            <Setter Property="Background" Value="#0FFFFFFF"/>
-                                                            <Setter Property="BorderBrush" Value="#1FFFFFFF"/>
+                                                            <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
+                                                            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
                                                             <Setter Property="BorderThickness" Value="1"/>
                                                             <Setter Property="CornerRadius" Value="10"/>
                                                             <Setter Property="Padding" Value="12,9"/>
@@ -1906,10 +1801,10 @@
                                                                                     <ColumnDefinition Width="*"/>
                                                                                 </Grid.ColumnDefinitions>
                                                                                 <Border x:Name="Box" Width="18" Height="18" CornerRadius="5"
-                                                                                        Background="#12FFFFFF" BorderBrush="#66FFFFFF"
+                                                                                        Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}"
                                                                                         BorderThickness="1.2" VerticalAlignment="Center"/>
                                                                                 <FontIcon x:Name="Check" Glyph="&#xE73E;" FontSize="11"
-                                                                                          Foreground="#4CC2FF" Visibility="Collapsed"
+                                                                                          Foreground="{StaticResource LauncherPageAccent}" Visibility="Collapsed"
                                                                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                                                 <ContentPresenter Grid.Column="1" Margin="0,0,2,0"
                                                                                                   VerticalAlignment="Center"
@@ -1984,7 +1879,7 @@
                                                     <ToggleSwitch x:Name="LosslessOptimizeSwitch" Header="应用优化配置"
                                                                   OnContent="已开启" OffContent="关闭"
                                                                   Toggled="OnLosslessOptimizeToggled"
-                                                                  ToolTipService.ToolTip="按下方勾选项改写小黄鸭 Settings.xml，在启动小黄鸭前生效。" MinHeight="48"/>
+                                                                  MinHeight="48"/>
                                                     <TextBlock Style="{StaticResource EditFieldHelpStyle}"
                                                                Text="自动写入小黄鸭的配置文件（Settings.xml）。小黄鸭已在运行时不会重读，需重启后生效。"/>
                                                     <Grid x:Name="LosslessOptimizePanel" ColumnSpacing="10" RowSpacing="8"
@@ -2000,34 +1895,28 @@
                                                         </Grid.RowDefinitions>
                                                         <CheckBox x:Name="LosslessOptQueue" Grid.Row="0" Grid.Column="0"
                                                                   Style="{StaticResource LosslessOptCheckStyle}"
-                                                                  Content="稳定缓冲（QueueTarget 1）"
-                                                                  ToolTipService.ToolTip="0 为无缓冲，延迟最低但容易抖动；1 在延迟与稳定之间平衡。"/>
+                                                                  Content="稳定缓冲（QueueTarget 1）"/>
                                                         <CheckBox x:Name="LosslessOptFrameLatency" Grid.Row="0" Grid.Column="1"
                                                                   Style="{StaticResource LosslessOptCheckStyle}"
-                                                                  Content="帧延迟 3（MaxFrameLatency）"
-                                                                  ToolTipService.ToolTip="官方推荐 2–3；设为 1 会频繁 CPU/GPU 同步，反而更卡。"/>
+                                                                  Content="帧延迟 3（MaxFrameLatency）"/>
                                                         <CheckBox x:Name="LosslessOptWgc" Grid.Row="1" Grid.Column="0"
                                                                   Style="{StaticResource LosslessOptCheckStyle}"
-                                                                  Content="WGC 捕获（24H2+）"
-                                                                  ToolTipService.ToolTip="较新系统用 WGC 更能处理覆盖层与 MPO；旧系统自动保持 DXGI。"/>
+                                                                  Content="WGC 捕获（24H2+）"/>
                                                         <CheckBox x:Name="LosslessOptGsync" Grid.Row="1" Grid.Column="1"
                                                                   Style="{StaticResource LosslessOptCheckStyle}"
-                                                                  Content="G-Sync / VRR"
-                                                                  ToolTipService.ToolTip="显示器支持可变刷新率时开启，可改善帧步进；不支持请保持关闭。"/>
+                                                                  Content="G-Sync / VRR"/>
                                                         <CheckBox x:Name="LosslessOptFlowScale" Grid.Row="2" Grid.Column="0"
                                                                   Style="{StaticResource LosslessOptCheckStyle}"
-                                                                  Content="自动 FlowScale"
-                                                                  ToolTipService.ToolTip="1080p=90、1440p=70、4K=45，降低插帧 GPU 占用与伪影。"/>
+                                                                  Content="自动 FlowScale"/>
                                                         <CheckBox x:Name="LosslessOptHideFps" Grid.Row="2" Grid.Column="1"
                                                                   Style="{StaticResource LosslessOptCheckStyle}"
-                                                                  Content="关闭 FPS 计数器"
-                                                                  ToolTipService.ToolTip="减少一个覆盖层，避免干扰画面捕获。"/>
+                                                                  Content="关闭 FPS 计数器"/>
                                                     </Grid>
                                                 </StackPanel>
                                             </Border>
                                         </StackPanel>
-                                        <!-- 游戏存档小组件：备份方式（本地目录 / 天翼云上传）/ 目标文件夹 / 保留份数（仅游戏存档编辑时显示） -->
-                                        <Grid x:Name="BackupRow" ColumnSpacing="12" RowSpacing="12" Visibility="Collapsed">
+                                        <!-- 游戏存档小组件：备份方式、保留份数及云端备份设置 -->
+                                        <Grid x:Name="BackupRow" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto" Visibility="Collapsed">
                                             <Border Style="{StaticResource SectionCardStyle}">
                                                 <StackPanel Spacing="10">
                                                     <TextBlock Text="备份方式与位置" Style="{StaticResource SectionTitleStyle}"/>
@@ -2064,21 +1953,96 @@
                                                             </StackPanel>
                                                         </Button>
                                                     </StackPanel>
-                                                    <StackPanel x:Name="BackupCloudPanel" Spacing="8" Visibility="Collapsed">
-                                                        <TextBlock Text="云端存档" Style="{StaticResource EditFieldLabelStyle}"/>
-                                                        <TextBlock x:Name="CloudStateText" FontSize="14" Opacity="0.8" Text="未配置"/>
-                                                        <Button x:Name="CloudSettingsButton" HorizontalAlignment="Left" Click="OnCloudSettingsClick">
-                                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                                <FontIcon Glyph="&#xE713;" FontSize="14"/>
-                                                                <TextBlock Text="打开云端备份设置"/>
-                                                            </StackPanel>
-                                                        </Button>
-                                                        <TextBlock x:Name="CloudHintText" Style="{StaticResource EditFieldHelpStyle}"
-                                                                   Text="备份会上传到云端网盘；请先打开上方「云端备份设置」扫码登录。"/>
-                                                    </StackPanel>
                                                 </StackPanel>
                                             </Border>
-                                            <Border Style="{StaticResource SectionCardStyle}">
+                                            <Border x:Name="BackupCloudPanel" Grid.Row="1" Margin="0,12,0,0"
+                                                    Style="{StaticResource SectionCardStyle}" Visibility="Collapsed">
+                                                <StackPanel Spacing="14">
+                                                    <TextBlock Text="云端备份设置" Style="{StaticResource SectionTitleStyle}"/>
+                                                    <StackPanel Spacing="6">
+                                                        <TextBlock Text="备份网盘" Style="{StaticResource EditFieldLabelStyle}"/>
+                                                        <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                                                            <RadioButton x:Name="TianyiProviderRadio" Content="天翼云盘" GroupName="CloudProvider"
+                                                                         HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Checked="OnCloudProviderChanged"/>
+                                                            <RadioButton x:Name="BaiduProviderRadio" Content="百度网盘" GroupName="CloudProvider" Grid.Column="1"
+                                                                         HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Checked="OnCloudProviderChanged"/>
+                                                        </Grid>
+                                                    </StackPanel>
+                                                    <Border x:Name="CloudAccountCard" Background="{StaticResource LauncherPageSurface}"
+                                                            BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" CornerRadius="10" Padding="12">
+                                                        <Grid x:Name="CloudAccountGrid" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnDefinitions="Auto,*,Auto"
+                                                              SizeChanged="OnCloudAccountSizeChanged">
+                                                            <Grid x:Name="CloudAccountHeading" Grid.ColumnSpan="2" ColumnDefinitions="Auto,*" ColumnSpacing="9" VerticalAlignment="Center">
+                                                                <Border Width="34" Height="34" CornerRadius="6" Background="{StaticResource LauncherPageAccentTint}" VerticalAlignment="Center">
+                                                                    <FontIcon Glyph="&#xE753;" FontSize="16" Foreground="{StaticResource LauncherPageAccent}"/>
+                                                                </Border>
+                                                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                                    <TextBlock x:Name="CloudAccountTitle" Style="{StaticResource EditFieldLabelStyle}"/>
+                                                                    <TextBlock x:Name="CloudAccountText" FontSize="12" Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
+                                                                </StackPanel>
+                                                            </Grid>
+                                                            <Button x:Name="CloudLogoutButton" Grid.Column="2" Content="退出登录" Visibility="Collapsed" IsEnabled="False"
+                                                                    Style="{StaticResource WidgetSettingButtonStyle}" MinHeight="36" Padding="10,4" Margin="8,0,0,0"
+                                                                    Foreground="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center" Click="OnCloudActionClick"/>
+                                                            <Border x:Name="CloudQrPlate" Grid.Row="1" Grid.RowSpan="2" Margin="0,12,0,0" Padding="10"
+                                                                    Background="White" CornerRadius="8" HorizontalAlignment="Left" VerticalAlignment="Center" Visibility="Collapsed">
+                                                                <Grid x:Name="CloudQrViewport" Width="138" Height="138">
+                                                                    <Image x:Name="CloudQrImage" Stretch="Uniform" Visibility="Collapsed" AutomationProperties.Name="网盘登录二维码"/>
+                                                                    <ProgressRing x:Name="CloudQrProgress" Width="29" Height="29" Foreground="#405571" Visibility="Collapsed"/>
+                                                                    <FontIcon x:Name="CloudQrUnavailable" Glyph="&#xE7BA;" FontSize="24" Foreground="#405571" Visibility="Collapsed"/>
+                                                                </Grid>
+                                                            </Border>
+                                                            <StackPanel x:Name="CloudScanCopy" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Spacing="2" Visibility="Collapsed">
+                                                                <TextBlock x:Name="CloudScanTitle" Text="用手机扫码" Style="{StaticResource EditFieldLabelStyle}"/>
+                                                                <TextBlock x:Name="CloudAccountStatus" Style="{StaticResource EditFieldHelpStyle}" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+                                                            </StackPanel>
+                                                            <Button x:Name="CloudLoginButton" Grid.Column="2" Style="{StaticResource WidgetSettingButtonStyle}"
+                                                                    Background="{StaticResource LauncherPageAccent}" Foreground="{StaticResource LauncherPageOnAccent}"
+                                                                    BorderBrush="Transparent" MinHeight="36" Padding="12,4" VerticalAlignment="Center"
+                                                                    AutomationProperties.Name="扫码登录" Click="OnCloudActionClick">
+                                                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                                                    <FontIcon x:Name="CloudRefreshIcon" Glyph="&#xE72C;" FontSize="13" Visibility="Collapsed"
+                                                                              Foreground="{Binding Foreground, ElementName=CloudLoginButton}"/>
+                                                                    <TextBlock x:Name="CloudLoginLabel" Text="扫码登录" FontSize="13" FontWeight="SemiBold"
+                                                                               Foreground="{Binding Foreground, ElementName=CloudLoginButton}"/>
+                                                                </StackPanel>
+                                                            </Button>
+                                                            <Grid x:Name="CloudConnectionRow" Grid.Row="4" Grid.ColumnSpan="3" Margin="0,12,0,0"
+                                                                  RowDefinitions="Auto,Auto" Visibility="Collapsed">
+                                                                <Rectangle Height="1" Fill="{StaticResource LauncherPageBorder}" IsHitTestVisible="False"/>
+                                                                <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="10" Margin="0,8,0,0">
+                                                                    <TextBlock x:Name="CloudConnectionStatus" Text="连接未检测" VerticalAlignment="Center"
+                                                                               FontSize="13" Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"
+                                                                               AutomationProperties.LiveSetting="Polite"/>
+                                                                    <Button x:Name="CloudTestButton" Grid.Column="1" Content="测试连接" IsEnabled="False"
+                                                                            Style="{StaticResource WidgetSettingButtonStyle}" MinHeight="36" Padding="10,4"
+                                                                            VerticalAlignment="Center" Click="OnCloudActionClick"/>
+                                                                </Grid>
+                                                            </Grid>
+                                                        </Grid>
+                                                    </Border>
+                                                    <Border x:Name="CloudDirectoryCard" Background="{StaticResource LauncherPageSurface}"
+                                                            BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" CornerRadius="10" Padding="12">
+                                                        <StackPanel Spacing="6">
+                                                            <TextBlock Text="云端目录名" Style="{StaticResource EditFieldLabelStyle}"/>
+                                                            <Grid x:Name="CloudDirectoryFields" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" SizeChanged="OnCloudDirectorySizeChanged">
+                                                                <TextBox x:Name="CloudRootBox" PlaceholderText="GameLocker" AutomationProperties.Name="云端目录名"
+                                                                         TextChanged="OnCloudDirectoryTextChanged"/>
+                                                                <Button x:Name="CloudSaveButton" Grid.Column="1" Content="保存目录" Margin="8,0,0,0"
+                                                                        Style="{StaticResource WidgetSettingButtonStyle}" Padding="12,6" MinHeight="44" VerticalAlignment="Stretch"
+                                                                        Background="{StaticResource LauncherPageAccentTint}" Foreground="{StaticResource LauncherPageAccent}"
+                                                                        BorderBrush="{StaticResource LauncherPageAccentBorder}" Click="OnCloudActionClick"/>
+                                                            </Grid>
+                                                            <TextBlock x:Name="CloudRootHint" Style="{StaticResource EditFieldHelpStyle}"/>
+                                                            <TextBlock x:Name="CloudDirectoryStatus" Style="{StaticResource EditFieldHelpStyle}" Visibility="Collapsed"
+                                                                       AutomationProperties.LiveSetting="Polite"/>
+                                                        </StackPanel>
+                                                    </Border>
+                                                    <TextBlock Text="存档磁贴上按 A 备份，按 Y 选择版本恢复。恢复前会自动备份当前存档。"
+                                                               Style="{StaticResource EditFieldHelpStyle}"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <Border x:Name="BackupKeepCard" Grid.Row="2" Margin="0,12,0,0" Style="{StaticResource SectionCardStyle}">
                                                 <StackPanel Spacing="10">
                                                     <TextBlock Text="保留份数" Style="{StaticResource SectionTitleStyle}"/>
                                                     <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
@@ -2109,7 +2073,7 @@
                                                                        VerticalAlignment="Center" TextWrapping="Wrap"/>
                                                         </StackPanel>
                                                         <StackPanel Spacing="7">
-                                                            <TextBlock Text="输出类型" FontSize="12" Opacity="0.55"/>
+                                                            <TextBlock Text="输出类型" FontSize="12" Foreground="{StaticResource LauncherPageMutedInk}"/>
                                                             <StackPanel Orientation="Horizontal" Spacing="8">
                                                                 <RadioButton x:Name="GamepadMapKeyRadio" Content="键盘" GroupName="GamepadMapKind"
                                                                              Style="{StaticResource ChipRadioStyle}" Click="OnGamepadMapKindClick"/>
@@ -2123,23 +2087,21 @@
                                                             <Button x:Name="GamepadMapCaptureButton" Style="{StaticResource ChipPrimaryButtonStyle}"
                                                                     Click="OnGamepadMapCaptureClick"/>
                                                             <Button x:Name="GamepadMapKeyboardButton" Style="{StaticResource ChipButtonStyle}"
-                                                                    Click="OnGamepadMapKeyboardClick"
-                                                                    ToolTipService.ToolTip="打开屏幕键盘，方便触屏点选键位">
+                                                                    Click="OnGamepadMapKeyboardClick">
                                                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                                                     <FontIcon Glyph="&#xE765;" FontSize="14"/>
                                                                     <TextBlock Text="显示键盘"/>
                                                                 </StackPanel>
                                                             </Button>
                                                             <Button x:Name="GamepadMapDeleteButton" Style="{StaticResource ChipButtonStyle}"
-                                                                    Click="OnGamepadMapDeleteClick"
-                                                                    ToolTipService.ToolTip="删除该手柄键的映射">
+                                                                    AutomationProperties.Name="删除该手柄键的映射" Click="OnGamepadMapDeleteClick">
                                                                 <FontIcon Glyph="&#xE74D;" FontSize="16" Foreground="#FF7A6B"/>
                                                             </Button>
                                                         </StackPanel>
                                                         <Border x:Name="GamepadMapHintBox" Visibility="Collapsed"
                                                                 Background="#1FFFD166" BorderBrush="#40FFD166" BorderThickness="1"
                                                                 CornerRadius="8" Padding="10,8">
-                                                            <TextBlock x:Name="GamepadMapHintText" FontSize="12" Foreground="#FFE3A9" TextWrapping="Wrap"/>
+                                                            <TextBlock x:Name="GamepadMapHintText" FontSize="12" Foreground="{StaticResource LauncherPageWarning}" TextWrapping="Wrap"/>
                                                         </Border>
                                                     </StackPanel>
                                                 </StackPanel>
@@ -2201,15 +2163,13 @@
                                                         <StackPanel Grid.Row="0" Grid.Column="0" Spacing="5" Margin="0,0,0,8">
                                                             <TextBlock Text="OptiScaler 版本" Style="{StaticResource EditFieldLabelStyle}"/>
                                                             <ComboBox x:Name="OptiVersionCombo" HorizontalAlignment="Stretch"
-                                                                      SelectionChanged="OnOptiVersionChanged"
-                                                                      ToolTipService.ToolTip="正式版：官方仓库的 Release，最稳定；测试版：社区镜像的预览版，更新更快但可能有 Bug；中文版：社区简体中文 nightly 构建，菜单和 ini 注释均为中文；本地包：不联网，直接使用下方「本地包文件夹」里的包。"/>
+                                                                      SelectionChanged="OnOptiVersionChanged"/>
                                                         </StackPanel>
                                                         <StackPanel x:Name="OptiVersionTagCell" Grid.Row="0" Grid.Column="1" Spacing="5" Margin="0,0,0,8">
                                                             <TextBlock Text="具体版本" Style="{StaticResource EditFieldLabelStyle}"/>
                                                             <ComboBox x:Name="OptiVersionTagCombo" HorizontalAlignment="Stretch"
-                                                                      SelectionChanged="OnOptiVersionTagChanged"
-                                                                      ToolTipService.ToolTip="列出该渠道在 GitHub 上可下载的版本；默认「最新版（自动）」。选中后会在后台下载，注入（Y 键）时直接用缓存。"/>
-                                                            <TextBlock x:Name="OptiVersionStatus" FontSize="12" Opacity="0.55"
+                                                                      SelectionChanged="OnOptiVersionTagChanged"/>
+                                                            <TextBlock x:Name="OptiVersionStatus" FontSize="12" Foreground="{StaticResource LauncherPageMutedInk}"
                                                                        TextWrapping="Wrap" Text="默认使用最新版"/>
                                                         </StackPanel>
 
@@ -2224,8 +2184,7 @@
                                                                 <TextBlock x:Name="OptiLocalFolderText" Grid.Column="0" VerticalAlignment="Center"
                                                                            FontSize="13" Opacity="0.7" TextTrimming="CharacterEllipsis"/>
                                                                 <Button x:Name="OptiLocalFolderButton" Grid.Column="1" Margin="8,0,0,0"
-                                                                        Click="OnOptiLocalFolderClick"
-                                                                        ToolTipService.ToolTip="打开本地包文件夹，把 zip / 7z / rar 或已解压目录放进去即可">
+                                                                        Click="OnOptiLocalFolderClick">
                                                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                                                         <FontIcon Glyph="&#xE8B7;" FontSize="14"/>
                                                                         <TextBlock Text="打开文件夹…"/>
@@ -2252,14 +2211,12 @@
                                                         </Grid.RowDefinitions>
                                                         <StackPanel Grid.Row="0" Grid.Column="0" Spacing="5" Margin="0,0,0,8">
                                                             <TextBlock Text="注入 DLL 名" Style="{StaticResource EditFieldLabelStyle}"/>
-                                                            <ComboBox x:Name="OptiDllCombo" HorizontalAlignment="Stretch"
-                                                                      ToolTipService.ToolTip="自动 = 按 OptiScaler wiki 对该游戏的建议（默认 dxgi）。若游戏自带同名 DLL，可改用 version / winmm 等规避。"/>
+                                                            <ComboBox x:Name="OptiDllCombo" HorizontalAlignment="Stretch"/>
                                                         </StackPanel>
                                                         <StackPanel Grid.Row="0" Grid.Column="1" Spacing="5" Margin="0,0,0,8">
                                                             <TextBlock Text="画质提升" Style="{StaticResource EditFieldLabelStyle}"/>
                                                             <ComboBox x:Name="OptiUpscalerCombo" HorizontalAlignment="Stretch"
-                                                                      SelectionChanged="OnOptiUpscalerChanged"
-                                                                      ToolTipService.ToolTip="写入 [Upscalers] Dx12Upscaler：实际使用的超分方案。选 FSR4 = ffx + [FSR] UpscalerIndex=0（FSR 4.0.2，RDNA4 原生支持；其他卡由驱动回退到 FSR3）。"/>
+                                                                      SelectionChanged="OnOptiUpscalerChanged"/>
                                                         </StackPanel>
 
                                                         <!-- FSR4 独立分组：画质档 / 文件（变体）/ 具体版本，仅在画质提升=FSR4 时展开 -->
@@ -2276,22 +2233,19 @@
                                                                 </Grid.RowDefinitions>
                                                                 <StackPanel Grid.Row="0" Grid.Column="0" Spacing="5" Margin="0,0,0,8">
                                                                     <TextBlock Text="FSR4 画质档" Style="{StaticResource EditFieldLabelStyle}"/>
-                                                                    <ComboBox x:Name="OptiFsr4PresetCombo" HorizontalAlignment="Stretch"
-                                                                              ToolTipService.ToolTip="写入 [FSR] Fsr4Preset 内部 FSR4 预设：原生 AA / 质量 / 平衡 / 性能 / DRS / 超级性能。"/>
+                                                                    <ComboBox x:Name="OptiFsr4PresetCombo" HorizontalAlignment="Stretch"/>
                                                                 </StackPanel>
                                                                 <StackPanel Grid.Row="0" Grid.Column="1" Spacing="5" Margin="0,0,0,8">
                                                                     <TextBlock Text="FSR4 文件" Style="{StaticResource EditFieldLabelStyle}"/>
                                                                     <ComboBox x:Name="OptiFsr4FilesCombo" HorizontalAlignment="Stretch"
-                                                                              SelectionChanged="OnOptiFsr4FilesChanged"
-                                                                              ToolTipService.ToolTip="FSR4 必须注入模型文件，无「不注入」选项。INT8：NVIDIA / AMD / Intel 通用，默认；FP8：AMD RDNA4 官方模型；XMX：Intel Arc 专用模型（单个模型 DLL 注入）。"/>
+                                                                              SelectionChanged="OnOptiFsr4FilesChanged"/>
                                                                 </StackPanel>
                                                                 <StackPanel x:Name="OptiFsr4VersionCell" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2"
                                                                             Spacing="5" Visibility="Collapsed">
                                                                     <TextBlock Text="FSR4 具体版本" Style="{StaticResource EditFieldLabelStyle}"/>
                                                                     <ComboBox x:Name="OptiFsr4VersionCombo" HorizontalAlignment="Stretch"
-                                                                              SelectionChanged="OnOptiFsr4VersionChanged"
-                                                                              ToolTipService.ToolTip="该变体仓库里可下载的 Release 列表；默认取最新版。选中后会自动在后台下载，已下载的版本名称后带 ✓。"/>
-                                                                    <TextBlock x:Name="OptiFsr4VersionStatus" FontSize="12" Opacity="0.55"
+                                                                              SelectionChanged="OnOptiFsr4VersionChanged"/>
+                                                                    <TextBlock x:Name="OptiFsr4VersionStatus" FontSize="12" Foreground="{StaticResource LauncherPageMutedInk}"
                                                                                TextWrapping="Wrap" Text="默认取该仓库最新版本"/>
                                                                 </StackPanel>
                                                             </Grid>
@@ -2313,7 +2267,7 @@
                                                             <RowDefinition Height="Auto"/>
                                                         </Grid.RowDefinitions>
                                                         <Border x:Name="OptiFrameGenCard" Grid.Row="0" Grid.ColumnSpan="2" Margin="0,0,0,8"
-                                                                Background="#14FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1"
+                                                                Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
                                                                 CornerRadius="12" Padding="14,4" Tapped="OnWidgetToggleCardTapped">
                                                             <Grid ColumnSpacing="12">
                                                                 <Grid.ColumnDefinitions>
@@ -2329,35 +2283,30 @@
 
                                                         <StackPanel x:Name="OptiFgInputCell" Grid.Row="1" Grid.Column="0" Spacing="5" Margin="0,0,0,8">
                                                             <TextBlock Text="帧生成输入" Style="{StaticResource EditFieldLabelStyle}"/>
-                                                            <ComboBox x:Name="OptiFgInputCombo" HorizontalAlignment="Stretch"
-                                                                      ToolTipService.ToolTip="FrameGen.FGInput 帧生成的帧源。DLSSG 需游戏走 Streamline + DLSSG，NvngxFG 需游戏支持 DLSS 帧生成；FSRFG / FSRFG 3.0 可配合任意输出；OptiFG（ini 值就是 upscaler）走 OptiScaler 内置的实验性补帧通路，需超分开启，细节由 [OptiFG] 段调节。"/>
+                                                            <ComboBox x:Name="OptiFgInputCombo" HorizontalAlignment="Stretch"/>
                                                         </StackPanel>
                                                         <StackPanel x:Name="OptiFgOutputCell" Grid.Row="1" Grid.Column="1" Spacing="5" Margin="0,0,0,8">
                                                             <TextBlock Text="帧生成输出" Style="{StaticResource EditFieldLabelStyle}"/>
-                                                            <ComboBox x:Name="OptiFgOutputCombo" HorizontalAlignment="Stretch"
-                                                                      ToolTipService.ToolTip="FrameGen.FGOutput 实际补帧的实现。FSRFG 需 amd_fidelityfx 系列 DLL，XeFG 需 libxess_fg.dll 与 libxell.dll，NvngxFG 需 dlssg_to_fsr3_amd_is_better.dll，DLSSG 需 streamline + nvngx_dlssg.dll，DLSSG+NvngxFG 还需一个 NvNGX 提供方。"/>
+                                                            <ComboBox x:Name="OptiFgOutputCombo" HorizontalAlignment="Stretch"/>
                                                         </StackPanel>
 
                                                         <StackPanel x:Name="OptiFgMultiplierCell" Grid.Row="2" Grid.Column="0" Spacing="5" Margin="0,0,0,8">
                                                             <TextBlock Text="帧生成倍数" Style="{StaticResource EditFieldLabelStyle}"/>
-                                                            <ComboBox x:Name="OptiFgMultiplierCombo" HorizontalAlignment="Stretch"
-                                                                      ToolTipService.ToolTip="写入 DLSSG / XeFG 的 InterpolationCount：1=2X、2=3X、3=4X、4=5X、5=6X。5X/6X 仅 DLSSG 系输出支持（XeFG 上限 4X）；FSRFG 固定 2X。"/>
+                                                            <ComboBox x:Name="OptiFgMultiplierCombo" HorizontalAlignment="Stretch"/>
                                                         </StackPanel>
                                                     </Grid>
                                                 </StackPanel>
                                             </Border>
-                                            <Border Style="{StaticResource SectionCardStyle}">
+                                            <Border x:Name="OptiBackupCard" Style="{StaticResource SectionCardStyle}">
                                                 <StackPanel Spacing="10">
                                                     <TextBlock Text="备份与还原" Style="{StaticResource SectionTitleStyle}"/>
                                                     <StackPanel Spacing="8">
                                                         <TextBlock Text="已备份的游戏" Style="{StaticResource EditFieldLabelStyle}"/>
                                                         <ComboBox x:Name="OptiRestoreCombo" HorizontalAlignment="Stretch"
-                                                                  PlaceholderText="没有可还原的备份"
-                                                                  ToolTipService.ToolTip="列出已备份的游戏（每次注入前自动备份被覆盖的文件）；选中后按「一键还原」只还原这个游戏。"/>
+                                                                  PlaceholderText="没有可还原的备份"/>
                                                         <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
                                                             <Button x:Name="OptiRestoreButton" Style="{StaticResource WidgetSettingButtonStyle}"
-                                                                    HorizontalContentAlignment="Center" Padding="6,8" Click="OnOptiRestoreClick"
-                                                                    ToolTipService.ToolTip="把选中的游戏恢复到注入前（删除注入的文件，复原被覆盖的原文件）">
+                                                                    HorizontalContentAlignment="Center" Padding="6,8" Click="OnOptiRestoreClick">
                                                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                                                     <FontIcon Glyph="&#xE7A7;" FontSize="14"/>
                                                                     <TextBlock Text="一键还原"/>
@@ -2393,11 +2342,11 @@
                                                         <TextBox x:Name="DrawerNameBox" Grid.Column="0" PlaceholderText="抽屉名称"
                                                                  TextChanged="OnDrawerNameChanged"/>
                                                         <Button x:Name="DrawerPrevButton" Grid.Column="1" Click="OnDrawerPrevClick"
-                                                                ToolTipService.ToolTip="上一个抽屉">
+                                                                AutomationProperties.Name="上一个抽屉">
                                                             <FontIcon Glyph="&#xE76B;" FontSize="14"/>
                                                         </Button>
                                                         <Button x:Name="DrawerNextButton" Grid.Column="2" Click="OnDrawerNextClick"
-                                                                ToolTipService.ToolTip="下一个抽屉">
+                                                                AutomationProperties.Name="下一个抽屉">
                                                             <FontIcon Glyph="&#xE76C;" FontSize="14"/>
                                                         </Button>
                                                     </Grid>
@@ -2433,7 +2382,7 @@
                                                                     <TextBlock Text="Win 设置" FontSize="14"/>
                                                                 </StackPanel>
                                                                 <FontIcon x:Name="SysOptSettingsMark" Glyph="&#xE711;" FontSize="14"
-                                                                          Foreground="#59FFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                                          Foreground="{StaticResource LauncherPageMutedInk}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                                             </Grid>
                                                         </ToggleButton>
                                                         <ToggleButton x:Name="SysOptThisPc" Grid.Row="0" Grid.Column="1" Tag="1" Style="{StaticResource SysOptionChipStyle}">
@@ -2443,7 +2392,7 @@
                                                                     <TextBlock Text="我的电脑" FontSize="14"/>
                                                                 </StackPanel>
                                                                 <FontIcon x:Name="SysOptThisPcMark" Glyph="&#xE711;" FontSize="14"
-                                                                          Foreground="#59FFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                                          Foreground="{StaticResource LauncherPageMutedInk}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                                             </Grid>
                                                         </ToggleButton>
                                                         <ToggleButton x:Name="SysOptVolume" Grid.Row="1" Grid.Column="0" Tag="2" Style="{StaticResource SysOptionChipStyle}">
@@ -2453,7 +2402,7 @@
                                                                     <TextBlock Text="音量" FontSize="14"/>
                                                                 </StackPanel>
                                                                 <FontIcon x:Name="SysOptVolumeMark" Glyph="&#xE711;" FontSize="14"
-                                                                          Foreground="#59FFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                                          Foreground="{StaticResource LauncherPageMutedInk}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                                             </Grid>
                                                         </ToggleButton>
                                                         <ToggleButton x:Name="SysOptBrightness" Grid.Row="1" Grid.Column="1" Tag="3" Style="{StaticResource SysOptionChipStyle}">
@@ -2463,7 +2412,7 @@
                                                                     <TextBlock Text="亮度" FontSize="14"/>
                                                                 </StackPanel>
                                                                 <FontIcon x:Name="SysOptBrightnessMark" Glyph="&#xE711;" FontSize="14"
-                                                                          Foreground="#59FFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                                          Foreground="{StaticResource LauncherPageMutedInk}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                                             </Grid>
                                                         </ToggleButton>
                                                         <ToggleButton x:Name="SysOptWifi" Grid.Row="2" Grid.Column="0" Tag="4" Style="{StaticResource SysOptionChipStyle}">
@@ -2473,7 +2422,7 @@
                                                                     <TextBlock Text="WiFi" FontSize="14"/>
                                                                 </StackPanel>
                                                                 <FontIcon x:Name="SysOptWifiMark" Glyph="&#xE711;" FontSize="14"
-                                                                          Foreground="#59FFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                                          Foreground="{StaticResource LauncherPageMutedInk}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                                             </Grid>
                                                         </ToggleButton>
                                                         <ToggleButton x:Name="SysOptBluetooth" Grid.Row="2" Grid.Column="1" Tag="5" Style="{StaticResource SysOptionChipStyle}">
@@ -2483,7 +2432,7 @@
                                                                     <TextBlock Text="蓝牙" FontSize="14"/>
                                                                 </StackPanel>
                                                                 <FontIcon x:Name="SysOptBluetoothMark" Glyph="&#xE711;" FontSize="14"
-                                                                          Foreground="#59FFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                                          Foreground="{StaticResource LauncherPageMutedInk}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                                             </Grid>
                                                         </ToggleButton>
                                                         <ToggleButton x:Name="SysOptHotspot" Grid.Row="3" Grid.Column="0" Tag="6" Style="{StaticResource SysOptionChipStyle}">
@@ -2493,7 +2442,7 @@
                                                                     <TextBlock Text="移动热点" FontSize="14"/>
                                                                 </StackPanel>
                                                                 <FontIcon x:Name="SysOptHotspotMark" Glyph="&#xE711;" FontSize="14"
-                                                                          Foreground="#59FFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                                          Foreground="{StaticResource LauncherPageMutedInk}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                                             </Grid>
                                                         </ToggleButton>
                                                         <ToggleButton x:Name="SysOptNightLight" Grid.Row="3" Grid.Column="1" Tag="7" Style="{StaticResource SysOptionChipStyle}">
@@ -2503,7 +2452,7 @@
                                                                     <TextBlock Text="夜间模式" FontSize="14"/>
                                                                 </StackPanel>
                                                                 <FontIcon x:Name="SysOptNightLightMark" Glyph="&#xE711;" FontSize="14"
-                                                                          Foreground="#59FFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                                          Foreground="{StaticResource LauncherPageMutedInk}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                                             </Grid>
                                                         </ToggleButton>
                                                     </Grid>
@@ -2524,7 +2473,7 @@
                                                                     <TextBlock Text="电源模式" FontSize="14"/>
                                                                 </StackPanel>
                                                                 <FontIcon x:Name="PerfOptPowerModeMark" Glyph="&#xE711;" FontSize="14"
-                                                                          Foreground="#59FFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                                          Foreground="{StaticResource LauncherPageMutedInk}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                                             </Grid>
                                                         </ToggleButton>
                                                         <ToggleButton x:Name="PerfOptFrameLimit" Style="{StaticResource SysOptionChipStyle}">
@@ -2534,7 +2483,7 @@
                                                                     <TextBlock Text="全局锁帧" FontSize="14"/>
                                                                 </StackPanel>
                                                                 <FontIcon x:Name="PerfOptFrameLimitMark" Glyph="&#xE711;" FontSize="14"
-                                                                          Foreground="#59FFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                                          Foreground="{StaticResource LauncherPageMutedInk}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                                             </Grid>
                                                         </ToggleButton>
                                                         <ToggleButton x:Name="PerfOptPowerLimit" Style="{StaticResource SysOptionChipStyle}">
@@ -2544,7 +2493,7 @@
                                                                     <TextBlock Text="功耗控制" FontSize="14"/>
                                                                 </StackPanel>
                                                                 <FontIcon x:Name="PerfOptPowerLimitMark" Glyph="&#xE711;" FontSize="14"
-                                                                          Foreground="#59FFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                                          Foreground="{StaticResource LauncherPageMutedInk}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                                             </Grid>
                                                         </ToggleButton>
                                                         <ToggleButton x:Name="PerfOptCpuFrequency" Style="{StaticResource SysOptionChipStyle}">
@@ -2554,7 +2503,7 @@
                                                                     <TextBlock Text="CPU 频率" FontSize="14"/>
                                                                 </StackPanel>
                                                                 <FontIcon x:Name="PerfOptCpuFrequencyMark" Glyph="&#xE711;" FontSize="14"
-                                                                          Foreground="#59FFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                                          Foreground="{StaticResource LauncherPageMutedInk}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                                             </Grid>
                                                         </ToggleButton>
                                                         <ToggleButton x:Name="PerfOptCpuBoost" Style="{StaticResource SysOptionChipStyle}">
@@ -2564,7 +2513,7 @@
                                                                     <TextBlock Text="CPU 睿频" FontSize="14"/>
                                                                 </StackPanel>
                                                                 <FontIcon x:Name="PerfOptCpuBoostMark" Glyph="&#xE711;" FontSize="14"
-                                                                          Foreground="#59FFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                                          Foreground="{StaticResource LauncherPageMutedInk}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                                             </Grid>
                                                         </ToggleButton>
                                                     </Grid>
@@ -2573,7 +2522,7 @@
                                             <Border Style="{StaticResource SectionCardStyle}">
                                                 <StackPanel Spacing="10">
                                                     <TextBlock Text="全局性能设置" Style="{StaticResource SectionTitleStyle}"/>
-                                                    <Border x:Name="PerfSeparateCard" Background="#14FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1"
+                                                    <Border x:Name="PerfSeparateCard" Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
                                                             CornerRadius="12" Padding="14,10" Margin="0,4,0,0"
                                                             Tapped="OnWidgetToggleCardTapped">
                                                         <Grid ColumnSpacing="12">
@@ -2660,7 +2609,7 @@
                                                                                      Fill="{x:Bind DotBrush}"/>
                                                                             <TextBlock Grid.Column="1" Text="{x:Bind Label}" FontSize="14"
                                                                                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                                                            <TextBlock Grid.Column="2" Text="{x:Bind DelayText}" FontSize="12" Opacity="0.6"
+                                                                            <TextBlock Grid.Column="2" Text="{x:Bind DelayText}" FontSize="12" Foreground="{StaticResource LauncherPageMutedInk}"
                                                                                        VerticalAlignment="Center"/>
                                                                         </Grid>
                                                                     </DataTemplate>
@@ -2763,16 +2712,10 @@
         <Grid x:Name="BrowsePanel" Grid.Row="2" Padding="20,4,20,8" Visibility="Collapsed"
               AllowDrop="True" DragOver="OnBrowseDragOver" Drop="OnBrowseDrop"
               MaxWidth="860" HorizontalAlignment="Stretch" VerticalAlignment="Center">
-            <Border x:Name="BrowseCard" CornerRadius="16" BorderThickness="1" BorderBrush="#1FFFFFFF" Padding="16,14,16,8" RenderTransformOrigin="0.5,0.5">
+            <Border x:Name="BrowseCard" Background="{StaticResource LauncherPageCard}" CornerRadius="16" BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}" Padding="16,14,16,8" RenderTransformOrigin="0.5,0.5">
                 <Border.RenderTransform>
                     <CompositeTransform x:Name="BrowseCardTransform" TranslateY="0"/>
                 </Border.RenderTransform>
-                <Border.Background>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#1CFFFFFF" Offset="0"/>
-                        <GradientStop Color="#0CFFFFFF" Offset="1"/>
-                    </LinearGradientBrush>
-                </Border.Background>
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
@@ -2788,20 +2731,20 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Border Width="38" Height="38" CornerRadius="10" Background="#1AFFFFFF" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE8B7;" FontSize="19" Foreground="#BBD8FF"/>
+                        <Border Width="38" Height="38" CornerRadius="10" Background="{StaticResource LauncherPageSurface}" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE8B7;" FontSize="19" Foreground="{StaticResource LauncherPageAccent}"/>
                         </Border>
                         <StackPanel Grid.Column="1" Margin="12,0,10,0" VerticalAlignment="Center" Spacing="3">
                             <TextBlock x:Name="BrowseTitle" FontSize="15" FontWeight="SemiBold"
                                        TextTrimming="CharacterEllipsis"/>
-                            <TextBlock x:Name="PathText" FontSize="12" Opacity="0.55"
+                            <TextBlock x:Name="PathText" FontSize="12" Foreground="{StaticResource LauncherPageMutedInk}"
                                        TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
-                        <TextBlock x:Name="BrowseSummary" Grid.Column="2" FontSize="11.5" Opacity="0.5"
+                        <TextBlock x:Name="BrowseSummary" Grid.Column="2" FontSize="11.5" Foreground="{StaticResource LauncherPageMutedInk}"
                                    VerticalAlignment="Center"/>
                     </Grid>
 
-                    <Border Grid.Row="1" Height="1" Background="#14FFFFFF" Margin="0,0,0,6"/>
+                    <Border Grid.Row="1" Height="1" Background="{StaticResource LauncherPageSurface}" Margin="0,0,0,6"/>
 
                     <Grid Grid.Row="2">
                         <ListView x:Name="FileList" SelectionMode="Single" MaxHeight="520"
@@ -2833,7 +2776,7 @@
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <Border Width="30" Height="30" CornerRadius="8" Background="#16FFFFFF"
+                                        <Border Width="30" Height="30" CornerRadius="8" Background="{StaticResource LauncherPageSurface}"
                                                 VerticalAlignment="Center">
                                             <FontIcon Glyph="{x:Bind Glyph}" FontSize="15" Opacity="0.9"/>
                                         </Border>
@@ -2841,28 +2784,28 @@
                                                    VerticalAlignment="Center" Margin="10,0,10,0"
                                                    TextTrimming="CharacterEllipsis"/>
                                         <TextBlock Grid.Column="2" Text="{x:Bind Kind}" FontSize="11.5"
-                                                   Opacity="0.45" VerticalAlignment="Center"/>
+                                                   Foreground="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center"/>
                                     </Grid>
                                 </DataTemplate>
                             </ListView.ItemTemplate>
                         </ListView>
-                        <TextBlock x:Name="BrowseEmpty" Text="这里没有可选项" FontSize="13" Opacity="0.45"
+                        <TextBlock x:Name="BrowseEmpty" Text="这里没有可选项" FontSize="13" Foreground="{StaticResource LauncherPageMutedInk}"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
                     </Grid>
 
                     <!-- 底部过滤提示：说明当前只列出哪些内容 -->
                     <StackPanel Grid.Row="3" Margin="2,8,2,2">
-                        <Border Height="1" Background="#12FFFFFF" Margin="0,0,0,7"/>
-                        <TextBlock x:Name="BrowseFilter" FontSize="11.5" Opacity="0.4"/>
+                        <Border Height="1" Background="{StaticResource LauncherPageSurface}" Margin="0,0,0,7"/>
+                        <TextBlock x:Name="BrowseFilter" FontSize="11.5" Foreground="{StaticResource LauncherPageMutedInk}"/>
                         <TextBlock Text="支持从资源管理器拖入文件夹或程序，自动跳转到对应位置"
-                                   FontSize="11.5" Opacity="0.3" Margin="0,4,0,0"/>
+                                   FontSize="11.5" Foreground="{StaticResource LauncherPageMutedInk}" Margin="0,4,0,0"/>
                     </StackPanel>
                 </Grid>
             </Border>
         </Grid>
 
-        <Border x:Name="FooterBar" Grid.Row="3" Padding="24,8,24,10" Background="#2410141D"
-                BorderThickness="0,1,0,0" BorderBrush="#1AFFFFFF">
+        <Border x:Name="FooterBar" Grid.Row="3" Padding="24,8,24,10" Background="{StaticResource LauncherPageSurface}"
+                BorderThickness="0,1,0,0" BorderBrush="{StaticResource LauncherPageBorder}">
             <Grid x:Name="FooterSaveBar" HorizontalAlignment="Center">
                 <Button x:Name="SaveButton" Style="{StaticResource SaveButtonStyle}"
                         Click="OnSaveClick" AutomationProperties.Name="保存" AutomationProperties.AcceleratorKey="X">
@@ -2879,12 +2822,12 @@
                             <Ellipse x:Name="SaveStatusDot" Width="6" Height="6" VerticalAlignment="Center"
                                      Visibility="Collapsed"/>
                             <FontIcon x:Name="SaveStatusCheck" Glyph="&#xE73E;" FontSize="11"
-                                      Foreground="#BBD8FF" VerticalAlignment="Center" Visibility="Collapsed"/>
+                                      Foreground="{StaticResource LauncherPageAccent}" VerticalAlignment="Center" Visibility="Collapsed"/>
                             <TextBlock x:Name="SaveStatusText" Grid.Column="1" Text="暂无修改" FontSize="12"
                                        TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite">
                                 <TextBlock.Style>
                                     <Style TargetType="TextBlock">
-                                        <Setter Property="Foreground" Value="#AEBBCD"/>
+                                        <Setter Property="Foreground" Value="{StaticResource LauncherPageMutedInk}"/>
                                     </Style>
                                 </TextBlock.Style>
                             </TextBlock>
@@ -2892,7 +2835,7 @@
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
                             <FontIcon Glyph="&#xE74E;" FontSize="14" VerticalAlignment="Center"/>
                             <TextBlock Text="保存" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                            <Border CornerRadius="4" Background="#1FFFFFFF" MinWidth="18"
+                            <Border CornerRadius="4" Background="{StaticResource LauncherPageSurface}" MinWidth="18"
                                     Padding="3,1" VerticalAlignment="Center">
                                 <TextBlock Text="X" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Center"/>
                             </Border>
@@ -2902,10 +2845,10 @@
             </Grid>
         </Border>
 
-        <Grid x:Name="WidgetChoiceOverlay" Grid.RowSpan="4" Background="#B8000000"
+        <Grid x:Name="WidgetChoiceOverlay" Grid.RowSpan="4" Background="{StaticResource LauncherPopupMask}"
               Visibility="Collapsed" Padding="24,28" PreviewKeyDown="OnWidgetChoiceKeyDown">
             <Border MaxWidth="560" MaxHeight="560" HorizontalAlignment="Stretch" VerticalAlignment="Center"
-                    Background="#FF242932" BorderBrush="#FF525E72" BorderThickness="1" CornerRadius="16" Padding="16">
+                    Background="{StaticResource ComboBoxDropDownBackground}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" CornerRadius="16" Padding="16">
                 <Grid RowSpacing="12" TabFocusNavigation="Cycle">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
@@ -2919,11 +2862,11 @@
                         <TextBlock x:Name="WidgetChoiceTitle" FontSize="20" FontWeight="SemiBold"
                                    VerticalAlignment="Center" TextWrapping="Wrap"/>
                         <Button x:Name="WidgetChoiceBackButton" Grid.Column="1" MinWidth="76"
-                                Style="{StaticResource WidgetSettingButtonStyle}" Background="#26000000" BorderBrush="Transparent"
+                                Style="{StaticResource WidgetSettingButtonStyle}" Background="{StaticResource LauncherPageSurface}" BorderBrush="Transparent"
                                 Padding="14,9" CornerRadius="12" HorizontalContentAlignment="Center"
                                 AutomationProperties.Name="返回" AutomationProperties.AcceleratorKey="B"
                                 Click="OnWidgetChoiceBackClick">
-                            <ctl:GamepadHintBar TouchMode="True" Hints="B:返回" IsHitTestVisible="False"/>
+                            <ctl:GamepadHintBar TouchMode="True" UseLauncherTheme="True" Hints="B:返回" IsHitTestVisible="False"/>
                         </Button>
                     </Grid>
                     <ScrollViewer x:Name="WidgetChoiceScroll" Grid.Row="1"

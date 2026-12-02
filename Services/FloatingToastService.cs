@@ -11,8 +11,7 @@ namespace GameLocker.Services;
 /// 独立 Win32 分层文字提示。任意线程均可调用，内部会切回主 UI 线程；
 /// 窗口常驻不销毁，超时只隐藏，显示期间持续置顶并跟随前台窗口所在显示器。
 ///
-/// 外观：深色玻璃圆角块（12px 圆角 + 1px 淡描边 + 外发光）、左侧强调色竖条、
-/// 类型图标 + 15px 半粗文字；显示/隐藏走淡入淡出，默认停留 12 秒。
+/// 深色圆角底板搭配类型图标，按 Windows 通知时长自动淡出。
 /// </summary>
 public static class FloatingToastService
 {
@@ -32,8 +31,8 @@ public static class FloatingToastService
     private const uint SWP_NOACTIVATE = 0x0010;
     private const uint SWP_SHOWWINDOW = 0x0040;
 
-    /// <summary>提示停留时长（从淡入结束算起）。</summary>
-    private const double HideSeconds = 12;
+    private const uint SPI_GETMESSAGEDURATION = 0x2016;
+    private const uint DefaultMessageDurationSeconds = 5;
     private const int FadeStepMs = 16;
     private const int FadeInStep = 34;    // 约 120ms 淡入
     private const int FadeOutStep = 22;   // 约 180ms 淡出
@@ -62,7 +61,7 @@ public static class FloatingToastService
     private static bool _hiding;
 
     /// <summary>
-    /// 在前台窗口所在显示器的工作区顶部居中显示约十二秒；重复调用替换内容并重新计时。
+    /// 在前台窗口所在显示器的工作区顶部居中显示；重复调用替换内容并重新计时。
     /// 显示期间每 400ms 重新置顶并检查前台显示器，避免被小黄鸭输出层等置顶窗口盖住。
     /// 空白消息不显示；App 尚未初始化时静默忽略。
     /// </summary>
@@ -86,16 +85,20 @@ public static class FloatingToastService
             EnsureTimers();
             _text = message.Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ');
             _warning = warning;
-            _hideTimer!.Stop();
-            _fadeTimer!.Stop();
             EnsureWindow();
             RenderForForeground();
+            _hideTimer!.Stop();
+            _fadeTimer!.Stop();
             _alpha = 0;
             _alphaTarget = 255;
             _hiding = false;
             Present();
             Raise();
             _fadeTimer.Start();
+            var seconds = SystemParametersInfoW(SPI_GETMESSAGEDURATION, 0, out var duration, 0) && duration > 0
+                ? duration
+                : DefaultMessageDurationSeconds;
+            _hideTimer.Interval = TimeSpan.FromSeconds(seconds);
             _hideTimer.Start();
             // 游戏切到前台、小黄鸭输出层出现后仍保持可见，并跟随显示器的变化。
             _followTimer!.Start();
@@ -114,7 +117,6 @@ public static class FloatingToastService
         if (queue is null) return;
         _queue = queue;
         _hideTimer = queue.CreateTimer();
-        _hideTimer.Interval = TimeSpan.FromSeconds(HideSeconds);
         _hideTimer.IsRepeating = false;
         _hideTimer.Tick += OnHideTick;
         _followTimer = queue.CreateTimer();
@@ -215,7 +217,11 @@ public static class FloatingToastService
             var dpi = GetDpiForMonitor(monitor, 0 /* MDT_EFFECTIVE_DPI */, out var monitorDpi, out _) == 0
                 ? monitorDpi
                 : 96u;
-            if (monitor != _monitor || dpi != _dpi) RenderForForeground();
+            if (monitor != _monitor || dpi != _dpi)
+            {
+                RenderForForeground();
+                Present();
+            }
             if (!UpdateCaptureOrder()) Raise();
         }
         catch (Exception ex)
@@ -275,7 +281,7 @@ public static class FloatingToastService
             throw new Win32Exception(Marshal.GetLastWin32Error());
     }
 
-    /// <summary>把提示画成一张预乘 alpha 的位图（圆角玻璃块 + 光晕 + 左侧强调条 + 图标 + 文字）。</summary>
+    /// <summary>把圆角底板、状态图标和正文画成一张预乘 alpha 的位图。</summary>
     private static void BuildPlate(RECT work, double scale)
     {
         int Scaled(int value) => Math.Max(1, (int)Math.Round(value * scale));
@@ -283,45 +289,44 @@ public static class FloatingToastService
         var workWidth = work.Right - work.Left;
         var workHeight = work.Bottom - work.Top;
 
-        var fontPx = 15f * (float)scale;
-        var iconPx = 16f * (float)scale;
-        var padX = Scaled(18);
-        var padY = Scaled(13);
+        var padLeft = Scaled(12);
+        var padRight = Scaled(14);
+        var padY = Scaled(8);
         var gap = Scaled(10);
-        var radius = Scaled(12);
-        var accentWidth = Math.Max(2, Scaled(3));
-        var accentInset = Scaled(1);
+        var badgeSize = Scaled(24);
+        var frameInset = Scaled(2);
 
-        using var textFont = new Font("Microsoft YaHei UI", fontPx, FontStyle.Bold, GraphicsUnit.Pixel);
-        using var iconFont = new Font("Segoe MDL2 Assets", iconPx, FontStyle.Regular, GraphicsUnit.Pixel);
+        using var textFont = new Font("Microsoft YaHei UI", 14f * (float)scale, FontStyle.Regular, GraphicsUnit.Pixel);
+        using var iconFont = new Font("Segoe MDL2 Assets", 13f * (float)scale, FontStyle.Regular, GraphicsUnit.Pixel);
         var glyph = _warning ? "\uE7BA" : "\uE946";   // 警告三角 / 信息
-        var accent = _warning ? Color.FromArgb(0xFF, 0xFF, 0xCF, 0x6B) : Color.FromArgb(0xFF, 0x4C, 0xC2, 0xFF);
+        var accent = _warning ? Color.FromArgb(245, 199, 114) : Color.FromArgb(149, 200, 255);
 
-        // 先量一次，算出整块宽度（上限 = 工作区宽度 - 两边留白）。
-        // 量宽必须和真正绘制用同一个 StringFormat，否则中文会多算/少算导致被省略号截断。
         using var textFormat = new StringFormat
         {
-            Alignment = StringAlignment.Near,
-            LineAlignment = StringAlignment.Center,
             Trimming = StringTrimming.EllipsisCharacter,
-            FormatFlags = StringFormatFlags.NoWrap
+            FormatFlags = StringFormatFlags.LineLimit
         };
-        float textWidth;
-        float textHeight;
+        var horizontalInsets = frameInset * 2 + padLeft + badgeSize + gap + padRight;
+        var maxWidth = Math.Min(Scaled(480), workWidth - Scaled(32));
+        var maxTextWidth = Math.Max(1, maxWidth - horizontalInsets);
+        int textWidth;
+        int textHeight;
         using (var measure = new Bitmap(1, 1))
         using (var mg = Graphics.FromImage(measure))
         {
             mg.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            var size = mg.MeasureString(_text, textFont, new SizeF(10000f, 1000f), textFormat);
-            textWidth = size.Width;
-            textHeight = size.Height;
+            var lineHeight = textFont.GetHeight(mg);
+            var maxTextHeight = (int)Math.Ceiling(lineHeight * 2);
+            var size = mg.MeasureString(_text, textFont, new SizeF(maxTextWidth, maxTextHeight), textFormat,
+                out var fittedCharacters, out var lines);
+            textWidth = lines > 1 || fittedCharacters < _text.Length
+                ? maxTextWidth
+                : Math.Min(maxTextWidth, (int)Math.Ceiling(size.Width));
+            textHeight = (int)Math.Ceiling(lineHeight * Math.Clamp(lines, 1, 2));
         }
 
-        var maxWidth = Math.Max(Scaled(160), workWidth - Scaled(32));
-        var width = (int)Math.Min(maxWidth,
-            Math.Ceiling(textWidth) + padX * 3 + accentWidth + gap + Scaled(20) + Scaled(8));
-        var height = Math.Max(Scaled(48), (int)Math.Ceiling(textHeight) + padY * 2);
-        if (width <= 0 || height <= 0) return;
+        var width = textWidth + horizontalInsets;
+        var height = Math.Max(badgeSize, textHeight) + (padY + frameInset) * 2;
 
         using var plate = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
         using (var g = Graphics.FromImage(plate))
@@ -330,37 +335,17 @@ public static class FloatingToastService
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             g.Clear(Color.Transparent);
 
-            var body = new Rectangle(Scaled(4), Scaled(4), width - Scaled(8), height - Scaled(8));
-            using var bodyPath = RoundedRect(body, radius);
-
-            // 外发光：几层低透明度、逐层扩大的圆角块，模拟柔和投影
-            for (var i = 3; i >= 1; i--)
-            {
-                var grow = i * Scaled(2);
-                using var glowPath = RoundedRect(
-                    new Rectangle(body.X - grow, body.Y - grow, body.Width + grow * 2, body.Height + grow * 2),
-                    radius + grow);
-                using var glowBrush = new SolidBrush(Color.FromArgb(_warning ? 22 : 26, accent));
-                g.FillPath(glowBrush, glowPath);
-            }
-
-            // 玻璃底 + 淡描边
-            using (var fill = new LinearGradientBrush(body,
-                       Color.FromArgb(0xF2, 0x22, 0x26, 0x2F), Color.FromArgb(0xEE, 0x17, 0x1A, 0x21), 90f))
+            var body = new Rectangle(frameInset, frameInset, width - frameInset * 2, height - frameInset * 2);
+            using var bodyPath = RoundedRect(body, Scaled(10));
+            using (var fill = new SolidBrush(Color.FromArgb(250, 32, 34, 39)))
                 g.FillPath(fill, bodyPath);
-            using (var border = new Pen(Color.FromArgb(38, 0xFF, 0xFF, 0xFF), Math.Max(1f, (float)scale)))
+            using (var border = new Pen(Color.FromArgb(54, 255, 255, 255), Math.Max(1f, (float)scale)))
                 g.DrawPath(border, bodyPath);
 
-            // 左侧强调竖条
-            var bar = new Rectangle(body.X + accentInset * 2, body.Y + Scaled(10),
-                accentWidth, body.Height - Scaled(20));
-            using (var barPath = RoundedRect(bar, accentWidth / 2f))
-            using (var barBrush = new SolidBrush(accent))
-                g.FillPath(barBrush, barPath);
-
-            // 类型图标
-            var iconRect = new RectangleF(body.X + padX + accentWidth, body.Y,
-                Scaled(20), body.Height);
+            var badge = new Rectangle(body.X + padLeft, (height - badgeSize) / 2, badgeSize, badgeSize);
+            using (var badgePath = RoundedRect(badge, Scaled(6)))
+            using (var badgeBrush = new SolidBrush(Color.FromArgb(32, accent)))
+                g.FillPath(badgeBrush, badgePath);
             using (var iconBrush = new SolidBrush(accent))
             using (var iconFormat = new StringFormat
                    {
@@ -368,12 +353,9 @@ public static class FloatingToastService
                        LineAlignment = StringAlignment.Center,
                        FormatFlags = StringFormatFlags.NoWrap
                    })
-                g.DrawString(glyph, iconFont, iconBrush, iconRect, iconFormat);
+                g.DrawString(glyph, iconFont, iconBrush, badge, iconFormat);
 
-            // 正文（单行，超宽省略号；复用上面量宽用的同一个 StringFormat）
-            var textLeft = iconRect.Right + gap;
-            var textRect = new RectangleF(textLeft, body.Y,
-                body.Right - padX - textLeft, body.Height);
+            var textRect = new RectangleF(badge.Right + gap, (height - textHeight) / 2f, textWidth, textHeight);
             using var textBrush = new SolidBrush(Color.FromArgb(0xFF, 0xF2, 0xF4, 0xF8));
             g.DrawString(_text, textFont, textBrush, textRect, textFormat);
         }
@@ -556,6 +538,8 @@ public static class FloatingToastService
     private static extern bool DestroyWindow(IntPtr hwnd);
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hwnd, int command);
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern bool SystemParametersInfoW(uint action, uint param, out uint value, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr DefWindowProcW(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll", SetLastError = true)]

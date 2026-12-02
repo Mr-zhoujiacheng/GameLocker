@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using Windows.UI;
 
 namespace GameLocker.Services;
 
@@ -16,25 +17,36 @@ public static class TileStyle
     /// <summary>磁贴基本单位（1×1 格边长，像素）</summary>
     public const double Unit = 84;
 
-    /// <summary>磁贴圆角（按用户设置；未设置时彩色/液态玻璃圆角，金属拉丝微直角，像素街机直角）</summary>
-    public static double Radius => IsSquareRadius ? 0 : (IsMetalBrushedTheme ? 3 : 6);
+    /// <summary>按用户设置使用直角或圆角。</summary>
+    public static double Radius => IsSquareRadius ? 0 : SettingsService.Current.TileTheme switch
+    {
+        TileTheme.MechaWorkshop => 5,
+        TileTheme.WarmPaper => 8,
+        TileTheme.NightVoyage => 3,
+        TileTheme.SilverMist => 7,
+        TileTheme.BlackGold => 10,
+        TileTheme.PixelArcade => 2,
+        TileTheme.Cyberpunk => 2,
+        _ => 6
+    };
 
-    /// <summary>是否为液态玻璃主题（通透玻璃卡片 + accent 色描边 + 内部高光，圆角）</summary>
+    /// <summary>是否为液态玻璃主题。</summary>
     public static bool IsLiquidGlassTheme => SettingsService.Current.TileTheme == TileTheme.NeonCyber;
 
-    /// <summary>是否为金属拉丝主题（横向拉丝纹理 + 工业风 + 上下内阴影，微直角）</summary>
-    public static bool IsMetalBrushedTheme => SettingsService.Current.TileTheme == TileTheme.MetalBrushed;
+    private static bool IsPaperTheme => SettingsService.Current.TileTheme == TileTheme.WarmPaper;
 
-    /// <summary>是否为像素街机主题（硬色块 + 内阴影，直角）</summary>
-    public static bool IsPixelArcadeTheme => SettingsService.Current.TileTheme == TileTheme.PixelArcade;
+    private static readonly Color NeutralDarkInk = Color.FromArgb(255, 30, 29, 32);
+    internal static readonly Color BlackGoldGlyph = Color.FromArgb(255, 236, 207, 153);
 
-    /// <summary>是否直角（方形）：显式设置优先，未设置时按主题默认
-    /// 像素街机=直角，金属拉丝=微直角（仍允许覆盖完全直角），其余=圆角</summary>
-    public static bool IsSquareRadius =>
-        (SettingsService.Current.TileCornerShape
-         ?? (IsPixelArcadeTheme ? TileCorner.Square : TileCorner.Rounded)) == TileCorner.Square;
+    private static Color DarkInkColor => IsPaperTheme
+        ? Color.FromArgb(255, 53, 37, 27)
+        : NeutralDarkInk;
 
-    /// <summary>是否隐藏磁贴颜色设置（像素街机硬色块底色依赖 accent 但颜色不自由）</summary>
+    public static Brush PreviewBackdrop => new SolidColorBrush(ThemedBackdropColor());
+
+    public static bool IsSquareRadius => SettingsService.Current.TileCornerShape == TileCorner.Square;
+
+    /// <summary>所有磁贴主题均支持自定义颜色。</summary>
     public static bool HidesTileColor => false;
 
     /// <summary>磁贴间距（像素，可在外观设置调节）</summary>
@@ -66,11 +78,9 @@ public static class TileStyle
     /// <summary>电源磁贴独有红色（固定，不随随机配色/无颜色设置变化）</summary>
     public static readonly Windows.UI.Color PowerAccent = Windows.UI.Color.FromArgb(0xFF, 0xC4, 0x2B, 0x1C);
 
-    /// <summary>无颜色磁贴：显式选"none"，或未指定颜色且随机配色开关关闭（只显示图标或图片）；
-    /// 常驻磁贴始终有色；像素街机硬色块统一按有色处理（保留名称）</summary>
+    /// <summary>无颜色磁贴：显式选"none"，或未指定颜色且随机配色开关关闭。常驻磁贴始终有色。</summary>
     public static bool IsNoColor(LaunchItem item) =>
-        !IsPixelArcadeTheme
-        && !IsFixedTile(item)
+        !IsFixedTile(item)
         && (string.Equals(item.TileColor, "none", StringComparison.OrdinalIgnoreCase)
             || (string.IsNullOrEmpty(item.TileColor) && !SettingsService.Current.RandomTileColor));
 
@@ -113,92 +123,288 @@ public static class TileStyle
         return c;
     }
 
-    /// <summary>磁贴填充：彩色=强调色纯色块；液态玻璃=通透多层半透明（依赖 accent）；金属拉丝=accent 色调暗上下渐变模拟金属板（依赖 accent）；
-    /// 像素街机=硬色块上亮下暗（依赖 accent）</summary>
-    public static Brush TileFill(Windows.UI.Color accent) =>
-        FillFor(SettingsService.Current.TileTheme, accent);
-
-    /// <summary>按指定主题生成填充（主题预览等需要渲染非当前主题时使用）</summary>
-    public static Brush FillFor(TileTheme theme, Windows.UI.Color accent)
+    /// <summary>按当前主题和磁贴强调色生成填充。</summary>
+    public static Brush TileFill(Color accent)
     {
-        if (theme == TileTheme.NeonCyber)
+        var settings = SettingsService.Current;
+        return FillFor(settings.TileTheme, accent, settings);
+    }
+
+    /// <summary>未提供窗口设置时，用该主题的推荐窗口颜色生成预览。</summary>
+    public static Brush FillFor(TileTheme theme, Color accent, AppSettings? settings = null)
+    {
+        var fill = ThemeTileFill(theme, accent, settings);
+        var glass = settings?.GlassEffect != false;
+        if (!glass && (LauncherAppearance.IsGameTheme(theme) || theme == TileTheme.NightVoyage)) return fill;
+        foreach (var stop in fill.GradientStops)
         {
-            // 液态玻璃：多层半透明叠加，顶部亮白过渡 → 中段淡 accent → 底部微沉，accent 色做边框
-            var mid = Shade(accent, 0.5);
-            var dark = Shade(accent, 0.65);
-            return new LinearGradientBrush
-            {
-                StartPoint = new Windows.Foundation.Point(0, 0),
-                EndPoint = new Windows.Foundation.Point(0.3, 1),
-                GradientStops =
-                {
-                    new GradientStop { Color = Windows.UI.Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF), Offset = 0 },
-                    new GradientStop { Color = Windows.UI.Color.FromArgb(0x18, mid.R, mid.G, mid.B), Offset = 0.5 },
-                    new GradientStop { Color = Windows.UI.Color.FromArgb(0x20, dark.R, dark.G, dark.B), Offset = 1 }
-                }
-            };
+            var color = stop.Color;
+            var alpha = glass ? Math.Min(color.A, LauncherAppearance.GlassCardAlpha) : (byte)255;
+            if (!glass && theme == TileTheme.NeonCyber)
+                color = LauncherAppearance.CompositeLayer(color, LauncherAppearance.BackgroundColor(settings!));
+            stop.Color = Color.FromArgb(alpha, color.R, color.G, color.B);
         }
-        if (theme == TileTheme.MetalBrushed)
+        return fill;
+    }
+
+    private static LinearGradientBrush ThemeTileFill(TileTheme theme, Color accent, AppSettings? settings)
+    {
+        if (theme == TileTheme.WarmPaper)
+            return AngledFill(Mix(Color.FromArgb(0xF1, 255, 251, 242), accent, 0.18),
+                Mix(Color.FromArgb(0xE8, 250, 243, 229), accent, 0.055),
+                Color.FromArgb(0xDE, 240, 229, 210));
+        if (theme == TileTheme.NightVoyage)
         {
-            // 金属拉丝：accent 色调暗后做上下渐变模拟金属板（上受光→中平→下背光）
-            var light = Shade(accent, 0.15);
-            var mid = Shade(accent, 0.35);
-            var dark = Shade(accent, -0.35);
-            return new LinearGradientBrush
-            {
-                StartPoint = new Windows.Foundation.Point(0, 0),
-                EndPoint = new Windows.Foundation.Point(0, 1),
-                GradientStops =
-                {
-                    new GradientStop { Color = light, Offset = 0 },
-                    new GradientStop { Color = mid, Offset = 0.5 },
-                    new GradientStop { Color = dark, Offset = 1 }
-                }
-            };
+            var panel = LauncherAppearance.PanelMaterial(theme, settings);
+            return TwoToneFill(Mix(panel.Top, accent, 0.06), panel.Bottom);
+        }
+        if (theme == TileTheme.SilverMist)
+            return TwoToneFill(Mix(Color.FromArgb(0xCD, 220, 230, 241), accent, 0.14),
+                Mix(Color.FromArgb(0xC3, 191, 203, 217), accent, 0.065));
+        if (theme == TileTheme.BlackGold)
+        {
+            var backdrop = ParseTileColor(settings?.BackgroundColor) ?? ParseTileColor(LauncherAppearance.BlackGoldBackground)!.Value;
+            return AngledFill(Mix(Mix(Color.FromArgb(0xD5, 63, 48, 36), backdrop, 0.17), accent, 0.09),
+                Mix(Color.FromArgb(0xD8, 32, 25, 21), backdrop, 0.17),
+                Mix(Color.FromArgb(0xDE, 16, 14, 13), backdrop, 0.17));
+        }
+        if (LauncherAppearance.IsGameTheme(theme))
+            return GameTileFill(theme, accent, settings);
+
+        var highlight = Mix(Color.FromArgb(0x58, 255, 255, 255), accent, 0.45);
+        var glass = Mix(Color.FromArgb(0x24, 255, 255, 255), accent, 0.18);
+        return AngledFill(highlight, glass, Color.FromArgb(0x19, 230, 241, 255));
+    }
+
+    private static LinearGradientBrush GameTileFill(TileTheme theme, Color accent, AppSettings? settings)
+    {
+        var backdrop = settings is null
+            ? ParseTileColor(LauncherAppearance.ThemeBackground(theme)) ?? Microsoft.UI.Colors.Black
+            : LauncherAppearance.BackgroundColor(settings);
+        var glass = settings?.GlassEffect != false;
+        if (theme == TileTheme.MechaWorkshop)
+        {
+            var armorAlpha = glass ? (byte)0xD8 : (byte)0xFC;
+            var lightPlate = Tint(Mix(Color.FromArgb(armorAlpha, 34, 55, 73), accent, 0.12));
+            var armor = Tint(Mix(Color.FromArgb(armorAlpha, 18, 34, 49), accent, 0.08));
+            var bevel = Tint(Color.FromArgb(armorAlpha, 11, 24, 37));
+            return AngledFill(lightPlate, armor, bevel);
         }
         if (theme == TileTheme.PixelArcade)
         {
-            // 像素街机：硬色块 + 上亮下暗渐变模拟凸起按键
-            var light = Shade(accent, 0.25);
-            var dark = Shade(accent, -0.35);
-            return new LinearGradientBrush
-            {
-                StartPoint = new Windows.Foundation.Point(0, 0),
-                EndPoint = new Windows.Foundation.Point(0, 1),
-                GradientStops =
-                {
-                    new GradientStop { Color = light, Offset = 0 },
-                    new GradientStop { Color = accent, Offset = 0.5 },
-                    new GradientStop { Color = dark, Offset = 1 }
-                }
-            };
+            var panelAlpha = glass ? (byte)0xDE : (byte)0xFF;
+            var arcadeTop = Tint(Mix(Color.FromArgb(panelAlpha, 51, 41, 91), accent, 0.17));
+            var arcadeBottom = Tint(Mix(Color.FromArgb(panelAlpha, 21, 17, 47), accent, 0.07));
+            return TwoToneFill(arcadeTop, arcadeBottom);
         }
-        // 彩色：纯色块
-        return new SolidColorBrush(accent);
+
+        var alpha = glass ? (byte)0xDC : (byte)0xFF;
+        var top = CyberInventorySlot.IdleTop;
+        var bottom = CyberInventorySlot.IdleBottom;
+        return TwoToneFill(Tint(Color.FromArgb(alpha, top.R, top.G, top.B)),
+            Tint(Color.FromArgb(alpha, bottom.R, bottom.G, bottom.B)));
+
+        Color Tint(Color surface) => LauncherAppearance.TintGameSurface(surface, backdrop, theme);
     }
 
-    /// <summary>颜色明暗微调：k&gt;0 向白提亮，k&lt;0 向黑压暗（-1~1）</summary>
-    private static Windows.UI.Color Shade(Windows.UI.Color c, double k)
+    // 保持底色的透明度，让用户选的颜色只影响色调。
+    private static Color Mix(Color surface, Color tint, double amount)
     {
-        byte Ch(byte v, byte target) => (byte)Math.Clamp(v + (target - v) * k, 0, 255);
-        return Windows.UI.Color.FromArgb(c.A, Ch(c.R, 255), Ch(c.G, 255), Ch(c.B, 255));
+        byte Channel(byte from, byte to) => (byte)Math.Round(from + (to - from) * amount);
+        return Color.FromArgb(surface.A, Channel(surface.R, tint.R), Channel(surface.G, tint.G),
+            Channel(surface.B, tint.B));
     }
 
-    /// <summary>主题对应的磁贴外框颜色：液态玻璃=强调色（彩色描边），像素街机=accent 压暗（硬边框），
-    /// 金属拉丝 / 彩色=淡白</summary>
-    public static Windows.UI.Color TileBorderColorFor(Windows.UI.Color accent)
+    private static LinearGradientBrush TwoToneFill(Color top, Color bottom) => new()
     {
-        if (IsLiquidGlassTheme) return accent;
-        if (IsPixelArcadeTheme) return Shade(accent, -0.55);
-        return Windows.UI.Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF);
+        StartPoint = new Windows.Foundation.Point(0, 0),
+        EndPoint = new Windows.Foundation.Point(0, 1),
+        GradientStops =
+        {
+            new GradientStop { Color = top, Offset = 0 },
+            new GradientStop { Color = bottom, Offset = 1 }
+        }
+    };
+
+    private static LinearGradientBrush AngledFill(Color lit, Color middle, Color shaded) => new()
+    {
+        StartPoint = new Windows.Foundation.Point(0, 0),
+        EndPoint = new Windows.Foundation.Point(1, 1),
+        GradientStops =
+        {
+            new GradientStop { Color = lit, Offset = 0 },
+            new GradientStop { Color = middle, Offset = 0.52 },
+            new GradientStop { Color = shaded, Offset = 1 }
+        }
+    };
+
+    // 实色模式里的主页保留各主题自己的装饰底色。
+    private static (Color Top, Color Bottom) HomeWashColors()
+    {
+        var settings = SettingsService.Current;
+        (Color Top, Color Bottom) colors = settings.TileTheme switch
+        {
+            TileTheme.NightVoyage => (Color.FromArgb(0xC0, 12, 16, 25), Color.FromArgb(0xE0, 4, 7, 13)),
+            TileTheme.MechaWorkshop => (Color.FromArgb(0x48, 229, 239, 244), Color.FromArgb(0x30, 94, 123, 144)),
+            TileTheme.WarmPaper => (Color.FromArgb(0x28, 255, 252, 246), Color.FromArgb(0x13, 255, 252, 246)),
+            TileTheme.SilverMist => (Color.FromArgb(0x11, 211, 229, 251), Color.FromArgb(0x05, 211, 229, 251)),
+            TileTheme.BlackGold => (Color.FromArgb(0x39, 102, 74, 43), Color.FromArgb(0x58, 12, 10, 9)),
+            TileTheme.PixelArcade => (Color.FromArgb(0xD9, 30, 23, 58), Color.FromArgb(0xE7, 13, 11, 29)),
+            TileTheme.Cyberpunk => (Color.FromArgb(0xB0, 10, 22, 32), Color.FromArgb(0xB9, 4, 9, 16)),
+            _ => (Microsoft.UI.Colors.Transparent, Microsoft.UI.Colors.Transparent)
+        };
+        if (settings.TileTheme == TileTheme.NightVoyage)
+        {
+            var tint = LauncherAppearance.BackgroundColor(settings);
+            return (Mix(colors.Top, tint, 0.10), Mix(colors.Bottom, tint, 0.10));
+        }
+        if (!LauncherAppearance.IsGameTheme(settings.TileTheme)) return colors;
+
+        var backdrop = LauncherAppearance.BackgroundColor(settings);
+        return (LauncherAppearance.TintGameSurface(colors.Top, backdrop, settings.TileTheme),
+            LauncherAppearance.TintGameSurface(colors.Bottom, backdrop, settings.TileTheme));
     }
 
-    /// <summary>主题对应的磁贴边框粗细（液态玻璃 1.5，像素街机 2，其余 1）</summary>
-    public static double TileBorderThickness =>
-        IsPixelArcadeTheme ? 2 : IsLiquidGlassTheme ? 1.5 : 1;
+    public static Brush? HomeWash()
+    {
+        var settings = SettingsService.Current;
+        if (settings.GlassEffect || settings.TileTheme == TileTheme.MechaWorkshop) return null;
+        var (top, bottom) = HomeWashColors();
+        return top.A == 0 ? null : TwoToneFill(top, bottom);
+    }
 
-    /// <summary>磁贴默认强调色（用于没有 accent 参数的图片类磁贴）</summary>
-    private static readonly Windows.UI.Color _defaultAccent = Accents[0];
+    private static Color ThemedBackdropColor()
+    {
+        var settings = SettingsService.Current;
+        if (settings.GlassEffect)
+        {
+            var stops = LauncherPageTheme.WorkSurface.GradientStops;
+            var midpoint = Mix(stops[0].Color, stops[1].Color, 0.5);
+            return LauncherAppearance.CompositeLayer(midpoint, LauncherAppearance.GlassTint(settings));
+        }
+        var (top, bottom) = HomeWashColors();
+        var rgb = settings.TileTheme == TileTheme.MechaWorkshop ? Mix(top, bottom, 0.5) : top;
+        var middle = Color.FromArgb((byte)((top.A + bottom.A) / 2), rgb.R, rgb.G, rgb.B);
+        return LauncherAppearance.CompositeLayer(middle, LauncherAppearance.BackgroundColor(settings));
+    }
+
+    internal static Color HomeFocusColor => SettingsService.Current.TileTheme switch
+    {
+        TileTheme.MechaWorkshop => MechaConsole.Focus,
+        TileTheme.NeonCyber => LauncherAppearance.GlassHighlight,
+        TileTheme.WarmPaper => Color.FromArgb(255, 255, 185, 112),
+        TileTheme.NightVoyage => LauncherAppearance.VoyageSignal,
+        TileTheme.SilverMist => Color.FromArgb(255, 154, 219, 255),
+        TileTheme.BlackGold => Color.FromArgb(255, 244, 211, 149),
+        TileTheme.PixelArcade => PixelArcadeVisuals.Focus,
+        TileTheme.Cyberpunk => CyberInventorySlot.FocusColor,
+        _ => Color.FromArgb(255, 246, 244, 240)
+    };
+
+    internal static readonly Color HomeFocusKeyline = Color.FromArgb(255, 24, 25, 30);
+
+    public static Color EditMarkColor(byte alpha = 255) => IsPaperTheme
+        ? Color.FromArgb(alpha, 20, 96, 133)
+        : Color.FromArgb(alpha, 76, 194, 255);
+
+    public static Color EditGrabColor => IsPaperTheme
+        ? Color.FromArgb(255, 147, 87, 26)
+        : Color.FromArgb(255, 255, 211, 77);
+
+    public static Color HomeIdleBorderColor => IsLiquidGlassTheme
+        ? Color.FromArgb(0x40, 255, 255, 255)
+        : TileBorderColorFor(SettingsAccent);
+
+    public static Color DrawerAccentFor(Color accent) => SettingsService.Current.TileTheme switch
+    {
+        TileTheme.MechaWorkshop => Mix(Color.FromArgb(255, 88, 130, 153), accent, 0.22),
+        TileTheme.NeonCyber => accent,
+        TileTheme.WarmPaper => Mix(Color.FromArgb(255, 165, 111, 70), accent, 0.18),
+        TileTheme.NightVoyage => Mix(Color.FromArgb(255, 49, 59, 76), accent, 0.14),
+        TileTheme.SilverMist => Mix(Color.FromArgb(255, 112, 131, 151), accent, 0.15),
+        TileTheme.BlackGold => Mix(Color.FromArgb(255, 115, 86, 54), accent, 0.12),
+        TileTheme.PixelArcade => Mix(Color.FromArgb(255, 76, 60, 124), accent, 0.16),
+        TileTheme.Cyberpunk => Mix(CyberInventorySlot.SelectedTop, accent, 0.12),
+        _ => Mix(Color.FromArgb(255, 31, 38, 47), accent, 0.22)
+    };
+
+    private static Brush ImageTileFill => IsLiquidGlassTheme
+        ? new SolidColorBrush(Color.FromArgb(0x18, 255, 255, 255))
+        : TileFill(SettingsAccent);
+
+    private static Color TileBorderColorFor(Color? accent) => TileBorderColorFor(SettingsService.Current.TileTheme, accent);
+
+    public static Color TileBorderColorFor(TileTheme theme, Color? accent) => theme switch
+    {
+        TileTheme.MechaWorkshop => Color.FromArgb(0xB8, 75, 96, 106),
+        TileTheme.NeonCyber => Mix(Color.FromArgb(0x80, 237, 247, 255), accent ?? Microsoft.UI.Colors.White, 0.32),
+        TileTheme.WarmPaper => Color.FromArgb(255, 191, 164, 133),
+        TileTheme.NightVoyage => Color.FromArgb(0xC0, 69, 80, 97),
+        TileTheme.SilverMist => Color.FromArgb(0x9E, 234, 242, 252),
+        TileTheme.BlackGold => Color.FromArgb(0xC0, 136, 107, 68),
+        TileTheme.PixelArcade => Color.FromArgb(0xA0, 85, 73, 130),
+        TileTheme.Cyberpunk => CyberInventorySlot.Seam,
+        _ => Color.FromArgb(0xC0, 48, 54, 62)
+    };
+
+    public static double TileBorderThickness => TileBorderThicknessFor(SettingsService.Current.TileTheme);
+
+    public static double TileBorderThicknessFor(TileTheme theme) => theme == TileTheme.NeonCyber ? 1.5 : 1;
+
+    internal static SolidColorBrush WindowInk(byte alpha = 255)
+    {
+        var backdrop = ThemedBackdropColor();
+        return TileInk(LauncherAppearance.PreferDarkInk(backdrop, backdrop, DarkInkColor, 1.0), alpha);
+    }
+
+    private static SolidColorBrush TileInk(bool darkInk, byte alpha = 255)
+    {
+        var ink = darkInk ? DarkInkColor : SettingsService.Current.TileTheme == TileTheme.BlackGold
+            ? Color.FromArgb(255, 250, 241, 224) : Microsoft.UI.Colors.White;
+        return new SolidColorBrush(Color.FromArgb(alpha, ink.R, ink.G, ink.B));
+    }
+
+    private static SolidColorBrush TileInk(Border tile, byte alpha = 255) =>
+        TileInk(tile.RequestedTheme == ElementTheme.Light, alpha);
+
+    private static SolidColorBrush TileGlyphInk(bool darkInk, Color accent, bool noColor) =>
+        SettingsService.Current.TileTheme switch
+        {
+            TileTheme.SilverMist when !noColor => new SolidColorBrush(SilverGlyphColor(accent, darkInk)),
+            TileTheme.BlackGold when !darkInk && !noColor => new SolidColorBrush(BlackGoldGlyph),
+            _ => TileInk(darkInk)
+        };
+
+    internal static Color SilverGlyphColor(Color accent, bool darkInk) => darkInk
+        ? Mix(NeutralDarkInk, accent, 0.48)
+        : Mix(Microsoft.UI.Colors.White, accent, 0.46);
+
+    private static SolidColorBrush SignalInk(Border tile, Color color) =>
+        new(tile.RequestedTheme == ElementTheme.Light ? Mix(color, DarkInkColor, 0.64) : color);
+
+    private static (Brush Background, bool DarkInk) TileLook(Color accent, bool noColor) =>
+        TileLook(noColor ? new SolidColorBrush(Microsoft.UI.Colors.Transparent) : TileFill(accent));
+
+    private static (Brush Background, bool DarkInk) TileLook(Brush background)
+    {
+        var backdrop = ThemedBackdropColor();
+        return (background, LauncherAppearance.PreferDarkInk(SampleSurface(background), backdrop, DarkInkColor, Opacity));
+    }
+
+    private static Color SampleSurface(Brush? background) => background switch
+    {
+        SolidColorBrush solid => solid.Color,
+        LinearGradientBrush gradient when gradient.GradientStops.Count > 0 =>
+            gradient.GradientStops[gradient.GradientStops.Count / 2].Color,
+        _ => Microsoft.UI.Colors.Transparent
+    };
+
+    private static void ApplyTileAppearance(Border tile, bool darkInk, Color? accent = null)
+    {
+        tile.Opacity = Opacity;
+        tile.RequestedTheme = darkInk ? ElementTheme.Light : ElementTheme.Dark;
+        GameThemeVisuals.ApplyTile(tile, SettingsService.Current.TileTheme, accent);
+    }
 
     /// <summary>
     /// 构建标准磁贴（主页 / 小组件页预览共用）：背景图片铺满 或 强调色底+图标+名称，
@@ -223,77 +429,22 @@ public static class TileStyle
                     ImageSource = item.CoverImage,
                     Stretch = Microsoft.UI.Xaml.Media.Stretch.UniformToFill
                 },
-                BorderBrush = new SolidColorBrush(TileBorderColorFor(accent)),
-                BorderThickness = new Thickness(TileBorderThickness)
+                BorderBrush = new SolidColorBrush(TileBorderColorFor(noColor ? null : accent)),
+                BorderThickness = new Thickness(TileBorderThickness),
+                Child = noColor ? null : new Border
+                {
+                    Background = AngledFill(Color.FromArgb(0x46, accent.R, accent.G, accent.B),
+                        Color.FromArgb(0x0D, accent.R, accent.G, accent.B),
+                        Color.FromArgb(0, accent.R, accent.G, accent.B)),
+                    IsHitTestVisible = false
+                }
             };
-            coverTile.Opacity = Opacity;
+            ApplyTileAppearance(coverTile, false);
             return coverTile;
         }
 
+        var (background, darkInk) = TileLook(accent, noColor);
         var grid = new Grid();
-
-        // 主题装饰层：先加入（位于图标/名称之下），且不接管输入
-        if (!noColor && IsLiquidGlassTheme)
-        {
-            // 液态玻璃：顶部亮白高光带 + 左下角落光斑（强化玻璃通透感）
-            grid.Children.Add(new Border
-            {
-                Height = Math.Max(18, height * 0.35),
-                VerticalAlignment = VerticalAlignment.Top,
-                Background = new LinearGradientBrush
-                {
-                    StartPoint = new Windows.Foundation.Point(0, 0),
-                    EndPoint = new Windows.Foundation.Point(0, 1),
-                    GradientStops =
-                    {
-                        new GradientStop { Color = Windows.UI.Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF), Offset = 0 },
-                        new GradientStop { Color = Windows.UI.Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), Offset = 1 }
-                    }
-                },
-                IsHitTestVisible = false
-            });
-        }
-        else if (!noColor && IsMetalBrushedTheme)
-        {
-            // 金属拉丝：顶部受光高光 + 上下内阴影模拟金属板凸起 + 横向拉丝纹理
-            // 顶部高光带
-            grid.Children.Add(new Border
-            {
-                Height = Math.Max(14, height * 0.3),
-                VerticalAlignment = VerticalAlignment.Top,
-                Background = new LinearGradientBrush
-                {
-                    StartPoint = new Windows.Foundation.Point(0, 0),
-                    EndPoint = new Windows.Foundation.Point(0, 1),
-                    GradientStops =
-                    {
-                        new GradientStop { Color = Windows.UI.Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF), Offset = 0 },
-                        new GradientStop { Color = Windows.UI.Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), Offset = 1 }
-                    }
-                },
-                IsHitTestVisible = false
-            });
-        }
-        else if (!noColor && IsPixelArcadeTheme)
-        {
-            // 像素街机：底部暗色条 + 右下角黄色指示灯
-            grid.Children.Add(new Border
-            {
-                Height = Math.Max(6, height * 0.08),
-                VerticalAlignment = VerticalAlignment.Bottom,
-                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x40, 0, 0, 0)),
-                IsHitTestVisible = false
-            });
-            grid.Children.Add(new Border
-            {
-                Width = 8, Height = 8,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, 8, 8, 0),
-                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xD6, 0x00)),
-                IsHitTestVisible = false
-            });
-        }
 
         // 名称开关关闭 / 无颜色磁贴时不显示名称；小磁贴从图标下方居中显示标题
         var showName = SettingsService.Current.ShowTileName && !noColor;
@@ -312,13 +463,18 @@ public static class TileStyle
         {
             FrameworkElement rowIcon = item.HasIcon
                 ? new Image { Source = item.IconImage, Width = small ? 26 : 32, Height = small ? 26 : 32 }
-                : new FontIcon { Glyph = item.Glyph, FontSize = small ? 24 : 30 };
+                : new FontIcon
+                {
+                    Glyph = item.Glyph,
+                    FontSize = small ? 24 : 30,
+                    Foreground = TileGlyphInk(darkInk, accent, noColor)
+                };
             rowIcon.VerticalAlignment = VerticalAlignment.Center;
             var rowText = new TextBlock
             {
                 Text = item.Name,
                 FontSize = small ? 12 : 15,
-                Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+                Foreground = TileInk(darkInk),
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - (small ? 58 : 78)
@@ -351,8 +507,7 @@ public static class TileStyle
                 };
             else if (isClash)
             {
-                // 小猫咪用白色线条图标（矢量，与磁贴图标同色）
-                var cat = MakeCatIcon(small ? 34 : 46, new SolidColorBrush(Microsoft.UI.Colors.White));
+                var cat = MakeCatIcon(small ? 34 : 46, TileGlyphInk(darkInk, accent, noColor));
                 cat.VerticalAlignment = iconAlign;
                 cat.Margin = iconMargin;
                 icon = cat;
@@ -362,6 +517,7 @@ public static class TileStyle
                 {
                     Glyph = item.Glyph,
                     FontSize = small ? 30 : 40,
+                    Foreground = TileGlyphInk(darkInk, accent, noColor),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = iconAlign,
                     Margin = iconMargin
@@ -376,7 +532,7 @@ public static class TileStyle
                 Width = 22,
                 Height = 22,
                 CornerRadius = new CornerRadius(11),
-                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x66, 0, 0, 0)),
+                Background = darkInk ? TileInk(darkInk, 0x22) : new SolidColorBrush(Color.FromArgb(0x66, 0, 0, 0)),
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Top,
                 Margin = new Thickness(0, 6, 6, 0),
@@ -397,7 +553,7 @@ public static class TileStyle
             {
                 Text = item.Name,
                 FontSize = small ? 11 : 13,
-                Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+                Foreground = TileInk(darkInk),
                 Margin = small ? new Thickness(6, 0, 6, 6) : new Thickness(10, 0, 8, 8),
                 HorizontalAlignment = small ? HorizontalAlignment.Center : HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Bottom,
@@ -411,13 +567,13 @@ public static class TileStyle
             Width = width,
             Height = height,
             CornerRadius = new CornerRadius(Radius),
-            Background = noColor ? new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)) : TileFill(accent),
-            BorderBrush = new SolidColorBrush(TileBorderColorFor(accent)),
+            Background = background,
+            BorderBrush = new SolidColorBrush(TileBorderColorFor(noColor ? null : accent)),
             BorderThickness = new Thickness(TileBorderThickness),
             Child = grid,
             RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5)
         };
-        tile.Opacity = Opacity;
+        ApplyTileAppearance(tile, darkInk, IsFixedTile(item) ? null : accent);
         return tile;
     }
 
@@ -436,6 +592,7 @@ public static class TileStyle
     public static (Border Tile, PhotoTileRefs Refs) BuildPhotoTile(
         LaunchItem item, double width, double height, ImageSource? current, string placeholder)
     {
+        var (background, darkInk) = TileLook(ImageTileFill);
         var refs = new PhotoTileRefs
         {
             Img = new Image
@@ -467,12 +624,12 @@ public static class TileStyle
             Width = width,
             Height = height,
             CornerRadius = new CornerRadius(Radius),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF)),
-            BorderBrush = new SolidColorBrush(TileBorderColorFor(_defaultAccent)),
+            Background = background,
+            BorderBrush = new SolidColorBrush(TileBorderColorFor(null)),
             BorderThickness = new Thickness(TileBorderThickness),
             Child = grid
         };
-        tile.Opacity = Opacity;
+        ApplyTileAppearance(tile, darkInk);
         refs.Tile = tile;
         return (tile, refs);
     }
@@ -495,6 +652,7 @@ public static class TileStyle
     public static (Border Tile, WallpaperTileRefs Refs) BuildWallpaperTile(
         double width, double height, ImageSource? current, string placeholder)
     {
+        var (background, darkInk) = TileLook(ImageTileFill);
         var refs = new WallpaperTileRefs
         {
             Img = new Image
@@ -572,12 +730,12 @@ public static class TileStyle
             Width = width,
             Height = height,
             CornerRadius = new CornerRadius(Radius),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF)),
-            BorderBrush = new SolidColorBrush(TileBorderColorFor(_defaultAccent)),
+            Background = background,
+            BorderBrush = new SolidColorBrush(TileBorderColorFor(null)),
             BorderThickness = new Thickness(TileBorderThickness),
             Child = grid
         };
-        tile.Opacity = Opacity;
+        ApplyTileAppearance(tile, darkInk);
         refs.Tile = tile;
         return (tile, refs);
     }
@@ -591,13 +749,13 @@ public static class TileStyle
     }
 
     /// <summary>控制按钮：透明圆形底 + 白色字形；act 为 null 时禁用（小组件页预览用）</summary>
-    private static Button MakeCtrlButton(string glyph, double fontSize, Action? act, out FontIcon icon)
+    private static Button MakeCtrlButton(string glyph, double fontSize, Action? act, bool darkInk, out FontIcon icon)
     {
         icon = new FontIcon
         {
             Glyph = glyph,
             FontSize = fontSize,
-            Foreground = new SolidColorBrush(Microsoft.UI.Colors.White)
+            Foreground = TileInk(darkInk)
         };
         var b = new Button
         {
@@ -605,7 +763,7 @@ public static class TileStyle
             Width = 32,
             Height = 32,
             Padding = new Thickness(0),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF)),
+            Background = TileInk(darkInk, 0x22),
             BorderThickness = new Thickness(0),
             CornerRadius = new CornerRadius(16),
             // 只做点击：不接收键盘/系统焦点。否则这块按钮会画出自己的系统焦点框，
@@ -653,6 +811,7 @@ public static class TileStyle
         LaunchItem item, double width, double height, Windows.UI.Color accent, bool noColor,
         Action? onPrev, Action? onPlay, Action? onNext)
     {
+        var (background, darkInk) = TileLook(accent, noColor);
         var grid = new Grid();
         var refs = new MusicTileRefs();
         // 三段行：标题(Auto) / 封面(*) / 控件(Auto)
@@ -703,9 +862,9 @@ public static class TileStyle
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Bottom
         };
-        controls.Children.Add(MakeCtrlButton("\uE892", 16, onPrev, out _)); // previous
-        controls.Children.Add(MakeCtrlButton("\uE768", 18, onPlay, out refs.PlayGlyph)); // play
-        controls.Children.Add(MakeCtrlButton("\uE893", 16, onNext, out _)); // next
+        controls.Children.Add(MakeCtrlButton("\uE892", 16, onPrev, darkInk, out _)); // previous
+        controls.Children.Add(MakeCtrlButton("\uE768", 18, onPlay, darkInk, out refs.PlayGlyph)); // play
+        controls.Children.Add(MakeCtrlButton("\uE893", 16, onNext, darkInk, out _)); // next
         Grid.SetRow(controls, 2);
         grid.Children.Add(controls);
 
@@ -714,12 +873,12 @@ public static class TileStyle
             Width = width,
             Height = height,
             CornerRadius = new CornerRadius(Radius),
-            Background = noColor ? new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)) : TileFill(accent),
-            BorderBrush = new SolidColorBrush(TileBorderColorFor(accent)),
+            Background = background,
+            BorderBrush = new SolidColorBrush(TileBorderColorFor(noColor ? null : accent)),
             BorderThickness = new Thickness(TileBorderThickness),
             Child = grid
         };
-        tile.Opacity = Opacity;
+        ApplyTileAppearance(tile, darkInk, accent);
         return (tile, refs);
     }
 
@@ -741,15 +900,16 @@ public static class TileStyle
     public static (Border Tile, WeatherTileRefs Refs) BuildWeatherTile(
         LaunchItem item, double width, double height, Windows.UI.Color accent, bool noColor)
     {
-        var white = new SolidColorBrush(Microsoft.UI.Colors.White);
+        var (background, darkInk) = TileLook(accent, noColor);
+        var ink = TileInk(darkInk);
         var refs = new WeatherTileRefs
         {
-            Icon = new FontIcon { Glyph = "\uE753", Foreground = white, IsHitTestVisible = false },
+            Icon = new FontIcon { Glyph = "\uE753", Foreground = TileGlyphInk(darkInk, accent, noColor), IsHitTestVisible = false },
             Temp = new TextBlock
             {
                 Text = "--°",
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = white,
+                Foreground = ink,
                 IsHitTestVisible = false
             },
             City = new TextBlock
@@ -757,7 +917,7 @@ public static class TileStyle
                 Text = "定位中…",
                 FontSize = 12,
                 Opacity = 0.8,
-                Foreground = white,
+                Foreground = ink,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 IsHitTestVisible = false
             },
@@ -766,7 +926,7 @@ public static class TileStyle
                 Text = "",
                 FontSize = 12,
                 Opacity = 0.9,
-                Foreground = white,
+                Foreground = ink,
                 IsHitTestVisible = false
             },
             Extra = new TextBlock
@@ -774,7 +934,7 @@ public static class TileStyle
                 Text = "",
                 FontSize = 11.5,
                 Opacity = 0.75,
-                Foreground = white,
+                Foreground = ink,
                 TextWrapping = TextWrapping.Wrap,
                 TextAlignment = Microsoft.UI.Xaml.TextAlignment.Center,
                 IsHitTestVisible = false,
@@ -863,12 +1023,12 @@ public static class TileStyle
             Width = width,
             Height = height,
             CornerRadius = new CornerRadius(Radius),
-            Background = noColor ? new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)) : TileFill(accent),
-            BorderBrush = new SolidColorBrush(TileBorderColorFor(accent)),
+            Background = background,
+            BorderBrush = new SolidColorBrush(TileBorderColorFor(noColor ? null : accent)),
             BorderThickness = new Thickness(TileBorderThickness),
             Child = grid
         };
-        tile.Opacity = Opacity;
+        ApplyTileAppearance(tile, darkInk, accent);
         return (tile, refs);
     }
 
@@ -902,7 +1062,8 @@ public static class TileStyle
     public static Border BuildMappingTile(
         LaunchItem item, double width, double height, Windows.UI.Color accent, bool noColor)
     {
-        var white = new SolidColorBrush(Microsoft.UI.Colors.White);
+        var (background, darkInk) = TileLook(accent, noColor);
+        var ink = TileInk(darkInk);
         // 标题：自定义标题（显示名称）非空时覆盖显示，留空则显示映射的按键名
         var label = string.IsNullOrWhiteSpace(item.Name) ? item.MappingLabel : item.Name;
 
@@ -920,7 +1081,7 @@ public static class TileStyle
             {
                 Glyph = "\uE71B",
                 FontSize = 24,
-                Foreground = white,
+                Foreground = TileGlyphInk(darkInk, accent, noColor),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -928,7 +1089,7 @@ public static class TileStyle
             {
                 Text = label,
                 FontSize = 11,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 12,
@@ -950,7 +1111,7 @@ public static class TileStyle
             {
                 Glyph = "\uE71B",
                 FontSize = 30,
-                Foreground = white,
+                Foreground = TileGlyphInk(darkInk, accent, noColor),
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -959,7 +1120,7 @@ public static class TileStyle
                 Text = label,
                 FontSize = 16,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = white,
+                Foreground = ink,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 96,
@@ -981,7 +1142,7 @@ public static class TileStyle
             {
                 Glyph = "\uE71B",
                 FontSize = 38,
-                Foreground = white,
+                Foreground = TileGlyphInk(darkInk, accent, noColor),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -990,7 +1151,7 @@ public static class TileStyle
                 Text = label,
                 FontSize = 20,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 28,
@@ -1001,7 +1162,7 @@ public static class TileStyle
                 Text = "按 A 触发",
                 FontSize = 12,
                 Opacity = 0.75,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -1013,12 +1174,12 @@ public static class TileStyle
             Width = width,
             Height = height,
             CornerRadius = new CornerRadius(Radius),
-            Background = noColor ? new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)) : TileFill(accent),
-            BorderBrush = new SolidColorBrush(TileBorderColorFor(accent)),
+            Background = background,
+            BorderBrush = new SolidColorBrush(TileBorderColorFor(noColor ? null : accent)),
             BorderThickness = new Thickness(TileBorderThickness),
             Child = grid
         };
-        tile.Opacity = Opacity;
+        ApplyTileAppearance(tile, darkInk, accent);
         return tile;
     }
 
@@ -1030,7 +1191,8 @@ public static class TileStyle
     public static Border BuildTrainerTile(
         LaunchItem item, double width, double height, Windows.UI.Color accent, bool noColor)
     {
-        var white = new SolidColorBrush(Microsoft.UI.Colors.White);
+        var (background, darkInk) = TileLook(accent, noColor);
+        var ink = TileInk(darkInk);
         var label = string.IsNullOrWhiteSpace(item.Name) ? "修改器" : item.Name;
         const string glyph = "\uE90F"; // 扳手（Repair）
 
@@ -1048,7 +1210,7 @@ public static class TileStyle
             {
                 Glyph = glyph,
                 FontSize = 24,
-                Foreground = white,
+                Foreground = TileGlyphInk(darkInk, accent, noColor),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -1056,7 +1218,7 @@ public static class TileStyle
             {
                 Text = label,
                 FontSize = 11,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 12,
@@ -1078,7 +1240,7 @@ public static class TileStyle
             {
                 Glyph = glyph,
                 FontSize = 30,
-                Foreground = white,
+                Foreground = TileGlyphInk(darkInk, accent, noColor),
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -1087,7 +1249,7 @@ public static class TileStyle
                 Text = label,
                 FontSize = 16,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = white,
+                Foreground = ink,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 96,
@@ -1109,7 +1271,7 @@ public static class TileStyle
             {
                 Glyph = glyph,
                 FontSize = 38,
-                Foreground = white,
+                Foreground = TileGlyphInk(darkInk, accent, noColor),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -1118,7 +1280,7 @@ public static class TileStyle
                 Text = label,
                 FontSize = 20,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 28,
@@ -1129,7 +1291,7 @@ public static class TileStyle
                 Text = "按 A 打开修改器",
                 FontSize = 12,
                 Opacity = 0.75,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -1141,12 +1303,12 @@ public static class TileStyle
             Width = width,
             Height = height,
             CornerRadius = new CornerRadius(Radius),
-            Background = noColor ? new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)) : TileFill(accent),
-            BorderBrush = new SolidColorBrush(TileBorderColorFor(accent)),
+            Background = background,
+            BorderBrush = new SolidColorBrush(TileBorderColorFor(noColor ? null : accent)),
             BorderThickness = new Thickness(TileBorderThickness),
             Child = grid
         };
-        tile.Opacity = Opacity;
+        ApplyTileAppearance(tile, darkInk, accent);
         return tile;
     }
 
@@ -1158,7 +1320,8 @@ public static class TileStyle
     public static Border BuildOptiScalerTile(
         LaunchItem item, double width, double height, Windows.UI.Color accent, bool noColor)
     {
-        var white = new SolidColorBrush(Microsoft.UI.Colors.White);
+        var (background, darkInk) = TileLook(accent, noColor);
+        var ink = TileInk(darkInk);
         var label = string.IsNullOrWhiteSpace(item.Name) ? "OptiScaler" : item.Name;
         const string glyph = "\uE8C8"; // 层叠帧
 
@@ -1175,7 +1338,7 @@ public static class TileStyle
             {
                 Glyph = glyph,
                 FontSize = 24,
-                Foreground = white,
+                Foreground = TileGlyphInk(darkInk, accent, noColor),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -1183,7 +1346,7 @@ public static class TileStyle
             {
                 Text = label,
                 FontSize = 11,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 12,
@@ -1204,7 +1367,7 @@ public static class TileStyle
             {
                 Glyph = glyph,
                 FontSize = 30,
-                Foreground = white,
+                Foreground = TileGlyphInk(darkInk, accent, noColor),
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -1213,7 +1376,7 @@ public static class TileStyle
                 Text = label,
                 FontSize = 16,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = white,
+                Foreground = ink,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 96,
@@ -1234,7 +1397,7 @@ public static class TileStyle
             {
                 Glyph = glyph,
                 FontSize = 38,
-                Foreground = white,
+                Foreground = TileGlyphInk(darkInk, accent, noColor),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -1243,7 +1406,7 @@ public static class TileStyle
                 Text = label,
                 FontSize = 20,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 28,
@@ -1254,7 +1417,7 @@ public static class TileStyle
                 Text = "A 呼出菜单 · Y 注入",
                 FontSize = 12,
                 Opacity = 0.75,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -1266,12 +1429,12 @@ public static class TileStyle
             Width = width,
             Height = height,
             CornerRadius = new CornerRadius(Radius),
-            Background = noColor ? new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)) : TileFill(accent),
-            BorderBrush = new SolidColorBrush(TileBorderColorFor(accent)),
+            Background = background,
+            BorderBrush = new SolidColorBrush(TileBorderColorFor(noColor ? null : accent)),
             BorderThickness = new Thickness(TileBorderThickness),
             Child = grid
         };
-        tile.Opacity = Opacity;
+        ApplyTileAppearance(tile, darkInk, accent);
         return tile;
     }
 
@@ -1283,7 +1446,8 @@ public static class TileStyle
     public static Border BuildBackupTile(
         LaunchItem item, double width, double height, Windows.UI.Color accent, bool noColor)
     {
-        var white = new SolidColorBrush(Microsoft.UI.Colors.White);
+        var (background, darkInk) = TileLook(accent, noColor);
+        var ink = TileInk(darkInk);
         var label = string.IsNullOrWhiteSpace(item.Name) ? "游戏存档" : item.Name;
         const string glyph = "\uE74E"; // 保存（Save）
 
@@ -1301,7 +1465,7 @@ public static class TileStyle
             {
                 Glyph = glyph,
                 FontSize = 24,
-                Foreground = white,
+                Foreground = TileGlyphInk(darkInk, accent, noColor),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -1309,7 +1473,7 @@ public static class TileStyle
             {
                 Text = label,
                 FontSize = 11,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 12,
@@ -1331,7 +1495,7 @@ public static class TileStyle
             {
                 Glyph = glyph,
                 FontSize = 30,
-                Foreground = white,
+                Foreground = TileGlyphInk(darkInk, accent, noColor),
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -1340,7 +1504,7 @@ public static class TileStyle
                 Text = label,
                 FontSize = 16,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = white,
+                Foreground = ink,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 96,
@@ -1362,7 +1526,7 @@ public static class TileStyle
             {
                 Glyph = glyph,
                 FontSize = 38,
-                Foreground = white,
+                Foreground = TileGlyphInk(darkInk, accent, noColor),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -1371,7 +1535,7 @@ public static class TileStyle
                 Text = label,
                 FontSize = 20,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 28,
@@ -1382,7 +1546,7 @@ public static class TileStyle
                 Text = "按 A 备份 · Y 恢复",
                 FontSize = 12,
                 Opacity = 0.75,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -1394,12 +1558,12 @@ public static class TileStyle
             Width = width,
             Height = height,
             CornerRadius = new CornerRadius(Radius),
-            Background = noColor ? new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)) : TileFill(accent),
-            BorderBrush = new SolidColorBrush(TileBorderColorFor(accent)),
+            Background = background,
+            BorderBrush = new SolidColorBrush(TileBorderColorFor(noColor ? null : accent)),
             BorderThickness = new Thickness(TileBorderThickness),
             Child = grid
         };
-        tile.Opacity = Opacity;
+        ApplyTileAppearance(tile, darkInk, accent);
         return tile;
     }
 
@@ -1412,7 +1576,7 @@ public static class TileStyle
     }
 
     /// <summary>构建"开关"图标：轨道（Border）+ 滑块（Ellipse）。外观由 FillGamepadMapState 写入。</summary>
-    private static Grid BuildSwitchIcon(double trackWidth, double trackHeight, double knobSize,
+    private static Grid BuildSwitchIcon(double trackWidth, double trackHeight, double knobSize, bool darkInk,
         out Border track, out Microsoft.UI.Xaml.Shapes.Ellipse knob)
     {
         track = new Border
@@ -1420,14 +1584,14 @@ public static class TileStyle
             Width = trackWidth,
             Height = trackHeight,
             CornerRadius = new CornerRadius(trackHeight / 2),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)),
+            Background = TileInk(darkInk, 0x40),
             IsHitTestVisible = false
         };
         knob = new Microsoft.UI.Xaml.Shapes.Ellipse
         {
             Width = knobSize,
             Height = knobSize,
-            Fill = new SolidColorBrush(Microsoft.UI.Colors.White),
+            Fill = TileInk(darkInk),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(3, 0, 0, 0),
@@ -1447,7 +1611,8 @@ public static class TileStyle
     public static (Border Tile, GamepadMapTileRefs Refs) BuildGamepadMapTile(
         LaunchItem item, double width, double height, Windows.UI.Color accent, bool noColor)
     {
-        var white = new SolidColorBrush(Microsoft.UI.Colors.White);
+        var (background, darkInk) = TileLook(accent, noColor);
+        var ink = TileInk(darkInk);
         var label = string.IsNullOrWhiteSpace(item.Name) ? "手柄映射" : item.Name;
         const string glyph = "\uE7FC"; // 手柄（Gamepad）
 
@@ -1467,11 +1632,11 @@ public static class TileStyle
             {
                 Glyph = glyph,
                 FontSize = 24,
-                Foreground = white,
+                Foreground = TileGlyphInk(darkInk, accent, noColor),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 IsHitTestVisible = false
             });
-            stack.Children.Add(BuildSwitchIcon(26, 14, 8, out refs.Track, out refs.Knob));
+            stack.Children.Add(BuildSwitchIcon(26, 14, 8, darkInk, out refs.Track, out refs.Knob));
             grid.Children.Add(stack);
         }
         else if (item.Size == TileSize.Wide)
@@ -1488,7 +1653,7 @@ public static class TileStyle
             {
                 Glyph = glyph,
                 FontSize = 30,
-                Foreground = white,
+                Foreground = TileGlyphInk(darkInk, accent, noColor),
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -1498,12 +1663,12 @@ public static class TileStyle
                 Text = label,
                 FontSize = 16,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = white,
+                Foreground = ink,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 96,
                 IsHitTestVisible = false
             });
-            col.Children.Add(BuildSwitchIcon(30, 16, 9, out refs.Track, out refs.Knob));
+            col.Children.Add(BuildSwitchIcon(30, 16, 9, darkInk, out refs.Track, out refs.Knob));
             row.Children.Add(col);
             grid.Children.Add(row);
         }
@@ -1521,7 +1686,7 @@ public static class TileStyle
             {
                 Glyph = glyph,
                 FontSize = 38,
-                Foreground = white,
+                Foreground = TileGlyphInk(darkInk, accent, noColor),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -1530,19 +1695,19 @@ public static class TileStyle
                 Text = label,
                 FontSize = 20,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 28,
                 IsHitTestVisible = false
             });
-            stack.Children.Add(BuildSwitchIcon(34, 18, 10, out refs.Track, out refs.Knob));
+            stack.Children.Add(BuildSwitchIcon(34, 18, 10, darkInk, out refs.Track, out refs.Knob));
             stack.Children.Add(new TextBlock
             {
                 Text = "A:开关映射 · 长按:关闭",
                 FontSize = 12,
                 Opacity = 0.75,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -1554,12 +1719,12 @@ public static class TileStyle
             Width = width,
             Height = height,
             CornerRadius = new CornerRadius(Radius),
-            Background = noColor ? new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)) : TileFill(accent),
-            BorderBrush = new SolidColorBrush(TileBorderColorFor(accent)),
+            Background = background,
+            BorderBrush = new SolidColorBrush(TileBorderColorFor(noColor ? null : accent)),
             BorderThickness = new Thickness(TileBorderThickness),
             Child = grid
         };
-        tile.Opacity = Opacity;
+        ApplyTileAppearance(tile, darkInk, accent);
         refs.Tile = tile;
         return (tile, refs);
     }
@@ -1568,9 +1733,9 @@ public static class TileStyle
     public static void FillGamepadMapState(GamepadMapTileRefs refs, LaunchItem item)
     {
         var on = GamepadRemapService.IsEnabled(item);
-        refs.Track.Background = new SolidColorBrush(on
-            ? Windows.UI.Color.FromArgb(0xFF, 0x66, 0xE0, 0x8A)    // 绿：已开启
-            : Windows.UI.Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)); // 半透明白：已关闭
+        refs.Track.Background = on
+            ? new SolidColorBrush(Color.FromArgb(0xFF, 0x66, 0xE0, 0x8A))
+            : TileInk(refs.Tile, 0x40);
         refs.Knob.HorizontalAlignment = on ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         refs.Knob.Margin = on ? new Thickness(0, 0, 3, 0) : new Thickness(3, 0, 0, 0);
     }
@@ -1592,7 +1757,8 @@ public static class TileStyle
     public static (Border Tile, MonitorTileRefs Refs) BuildMonitorTile(
         LaunchItem item, double width, double height, Windows.UI.Color accent, bool noColor)
     {
-        var white = new SolidColorBrush(Microsoft.UI.Colors.White);
+        var (background, darkInk) = TileLook(accent, noColor);
+        var ink = TileInk(darkInk);
         var label = string.IsNullOrWhiteSpace(item.Name) ? "性能监控" : item.Name;
         const string glyph = "\uE9D9"; // 诊断（性能监控）
 
@@ -1611,7 +1777,7 @@ public static class TileStyle
             {
                 Width = 8,
                 Height = 8,
-                Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)),
+                Fill = TileInk(darkInk, 0x66),
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false
             };
@@ -1620,7 +1786,7 @@ public static class TileStyle
                 Text = "已停止",
                 FontSize = fontSize,
                 Opacity = 0.85,
-                Foreground = white,
+                Foreground = ink,
                 IsHitTestVisible = false
             };
             stack.Children.Add(refs.Dot);
@@ -1643,7 +1809,7 @@ public static class TileStyle
             {
                 Glyph = glyph,
                 FontSize = 24,
-                Foreground = white,
+                Foreground = TileGlyphInk(darkInk, accent, noColor),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -1663,7 +1829,7 @@ public static class TileStyle
             {
                 Glyph = glyph,
                 FontSize = 30,
-                Foreground = white,
+                Foreground = TileGlyphInk(darkInk, accent, noColor),
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -1673,7 +1839,7 @@ public static class TileStyle
                 Text = label,
                 FontSize = 16,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = white,
+                Foreground = ink,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 96,
                 IsHitTestVisible = false
@@ -1696,7 +1862,7 @@ public static class TileStyle
             {
                 Glyph = glyph,
                 FontSize = 38,
-                Foreground = white,
+                Foreground = TileGlyphInk(darkInk, accent, noColor),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -1705,7 +1871,7 @@ public static class TileStyle
                 Text = label,
                 FontSize = 20,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 28,
@@ -1717,7 +1883,7 @@ public static class TileStyle
                 Text = "A:开启置顶监控条",
                 FontSize = 12,
                 Opacity = 0.75,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 28,
@@ -1732,12 +1898,12 @@ public static class TileStyle
             Width = width,
             Height = height,
             CornerRadius = new CornerRadius(Radius),
-            Background = noColor ? new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)) : TileFill(accent),
-            BorderBrush = new SolidColorBrush(TileBorderColorFor(accent)),
+            Background = background,
+            BorderBrush = new SolidColorBrush(TileBorderColorFor(noColor ? null : accent)),
             BorderThickness = new Thickness(TileBorderThickness),
             Child = grid
         };
-        tile.Opacity = Opacity;
+        ApplyTileAppearance(tile, darkInk, accent);
         refs.Tile = tile;
         return (tile, refs);
     }
@@ -1757,7 +1923,8 @@ public static class TileStyle
     public static (Border Tile, DownloadModeTileRefs Refs) BuildDownloadTile(
         LaunchItem item, double width, double height, Windows.UI.Color accent, bool noColor)
     {
-        var white = new SolidColorBrush(Microsoft.UI.Colors.White);
+        var (background, darkInk) = TileLook(accent, noColor);
+        var ink = TileInk(darkInk);
         var label = string.IsNullOrWhiteSpace(item.Name) ? "下载模式" : item.Name;
         const string glyph = "\uE896"; // 下载箭头
 
@@ -1770,7 +1937,7 @@ public static class TileStyle
             Visibility = Visibility.Collapsed,
             FontSize = fontSize,
             Opacity = 0.85,
-            Foreground = white,
+            Foreground = ink,
             HorizontalAlignment = HorizontalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
             IsHitTestVisible = false
@@ -1789,7 +1956,7 @@ public static class TileStyle
             {
                 Glyph = glyph,
                 FontSize = 24,
-                Foreground = white,
+                Foreground = TileGlyphInk(darkInk, accent, noColor),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -1812,7 +1979,7 @@ public static class TileStyle
             {
                 Glyph = glyph,
                 FontSize = 30,
-                Foreground = white,
+                Foreground = TileGlyphInk(darkInk, accent, noColor),
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -1822,7 +1989,7 @@ public static class TileStyle
                 Text = label,
                 FontSize = 16,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = white,
+                Foreground = ink,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 96,
                 IsHitTestVisible = false
@@ -1846,7 +2013,7 @@ public static class TileStyle
             {
                 Glyph = glyph,
                 FontSize = 36,
-                Foreground = white,
+                Foreground = TileGlyphInk(darkInk, accent, noColor),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -1855,7 +2022,7 @@ public static class TileStyle
                 Text = label,
                 FontSize = 20,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 28,
@@ -1869,7 +2036,7 @@ public static class TileStyle
                 Text = "A:设置并进入下载模式",
                 FontSize = 12,
                 Opacity = 0.72,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 28,
@@ -1884,12 +2051,12 @@ public static class TileStyle
             Width = width,
             Height = height,
             CornerRadius = new CornerRadius(Radius),
-            Background = noColor ? new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)) : TileFill(accent),
-            BorderBrush = new SolidColorBrush(TileBorderColorFor(accent)),
+            Background = background,
+            BorderBrush = new SolidColorBrush(TileBorderColorFor(noColor ? null : accent)),
             BorderThickness = new Thickness(TileBorderThickness),
             Child = grid
         };
-        tile.Opacity = Opacity;
+        ApplyTileAppearance(tile, darkInk, accent);
         refs.Tile = tile;
         return (tile, refs);
     }
@@ -1935,7 +2102,7 @@ public static class TileStyle
     public static void FillMonitorState(MonitorTileRefs refs, LaunchItem item)
     {
         var running = MonitorService.IsRunning;
-        refs.Dot.Fill = new SolidColorBrush(running
+        refs.Dot.Fill = SignalInk(refs.Tile, running
             ? Windows.UI.Color.FromArgb(0xFF, 0x66, 0xE0, 0x8A)    // 绿：监控中
             : Windows.UI.Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)); // 灰白：已停止
         refs.Status.Text = running ? "监控中" : "已停止";
@@ -1982,16 +2149,15 @@ public static class TileStyle
     public static (Border Tile, LosslessTileRefs Refs) BuildLosslessTile(
         LaunchItem item, double width, double height, Windows.UI.Color accent, bool noColor)
     {
-        var white = new SolidColorBrush(Microsoft.UI.Colors.White);
-        // 小黄鸭图标：简约线条风格（白描边），与界面整体一致
-        static Viewbox Duck(double size)
+        var (background, darkInk) = TileLook(accent, noColor);
+        var ink = TileInk(darkInk);
+        // 小黄鸭线条使用当前磁贴的前景色。
+        Viewbox Duck(double size)
         {
-            var pen = new SolidColorBrush(Microsoft.UI.Colors.White);
-
             Microsoft.UI.Xaml.Shapes.Path Line(string data) => new()
             {
                 Data = (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Geometry), data),
-                Stroke = pen,
+                Stroke = ink,
                 StrokeThickness = 1.7,
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,
@@ -2002,7 +2168,7 @@ public static class TileStyle
             {
                 Width = 1.5,
                 Height = 1.5,
-                Fill = pen
+                Fill = ink
             };
             Canvas.SetLeft(eye, 6.25);
             Canvas.SetTop(eye, 5.65);
@@ -2061,7 +2227,7 @@ public static class TileStyle
             {
                 Width = 8,
                 Height = 8,
-                Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)),
+                Fill = TileInk(darkInk, 0x66),
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false
             };
@@ -2070,7 +2236,7 @@ public static class TileStyle
                 Text = "未安装",
                 FontSize = fontSize,
                 Opacity = 0.85,
-                Foreground = white,
+                Foreground = ink,
                 IsHitTestVisible = false
             };
             stack.Children.Add(refs.Dot);
@@ -2109,7 +2275,7 @@ public static class TileStyle
                 Text = EngineTitle(item),
                 FontSize = 16,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = white,
+                Foreground = ink,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 96,
                 IsHitTestVisible = false
@@ -2135,7 +2301,7 @@ public static class TileStyle
                 Text = EngineTitle(item),
                 FontSize = 20,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 28,
@@ -2148,7 +2314,7 @@ public static class TileStyle
                 Text = "A:一键补帧",
                 FontSize = 12,
                 Opacity = 0.75,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 28,
@@ -2163,12 +2329,12 @@ public static class TileStyle
             Width = width,
             Height = height,
             CornerRadius = new CornerRadius(Radius),
-            Background = noColor ? new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)) : TileFill(accent),
-            BorderBrush = new SolidColorBrush(TileBorderColorFor(accent)),
+            Background = background,
+            BorderBrush = new SolidColorBrush(TileBorderColorFor(noColor ? null : accent)),
             BorderThickness = new Thickness(TileBorderThickness),
             Child = grid
         };
-        tile.Opacity = Opacity;
+        ApplyTileAppearance(tile, darkInk, accent);
         refs.Tile = tile;
         return (tile, refs);
     }
@@ -2205,7 +2371,7 @@ public static class TileStyle
         }
         if (refs.Title is not null) refs.Title.Text = EngineTitle(item);
 
-        refs.Dot.Fill = new SolidColorBrush(
+        refs.Dot.Fill = SignalInk(refs.Tile,
             !installed ? Windows.UI.Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)   // 灰白：未安装
             : scaling ? Windows.UI.Color.FromArgb(0xFF, 0x66, 0xE0, 0x8A)     // 绿：插帧中
             : running ? Windows.UI.Color.FromArgb(0xFF, 0x4C, 0xC2, 0xFF)     // 蓝：运行中未插帧
@@ -2237,9 +2403,9 @@ public static class TileStyle
     /// 屏幕翻译自绘图标：一个显示器外框 + 底部两行字幕条（白色描边/填充，按传入尺寸等比缩放）。
     /// 比字体图标更贴合"屏幕 + 译文"，小尺寸下也更清晰。
     /// </summary>
-    private static FrameworkElement ScreenTranslateIcon(double size)
+    private static FrameworkElement ScreenTranslateIcon(double size, bool darkInk)
     {
-        var white = new SolidColorBrush(Microsoft.UI.Colors.White);
+        var ink = TileInk(darkInk);
         var stroke = Math.Max(1.2, size / 22);
         var canvas = new Canvas
         {
@@ -2255,7 +2421,7 @@ public static class TileStyle
             Width = size,
             Height = size * 0.66,
             CornerRadius = new CornerRadius(size * 0.12),
-            BorderBrush = white,
+            BorderBrush = ink,
             BorderThickness = new Thickness(stroke),
             Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF))
         };
@@ -2271,7 +2437,7 @@ public static class TileStyle
             Height = barHeight,
             RadiusX = barHeight / 2,
             RadiusY = barHeight / 2,
-            Fill = white,
+            Fill = ink,
             Opacity = 0.95
         };
 
@@ -2290,7 +2456,7 @@ public static class TileStyle
         {
             Width = size * 0.26,
             Height = Math.Max(1.2, size / 30),
-            Fill = white,
+            Fill = ink,
             Opacity = 0.9
         };
         Canvas.SetLeft(stand, size * 0.37);
@@ -2303,7 +2469,7 @@ public static class TileStyle
             Height = Math.Max(1.2, size / 30),
             RadiusX = size / 60,
             RadiusY = size / 60,
-            Fill = white,
+            Fill = ink,
             Opacity = 0.9
         };
         Canvas.SetLeft(foot, size * 0.24);
@@ -2317,7 +2483,8 @@ public static class TileStyle
     public static (Border Tile, TranslateTileRefs Refs) BuildScreenTranslateTile(
         LaunchItem item, double width, double height, Windows.UI.Color accent, bool noColor)
     {
-        var white = new SolidColorBrush(Microsoft.UI.Colors.White);
+        var (background, darkInk) = TileLook(accent, noColor);
+        var ink = TileInk(darkInk);
         var label = string.IsNullOrWhiteSpace(item.Name) ? "屏幕翻译" : item.Name;
         var refs = new TranslateTileRefs();
 
@@ -2334,7 +2501,7 @@ public static class TileStyle
             {
                 Width = 8,
                 Height = 8,
-                Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)),
+                Fill = TileInk(darkInk, 0x66),
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false
             };
@@ -2343,7 +2510,7 @@ public static class TileStyle
                 Text = "已关闭",
                 FontSize = fontSize,
                 Opacity = 0.85,
-                Foreground = white,
+                Foreground = ink,
                 IsHitTestVisible = false
             };
             stack.Children.Add(refs.Dot);
@@ -2362,7 +2529,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            stack.Children.Add(ScreenTranslateIcon(24));
+            stack.Children.Add(ScreenTranslateIcon(24, darkInk));
             stack.Children.Add(StatusRow(10));
             grid.Children.Add(stack);
             refs.Summary = new TextBlock { Visibility = Visibility.Collapsed };
@@ -2376,14 +2543,14 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            row.Children.Add(ScreenTranslateIcon(30));
+            row.Children.Add(ScreenTranslateIcon(30, darkInk));
             var col = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
             col.Children.Add(new TextBlock
             {
                 Text = label,
                 FontSize = 16,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = white,
+                Foreground = ink,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 96,
                 IsHitTestVisible = false
@@ -2402,13 +2569,13 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            stack.Children.Add(ScreenTranslateIcon(38));
+            stack.Children.Add(ScreenTranslateIcon(38, darkInk));
             stack.Children.Add(new TextBlock
             {
                 Text = label,
                 FontSize = 20,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 28,
@@ -2420,7 +2587,7 @@ public static class TileStyle
                 Text = "A:开启翻译",
                 FontSize = 12,
                 Opacity = 0.75,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 28,
@@ -2435,12 +2602,12 @@ public static class TileStyle
             Width = width,
             Height = height,
             CornerRadius = new CornerRadius(Radius),
-            Background = noColor ? new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)) : TileFill(accent),
-            BorderBrush = new SolidColorBrush(TileBorderColorFor(accent)),
+            Background = background,
+            BorderBrush = new SolidColorBrush(TileBorderColorFor(noColor ? null : accent)),
             BorderThickness = new Thickness(TileBorderThickness),
             Child = grid
         };
-        tile.Opacity = Opacity;
+        ApplyTileAppearance(tile, darkInk, accent);
         refs.Tile = tile;
         return (tile, refs);
     }
@@ -2449,7 +2616,7 @@ public static class TileStyle
     public static void FillScreenTranslateState(TranslateTileRefs refs, LaunchItem item)
     {
         var on = ScreenTranslateService.IsRunning;
-        refs.Dot.Fill = new SolidColorBrush(on
+        refs.Dot.Fill = SignalInk(refs.Tile, on
             ? Windows.UI.Color.FromArgb(0xFF, 0x66, 0xE0, 0x8A)   // 绿：翻译中
             : Windows.UI.Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)); // 灰白：已关闭
         refs.Status.Text = on ? "翻译中" : "已关闭";
@@ -2478,16 +2645,17 @@ public static class TileStyle
     public static (Border Tile, ForegroundTileRefs Refs) BuildForegroundTile(
         LaunchItem item, double width, double height, Windows.UI.Color accent, bool noColor)
     {
-        var white = new SolidColorBrush(Microsoft.UI.Colors.White);
+        var (background, darkInk) = TileLook(accent, noColor);
+        var ink = TileInk(darkInk);
         var refs = new ForegroundTileRefs
         {
             Icon = new Image { IsHitTestVisible = false },
-            Fallback = new FontIcon { Glyph = "\uE769", Foreground = white, IsHitTestVisible = false },
+            Fallback = new FontIcon { Glyph = "\uE769", Foreground = TileGlyphInk(darkInk, accent, noColor), IsHitTestVisible = false },
             Name = new TextBlock
             {
                 FontSize = 16,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = white,
+                Foreground = ink,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 IsHitTestVisible = false
             },
@@ -2495,7 +2663,7 @@ public static class TileStyle
             {
                 FontSize = 12,
                 Opacity = 0.85,
-                Foreground = white,
+                Foreground = ink,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 IsHitTestVisible = false
             },
@@ -2503,7 +2671,7 @@ public static class TileStyle
             {
                 FontSize = 12,
                 Opacity = 0.8,
-                Foreground = white,
+                Foreground = ink,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 IsHitTestVisible = false
             }
@@ -2588,7 +2756,7 @@ public static class TileStyle
                 Text = "A:冻结/解冻 · Y:结束",
                 FontSize = 12,
                 Opacity = 0.75,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 IsHitTestVisible = false
             });
@@ -2600,12 +2768,12 @@ public static class TileStyle
             Width = width,
             Height = height,
             CornerRadius = new CornerRadius(Radius),
-            Background = noColor ? new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)) : TileFill(accent),
-            BorderBrush = new SolidColorBrush(TileBorderColorFor(accent)),
+            Background = background,
+            BorderBrush = new SolidColorBrush(TileBorderColorFor(noColor ? null : accent)),
             BorderThickness = new Thickness(TileBorderThickness),
             Child = grid
         };
-        tile.Opacity = Opacity;
+        ApplyTileAppearance(tile, darkInk, accent);
         refs.Tile = tile;
         return (tile, refs);
     }
@@ -2665,15 +2833,16 @@ public static class TileStyle
     public static (Border Tile, SystemTileRefs Refs) BuildSystemTile(
         LaunchItem item, double width, double height, Windows.UI.Color accent, bool noColor)
     {
-        var white = new SolidColorBrush(Microsoft.UI.Colors.White);
+        var (background, darkInk) = TileLook(accent, noColor);
+        var ink = TileInk(darkInk);
         var refs = new SystemTileRefs
         {
-            Icon = new FontIcon { Glyph = "\uE713", FontSize = 30, Foreground = white, IsHitTestVisible = false },
+            Icon = new FontIcon { Glyph = "\uE713", FontSize = 30, Foreground = TileGlyphInk(darkInk, accent, noColor), IsHitTestVisible = false },
             Name = new TextBlock
             {
                 FontSize = 16,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = white,
+                Foreground = ink,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 IsHitTestVisible = false
             },
@@ -2681,7 +2850,7 @@ public static class TileStyle
             {
                 FontSize = 12,
                 Opacity = 0.85,
-                Foreground = white,
+                Foreground = ink,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 IsHitTestVisible = false
             },
@@ -2690,7 +2859,7 @@ public static class TileStyle
                 Text = "←→:切换 · A:开关 · LB/RB:调整",
                 FontSize = 12,
                 Opacity = 0.75,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 IsHitTestVisible = false
             }
@@ -2731,12 +2900,12 @@ public static class TileStyle
             Width = width,
             Height = height,
             CornerRadius = new CornerRadius(Radius),
-            Background = noColor ? new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)) : TileFill(accent),
-            BorderBrush = new SolidColorBrush(TileBorderColorFor(accent)),
+            Background = background,
+            BorderBrush = new SolidColorBrush(TileBorderColorFor(noColor ? null : accent)),
             BorderThickness = new Thickness(TileBorderThickness),
             Child = grid
         };
-        tile.Opacity = Opacity;
+        ApplyTileAppearance(tile, darkInk, accent);
         refs.Tile = tile;
         return (tile, refs);
     }
@@ -2842,14 +3011,15 @@ public static class TileStyle
     public static (Border Tile, PerformanceTileRefs Refs) BuildPerformanceTile(
         LaunchItem item, double width, double height, Windows.UI.Color accent, bool noColor)
     {
-        var white = new SolidColorBrush(Microsoft.UI.Colors.White);
+        var (background, darkInk) = TileLook(accent, noColor);
+        var ink = TileInk(darkInk);
         var refs = new PerformanceTileRefs
         {
             Icon = new FontIcon
             {
                 Glyph = "\uE850",
                 FontSize = 20,
-                Foreground = white,
+                Foreground = ink,
                 IsHitTestVisible = false,
                 Visibility = Visibility.Collapsed // 标题只留文字
             },
@@ -2857,7 +3027,7 @@ public static class TileStyle
             {
                 FontSize = 17,
                 FontWeight = Microsoft.UI.Text.FontWeights.Bold,
-                Foreground = white,
+                Foreground = ink,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 IsHitTestVisible = false
             },
@@ -2865,7 +3035,7 @@ public static class TileStyle
             {
                 FontSize = 15,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = white,
+                Foreground = ink,
                 TextWrapping = TextWrapping.Wrap,
                 TextAlignment = TextAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
@@ -2888,7 +3058,7 @@ public static class TileStyle
         {
             FontSize = 9,
             Opacity = 0.8,
-            Foreground = white,
+            Foreground = ink,
             IsHitTestVisible = false
         };
         var sourceBadge = new Border
@@ -2938,7 +3108,7 @@ public static class TileStyle
         {
             FontSize = 20,
             FontWeight = Microsoft.UI.Text.FontWeights.Bold,
-            Foreground = white,
+            Foreground = ink,
             CharacterSpacing = 20,
             Margin = new Thickness(0),
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -2956,7 +3126,7 @@ public static class TileStyle
             Width = 16,
             Height = 16,
             CornerRadius = new CornerRadius(8),
-            Background = white,
+            Background = ink,
             HorizontalAlignment = HorizontalAlignment.Left,
             Margin = new Thickness(3, 0, 0, 0)
         };
@@ -2996,7 +3166,7 @@ public static class TileStyle
             Text = "",
             FontSize = 12,
             Opacity = 0.7,
-            Foreground = white,
+            Foreground = ink,
             HorizontalAlignment = HorizontalAlignment.Center,
             TextAlignment = TextAlignment.Center,
             // 固定 18 高 + 单行：提示文字切换（当前生效/待应用/按 A 启用）不改变整体布局
@@ -3016,12 +3186,12 @@ public static class TileStyle
             Width = width,
             Height = height,
             CornerRadius = new CornerRadius(Radius),
-            Background = noColor ? new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)) : TileFill(accent),
-            BorderBrush = new SolidColorBrush(TileBorderColorFor(accent)),
+            Background = background,
+            BorderBrush = new SolidColorBrush(TileBorderColorFor(noColor ? null : accent)),
             BorderThickness = new Thickness(TileBorderThickness),
             Child = grid
         };
-        tile.Opacity = Opacity;
+        ApplyTileAppearance(tile, darkInk, accent);
         refs.Tile = tile;
         return (tile, refs);
     }
@@ -3051,7 +3221,7 @@ public static class TileStyle
             ? Windows.UI.Color.FromArgb(0xFF, 0x66, 0xE0, 0x8A)
             : Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xB3, 0x66);
         refs.PowerSource.Text = onAc ? "AC" : "DC";
-        refs.PowerSource.Foreground = new SolidColorBrush(sourceColor);
+        refs.PowerSource.Foreground = SignalInk(refs.Tile, sourceColor);
         refs.PowerBadge.BorderBrush = new SolidColorBrush(
             Windows.UI.Color.FromArgb(0x66, sourceColor.R, sourceColor.G, sourceColor.B));
         refs.PowerBadge.Background = new SolidColorBrush(
@@ -3101,7 +3271,7 @@ public static class TileStyle
         var selected = refs.PendingPower >= 0 ? refs.PendingPower : applied;
         if (selected < 0) selected = 1;
         var (label, color, data, stroke) = PerfPowerModes[selected];
-        var brush = new SolidColorBrush(color);
+        var brush = SignalInk(refs.Tile, color);
         refs.ModeIcon.Visibility = Visibility.Visible;
         refs.ModeIcon.Opacity = 1;
         refs.Brand.Visibility = Visibility.Collapsed;
@@ -3127,7 +3297,7 @@ public static class TileStyle
         refs.Brand.Visibility = Visibility.Collapsed;
         refs.ModeIcon.Visibility = Visibility.Visible;
         refs.ModeIcon.Data = (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Geometry), PerfThrottleIconData);
-        var brush = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xB3, 0x66));
+        var brush = SignalInk(refs.Tile, Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xB3, 0x66));
         refs.ModeIcon.Fill = null;
         refs.ModeIcon.Stroke = brush;
         refs.ModeIcon.StrokeThickness = 2.2;
@@ -3156,17 +3326,17 @@ public static class TileStyle
                     Text = " W",
                     FontSize = 12,
                     FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                    Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xC0, 0xFF, 0xFF, 0xFF))
+                    Foreground = TileInk(refs.Tile, 0xC0)
                 });
                 refs.Hint.Text = "已保存 · 按 A 接管";
-                refs.Hint.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xB3, 0x66));
+                refs.Hint.Foreground = SignalInk(refs.Tile, Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xB3, 0x66));
                 return;
             }
             // 尚未授权：磁贴提示按 A 启用（A 会拉起管理员授权助手）
             refs.ModeIcon.Opacity = 0.5;
             refs.Reading.Inlines.Add(new Run { Text = "未启用", FontSize = 20 });
             refs.Hint.Text = "按 A 启用";
-            refs.Hint.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xB3, 0x66));
+            refs.Hint.Foreground = SignalInk(refs.Tile, Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xB3, 0x66));
             return;
         }
         var writable = state.Supported && state.Limits.Length > 0 && state.Limits[0].Writable;
@@ -3192,7 +3362,7 @@ public static class TileStyle
             Text = " W",
             FontSize = 12,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xC0, 0xFF, 0xFF, 0xFF))
+            Foreground = TileInk(refs.Tile, 0xC0)
         });
         SetQuickHint(refs, selected == applied);
     }
@@ -3229,7 +3399,7 @@ public static class TileStyle
         if (brand.Length > 0)
         {
             refs.Brand.Text = brand;
-            refs.Brand.Foreground = new SolidColorBrush(brandColor);
+            refs.Brand.Foreground = SignalInk(refs.Tile, brandColor);
             refs.Brand.FontSize = brandSize;
             refs.Brand.Visibility = Visibility.Visible;
             refs.ModeIcon.Visibility = Visibility.Collapsed;
@@ -3269,7 +3439,7 @@ public static class TileStyle
                 Text = " FPS",
                 FontSize = 12,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xC0, 0xFF, 0xFF, 0xFF))
+                Foreground = TileInk(refs.Tile, 0xC0)
             });
         }
         SetQuickHint(refs, selected == applied);
@@ -3325,7 +3495,7 @@ public static class TileStyle
                 Text = " MHz",
                 FontSize = 11,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xC0, 0xFF, 0xFF, 0xFF))
+                Foreground = TileInk(refs.Tile, 0xC0)
             });
         }
         SetQuickHint(refs, selected == applied);
@@ -3357,7 +3527,7 @@ public static class TileStyle
         {
             refs.ModeIcon.Opacity = 0.5;
             refs.BoostPill.Opacity = 0.4;
-            refs.BoostPill.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF));
+            refs.BoostPill.Background = TileInk(refs.Tile, 0x1F);
             refs.BoostDot.HorizontalAlignment = HorizontalAlignment.Left;
             refs.BoostDot.Margin = new Thickness(3, 0, 0, 0);
             refs.Hint.Text = "";
@@ -3379,9 +3549,7 @@ public static class TileStyle
     private static void SetQuickHint(PerformanceTileRefs refs, bool applied)
     {
         refs.Hint.Text = applied ? "当前生效" : "待应用";
-        refs.Hint.Foreground = new SolidColorBrush(applied
-            ? Windows.UI.Color.FromArgb(0xB3, 0xFF, 0xFF, 0xFF)
-            : Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xB3, 0x66));
+        refs.Hint.Foreground = applied ? TileInk(refs.Tile, 0xB3) : SignalInk(refs.Tile, Color.FromArgb(255, 255, 179, 102));
     }
 
     // ==================== 小猫咪（简易代理）====================
@@ -3439,7 +3607,8 @@ public static class TileStyle
     public static (Border Tile, ProxyTileRefs Refs) BuildProxyTile(
         LaunchItem item, double width, double height, Windows.UI.Color accent, bool noColor)
     {
-        var white = new SolidColorBrush(Microsoft.UI.Colors.White);
+        var (background, darkInk) = TileLook(accent, noColor);
+        var ink = TileInk(darkInk);
         var label = string.IsNullOrWhiteSpace(item.Name) ? "Clash" : item.Name;
 
         var refs = new ProxyTileRefs();
@@ -3457,7 +3626,7 @@ public static class TileStyle
             {
                 Width = 8,
                 Height = 8,
-                Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)),
+                Fill = TileInk(darkInk, 0x66),
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false
             };
@@ -3466,7 +3635,7 @@ public static class TileStyle
                 Text = "已断开",
                 FontSize = fontSize,
                 Opacity = 0.85,
-                Foreground = white,
+                Foreground = ink,
                 IsHitTestVisible = false
             };
             stack.Children.Add(refs.Dot);
@@ -3480,7 +3649,7 @@ public static class TileStyle
             Text = "服务器 —",
             FontSize = fontSize,
             Opacity = 0.7,
-            Foreground = white,
+            Foreground = ink,
             HorizontalAlignment = HorizontalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxWidth = maxWidth,
@@ -3497,7 +3666,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            stack.Children.Add(MakeCatIcon(30, white));
+            stack.Children.Add(MakeCatIcon(30, ink));
             stack.Children.Add(StatusRow(10));
             refs.Node = new TextBlock { Visibility = Visibility.Collapsed };
             grid.Children.Add(stack);
@@ -3511,14 +3680,14 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            row.Children.Add(MakeCatIcon(36, white));
+            row.Children.Add(MakeCatIcon(36, ink));
             var col = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
             col.Children.Add(new TextBlock
             {
                 Text = label,
                 FontSize = 16,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = white,
+                Foreground = ink,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 96,
                 IsHitTestVisible = false
@@ -3540,13 +3709,13 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            stack.Children.Add(MakeCatIcon(46, white));
+            stack.Children.Add(MakeCatIcon(46, ink));
             stack.Children.Add(new TextBlock
             {
                 Text = label,
                 FontSize = 18,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 28,
@@ -3560,7 +3729,7 @@ public static class TileStyle
                 Text = "A:连接 · Y:最快",
                 FontSize = 11,
                 Opacity = 0.75,
-                Foreground = white,
+                Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = width - 28,
@@ -3575,12 +3744,12 @@ public static class TileStyle
             Width = width,
             Height = height,
             CornerRadius = new CornerRadius(Radius),
-            Background = noColor ? new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)) : TileFill(accent),
-            BorderBrush = new SolidColorBrush(TileBorderColorFor(accent)),
+            Background = background,
+            BorderBrush = new SolidColorBrush(TileBorderColorFor(noColor ? null : accent)),
             BorderThickness = new Thickness(TileBorderThickness),
             Child = grid
         };
-        tile.Opacity = Opacity;
+        ApplyTileAppearance(tile, darkInk, accent);
         refs.Tile = tile;
         return (tile, refs);
     }
@@ -3590,7 +3759,7 @@ public static class TileStyle
     {
         var s = ProxyService.Current;
 
-        refs.Dot.Fill = new SolidColorBrush(
+        refs.Dot.Fill = SignalInk(refs.Tile,
             s.Connected ? Windows.UI.Color.FromArgb(0xFF, 0x66, 0xE0, 0x8A)      // 绿：已连接
             : s.Running ? Windows.UI.Color.FromArgb(0xFF, 0x4C, 0xC2, 0xFF)       // 蓝：内核已启动未连代理
             : Windows.UI.Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF));                 // 灰白：未启动

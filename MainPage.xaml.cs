@@ -6,6 +6,7 @@ using GameLocker.Services;
 using GameLocker.Controls;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
@@ -34,13 +35,8 @@ public sealed partial class MainPage : Page
     private int _selected;
     private bool _moving;
 
-    /// <summary>主页当前页号（0=主主页；LT/RT 循环切换）。_display 只含本页项，_items 仍保留全量</summary>
-    private int _page;
     /// <summary>切页动画进行中（期间忽略重复触发）</summary>
     private bool _pageAnimating;
-
-    /// <summary>页码圆点自动隐藏定时器：切页时显示，3 秒后隐藏</summary>
-    private readonly DispatcherTimer _pageDotsTimer = new() { Interval = TimeSpan.FromSeconds(3) };
 
     // ---- 磁贴抽屉组件：固定区域 + 多个抽屉（标签页）----
 
@@ -138,9 +134,6 @@ public sealed partial class MainPage : Page
     /// <summary>磁贴间距（像素，可在外观设置调节）；磁贴基本单位固定</summary>
     private static double Gap => TileStyle.Gap;
     private const double Unit = TileStyle.Unit;
-    /// <summary>最近一次布局的列数与磁贴位置（窗口缩放时据此判断能否只挪位置而不重建）</summary>
-    private int _layoutCols = -1;
-    private bool _resizeQueued;
     private readonly List<(Border tile, int col, int row)> _placedTiles = new();
 
     public MainPage()
@@ -168,6 +161,7 @@ public sealed partial class MainPage : Page
             UpdateHomeHintLayout();
             ApplyDrawerWidth(); // 全屏/居中模式下抽屉按窗口宽度比例收窄并居中（须在首次重排之前生效）
             LayoutTiles();
+            ShowHomePageNavigation();
             UpdateSelection();
             RefreshPerformanceCacheAsync(); // 磁贴建好后立即补读性能缓存（含 CPU 频率/睿频），避免显示“不可用”
             await UpgradeIconCacheAsync();
@@ -189,7 +183,6 @@ public sealed partial class MainPage : Page
             {
                 UpdatePerformanceCursor();
                 _ = RefreshDeviceStatusAsync();
-                if (_perfHelpRow != null) ShowPerformanceHelp(_perfHelpRow);
             }
         };
 
@@ -204,8 +197,8 @@ public sealed partial class MainPage : Page
         // 玻璃拟态浮层：ThemeShadow 需要元素有 Z 方向位移才会投影（Z 只影响投影，不影响 X/Y 布局与命中测试）
         DrawerHost.Translation = new System.Numerics.Vector3(0, 0, 32);
 
-        // 页面尺寸变化（窗口/全屏切换）时重算列数重排；连续拖动窗口只合并成一次布局
-        SizeChanged += (_, _) =>
+        // 磁贴视口的宽高变化都会改变每页容量。
+        TileArea.SizeChanged += (_, _) =>
         {
             ApplyDrawerWidth();
             QueueResizeLayout();
@@ -251,13 +244,6 @@ public sealed partial class MainPage : Page
         // 搜索浮层：点遮罩关闭
         SearchMask.Tapped += (_, _) => CloseSearch();
 
-        // 页码圆点：切页时短暂显示，3 秒无操作自动隐藏
-        _pageDotsTimer.Tick += (_, _) =>
-        {
-            _pageDotsTimer.Stop();
-            PageDots.Visibility = Visibility.Collapsed;
-        };
-
         // 点击抽屉面板空白（未命中内层磁贴，命中会 e.Handled）=进入区域
         DrawerHost.Tapped += (_, _) => EnterDrawer();
         // 双击抽屉区域（空白处/当前抽屉本身）=重命名当前抽屉，等同抽屉层 R3（标签条上的双击由标签自身处理）
@@ -294,6 +280,7 @@ public sealed partial class MainPage : Page
                 _layoutPendingWhileHidden = false;
             }
             ResumePageWork();
+            ShowHomePageNavigation();
             ShowHomeGamepadHelp(firstVisit: true);
             if (!_configurationWarningShown && (SettingsService.IsRecovering || ConfigService.IsRecovering))
             {
@@ -496,14 +483,12 @@ public sealed partial class MainPage : Page
             BatteryPlugHandle.Stroke = plugBrush;
             // 闪电用气泡底色挖空：跟随背景色，保持“透出”的观感
             BatteryPlugBolt.Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x1A, 0x1D, 0x23));
-            ToolTipService.SetToolTip(BatteryBubble, $"已接电源 · 电池 {pct.Value}%");
             return;
         }
 
         var (glyph, color) = BatteryService.Describe(pct.Value);
         BatteryIcon.Glyph = glyph;
         BatteryIcon.Foreground = new SolidColorBrush(color);
-        ToolTipService.SetToolTip(BatteryBubble, $"电池供电 · {pct.Value}%");
     }
 
     /// <summary>供电参数已在后台应用（可能来自唤醒/亮屏/解锁）：刷新磁贴与性能面板读数。</summary>
@@ -527,54 +512,6 @@ public sealed partial class MainPage : Page
         catch (Exception ex) { DebugLog.Write("[供电] 面板刷新失败：" + ex.Message); }
     }
 
-    private void TileHost_SizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        // 组展开/收起动画进行中：LayoutTiles 改 Height 会触发本事件，
-        // 若此时重排会 Children.Clear 重建、把正在播放动画的磁贴摘除（展开动画"没效果"的根因）
-        if (_groupAnimating) return;
-        // 只有高度变化（LayoutTiles 自己撑高）时无需重建；列数只在宽度变化时才会变
-        if (e.PreviousSize.Width == e.NewSize.Width) return;
-        QueueResizeLayout();
-    }
-
-    /// <summary>合并连续 SizeChanged：拖窗时只跑一次布局；列数不变时仅重算位置，不销毁重建磁贴</summary>
-    private void QueueResizeLayout()
-    {
-        if (_resizeQueued) return;
-        _resizeQueued = true;
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-        {
-            _resizeQueued = false;
-            if (_imagesReleased)
-            {
-                _layoutPendingWhileHidden = true;
-                return;
-            }
-            var availW = TileAvailWidth();
-            if (availW <= 0) return;
-            var cols = Math.Max(2, (int)((availW + Gap) / (Unit + Gap)));
-            if (cols != _layoutCols || _placedTiles.Count == 0)
-            {
-                LayoutTiles();
-                return;
-            }
-            // 列数没变：按磁贴右边界计算整组宽度，不能只取起始列，否则会漏掉宽磁贴的跨度。
-            var usedW = 0.0;
-            foreach (var p in _placedTiles)
-                if (!ReferenceEquals(p.tile, _addTile))
-                    usedW = Math.Max(usedW, p.col * (Unit + Gap) + p.tile.Width);
-            if (usedW == 0 && _addTile is not null) usedW = Unit;
-            var offsetX = Math.Max(0, (availW - usedW) / 2);
-            foreach (var (tile, c, r) in _placedTiles)
-            {
-                Canvas.SetLeft(tile, offsetX + c * (Unit + Gap));
-                Canvas.SetTop(tile, r * (Unit + Gap));
-            }
-            AlignHomeHintToTiles(availW, offsetX, usedW);
-            PositionMascot();
-        });
-    }
-
     public LaunchItem? SelectedItem
     {
         get
@@ -592,6 +529,7 @@ public sealed partial class MainPage : Page
     /// <summary>顶栏手柄状态：连接=绿色，未连接=红色</summary>
     public void SetGamepadStatus(bool connected)
     {
+        SetMechaGamepadStatus(connected);
         GamepadIcon.Foreground = new SolidColorBrush(connected
             ? Windows.UI.Color.FromArgb(0xFF, 0x3F, 0xC0, 0x5B)   // 绿
             : Windows.UI.Color.FromArgb(0xFF, 0xE8, 0x50, 0x4A)); // 红
@@ -975,6 +913,8 @@ public sealed partial class MainPage : Page
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+        ApplyWindowTheme();
+        ApplyHomeHintTheme();
         UpdateHomeHintLayout();
         // 页号：沿用当前页，并同步到窗口供新建磁贴归属
         if (App.Main is { } main) main.CurrentHomePage = _page;
@@ -986,12 +926,20 @@ public sealed partial class MainPage : Page
         _layoutPendingWhileHidden = false;
         _restoreTileImages.Clear();
         Reload();
-        LayoutPageDots();
         // 页面实例可能重建：主动同步手柄连接状态，避免图标回退默认白色
         SetGamepadStatus(App.Main?.Gamepad.HasGamepad ?? false);
         ApplyTopbarVisibility();
         ResumePageWork();
         ShowHomeGamepadHelp(firstVisit: true);
+    }
+
+    internal void ApplyWindowTheme()
+    {
+        ThemeWash.Fill = TileStyle.HomeWash();
+        foreach (var overlay in new[] { ChoiceOverlay, RenameOverlay, PowerOverlay, PerformanceOverlay,
+            WallpaperOverlay, FileTransferOverlay, SearchOverlay })
+            LauncherPageTheme.ApplyPopup(overlay);
+        LauncherPageTheme.ApplyPopup(DownloadSetupPanel, card: false);
     }
 
     private void ResumePageWork()
@@ -1046,7 +994,7 @@ public sealed partial class MainPage : Page
         // 全局锁帧：启动时后台读一次，读完刷新磁贴（磁贴可直接显示当前锁帧值）
         _ = FrameLimitService.RefreshCacheAsync().ContinueWith(_ => QueuePageRefresh(RefreshPerformanceTiles));
 
-        // 从设置页返回/首次进入：重新贴一次选中框（光晕要等布局完成，内部会延后一帧）
+        // 从设置页返回/首次进入：恢复当前选中框。
         UpdateSelection(scrollToSelection: false);
     }
 
@@ -1138,9 +1086,9 @@ public sealed partial class MainPage : Page
         var settings = SettingsService.Current;
         // 提示条在编辑态也保留（黑板已移除），平板模式才隐藏
         HomeHintShell.Visibility = settings.TabletMode ? Visibility.Collapsed : Visibility.Visible;
-        // 提示条到标题区（84 DIP）底边的距离：三种窗口模式统一用这一个值，
-        // 以后想整体上下挪，只改 HomeHintBottom 一处，侧边栏 / 居中 / 开始菜单一起动。
-        HomeHintPlate.Margin = new Thickness(0, 0, 0, HomeHintBottom);
+        HomeHintPlate.Margin = new Thickness(0, 0, 0,
+            settings.TileTheme == TileTheme.MechaWorkshop ? 13 : HomeHintBottom);
+        UpdateMechaHomeLayout();
         UpdateMascotDuck();
     }
 
@@ -1150,10 +1098,12 @@ public sealed partial class MainPage : Page
         var margin = HomeHintShell.Margin;
         // 提示条的右沿与磁贴最右列的右边缘对齐（tileOffset 是磁贴组在可用区内的居中偏移，
         // 磁贴少时整组居中，提示条就跟着那条竖线走，而不是死贴窗口右边）。
+        var mecha = SettingsService.Current.TileTheme == TileTheme.MechaWorkshop;
         var right = Math.Max(8, availableWidth + padding.Right - tileOffset - tileWidth);
         HomeHintShell.Margin = new Thickness(padding.Left, margin.Top, right, margin.Bottom);
         // 还原页面宽度后扣掉提示条外边距，布局按实际可用宽度取舍次要键位。
-        var width = Math.Floor(Math.Max(0, availableWidth + padding.Right - right));
+        var mascotSpace = mecha ? tileOffset + MascotLayer.Width : 0;
+        var width = Math.Floor(Math.Max(0, availableWidth + padding.Right - right - mascotSpace));
         HomeHintPlate.MaxWidth = width;
         if (_homeHintWidth != width)
         {
@@ -1357,6 +1307,7 @@ public sealed partial class MainPage : Page
     private void PausePageWork()
     {
         HideHomeGamepadHelp();
+        HideHomePageNavigation();
         if (!_pageWorkActive) return;
         _pageWorkActive = false;
         PauseIdleFileTransfer();
@@ -1366,7 +1317,6 @@ public sealed partial class MainPage : Page
         PowerProfileWatcher.Applied -= OnPowerProfileApplied;
         if (_perfOpen) ClosePerformanceMenu();
         CancelPendingTap();
-        _pageDotsTimer.Stop();
         // 双保险：任何导航离开都取消未决长按，避免计时器在后台触发
         CancelLongPress();
         _clockTimer.Stop();
@@ -1393,7 +1343,6 @@ public sealed partial class MainPage : Page
         if (IconExtractService.CacheUpgraded) return;
         if (!await IconExtractService.UpgradeCachedIconsAsync(_items)) return;
         GameLocker.Models.LaunchItem.ClearImageCache();
-        BuildDisplay();
         LayoutTiles();
         UpdateSelection();
     }
@@ -1411,8 +1360,6 @@ public sealed partial class MainPage : Page
         _marked.Clear();
         _inDrawer = false;
         _drawerOwner = null;
-        if (_selected >= _items.Count) _selected = Math.Max(0, _items.Count - 1);
-        BuildDisplay();
         LayoutTiles();
         if (keepDrawer) RestoreDrawerFocus(keepPos);
         UpdateSelection();
@@ -1428,37 +1375,6 @@ public sealed partial class MainPage : Page
         _inDrawer = true;
         _drawerFocusPos = pos >= 0 && pos < _drawerInnerTiles.Count ? pos : -1;
     }
-
-    /// <summary>把 _items（组保持嵌套）按展开状态、当前页号摊平为显示序列</summary>
-    private void BuildDisplay()
-    {
-        _display.Clear();
-        foreach (var it in _items)
-        {
-            // 底栏专用条目（从底栏添加/拖入的）：只在底栏显示，主页磁贴网格里不排布
-            if (it.LauncherHidden) continue;
-            if (DrawerService.IsDrawer(it)) continue; // 抽屉固定在主页下方独立区域，不进磁贴网格
-            if (PageIndexOf(it) != _page) continue;   // 只显示归属当前页的项
-            _display.Add((it, null));
-            if (it.Kind == LaunchKind.Group && ReferenceEquals(it, _expanded))
-                foreach (var m in it.Members)
-                {
-                    if (m.LauncherHidden) continue;
-                    _display.Add((m, it));
-                }
-        }
-        if (_selected >= _display.Count) _selected = Math.Max(0, _display.Count - 1);
-    }
-
-    /// <summary>主页总页数（含主主页，至少 1 页）</summary>
-    private static int PageCount() => Math.Max(1, SettingsService.Current.HomePageCount);
-
-    /// <summary>项所属页号；主主页的设置/电源磁贴固定在第 0 页（保证任意页都能进设置/电源菜单），
-    /// 副页专属设置磁贴跟随自身页号</summary>
-    private static int PageIndexOf(LaunchItem it) =>
-        it.Kind == LaunchKind.Widget && it.WidgetKind is WidgetKind.Settings or WidgetKind.Power
-            && !it.SubPageSettings
-            ? 0 : it.PageIndex;
 
     // ---- 桌面拖入：快捷方式/程序/网站/文件夹 → 自动识别生成磁贴 ----
 
@@ -1558,6 +1474,7 @@ public sealed partial class MainPage : Page
 
         var added = 0;
         var skipped = 0;
+        var sourcePage = _page;
         var list = ConfigService.Load();
         var drawerPage = overDrawer && DrawerService.FindDrawer(list)?.Drawers is { Count: > 0 } ds
             ? ds[Math.Clamp(dropIndex, 0, ds.Count - 1)]
@@ -1577,7 +1494,7 @@ public sealed partial class MainPage : Page
             if (drawerPage is not null) drawerPage.Items.Add(it);           // 放进抽屉，不占主页位置
             else
             {
-                it.PageIndex = App.Main?.CurrentHomePage ?? 0;              // 拖入项归到主页当前页
+                it.PageIndex = sourcePage;
                 list.Add(it);
             }
             added++;
@@ -1593,12 +1510,13 @@ public sealed partial class MainPage : Page
     /// <summary>提示条语义：决定图标徽章与强调色</summary>
     private enum ToastKind { Success, Warning }
 
-    /// <summary>临时提示条：玻璃质感药丸，2 秒后自动隐藏（关闭反馈、删除反馈、拖入结果等复用）。
-    /// 成功=青色对勾，警告=琥珀感叹号；位置在磁贴画布底部，但层级最高、可覆盖卡片，
+    /// <summary>临时提示条：在磁贴画布底部展示关闭反馈、删除反馈、拖入结果等消息。
+    /// 成功用对勾，警告用感叹号；层级最高，可覆盖卡片。
     /// 首次出现时淡入 + 自下方归位。progress 非空表示这是一条联网下载进度：文案下方显示细进度条，
     /// 且只要还有进度上报就不自动收起。</summary>
     private Microsoft.UI.Xaml.DispatcherTimer? _dropToastTimer;
     private Storyboard? _toastIn;
+    private bool _toastWarning;
 
     /// <summary>底栏触发的组件动作：提示改走桌面悬浮 toast，不再用启动器内部的底部提示条。</summary>
     private static long _dockActionUntilTicks;
@@ -1621,12 +1539,9 @@ public sealed partial class MainPage : Page
         // 正常关闭仍可显示警告色，但使用开关成功音；真正失败才播放错误音。
         if (SettingsService.Current.UiSoundEnabled && (sound ?? (warn ? UiSoundKind.Error : null)) is { } cue)
             UiSound.Play(cue);
-        var accent = warn ? Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xB9, 0x00)
-                          : Windows.UI.Color.FromArgb(0xFF, 0x4C, 0xC2, 0xFF);
+        _toastWarning = warn;
         MoveHintIcon.Glyph = warn ? "\uE7BA" : "\uE73E"; // 感叹号 / 对勾
-        MoveHintIcon.Foreground = new SolidColorBrush(accent);
-        MoveHintBadge.Background = new SolidColorBrush(
-            Windows.UI.Color.FromArgb(0x2A, accent.R, accent.G, accent.B));
+        ApplyHomeToastAccent(LauncherAppearance.HomeHints(SettingsService.Current));
         MoveHintText.Text = text;
         // 窄侧边栏下不撑破窗口：提示文本宽度跟随可用宽度，最多两行
         var toastWidth = ActualWidth > 0 ? Math.Max(160, ActualWidth - 84) : 500;
@@ -1635,7 +1550,6 @@ public sealed partial class MainPage : Page
         // 下载进度 → 细进度条（0..1 折算成 0..100）；下载结束/失败的报告不带进度，条随即收起
         if (progress is { } p)
         {
-            MoveHintProgress.Foreground = new SolidColorBrush(accent);
             MoveHintProgress.Value = Math.Clamp(p, 0, 1) * 100;
             MoveHintProgress.Visibility = Visibility.Visible;
         }
@@ -1834,6 +1748,11 @@ public sealed partial class MainPage : Page
             if (buttons.HasFlag(GamepadButtons.DPadLeft)) { if (_grabbed is not null) SwapInDirection(-1, 0); else MoveSelection(-1, 0); return true; }
             if (buttons.HasFlag(GamepadButtons.DPadRight)) { if (_grabbed is not null) SwapInDirection(1, 0); else MoveSelection(1, 0); return true; }
             if (buttons.HasFlag(GamepadButtons.X)) { ToggleMark(); return true; }
+            if (buttons.HasFlag(GamepadButtons.Menu) && HomeViewportLocked && _addTile is null)
+            {
+                OpenAddFromEdit();
+                return true;
+            }
             if (buttons.HasFlag(GamepadButtons.Y)) { DeleteSelected(); return true; }
             if (buttons.HasFlag(GamepadButtons.A))
             {
@@ -2018,14 +1937,19 @@ public sealed partial class MainPage : Page
         return Math.Max(0, total - pad);
     }
 
-    /// <summary>自动流式排布：每个磁贴放入第一个能容纳它的空位（按 _display 显示序列）</summary>
-    private void LayoutTiles(bool scrollToSelection = true)
+    /// <summary>按视口容量分页，然后绘制当前页中的磁贴。</summary>
+    private void LayoutTiles(bool scrollToSelection = true, LaunchItem? follow = null)
     {
+        ApplyHomeViewportMode();
         if (_imagesReleased)
         {
             _layoutPendingWhileHidden = true;
             return;
         }
+        if (!TryMeasureHomeGrid(out var availW, out var grid)) return;
+        var page = BuildHomePage(grid, follow);
+        _layoutGrid = grid;
+
         if (_lpTile is { } pressed && _tiles.Contains(pressed)) CancelLongPress();
         TileHost.Children.Clear();
         _placedTiles.Clear();
@@ -2052,57 +1976,21 @@ public sealed partial class MainPage : Page
         _addTile = null;
         // 抽屉区域引用由 RenderDrawerPanel 重建
 
-        // 列数以可视区宽度为准（ViewportWidth 已扣除 Padding，保证最右列不被裁切）
-        var availW = TileAvailWidth();
-        if (availW <= 0)
-        {
-            _layoutCols = -1; // 首帧未测量：下次尺寸变化必须完整重排
-            return;
-        }
-
-        var cols = Math.Max(2, (int)((availW + Gap) / (Unit + Gap)));
-        _layoutCols = cols;
-        var occupied = new HashSet<(int, int)>();
         int maxRow = -1;
         int maxCol = -1;
 
-        for (var i = 0; i < _display.Count; i++)
+        for (var i = 0; i < page.Tiles.Count; i++)
         {
-            var (item, group) = _display[i];
-            // 组成员保持自身原有尺寸/样式；音乐小组件固定 2×2，系统小组件固定 2×1，
-            // 设置/电源常驻磁贴固定 1×1，其余可编辑尺寸
-            var (w, h) = item.Kind == LaunchKind.Widget && item.WidgetKind == WidgetKind.Music
-                ? (2, 2)
-                : item.Kind == LaunchKind.Widget && item.WidgetKind == WidgetKind.Wallpaper
-                    ? (2, 2)
-                : item.Kind == LaunchKind.Widget && item.WidgetKind == WidgetKind.System
-                    ? (2, 1)
-                    : TileStyle.IsFixedTile(item) ? (1, 1)
-                    : CellsOf(item.Size);
-
-            (int c, int r) spot = (0, 0);
-            bool found = false;
-            for (var r = 0; !found && r < 1000; r++)
-                for (var c = 0; c + w <= cols && !found; c++)
-                {
-                    if (Fits(occupied, c, r, w, h))
-                    {
-                        spot = (c, r);
-                        found = true;
-                    }
-                }
-            if (!found) break; // 极端情况放不下，剩余项下帧再排
-
-            for (var dy = 0; dy < h; dy++)
-                for (var dx = 0; dx < w; dx++)
-                    occupied.Add((spot.c + dx, spot.r + dy));
-            maxRow = Math.Max(maxRow, spot.r + h - 1);
-            maxCol = Math.Max(maxCol, spot.c + w - 1);
-
-            var tile = CreateTile(item, group, i, w, h);
+            var (item, group, col, row, w, h) = page.Tiles[i];
+            maxRow = Math.Max(maxRow, row + h - 1);
+            maxCol = Math.Max(maxCol, col + w - 1);
+            var tile = CreateTile(item, group, i, w, h, grid);
+            if (SettingsService.Current.TileTheme == TileTheme.Cyberpunk && !item.HasCover &&
+                !(item.Kind == LaunchKind.Widget && item.WidgetKind is WidgetKind.Photos or WidgetKind.Wallpaper))
+                GameThemeVisuals.StyleCyberHomeTile(tile, TileStyle.AccentFor(item), w, h);
             // 磁贴里的按钮只做点击：不参与系统焦点，避免多画出第二个焦点框
             TileStyle.DisableInteractiveFocus(tile);
-            _placedTiles.Add((tile, spot.c, spot.r));
+            _placedTiles.Add((tile, col, row));
             TileHost.Children.Add(tile);
             _tiles.Add(tile);
         }
@@ -2111,16 +1999,18 @@ public sealed partial class MainPage : Page
         // 只并入 _tiles（可手柄选中）而不进 _display——因此不参与标记/拖拽/删除，所有索引比对处均以 _display.Count 收口。
         if (_moving)
         {
-            (int c, int r) add = (-1, -1);
-            var addCols = Math.Max(1, maxCol + 1);
-            for (var r = 0; add.c < 0 && r < 1000; r++)
-                for (var c = 0; c < addCols; c++)
-                    if (Fits(occupied, c, r, 1, 1)) { add = (c, r); break; }
-            if (add.c >= 0)
+            var occupied = new HashSet<(int, int)>();
+            foreach (var entry in page.Tiles)
+                for (var row = entry.Row; row < entry.Row + entry.Height; row++)
+                    for (var col = entry.Column; col < entry.Column + entry.Width; col++)
+                        occupied.Add((col, row));
+            var addCols = HomeViewportLocked ? grid.Columns : Math.Max(1, maxCol + 1);
+            var addRows = HomeViewportLocked ? grid.Rows : maxRow + 2;
+            if (Packing.TryPlace(occupied, addCols, addRows, 1, 1, out var add))
             {
-                maxRow = Math.Max(maxRow, add.r);
+                maxRow = Math.Max(maxRow, add.Row);
 
-                _addTile = CreateAddTile();
+                _addTile = CreateAddTile(grid.Scale);
                 TileStyle.DisableInteractiveFocus(_addTile);
                 _addTile.Tapped += (_, e) =>
                 {
@@ -2132,21 +2022,18 @@ public sealed partial class MainPage : Page
                     UpdateSelection();
                     OpenAddFromEdit();
                 };
-                _placedTiles.Add((_addTile, add.c, add.r));
+                _placedTiles.Add((_addTile, add.Column, add.Row));
                 TileHost.Children.Add(_addTile);
                 _tiles.Add(_addTile);
             }
         }
 
-        // 水平居中：整块磁贴按实际占用宽度在可视区内居中（窗口大小改变时随 SizeChanged 重算）；垂直保持靠左上
-        var usedW = maxCol < 0 ? (_addTile is null ? 0 : Unit) : (maxCol + 1) * (Unit + Gap) - Gap;
-        var offsetX = Math.Max(0, (availW - usedW) / 2);
-        foreach (var (tile, c, r) in _placedTiles)
-        {
-            Canvas.SetLeft(tile, offsetX + c * (Unit + Gap));
-            Canvas.SetTop(tile, r * (Unit + Gap));
-        }
-        AlignHomeHintToTiles(availW, offsetX, usedW);
+        if (_moving && _addTile is null && _display.Count > 0)
+            _selected = Math.Min(_selected, _display.Count - 1);
+        HomeAddWhenFull.Visibility = _moving && HomeViewportLocked && _addTile is null
+            ? Visibility.Visible : Visibility.Collapsed;
+
+        PositionPlacedHomeTiles(availW, grid);
 
         // 清掉上次切页动画可能残留的横向位移：动画被打断（切页途中呼出/隐藏启动器）时
         // PageSlide.X 会停在非零值，导致整块磁贴偏移、最右列被窗口边缘遮住。
@@ -2154,12 +2041,7 @@ public sealed partial class MainPage : Page
         PageSlide.X = 0;
         TileScroll.Opacity = 1;
 
-        // 撑满视口靠 XAML 的 MinWidth/MinHeight 绑定实现（垂直靠左上，暂不居中）；这里只设内容实际高度供超出时滚动
-        var contentHeight = Math.Max(200, (maxRow + 1) * (Unit + Gap));
-        // 退出可能移除加号所在的末行；保留当前可见范围，避免滚动容器自动钳制偏移。
-        if (!scrollToSelection && TileScroll.VerticalOffset > 0)
-            contentHeight = Math.Max(contentHeight, TileScroll.VerticalOffset + TileScroll.ViewportHeight);
-        TileHost.Height = contentHeight;
+        TileHost.Height = Math.Max(0, ((maxRow + 1) * (Unit + grid.Gap) - grid.Gap) * grid.Scale);
         PositionMascot();
 
         // 回收已移除小组件的轮播状态，避免后台继续扫描目录/补下载
@@ -2211,9 +2093,8 @@ public sealed partial class MainPage : Page
         }
 
         var (tile, _, _) = _placedTiles[0];
-        double tileLeft = Canvas.GetLeft(tile);
         double tileTop = Canvas.GetTop(tile) - TileScroll.VerticalOffset;
-        if (!double.IsFinite(tileLeft) || !double.IsFinite(tileTop)) return;
+        if (!double.IsFinite(tileTop)) return;
 
         // Ignore small offset changes near the top while the layout/scroll position settles.
         double hideDepth = MascotLayer.Visibility == Visibility.Visible ? 4 : 1;
@@ -2223,17 +2104,24 @@ public sealed partial class MainPage : Page
             MascotLayer.Visibility = Visibility.Collapsed;
             return;
         }
-        if (tileTop < 0) tileTop = 0;
-
         // In the sprite, row 52 meets the tile edge, with only the fingers below it.
         const double gripLine = 52;
-        double left = TileScroll.Padding.Left + tileLeft + (Math.Min(tile.Width, 104) - MascotLayer.Width) / 2;
-        double top = MascotSpacer.Height + TileScroll.Padding.Top + tileTop - gripLine;
+        var anchor = TileHost.TransformToVisual(MascotTrack)
+            .TransformPoint(new Windows.Foundation.Point(Canvas.GetLeft(tile), Canvas.GetTop(tile)));
+        if (!double.IsFinite(anchor.X) || !double.IsFinite(anchor.Y)) return;
+        double left = anchor.X + (Math.Min(tile.Width, 104) - MascotLayer.Width) / 2;
+        double top = anchor.Y - gripLine;
         MascotLayer.Margin = new Thickness(Math.Max(0, Math.Round(left)), Math.Round(top), 0, 0);
-        _firstTileEdgeY = MascotSpacer.Height + TileScroll.Padding.Top + tileTop; // 猫娘藏身时的"桌面"边沿
+        _firstTileEdgeY = anchor.Y;
         Mascot.SetDragBounds(MascotLayer.Margin.Left, MascotTrack.ActualWidth);
         MascotLayer.Visibility = Visibility.Visible;
         UpdateMascotDuck(); // 猫娘挪了位置，重新判断有没有被提示条压住
+    }
+
+    private void OnMascotBoardArranged(object? sender, object e)
+    {
+        TileHost.LayoutUpdated -= OnMascotBoardArranged;
+        PositionMascot();
     }
 
     /// <summary>按当前所有磁贴（含未展开的组和其他页）回收轮播服务里已失效的状态，
@@ -2299,15 +2187,13 @@ public sealed partial class MainPage : Page
         if (_settingsTile is null) return;
         if (want == SettingsBadge.None)
         {
-            _settingsTile.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
-            _settingsTile.BorderThickness = new Thickness(1);
+            MechaConsole.SetTileOutline(_settingsTile, TileStyle.HomeIdleBorderColor, 1);
             UpdateSelection(scrollToSelection: false); // 只恢复选中描边，不移动视口。
             return;
         }
-        _settingsTile.BorderBrush = new SolidColorBrush(want == SettingsBadge.Trash
+        MechaConsole.SetTileOutline(_settingsTile, want == SettingsBadge.Trash
             ? Windows.UI.Color.FromArgb(0xFF, 0xE8, 0x50, 0x4A)
-            : Windows.UI.Color.FromArgb(0xFF, 0x3F, 0xC0, 0x5B));
-        _settingsTile.BorderThickness = new Thickness(3);
+            : Windows.UI.Color.FromArgb(0xFF, 0x3F, 0xC0, 0x5B), 3);
         _badgeIcon = FindIcon(_settingsTile);
         if (_badgeIcon is not null)
         {
@@ -2320,10 +2206,10 @@ public sealed partial class MainPage : Page
         => Packing.Fits(occ, c, r, w, h);
 
     /// <summary>创建单个磁贴（强调色底 + 图标 + 名称，Win10 磁贴风格；group 非空表示组展开成员）</summary>
-    private Border CreateTile(LaunchItem item, LaunchItem? group, int index, int cellsW, int cellsH)
+    private Border CreateTile(LaunchItem item, LaunchItem? group, int index, int cellsW, int cellsH, HomeTileGrid grid)
     {
-        double width = cellsW * Unit + (cellsW - 1) * Gap;
-        double height = cellsH * Unit + (cellsH - 1) * Gap;
+        double width = (cellsW * Unit + (cellsW - 1) * grid.Gap) * grid.Scale;
+        double height = (cellsH * Unit + (cellsH - 1) * grid.Gap) * grid.Scale;
 
         // 无颜色磁贴判定与配色（与小组件页共用同一套样式）
         var noColor = TileStyle.IsNoColor(item);
@@ -2567,13 +2453,11 @@ public sealed partial class MainPage : Page
         // 移动模式已标记：青色描边提示；已抓取：黄色描边提示
         if (_moving && _marked.Contains(item))
         {
-            tile.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x4C, 0xC2, 0xFF));
-            tile.BorderThickness = new Thickness(3);
+            MechaConsole.SetTileOutline(tile, TileStyle.EditMarkColor(), 3);
         }
         else if (_moving && ReferenceEquals(_grabbed, item))
         {
-            tile.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xD3, 0x4D));
-            tile.BorderThickness = new Thickness(3);
+            MechaConsole.SetTileOutline(tile, TileStyle.EditGrabColor, 3);
         }
 
         tile.Tapped += (_, _) => OnTileTapped(index, () => ActivateAt(index));
@@ -2586,19 +2470,19 @@ public sealed partial class MainPage : Page
 
     /// <summary>编辑模式专属"添加磁贴"（1×1 小）：淡色底 + 强调色加号，只作为"去添加"的入口控件——
     /// 无名称、不挂长按/拖拽/双击手势。点击（或手柄选中后按 A）等同普通模式 X 键。</summary>
-    private Border CreateAddTile() => new()
+    private Border CreateAddTile(double scale = 1) => new()
     {
-        Width = Unit,
-        Height = Unit,
+        Width = Unit * scale,
+        Height = Unit * scale,
         CornerRadius = new CornerRadius(TileStyle.Radius),
         Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF)),
-        BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x66, 0x4C, 0xC2, 0xFF)),
+        BorderBrush = new SolidColorBrush(TileStyle.EditMarkColor(0x66)),
         BorderThickness = new Thickness(1.5),
         Child = new FontIcon
         {
             Glyph = "\uE710", // 加号
-            FontSize = 28,
-            Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x4C, 0xC2, 0xFF)),
+            FontSize = 28 * scale,
+            Foreground = new SolidColorBrush(TileStyle.EditMarkColor()),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         }
@@ -2611,6 +2495,8 @@ public sealed partial class MainPage : Page
         if (!_moving) return;
         OpenAddChoice();
     }
+
+    private void OnHomeAddWhenFull(object sender, RoutedEventArgs e) => OpenAddFromEdit();
 
     // ==================== 磁贴抽屉（WidgetKind.Drawer）====================
     // 收起时是一手扇形卡牌（一张卡 = 一个抽屉）；选中一张后，这张卡展开成大卡，
@@ -2726,6 +2612,8 @@ public sealed partial class MainPage : Page
             _drawerInnerTiles.Clear();
             _drawerAddTile = null;
             var fan = new Canvas { Height = DrawerFanHeight };
+            _drawerFanHover = -1;
+            _drawerClickSelected = -1;
             // 透明背景让整条牌堆区域都能接收指针移动（包括卡牌之间的空隙）
             fan.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             fan.PointerEntered += (_, e) => SetDrawerFanHover(IndexAtFan(e.GetCurrentPoint(fan).Position.X));
@@ -2807,8 +2695,6 @@ public sealed partial class MainPage : Page
         _drawerCards.Clear();
         _drawerAddCard = null;
         _drawerAddCardHover = false;
-        _drawerFanHover = -1;
-        _drawerClickSelected = -1;
 
         var drawers = item.Drawers ?? [];
         if (drawers.Count == 0) return;
@@ -2947,6 +2833,7 @@ public sealed partial class MainPage : Page
                     ? _drawerIndex
                     : -1);
         var lastHot = _drawerLastHot;
+        var transparentFan = SettingsService.Current.DrawerTransparent;
 
         var board = new Storyboard();
         var moveEase = new CubicEase { EasingMode = EasingMode.EaseOut };
@@ -2990,9 +2877,10 @@ public sealed partial class MainPage : Page
             Anim(move, "Y", hot ? -DrawerFanLift - restY : 0, ease);
             card.Opacity = 1; // 卡面保持不透明，叠压时后卡被完全遮住
             card.BorderThickness = new Thickness(hot ? 3 : 1.5);
-            card.BorderBrush = new SolidColorBrush(hot
-                ? Windows.UI.Color.FromArgb(FanCardStyle.HotBorderAlpha, 0xFF, 0xFF, 0xFF)
-                : Windows.UI.Color.FromArgb(FanCardStyle.RestBorderAlpha, 0xFF, 0xFF, 0xFF));
+            var borderAlpha = hot ? FanCardStyle.HotBorderAlpha : FanCardStyle.RestBorderAlpha;
+            card.BorderBrush = transparentFan
+                ? TileStyle.WindowInk(borderAlpha)
+                : new SolidColorBrush(Windows.UI.Color.FromArgb(borderAlpha, 0xFF, 0xFF, 0xFF));
             // 选中卡最上；刚落下的卡仍压在邻居上面；其余按离中心远近排层级
             Canvas.SetZIndex(card, hot ? 1000
                 : i == lastHot ? 999
@@ -3077,7 +2965,12 @@ public sealed partial class MainPage : Page
     private Border BuildDrawerCard(DrawerPage page, int idx, double w, double h, Windows.UI.Color accent)
     {
         var bg = new LinearGradientBrush { StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = new Windows.Foundation.Point(0, 1) };
-        foreach (var (color, offset) in FanCardStyle.Gradient(accent, SettingsService.Current.DrawerTransparent))
+        accent = TileStyle.DrawerAccentFor(accent);
+        var transparent = SettingsService.Current.DrawerTransparent;
+        var ink = transparent
+            ? TileStyle.WindowInk()
+            : new SolidColorBrush(Microsoft.UI.Colors.White);
+        foreach (var (color, offset) in FanCardStyle.Gradient(accent, transparent))
             bg.GradientStops.Add(new GradientStop { Color = color, Offset = offset });
         var card = new Border
         {
@@ -3110,7 +3003,7 @@ public sealed partial class MainPage : Page
             Glyph = "\uE8F1",
             FontSize = compact ? 12 : 14,
             Opacity = 0.9,
-            Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+            Foreground = ink,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, compact ? 5 : 7, 0)
         });
@@ -3119,7 +3012,7 @@ public sealed partial class MainPage : Page
             Text = string.IsNullOrWhiteSpace(page.Name) ? "未命名卡牌" : page.Name,
             FontSize = compact ? 12.5 : 15,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+            Foreground = ink,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -3130,7 +3023,7 @@ public sealed partial class MainPage : Page
             Text = page.Items.Count == 0 ? "空" : $"{page.Items.Count} 项",
             FontSize = 10.5,
             Opacity = 0.8,
-            Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+            Foreground = ink,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(6, 0, 0, 0)
         };
@@ -3148,7 +3041,7 @@ public sealed partial class MainPage : Page
                 Text = "· " + (string.IsNullOrWhiteSpace(sub.Name) ? "未命名" : sub.Name),
                 FontSize = compact ? 10 : 11.5,
                 Opacity = Math.Max(0.25, 0.85 - previewIndex * 0.2),
-                Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+                Foreground = ink,
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
             previewIndex++;
@@ -3159,7 +3052,7 @@ public sealed partial class MainPage : Page
                 Text = "空卡牌 · 按 X 添加",
                 FontSize = compact ? 9.5 : 11,
                 Opacity = 0.65,
-                Foreground = new SolidColorBrush(Microsoft.UI.Colors.White)
+                Foreground = ink
             });
         else if (page.Items.Count > 4)
             preview.Children.Add(new TextBlock
@@ -3167,7 +3060,7 @@ public sealed partial class MainPage : Page
                 Text = $"等 {page.Items.Count} 项…",
                 FontSize = 10.5,
                 Opacity = 0.38,
-                Foreground = new SolidColorBrush(Microsoft.UI.Colors.White)
+                Foreground = ink
             });
         Grid.SetRow(preview, 1);
         body.Children.Add(preview);
@@ -3178,7 +3071,7 @@ public sealed partial class MainPage : Page
             Glyph = "\uE8F1",
             FontSize = 46,
             Opacity = 0.07,
-            Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+            Foreground = ink,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, 34, 9, 0),
@@ -3207,17 +3100,12 @@ public sealed partial class MainPage : Page
         card.PointerMoved += (_, e) =>
         {
             if (!_drawerCardPressing || e.Pointer.PointerId != _drawerCardPointerId) return;
-            var dx = e.GetCurrentPoint(canvas).Position.X - _drawerCardStartX;
-            if (!_drawerCardDragging && Math.Abs(dx) < 10) return;
+            var x = e.GetCurrentPoint(canvas).Position.X;
+            if (!_drawerCardDragging && Math.Abs(x - _drawerCardStartX) < 10) return;
             _drawerCardDragging = true;
             _drawerCardTapBlockedUntil = Environment.TickCount64 + 450;
-            // 拖过哪张卡，选中就跟到哪张（与参考仓库扇形手牌一致）
-            var hot = IndexAtFan(e.GetCurrentPoint(canvas).Position.X);
-            if (hot >= 0 && hot != _drawerIndex)
-            {
-                _drawerIndex = hot;
-                ApplyDrawerFanState();
-            }
+            // 和鼠标悬停共用高亮来源，拖动时原先选中的卡牌也会随之回落。
+            SetDrawerFanHover(IndexAtFan(x));
         };
 
         card.PointerReleased += (_, e) =>
@@ -3249,7 +3137,7 @@ public sealed partial class MainPage : Page
             if (!_drawerCardDragging) return;
             _drawerCardDragging = false;
             _drawerCardPressedIndex = -1;
-            ApplyDrawerFanState();
+            SetDrawerFanHover(-1);
         };
 
         card.Tapped += (_, e) =>
@@ -3275,6 +3163,7 @@ public sealed partial class MainPage : Page
     /// <summary>"添加卡牌"卡位：与普通卡同尺寸，触发后新增一个抽屉。</summary>
     private Border BuildDrawerAddCard(double w, double h)
     {
+        var ink = TileStyle.WindowInk();
         var stack = new StackPanel
         {
             Orientation = Orientation.Vertical,
@@ -3289,7 +3178,7 @@ public sealed partial class MainPage : Page
             Glyph = "\uE710",
             FontSize = 26,
             Opacity = 0.8,
-            Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+            Foreground = ink,
             HorizontalAlignment = HorizontalAlignment.Center
         });
         stack.Children.Add(new TextBlock
@@ -3297,7 +3186,7 @@ public sealed partial class MainPage : Page
             Text = "添加卡牌",
             FontSize = 11,
             Opacity = 0.65,
-            Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+            Foreground = ink,
             HorizontalAlignment = HorizontalAlignment.Center
         });
         return new Border
@@ -3305,7 +3194,7 @@ public sealed partial class MainPage : Page
             Width = w,
             Height = h,
             CornerRadius = new CornerRadius(12),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF)),
+            Background = TileStyle.WindowInk(0x16),
             BorderThickness = new Thickness(1.5),
             BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF)),
             Child = stack
@@ -3337,11 +3226,13 @@ public sealed partial class MainPage : Page
     private void ReorderDrawerCard(int from, double endX)
     {
         var owner = _drawerOwner ?? DrawerService.FindDrawer(_items.ToList());
-        if (owner?.Drawers is not { Count: > 1 } ds) return;
-        var to = IndexAtFan(endX);
-        if (to < 0) return;
-        to = Math.Clamp(to, 0, ds.Count - 1);
-        if (to == from) { ApplyDrawerFanState(); return; }
+        if (owner?.Drawers is not { Count: > 0 } ds) return;
+        var to = Math.Clamp(IndexAtFan(endX), -1, ds.Count - 1);
+        if (to < 0 || to == from)
+        {
+            SetDrawerFanHover(to);
+            return;
+        }
         var page = ds[from];
         ds.RemoveAt(from);
         ds.Insert(to, page);
@@ -3349,6 +3240,7 @@ public sealed partial class MainPage : Page
         _drawerFocusPos = -1;
         PersistLayout();
         RenderDrawerPanel();
+        SetDrawerFanHover(to);
         UpdateSelection();
         ShowToast($"已调整「{page.Name}」的位置");
     }
@@ -3431,6 +3323,7 @@ public sealed partial class MainPage : Page
         var drawers = item.Drawers ?? [];
         var page = drawers[Math.Clamp(_drawerIndex, 0, drawers.Count - 1)];
         var accent = DrawerColorSetting ?? TileStyle.AccentFor(item);
+        var ink = TileStyle.WindowInk();
         var sheet = new Border
         {
             Margin = new Thickness(DrawerPadH, 8, DrawerPadH, 0),
@@ -3455,7 +3348,7 @@ public sealed partial class MainPage : Page
             Glyph = "\uE8F1",
             FontSize = 15,
             Opacity = 0.9,
-            Foreground = new SolidColorBrush(Microsoft.UI.Colors.White), // 固定白色，避免和卡片底色同色看不见
+            Foreground = ink,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 8, 0)
         });
@@ -3464,7 +3357,7 @@ public sealed partial class MainPage : Page
             Text = string.IsNullOrWhiteSpace(page.Name) ? "未命名卡牌" : page.Name,
             FontSize = 17,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+            Foreground = ink,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -3475,7 +3368,7 @@ public sealed partial class MainPage : Page
             Text = page.Items.Count == 0 ? "空" : $"{page.Items.Count} 项",
             FontSize = 11,
             Opacity = 0.55,
-            Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+            Foreground = ink,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(8, 0, 8, 0)
         };
@@ -3523,7 +3416,7 @@ public sealed partial class MainPage : Page
                 Text = $"{page.Name} · {page.Items.Count} 项",
                 FontSize = 11,
                 Opacity = 0,
-                Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+                Foreground = TileStyle.WindowInk(),
                 Margin = new Thickness(12, 0, 0, 5),
                 VerticalAlignment = VerticalAlignment.Bottom,
                 IsHitTestVisible = false
@@ -3592,14 +3485,14 @@ public sealed partial class MainPage : Page
         {
             Text = "收起",
             FontSize = 11,
-            Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF)),
+            Foreground = TileStyle.WindowInk(0xCC),
             VerticalAlignment = VerticalAlignment.Center
         });
         content.Children.Add(new FontIcon
         {
             Glyph = "\uE70E",
             FontSize = 9,
-            Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF)),
+            Foreground = TileStyle.WindowInk(0x99),
             VerticalAlignment = VerticalAlignment.Center
         });
         var button = new Border
@@ -3802,8 +3695,7 @@ public sealed partial class MainPage : Page
             _dragMoved = true;
             tile.RenderTransform = new TranslateTransform { X = p.X - _dragStart.X, Y = p.Y - _dragStart.Y };
             Canvas.SetZIndex(tile, 10);
-            tile.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xD3, 0x4D));
-            tile.BorderThickness = new Thickness(3);
+            MechaConsole.SetTileOutline(tile, TileStyle.EditGrabColor, 3);
             // 悬停在设置磁贴上：变垃圾桶（松手即删掉这个内层磁贴）
             _dragOverTrash = _settingsTile is not null && PointInTile(p, _settingsTile);
             RefreshSettingsBadge();
@@ -3856,10 +3748,9 @@ public sealed partial class MainPage : Page
     {
         var page = CurrentDrawerPage();
         if (page is null || !page.Items.Remove(sub)) return;
-        sub.PageIndex = App.Main?.CurrentHomePage ?? 0;
+        sub.PageIndex = _page;
         _items.Add(sub);
         PersistLayout();
-        BuildDisplay();
         LayoutTiles();
         _drawerFocusPos = Math.Clamp(_drawerFocusPos, -1, Math.Max(-1, page.Items.Count - 1));
         SwapToNearest(sub, p); // 落到落点附近（与最近顶层磁贴换位；内部含落盘与重绘）
@@ -3893,21 +3784,21 @@ public sealed partial class MainPage : Page
             Glyph = "\uE8F1", // 抽屉图标
             FontSize = 20,
             Opacity = 0.4,
-            Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+            Foreground = TileStyle.WindowInk(),
             HorizontalAlignment = HorizontalAlignment.Center
         });
         hint.Children.Add(new TextBlock
         {
-            Text = title, FontSize = 12.5, Opacity = 0.7,
-            Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+            Text = title, FontSize = 12.5, Opacity = 0.9,
+            Foreground = TileStyle.WindowInk(),
             HorizontalAlignment = HorizontalAlignment.Center,
             TextAlignment = Microsoft.UI.Xaml.TextAlignment.Center
         });
         if (!string.IsNullOrEmpty(sub))
             hint.Children.Add(new TextBlock
             {
-                Text = sub, FontSize = 11, Opacity = 0.45,
-                Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+                Text = sub, FontSize = 11, Opacity = 0.82,
+                Foreground = TileStyle.WindowInk(),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextAlignment = Microsoft.UI.Xaml.TextAlignment.Center
             });
@@ -4254,7 +4145,6 @@ public sealed partial class MainPage : Page
         _marked.Clear();
 
         PersistLayout();
-        BuildDisplay();
         LayoutTiles();
         _selected = Math.Clamp(_selected, 0, Math.Max(0, _display.Count - 1));
         UpdateSelection();
@@ -4264,26 +4154,20 @@ public sealed partial class MainPage : Page
     /// <summary>内层磁贴焦点描边 + 面板"在区域内"强调色（仅在区域内顶点亮；拖拽悬停高亮期间不覆盖）</summary>
     private void UpdateDrawerSelection()
     {
-        var haloHost = _drawerInnerTiles.Count > 0
-            ? VisualTreeHelper.GetParent(_drawerInnerTiles[0]) as Canvas
-            : null;
-        if (haloHost is not null) HideSelectionHalo(haloHost);
         for (var i = 0; i < _drawerInnerTiles.Count; i++)
         {
             var t = _drawerInnerTiles[i];
             // 未进入区域时不点亮内层磁贴：焦点在磁贴区时内层不该"看起来被选中"
             var focused = _inDrawer && i == _drawerFocusPos;
             var isAdd = ReferenceEquals(t, _drawerAddTile); // 编辑模式的"添加磁贴"：失焦时保留强调色描边
-            t.BorderThickness = new Thickness(focused ? 2.5 : isAdd ? 1.5 : 1);
-            t.BorderBrush = new SolidColorBrush(focused
-                ? Microsoft.UI.Colors.White
+            MechaConsole.SetTileOutline(t, focused
+                ? TileStyle.HomeFocusColor
                 : isAdd
-                    ? Windows.UI.Color.FromArgb(0x66, 0x4C, 0xC2, 0xFF)
-                    : Windows.UI.Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
+                    ? TileStyle.EditMarkColor(0x66)
+                    : TileStyle.HomeIdleBorderColor, focused ? 2.5 : isAdd ? 1.5 : 1);
             Microsoft.UI.Xaml.Controls.Canvas.SetZIndex(t, focused ? 2 : 0);
-            if (focused && haloHost is not null)
-                ShowSelectionHalo(haloHost, t, Microsoft.UI.Colors.White, TileStyle.Radius);
         }
+        UpdateSelectionHalo();
         SyncPerformanceFocus(); // 抽屉内移动光标同样要还原性能磁贴的待应用档位
         // 收起成手牌时刷新热卡样式；展开时大卡描边由 BuildDrawerSheet 保持
         if (!_drawerExpanded) ApplyDrawerFanState();
@@ -4295,6 +4179,7 @@ public sealed partial class MainPage : Page
     /// <summary>抽屉面板表面：展开时按当前卡牌颜色做渐变底（“卡片透明”只作用于底部卡牌）。</summary>
     private void ApplyDrawerSurface(Windows.UI.Color accent)
     {
+        accent = TileStyle.DrawerAccentFor(accent);
         var brush = new LinearGradientBrush
         {
             StartPoint = new Windows.Foundation.Point(0, 0),
@@ -4489,6 +4374,7 @@ public sealed partial class MainPage : Page
             }
 
             if (!_moving || _dragItem is not null) return;
+            StopSwapAnim();
             _drawerClickSelected = -1;
             _inDrawer = false; // 切换焦点，但保留抽屉展开状态以便向里拖放
             _drawerFocusPos = -1;
@@ -4524,8 +4410,7 @@ public sealed partial class MainPage : Page
             _dragMoved = true;
             tile.RenderTransform = new TranslateTransform { X = p.X - _dragStart.X, Y = p.Y - _dragStart.Y };
             Canvas.SetZIndex(tile, 10);
-            tile.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xD3, 0x4D));
-            tile.BorderThickness = new Thickness(3);
+            MechaConsole.SetTileOutline(tile, TileStyle.EditGrabColor, 3);
             // 悬停在设置磁贴上：变垃圾桶（松手即删除）；否则按标记数显示加号/普通
             _dragOverTrash = _settingsTile is not null && !ReferenceEquals(_settingsTile, tile) &&
                              PointInTile(p, _settingsTile);
@@ -4556,6 +4441,7 @@ public sealed partial class MainPage : Page
             {
                 _suppressTap = true;
                 if (dragged is not null) DropDragged(p, dragged, dragTile);
+                RevertHomeTileDrag(tile);
             }
             else if (isSettings)
             {
@@ -4577,18 +4463,28 @@ public sealed partial class MainPage : Page
         {
             if (_dragTile is not null && ReferenceEquals(_dragTile, tile))
             {
+                var moved = _dragMoved;
                 _dragItem = null;
                 _dragTile = null;
                 _dragMoved = false;
                 _dragOverTrash = false;
                 ResetDrawerHover();
                 RefreshSettingsBadge();
+                if (moved) RevertHomeTileDrag(tile);
             }
             if (_lpTile is not null && ReferenceEquals(_lpTile, tile))
             {
                 CancelLongPress();
             }
         }), true);
+    }
+
+    private void RevertHomeTileDrag(Border tile)
+    {
+        // 有效放置会重建磁贴。原磁贴仍在画布上时，复位它和选中框。
+        if (!ReferenceEquals(tile.Parent, TileHost)) return;
+        tile.RenderTransform = null;
+        UpdateSelection(scrollToSelection: false);
     }
 
     private void OnLongPressTick(object sender, object args)
@@ -4637,7 +4533,6 @@ public sealed partial class MainPage : Page
             _items.Remove(dragged);
             dpage.Items.Add(dragged);
             PersistLayout();
-            BuildDisplay();
             LayoutTiles();
             UpdateSelection();
             ShowToast($"已放入「{dpage.Name}」");
@@ -4764,10 +4659,11 @@ public sealed partial class MainPage : Page
     }
 
     // 换位动画状态：磁贴先偏移到旧位置，再逐帧滑回新位置
-    private readonly List<(Border tile, double dx, double dy)> _swapTiles = [];
+    private readonly List<(Border tile, double dx, double dy, int zIndex)> _swapTiles = [];
     private System.Diagnostics.Stopwatch? _swapSw;
     private EventHandler<object>? _swapRender;
     private const int SwapAnimMs = 200;
+    private const int SwapTileZIndex = 5;
 
     private void AnimateToNewPos(Border? newTile, (double x, double y)? oldPos)
     {
@@ -4775,9 +4671,9 @@ public sealed partial class MainPage : Page
         var dx = oldPos.Value.x - Canvas.GetLeft(newTile);
         var dy = oldPos.Value.y - Canvas.GetTop(newTile);
         if (dx == 0 && dy == 0) return;
-        _swapTiles.Add((newTile, dx, dy));
+        _swapTiles.Add((newTile, dx, dy, Canvas.GetZIndex(newTile)));
         newTile.RenderTransform = new TranslateTransform { X = dx, Y = dy };
-        Canvas.SetZIndex(newTile, 5);
+        Canvas.SetZIndex(newTile, SwapTileZIndex);
     }
 
     private void StartSwapAnim()
@@ -4787,7 +4683,7 @@ public sealed partial class MainPage : Page
         {
             var t = Math.Clamp(_swapSw!.ElapsedMilliseconds / (double)SwapAnimMs, 0, 1);
             var k = 1 - Math.Pow(1 - t, 3); // ease-out
-            foreach (var (tile, dx, dy) in _swapTiles)
+            foreach (var (tile, dx, dy, _) in _swapTiles)
                 tile.RenderTransform = new TranslateTransform { X = dx * (1 - k), Y = dy * (1 - k) };
             if (t >= 1) StopSwapAnim();
         };
@@ -4801,10 +4697,10 @@ public sealed partial class MainPage : Page
             Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= _swapRender;
             _swapRender = null;
         }
-        foreach (var (tile, _, _) in _swapTiles)
+        foreach (var (tile, _, _, zIndex) in _swapTiles)
         {
             tile.RenderTransform = null;
-            Canvas.SetZIndex(tile, 0);
+            if (Canvas.GetZIndex(tile) == SwapTileZIndex) Canvas.SetZIndex(tile, zIndex);
         }
         _swapTiles.Clear();
     }
@@ -4812,12 +4708,7 @@ public sealed partial class MainPage : Page
     private void CommitLayout(LaunchItem follow)
     {
         PersistLayout();
-        BuildDisplay();
-        LayoutTiles();
-        var ni = _display.IndexOf((follow, null));
-        if (ni >= 0) _selected = ni;
-        else _selected = Math.Clamp(_selected, 0, Math.Max(0, _display.Count - 1));
-        UpdateSelection();
+        LayoutTiles(follow: follow);
     }
 
     /// <summary>点击/ A 键统一动作（按显示序列索引）</summary>
@@ -5200,8 +5091,11 @@ public sealed partial class MainPage : Page
                 t.RenderTransform = new ScaleTransform { ScaleX = 0.7, ScaleY = 0.7 };
                 t.Opacity = 0;
             }
-            DispatcherQueue.TryEnqueue(() =>
-                AnimateTiles(incoming, true, () => _groupAnimating = false));
+            DispatcherQueue.TryEnqueue(() => AnimateTiles(incoming, true, () =>
+            {
+                _groupAnimating = false;
+                QueueResizeLayout();
+            }));
         }
     }
 
@@ -5209,9 +5103,7 @@ public sealed partial class MainPage : Page
     private void ApplyGroupToggle(LaunchItem group)
     {
         _expanded = ReferenceEquals(_expanded, group) ? null : group;
-        BuildDisplay();
-        LayoutTiles();
-        UpdateSelection();
+        LayoutTiles(follow: group);
     }
 
     /// <summary>
@@ -5536,10 +5428,6 @@ public sealed partial class MainPage : Page
 
     private void UpdateChoiceCursor()
     {
-        var accentBr = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x4C, 0xC2, 0xFF));
-        var idleBr = new SolidColorBrush(Windows.UI.Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
-        var accentBg = new SolidColorBrush(Windows.UI.Color.FromArgb(0x20, 0x4C, 0xC2, 0xFF));
-        var idleBg = new SolidColorBrush(Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
         Style(ChoiceCustom, _choiceIndex == 0);
         Style(ChoiceWidget, _choiceIndex == 1);
         Style(ChoiceSubPage, _choiceIndex == 2);
@@ -5547,9 +5435,7 @@ public sealed partial class MainPage : Page
         // 选中项：强调色描边 + 底色高亮；未选中：淡描边 + 卡片底
         void Style(Border card, bool on)
         {
-            card.BorderBrush = on ? accentBr : idleBr;
-            card.BorderThickness = new Thickness(on ? 2 : 1.5);
-            card.Background = on ? accentBg : idleBg;
+            LauncherPageTheme.SetPopupSelection(card, on);
         }
     }
 
@@ -5651,11 +5537,10 @@ public sealed partial class MainPage : Page
     private Slider? _perfFrameSlider;
     private TextBlock? _perfFrameRead;
     private TextBlock? _perfFrameBrand;   // 全局锁帧卡片右上角的限帧后端标识（NVIDIA / AMD / intel / RTSS）
-    private Border? _perfFrameRow;
     private CpuPowerService.State _perfPowerState = new(false, false, "尚未启用", []);
     private bool _perfPowerLoading, _perfPowerSyncing;
-    private Border? _perfPowerPill, _perfPowerDot, _perfPowerRow;
-    private readonly List<(Border Row, Slider Slider, TextBlock Read)> _perfPowerControls = [];
+    private Border? _perfPowerPill, _perfPowerDot;
+    private readonly List<(Slider Slider, TextBlock Read)> _perfPowerControls = [];
     private int _perfFrequencyMhz;
     private Slider? _perfFrequencySlider;
     private TextBlock? _perfFrequencyRead;
@@ -5665,36 +5550,27 @@ public sealed partial class MainPage : Page
     private bool _perfSaving;          // 正在写入设置，防止重复提交
     private ComboBox? _perfCoreMode;
     private bool _perfCoreSyncing;     // 打开面板时回填核心选项，避免误标“待应用”
-    private Border? _perfModeRow;
     private Slider? _perfCoreSelectionSlider;
     private Canvas? _perfCoreSelectionTicks;
-    private Border? _perfCoreSelectionRow;
     private int[] _perfCoreSelectionSteps = [0];
     private PerformanceService.CoreSelectionState _perfCoreSelectionState = new(false, 0, 0, "正在读取核心停放设置…");
     private bool _perfCoreSelectionSyncing;
     private bool _perfCoreSelectionPending;
-    private const string PerfCoreSelectionHint = "限制游戏最多可用的物理核心数，与核心调度重叠生效；最右端为自动。";
-    private const string PerfModeHint = "自动=系统分配；性能/效率优先=优先用对应核心，繁忙时再开放另一类。";
     private readonly Dictionary<Border, Action> _perfActions = [];
     /// <summary>当前用手柄展开了下拉框的 ComboBox（展开期间方向键上下选、A/B 收起）</summary>
     private ComboBox? _perfOpenCombo;
     private readonly Dictionary<Border, Action<int>> _perfAdjusters = [];
-    private readonly Dictionary<Border, TextBlock> _perfRowHints = [];
-    private Border? _perfBoostRow;
-    private Border? _perfFrequencyRow;
-    private Border? _perfHelpRow;
-    private int _perfHelpFocus = -1;
     private Microsoft.UI.Xaml.DispatcherTimer? _perfStatusTimer;   // 面板内状态提示的自动恢复计时
     private bool _perfTelemetryLoading;
     private int _perfTelemetryVersion;
     private long _nextTelemetryAt;
 
     /// <summary>设备状态数值按数据类型着色：CPU 系暖色、GPU 系冷色、电池绿色、核心数中性；无数据弱化</summary>
-    private static void Stamp(TextBlock target, double value, string unit, Brush color)
+    private static void Stamp(TextBlock target, double value, string unit, SolidColorBrush color)
     {
         var ok = double.IsFinite(value) && value >= 0;
         target.Text = ok ? $"{value:0.0} {unit}" : "—";
-        target.Foreground = ok ? color : TelemetryDimBrush;
+        target.Foreground = ok ? LauncherPageTheme.ReadableStatus(color) : TelemetryDimBrush;
     }
 
     private static readonly SolidColorBrush TelemetryCpuPowerBrush =
@@ -5711,10 +5587,7 @@ public sealed partial class MainPage : Page
         new(Windows.UI.Color.FromArgb(0xFF, 0x7A, 0xB8, 0xFF));
     private static readonly SolidColorBrush TelemetryBatteryBrush =
         new(Windows.UI.Color.FromArgb(0xFF, 0x66, 0xE0, 0x8A));
-    private static readonly SolidColorBrush TelemetryCoresBrush =
-        new(Windows.UI.Color.FromArgb(0xFF, 0xC9, 0xCF, 0xD8));
-    private static readonly SolidColorBrush TelemetryDimBrush =
-        new(Windows.UI.Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF));
+    private static SolidColorBrush TelemetryDimBrush => LauncherPageTheme.MutedInk;
 
     /// <summary>未读取 / 读取失败：数值统一回到「—」并用弱化色，避免残留上一次颜色</summary>
     private void ClearTelemetryValues()
@@ -5751,32 +5624,29 @@ public sealed partial class MainPage : Page
             Stamp(PerfTelemetryGpuFreq, sample.GpuMhz, "MHz", TelemetryGpuFreqBrush);
             PerfTelemetryBatteryLabel.Text = sample.Charging ? "电池充电功率" : "电池功耗";
             Stamp(PerfTelemetryBatteryPower, sample.BatteryPower, "W", TelemetryBatteryBrush);
-            UpdatePowerSourceIcons(sample.OnAc, sample.Charging, sample.BatteryPercent);
+            UpdatePowerSourceIcons(sample.OnAc, sample.BatteryPercent);
             var topology = GameCpuService.Topology;
             if (topology.CoreCount > 0)
             {
                 PerfTelemetryCores.Text = $"{topology.CoreCount} 核";
-                PerfTelemetryCores.Foreground = TelemetryCoresBrush;
+                PerfTelemetryCores.Foreground = LauncherPageTheme.MutedInk;
             }
             else
             {
                 PerfTelemetryCores.Text = "—";
                 PerfTelemetryCores.Foreground = TelemetryDimBrush;
             }
-            var missing = new List<string>();
-            if (!double.IsFinite(sample.CpuPower)) missing.Add("CPU 功耗计数器不可用");
-            if (!double.IsFinite(sample.CpuTemp)) missing.Add("CPU 温度需管理员权限及受支持的传感器");
-            if (!double.IsFinite(sample.GpuTemp)) missing.Add("GPU 温度传感器不可用");
-            if (!double.IsFinite(sample.CpuMhz)) missing.Add("CPU 频率不可用");
-            if (!double.IsFinite(sample.GpuPower)) missing.Add("GPU 功耗传感器不可用");
-            if (!double.IsFinite(sample.GpuMhz)) missing.Add("GPU 频率传感器不可用");
-            if (!double.IsFinite(sample.BatteryPower)) missing.Add(sample.OnAc && !sample.Charging
-                ? "电池未充放电或功率不可用" : "电池功率不可用");
-            PerfTelemetryHint.Text = missing.Count == 0
+            var missing = 0;
+            if (!double.IsFinite(sample.CpuPower)) missing++;
+            if (!double.IsFinite(sample.CpuTemp)) missing++;
+            if (!double.IsFinite(sample.GpuTemp)) missing++;
+            if (!double.IsFinite(sample.CpuMhz)) missing++;
+            if (!double.IsFinite(sample.GpuPower)) missing++;
+            if (!double.IsFinite(sample.GpuMhz)) missing++;
+            if (!double.IsFinite(sample.BatteryPower)) missing++;
+            PerfTelemetryHint.Text = missing == 0
                 ? $"更新于 {DateTime.Now:HH:mm:ss} · 每秒刷新"
-                : $"更新于 {DateTime.Now:HH:mm:ss} · {missing.Count} 项传感器不可用";
-            ToolTipService.SetToolTip(PerfTelemetryHint,
-                missing.Count == 0 ? null : string.Join("；", missing));
+                : $"更新于 {DateTime.Now:HH:mm:ss} · {missing} 项传感器不可用";
         }
         catch
         {
@@ -5784,7 +5654,6 @@ public sealed partial class MainPage : Page
             {
                 ClearTelemetryValues();
                 PerfTelemetryHint.Text = "设备传感器读取失败，将自动刷新";
-                ToolTipService.SetToolTip(PerfTelemetryHint, null);
             }
         }
         finally { _perfTelemetryLoading = false; }
@@ -5792,10 +5661,8 @@ public sealed partial class MainPage : Page
 
     /// <summary>电源来源图标：只显示当前供电方式——插电显示插头图标，电池供电显示电池图标（按电量分档着色）；
     /// 随设备状态遥测每秒刷新，插拔电源时实时切换。</summary>
-    private void UpdatePowerSourceIcons(bool onAc, bool charging, double percent)
+    private void UpdatePowerSourceIcons(bool onAc, double percent)
     {
-        var dim = Windows.UI.Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF);
-        var baseFill = Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF);
         int? pct = double.IsFinite(percent) ? (int)Math.Round(Math.Clamp(percent, 0, 100)) : null;
 
         PerfAcBadge.Visibility = onAc ? Visibility.Visible : Visibility.Collapsed;
@@ -5805,54 +5672,28 @@ public sealed partial class MainPage : Page
         {
             var (glyph, color) = BatteryService.Describe(value);
             PerfBatteryIcon.Glyph = glyph;
-            PerfBatteryIcon.Foreground = new SolidColorBrush(color);
+            PerfBatteryIcon.Foreground = LauncherPageTheme.ReadableStatus(new SolidColorBrush(color));
             PerfBatteryBadge.Background = new SolidColorBrush(
                 Windows.UI.Color.FromArgb(0x33, color.R, color.G, color.B));
         }
         else
         {
             PerfBatteryIcon.Glyph = "\uE850";
-            PerfBatteryIcon.Foreground = new SolidColorBrush(dim);
-            PerfBatteryBadge.Background = new SolidColorBrush(baseFill);
+            PerfBatteryIcon.Foreground = LauncherPageTheme.MutedInk;
+            PerfBatteryBadge.Background = LauncherPageTheme.Surface;
         }
-
-        string battery = pct is { } p ? $"电池 {p}%" : "电池电量未知";
-        ToolTipService.SetToolTip(PerfAcBadge,
-            charging ? $"已接电源 · 充电中（{battery}）" : $"已接电源（{battery}）");
-        ToolTipService.SetToolTip(PerfBatteryBadge, $"正在使用电池供电 · {battery}");
-    }
-
-    private void ShowPerformanceHelp(Border row)
-    {
-        _perfHelpRow = row;
-        if (_perfRowHints.TryGetValue(row, out var hint))
-            PerfControlHelp.Text = $"{hint.Tag}：{hint.Text}";
-        else if (ReferenceEquals(row, PerfEco))
-            PerfControlHelp.Text = "最佳能效：省电优先的 Windows 电源模式。";
-        else if (ReferenceEquals(row, PerfBalanced))
-            PerfControlHelp.Text = "平衡：兼顾性能与功耗的 Windows 电源模式。";
-        else if (ReferenceEquals(row, PerfPerformance))
-            PerfControlHelp.Text = "最佳性能：性能优先的 Windows 电源模式。";
     }
 
     /// <summary>面板内可见的状态提示：主页 toast 会被性能浮层遮住，保存结果必须写在面板里</summary>
     private void ShowPerformanceStatus(string text, bool warn)
     {
-        PerfControlHelp.Visibility = Visibility.Collapsed;
         PerfStatusText.Text = text;
-        PerfStatusText.Foreground = new SolidColorBrush(warn
-            ? Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xB9, 0x00)
-            : Windows.UI.Color.FromArgb(0xFF, 0x4C, 0xC2, 0xFF));
-        PerfStatusText.Visibility = Visibility.Visible;
+        PerfStatusText.Foreground = warn ? LauncherPageTheme.Warning : LauncherPageTheme.Accent;
+        PerfStatusBar.Visibility = Visibility.Visible;
         if (_perfStatusTimer is null)
         {
             _perfStatusTimer = new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-            _perfStatusTimer.Tick += (_, _) =>
-            {
-                _perfStatusTimer!.Stop();
-                PerfStatusText.Visibility = Visibility.Collapsed;
-                PerfControlHelp.Visibility = Visibility.Visible;
-            };
+            _perfStatusTimer.Tick += (_, _) => ClearPerformanceStatus();
         }
         _perfStatusTimer.Stop();
         _perfStatusTimer.Start();
@@ -5861,8 +5702,7 @@ public sealed partial class MainPage : Page
     private void ClearPerformanceStatus()
     {
         _perfStatusTimer?.Stop();
-        PerfStatusText.Visibility = Visibility.Collapsed;
-        PerfControlHelp.Visibility = Visibility.Visible;
+        PerfStatusBar.Visibility = Visibility.Collapsed;
     }
 
     /// <summary>读取主显卡名称：取显存最大的一块，失败时返回"—"</summary>
@@ -5914,12 +5754,6 @@ public sealed partial class MainPage : Page
     private void BuildPerformanceSettingsUi()
     {
         _perfSettingRows.AddRange(_perfCards);
-        foreach (var card in _perfCards)
-        {
-            var helpRow = card;
-            card.PointerEntered += (_, _) => ShowPerformanceHelp(helpRow);
-            card.GotFocus += (_, _) => ShowPerformanceHelp(helpRow);
-        }
 
         // 小节标题：左侧橙色短竖条 + 字距略放宽的小标题，增强层级感
         void Section(StackPanel host, string title)
@@ -5950,6 +5784,7 @@ public sealed partial class MainPage : Page
         // 滑块统一橙色主题：细轨、橙色进度与圆形手柄
         void StyleSlider(Slider slider)
         {
+            slider.IsThumbToolTipEnabled = false;
             slider.Resources["SliderTrackFill"] = new SolidColorBrush(Windows.UI.Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
             slider.Resources["SliderTrackValueFill"] = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0x9A, 0x4D));
             slider.Resources["SliderThumbBackground"] = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xB3, 0x66));
@@ -5957,19 +5792,13 @@ public sealed partial class MainPage : Page
             slider.Resources["SliderTrackValueFillDisabled"] = new SolidColorBrush(Windows.UI.Color.FromArgb(0x59, 0xFF, 0x9A, 0x4D));
         }
 
-        // 保留原有紧凑布局，未接入后端的控件明确说明依赖。
-        Border Row(StackPanel host, string title, string hint, FrameworkElement control, bool inline = false, bool supported = false)
+        Border Row(StackPanel host, string title, FrameworkElement control, bool inline = false, bool supported = true)
         {
             var head = new StackPanel { Spacing = 1 };
             head.Children.Add(new TextBlock
             {
                 Text = title, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
             });
-            var hintText = new TextBlock
-            {
-                Text = hint, FontSize = 10, Opacity = 0.4, TextWrapping = TextWrapping.Wrap
-            };
-            hintText.Tag = title;
             if (control is Control ctl) ctl.IsEnabled = supported;
             control.Opacity = supported ? 1 : 0.5;
 
@@ -5994,14 +5823,10 @@ public sealed partial class MainPage : Page
                 BorderThickness = new Thickness(1.5), Child = content
             };
             row.Tapped += (_, e) => { e.Handled = true; FocusPerformanceRow(row); };
-            row.PointerEntered += (_, _) => ShowPerformanceHelp(row);
-            row.GotFocus += (_, _) => ShowPerformanceHelp(row);
             _perfSettingRows.Add(row);
             if (ReferenceEquals(host, PerfPowerSettings)) _perfPowerRows.Add(row);
             else if (ReferenceEquals(host, PerfCpuSettings)) _perfCpuRows.Add(row);
             host.Children.Add(row);
-            _perfRowHints[row] = hintText;
-            if (!supported) _perfActions[row] = () => ShowToast(title + "：" + hint, ToastKind.Warning);
             return row;
         }
 
@@ -6061,7 +5886,7 @@ public sealed partial class MainPage : Page
         var frameBody = new StackPanel { Spacing = 2 };
         frameBody.Children.Add(_perfFrameRead);
         frameBody.Children.Add(_perfFrameSlider);
-        _perfFrameRow = Row(PerfGlobalSettings, "全局锁帧", "驱动限帧优先，其次 RTSS", frameBody, supported: true);
+        var frameRow = Row(PerfGlobalSettings, "全局锁帧", frameBody);
         // 卡片右上角：显示当前实际使用的限帧后端标识（与磁贴同一套品牌标识）
         _perfFrameBrand = new TextBlock
         {
@@ -6073,14 +5898,14 @@ public sealed partial class MainPage : Page
             Visibility = Visibility.Collapsed
         };
         Grid.SetColumn(_perfFrameBrand, 1);
-        var frameHeaderLine = (Grid)((StackPanel)_perfFrameRow.Child).Children[0];
+        var frameHeaderLine = (Grid)((StackPanel)frameRow.Child).Children[0];
         frameHeaderLine.Children.Add(_perfFrameBrand);
         _perfFrameSlider.ValueChanged += (_, _) =>
         {
             if (_perfFrameSyncing) return;
             _perfFrameRead.Text = (_perfFrameSlider.Value < _perfFrameState.Minimum ? "关闭" : $"{_perfFrameSlider.Value:0} FPS") + " · 待应用";
         };
-        _perfAdjusters[_perfFrameRow] = dir =>
+        _perfAdjusters[frameRow] = dir =>
         {
             if (_perfFrameSlider.IsEnabled && !_perfBusy && !_perfFrameLoading)
                 _perfFrameSlider.Value = Math.Clamp(_perfFrameSlider.Value + dir * _perfFrameState.Step, _perfFrameSlider.Minimum, _perfFrameSlider.Maximum);
@@ -6090,20 +5915,19 @@ public sealed partial class MainPage : Page
         Section(PerfPowerSettings, "功耗控制");
         _perfPowerPill = (Border)Toggle();
         _perfPowerDot = (Border)_perfPowerPill.Child;
-        _perfPowerRow = Row(PerfPowerSettings, "设备功耗", "启用后授权管理员读取，不自动改写", _perfPowerPill, inline: true, supported: true);
-        _perfActions[_perfPowerRow] = ToggleCpuPower;
-        _perfPowerPill.Tapped += (_, e) => { e.Handled = true; FocusPerformanceRow(_perfPowerRow); ToggleCpuPower(); };
+        var powerRow = Row(PerfPowerSettings, "设备功耗", _perfPowerPill, inline: true);
+        _perfActions[powerRow] = ToggleCpuPower;
+        _perfPowerPill.Tapped += (_, e) => { e.Handled = true; FocusPerformanceRow(powerRow); ToggleCpuPower(); };
         foreach (var title in new[] { "持续功耗 TDP / PL1", "短时功耗 SPPT / PL2", "瞬时功耗 FPPT" })
         {
-            int index = _perfPowerControls.Count;
             var slider = new Slider { Minimum = 1, Maximum = 100, Value = 15, StepFrequency = 1, IsEnabled = false, IsTabStop = false, UseSystemFocusVisuals = false };
             StyleSlider(slider);
             var read = new TextBlock { Text = "未启用", FontSize = 11, Opacity = 0.7, HorizontalAlignment = HorizontalAlignment.Right };
             var body = new StackPanel { Spacing = 2 };
             body.Children.Add(read);
             body.Children.Add(slider);
-            var row = Row(PerfPowerSettings, title, "CPU 原生限制，不代表整机功耗", body, supported: true);
-            _perfPowerControls.Add((row, slider, read));
+            var row = Row(PerfPowerSettings, title, body);
+            _perfPowerControls.Add((slider, read));
             slider.ValueChanged += (_, _) => { if (!_perfPowerSyncing) read.Text = $"{slider.Value:0} W · 待应用"; };
             ApplyOnPointerRelease(slider);
             _perfAdjusters[row] = dir => { if (slider.IsEnabled && !_perfBusy && !_perfPowerLoading) slider.Value = Math.Clamp(slider.Value + dir, slider.Minimum, slider.Maximum); };
@@ -6112,12 +5936,12 @@ public sealed partial class MainPage : Page
         Section(PerfCpuSettings, "CPU");
         _perfBoostPill = (Border)Toggle();
         _perfBoostDot = (Border)_perfBoostPill.Child;
-        _perfBoostRow = Row(PerfCpuSettings, "CPU 睿频", "正在读取系统设置…", _perfBoostPill, inline: true, supported: true);
-        _perfActions[_perfBoostRow] = ToggleBoost;
+        var boostRow = Row(PerfCpuSettings, "CPU 睿频", _perfBoostPill, inline: true);
+        _perfActions[boostRow] = ToggleBoost;
         _perfBoostPill.Tapped += (_, e) =>
         {
             e.Handled = true;
-            FocusPerformanceRow(_perfBoostRow);
+            FocusPerformanceRow(boostRow);
             ToggleBoost();
         };
         _perfFrequencySlider = new Slider
@@ -6130,14 +5954,14 @@ public sealed partial class MainPage : Page
         var frequencyBody = new StackPanel { Spacing = 2 };
         frequencyBody.Children.Add(_perfFrequencyRead);
         frequencyBody.Children.Add(_perfFrequencySlider);
-        _perfFrequencyRow = Row(PerfCpuSettings, "CPU 最高频率", "正在读取系统设置…", frequencyBody, supported: true);
+        var frequencyRow = Row(PerfCpuSettings, "CPU 最高频率", frequencyBody);
         _perfFrequencySlider.ValueChanged += (_, e) =>
         {
             if (_perfCpuSyncing) return;
             _perfFrequencyMhz = e.NewValue < 0.95 ? 0 : (int)Math.Round(e.NewValue * 10) * 100;
             _perfFrequencyRead.Text = _perfFrequencyMhz == 0 ? "不限制 · 待应用" : $"{_perfFrequencyMhz / 1000.0:0.0} GHz · 待应用";
         };
-        _perfAdjusters[_perfFrequencyRow] = dir =>
+        _perfAdjusters[frequencyRow] = dir =>
         {
             if (_perfFrequencySlider.IsEnabled)
                 _perfFrequencySlider.Value = Math.Clamp(_perfFrequencySlider.Value + dir * 0.1, 0.9, 5);
@@ -6147,21 +5971,22 @@ public sealed partial class MainPage : Page
         var settings = SettingsService.Current;
         var coreMode = Options("自动", "性能优先", "效率优先");
         coreMode.SelectedIndex = topology.Hybrid && Enum.IsDefined(settings.GameCoreMode) ? (int)settings.GameCoreMode : 0;
-        var modeRow = Row(PerfCpuSettings, "核心调度", topology.Hybrid ? PerfModeHint : "当前设备只有同类核心，仅支持自动", coreMode, supported: topology.Supported && topology.Hybrid);
+        var canChooseMode = topology.Supported && topology.Hybrid;
+        var modeRow = Row(PerfCpuSettings, "核心调度", coreMode, supported: canChooseMode);
         _perfCoreMode = coreMode;
-        _perfModeRow = modeRow;
         _perfAdjusters[modeRow] = dir =>
         {
             if (coreMode.IsEnabled && !_perfBusy && !_perfCpuLoading)
                 coreMode.SelectedIndex = Math.Clamp(coreMode.SelectedIndex + dir, 0, 2);
         };
         // A 键打开下拉框（展开后方向键上下选、A/B 收起）
-        if (topology.Supported && topology.Hybrid) _perfActions[modeRow] = () => OpenPerformanceCombo(coreMode);
+        if (canChooseMode) _perfActions[modeRow] = () => OpenPerformanceCombo(coreMode);
+        else _perfActions[modeRow] = () => ShowPerformanceStatus(topology.Supported
+            ? "当前设备只有同类核心，仅支持自动"
+            : "系统不支持核心调度", warn: true);
         coreMode.SelectionChanged += (_, _) =>
         {
             if (_perfBusy || _perfCoreSyncing) return;
-            _perfRowHints[modeRow].Text = $"待应用 {coreMode.SelectedItem}";
-            ShowPerformanceHelp(modeRow);
             if (_perfOpenCombo is null) _ = SavePerformanceAsync(false);
         };
 
@@ -6169,7 +5994,6 @@ public sealed partial class MainPage : Page
         {
             Minimum = 0, Maximum = 0, Value = 0, StepFrequency = 1,
             SnapsTo = Microsoft.UI.Xaml.Controls.Primitives.SliderSnapsTo.StepValues,
-            IsThumbToolTipEnabled = false,
             IsTabStop = false, UseSystemFocusVisuals = false, IsEnabled = false
         };
         StyleSlider(_perfCoreSelectionSlider);
@@ -6179,31 +6003,19 @@ public sealed partial class MainPage : Page
         coreSelectionBody.Children.Add(_perfCoreSelectionTicks);
         _perfCoreSelectionSlider.Loaded += (_, _) => RenderCoreSelectionTicks();
         _perfCoreSelectionTicks.SizeChanged += (_, _) => RenderCoreSelectionTicks();
-        _perfCoreSelectionRow = Row(PerfCpuSettings, "核心选择", PerfCoreSelectionHint, coreSelectionBody, supported: true);
-        _perfCoreSelectionSlider.ValueChanged += (_, e) =>
+        var coreSelectionRow = Row(PerfCpuSettings, "核心选择", coreSelectionBody);
+        _perfCoreSelectionSlider.ValueChanged += (_, _) =>
         {
             if (_perfCoreSelectionSyncing) return;
             _perfCoreSelectionPending = true;
-            UpdateCoreSelectionHint(_perfCoreSelectionSteps[(int)Math.Round(e.NewValue)]);
-            ShowPerformanceHelp(_perfCoreSelectionRow);
         };
-        _perfAdjusters[_perfCoreSelectionRow] = dir =>
+        _perfAdjusters[coreSelectionRow] = dir =>
         {
             if (_perfCoreSelectionSlider.IsEnabled && !_perfBusy && !_perfSaving && !_perfCpuLoading)
                 _perfCoreSelectionSlider.Value = Math.Clamp(_perfCoreSelectionSlider.Value + dir,
                     _perfCoreSelectionSlider.Minimum, _perfCoreSelectionSlider.Maximum);
         };
         ApplyOnPointerRelease(_perfCoreSelectionSlider);
-    }
-
-    /// <summary>核心选择走 CPU Sets：显示所选物理核心数，并说明与核心调度联动。</summary>
-    private void UpdateCoreSelectionHint(int count)
-    {
-        if (_perfCoreSelectionRow is null || !_perfRowHints.TryGetValue(_perfCoreSelectionRow, out var hint)) return;
-        var total = _perfCoreSelectionState.CoreCount;
-        hint.Text = count <= 0 || count >= total
-            ? "自动=不限制核心数，由系统调度游戏可用核心。"
-            : $"限制游戏最多使用 {count} 个物理核心（CPU Sets，与核心调度共同生效）。";
     }
 
     /// <summary>按真实滑块档位绘制核心数；首末刻度以滑块手柄中心对齐。</summary>
@@ -6293,10 +6105,6 @@ public sealed partial class MainPage : Page
             _perfPowerPill.Background = new SolidColorBrush(on ? Windows.UI.Color.FromArgb(0xFF, 0xFF, 0x9A, 0x4D) : Windows.UI.Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF));
             _perfPowerDot!.HorizontalAlignment = on ? HorizontalAlignment.Right : HorizontalAlignment.Left;
             _perfPowerDot.Margin = on ? new Thickness(0, 0, 2, 0) : new Thickness(2, 0, 0, 0);
-            var saved = SettingsService.Current;
-            _perfRowHints[_perfPowerRow!].Text = !on && saved.CpuPowerPl1 > 0
-                ? $"已保存并开机自动恢复：持续 {saved.CpuPowerPl1} W / 短时 {(saved.CpuPowerPl2 > 0 ? saved.CpuPowerPl2 : saved.CpuPowerPl1)} W · 点击可接管调节"
-                : _perfPowerState.Message;
             for (int i = 0; i < _perfPowerControls.Count; i++)
             {
                 var c = _perfPowerControls[i];
@@ -6308,15 +6116,12 @@ public sealed partial class MainPage : Page
                     c.Slider.Maximum = Math.Max(limit.Minimum, limit.Maximum);
                     c.Slider.Value = Math.Clamp(limit.Watts, c.Slider.Minimum, c.Slider.Maximum);
                     c.Read.Text = $"{limit.Name} · {limit.Watts:0.#} W";
-                    _perfRowHints[c.Row].Text = limit.Writable ? $"{limit.Minimum:0}–{limit.Maximum:0} W · 保存后写入并读回" : "固件锁定或接口不支持写入";
                 }
                 else
                 {
                     c.Read.Text = on ? "不支持" : "未启用";
-                    _perfRowHints[c.Row].Text = on ? "CPU 或后端不支持此限制" : "请先开启设备功耗并授权";
                 }
             }
-            if (_perfHelpRow != null && _perfPowerRows.Contains(_perfHelpRow)) ShowPerformanceHelp(_perfHelpRow);
         }
         finally { _perfPowerSyncing = false; }
     }
@@ -6429,8 +6234,6 @@ public sealed partial class MainPage : Page
                 _perfFrameBrand.Visibility = _perfFrameState.Supported && brandText.Length > 0
                     ? Visibility.Visible : Visibility.Collapsed;
             }
-            _perfRowHints[_perfFrameRow!].Text = _perfFrameState.Message + $"；最左端关闭；{min}–{max} FPS · 步长 {step}";
-            if (_perfHelpRow == _perfFrameRow) ShowPerformanceHelp(_perfFrameRow!);
         }
         finally
         {
@@ -6470,10 +6273,6 @@ public sealed partial class MainPage : Page
                     _perfCoreSelectionSlider.Value = selectedIndex;
                 }
                 RenderCoreSelectionTicks();
-                UpdateCoreSelectionHint(selected);
-                if (_perfCoreSelectionRow != null)
-                    _perfRowHints[_perfCoreSelectionRow].Text = _perfCoreSelectionState.Supported
-                        ? PerfCoreSelectionHint : _perfCoreSelectionState.Message;
                 _perfCoreSelectionPending = false;
             }
             finally { _perfCoreSelectionSyncing = false; }
@@ -6484,12 +6283,6 @@ public sealed partial class MainPage : Page
             if (_perfFrequencyRead != null)
                 _perfFrequencyRead.Text = !_perfCpuState.FrequencySupported ? "—" : _perfFrequencyMhz == 0 ? "不限制" : $"{_perfFrequencyMhz / 1000.0:0.0} GHz";
             RenderBoostToggle();
-            if (_perfBoostRow != null)
-                _perfRowHints[_perfBoostRow].Text = _perfCpuState.BoostSupported
-                    ? "保存后写入当前电源方案" : "系统不支持睿频设置";
-            if (_perfFrequencyRow != null)
-                _perfRowHints[_perfFrequencyRow].Text = _perfCpuState.FrequencySupported
-                    ? "最左端不限制 · 1–5 GHz" : "系统不支持频率设置";
         }
         finally
         {
@@ -6524,8 +6317,7 @@ public sealed partial class MainPage : Page
         }
         _perfBoostPending = !(_perfBoostPending ?? (_perfCpuState.BoostMode != 0));
         RenderBoostToggle();
-        if (_perfBoostRow != null) _perfRowHints[_perfBoostRow].Text = "正在写入…";
-        if (_perfBoostRow != null) ShowPerformanceHelp(_perfBoostRow);
+        ShowPerformanceStatus("正在写入…", warn: false);
         _ = SavePerformanceAsync(false);
     }
 
@@ -6733,7 +6525,6 @@ public sealed partial class MainPage : Page
     {
         _perfFocus = _perfSettingRows.IndexOf(row);
         _perfLastColumn = _perfPowerRows.Contains(row) ? 0 : _perfCpuRows.Contains(row) ? 1 : _perfLastColumn;
-        ShowPerformanceHelp(row);
         if (_perfFocus is >= 0 and < 3) _perfIndex = _perfFocus;
         _perfTouched = true;
         UpdatePerformanceCursor();
@@ -6801,7 +6592,6 @@ public sealed partial class MainPage : Page
         _perfSystemState = state;
         _perfIndex = Math.Clamp((int)state.Level, 0, 2);
         _perfFocus = _perfIndex;
-        _perfHelpFocus = -1;
         // 核心选项回到已保存值，避免上次未保存的选择残留
         var saved = SettingsService.Current;
         _perfCoreSyncing = true;
@@ -6969,34 +6759,8 @@ public sealed partial class MainPage : Page
 
     private void UpdatePerformanceCursor()
     {
-        var accentBr = new SolidColorBrush(Windows.UI.Color.FromArgb(0xE6, 0xFF, 0xB3, 0x66));
-        var idleBr = new SolidColorBrush(Windows.UI.Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF));
-        // 焦点用橙色斜向渐变，未选中用极淡白光渐变，比纯色更有层次
-        var accentBg = new LinearGradientBrush
-        {
-            StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = new Windows.Foundation.Point(1, 1),
-            GradientStops =
-            {
-                new GradientStop { Color = Windows.UI.Color.FromArgb(0x3D, 0xFF, 0x9A, 0x4D), Offset = 0 },
-                new GradientStop { Color = Windows.UI.Color.FromArgb(0x12, 0xFF, 0x9A, 0x4D), Offset = 1 }
-            }
-        };
-        var idleBg = new LinearGradientBrush
-        {
-            StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = new Windows.Foundation.Point(1, 1),
-            GradientStops =
-            {
-                new GradientStop { Color = Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF), Offset = 0 },
-                new GradientStop { Color = Windows.UI.Color.FromArgb(0x08, 0xFF, 0xFF, 0xFF), Offset = 1 }
-            }
-        };
         for (var i = 0; i < _perfSettingRows.Count; i++)
-        {
-            var on = i == _perfFocus;
-            _perfSettingRows[i].BorderBrush = on ? accentBr : idleBr;
-            _perfSettingRows[i].BorderThickness = new Thickness(on ? 2 : 1.5);
-            _perfSettingRows[i].Background = on ? accentBg : idleBg;
-        }
+            LauncherPageTheme.SetPopupSelection(_perfSettingRows[i], i == _perfFocus);
         var state = _perfSystemState;
         var available = state.Available;
         PerfSystemMode.Text = available
@@ -7017,11 +6781,6 @@ public sealed partial class MainPage : Page
             _perfCards[i].Opacity = available ? 1 : 0.5;
         }
         PerfDeviceText.Text = _gpuName ?? "…";
-        if (_perfHelpFocus != _perfFocus)
-        {
-            _perfHelpFocus = _perfFocus;
-            ShowPerformanceHelp(_perfSettingRows[_perfFocus]);
-        }
     }
 
     /// <summary>鼠标/触屏点卡片：选中并立即应用该档 Windows 电源模式</summary>
@@ -7166,16 +6925,10 @@ public sealed partial class MainPage : Page
 
     private void UpdateWallpaperCursor()
     {
-        var accentBr = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x4C, 0xC2, 0xFF));
-        var idleBr = new SolidColorBrush(Windows.UI.Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF));
-        var accentBg = new SolidColorBrush(Windows.UI.Color.FromArgb(0x26, 0x4C, 0xC2, 0xFF));
-        var idleBg = new SolidColorBrush(Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
         for (var i = 0; i < _wallpaperCards.Length; i++)
         {
             var on = i == _wallpaperIndex;
-            _wallpaperCards[i].BorderBrush = on ? accentBr : idleBr;
-            _wallpaperCards[i].BorderThickness = new Thickness(on ? 2 : 1.5);
-            _wallpaperCards[i].Background = on ? accentBg : idleBg;
+            LauncherPageTheme.SetPopupSelection(_wallpaperCards[i], on);
         }
     }
 
@@ -7483,16 +7236,10 @@ public sealed partial class MainPage : Page
 
     private void UpdatePowerCursor()
     {
-        var accentBr = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x4C, 0xC2, 0xFF));
-        var idleBr = new SolidColorBrush(Windows.UI.Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF));
-        var accentBg = new SolidColorBrush(Windows.UI.Color.FromArgb(0x26, 0x4C, 0xC2, 0xFF));
-        var idleBg = new SolidColorBrush(Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
         for (var i = 0; i < _powerCards.Length; i++)
         {
             var on = i == _powerIndex;
-            _powerCards[i].BorderBrush = on ? accentBr : idleBr;
-            _powerCards[i].BorderThickness = new Thickness(on ? 2 : 1.5);
-            _powerCards[i].Background = on ? accentBg : idleBg;
+            LauncherPageTheme.SetPopupSelection(_powerCards[i], on);
         }
     }
 
@@ -7519,7 +7266,8 @@ public sealed partial class MainPage : Page
     private void AddSubPage()
     {
         SettingsService.Update(s => s.HomePageCount++);
-        _page = Math.Max(0, PageCount() - 1);   // 切到新页
+        _page = SavedPageCount() - 1;
+        _pagePart = 0;
         // 每个副页默认放一个设置磁贴：功能与主页设置磁贴一致，可删除；
         // 删除后页面没有任何磁贴/组件时，副页块会自动回收
         var list = ConfigService.Load();
@@ -7540,32 +7288,24 @@ public sealed partial class MainPage : Page
         _inDrawer = false;
         _drawerOwner = null;
         _selected = 0;
-        if (App.Main is { } main) main.CurrentHomePage = _page;
-        Reload();          // 内部 BuildDisplay/LayoutTiles/UpdateSelection
-        LayoutPageDots();
-        ShowToast($"已添加副页块（共 {PageCount()} 页）");
+        Reload();
+        ShowToast($"已添加副页块（共 {_homePages.Count} 页）");
     }
 
-    /// <summary>删除磁贴后回收空副页：后续页整体前移，至少保留主页；返回是否删掉了页</summary>
-    private bool PruneEmptySubPages()
+    /// <summary>删除磁贴后回收空手动页。自动副页由下一次排版重新计算。</summary>
+    private void PruneEmptySubPages()
     {
-        var pruned = false;
-        for (var p = PageCount() - 1; p >= 1; p--)
+        for (var p = SavedPageCount() - 1; p >= 1; p--)
         {
-            if (_items.Any(it => !DrawerService.IsDrawer(it) && PageIndexOf(it) == p)) continue;
+            if (_items.Any(it => !DrawerService.IsDrawer(it) && HomePageLayout.SourcePageOf(it) == p)) continue;
             foreach (var it in _items)
                 if (it.PageIndex > p) it.PageIndex--;
             SettingsService.Update(s => s.HomePageCount = Math.Max(1, s.HomePageCount - 1));
             if (_page > p) _page--;
-            pruned = true;
+            else if (_page == p) _pagePart = 0;
         }
-        if (pruned)
-        {
-            _page = Math.Clamp(_page, 0, PageCount() - 1);
-            if (_expanded is not null && PageIndexOf(_expanded) != _page) _expanded = null;
-            if (App.Main is { } main) main.CurrentHomePage = _page;
-        }
-        return pruned;
+        _page = Math.Clamp(_page, 0, SavedPageCount() - 1);
+        if (_expanded is not null && HomePageLayout.SourcePageOf(_expanded) != _page) _expanded = null;
     }
 
     /// <summary>同步猫娘动画和音乐磁贴的系统媒体状态。</summary>
@@ -7775,7 +7515,7 @@ public sealed partial class MainPage : Page
     {
         Border[] rows = [DlDurationRow, DlActionRow, DlStartRow, DlCancelRow];
         for (var i = 0; i < rows.Length; i++)
-            rows[i].BorderBrush = i == _dlFocus ? DownloadAccentBrush : DownloadIdleBrush;
+            LauncherPageTheme.SetPopupSelection(rows[i], i == _dlFocus);
         DlDurationText.Text = _dlMinutes + " 分钟";
         DlActionText.Text = DownloadActionLabel(_dlAfter);
     }
@@ -8666,7 +8406,6 @@ public sealed partial class MainPage : Page
         // 手柄光标是磁贴描边：先撤掉可能残留的系统焦点框（呼出/重建磁贴后音乐播放键等
         // 控件若曾拿到焦点，会多出一圈框，且随页面滚动和选中框一起移动）
         FocusRing.HideCurrent(XamlRoot);
-        HideSelectionHalo(TileHost);
         for (var i = 0; i < _tiles.Count; i++)
         {
             if (previousSelection.HasValue && i != previousSelection.Value && i != _selected) continue;
@@ -8674,12 +8413,12 @@ public sealed partial class MainPage : Page
             // 焦点在抽屉区域时不点亮磁贴区选中框（避免与内层焦点/面板强调色混淆）
             if (!_inDrawer && i == _selected)
             {
-                // 选中效果：2px 实线描边 + 内侧 1px 过渡线 + 外侧柔光 + 提升 Z 序。
-                // 颜色固定白色：三种主题下磁贴配色差异大，跟随磁贴强调色会"同色不突出"。
-                t.BorderThickness = new Thickness(2);
-                t.BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.White);
+                // 保持磁贴内边距，清晰的描边由光晕层盖在磁贴外侧。
+                if (SettingsService.Current.TileTheme == TileTheme.PixelArcade)
+                    MechaConsole.SetTileOutline(t, TileStyle.HomeIdleBorderColor, 1);
+                else
+                    MechaConsole.SetTileOutline(t, TileStyle.HomeFocusColor, 2);
                 Microsoft.UI.Xaml.Controls.Canvas.SetZIndex(t, 1);
-                ShowSelectionHalo(TileHost, t, Microsoft.UI.Colors.White, TileStyle.Radius);
             }
             else
             {
@@ -8687,23 +8426,20 @@ public sealed partial class MainPage : Page
                 var (item, _) = i < _display.Count ? _display[i] : default;
                 if (_moving && item is not null && _marked.Contains(item))
                 {
-                    t.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x4C, 0xC2, 0xFF));
-                    t.BorderThickness = new Thickness(3);
+                    MechaConsole.SetTileOutline(t, TileStyle.EditMarkColor(), 3);
                 }
                 else if (_moving && item is not null && ReferenceEquals(_grabbed, item))
                 {
-                    t.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xD3, 0x4D));
-                    t.BorderThickness = new Thickness(3);
+                    MechaConsole.SetTileOutline(t, TileStyle.EditGrabColor, 3);
                 }
                 else
                 {
-                    t.BorderThickness = new Thickness(1);
-                    t.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
+                    MechaConsole.SetTileOutline(t, TileStyle.HomeIdleBorderColor, 1);
                 }
                 Microsoft.UI.Xaml.Controls.Canvas.SetZIndex(t, 0);
             }
         }
-        if (scrollToSelection && !_inDrawer && _selected >= 0 && _selected < _tiles.Count)
+        if (scrollToSelection && !HomeViewportLocked && !_inDrawer && _selected >= 0 && _selected < _tiles.Count)
         {
             var offset = Math.Max(0, Canvas.GetTop(_tiles[_selected]) - 40);
             if (previousSelection.HasValue)
@@ -8711,102 +8447,133 @@ public sealed partial class MainPage : Page
             if (!previousSelection.HasValue || Math.Abs(offset - TileScroll.VerticalOffset) > 0.5)
                 TileScroll.ChangeView(null, offset, null, disableAnimation: previousSelection.HasValue);
         }
-        QueueSelectionHaloRefresh();  // 首次呼出/从设置页返回时磁贴还没测量，布局完成后再贴一次光晕
         UpdateDrawerSelection(); // 区域内部焦点描边 / 面板"在区域内"强调色
         UpdateWallpaperInfo();   // 壁纸磁贴：选中时显示标题与壁纸信息，光标移开即隐藏
         SyncPerformanceFocus();  // 性能磁贴：光标移开后恢复当前已生效的电源模式
         RefreshHomeHints();      // 顶部提示条动态区：随选中磁贴换文案（固定区不动）
     }
 
-    private bool _haloRefreshQueued;
+    // 由外向内绘制柔光、深色分隔线和主题亮边。两道实线都进入卡面，贴着滚动视口边缘也看得清。
+    private static readonly (double Outset, double Stroke, byte Alpha, bool Keyline)[] SelectionRings =
+    [
+        (14, 14, 0x0A, false),
+        (9, 9, 0x15, false),
+        (5, 5, 0x28, false),
+        (2.5, 2.5, 0x52, false),
+        (0, 4.5, 0xFF, true),
+        (0, 2.75, 0xFF, false)
+    ];
+    private Canvas? _selectionHalo;
+    private Canvas? _selectionHaloHost;
+    private Microsoft.UI.Xaml.Shapes.Path? _mechaFocusFrame;
+    private Microsoft.UI.Xaml.Shapes.Path? _cyberSlotFrame;
+    private Microsoft.UI.Xaml.Shapes.Path? _arcadeTileFrame;
 
-    /// <summary>
-    /// 布局完成后再贴一次选中光晕：首次呼出/从设置页返回时磁贴还没测量，
-    /// 当场贴会因为没有实际尺寸被跳过，表现为"选中框只剩普通白框、没有光晕"。
-    /// </summary>
-    private void QueueSelectionHaloRefresh()
+    private void UpdateSelectionHalo()
     {
-        if (_haloRefreshQueued) return;
-        _haloRefreshQueued = true;
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        var tiles = _inDrawer ? _drawerInnerTiles : _tiles;
+        var index = _inDrawer ? _drawerFocusPos : _selected;
+        var tile = index >= 0 && index < tiles.Count ? tiles[index] : null;
+        var host = tile is null ? null : _inDrawer ? _drawerInnerCanvas : TileHost;
+
+        if (_selectionHalo is { } existing && _selectionHaloHost is { } previousHost && !ReferenceEquals(previousHost, host))
         {
-            _haloRefreshQueued = false;
-            if (_inDrawer || _selected < 0 || _selected >= _tiles.Count) return;
-            var tile = _tiles[_selected];
-            if (tile.ActualWidth <= 0 || tile.ActualHeight <= 0) return;
-            ShowSelectionHalo(TileHost, tile, Microsoft.UI.Colors.White, TileStyle.Radius);
-        });
-    }
-
-    /// <summary>选中框柔光：多层同色圆环叠出"由内向外渐隐"的光晕（不遮内容、不占布局）。
-    /// 首项为负值：贴着描边内侧加一圈 1px 半透明白过渡线，柔化 2px 实线的生硬感。</summary>
-    private static readonly double[] HaloThickness = { -2, 2, 5, 9, 14, 20 };
-    private static readonly byte[] HaloAlpha = { 0x52, 0x40, 0x22, 0x14, 0x0A, 0x05 };
-    /// <summary>每层圆环的描边带宽（外圈=外扩深度；内圈过渡线固定 1px）</summary>
-    private static readonly double[] HaloBand = { 1, 2, 5, 9, 14, 20 };
-    private readonly Dictionary<Canvas, Border?[]> _haloRings = new();
-
-    /// <summary>把颜色往白里提亮，避免暗色强调色的光晕看起来像一圈黑影。</summary>
-    private static Windows.UI.Color Lighten(Windows.UI.Color color, double amount) =>
-        Windows.UI.Color.FromArgb(color.A,
-            (byte)(color.R + (255 - color.R) * amount),
-            (byte)(color.G + (255 - color.G) * amount),
-            (byte)(color.B + (255 - color.B) * amount));
-
-    /// <summary>在指定画布上给磁贴套一圈光晕（主页磁贴区、抽屉内层各自一层）。</summary>
-    private void ShowSelectionHalo(Canvas host, Border tile, Windows.UI.Color accent, double radius)
-    {
-        if (tile.ActualWidth <= 0 || tile.ActualHeight <= 0) return;
-        Windows.Foundation.Rect rect;
-        try
-        {
-            rect = tile.TransformToVisual(host).TransformBounds(
-                new Windows.Foundation.Rect(0, 0, tile.ActualWidth, tile.ActualHeight));
+            previousHost.Children.Remove(existing);
+            _selectionHaloHost = null;
         }
-        catch
+        if (tile is null || host is null)
         {
+            if (_selectionHalo is not null) _selectionHalo.DataContext = null;
             return;
         }
 
-        if (!_haloRings.TryGetValue(host, out var rings))
+        var halo = _selectionHalo ??= CreateSelectionHalo();
+        halo.Width = tile.Width;
+        halo.Height = tile.Height;
+        Canvas.SetLeft(halo, Canvas.GetLeft(tile));
+        Canvas.SetTop(halo, Canvas.GetTop(tile));
+        halo.DataContext = tile;
+        var radius = tile.CornerRadius.TopLeft;
+        var focus = TileStyle.HomeFocusColor;
+        var mecha = SettingsService.Current.TileTheme == TileTheme.MechaWorkshop;
+        var armored = mecha && MechaConsole.HasFace(tile);
+        var cyber = SettingsService.Current.TileTheme == TileTheme.Cyberpunk;
+        var arcade = SettingsService.Current.TileTheme == TileTheme.PixelArcade;
+        var quiet = cyber || SettingsService.Current.TileTheme is TileTheme.BlackGold or TileTheme.NightVoyage;
+        var slot = cyber ? GameThemeVisuals.HomeSlot(tile) : null;
+        for (var i = 0; i < SelectionRings.Length; i++)
         {
-            rings = new Border?[HaloThickness.Length];
-            _haloRings[host] = rings;
+            var (outset, stroke, alpha, keyline) = SelectionRings[i];
+            var ring = (Border)halo.Children[i];
+            var visible = mecha ? !armored && outset == 0 : !quiet || outset == 0;
+            ring.Visibility = visible && slot is null && !arcade ? Visibility.Visible : Visibility.Collapsed;
+            ring.BorderThickness = new Thickness(quiet ? (keyline ? 2 : 1.5) : mecha && keyline ? 2.25 : stroke);
+            ring.Width = tile.Width + outset * 2;
+            ring.Height = tile.Height + outset * 2;
+            ring.CornerRadius = new CornerRadius(radius + outset);
+            var color = keyline ? TileStyle.HomeFocusKeyline : focus;
+            ((SolidColorBrush)ring.BorderBrush).Color = Windows.UI.Color.FromArgb(alpha, color.R, color.G, color.B);
         }
-
-        var glow = Lighten(accent, 0.35);
-        for (var i = 0; i < rings.Length; i++)
+        if (slot is not null && _cyberSlotFrame is null)
         {
-            var grow = HaloThickness[i];
-            var ring = rings[i] ??= new Border
+            _cyberSlotFrame = new Microsoft.UI.Xaml.Shapes.Path
             {
-                IsHitTestVisible = false,
-                Visibility = Visibility.Collapsed,
-                BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent)
+                IsHitTestVisible = false, StrokeThickness = 1.75, Stroke = new SolidColorBrush(CyberInventorySlot.FocusColor)
             };
-            if (ring.Parent is null) host.Children.Add(ring);
-
-            ring.Width = rect.Width + grow * 2;
-            ring.Height = rect.Height + grow * 2;
-            ring.CornerRadius = new CornerRadius(Math.Max(1, radius + grow));
-            ring.BorderThickness = new Thickness(HaloBand[i]);
-            ((SolidColorBrush)ring.BorderBrush!).Color =
-                Windows.UI.Color.FromArgb(HaloAlpha[i], glow.R, glow.G, glow.B);
-            Canvas.SetLeft(ring, rect.X - grow);
-            Canvas.SetTop(ring, rect.Y - grow);
-            Canvas.SetZIndex(ring, 0);
-            ring.Visibility = Visibility.Visible;
+            halo.Children.Add(_cyberSlotFrame);
         }
+        if (_cyberSlotFrame is { } slotFrame)
+        {
+            slotFrame.Visibility = slot is null ? Visibility.Collapsed : Visibility.Visible;
+            if (!ReferenceEquals(slotFrame.Tag, slot))
+            {
+                slotFrame.Tag = slot;
+                slotFrame.Data = slot is null ? null : CyberInventorySlot.CreateFocusMarks(slot.Width, slot.Height);
+            }
+        }
+        if (arcade && _arcadeTileFrame is null)
+        {
+            _arcadeTileFrame = PixelArcadeVisuals.CreateCursor();
+            halo.Children.Add(_arcadeTileFrame);
+        }
+        if (_arcadeTileFrame is { } arcadeFrame)
+        {
+            arcadeFrame.Visibility = arcade ? Visibility.Visible : Visibility.Collapsed;
+            if (arcade) arcadeFrame.Data = PixelArcadeVisuals.CursorGeometry(tile.Width, tile.Height);
+        }
+        if (armored && _mechaFocusFrame is null)
+        {
+            _mechaFocusFrame = MechaConsole.CreateFocusFrame();
+            halo.Children.Add(_mechaFocusFrame);
+        }
+        if (_mechaFocusFrame is { } frame)
+        {
+            frame.Visibility = armored ? Visibility.Visible : Visibility.Collapsed;
+            if (armored) MechaConsole.PositionFocusFrame(frame, tile.Width, tile.Height);
+        }
+        if (!host.Children.Contains(halo)) host.Children.Add(halo);
+        _selectionHaloHost = host;
     }
 
-    private void HideSelectionHalo(Canvas? host = null)
+    private static Canvas CreateSelectionHalo()
     {
-        foreach (var (canvas, rings) in _haloRings)
+        // 和磁贴同画布并跟随其位移；独立绘制，磁贴透明度不会把选中框一起变淡。
+        var halo = new Canvas { IsHitTestVisible = false };
+        Canvas.SetZIndex(halo, 3);
+        halo.SetBinding(RenderTransformProperty, new Binding { Path = new PropertyPath(nameof(RenderTransform)) });
+        halo.SetBinding(RenderTransformOriginProperty, new Binding { Path = new PropertyPath(nameof(RenderTransformOrigin)) });
+        foreach (var (outset, stroke, _, _) in SelectionRings)
         {
-            if (host is not null && !ReferenceEquals(canvas, host)) continue;
-            foreach (var ring in rings)
-                if (ring is not null) ring.Visibility = Visibility.Collapsed;
+            var ring = new Border
+            {
+                BorderThickness = new Thickness(stroke),
+                BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent)
+            };
+            Canvas.SetLeft(ring, -outset);
+            Canvas.SetTop(ring, -outset);
+            halo.Children.Add(ring);
         }
+        return halo;
     }
 
     /// <summary>壁纸磁贴信息条：只有当前选中的壁纸磁贴显示，其它一律隐藏</summary>
@@ -8955,12 +8722,7 @@ public sealed partial class MainPage : Page
         var ib = _items.IndexOf(itemT);
         if (ia < 0 || ib < 0) return;
         (_items[ia], _items[ib]) = (_items[ib], _items[ia]);
-        PersistLayout();
-        BuildDisplay();
-        LayoutTiles();
-        var newIdx = _display.IndexOf((itemA, null));
-        if (newIdx >= 0) _selected = newIdx;
-        UpdateSelection();
+        CommitLayout(itemA);
     }
 
     /// <summary>移动模式 X 键：标记/取消标记当前顶层磁贴（已标记青色描边）</summary>
@@ -8988,7 +8750,8 @@ public sealed partial class MainPage : Page
             Name = "磁贴组",
             Target = "",
             Kind = LaunchKind.Group,
-            Size = TileSize.Wide
+            Size = TileSize.Wide,
+            PageIndex = _page
         };
         group.Members.AddRange(_marked);
 
@@ -8997,11 +8760,7 @@ public sealed partial class MainPage : Page
         _items.Insert(Math.Min(first, _items.Count), group);
 
         _marked.Clear();
-        _selected = Math.Min(first, _items.Count);
-        PersistLayout();
-        BuildDisplay();
-        LayoutTiles();
-        UpdateSelection();
+        CommitLayout(group);
     }
 
     /// <summary>删除当前选中磁贴：展开中的组=仅删组本体（成员回到顶层原位）；未展开的组=整组删除（含成员）；成员=移出组；普通=删除</summary>
@@ -9027,7 +8786,11 @@ public sealed partial class MainPage : Page
                 var gi = _items.IndexOf(group);
                 _items.Remove(group);
                 if (ReferenceEquals(_expanded, group)) _expanded = null;
-                foreach (var m in group.Members) _items.Insert(Math.Min(gi + 1, _items.Count), m);
+                foreach (var m in group.Members)
+                {
+                    m.PageIndex = group.PageIndex;
+                    _items.Insert(Math.Min(gi, _items.Count), m);
+                }
                 group.Members.Clear();
             }
         }
@@ -9040,7 +8803,11 @@ public sealed partial class MainPage : Page
             {
                 _expanded = null;
                 for (var k = 0; k < item.Members.Count; k++)
-                    _items.Insert(Math.Min(gi + k, _items.Count), item.Members[k]);
+                {
+                    var member = item.Members[k];
+                    member.PageIndex = item.PageIndex;
+                    _items.Insert(Math.Min(gi + k, _items.Count), member);
+                }
             }
             item.Members.Clear();
         }
@@ -9051,13 +8818,9 @@ public sealed partial class MainPage : Page
             _items.Remove(item);
         }
 
-        if (_selected >= _display.Count) _selected = Math.Max(0, _display.Count - 1);
-        var pruned = PruneEmptySubPages();   // 删掉最后一个磁贴后回收空副页
+        PruneEmptySubPages();
         ConfigService.Save(_items.ToList());
-        BuildDisplay();
         LayoutTiles();
-        UpdateSelection();
-        if (pruned) LayoutPageDots();
     }
 
     /// <summary>启动其他程序后是否自动收起：开始菜单模式下保持常驻，只能手动隐藏</summary>
@@ -9155,36 +8918,9 @@ public sealed partial class MainPage : Page
     /// <summary>LB/RB 翻页（页内竖直滚动）</summary>
     public void PageScroll(bool forward)
     {
+        if (HomeViewportLocked) return;
         TileScroll.ChangeView(null,
             TileScroll.VerticalOffset + (forward ? 1 : -1) * (TileScroll.ViewportHeight - 40), null);
-    }
-
-    /// <summary>重建页码圆点（每页一枚，当前页高亮）。默认隐藏，仅在切页时由 ShowPageDots 短暂显示</summary>
-    private void LayoutPageDots()
-    {
-        PageDots.Children.Clear();
-        var n = PageCount();
-        PageDots.Visibility = Visibility.Collapsed;
-        if (n <= 1) return;
-        for (var i = 0; i < n; i++)
-            PageDots.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse
-            {
-                Width = 8,
-                Height = 8,
-                Margin = new Thickness(4, 0, 4, 0),
-                Fill = new SolidColorBrush(i == _page
-                    ? Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF)   // 当前页：不透明白
-                    : Windows.UI.Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF))  // 其它页：半透明白
-            });
-    }
-
-    /// <summary>切页时短暂显示页码圆点，3 秒后自动隐藏（仅多于一页时）</summary>
-    private void ShowPageDots()
-    {
-        if (PageCount() <= 1) return;
-        PageDots.Visibility = Visibility.Visible;
-        _pageDotsTimer.Stop();
-        _pageDotsTimer.Start();
     }
 
     /// <summary>触摸横滑切换副页（主页中间左右快滑）：方向与 LT/RT 一致，-1=上一页，1=下一页</summary>
@@ -9197,8 +8933,9 @@ public sealed partial class MainPage : Page
     private void SwitchPage(int dir)
     {
         if (_pageAnimating || _groupAnimating) return;
-        var n = PageCount();
+        var n = _homePages.Count;
         if (n <= 1) return;
+        var next = _homePages[(_visiblePageIndex + dir + n) % n];
 
         _pageAnimating = true;
         PositionMascot();
@@ -9219,20 +8956,18 @@ public sealed partial class MainPage : Page
         outSb.Completed += (_, _) =>
         {
             // 换页：更新页号并重建本页磁贴（回到顶部）
-            _page = ((_page + dir) % n + n) % n;
-            _expanded = null;
+            if (next.SourcePage != _page) _expanded = null;
+            _page = next.SourcePage;
+            _pagePart = next.Part;
             _marked.Clear();
             _grabbed = null;
             _inDrawer = false;
             _drawerOwner = null;
             _selected = 0;
-            BuildDisplay();
+            _display.Clear();
+            _addTile = null;
             LayoutTiles();
-            LayoutPageDots();
-            ShowPageDots();   // 切页时短暂显示页码圆点（3 秒后自动隐藏）
-            UpdateSelection();
             TileScroll.ChangeView(null, 0, null, true);
-            if (App.Main is { } main) main.CurrentHomePage = _page;
 
             // 第 2 段：从反方向滑入 + 淡入
             PageSlide.X = dir * width;
@@ -9253,6 +8988,7 @@ public sealed partial class MainPage : Page
                 TileScroll.Opacity = 1;
                 _pageAnimating = false;
                 PositionMascot();
+                QueueResizeLayout();
             };
             inSb.Begin();
         };
@@ -9309,7 +9045,7 @@ public sealed partial class MainPage : Page
         PageSlide.X = 0;
         TileScroll.Opacity = 1;
         // 首次启动时窗口尺寸可能还没定下来，磁贴按早期宽度排过一次会整块偏右；
-        // 每次呼出都按当前实际尺寸复核一次列数/偏移（列数不变只重设位置，不重建磁贴）。
+        // 每次呼出都按当前实际尺寸复核容量和居中位置。
         QueueResizeLayout();
         if (_tiles.Count > 0) UpdateSelection();
     }

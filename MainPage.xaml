@@ -17,16 +17,68 @@
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
+        <Style x:Key="HomePageButtonStyle" TargetType="Button">
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="MinHeight" Value="0"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="IsTabStop" Value="False"/>
+            <Setter Property="AllowFocusOnInteraction" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid Background="Transparent" CornerRadius="{TemplateBinding CornerRadius}">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal"/>
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="Tint.Opacity" Value="0.16"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="Tint.Opacity" Value="0.24"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <Border x:Name="Tint" Background="{TemplateBinding Background}"
+                                    CornerRadius="{TemplateBinding CornerRadius}" Opacity="0.08"/>
+                            <ContentPresenter Content="{TemplateBinding Content}"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Page.Resources>
 
     <Grid Background="Transparent" RequestedTheme="Dark"
           AllowDrop="True" DragOver="OnDragOver" DragLeave="OnDragLeave" Drop="OnDrop">
 
         <Grid.RowDefinitions>
-            <RowDefinition Height="84"/>
+            <RowDefinition x:Name="HomeHeaderRow" Height="84"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="10"/>
         </Grid.RowDefinitions>
+
+        <Rectangle x:Name="ThemeWash" Grid.RowSpan="3" IsHitTestVisible="False"/>
+
+        <Grid x:Name="MechaControlDeck" Visibility="Collapsed" IsHitTestVisible="False"
+              HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10,2,0,0" Height="27">
+            <Path Data="M0,8 L8,0 H163 L174,10 V18 L165,26 H0 Z" Stroke="#FF647887" StrokeThickness="1"
+                  Fill="{StaticResource LauncherPageWorkSurface}"/>
+            <Path Data="M0,8 L8,0 H71 L65,4 H11 L4,11 V21 H0 Z" Fill="#FFD6DEE0"/>
+            <Path Data="M130,24 H164 L168,20 H134 Z" Fill="#FFE18658"/>
+            <StackPanel Margin="11,4,13,4" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <TextBlock x:Name="MechaDeckTitle" Text="机甲装备" Foreground="{StaticResource LauncherPageInk}" FontSize="12"
+                           FontWeight="SemiBold" CharacterSpacing="40"/>
+                <Rectangle x:Name="MechaGamepadLight" Width="5" Height="5" VerticalAlignment="Center" Fill="#FF819399"/>
+                <TextBlock x:Name="MechaGamepadText" Text="手柄未连接" Foreground="{StaticResource LauncherPageMutedInk}"
+                           VerticalAlignment="Center" FontSize="10"/>
+            </StackPanel>
+        </Grid>
 
         <!-- 旧版启动器顶栏已停用（时钟/状态图标/搜索/编辑入口），由顶栏2 接管 -->
         <Grid Grid.Row="0" Padding="20,12" Visibility="Collapsed">
@@ -156,10 +208,9 @@
         <!-- 磁贴区：滚动画布铺满整页；抽屉面板悬浮在磁贴区底部，不再单独占一行、不挤压磁贴布局 -->
         <Grid x:Name="TileArea" Grid.Row="1">
 
-            <!-- 磁贴画布：ScrollViewer + Canvas 手动布局（靠上排布，从上往下）。
-                 副页切换：LT/RT 时整块画布沿切换方向滑出、换页后反向滑入（TranslateTransform 由 SwitchPage 驱动） -->
+            <!-- 普通磁贴按视口分页；编辑态的添加格在满页时仍可向下滚到。 -->
             <ScrollViewer x:Name="TileScroll" Grid.Row="0" Padding="12,0"
-                          VerticalAlignment="Top" HorizontalAlignment="Stretch"
+                          VerticalAlignment="Stretch" HorizontalAlignment="Stretch"
                           HorizontalContentAlignment="Left" VerticalContentAlignment="Top"
                           VerticalScrollMode="Auto" HorizontalScrollMode="Disabled"
                           ViewChanged="OnMascotTileViewChanged"
@@ -172,11 +223,6 @@
                         MinWidth="{Binding ViewportWidth, ElementName=TileScroll}"
                         MinHeight="{Binding ActualHeight, ElementName=TileScroll}"/>
             </ScrollViewer>
-
-            <!-- 副页页码指示：底部中央圆点，数量=主页页数、当前页高亮（LayoutPageDots 重建；仅一页时隐藏） -->
-            <StackPanel x:Name="PageDots" Grid.Row="0" Orientation="Horizontal"
-                        HorizontalAlignment="Center" VerticalAlignment="Bottom"
-                        Margin="0,0,0,8" IsHitTestVisible="False" Visibility="Collapsed"/>
 
             <!-- 磁贴抽屉：固定在主页下方的独立区域，宽度随窗口自适应铺满；内容（标签条 + 内层磁贴）由
                  MainPage.RenderDrawerPanel 代码构建；无抽屉组件时折叠隐藏，不占高度。
@@ -228,13 +274,7 @@
             <Border x:Name="HomeHintPlate" VerticalAlignment="Bottom" HorizontalAlignment="Right"
                     Margin="0,0,0,18" Padding="10,6" CornerRadius="12" MinHeight="36"
                     Loaded="OnHomeHintLoaded" SizeChanged="OnHomeHintSizeChanged"
-                    BorderBrush="#30FFFFFF" BorderThickness="1">
-                <Border.Background>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#C7232630" Offset="0"/>
-                        <GradientStop Color="#DF17191F" Offset="1"/>
-                    </LinearGradientBrush>
-                </Border.Background>
+                    BorderThickness="1">
                 <StackPanel x:Name="HomeHintDynamicHost" Orientation="Horizontal"
                             VerticalAlignment="Center" Spacing="7">
                     <StackPanel.RenderTransform>
@@ -249,16 +289,24 @@
             </Border>
         </Grid>
 
+        <Button x:Name="HomeAddWhenFull" Grid.Row="0" Visibility="Collapsed" Click="OnHomeAddWhenFull"
+                HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,3,12,0" Padding="7,1"
+                MinHeight="21" IsTabStop="False" AllowFocusOnInteraction="False"
+                Background="{StaticResource LauncherPopupBackground}" Foreground="{StaticResource LauncherPageInk}"
+                BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                AutomationProperties.Name="添加磁贴">
+            <FontIcon Glyph="&#xE710;" FontSize="11"/>
+        </Button>
+
 
         <!-- 通用按键帮助：首次进入或按设置磁贴的 Y 时，底部中央临时展示。 -->
         <Border x:Name="HomeHintHelp" Grid.Row="0" Grid.RowSpan="3" Visibility="Collapsed"
                 MaxWidth="{Binding ActualWidth, ElementName=TileArea}"
-                HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12,0,12,34"
+                HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12,0,12,36"
                 Padding="10,4" CornerRadius="10" BorderThickness="1" IsHitTestVisible="False"
-                Background="#EF232630" BorderBrush="#30FFFFFF"
                 AutomationProperties.Name="手柄帮助。方向键选择，X 添加，L3 编辑，B 收起。">
             <Viewbox Stretch="Uniform" StretchDirection="DownOnly">
-                <StackPanel Orientation="Horizontal" Spacing="8">
+                <StackPanel x:Name="HomeHintHelpHost" Orientation="Horizontal" Spacing="8">
                     <ctl:GamepadHintBar BadgeScale="0.7" Highlight="True" KeycapStyle="True" TextScale="1.45" Hints="DPAD:选择"/>
                     <ctl:GamepadHintBar BadgeScale="0.7" Highlight="True" KeycapStyle="True" TextScale="1.45" Hints="X:添加"/>
                     <ctl:GamepadHintBar BadgeScale="0.7" Highlight="True" KeycapStyle="True" TextScale="1.45" Hints="L3:编辑"/>
@@ -267,15 +315,49 @@
             </Viewbox>
         </Border>
 
+        <!-- 仅底部窄带常驻感应，翻页提示显示时浮在磁贴区上方。 -->
+        <Grid x:Name="HomePageNavigationZone" Grid.Row="1" Grid.RowSpan="2" MinWidth="142"
+              HorizontalAlignment="Center" VerticalAlignment="Bottom" Visibility="Collapsed"
+              PointerEntered="OnHomePageNavigationEntered" PointerExited="OnHomePageNavigationExited">
+            <Border Height="10" VerticalAlignment="Bottom" Background="Transparent"
+                    Tapped="OnHomePageNavigationEdgeTapped"/>
+            <Border x:Name="HomePageNavigation" Visibility="Collapsed" Margin="0,0,0,2"
+                    Padding="3" BorderThickness="1" CornerRadius="10">
+                <Grid ColumnSpacing="3">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="44"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="44"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="PreviousHomePageButton" Style="{StaticResource HomePageButtonStyle}" Click="OnPreviousHomePage"
+                            AutomationProperties.Name="上一页" AutomationProperties.AcceleratorKey="LT">
+                        <StackPanel Orientation="Horizontal" Spacing="3">
+                            <FontIcon x:Name="PreviousHomePageArrow" Glyph="&#xE76B;" FontSize="9"/>
+                            <ctl:GamepadHintBar x:Name="PreviousHomePageHint" BadgeScale="0.72" Hints="LT"/>
+                        </StackPanel>
+                    </Button>
+                    <TextBlock x:Name="HomePagePosition" Grid.Column="1" MinWidth="40" FontSize="11"
+                               TextAlignment="Center" VerticalAlignment="Center"/>
+                    <Button x:Name="NextHomePageButton" Grid.Column="2" Style="{StaticResource HomePageButtonStyle}" Click="OnNextHomePage"
+                            AutomationProperties.Name="下一页" AutomationProperties.AcceleratorKey="RT">
+                        <StackPanel Orientation="Horizontal" Spacing="3">
+                            <ctl:GamepadHintBar x:Name="NextHomePageHint" BadgeScale="0.72" Hints="RT"/>
+                            <FontIcon x:Name="NextHomePageArrow" Glyph="&#xE76C;" FontSize="9"/>
+                        </StackPanel>
+                    </Button>
+                </Grid>
+            </Border>
+        </Grid>
+
         <!-- 添加方式选择遮罩：X 键 / 编辑模式"添加磁贴"弹出，三选一（自定义 / 小组件 / 副页块），手柄可操作。
              玻璃质感面板 + 强调色图标徽章；选中项用强调色描边 + 底色高亮（见 UpdateChoiceCursor） -->
         <Grid x:Name="ChoiceOverlay" Grid.Row="0" Grid.RowSpan="3" Visibility="Collapsed">
             <!-- 遮罩层：点击空白处关闭 -->
-            <Border x:Name="ChoiceMask" Background="#C00A0C10"/>
+            <Border x:Name="ChoiceMask" Background="{StaticResource LauncherPopupMask}"/>
 
             <Border x:Name="ChoicePanel" HorizontalAlignment="Center" VerticalAlignment="Center"
                     CornerRadius="16" Padding="20,20,20,0"
-                    Background="#E6242424" BorderBrush="#33FFFFFF" BorderThickness="1.5"
+                    Background="{StaticResource ComboBoxDropDownBackground}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.5"
                     RenderTransformOrigin="0.5,0.5">
                 <Border.RenderTransform>
                     <ScaleTransform x:Name="ChoicePanelScale" ScaleX="1" ScaleY="1"/>
@@ -283,48 +365,48 @@
                 <StackPanel Width="292" Spacing="12">
                     <!-- 标题：加号徽章 + 标题（与主页编辑模式的"添加磁贴"入口同一视觉语言） -->
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10" Margin="0,0,0,6">
-                        <Border Width="26" Height="26" CornerRadius="8" Background="#2A4CC2FF" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE710;" FontSize="13" Foreground="#4CC2FF"/>
+                        <Border Width="26" Height="26" CornerRadius="8" Background="{StaticResource LauncherPageAccentTint}" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE710;" FontSize="13" Foreground="{StaticResource LauncherPageAccent}"/>
                         </Border>
                         <TextBlock Text="添加" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"/>
                     </StackPanel>
 
-                    <Border x:Name="ChoiceCustom" CornerRadius="12" Background="#14FFFFFF"
-                            BorderBrush="#26FFFFFF" BorderThickness="1.5" Padding="14,12">
+                    <Border x:Name="ChoiceCustom" CornerRadius="12" Background="{StaticResource LauncherPageSurface}"
+                            BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.5" Padding="14,12">
                         <StackPanel Orientation="Horizontal" Spacing="12">
-                            <Border Width="34" Height="34" CornerRadius="10" Background="#2A4CC2FF" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE70F;" FontSize="16" Foreground="#4CC2FF"/>
+                            <Border Width="34" Height="34" CornerRadius="10" Background="{StaticResource LauncherPageAccentTint}" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE70F;" FontSize="16" Foreground="{StaticResource LauncherPageAccent}"/>
                             </Border>
                             <StackPanel VerticalAlignment="Center" Spacing="1">
                                 <TextBlock Text="自定义" FontSize="16" FontWeight="SemiBold"/>
-                                <TextBlock Text="快捷方式 / 程序 / 网站 / 文件夹" FontSize="11.5" Opacity="0.65"/>
+                                <TextBlock Text="快捷方式 / 程序 / 网站 / 文件夹" FontSize="11.5" Foreground="{StaticResource LauncherPageMutedInk}"/>
                             </StackPanel>
                         </StackPanel>
                     </Border>
 
-                    <Border x:Name="ChoiceWidget" CornerRadius="12" Background="#14FFFFFF"
-                            BorderBrush="#26FFFFFF" BorderThickness="1.5" Padding="14,12">
+                    <Border x:Name="ChoiceWidget" CornerRadius="12" Background="{StaticResource LauncherPageSurface}"
+                            BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.5" Padding="14,12">
                         <StackPanel Orientation="Horizontal" Spacing="12">
-                            <Border Width="34" Height="34" CornerRadius="10" Background="#2A4CC2FF" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE71D;" FontSize="16" Foreground="#4CC2FF"/>
+                            <Border Width="34" Height="34" CornerRadius="10" Background="{StaticResource LauncherPageAccentTint}" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE71D;" FontSize="16" Foreground="{StaticResource LauncherPageAccent}"/>
                             </Border>
                             <StackPanel VerticalAlignment="Center" Spacing="1">
                                 <TextBlock Text="小组件" FontSize="16" FontWeight="SemiBold"/>
-                                <TextBlock Text="音乐播放器等可交互磁贴" FontSize="11.5" Opacity="0.65"/>
+                                <TextBlock Text="音乐播放器等可交互磁贴" FontSize="11.5" Foreground="{StaticResource LauncherPageMutedInk}"/>
                             </StackPanel>
                         </StackPanel>
                     </Border>
 
                     <!-- 副页块：新增一块可 LT/RT 切换的主页（可加多个） -->
-                    <Border x:Name="ChoiceSubPage" CornerRadius="12" Background="#14FFFFFF"
-                            BorderBrush="#26FFFFFF" BorderThickness="1.5" Padding="14,12">
+                    <Border x:Name="ChoiceSubPage" CornerRadius="12" Background="{StaticResource LauncherPageSurface}"
+                            BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.5" Padding="14,12">
                         <StackPanel Orientation="Horizontal" Spacing="12">
-                            <Border Width="34" Height="34" CornerRadius="10" Background="#2A4CC2FF" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE7C4;" FontSize="16" Foreground="#4CC2FF"/>
+                            <Border Width="34" Height="34" CornerRadius="10" Background="{StaticResource LauncherPageAccentTint}" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE7C4;" FontSize="16" Foreground="{StaticResource LauncherPageAccent}"/>
                             </Border>
                             <StackPanel VerticalAlignment="Center" Spacing="1">
                                 <TextBlock Text="副页块" FontSize="16" FontWeight="SemiBold"/>
-                                <TextBlock Text="新增一块可 LT/RT 切换的主页" FontSize="11.5" Opacity="0.65"/>
+                                <TextBlock Text="新增一块可 LT/RT 切换的主页" FontSize="11.5" Foreground="{StaticResource LauncherPageMutedInk}"/>
                             </StackPanel>
                         </StackPanel>
                     </Border>
@@ -332,22 +414,22 @@
                     <!-- 触屏：图标行贴住面板底边，图标放大后可点按（DPAD=切换，A=确认，B=取消） -->
                     <ctl:GamepadHintBar x:Name="ChoiceHintBar" TouchMode="True" CapsuleChips="True"
                                         HorizontalAlignment="Center" Margin="0,8,0,0"
-                                        Hints="DPAD:选择|A:确认|B:取消"/>
+                                        Hints="DPAD:选择|A:确认|B:取消" UseLauncherTheme="True"/>
                 </StackPanel>
             </Border>
         </Grid>
 
         <!-- 抽屉改名遮罩：抽屉层 R3 / 双击抽屉标签 打开 —— 只改"当前抽屉"的名字（A/Enter 确认，B/Esc 取消） -->
         <Grid x:Name="RenameOverlay" Grid.Row="0" Grid.RowSpan="3" Visibility="Collapsed">
-            <Border x:Name="RenameMask" Background="#C00A0C10"/>
+            <Border x:Name="RenameMask" Background="{StaticResource LauncherPopupMask}"/>
 
             <Border HorizontalAlignment="Center" VerticalAlignment="Center"
                     CornerRadius="16" Padding="20,18,20,0"
-                    Background="#E6242424" BorderBrush="#33FFFFFF" BorderThickness="1.5">
+                    Background="{StaticResource ComboBoxDropDownBackground}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.5">
                 <StackPanel Width="292" Spacing="12">
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10" Margin="0,0,0,4">
-                        <Border Width="26" Height="26" CornerRadius="8" Background="#2A4CC2FF" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE8F1;" FontSize="13" Foreground="#4CC2FF"/>
+                        <Border Width="26" Height="26" CornerRadius="8" Background="{StaticResource LauncherPageAccentTint}" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE8F1;" FontSize="13" Foreground="{StaticResource LauncherPageAccent}"/>
                         </Border>
                         <TextBlock x:Name="RenameTitle" Text="抽屉名称" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"/>
                     </StackPanel>
@@ -355,7 +437,7 @@
                              PlaceholderText="抽屉名称" KeyDown="OnRenameBoxKeyDown"/>
                     <!-- 触屏：图标行贴住面板底边，放大后的 A/B 图标可直接点按确认/取消 -->
                     <ctl:GamepadHintBar x:Name="RenameHintBar" TouchMode="True" CapsuleChips="True"
-                                        HorizontalAlignment="Center" Margin="0,8,0,0" Hints="A:确认|B:取消"/>
+                                        HorizontalAlignment="Center" Margin="0,8,0,0" Hints="A:确认|B:取消" UseLauncherTheme="True"/>
                 </StackPanel>
             </Border>
         </Grid>
@@ -363,18 +445,12 @@
         <!-- 电源菜单遮罩：电源磁贴 A/点击打开 —— 手机电源菜单风格（深色玻璃卡 + 纵向操作列表）。
              DPAD 选择、A 执行、B/点空白取消；点击某一项直接执行（选中项强调色描边高亮） -->
         <Grid x:Name="PowerOverlay" Grid.Row="0" Grid.RowSpan="3" Visibility="Collapsed">
-            <Border x:Name="PowerMask" Background="#D80A0C10"/>
+            <Border x:Name="PowerMask" Background="{StaticResource LauncherPopupMask}"/>
 
             <Border x:Name="PowerPanel" HorizontalAlignment="Center" VerticalAlignment="Center"
                     CornerRadius="24" Padding="18,20,18,0"
-                    BorderBrush="#2EFFFFFF" BorderThickness="1.2"
+                    BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.2" Background="{StaticResource ComboBoxDropDownBackground}"
                     RenderTransformOrigin="0.5,0.5">
-                <Border.Background>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0.35,1">
-                        <GradientStop Color="#F22A2E36" Offset="0"/>
-                        <GradientStop Color="#F21A1D23" Offset="1"/>
-                    </LinearGradientBrush>
-                </Border.Background>
                 <Border.RenderTransform>
                     <CompositeTransform x:Name="PowerPanelTransform" ScaleX="1" ScaleY="1"/>
                 </Border.RenderTransform>
@@ -383,21 +459,21 @@
                     <!-- 标题：红色电源徽章 + 标题/说明 -->
                     <StackPanel Orientation="Horizontal" Spacing="12" Margin="2,0,0,6">
                         <Border Width="44" Height="44" CornerRadius="22" Background="#26FF5B5B" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE7E8;" FontSize="20" Foreground="#FF6B6B"/>
+                            <FontIcon Glyph="&#xE7E8;" FontSize="20" Foreground="{StaticResource LauncherPageDanger}"/>
                         </Border>
                         <StackPanel VerticalAlignment="Center" Spacing="1">
                             <TextBlock Text="电源" FontSize="21" FontWeight="SemiBold"/>
-                            <TextBlock Text="选择要执行的操作" FontSize="12" Opacity="0.55"/>
+                            <TextBlock Text="选择要执行的操作" FontSize="12" Foreground="{StaticResource LauncherPageMutedInk}"/>
                         </StackPanel>
                     </StackPanel>
 
                     <!-- 注销 -->
                     <Border x:Name="PowerSignOut" Height="52" CornerRadius="14" Padding="14,0"
-                            Background="#14FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1.5">
+                            Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.5">
                         <Grid>
                             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                <Border Width="32" Height="32" CornerRadius="10" Background="#266FA8FF">
-                                    <FontIcon Glyph="&#xE77B;" FontSize="15" Foreground="#6FA8FF"/>
+                                <Border Width="32" Height="32" CornerRadius="10" Background="{StaticResource LauncherPageAccentTint}">
+                                    <FontIcon Glyph="&#xE77B;" FontSize="15" Foreground="{StaticResource LauncherPageAccent}"/>
                                 </Border>
                                 <TextBlock Text="注销" FontSize="16" VerticalAlignment="Center"/>
                             </StackPanel>
@@ -408,11 +484,11 @@
 
                     <!-- 睡眠 -->
                     <Border x:Name="PowerSleep" Height="52" CornerRadius="14" Padding="14,0"
-                            Background="#14FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1.5">
+                            Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.5">
                         <Grid>
                             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                <Border Width="32" Height="32" CornerRadius="10" Background="#269B7DFF">
-                                    <FontIcon Glyph="&#xE708;" FontSize="15" Foreground="#B9A2FF"/>
+                                <Border Width="32" Height="32" CornerRadius="10" Background="{StaticResource LauncherPageAccentTint}">
+                                    <FontIcon Glyph="&#xE708;" FontSize="15" Foreground="{StaticResource LauncherPageAccent}"/>
                                 </Border>
                                 <TextBlock Text="睡眠" FontSize="16" VerticalAlignment="Center"/>
                             </StackPanel>
@@ -423,11 +499,11 @@
 
                     <!-- 休眠 -->
                     <Border x:Name="PowerHibernate" Height="52" CornerRadius="14" Padding="14,0"
-                            Background="#14FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1.5">
+                            Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.5">
                         <Grid>
                             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                <Border Width="32" Height="32" CornerRadius="10" Background="#264CC2FF">
-                                    <FontIcon Glyph="&#xE769;" FontSize="15" Foreground="#4CC2FF"/>
+                                <Border Width="32" Height="32" CornerRadius="10" Background="{StaticResource LauncherPageAccentTint}">
+                                    <FontIcon Glyph="&#xE769;" FontSize="15" Foreground="{StaticResource LauncherPageAccent}"/>
                                 </Border>
                                 <TextBlock Text="休眠" FontSize="16" VerticalAlignment="Center"/>
                             </StackPanel>
@@ -438,11 +514,11 @@
 
                     <!-- 重启 -->
                     <Border x:Name="PowerRestart" Height="52" CornerRadius="14" Padding="14,0"
-                            Background="#14FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1.5">
+                            Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.5">
                         <Grid>
                             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                                 <Border Width="32" Height="32" CornerRadius="10" Background="#26FFC15E">
-                                    <FontIcon Glyph="&#xE72C;" FontSize="15" Foreground="#FFC15E"/>
+                                    <FontIcon Glyph="&#xE72C;" FontSize="15" Foreground="{StaticResource LauncherPageWarning}"/>
                                 </Border>
                                 <TextBlock Text="重启" FontSize="16" VerticalAlignment="Center"/>
                             </StackPanel>
@@ -453,11 +529,11 @@
 
                     <!-- 关机 -->
                     <Border x:Name="PowerShutdown" Height="52" CornerRadius="14" Padding="14,0"
-                            Background="#14FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1.5">
+                            Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.5">
                         <Grid>
                             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                                 <Border Width="32" Height="32" CornerRadius="10" Background="#26FF5B5B">
-                                    <FontIcon Glyph="&#xE7E8;" FontSize="15" Foreground="#FF6B6B"/>
+                                    <FontIcon Glyph="&#xE7E8;" FontSize="15" Foreground="{StaticResource LauncherPageDanger}"/>
                                 </Border>
                                 <TextBlock Text="关机" FontSize="16" VerticalAlignment="Center"/>
                             </StackPanel>
@@ -469,7 +545,7 @@
                     <!-- 触屏：图标行贴住面板底边，图标放大后可点按（DPAD=切换，A=执行，B=取消） -->
                     <ctl:GamepadHintBar x:Name="PowerHintBar" TouchMode="True" CapsuleChips="True"
                                         HorizontalAlignment="Center" Margin="0,8,0,0"
-                                        Hints="DPAD:选择|A:执行|B:取消"/>
+                                        Hints="DPAD:选择|A:执行|B:取消" UseLauncherTheme="True"/>
                 </StackPanel>
             </Border>
         </Grid>
@@ -477,19 +553,13 @@
         <!-- 性能控制遮罩：性能控制磁贴 A/点击打开 —— Windows 电源模式三档 + 锁帧/功耗/CPU/核心设置。
              触屏改动控件即刻生效；手柄改动先标记“待应用”，按 A 统一应用，B/Y 关闭 -->
         <Grid x:Name="PerformanceOverlay" Grid.Row="0" Grid.RowSpan="3" Visibility="Collapsed">
-            <Border x:Name="PerformanceMask" Background="#D80A0C10"/>
+            <Border x:Name="PerformanceMask" Background="{StaticResource LauncherPopupMask}"/>
 
             <Border x:Name="PerformancePanel" HorizontalAlignment="Center" VerticalAlignment="Center"
                     XYFocusKeyboardNavigation="Disabled"
                     CornerRadius="24" Padding="18,20,18,14"
-                    BorderBrush="#2EFFFFFF" BorderThickness="1.2"
+                    BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.2" Background="{StaticResource ComboBoxDropDownBackground}"
                     RenderTransformOrigin="0.5,0.5">
-                <Border.Background>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0.35,1">
-                        <GradientStop Color="#F22A2E36" Offset="0"/>
-                        <GradientStop Color="#F21A1D23" Offset="1"/>
-                    </LinearGradientBrush>
-                </Border.Background>
                 <Border.RenderTransform>
                     <CompositeTransform x:Name="PerformancePanelTransform" ScaleX="1" ScaleY="1"/>
                 </Border.RenderTransform>
@@ -509,18 +579,18 @@
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
                         <StackPanel Orientation="Horizontal" Spacing="12">
-                            <Border Width="42" Height="42" CornerRadius="21" Background="#26FF9A4D" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE945;" FontSize="19" Foreground="#FFB366"/>
+                            <Border Width="42" Height="42" CornerRadius="21" Background="{StaticResource LauncherPageAccentTint}" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE945;" FontSize="19" Foreground="{StaticResource LauncherPageWarning}"/>
                             </Border>
                             <StackPanel VerticalAlignment="Center" Spacing="1">
                                 <TextBlock Text="性能控制" FontSize="21" FontWeight="SemiBold"/>
-                                <TextBlock Text="电源方案与处理器性能设置" FontSize="11.5" Opacity="0.5"/>
+                                <TextBlock Text="电源方案与处理器性能设置" FontSize="11.5" Foreground="{StaticResource LauncherPageMutedInk}"/>
                             </StackPanel>
                         </StackPanel>
                         <Border Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="10"
-                                Background="#14FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1" Padding="8,4">
+                                Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" Padding="8,4">
                             <TextBlock x:Name="PerfDeviceText" Text="—" FontSize="10.5" FontWeight="SemiBold"
-                                       Foreground="#FFB366" VerticalAlignment="Center"
+                                       Foreground="{StaticResource LauncherPageWarning}" VerticalAlignment="Center"
                                        MaxWidth="180" TextTrimming="CharacterEllipsis"/>
                         </Border>
                     </Grid>
@@ -529,8 +599,8 @@
                     <ScrollViewer x:Name="PerfSettingsScroll" Grid.Row="1"
                                   VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Spacing="10" Margin="0,0,10,0">
-                            <Border CornerRadius="12" Background="#1A000000" Padding="12,8"
-                                    BorderBrush="#12FFFFFF" BorderThickness="1">
+                            <Border CornerRadius="12" Background="{StaticResource LauncherPageSurface}" Padding="12,8"
+                                    BorderBrush="{StaticResource LauncherPageSurface}" BorderThickness="1">
                                 <StackPanel Spacing="6">
                                     <TextBlock Text="设备状态" FontSize="12" FontWeight="Bold" Opacity="0.8"/>
                                     <Grid ColumnSpacing="8" RowSpacing="10">
@@ -545,39 +615,39 @@
                                             <RowDefinition Height="Auto"/>
                                         </Grid.RowDefinitions>
                                         <StackPanel Spacing="3">
-                                            <TextBlock Text="CPU 功耗" FontSize="10.5" FontWeight="SemiBold" Opacity="0.62"/>
+                                            <TextBlock Text="CPU 功耗" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageMutedInk}"/>
                                             <TextBlock x:Name="PerfTelemetryPower" Text="—" FontSize="14" FontWeight="SemiBold" FontFamily="Consolas"/>
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Spacing="3">
-                                            <TextBlock Text="CPU 温度" FontSize="10.5" FontWeight="SemiBold" Opacity="0.62"/>
+                                            <TextBlock Text="CPU 温度" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageMutedInk}"/>
                                             <TextBlock x:Name="PerfTelemetryCpuTemp" Text="—" FontSize="14" FontWeight="SemiBold" FontFamily="Consolas"/>
                                         </StackPanel>
                                         <StackPanel Grid.Column="2" Spacing="3">
-                                            <TextBlock Text="CPU 频率" FontSize="10.5" FontWeight="SemiBold" Opacity="0.62"/>
+                                            <TextBlock Text="CPU 频率" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageMutedInk}"/>
                                             <TextBlock x:Name="PerfTelemetryCpuFreq" Text="—" FontSize="14" FontWeight="SemiBold" FontFamily="Consolas"/>
                                         </StackPanel>
-                                        <StackPanel Grid.Column="3" Spacing="3" ToolTipService.ToolTip="系统可用物理核心数，不代表游戏 CPU Sets 限制或瞬时活跃核心数">
-                                            <TextBlock Text="核心数量" FontSize="10.5" FontWeight="SemiBold" Opacity="0.62"/>
+                                        <StackPanel Grid.Column="3" Spacing="3">
+                                            <TextBlock Text="核心数量" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageMutedInk}"/>
                                             <TextBlock x:Name="PerfTelemetryCores" Text="—" FontSize="14" FontWeight="SemiBold" FontFamily="Consolas"/>
                                         </StackPanel>
                                         <StackPanel Grid.Row="1" Spacing="3">
-                                            <TextBlock Text="GPU 功耗" FontSize="10.5" FontWeight="SemiBold" Opacity="0.62"/>
+                                            <TextBlock Text="GPU 功耗" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageMutedInk}"/>
                                             <TextBlock x:Name="PerfTelemetryGpuPower" Text="—" FontSize="14" FontWeight="SemiBold" FontFamily="Consolas"/>
                                         </StackPanel>
                                         <StackPanel Grid.Row="1" Grid.Column="1" Spacing="3">
-                                            <TextBlock Text="GPU 温度" FontSize="10.5" FontWeight="SemiBold" Opacity="0.62"/>
+                                            <TextBlock Text="GPU 温度" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageMutedInk}"/>
                                             <TextBlock x:Name="PerfTelemetryGpuTemp" Text="—" FontSize="14" FontWeight="SemiBold" FontFamily="Consolas"/>
                                         </StackPanel>
                                         <StackPanel Grid.Row="1" Grid.Column="2" Spacing="3">
-                                            <TextBlock Text="GPU 频率" FontSize="10.5" FontWeight="SemiBold" Opacity="0.62"/>
+                                            <TextBlock Text="GPU 频率" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageMutedInk}"/>
                                             <TextBlock x:Name="PerfTelemetryGpuFreq" Text="—" FontSize="14" FontWeight="SemiBold" FontFamily="Consolas"/>
                                         </StackPanel>
                                         <StackPanel Grid.Row="1" Grid.Column="3" Spacing="3">
-                                            <TextBlock x:Name="PerfTelemetryBatteryLabel" Text="电池功耗" FontSize="10.5" FontWeight="SemiBold" Opacity="0.62"/>
+                                            <TextBlock x:Name="PerfTelemetryBatteryLabel" Text="电池功耗" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageMutedInk}"/>
                                             <TextBlock x:Name="PerfTelemetryBatteryPower" Text="—" FontSize="14" FontWeight="SemiBold" FontFamily="Consolas"/>
                                         </StackPanel>
                                     </Grid>
-                                    <TextBlock x:Name="PerfTelemetryHint" Text="正在读取设备传感器…" FontSize="10" Opacity="0.45" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="PerfTelemetryHint" Text="正在读取设备传感器…" FontSize="10" Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Border>
 
@@ -585,32 +655,32 @@
                             <StackPanel Orientation="Horizontal" Spacing="6" Margin="4,0,0,0"
                                         VerticalAlignment="Center">
                                 <Border Width="3" Height="16" CornerRadius="1.5" Background="#FF9A4D" VerticalAlignment="Center"/>
-                                <TextBlock Text="电源模式" FontSize="15" Opacity="0.6" FontWeight="SemiBold" CharacterSpacing="40"
+                                <TextBlock Text="电源模式" FontSize="15" Foreground="{StaticResource LauncherPageMutedInk}" FontWeight="SemiBold" CharacterSpacing="40"
                                            VerticalAlignment="Center"/>
                                 <StackPanel Orientation="Horizontal" Spacing="5" Margin="4,0,0,0"
                                             VerticalAlignment="Center">
                                     <Border x:Name="PerfAcBadge" Width="24" Height="22" CornerRadius="7"
-                                            Background="#3366E08A" BorderBrush="#1FFFFFFF" BorderThickness="1"
-                                            Visibility="Collapsed" ToolTipService.ToolTip="已接电源">
+                                            Background="#3366E08A" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                            Visibility="Collapsed">
                                         <Viewbox Width="13" Height="13" HorizontalAlignment="Center" VerticalAlignment="Center">
                                             <Canvas Width="24" Height="24">
                                                 <!-- 插脚 -->
-                                                <Path Stroke="#66E08A" StrokeThickness="2"
+                                                <Path Stroke="{StaticResource LauncherPageSuccess}" StrokeThickness="2"
                                                       StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                                       Data="M8.6,2.8 V6.2 M15.4,2.8 V6.2"/>
                                                 <!-- 插头主体（下半圆收底） -->
-                                                <Path Fill="#66E08A" Data="M7,6.2 H17 V11 A5,5 0 0 1 7,11 Z"/>
+                                                <Path Fill="{StaticResource LauncherPageSuccess}" Data="M7,6.2 H17 V11 A5,5 0 0 1 7,11 Z"/>
                                                 <!-- 线缆 -->
-                                                <Path Stroke="#66E08A" StrokeThickness="2"
+                                                <Path Stroke="{StaticResource LauncherPageSuccess}" StrokeThickness="2"
                                                       StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                                       Data="M12,16 V21.2"/>
                                             </Canvas>
                                         </Viewbox>
                                     </Border>
                                     <Border x:Name="PerfBatteryBadge" Width="24" Height="22" CornerRadius="7"
-                                            Background="#14FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1"
-                                            Visibility="Collapsed" ToolTipService.ToolTip="电池供电">
-                                        <FontIcon x:Name="PerfBatteryIcon" Glyph="&#xE850;" FontSize="12" Foreground="#55FFFFFF"/>
+                                            Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                            Visibility="Collapsed">
+                                        <FontIcon x:Name="PerfBatteryIcon" Glyph="&#xE850;" FontSize="12" Foreground="{StaticResource LauncherPageMutedInk}"/>
                                     </Border>
                                 </StackPanel>
                             </StackPanel>
@@ -624,33 +694,33 @@
 
                                 <!-- 最佳能效：右上圆点=系统当前生效；待应用=已选中但尚未按 A 应用 -->
                                 <Border x:Name="PerfEco" CornerRadius="12" Padding="10,8"
-                                        Background="#14FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1.5">
+                                        Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.5">
                                     <Grid>
                                         <StackPanel Spacing="4">
                                             <Border Width="24" Height="24" CornerRadius="8" Background="#3366E08A"
                                                     BorderBrush="#5566E08A" BorderThickness="1" HorizontalAlignment="Left">
                                                 <!-- 叶片：能效 / 省电 -->
-                                                <Path Fill="#66E08A" Stretch="Uniform" Width="13" Height="13"
+                                                <Path Fill="{StaticResource LauncherPageSuccess}" Stretch="Uniform" Width="13" Height="13"
                                                       HorizontalAlignment="Center" VerticalAlignment="Center"
                                                       Data="M20,4 C10.5,4 4.5,9.5 4.5,16.5 C4.5,17.7 4.7,18.7 5,19.5 C12.2,19.5 20,14 20,4 Z"/>
                                             </Border>
                                             <TextBlock Text="最佳能效" FontSize="13" FontWeight="SemiBold"/>
                                             <StackPanel Orientation="Horizontal" Spacing="4">
                                                 <Border Background="#1F66E08A" CornerRadius="5" Padding="6,1" HorizontalAlignment="Left">
-                                                    <TextBlock x:Name="PerfEcoBadge" Text="省电优先" FontSize="9.5" Foreground="#66E08A"/>
+                                                    <TextBlock x:Name="PerfEcoBadge" Text="省电优先" FontSize="9.5" Foreground="{StaticResource LauncherPageSuccess}"/>
                                                 </Border>
                                                 <TextBlock x:Name="PerfEcoPending" Text="待应用" FontSize="9.5"
-                                                           Foreground="#FFB366" VerticalAlignment="Center" Visibility="Collapsed"/>
+                                                           Foreground="{StaticResource LauncherPageWarning}" VerticalAlignment="Center" Visibility="Collapsed"/>
                                             </StackPanel>
                                         </StackPanel>
-                                        <Ellipse x:Name="PerfEcoActive" Width="7" Height="7" Fill="#66E08A"
+                                        <Ellipse x:Name="PerfEcoActive" Width="7" Height="7" Fill="{StaticResource LauncherPageSuccess}"
                                                  HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed"/>
                                     </Grid>
                                 </Border>
 
                                 <!-- 均衡 -->
                                 <Border x:Name="PerfBalanced" Grid.Column="1" CornerRadius="12" Padding="10,8"
-                                        Background="#14FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1.5">
+                                        Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.5">
                                     <Grid>
                                         <StackPanel Spacing="4">
                                             <Border Width="24" Height="24" CornerRadius="8" Background="#337AB8FF"
@@ -658,50 +728,50 @@
                                                 <!-- 调节滑杆：均衡 -->
                                                 <Viewbox Width="13" Height="13" HorizontalAlignment="Center" VerticalAlignment="Center">
                                                     <Canvas Width="24" Height="24">
-                                                        <Path Stroke="#7AB8FF" StrokeThickness="1.8"
+                                                        <Path Stroke="{StaticResource LauncherPageAccent}" StrokeThickness="1.8"
                                                               StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                                               Data="M3.5,8.5 H20.5 M3.5,15.5 H20.5"/>
-                                                        <Path Fill="#7AB8FF" Data="M9,6.2 A2.3,2.3 0 1,1 9,10.8 A2.3,2.3 0 1,1 9,6.2 Z"/>
-                                                        <Path Fill="#7AB8FF" Data="M15,13.2 A2.3,2.3 0 1,1 15,17.8 A2.3,2.3 0 1,1 15,13.2 Z"/>
+                                                        <Path Fill="{StaticResource LauncherPageAccent}" Data="M9,6.2 A2.3,2.3 0 1,1 9,10.8 A2.3,2.3 0 1,1 9,6.2 Z"/>
+                                                        <Path Fill="{StaticResource LauncherPageAccent}" Data="M15,13.2 A2.3,2.3 0 1,1 15,17.8 A2.3,2.3 0 1,1 15,13.2 Z"/>
                                                     </Canvas>
                                                 </Viewbox>
                                             </Border>
                                             <TextBlock Text="平衡" FontSize="13" FontWeight="SemiBold"/>
                                             <StackPanel Orientation="Horizontal" Spacing="4">
                                                 <Border Background="#1F7AB8FF" CornerRadius="5" Padding="6,1" HorizontalAlignment="Left">
-                                                    <TextBlock x:Name="PerfBalancedBadge" Text="均衡运行" FontSize="9.5" Foreground="#7AB8FF"/>
+                                                    <TextBlock x:Name="PerfBalancedBadge" Text="均衡运行" FontSize="9.5" Foreground="{StaticResource LauncherPageAccent}"/>
                                                 </Border>
                                                 <TextBlock x:Name="PerfBalancedPending" Text="待应用" FontSize="9.5"
-                                                           Foreground="#FFB366" VerticalAlignment="Center" Visibility="Collapsed"/>
+                                                           Foreground="{StaticResource LauncherPageWarning}" VerticalAlignment="Center" Visibility="Collapsed"/>
                                             </StackPanel>
                                         </StackPanel>
-                                        <Ellipse x:Name="PerfBalancedActive" Width="7" Height="7" Fill="#7AB8FF"
+                                        <Ellipse x:Name="PerfBalancedActive" Width="7" Height="7" Fill="{StaticResource LauncherPageAccent}"
                                                  HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed"/>
                                     </Grid>
                                 </Border>
 
                                 <!-- 性能 -->
                                 <Border x:Name="PerfPerformance" Grid.Column="2" CornerRadius="12" Padding="10,8"
-                                        Background="#14FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1.5">
+                                        Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.5">
                                     <Grid>
                                         <StackPanel Spacing="4">
                                             <Border Width="24" Height="24" CornerRadius="8" Background="#33FF9A4D"
                                                     BorderBrush="#55FF9A4D" BorderThickness="1" HorizontalAlignment="Left">
                                                 <!-- 闪电：性能 -->
-                                                <Path Fill="#FFB366" Stretch="Uniform" Width="13" Height="13"
+                                                <Path Fill="{StaticResource LauncherPageWarning}" Stretch="Uniform" Width="13" Height="13"
                                                       HorizontalAlignment="Center" VerticalAlignment="Center"
                                                       Data="M13.4,2 L5.6,13.4 H11.2 L10.4,21.8 L18.2,10.4 H12.6 Z"/>
                                             </Border>
                                             <TextBlock Text="最佳性能" FontSize="13" FontWeight="SemiBold"/>
                                             <StackPanel Orientation="Horizontal" Spacing="4">
-                                                <Border Background="#26FF9A4D" CornerRadius="5" Padding="6,1" HorizontalAlignment="Left">
-                                                    <TextBlock x:Name="PerfPerformanceBadge" Text="性能优先" FontSize="9.5" Foreground="#FFB366"/>
+                                                <Border Background="{StaticResource LauncherPageAccentTint}" CornerRadius="5" Padding="6,1" HorizontalAlignment="Left">
+                                                    <TextBlock x:Name="PerfPerformanceBadge" Text="性能优先" FontSize="9.5" Foreground="{StaticResource LauncherPageWarning}"/>
                                                 </Border>
                                                 <TextBlock x:Name="PerfPerformancePending" Text="待应用" FontSize="9.5"
-                                                           Foreground="#FFB366" VerticalAlignment="Center" Visibility="Collapsed"/>
+                                                           Foreground="{StaticResource LauncherPageWarning}" VerticalAlignment="Center" Visibility="Collapsed"/>
                                             </StackPanel>
                                         </StackPanel>
-                                        <Ellipse x:Name="PerfPerformanceActive" Width="7" Height="7" Fill="#FFB366"
+                                        <Ellipse x:Name="PerfPerformanceActive" Width="7" Height="7" Fill="{StaticResource LauncherPageWarning}"
                                                  HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed"/>
                                     </Grid>
                                 </Border>
@@ -725,24 +795,18 @@
                         </StackPanel>
                     </ScrollViewer>
 
-                    <!-- 说明条：独立占一行，透明底 + 细线框，便于识别 -->
-                    <Border Grid.Row="2" Height="52" CornerRadius="12" Background="Transparent"
-                            BorderBrush="#1FFFFFFF" BorderThickness="1" Padding="12,6">
-                        <Grid>
-                            <TextBlock x:Name="PerfControlHelp" FontSize="12" FontWeight="SemiBold" Opacity="0.9"
-                                       TextWrapping="Wrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                            <!-- 面板内状态提示：保存结果/失败原因（主页 toast 会被性能浮层遮住，必须在这里显示） -->
-                            <TextBlock x:Name="PerfStatusText" FontSize="12" FontWeight="SemiBold"
-                                       TextWrapping="Wrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                                       Visibility="Collapsed"/>
-                        </Grid>
+                    <!-- 面板内状态提示：保存结果和失败原因 -->
+                    <Border x:Name="PerfStatusBar" Grid.Row="2" CornerRadius="12" Background="Transparent"
+                            BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" Padding="12,6" Visibility="Collapsed">
+                        <TextBlock x:Name="PerfStatusText" FontSize="12" FontWeight="SemiBold"
+                                   TextWrapping="Wrap" VerticalAlignment="Center"/>
                     </Border>
 
                     <!-- 按键提示：收进面板底部，与内容同宽居中 -->
                     <Border Grid.Row="3" HorizontalAlignment="Center" Margin="0"
-                            Padding="12,2" CornerRadius="10" Background="#1F0A0C10">
+                            Padding="12,2" CornerRadius="10" Background="{StaticResource LauncherPageSurface}">
                         <ctl:GamepadHintBar x:Name="PerformanceHintBar" BadgeScale="0.8"
-                                            Hints="UD:选择|A:应用|RS:调值|B:关闭"/>
+                                            Hints="UD:选择|A:应用|RS:调值|B:关闭" UseLauncherTheme="True"/>
                     </Border>
                 </Grid>
             </Border>
@@ -751,19 +815,19 @@
         <!-- 下载模式遮罩：下载模式磁贴 A/点击打开 —— 先设下载时长与完成动作，进入后熄屏 + 静音 + 整屏纯黑，
              只保留剩余时间 / 当前网速 / 当前时间与两个按钮；「查看下载进度」临时还原屏幕并切回下载页 5 秒 -->
         <Grid x:Name="DownloadOverlay" Grid.Row="0" Grid.RowSpan="3" Visibility="Collapsed"
-              Background="#FF000000" XYFocusKeyboardNavigation="Disabled">
+              XYFocusKeyboardNavigation="Disabled">
 
             <!-- ① 进入前：设定下载时间与完成后的动作 -->
-            <Grid x:Name="DownloadSetupPanel" Padding="24">
+            <Grid x:Name="DownloadSetupPanel" Padding="24" Background="{StaticResource ComboBoxDropDownBackground}">
                 <StackPanel Width="430" Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center">
                     <StackPanel Spacing="4" Margin="0,0,0,10">
                         <TextBlock Text="下载模式" FontSize="30" FontWeight="Bold" CharacterSpacing="60"
                                    HorizontalAlignment="Center"/>
                         <TextBlock Text="先把下载页面切到前台，进入后屏幕会熄灭并静音"
-                                   FontSize="12" Opacity="0.45" TextAlignment="Center" TextWrapping="Wrap"/>
+                                   FontSize="12" Foreground="{StaticResource LauncherPageMutedInk}" TextAlignment="Center" TextWrapping="Wrap"/>
                     </StackPanel>
 
-                    <Border x:Name="DlDurationRow" CornerRadius="16" Padding="18,12" Background="#12FFFFFF"
+                    <Border x:Name="DlDurationRow" CornerRadius="16" Padding="18,12" Background="{StaticResource LauncherPageSurface}"
                             BorderBrush="Transparent" BorderThickness="1.5">
                         <Grid ColumnSpacing="10">
                             <Grid.ColumnDefinitions>
@@ -771,23 +835,23 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <StackPanel Spacing="2" VerticalAlignment="Center">
-                                <TextBlock Text="下载时间" FontSize="12" Opacity="0.55"/>
+                                <TextBlock Text="下载时间" FontSize="12" Foreground="{StaticResource LauncherPageMutedInk}"/>
                                 <TextBlock x:Name="DlDurationText" Text="60 分钟" FontSize="26" FontWeight="SemiBold"/>
                             </StackPanel>
                             <!-- 触屏：− / + 调节下载时长 -->
                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"
                                         HorizontalAlignment="Right" VerticalAlignment="Center">
                                 <Border x:Name="DlDurationMinus" Width="44" Height="40" CornerRadius="10"
-                                        Background="#1FFFFFFF" BorderBrush="Transparent" BorderThickness="1.5"
+                                        Background="{StaticResource LauncherPageBorder}" BorderBrush="Transparent" BorderThickness="1.5"
                                         Tapped="OnDownloadDurationMinusTapped"
-                                        ToolTipService.ToolTip="减少 5 分钟">
+                                        AutomationProperties.Name="减少 5 分钟">
                                     <TextBlock Text="−" FontSize="20" HorizontalAlignment="Center"
                                                VerticalAlignment="Center"/>
                                 </Border>
                                 <Border x:Name="DlDurationPlus" Width="44" Height="40" CornerRadius="10"
-                                        Background="#1FFFFFFF" BorderBrush="Transparent" BorderThickness="1.5"
+                                        Background="{StaticResource LauncherPageBorder}" BorderBrush="Transparent" BorderThickness="1.5"
                                         Tapped="OnDownloadDurationPlusTapped"
-                                        ToolTipService.ToolTip="增加 5 分钟">
+                                        AutomationProperties.Name="增加 5 分钟">
                                     <TextBlock Text="+" FontSize="20" HorizontalAlignment="Center"
                                                VerticalAlignment="Center"/>
                                 </Border>
@@ -795,7 +859,7 @@
                         </Grid>
                     </Border>
 
-                    <Border x:Name="DlActionRow" CornerRadius="16" Padding="18,12" Background="#12FFFFFF"
+                    <Border x:Name="DlActionRow" CornerRadius="16" Padding="18,12" Background="{StaticResource LauncherPageSurface}"
                             BorderBrush="Transparent" BorderThickness="1.5">
                         <Grid ColumnSpacing="10">
                             <Grid.ColumnDefinitions>
@@ -803,29 +867,29 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <StackPanel Spacing="2" VerticalAlignment="Center">
-                                <TextBlock Text="下载完成后" FontSize="12" Opacity="0.55"/>
+                                <TextBlock Text="下载完成后" FontSize="12" Foreground="{StaticResource LauncherPageMutedInk}"/>
                                 <TextBlock x:Name="DlActionText" Text="睡眠" FontSize="26" FontWeight="SemiBold"/>
                             </StackPanel>
                             <!-- 触屏：点击循环切换完成动作 -->
                             <Border x:Name="DlActionSwitch" Grid.Column="1" Width="76" Height="40" CornerRadius="10"
-                                    Background="#1FFFFFFF" BorderBrush="Transparent" BorderThickness="1.5"
+                                    Background="{StaticResource LauncherPageBorder}" BorderBrush="Transparent" BorderThickness="1.5"
                                     HorizontalAlignment="Right" VerticalAlignment="Center"
                                     Tapped="OnDownloadActionSwitchTapped"
-                                    ToolTipService.ToolTip="切换完成后的动作">
+                                    AutomationProperties.Name="切换完成后的动作">
                                 <TextBlock Text="切换" FontSize="14" HorizontalAlignment="Center"
                                            VerticalAlignment="Center"/>
                             </Border>
                         </Grid>
                     </Border>
 
-                    <Border x:Name="DlStartRow" Height="54" CornerRadius="16" Background="#2EFFB366"
+                        <Border x:Name="DlStartRow" Height="54" CornerRadius="16" Background="{StaticResource LauncherPageAccentTint}"
                             BorderBrush="Transparent" BorderThickness="1.5"
                             Tapped="OnDownloadStartTapped">
                         <TextBlock x:Name="DlStartText" Text="开始下载模式" FontSize="15" FontWeight="SemiBold"
-                                   Foreground="#FFFFB366" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                   Foreground="{StaticResource LauncherPageWarning}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
 
-                    <Border x:Name="DlCancelRow" Height="48" CornerRadius="16" Background="#12FFFFFF"
+                    <Border x:Name="DlCancelRow" Height="48" CornerRadius="16" Background="{StaticResource LauncherPageSurface}"
                             BorderBrush="Transparent" BorderThickness="1.5"
                             Tapped="OnDownloadCancelTapped">
                         <TextBlock x:Name="DlCancelText" Text="取消" FontSize="14.5" Opacity="0.85"
@@ -833,12 +897,12 @@
                     </Border>
 
                     <ctl:GamepadHintBar x:Name="DownloadSetupHint" HorizontalAlignment="Center" BadgeScale="0.8"
-                                        Hints="UD:选择|LB/RB:调整|A:确认|B:取消"/>
+                                        Hints="UD:选择|LB/RB:调整|A:确认|B:取消" UseLauncherTheme="True"/>
                 </StackPanel>
             </Grid>
 
             <!-- ② 运行中：时钟 + 剩余时间 + 网速 + 两个按钮 -->
-            <Grid x:Name="DownloadRunningPanel" Visibility="Collapsed">
+            <Grid x:Name="DownloadRunningPanel" Visibility="Collapsed" Background="#FF000000" RequestedTheme="Dark">
                 <StackPanel VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,44,0,0" Spacing="2">
                     <TextBlock x:Name="DlClockText" Text="00:00" FontSize="44" FontWeight="SemiBold"
                                CharacterSpacing="40" HorizontalAlignment="Center"/>
@@ -896,18 +960,12 @@
         <!-- 壁纸遮罩：壁纸磁贴 A/点击打开 —— 询问把当前壁纸设为桌面壁纸还是锁屏壁纸。
              DPAD 选择、A 执行、B/点空白取消；点击某一项直接执行（选中项强调色描边高亮） -->
         <Grid x:Name="WallpaperOverlay" Grid.Row="0" Grid.RowSpan="3" Visibility="Collapsed">
-            <Border x:Name="WallpaperMask" Background="#D80A0C10"/>
+            <Border x:Name="WallpaperMask" Background="{StaticResource LauncherPopupMask}"/>
 
             <Border x:Name="WallpaperPanel" HorizontalAlignment="Center" VerticalAlignment="Center"
                     CornerRadius="24" Padding="18,20,18,0"
-                    BorderBrush="#2EFFFFFF" BorderThickness="1.2"
+                    BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.2" Background="{StaticResource ComboBoxDropDownBackground}"
                     RenderTransformOrigin="0.5,0.5">
-                <Border.Background>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0.35,1">
-                        <GradientStop Color="#F22A2E36" Offset="0"/>
-                        <GradientStop Color="#F21A1D23" Offset="1"/>
-                    </LinearGradientBrush>
-                </Border.Background>
                 <Border.RenderTransform>
                     <CompositeTransform x:Name="WallpaperPanelTransform" ScaleX="1" ScaleY="1"/>
                 </Border.RenderTransform>
@@ -915,22 +973,22 @@
                 <StackPanel Width="304" Spacing="10">
                     <!-- 标题：蓝色壁纸徽章 + 标题/说明 -->
                     <StackPanel Orientation="Horizontal" Spacing="12" Margin="2,0,0,6">
-                        <Border Width="44" Height="44" CornerRadius="22" Background="#264CC2FF" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE8B9;" FontSize="20" Foreground="#4CC2FF"/>
+                        <Border Width="44" Height="44" CornerRadius="22" Background="{StaticResource LauncherPageAccentTint}" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE8B9;" FontSize="20" Foreground="{StaticResource LauncherPageAccent}"/>
                         </Border>
                         <StackPanel VerticalAlignment="Center" Spacing="1">
                             <TextBlock Text="壁纸" FontSize="21" FontWeight="SemiBold"/>
-                            <TextBlock Text="把当前壁纸设为…" FontSize="12" Opacity="0.55"/>
+                            <TextBlock Text="把当前壁纸设为…" FontSize="12" Foreground="{StaticResource LauncherPageMutedInk}"/>
                         </StackPanel>
                     </StackPanel>
 
                     <!-- 桌面壁纸 -->
                     <Border x:Name="WallpaperDesktop" Height="52" CornerRadius="14" Padding="14,0"
-                            Background="#14FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1.5">
+                            Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.5">
                         <Grid>
                             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                <Border Width="32" Height="32" CornerRadius="10" Background="#266FA8FF">
-                                    <FontIcon Glyph="&#xE7F8;" FontSize="15" Foreground="#6FA8FF"/>
+                                <Border Width="32" Height="32" CornerRadius="10" Background="{StaticResource LauncherPageAccentTint}">
+                                    <FontIcon Glyph="&#xE7F8;" FontSize="15" Foreground="{StaticResource LauncherPageAccent}"/>
                                 </Border>
                                 <TextBlock Text="设为桌面壁纸" FontSize="16" VerticalAlignment="Center"/>
                             </StackPanel>
@@ -941,11 +999,11 @@
 
                     <!-- 锁屏壁纸 -->
                     <Border x:Name="WallpaperLock" Height="52" CornerRadius="14" Padding="14,0"
-                            Background="#14FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1.5">
+                            Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.5">
                         <Grid>
                             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                <Border Width="32" Height="32" CornerRadius="10" Background="#269B7DFF">
-                                    <FontIcon Glyph="&#xE72E;" FontSize="15" Foreground="#B9A2FF"/>
+                                <Border Width="32" Height="32" CornerRadius="10" Background="{StaticResource LauncherPageAccentTint}">
+                                    <FontIcon Glyph="&#xE72E;" FontSize="15" Foreground="{StaticResource LauncherPageAccent}"/>
                                 </Border>
                                 <TextBlock Text="设为锁屏壁纸" FontSize="16" VerticalAlignment="Center"/>
                             </StackPanel>
@@ -956,25 +1014,19 @@
 
                     <ctl:GamepadHintBar x:Name="WallpaperHintBar" TouchMode="True" CapsuleChips="True"
                                         HorizontalAlignment="Center" Margin="0,8,0,0"
-                                        Hints="DPAD:选择|A:执行|B:取消"/>
+                                        Hints="DPAD:选择|A:执行|B:取消" UseLauncherTheme="True"/>
                 </StackPanel>
             </Border>
         </Grid>
 
         <!-- 文件传输浮层：搜索局域网设备 → 连接 → 把文件拖进窗口 → 按 X 发送；收到的请求在这里确认 -->
         <Grid x:Name="FileTransferOverlay" Grid.Row="0" Grid.RowSpan="3" Visibility="Collapsed">
-            <Border x:Name="FileTransferMask" Background="#D80A0C10"/>
+            <Border x:Name="FileTransferMask" Background="{StaticResource LauncherPopupMask}"/>
 
             <Border x:Name="FileTransferPanel" HorizontalAlignment="Stretch" VerticalAlignment="Center"
                     CornerRadius="24" Padding="18,18,18,0" Margin="16,10,16,10" MaxWidth="540"
-                    BorderBrush="#2EFFFFFF" BorderThickness="1.2"
+                    BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.2" Background="{StaticResource ComboBoxDropDownBackground}"
                     RenderTransformOrigin="0.5,0.5">
-                <Border.Background>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0.35,1">
-                        <GradientStop Color="#F22A2E36" Offset="0"/>
-                        <GradientStop Color="#F21A1D23" Offset="1"/>
-                    </LinearGradientBrush>
-                </Border.Background>
                 <Border.RenderTransform>
                     <CompositeTransform x:Name="FileTransferPanelTransform" ScaleX="1" ScaleY="1"/>
                 </Border.RenderTransform>
@@ -985,36 +1037,36 @@
                 <StackPanel x:Name="FileTransferContent" Spacing="10">
                     <!-- 标题：蓝色传输徽章 + 标题/状态 -->
                     <StackPanel Orientation="Horizontal" Spacing="12" Margin="2,0,0,2">
-                        <Border Width="44" Height="44" CornerRadius="22" Background="#264CC2FF" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE895;" FontSize="19" Foreground="#4CC2FF"/>
+                        <Border Width="44" Height="44" CornerRadius="22" Background="{StaticResource LauncherPageAccentTint}" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE895;" FontSize="19" Foreground="{StaticResource LauncherPageAccent}"/>
                         </Border>
                         <StackPanel VerticalAlignment="Center" Spacing="1">
                             <TextBlock Text="文件传输" FontSize="21" FontWeight="SemiBold"/>
                             <TextBlock x:Name="FileTransferStatusText" Text="正在搜索局域网设备…"
-                                       FontSize="12" Opacity="0.6" TextWrapping="Wrap"/>
+                                       FontSize="12" Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
                         </StackPanel>
                     </StackPanel>
 
                     <!-- 设备列表 -->
-                    <TextBlock Text="设备" FontSize="12" Opacity="0.5" Margin="4,4,0,0"/>
+                    <TextBlock Text="设备" FontSize="12" Foreground="{StaticResource LauncherPageMutedInk}" Margin="4,4,0,0"/>
                     <StackPanel x:Name="FileTransferPeerList" Spacing="6"/>
 
                     <!-- 接收请求提示条（触屏直接点下方放大的 A/B 图标接受或拒绝） -->
                     <Border x:Name="FileTransferOfferBar" Visibility="Collapsed" CornerRadius="14" Padding="14,10"
-                            Background="#2A4CC2FF" BorderBrush="#554CC2FF" BorderThickness="1">
+                            Background="{StaticResource LauncherPageAccentTint}" BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1">
                         <TextBlock x:Name="FileTransferOfferText" FontSize="13" TextWrapping="Wrap"/>
                     </Border>
 
                     <!-- 待发送文件：从资源管理器/桌面直接拖进本窗口加入，不再在窗口内浏览目录 -->
-                    <TextBlock x:Name="FileTransferFilesHeader" Text="待发送文件（把文件拖进窗口）" FontSize="12" Opacity="0.5" Margin="4,4,0,0"/>
+                    <TextBlock x:Name="FileTransferFilesHeader" Text="待发送文件（把文件拖进窗口）" FontSize="12" Foreground="{StaticResource LauncherPageMutedInk}" Margin="4,4,0,0"/>
                     <Border x:Name="FileTransferDropZone" CornerRadius="14" Padding="16,20"
-                            Background="#104CC2FF" BorderBrush="#664CC2FF" BorderThickness="1">
+                            Background="{StaticResource LauncherPageAccentTint}" BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1">
                         <StackPanel Spacing="8" HorizontalAlignment="Center">
-                            <FontIcon Glyph="&#xE8B7;" FontSize="28" Foreground="#4CC2FF"/>
+                            <FontIcon Glyph="&#xE8B7;" FontSize="28" Foreground="{StaticResource LauncherPageAccent}"/>
                             <TextBlock x:Name="FileTransferDropText" Text="将文件拖到这里" FontSize="17"
                                        FontWeight="SemiBold" HorizontalAlignment="Center"/>
                             <TextBlock Text="从桌面或资源管理器拖入文件，按 X 发送"
-                                       FontSize="12" Opacity="0.6" TextWrapping="Wrap" TextAlignment="Center"/>
+                                       FontSize="12" Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap" TextAlignment="Center"/>
                         </StackPanel>
                     </Border>
                     <ScrollViewer MaxHeight="190" VerticalScrollBarVisibility="Auto">
@@ -1024,14 +1076,14 @@
                     <!-- 进度 -->
                     <StackPanel x:Name="FileTransferProgressBox" Spacing="6" Visibility="Collapsed">
                         <ProgressBar x:Name="FileTransferProgressBar" Height="6" Minimum="0" Maximum="1"
-                                     Foreground="#4CC2FF" Background="#22FFFFFF"/>
-                        <TextBlock x:Name="FileTransferProgressText" FontSize="12" Opacity="0.6"/>
+                                     Foreground="{StaticResource LauncherPageAccent}" Background="{StaticResource LauncherPageSurface}"/>
+                        <TextBlock x:Name="FileTransferProgressText" FontSize="12" Foreground="{StaticResource LauncherPageMutedInk}"/>
                     </StackPanel>
 
                     <!-- 触屏：图标行贴住面板底边，图标放大后可点按（连接/发送/清空/关闭） -->
                     <ctl:GamepadHintBar x:Name="FileTransferHintBar" TouchMode="True" CapsuleChips="True"
                                         HorizontalAlignment="Center" Margin="0,8,0,0"
-                                        Hints="DPAD:选择|A:连接|X:发送|Y:清空|B:关闭"/>
+                                        Hints="DPAD:选择|A:连接|X:发送|Y:清空|B:关闭" UseLauncherTheme="True"/>
                 </StackPanel>
                 </ScrollViewer>
             </Border>
@@ -1040,17 +1092,11 @@
         <!-- 自制搜索浮层：顶栏搜索图标打开（系统 Win+S 搜索被开始菜单接管逻辑屏蔽，这里自建一个面板）。
              输入即搜开始菜单/桌面的应用快捷方式，点结果或按回车直接启动；Esc 或点遮罩关闭 -->
         <Grid x:Name="SearchOverlay" Grid.Row="0" Grid.RowSpan="3" Visibility="Collapsed">
-            <Border x:Name="SearchMask" Background="#C00A0C10"/>
+            <Border x:Name="SearchMask" Background="{StaticResource LauncherPopupMask}"/>
 
             <Border x:Name="SearchPanel" MaxWidth="600" HorizontalAlignment="Stretch" VerticalAlignment="Top"
                     Margin="16,84,16,16" CornerRadius="18" Padding="16,14,16,10"
-                    BorderBrush="#2EFFFFFF" BorderThickness="1.2">
-                <Border.Background>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0.3,1">
-                        <GradientStop Color="#F22A2E36" Offset="0"/>
-                        <GradientStop Color="#F21A1D23" Offset="1"/>
-                    </LinearGradientBrush>
-                </Border.Background>
+                    BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.2" Background="{StaticResource ComboBoxDropDownBackground}">
 
                 <StackPanel Spacing="8">
                     <!-- 搜索行：放大镜 + 输入框 + 关闭按钮（等效 Esc，也给触屏/手柄用） -->
@@ -1060,23 +1106,23 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <FontIcon Glyph="&#xE721;" FontSize="17" Foreground="#4CC2FF" VerticalAlignment="Center"/>
+                        <FontIcon Glyph="&#xE721;" FontSize="17" Foreground="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
                         <TextBox x:Name="SearchBox" Grid.Column="1" BorderThickness="0" Background="Transparent"
                                  FontSize="18" VerticalAlignment="Center"
                                  PlaceholderText="搜索应用、文件或文件夹"
                                  TextChanged="OnSearchTextChanged" KeyDown="OnSearchKeyDown"/>
-                        <Border Grid.Column="2" Width="30" Height="30" CornerRadius="9" Background="#1AFFFFFF"
+                        <Border Grid.Column="2" Width="30" Height="30" CornerRadius="9" Background="{StaticResource LauncherPageSurface}"
                                 VerticalAlignment="Center" Tapped="OnSearchCloseTapped"
-                                ToolTipService.ToolTip="关闭搜索（Esc）">
+                                AutomationProperties.Name="关闭搜索（Esc）">
                             <FontIcon Glyph="&#xE711;" FontSize="12" Opacity="0.72"/>
                         </Border>
                     </Grid>
 
-                    <Border Height="1" Background="#1AFFFFFF" Margin="0,2"/>
+                    <Border Height="1" Background="{StaticResource LauncherPageSurface}" Margin="0,2"/>
 
                     <!-- 空状态/无结果提示 -->
                     <TextBlock x:Name="SearchHint" Text="输入名称开始搜索" FontSize="12.5"
-                               Opacity="0.5" Margin="6,10,0,10"/>
+                               Foreground="{StaticResource LauncherPageMutedInk}" Margin="6,10,0,10"/>
 
                     <!-- 结果列表：图标 + 名称 + 来源说明 -->
                     <ListView x:Name="SearchList" MaxHeight="366" SelectionMode="None"
@@ -1092,13 +1138,13 @@
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
-                                    <Border Width="34" Height="34" CornerRadius="9" Background="#22FFFFFF">
+                                    <Border Width="34" Height="34" CornerRadius="9" Background="{StaticResource LauncherPageSurface}">
                                         <FontIcon Glyph="{Binding Glyph}" FontSize="16"/>
                                     </Border>
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
                                         <TextBlock Text="{Binding Name}" FontSize="14.5"
                                                    TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock Text="{Binding Detail}" FontSize="11" Opacity="0.45"
+                                        <TextBlock Text="{Binding Detail}" FontSize="11" Foreground="{StaticResource LauncherPageMutedInk}"
                                                    TextTrimming="CharacterEllipsis" MaxLines="1"/>
                                     </StackPanel>
                                 </Grid>
@@ -1109,15 +1155,15 @@
             </Border>
         </Grid>
 
-        <!-- 临时提示条（关闭反馈/删除反馈/拖入结果 toast）：玻璃质感药丸 + 状态图标徽章。
+        <!-- 临时提示条（关闭反馈/删除反馈/拖入结果 toast）：主题底板 + 状态图标徽章。
              放在根 Grid 最后一个子元素，只为保证层级最高、不会被卡片或浮层遮住；
              位于底部居中。图标/强调色由 ShowToast 按消息语义
-             （成功=青色对勾 / 警告=琥珀感叹号）切换 -->
+             （成功=对勾 / 警告=感叹号）切换 -->
         <Border x:Name="MoveHintBar" Grid.Row="0" Grid.RowSpan="3"
                 HorizontalAlignment="Center" VerticalAlignment="Bottom"
                 Margin="0,0,0,20" IsHitTestVisible="False"
                 CornerRadius="12" Padding="12,7,16,7"
-                Background="#E6242424" BorderBrush="#33FFFFFF" BorderThickness="1.5"
+                BorderThickness="1.5"
                 Visibility="Collapsed">
             <Border.RenderTransform>
                 <TranslateTransform x:Name="MoveHintSlide"/>
@@ -1125,8 +1171,8 @@
             <StackPanel Spacing="8">
                 <StackPanel Orientation="Horizontal" Spacing="9">
                     <Border x:Name="MoveHintBadge" Width="22" Height="22" CornerRadius="6"
-                            Background="#2A4CC2FF" VerticalAlignment="Center">
-                        <FontIcon x:Name="MoveHintIcon" Glyph="&#xE73E;" FontSize="11" Foreground="#4CC2FF"/>
+                            VerticalAlignment="Center">
+                        <FontIcon x:Name="MoveHintIcon" Glyph="&#xE73E;" FontSize="11"/>
                     </Border>
                     <TextBlock x:Name="MoveHintText" Text="" FontSize="13" VerticalAlignment="Center"
                                FontFamily="Segoe UI Variable Text, Segoe UI"
@@ -1134,7 +1180,7 @@
                 </StackPanel>
                 <!-- 联网下载时的细进度条：文案下方，仅下载期间显示（由 ShowToast 的 progress 参数驱动） -->
                 <ProgressBar x:Name="MoveHintProgress" Height="4" MinWidth="180" Minimum="0" Maximum="100"
-                             Value="0" Visibility="Collapsed" Background="#26FFFFFF"/>
+                             Value="0" Visibility="Collapsed"/>
             </StackPanel>
         </Border>
     </Grid>

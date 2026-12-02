@@ -40,7 +40,7 @@ public sealed partial class MainWindow : Window
 
     /// <summary>手柄是否派发到页面（与 Gamepad.RoutingEnabled 同步；仅窗口已呼出显示时为 true）</summary>
     private volatile bool _routing;
-    private long _pageSummonedAt;
+    private volatile bool _summoning;
 
     /// <summary>开始菜单模式：失焦后延迟自动收起（点击面板外部即收起）</summary>
     private readonly Microsoft.UI.Xaml.DispatcherTimer _startMenuAutoHide =
@@ -61,7 +61,7 @@ public sealed partial class MainWindow : Window
     /// 不用 Window.Visible——AppWindow.Hide() 后它不一定同步翻转；
     /// 更不能用 GetForegroundWindow()——本进程在托盘期间拿不到前台权限，呼出后可能始终不是前台，
     /// 那样门控会永久卡在关闭状态（表现为"呼出后手柄完全失效"）。</summary>
-    private bool _shown;
+    private volatile bool _shown;
 
     /// <summary>启动器当前是否处于呼出显示状态（供屏幕翻译的覆盖层避让）</summary>
     public bool IsShown => _shown;
@@ -752,9 +752,7 @@ public sealed partial class MainWindow : Window
             for (var j = 0; j < cards.Count; j++)
             {
                 var selected = j == index;
-                cards[j].BorderBrush = new SolidColorBrush(selected ? Windows.UI.Color.FromArgb(255, 76, 194, 255) : Windows.UI.Color.FromArgb(31, 255, 255, 255));
-                cards[j].BorderThickness = new Thickness(selected ? 2 : 1.5);
-                cards[j].Background = new SolidColorBrush(selected ? Windows.UI.Color.FromArgb(38, 76, 194, 255) : Windows.UI.Color.FromArgb(20, 255, 255, 255));
+                LauncherPageTheme.SetPopupSelection(cards[j], selected);
             }
             if (index >= 0 && index < cards.Count) cards[index].StartBringIntoView();
         }
@@ -781,7 +779,6 @@ public sealed partial class MainWindow : Window
             var card = new Border { Child = row, CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 2, 14, 2) };
             var index = i;
             card.Tapped += (_, e) => { SelectVersion(index); e.Handled = true; };
-            ToolTipService.SetToolTip(card, version.Location);
             cards.Add(card);
             SaveRestoreList.Children.Add(card);
         }
@@ -901,7 +898,7 @@ public sealed partial class MainWindow : Window
             Text = $"{c.Percent}%",
             FontSize = 15,
             FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x4C, 0xC2, 0xFF)),
+            Foreground = LauncherPageTheme.Accent,
             VerticalAlignment = VerticalAlignment.Center
         };
         var badge = new Border
@@ -909,13 +906,13 @@ public sealed partial class MainWindow : Window
             Width = 30,
             Height = 30,
             CornerRadius = new CornerRadius(9),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x2A, 0x4C, 0xC2, 0xFF)),
+            Background = LauncherPageTheme.AccentTint,
             VerticalAlignment = VerticalAlignment.Center,
             Child = new FontIcon
             {
                 Glyph = "\uE90F",
                 FontSize = 14,
-                Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x4C, 0xC2, 0xFF))
+                Foreground = LauncherPageTheme.Accent
             }
         };
 
@@ -933,8 +930,8 @@ public sealed partial class MainWindow : Window
         var card = new Border
         {
             CornerRadius = new CornerRadius(12),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
-            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)),
+            Background = LauncherPageTheme.Surface,
+            BorderBrush = LauncherPageTheme.Border,
             BorderThickness = new Thickness(1.5),
             Padding = new Thickness(14, 11, 14, 11),
             Child = grid
@@ -1018,16 +1015,10 @@ public sealed partial class MainWindow : Window
     /// <summary>选中项：强调色描边 + 底色高亮，并滚动到可见位置（手柄连续翻页时不会跑出视野）</summary>
     private void UpdateTrainerCursor()
     {
-        var accentBr = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x4C, 0xC2, 0xFF));
-        var idleBr = new SolidColorBrush(Windows.UI.Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
-        var accentBg = new SolidColorBrush(Windows.UI.Color.FromArgb(0x20, 0x4C, 0xC2, 0xFF));
-        var idleBg = new SolidColorBrush(Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
         for (var i = 0; i < _trainerCards.Count; i++)
         {
             var on = i == _trainerIndex;
-            _trainerCards[i].BorderBrush = on ? accentBr : idleBr;
-            _trainerCards[i].BorderThickness = new Thickness(on ? 2 : 1.5);
-            _trainerCards[i].Background = on ? accentBg : idleBg;
+            LauncherPageTheme.SetPopupSelection(_trainerCards[i], on);
         }
         if (_trainerIndex >= 0 && _trainerIndex < _trainerCards.Count)
             _trainerCards[_trainerIndex].StartBringIntoView();
@@ -1058,7 +1049,7 @@ public sealed partial class MainWindow : Window
             _ => (Windows.UI.Color.FromArgb(0xFF, 0x9A, 0xA3, 0xB0), "❔")
         };
         OptiStatusEmoji.Text = emoji;
-        OptiStatusEmoji.Foreground = new SolidColorBrush(accent);
+        OptiStatusEmoji.Foreground = LauncherPageTheme.ReadableStatus(new SolidColorBrush(accent));
         OptiGameName.Text = string.IsNullOrWhiteSpace(insp.GameName) ? insp.ExeName : insp.GameName;
         OptiStatusText.Text = $"适配性：{insp.Status} {insp.StatusText}";
         OptiDllText.Text = insp.SuggestedDll;
@@ -1219,10 +1210,7 @@ public sealed partial class MainWindow : Window
     private void SetOptiManualDropHighlight(bool on)
     {
         if (!_optiManualOpen) return;
-        OptiManualDrop.BorderBrush = new SolidColorBrush(on ? Windows.UI.Color.FromArgb(0xFF, 0x4C, 0xC2, 0xFF)
-            : Windows.UI.Color.FromArgb(0x44, 0xFF, 0xFF, 0xFF));
-        OptiManualDrop.Background = new SolidColorBrush(on ? Windows.UI.Color.FromArgb(0x24, 0x4C, 0xC2, 0xFF)
-            : Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
+        LauncherPageTheme.SetPopupSelection(OptiManualDrop, on);
     }
 
     private async void OnOptiManualDrop(object sender, DragEventArgs e)
@@ -1531,13 +1519,21 @@ public sealed partial class MainWindow : Window
     {
         _routing = on;
         Gamepad.RoutingEnabled = on;
+        // 首次导航期间如果已松开呼出键，轮询可能还没开启 AllReleased 派发。
+        if (on && Gamepad.Current == GamepadButtons.None) _pageInputBlockedUntilRelease = false;
     }
 
     /// <summary>托盘/热键唤起</summary>
     public void ShowFromTray()
     {
+        if (_exiting || _summoning) return;
+        // 页面和底栏都可能在呼出期间收到输入，先为启动器保留控制权。
+        _summoning = true;
         try
         {
+            DockGamepad.ClearFocusMode();
+            DockHost.ClearGamepadSelection();
+            DockPopupWindow.HideCurrent();
             ShowFromTrayCore();
         }
         catch (Exception ex)
@@ -1546,11 +1542,11 @@ public sealed partial class MainWindow : Window
             // 这里兜住并记录完整堆栈，避免"一呼出就闪退"且无线索。
             DebugLog.Write("[唤出] 异常：" + ex);
         }
+        finally { _summoning = false; }
     }
 
     private void ShowFromTrayCore()
     {
-        if (_exiting) return;
         if (_shown && LosslessScalingService.ActiveOptiSession is not null
             && IsWindowVisibleForLaunch(_hwnd) && !IsIconic(_hwnd))
         {
@@ -1568,8 +1564,6 @@ public sealed partial class MainWindow : Window
             finally { _preparingSummon = false; }
         }
         // 回前台：先退出效率模式，避免滑入动画与手柄响应被系统降频
-        Interlocked.Exchange(ref _pageSummonedAt, Environment.TickCount64);
-        DockPopupWindow.HideCurrent();
         PowerModeService.SetEfficiencyMode(false);
         _shown = true;
         if (Root.Content is null) Root.Navigate(typeof(MainPage));
@@ -2114,6 +2108,7 @@ public sealed partial class MainWindow : Window
         // 形态（贴边/居中窄或宽）变化后，抽屉宽度上限需重算：全屏/居中按窗口宽度比例居中，贴边铺满
         if (Root.Content is MainPage mp)
         {
+            mp.ApplyHomeViewportMode();
             mp.ApplyDrawerWidth();
             mp.UpdateHomeHintLayout();
         }
@@ -2153,34 +2148,25 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 背景：用户背景色（BackgroundRect）+ 可选玻璃（Acrylic 材质）+ 整窗透明度（分层窗口 LWA_ALPHA）。
-    /// 玻璃开启时背景色改为半透明叠加，透出磨砂材质；关闭时用不透明纯色。
+    /// 背景：全窗口共用的主题底色 + 可选玻璃（Acrylic 材质）+ 整窗透明度（分层窗口 LWA_ALPHA）。
     /// WinUI 的 Window 没有 Opacity 属性，整窗半透明只能经 HWND 扩展样式实现（含文字）。
     /// 玻璃用 <see cref="AlwaysActiveAcrylicBackdrop"/> 而非系统默认的 DesktopAcrylicBackdrop：
     /// 后者跟随窗口激活状态，窗口失活时磨砂会被系统降级为纯色（表现为"要点击窗口玻璃才出现"）。
     /// </summary>
-    private SystemBackdrop? _acrylic;
+    private AlwaysActiveAcrylicBackdrop? _acrylic;
 
     public void ApplyBackground()
     {
         var s = SettingsService.Current;
+        var useGlass = LauncherPageTheme.ApplyWindowGlass(this, s, ref _acrylic);
+        LauncherPageTheme.Apply(Root, s, useGlass);
+        foreach (var overlay in new[] { TrainerChoiceOverlay, OptiOverlay, OptiManualOverlay, SaveRestoreOverlay })
+            LauncherPageTheme.ApplyPopup(overlay);
         var content = (Microsoft.UI.Xaml.Controls.Panel)Content;
         content.Background = new SolidColorBrush(Colors.Transparent);
 
-        var color = ParseColor(s.BackgroundColor);
-
-        if (s.GlassEffect)
-        {
-            _acrylic ??= new AlwaysActiveAcrylicBackdrop();
-            SystemBackdrop = _acrylic;
-            // 低透明度叠色：只轻微染色，突出 Acrylic 磨砂透出效果
-            BackgroundRect.Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(0x40, color.R, color.G, color.B));
-        }
-        else
-        {
-            SystemBackdrop = null;
-            BackgroundRect.Fill = new SolidColorBrush(color);
-        }
+        BackgroundRect.Fill = s.GlassEffect ? LauncherPageTheme.WorkSurface
+            : new SolidColorBrush(LauncherAppearance.BackgroundColor(s));
 
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         if (hwnd == IntPtr.Zero) return;
@@ -2198,23 +2184,6 @@ public sealed partial class MainWindow : Window
             var ex = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
             SetWindowLongPtr(hwnd, GWL_EXSTYLE, (IntPtr)(ex & ~WS_EX_LAYERED));
         }
-    }
-
-    /// <summary>解析 #RRGGBB 十六进制颜色，非法值回退 #202020</summary>
-    private static Windows.UI.Color ParseColor(string hex)
-    {
-        try
-        {
-            if (hex.Length == 7 && hex[0] == '#')
-            {
-                byte r = Convert.ToByte(hex.Substring(1, 2), 16);
-                byte g = Convert.ToByte(hex.Substring(3, 2), 16);
-                byte b = Convert.ToByte(hex.Substring(5, 2), 16);
-                return Windows.UI.Color.FromArgb(0xFF, r, g, b);
-            }
-        }
-        catch { /* 回退默认色 */ }
-        return Windows.UI.Color.FromArgb(0xFF, 0x20, 0x20, 0x20);
     }
 
     /// <summary>返回主页（从任意子页逐级回退到 MainPage）</summary>
@@ -2302,7 +2271,7 @@ public sealed partial class MainWindow : Window
         Services.DebugLog.Write("[底栏] 小组件触发失败：当前不在主页");
     }
 
-    /// <summary>主页当前页号（0=主主页；副页从 1 开始）：主页切页时更新，新建磁贴据此归属当前页</summary>
+    /// <summary>当前主页的配置页号，新建磁贴归到这一页。自动分页沿用其来源页号。</summary>
     public int CurrentHomePage { get; set; }
 
     /// <summary>抽屉内按 X 添加时挂起的一次性请求：(抽屉组件 Target, 抽屉下标)。
@@ -2328,18 +2297,13 @@ public sealed partial class MainWindow : Window
     {
         get
         {
-            if (!_routing || _hwnd == IntPtr.Zero || !IsWindowVisibleForLaunch(_hwnd) || IsIconic(_hwnd)) return false;
-            if (DockHost.GamepadInputRevealed || DockGamepad.FocusMode) return false;
+            if (_summoning) return true;
+            if (!_shown || !_routing || DockGamepad.FocusMode || _hwnd == IntPtr.Zero
+                || !IsWindowVisibleForLaunch(_hwnd) || IsIconic(_hwnd)) return false;
+            // 可见的启动器可以在 Windows 尚未把前台交给它时接收手柄输入。
+            if (!DockPopupWindow.IsOpen) return true;
             var foreground = GetForegroundWindow();
-            if (foreground == _hwnd || foreground == IntPtr.Zero) return true;
-            if (DockPopupWindow.IsOpen) return false;
-            GetWindowThreadProcessId(foreground, out var pid);
-            if (pid == (uint)OwnProcessId) return true;
-            // 启动器已经显示在屏幕上（置顶）却没抢到前台：Windows 会拒绝后台进程的 SetForegroundWindow，
-            // 此时仍然把手柄交给启动器，否则必须先用鼠标点一下窗口才能操作。
-            if (_shown && IsWindowVisibleForLaunch(_hwnd)) return true;
-            // Allow the activation/animation to settle, and keep existing in-game overlay navigation.
-            return Environment.TickCount64 - Interlocked.Read(ref _pageSummonedAt) < 600 || GamePresence.InGame;
+            return foreground == _hwnd || foreground == IntPtr.Zero;
         }
     }
 
@@ -2377,7 +2341,7 @@ public sealed partial class MainWindow : Window
     {
         // 切页前入队的输入不能落到切页后的新光标上。
         var version = Volatile.Read(ref _pageInputVersion);
-        if (_pageInputBlockedUntilRelease || !OwnsPageGamepadInput) return;
+        if (!_routing || _pageInputBlockedUntilRelease || !OwnsPageGamepadInput) return;
         var queuedAt = Environment.TickCount64;
         DispatcherQueue.TryEnqueue(() =>
         {
@@ -3072,6 +3036,25 @@ internal sealed class AlwaysActiveAcrylicBackdrop : SystemBackdrop
 {
     private DesktopAcrylicController? _controller;
     private SystemBackdropConfiguration? _config;
+    private Windows.UI.Color? _launcherTint;
+    private bool _lightTint;
+
+    internal void SetLauncherTint(Windows.UI.Color color, bool lightTint)
+    {
+        _launcherTint = color;
+        _lightTint = lightTint;
+        ApplyLauncherTint();
+    }
+
+    private void ApplyLauncherTint()
+    {
+        if (_controller is null || _config is null || _launcherTint is not { } color) return;
+        _config.Theme = _lightTint ? SystemBackdropTheme.Light : SystemBackdropTheme.Dark;
+        _controller.LuminosityOpacity = LauncherAppearance.GlassLuminosityOpacity;
+        _controller.TintOpacity = LauncherAppearance.GlassTintOpacity;
+        _controller.TintColor = color;
+        _controller.FallbackColor = color;
+    }
 
     protected override void OnTargetConnected(ICompositionSupportsSystemBackdrop target, XamlRoot xamlRoot)
     {
@@ -3079,13 +3062,12 @@ internal sealed class AlwaysActiveAcrylicBackdrop : SystemBackdrop
         _config = new SystemBackdropConfiguration
         {
             IsInputActive = true, // 关键：不跟随窗口激活状态（否则失活即降级为纯色）
-            Theme = (xamlRoot.Content as FrameworkElement)?.ActualTheme == ElementTheme.Light
-                ? SystemBackdropTheme.Light
-                : SystemBackdropTheme.Dark
+            Theme = _lightTint ? SystemBackdropTheme.Light : SystemBackdropTheme.Dark
         };
         _controller = new DesktopAcrylicController();
         _controller.AddSystemBackdropTarget(target);
         _controller.SetSystemBackdropConfiguration(_config);
+        ApplyLauncherTint();
     }
 
     protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop target)

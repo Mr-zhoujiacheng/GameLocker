@@ -27,7 +27,7 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
         // 页面用手绘白框当光标：控件被焦点（含页面加载时 WinUI 自动聚焦）不再画系统焦点框，
         // 避免行描边 + 行内开关焦点框两个框；FocusWithRing 指定的光标控件仍保留
         FocusRing.Attach(this);
-        if (Content is Panel root) _glow = SelectionGlow.Attach(root);
+        if (Content is Panel root) _glow = SelectionGlow.Attach(root, themeBrush: LauncherPageTheme.Accent);
 
         var s = SettingsService.Current;
         AutoStartToggle.IsOn = s.AutoStart;
@@ -279,18 +279,18 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
     /// <summary>高亮当前光标所在控件：单选/开关行=白框描边 + 外侧柔光</summary>
     private void UpdateCursor(Control? cursor)
     {
+        var idleCard = LauncherPageTheme.MaterialCardEdge ?? new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         foreach (var ctl in _controls)
         {
             var on = ReferenceEquals(ctl, cursor);
             switch (ctl)
             {
                 case RadioButton rb:
-                    rb.BorderBrush = on ? SelectionGlow.CursorBrush
+                    rb.BorderBrush = on ? LauncherPageTheme.Accent
                         : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
                     break;
                 case Button row:
-                    row.BorderBrush = on ? SelectionGlow.CursorBrush
-                        : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                    row.BorderBrush = on ? LauncherPageTheme.Accent : idleCard;
                     break;
             }
         }
@@ -398,7 +398,7 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
     {
         if (!_ready) return;
         SettingsService.Update(s => s.TabletMode = TabletModeToggle.IsOn);
-        HintBar.Visibility = TabletModeToggle.IsOn ? Visibility.Collapsed : Visibility.Visible;
+        GeneralHeader.SetHintsVisible(!TabletModeToggle.IsOn);
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
     }
 

@@ -26,8 +26,13 @@ public static class Packing
     }
 
     /// <summary>贪心放置：在 cols×rows 的格子里为 w×h 找第一个空位；找到则占用并返回 true</summary>
-    public static bool Place(HashSet<(int, int)> occ, int cols, int rows, int w, int h)
+    public static bool Place(HashSet<(int, int)> occ, int cols, int rows, int w, int h) =>
+        TryPlace(occ, cols, rows, w, h, out _);
+
+    internal static bool TryPlace(HashSet<(int, int)> occ, int cols, int rows, int w, int h,
+        out (int Column, int Row) position)
     {
+        position = default;
         if (w > cols || h > rows) return false;
         for (var r = 0; r + h <= rows; r++)
             for (var c = 0; c + w <= cols; c++)
@@ -36,6 +41,7 @@ public static class Packing
                     for (var dy = 0; dy < h; dy++)
                         for (var dx = 0; dx < w; dx++)
                             occ.Add((c + dx, r + dy));
+                    position = (c, r);
                     return true;
                 }
         return false;

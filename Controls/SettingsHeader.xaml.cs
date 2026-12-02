@@ -1,10 +1,13 @@
+using GameLocker.Services;
+using GameLocker.Models;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 
 namespace GameLocker.Controls;
 
 /// <summary>
-/// 设置子页统一标题栏：返回按钮 + 渐变竖条 + 中文标题/英文副标题 + 渐隐分隔线。
+/// 设置子页统一标题栏，包含返回按钮、中英文标题和本页的手柄提示。
 /// 所有设置子页的返回行为一致（回到设置主页），因此由控件直接处理。
 /// </summary>
 public sealed partial class SettingsHeader : UserControl
@@ -36,10 +39,43 @@ public sealed partial class SettingsHeader : UserControl
         set => SetValue(SubtitleProperty, value);
     }
 
+    public static readonly DependencyProperty HintsProperty = DependencyProperty.Register(
+        nameof(Hints), typeof(string), typeof(SettingsHeader),
+        new PropertyMetadata("", (d, e) => ((SettingsHeader)d).HintBar.Hints = (string)e.NewValue));
+
+    public string Hints
+    {
+        get => (string)GetValue(HintsProperty);
+        set => SetValue(HintsProperty, value);
+    }
+
+    internal void SetHintsVisible(bool visible) => HintBar.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+
     private void ApplySubtitle(string text)
     {
         SubtitleText.Text = text;
         SubtitleText.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    internal void ApplyTitleFont(FontFamily? font)
+    {
+        if (font is null) TitleText.ClearValue(TextBlock.FontFamilyProperty);
+        else TitleText.FontFamily = font;
+    }
+
+    internal void ApplyPanelStyle(TileTheme theme)
+    {
+        if (theme is TileTheme.MechaWorkshop or TileTheme.PixelArcade || LauncherAppearance.UsesSharedPanelMaterial(theme))
+        {
+            Background = LauncherPageTheme.Header;
+        }
+        else
+        {
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        }
+        if (theme == TileTheme.PixelArcade) BackButton.CornerRadius = new CornerRadius(0);
+        else BackButton.ClearValue(Control.CornerRadiusProperty);
+        HintBar.ApplyPanelStyle(theme);
     }
 
     private void OnBackClick(object sender, RoutedEventArgs e) => App.Main?.ShowSettingsHub();

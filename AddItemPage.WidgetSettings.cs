@@ -26,10 +26,8 @@ public sealed partial class AddItemPage
     private bool _singleColumnWidgetLayout;
     private bool _widgetSettingsInitialized;
 
-    private static readonly SolidColorBrush WidgetChoiceSelectedBackground =
-        new(Windows.UI.Color.FromArgb(0x30, 0x7A, 0xA7, 0xEB));
-    private static readonly SolidColorBrush WidgetChoiceSelectedBorder =
-        new(Windows.UI.Color.FromArgb(0xC0, 0xBB, 0xD8, 0xFF));
+    private static SolidColorBrush WidgetChoiceSelectedBackground => LauncherPageTheme.AccentTint;
+    private static SolidColorBrush WidgetChoiceSelectedBorder => LauncherPageTheme.AccentBorder;
 
     private void InitializeWidgetSettings()
     {
@@ -216,7 +214,6 @@ public sealed partial class AddItemPage
         content.Children.Add(chevron);
         var button = CreateWidgetSettingButton();
         button.Content = content;
-        ToolTipService.SetToolTip(button, ToolTipService.GetToolTip(source));
         button.Click += (_, _) => OpenWidgetChoice(source);
         PlaceWidgetChoice(source, host, button, title);
 
@@ -462,8 +459,12 @@ public sealed partial class AddItemPage
             LayoutOptionGrid(LosslessPathAndProfile, contentWidth >= 720 ? 2 : 1);
             LayoutOptionGrid(LosslessOptimizePanel, contentWidth >= 510 ? 2 : 1);
         }
-        if (BackupRow.Visibility == Visibility.Visible)
-            LayoutOptionGrid(BackupRow, splitSections ? 2 : 1);
+        if (BackupRow.Visibility == Visibility.Visible && _backupSettingsSplit != splitSections)
+        {
+            _backupSettingsSplit = splitSections;
+            LayoutSettingsGrid(BackupRow, !splitSections, [(0, 0, 1), (1, 0, 2), (0, 1, 1)]);
+            BackupKeepCard.Margin = splitSections ? new Thickness(0) : new Thickness(0, 12, 0, 0);
+        }
         if (SystemOptionsPanel.Visibility == Visibility.Visible)
             LayoutOptionGrid(SystemShortcutGrid, contentWidth >= 780 ? 4 : contentWidth >= 290 ? 2 : 1);
         if (PerformanceOptionsPanel.Visibility == Visibility.Visible)
@@ -511,10 +512,10 @@ public sealed partial class AddItemPage
         var singleColumn = cardWidth < 510;
         if (_singleColumnWidgetLayout == singleColumn) return;
         _singleColumnWidgetLayout = singleColumn;
-        LayoutOptiSettingsGrid(OptiVersionGrid, singleColumn, [(0, 0, 1), (0, 1, 1), (1, 0, 2)]);
-        LayoutOptiSettingsGrid(OptiPictureGrid, singleColumn, [(0, 0, 1), (0, 1, 1), (1, 0, 2)]);
-        LayoutOptiSettingsGrid(OptiFrameGrid, singleColumn, [(0, 0, 2), (1, 0, 1), (1, 1, 1), (2, 0, 1)]);
-        LayoutOptiSettingsGrid(OptiFsr4SettingsGrid, singleColumn, [(0, 0, 1), (0, 1, 1), (1, 0, 2)]);
+        LayoutSettingsGrid(OptiVersionGrid, singleColumn, [(0, 0, 1), (0, 1, 1), (1, 0, 2)]);
+        LayoutSettingsGrid(OptiPictureGrid, singleColumn, [(0, 0, 1), (0, 1, 1), (1, 0, 2)]);
+        LayoutSettingsGrid(OptiFrameGrid, singleColumn, [(0, 0, 2), (1, 0, 1), (1, 1, 1), (2, 0, 1)]);
+        LayoutSettingsGrid(OptiFsr4SettingsGrid, singleColumn, [(0, 0, 1), (0, 1, 1), (1, 0, 2)]);
     }
 
     private static void LayoutWidgetCards(Grid grid, bool split, double minHeight, int wideRows,
@@ -563,7 +564,7 @@ public sealed partial class AddItemPage
         }
     }
 
-    private static void LayoutOptiSettingsGrid(Grid grid, bool singleColumn, (int Row, int Column, int Span)[] wide)
+    private static void LayoutSettingsGrid(Grid grid, bool singleColumn, (int Row, int Column, int Span)[] wide)
     {
         var rowCount = singleColumn ? grid.Children.Count : wide.Max(cell => cell.Row) + 1;
         grid.RowDefinitions.Clear();

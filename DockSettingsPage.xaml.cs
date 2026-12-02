@@ -18,7 +18,7 @@ public sealed partial class DockSettingsPage : Page, ISettingsGamepad
     private int _index;
     private bool _ready;
 
-    private static readonly SolidColorBrush FocusBrush = SelectionGlow.CursorBrush;
+    private static readonly SolidColorBrush FocusBrush = LauncherPageTheme.Accent;
     private SelectionGlow? _glow;
     private static readonly SolidColorBrush IdleBrush =
         new(Microsoft.UI.Colors.Transparent);
@@ -28,7 +28,7 @@ public sealed partial class DockSettingsPage : Page, ISettingsGamepad
         InitializeComponent();
         // 设置项行用手绘白框当光标：子控件拿到焦点时不再画系统焦点框
         FocusRing.Attach(this);
-        if (Content is Panel root) _glow = SelectionGlow.Attach(root);
+        if (Content is Panel root) _glow = SelectionGlow.Attach(root, themeBrush: LauncherPageTheme.Accent);
         Build();
         Loaded += (_, _) => { _ready = true; UpdatePreview(); UpdateCursor(); };
         Unloaded += (_, _) => _ready = false;
@@ -103,8 +103,8 @@ public sealed partial class DockSettingsPage : Page, ISettingsGamepad
 
         var pill = new Border
         {
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x1A, 0x4C, 0xC2, 0xFF)),
-            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x33, 0x4C, 0xC2, 0xFF)),
+            Background = LauncherPageTheme.AccentTint,
+            BorderBrush = LauncherPageTheme.AccentBorder,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(10, 4, 8, 4),
@@ -179,8 +179,8 @@ public sealed partial class DockSettingsPage : Page, ISettingsGamepad
 
         var pill = new Border
         {
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x1A, 0x4C, 0xC2, 0xFF)),
-            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x33, 0x4C, 0xC2, 0xFF)),
+            Background = LauncherPageTheme.AccentTint,
+            BorderBrush = LauncherPageTheme.AccentBorder,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(10, 4, 8, 4),
@@ -220,7 +220,7 @@ public sealed partial class DockSettingsPage : Page, ISettingsGamepad
         {
             Width = 3,
             Height = 40,
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x66, 0x4C, 0xC2, 0xFF)),
+            Background = LauncherPageTheme.AccentBorder,
             VerticalAlignment = VerticalAlignment.Center
         };
 
@@ -228,9 +228,9 @@ public sealed partial class DockSettingsPage : Page, ISettingsGamepad
         {
             Width = 34,
             Height = 34,
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x1F, 0x4C, 0xC2, 0xFF)),
+            Background = LauncherPageTheme.AccentTint,
             BorderThickness = new Thickness(1),
-            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x3D, 0x4C, 0xC2, 0xFF)),
+            BorderBrush = LauncherPageTheme.AccentBorder,
             VerticalAlignment = VerticalAlignment.Center,
             Child = new FontIcon { Glyph = glyph, FontSize = 16 }
         };
@@ -253,16 +253,7 @@ public sealed partial class DockSettingsPage : Page, ISettingsGamepad
         {
             Style = (Style)Resources["SettingRowStyle"],
             BorderBrush = IdleBrush,
-            Background = new LinearGradientBrush
-            {
-                StartPoint = new Windows.Foundation.Point(0, 0),
-                EndPoint = new Windows.Foundation.Point(0, 1),
-                GradientStops =
-                {
-                    new GradientStop { Color = Windows.UI.Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF), Offset = 0 },
-                    new GradientStop { Color = Windows.UI.Color.FromArgb(0x22, 0x4C, 0xC2, 0xFF), Offset = 1 }
-                }
-            },
+            Background = LauncherPageTheme.Card,
             Content = grid
         };
         row.Click += OnRowClicked;

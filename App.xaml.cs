@@ -99,7 +99,7 @@ public partial class App : Application
         if (Array.IndexOf(argv, "--settings-hub-preview") >= 0)
         {
             var preview = new Window { Title = "设置预览" };
-            preview.Content = new Frame();
+            preview.Content = CreateLauncherPreviewFrame(preview);
             if (preview.Content is Frame frame) frame.Navigate(typeof(SettingsPage));
             preview.Activate();
             return;
@@ -133,7 +133,7 @@ public partial class App : Application
         if (Array.IndexOf(argv, "--statusbar-settings-preview") >= 0)
         {
             var preview = new Window { Title = "系统 设置预览" };
-            preview.Content = new Frame();
+            preview.Content = CreateLauncherPreviewFrame(preview);
             if (preview.Content is Frame frame) frame.Navigate(typeof(StatusBarSettingsPage));
             preview.Activate();
             return;
@@ -143,7 +143,7 @@ public partial class App : Application
         if (Array.IndexOf(argv, "--about-preview") >= 0)
         {
             var preview = new Window { Title = "关于 设置预览" };
-            preview.Content = new Frame();
+            preview.Content = CreateLauncherPreviewFrame(preview);
             if (preview.Content is Frame frame) frame.Navigate(typeof(AboutPage));
             preview.Activate();
             return;
@@ -192,15 +192,8 @@ public partial class App : Application
                 presenter.SetBorderAndTitleBar(false, false);
                 presenter.IsResizable = false;
             }
-            try { editPreview.SystemBackdrop = new AlwaysActiveAcrylicBackdrop(); } catch { }
-            var editHost = new Grid();
-            editHost.Children.Add(new Microsoft.UI.Xaml.Shapes.Rectangle
-            {
-                Fill = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(0x40, 0x20, 0x20, 0x20))
-            });
-            var editFrame = new Frame();
-            editHost.Children.Add(editFrame);
-            editPreview.Content = editHost;
+            var editFrame = CreateLauncherPreviewFrame(editPreview);
+            editPreview.Content = editFrame;
             editFrame.Navigate(typeof(AddItemPage), target);
             var editPreviewSize = new Windows.Graphics.SizeInt32(1024, 1600);
             var editPreviewSizeIndex = Array.IndexOf(argv, "--edit-preview-size");
@@ -305,6 +298,17 @@ public partial class App : Application
         });
         if (settings.AutoCheckUpdates)
             _ = CheckUpdatesAfterStartupAsync(token);
+    }
+
+    private static Frame CreateLauncherPreviewFrame(Window window)
+    {
+        var frame = new Frame();
+        var settings = SettingsService.Current;
+        AlwaysActiveAcrylicBackdrop? acrylic = null;
+        var glass = LauncherPageTheme.ApplyWindowGlass(window, settings, ref acrylic);
+        LauncherPageTheme.Apply(frame, settings, glass);
+        if (settings.GlassEffect) frame.Background = LauncherPageTheme.WorkSurface;
+        return frame;
     }
 
     private static void InitializeBackground(CancellationToken token)

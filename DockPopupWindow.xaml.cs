@@ -47,6 +47,8 @@ public sealed partial class DockPopupWindow : Window
         _dispatcher = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
         Title = "Game Locker Dock Popup";
         ApplyChrome();
+        AlwaysActiveAcrylicBackdrop? acrylic = null;
+        LauncherPageTheme.ApplyPopupWindow(this, Root, Card, ref acrylic);
 
         // _current 要在窗口自行关闭时清掉，否则 IsOpen 会一直为 true，手柄/鼠标判定都会错
         Closed += (_, _) => { if (ReferenceEquals(_current, this)) _current = null; };
@@ -361,7 +363,7 @@ public sealed partial class DockPopupWindow : Window
         // 手柄事件来自轮询线程：切到弹出的 UI 线程再动可视树
         current._dispatcher.TryEnqueue(() =>
         {
-            if (!ReferenceEquals(_current, current)) return;
+            if (!ReferenceEquals(_current, current) || !DockGamepad.CanApplyDockInput()) return;
             try { current.HandleGamepadCore(buttons); }
             catch (Exception ex) { DebugLog.Write("[底栏] 弹层手柄导航失败：" + ex.Message); }
         });
@@ -424,7 +426,7 @@ public sealed partial class DockPopupWindow : Window
 
         _padIndex = index;
         var button = _padButtons[index];
-        button.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF));
+        button.BorderBrush = LauncherPageTheme.Accent;
         button.BorderThickness = new Thickness(2);
         if (_menuScroll is not null)
         {
@@ -587,10 +589,10 @@ public sealed partial class DockPopupWindow : Window
             Height = size,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(12),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF)),
+            Background = LauncherPageTheme.Surface,
             BorderThickness = new Thickness(0)
         };
-        ToolTipService.SetToolTip(button, entry.Label);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, entry.Label);
 
         if (entry.IconPath is not null)
         {
@@ -611,7 +613,7 @@ public sealed partial class DockPopupWindow : Window
                     : entry.Item?.Kind == LaunchKind.Folder ? "\uE8B7"
                     : "\uE8A5",
                 FontSize = size * 0.4,
-                Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF))
+                Foreground = LauncherPageTheme.Ink
             };
         }
 

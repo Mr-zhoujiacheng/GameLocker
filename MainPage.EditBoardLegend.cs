@@ -65,6 +65,7 @@ public sealed partial class MainPage
             home.Add(new("B", "收起"));
             return (edit, home);
         }
+        if (_moving && HomeViewportLocked && _addTile is null) edit.Add(new("MENU", "添加"));
         if (_selected < 0 || _selected >= _display.Count)
         {
             edit.Add(new("B", "退出编辑"));

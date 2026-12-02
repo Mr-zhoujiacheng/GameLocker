@@ -19,7 +19,7 @@ public sealed record SaveRestoreChoice(SaveBackupVersion Version, bool RestartGa
 /// Y 键 / 长按 → 把用户选定的备份版本解压覆盖回游戏本地存档（见 Sync）。
 /// 形态照 TrainerService：_busy 去重 + 后台执行 + StatusChanged 上报进度。
 /// 「本地」= 写入本地目录（默认 %APPDATA%\GameLocker\backups，可在编辑页指定）；
-/// 「云端」= 上传到天翼云盘（需先在磁贴编辑页打开云端备份设置扫码登录）。
+/// 「云端」= 上传到已配置的网盘（在磁贴编辑页选择「云端」后扫码登录）。
 /// </summary>
 public static class SaveBackupService
 {

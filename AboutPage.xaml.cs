@@ -23,7 +23,7 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
     /// <summary>点在卡片内的「导出」按钮上时，抑制卡片本身的一次点击</summary>
     private bool _suppressCardClick;
 
-    private static readonly SolidColorBrush CursorBrush = SelectionGlow.CursorBrush;
+    private static readonly SolidColorBrush CursorBrush = LauncherPageTheme.Accent;
     private static readonly SolidColorBrush ClearBrush =
         new(Microsoft.UI.Colors.Transparent);
     private SelectionGlow? _glow;
@@ -45,7 +45,7 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         InitializeComponent();
         // 卡片用手绘白框当光标：子控件拿到焦点时不再画系统焦点框
         FocusRing.Attach(this);
-        if (Content is Panel root) _glow = SelectionGlow.Attach(root);
+        if (Content is Panel root) _glow = SelectionGlow.Attach(root, themeBrush: LauncherPageTheme.Accent);
 
         var v = typeof(AboutPage).Assembly.GetName().Version;
         VersionText.Text = $"版本 {v?.Major ?? 1}.{v?.Minor ?? 0}.{v?.Build ?? 0}";

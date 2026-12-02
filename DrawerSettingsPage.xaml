@@ -48,12 +48,12 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="ToggleSwitch">
                         <Grid Width="44" Height="22" Background="Transparent">
-                            <Border Width="40" Height="20" CornerRadius="10" Background="#2AFFFFFF"
-                                    BorderThickness="1" BorderBrush="#4DFFFFFF"
+                            <Border Width="40" Height="20" CornerRadius="10" Background="{StaticResource LauncherPageSurface}"
+                                    BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
                                     HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            <Border x:Name="Fill" Width="40" Height="20" CornerRadius="10" Background="#C6FFE9A0"
+                            <Border x:Name="Fill" Width="40" Height="20" CornerRadius="10" Background="{StaticResource LauncherPageAccent}"
                                     Opacity="0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            <Ellipse x:Name="Knob" Width="14" Height="14" Fill="#FFFFFF"
+                            <Ellipse x:Name="Knob" Width="14" Height="14" Fill="{StaticResource LauncherPageInk}"
                                      HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,0,0">
                                 <Ellipse.RenderTransform>
                                     <CompositeTransform/>
@@ -63,7 +63,7 @@
                                 <VisualStateGroup x:Name="ToggleStates">
                                     <VisualState x:Name="Off">
                                         <VisualState.Setters>
-                                            <Setter Target="Knob.Fill" Value="#FFFFFF"/>
+                                            <Setter Target="Knob.Fill" Value="{StaticResource LauncherPageInk}"/>
                                         </VisualState.Setters>
                                         <Storyboard>
                                             <DoubleAnimation Storyboard.TargetName="Knob"
@@ -76,7 +76,7 @@
                                     </VisualState>
                                     <VisualState x:Name="On">
                                         <VisualState.Setters>
-                                            <Setter Target="Knob.Fill" Value="#1F1F1F"/>
+                                            <Setter Target="Knob.Fill" Value="{StaticResource LauncherPageOnAccent}"/>
                                         </VisualState.Setters>
                                         <Storyboard>
                                             <DoubleAnimation Storyboard.TargetName="Knob"
@@ -96,8 +96,7 @@
         </Style>
     </Page.Resources>
 
-    <Grid Background="Transparent"
-          RequestedTheme="Dark" XYFocusKeyboardNavigation="Enabled">
+    <Grid Background="{StaticResource LauncherPageBackground}" XYFocusKeyboardNavigation="Enabled">
 
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -105,7 +104,7 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <ctl:SettingsHeader Grid.Row="0" Title="抽屉" Subtitle="DRAWER"/>
+        <ctl:SettingsHeader Grid.Row="0" Title="抽屉" Subtitle="DRAWER" Hints="DPAD:选择|A:切换|B:返回"/>
 
         <!-- 内容区可滚动：窄窗口下控件不被遮盖 -->
         <ScrollViewer x:Name="ContentScroll" Grid.Row="1" Padding="20,8,20,10" VerticalScrollBarVisibility="Hidden">
@@ -124,13 +123,7 @@
                 </Grid.RowDefinitions>
 
                 <!-- 抽屉 -->
-                <Button x:Name="DrawerRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#22FFFFFF" Offset="0"/>
-                            <GradientStop Color="#4AFFE9A0" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                <Button x:Name="DrawerRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick" Background="{StaticResource LauncherPageCard}">
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
@@ -138,15 +131,15 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Border Width="3" Height="40" Background="#B3FFE9A0" VerticalAlignment="Center"/>
-                        <Border Grid.Column="1" Width="34" Height="34" Background="#3DFFE9A0"
-                                BorderThickness="1" BorderBrush="#6BFFE9A0" VerticalAlignment="Center">
+                        <Border Width="3" Height="40" Background="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                        <Border Grid.Column="1" Width="34" Height="34" Background="{StaticResource LauncherPageAccentTint}"
+                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
                             <FontIcon Glyph="&#xE8F1;" FontSize="16"/>
                         </Border>
                         <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
                             <TextBlock Text="抽屉" FontSize="15" FontWeight="SemiBold"/>
                             <TextBlock Text="开启卡片抽屉，主页底部生成一副卡片" FontSize="11.5"
-                                       Opacity="0.55" TextTrimming="CharacterEllipsis"/>
+                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                         <ToggleSwitch x:Name="DrawerToggle" Grid.Column="3" Style="{StaticResource CleanToggleStyle}"
                                       IsHitTestVisible="False" IsTabStop="False" VerticalAlignment="Center"
@@ -156,13 +149,7 @@
                 </Button>
 
                 <!-- 统一磁贴大小 -->
-                <Button x:Name="UniformSmallRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#22FFFFFF" Offset="0"/>
-                            <GradientStop Color="#4AFFE9A0" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                <Button x:Name="UniformSmallRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick" Background="{StaticResource LauncherPageCard}">
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
@@ -170,15 +157,15 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Border Width="3" Height="40" Background="#B3FFE9A0" VerticalAlignment="Center"/>
-                        <Border Grid.Column="1" Width="34" Height="34" Background="#3DFFE9A0"
-                                BorderThickness="1" BorderBrush="#6BFFE9A0" VerticalAlignment="Center">
+                        <Border Width="3" Height="40" Background="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                        <Border Grid.Column="1" Width="34" Height="34" Background="{StaticResource LauncherPageAccentTint}"
+                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
                             <FontIcon Glyph="&#xE7C3;" FontSize="16"/>
                         </Border>
                         <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
                             <TextBlock Text="统一磁贴大小" FontSize="15" FontWeight="SemiBold"/>
                             <TextBlock Text="抽屉内磁贴一律按 1×1 小磁贴显示" FontSize="11.5"
-                                       Opacity="0.55" TextTrimming="CharacterEllipsis"/>
+                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                         <ToggleSwitch x:Name="UniformSmallToggle" Grid.Column="3" Style="{StaticResource CleanToggleStyle}"
                                       IsHitTestVisible="False" IsTabStop="False" VerticalAlignment="Center"
@@ -188,13 +175,7 @@
                 </Button>
 
                 <!-- 自动隐藏 -->
-                <Button x:Name="AutoHideRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#22FFFFFF" Offset="0"/>
-                            <GradientStop Color="#4AFFE9A0" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                <Button x:Name="AutoHideRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick" Background="{StaticResource LauncherPageCard}">
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
@@ -202,15 +183,15 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Border Width="3" Height="40" Background="#B3FFE9A0" VerticalAlignment="Center"/>
-                        <Border Grid.Column="1" Width="34" Height="34" Background="#3DFFE9A0"
-                                BorderThickness="1" BorderBrush="#6BFFE9A0" VerticalAlignment="Center">
+                        <Border Width="3" Height="40" Background="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                        <Border Grid.Column="1" Width="34" Height="34" Background="{StaticResource LauncherPageAccentTint}"
+                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
                             <FontIcon Glyph="&#xE70D;" FontSize="16"/>
                         </Border>
                         <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
                             <TextBlock Text="自动隐藏" FontSize="15" FontWeight="SemiBold"/>
                             <TextBlock Text="平时收在屏幕外：右摇杆往上长按或上下滑动呼出" FontSize="11.5"
-                                       Opacity="0.55" TextTrimming="CharacterEllipsis"/>
+                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                         <ToggleSwitch x:Name="AutoHideToggle" Grid.Column="3" Style="{StaticResource CleanToggleStyle}"
                                       IsHitTestVisible="False" IsTabStop="False" VerticalAlignment="Center"
@@ -220,13 +201,7 @@
                 </Button>
 
                 <!-- 透明 -->
-                <Button x:Name="TransparentRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick">
-                    <Button.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#22FFFFFF" Offset="0"/>
-                            <GradientStop Color="#4AFFE9A0" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Button.Background>
+                <Button x:Name="TransparentRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick" Background="{StaticResource LauncherPageCard}">
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
@@ -234,15 +209,15 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Border Width="3" Height="40" Background="#B3FFE9A0" VerticalAlignment="Center"/>
-                        <Border Grid.Column="1" Width="34" Height="34" Background="#3DFFE9A0"
-                                BorderThickness="1" BorderBrush="#6BFFE9A0" VerticalAlignment="Center">
+                        <Border Width="3" Height="40" Background="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                        <Border Grid.Column="1" Width="34" Height="34" Background="{StaticResource LauncherPageAccentTint}"
+                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
                             <FontIcon Glyph="&#xE8C8;" FontSize="16"/>
                         </Border>
                         <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
                             <TextBlock Text="卡片透明" FontSize="15" FontWeight="SemiBold"/>
                             <TextBlock Text="关闭时卡片不透明；打开后底部卡片恢复半透明" FontSize="11.5"
-                                       Opacity="0.55" TextTrimming="CharacterEllipsis"/>
+                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                         <ToggleSwitch x:Name="TransparentToggle" Grid.Column="3" Style="{StaticResource CleanToggleStyle}"
                                       IsHitTestVisible="False" IsTabStop="False" VerticalAlignment="Center"
@@ -253,20 +228,14 @@
 
                 <!-- 抽屉颜色：分区标题 + 大色卡 -->
                 <StackPanel x:Name="ColorSection" Grid.Row="2" Orientation="Horizontal" Spacing="10">
-                    <Border Width="28" Height="28" CornerRadius="8" Background="#3DFFE9A0"
-                            BorderThickness="1" BorderBrush="#6BFFE9A0" VerticalAlignment="Center">
-                        <FontIcon Glyph="&#xE790;" FontSize="14" Foreground="#FFFFE9A0"/>
+                    <Border Width="28" Height="28" CornerRadius="8" Background="{StaticResource LauncherPageAccentTint}"
+                            BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE790;" FontSize="14" Foreground="{StaticResource LauncherPageAccent}"/>
                     </Border>
                     <TextBlock Text="抽屉颜色" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
                 </StackPanel>
 
-                <Border x:Name="ColorsCard" Grid.Row="3" Style="{StaticResource SettingCardStyle}">
-                    <Border.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#22FFFFFF" Offset="0"/>
-                            <GradientStop Color="#4AFFE9A0" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Border.Background>
+                <Border x:Name="ColorsCard" Grid.Row="3" Style="{StaticResource SettingCardStyle}" Background="{StaticResource LauncherPageCard}">
                     <Grid x:Name="ColorGrid" ColumnSpacing="8" RowSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
@@ -343,13 +312,5 @@
             </Grid>
         </ScrollViewer>
 
-        <!-- 悬浮放大的按键提示：浮在内容之上，不占布局行（与主页一致） -->
-        <Border Grid.Row="0" Grid.RowSpan="99"
-                HorizontalAlignment="Right" VerticalAlignment="Top"
-                Margin="0,14,20,0" Padding="14,9" CornerRadius="12"
-                Background="#26000000">
-            <ctl:GamepadHintBar BadgeScale="0.85"
-                                Hints="DPAD:选择|A:切换|B:返回"/>
-        </Border>
     </Grid>
 </Page>

@@ -3,27 +3,24 @@ using System.Runtime.InteropServices;
 namespace GameLocker.Services;
 
 /// <summary>
-/// 判断“当前前台”是否为最大化窗口：只有前台最大化时才把顶栏改成不透明。
-/// 桌面上即使后面还有最大化的窗口，也保持渐变透明。
+/// 只有前台是最大化的普通应用时，顶栏才使用不透明底色。
 /// </summary>
 internal static class WindowStateWatcher
 {
-    public static bool HasVisibleMaximizedWindow()
+    public static bool HasForegroundMaximizedNonGameWindow()
     {
         var hwnd = GetForegroundWindow();
-        return IsUsableMaximized(hwnd);
-    }
-
-    private static bool IsUsableMaximized(IntPtr hwnd)
-    {
         if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd) || IsIconic(hwnd) || !IsZoomed(hwnd)) return false;
 
         GetWindowThreadProcessId(hwnd, out var pid);
-        if (pid == (uint)Environment.ProcessId) return false;
+        if (pid == 0 || pid == (uint)Environment.ProcessId) return false;
 
         var cls = ClassName(hwnd);
-        return cls is not ("Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd"
-            or "Windows.UI.Core.CoreWindow");
+        if (cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd"
+            or "Windows.UI.Core.CoreWindow") return false;
+
+        // 采样可能早于游戏态切换；同一前台窗口已识别为游戏时直接保留渐变。
+        return !GameWindowDetector.IsGameForSystemBars(hwnd, pid) && !GameWindowDetector.IsFullscreenGame(hwnd, pid);
     }
 
     private static string ClassName(IntPtr hwnd)

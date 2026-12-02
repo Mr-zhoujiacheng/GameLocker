@@ -52,7 +52,7 @@ public sealed partial class StatusBarWindow : Window
     private const int MaximizedConfirmMs = 280;
     private const int BarFadeMs = 300;
 
-    /// <summary>桌面态的渐变停靠点与 alpha 结构（最大化态全部为不透明同色）</summary>
+    /// <summary>桌面和游戏内共用的渐变停靠点与 alpha 结构。</summary>
     private static readonly double[] BarStopOffsets = { 0, 0.45, 0.65, 0.85, 1 };
     private static readonly byte[] BarDesktopAlphas = { 0x00, 0x00, 0x48, 0xB8, 0xE8 };
 
@@ -202,6 +202,14 @@ public sealed partial class StatusBarWindow : Window
 
     public void SetVisible(bool visible)
     {
+        // 游戏内呼出前同步恢复渐变，避免沿用进入游戏前的不透明底色或仍在运行的动画。
+        if (StatusBarHost.GameMode)
+        {
+            _maximizedConfirmTimer.Stop();
+            _maximizedWindow = false;
+            _maximizedSeen = false;
+            SetBarOpacity(0);
+        }
         ShowWindow(Hwnd, visible ? 4 : 0);
         if (!visible)
         {
@@ -280,16 +288,21 @@ public sealed partial class StatusBarWindow : Window
         if (SystemBackdrop is not TransparentBackdrop)
             SystemBackdrop = new TransparentBackdrop();
 
-        // 两套底色都先算好：桌面=右深左透明的渐变，最大化=不透明纯色。
+        // 桌面和游戏共用渐变底色，普通应用最大化时可以过渡到纯色。
         // 之后在两者之间按进度插值，切换时就是"慢慢变过去"而不是硬切。
         RebuildBarPalette(s);
         EnsureBarBrush();
 
         // 设置变更/首次创建直接落到当前状态，不播放过渡
+        SetBarOpacity(_maximizedWindow && !StatusBarHost.GameMode ? 1 : 0);
+    }
+
+    private void SetBarOpacity(double opacity)
+    {
         _barFadeTimer.Stop();
         _barFading = false;
-        _barOpacity = _maximizedWindow ? 1 : 0;
-        ApplyBarColors(_barOpacity);
+        _barOpacity = opacity;
+        ApplyBarColors(opacity);
     }
 
     /// <summary>按当前主题/底色算出"桌面渐变透明"与"最大化不透明"两套停靠点颜色。</summary>
@@ -629,13 +642,13 @@ public sealed partial class StatusBarWindow : Window
     }
 
     /// <summary>
-    /// 前台最大化/桌面切换 → 顶栏底色在"渐变透明"和"不透明"之间过渡。
+    /// 前台普通应用最大化时，顶栏底色从渐变透明过渡为不透明。
     /// 采样到变化后先等一个缓冲期（切换窗口、显示桌面时前台会来回跳），
     /// 状态稳定了再用 <see cref="BarFadeMs"/> 慢慢变过去。
     /// </summary>
     private void UpdateMaximizedState()
     {
-        var next = WindowStateWatcher.HasVisibleMaximizedWindow();
+        var next = ShouldUseOpaqueBackground();
 
         // 首次（创建/应用设置）直接落位，不播过渡
         if (!_maximizedInitialized)
@@ -657,13 +670,16 @@ public sealed partial class StatusBarWindow : Window
     private void ConfirmMaximizedState()
     {
         _maximizedConfirmTimer.Stop();
-        var next = WindowStateWatcher.HasVisibleMaximizedWindow();
+        var next = ShouldUseOpaqueBackground();
+        _maximizedSeen = next;
         if (next == _maximizedWindow) return;
         _maximizedWindow = next;
-        _maximizedSeen = next;
-        DebugLog.Write($"[顶栏2] 最大化窗口={next}，顶栏开始{(next ? "渐变为不透明" : "渐变回透明")}（{BarFadeMs}ms）");
+        DebugLog.Write($"[顶栏2] 普通应用最大化={next}，顶栏开始{(next ? "渐变为不透明" : "渐变回透明")}（{BarFadeMs}ms）");
         StartBarFade(next);
     }
+
+    private static bool ShouldUseOpaqueBackground() =>
+        !StatusBarHost.GameMode && WindowStateWatcher.HasForegroundMaximizedNonGameWindow();
 
     private void UpdateTrayState()
     {

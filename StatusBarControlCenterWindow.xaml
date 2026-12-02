@@ -28,8 +28,8 @@
             </Style>
         </Grid.Resources>
 
-        <Border CornerRadius="16" Background="#D91A1A1E"
-                BorderThickness="1" BorderBrush="#33FFFFFF"/>
+        <Border x:Name="PanelPlate" CornerRadius="16" Background="{StaticResource LauncherPopupBackground}"
+                BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"/>
 
         <Grid Padding="16,14,16,14" RowSpacing="12">
             <Grid.RowDefinitions>
@@ -46,12 +46,12 @@
             <Grid Grid.Row="0">
                 <StackPanel Spacing="1">
                     <TextBlock Text="控制中心" FontSize="16" FontWeight="SemiBold"/>
-                    <TextBlock Text="CONTROL CENTER" FontSize="8.5" Opacity="0.45"
+                    <TextBlock Text="CONTROL CENTER" FontSize="8.5" Foreground="{StaticResource LauncherPageMutedInk}"
                                CharacterSpacing="180"/>
                 </StackPanel>
                 <Button x:Name="CloseButton" HorizontalAlignment="Right" VerticalAlignment="Top"
                         Width="30" Height="30" Padding="0" CornerRadius="8"
-                        Background="#14FFFFFF" BorderThickness="0" Click="OnCloseClick"
+                        Background="{StaticResource LauncherPageSurface}" BorderThickness="0" Click="OnCloseClick"
                         IsTabStop="False">
                     <FontIcon Glyph="&#xE711;" FontSize="12"/>
                 </Button>
@@ -81,7 +81,7 @@
                     <StackPanel Spacing="3">
                         <FontIcon Glyph="&#xE701;" FontSize="18" HorizontalAlignment="Left"/>
                         <TextBlock Text="Wi-Fi" FontSize="12.5" FontWeight="SemiBold"/>
-                        <TextBlock x:Name="WifiState" Text="—" FontSize="10" Opacity="0.55"/>
+                        <TextBlock x:Name="WifiState" Text="—" FontSize="10" Foreground="{StaticResource LauncherPageMutedInk}"/>
                     </StackPanel>
                 </Button>
 
@@ -98,7 +98,7 @@
                     <StackPanel Spacing="3">
                         <FontIcon Glyph="&#xE702;" FontSize="18" HorizontalAlignment="Left"/>
                         <TextBlock Text="蓝牙" FontSize="12.5" FontWeight="SemiBold"/>
-                        <TextBlock x:Name="BluetoothState" Text="—" FontSize="10" Opacity="0.55"/>
+                        <TextBlock x:Name="BluetoothState" Text="—" FontSize="10" Foreground="{StaticResource LauncherPageMutedInk}"/>
                     </StackPanel>
                 </Button>
 
@@ -115,7 +115,7 @@
                     <StackPanel Spacing="3">
                         <FontIcon Glyph="&#xE708;" FontSize="18" HorizontalAlignment="Left"/>
                         <TextBlock Text="夜间模式" FontSize="12.5" FontWeight="SemiBold"/>
-                        <TextBlock x:Name="NightState" Text="—" FontSize="10" Opacity="0.55"/>
+                        <TextBlock x:Name="NightState" Text="—" FontSize="10" Foreground="{StaticResource LauncherPageMutedInk}"/>
                     </StackPanel>
                 </Button>
 
@@ -132,14 +132,14 @@
                     <StackPanel Spacing="3">
                         <FontIcon Glyph="&#xE74F;" FontSize="18" HorizontalAlignment="Left"/>
                         <TextBlock Text="静音" FontSize="12.5" FontWeight="SemiBold"/>
-                        <TextBlock x:Name="MuteState" Text="—" FontSize="10" Opacity="0.55"/>
+                        <TextBlock x:Name="MuteState" Text="—" FontSize="10" Foreground="{StaticResource LauncherPageMutedInk}"/>
                     </StackPanel>
                 </Button>
             </Grid>
 
             <!-- 更多：展开/收起下方控件 -->
             <Button x:Name="MoreButton" Grid.Row="2" MinHeight="30" CornerRadius="8"
-                    Background="#14FFFFFF" BorderThickness="0" Click="OnMoreClick"
+                    Background="{StaticResource LauncherPageSurface}" BorderThickness="0" Click="OnMoreClick"
                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                     IsTabStop="False">
                 <StackPanel Orientation="Horizontal" Spacing="6">
@@ -157,7 +157,7 @@
                     <ColumnDefinition Width="38"/>
                 </Grid.ColumnDefinitions>
                 <FontIcon Grid.Column="0" Glyph="&#xE767;" FontSize="15" VerticalAlignment="Center"/>
-                <Slider x:Name="VolumeSlider" Grid.Column="1" Minimum="0" Maximum="100"
+                <Slider x:Name="VolumeSlider" Grid.Column="1" Minimum="0" Maximum="100" IsThumbToolTipEnabled="False"
                         StepFrequency="1" ValueChanged="OnVolumeChanged" VerticalAlignment="Center"/>
                 <TextBlock x:Name="VolumeText" Grid.Column="2" Text="—" FontSize="11"
                            TextAlignment="Right" VerticalAlignment="Center"/>
@@ -171,7 +171,7 @@
                     <ColumnDefinition Width="38"/>
                 </Grid.ColumnDefinitions>
                 <FontIcon Grid.Column="0" Glyph="&#xE706;" FontSize="15" VerticalAlignment="Center"/>
-                <Slider x:Name="BrightnessSlider" Grid.Column="1" Minimum="0" Maximum="100"
+                <Slider x:Name="BrightnessSlider" Grid.Column="1" Minimum="0" Maximum="100" IsThumbToolTipEnabled="False"
                         StepFrequency="1" ValueChanged="OnBrightnessChanged" VerticalAlignment="Center"/>
                 <TextBlock x:Name="BrightnessText" Grid.Column="2" Text="—" FontSize="11"
                            TextAlignment="Right" VerticalAlignment="Center"/>
@@ -204,7 +204,7 @@
                     <StackPanel Spacing="3">
                         <FontIcon Glyph="&#xE722;" FontSize="18" HorizontalAlignment="Left"/>
                         <TextBlock Text="截屏" FontSize="12.5" FontWeight="SemiBold"/>
-                        <TextBlock Text="全屏" FontSize="10" Opacity="0.55"/>
+                        <TextBlock Text="全屏" FontSize="10" Foreground="{StaticResource LauncherPageMutedInk}"/>
                     </StackPanel>
                 </Button>
 
@@ -221,7 +221,7 @@
                     <StackPanel Spacing="3">
                         <FontIcon x:Name="ThemeIcon" Glyph="&#xE790;" FontSize="18" HorizontalAlignment="Left"/>
                         <TextBlock Text="深色" FontSize="12.5" FontWeight="SemiBold"/>
-                        <TextBlock x:Name="ThemeState" Text="—" FontSize="10" Opacity="0.55"/>
+                        <TextBlock x:Name="ThemeState" Text="—" FontSize="10" Foreground="{StaticResource LauncherPageMutedInk}"/>
                     </StackPanel>
                 </Button>
 
@@ -238,7 +238,7 @@
                     <StackPanel Spacing="3">
                         <FontIcon Glyph="&#xE704;" FontSize="18" HorizontalAlignment="Left"/>
                         <TextBlock Text="热点" FontSize="12.5" FontWeight="SemiBold"/>
-                        <TextBlock x:Name="HotspotState" Text="—" FontSize="10" Opacity="0.55"/>
+                        <TextBlock x:Name="HotspotState" Text="—" FontSize="10" Foreground="{StaticResource LauncherPageMutedInk}"/>
                     </StackPanel>
                 </Button>
 
@@ -255,7 +255,7 @@
                     <StackPanel Spacing="3">
                         <FontIcon Glyph="&#xE709;" FontSize="18" HorizontalAlignment="Left"/>
                         <TextBlock Text="飞行" FontSize="12.5" FontWeight="SemiBold"/>
-                        <TextBlock x:Name="AirplaneState" Text="—" FontSize="10" Opacity="0.55"/>
+                        <TextBlock x:Name="AirplaneState" Text="—" FontSize="10" Foreground="{StaticResource LauncherPageMutedInk}"/>
                     </StackPanel>
                 </Button>
 
@@ -272,7 +272,7 @@
                     <StackPanel Spacing="3">
                         <FontIcon Glyph="&#xE945;" FontSize="18" HorizontalAlignment="Left"/>
                         <TextBlock Text="节能" FontSize="12.5" FontWeight="SemiBold"/>
-                        <TextBlock x:Name="EnergyState" Text="—" FontSize="10" Opacity="0.55"/>
+                        <TextBlock x:Name="EnergyState" Text="—" FontSize="10" Foreground="{StaticResource LauncherPageMutedInk}"/>
                     </StackPanel>
                 </Button>
 
@@ -289,7 +289,7 @@
                     <StackPanel Spacing="3">
                         <FontIcon Glyph="&#xE777;" FontSize="18" HorizontalAlignment="Left"/>
                         <TextBlock Text="重启" FontSize="12.5" FontWeight="SemiBold"/>
-                        <TextBlock Text="立即重启" FontSize="10" Opacity="0.55"/>
+                        <TextBlock Text="立即重启" FontSize="10" Foreground="{StaticResource LauncherPageMutedInk}"/>
                     </StackPanel>
                 </Button>
             </Grid>
@@ -301,11 +301,11 @@
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
                 <Button Grid.Column="0" Content="系统设置" FontSize="11.5" MinHeight="30"
-                        CornerRadius="8" Background="#14FFFFFF" BorderThickness="0"
+                        CornerRadius="8" Background="{StaticResource LauncherPageSurface}" BorderThickness="0"
                         HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                         Click="OnSystemSettingsClick" IsTabStop="False"/>
                 <Button Grid.Column="1" Content="我的电脑" FontSize="11.5" MinHeight="30"
-                        CornerRadius="8" Background="#14FFFFFF" BorderThickness="0"
+                        CornerRadius="8" Background="{StaticResource LauncherPageSurface}" BorderThickness="0"
                         HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                         Click="OnThisPcClick" IsTabStop="False"/>
             </Grid>

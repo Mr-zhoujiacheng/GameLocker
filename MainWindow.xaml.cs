@@ -592,9 +592,9 @@ public sealed partial class MainWindow : Window
         // 启动器打开时覆盖在桌面上：右键先收起，再补发一次桌面右键，
         // 否则桌面右键会被这层窗口吃掉。
         Root.AddHandler(UIElement.RightTappedEvent,
-            new RightTappedEventHandler((_, _) =>
+            new RightTappedEventHandler((_, e) =>
             {
-                if (!_shown) return;
+                if (!_shown || (IsHomeEditing && e.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Mouse)) return;
                 HideToTray();
                 _ = Task.Delay(120).ContinueWith(_ => DispatcherQueue.TryEnqueue(
                     () => KeySendService.SendMouse(KeySendService.MouseRight)));
@@ -2747,15 +2747,23 @@ public sealed partial class MainWindow : Window
         root.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnSwipePointerUp), true);
     }
 
+    private bool IsHomeEditing => Root.Content is MainPage { IsEditing: true };
+
+    private bool WindowSwipeBlocked => IsHomeEditing || Root.Content is MainPage { IsMascotPointerCaptured: true };
+
+    private bool SuppressWindowSwipe(PointerRoutedEventArgs e)
+    {
+        if (!WindowSwipeBlocked) return false;
+        _swipeStart = null;
+        _swipeFromBottom = false;
+        if (e.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Mouse)
+            _backAt = _dismissAt = Environment.TickCount64;
+        return true;
+    }
+
     private void OnSwipePointerDown(object sender, PointerRoutedEventArgs e)
     {
-        if (Root.Content is MainPage { IsMascotPointerCaptured: true })
-        {
-            _swipeStart = null;
-            if (e.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Mouse)
-                _backAt = _dismissAt = Environment.TickCount64;
-            return;
-        }
+        if (SuppressWindowSwipe(e)) return;
 
         // 起点在"已经向上滚动过"的列表/页面里：这次下滑是浏览内容，不是返回。
         // 指针通道直接跳过返回判定，同时压制原始输入通道（触摸会同时进这两条通道）
@@ -2787,6 +2795,7 @@ public sealed partial class MainWindow : Window
     private void OnSwipePointerMove(object sender, PointerRoutedEventArgs e)
     {
         if (_swipeDone || _swipeStart is not { } s || e.Pointer.PointerId != _swipeId) return;
+        if (SuppressWindowSwipe(e)) return;
         var p = e.GetCurrentPoint(null).Position;
         // 反向滑方向 = 呼出手势的反向：左停靠=向左滑，右停靠=向右滑，全屏=向上滑 → 最小化
         // 主轴位移>120px、正交偏移<80px、时长<500ms；慢速滚动不误触
@@ -2855,7 +2864,7 @@ public sealed partial class MainWindow : Window
 
     private void OnSwipePointerUp(object sender, PointerRoutedEventArgs e)
     {
-        if (e.Pointer.PointerId != _swipeId) return;
+        if (e.Pointer.PointerId != _swipeId || SuppressWindowSwipe(e)) return;
         var start = _swipeStart;
         var elapsed = (DateTime.UtcNow - _swipeStartAt).TotalMilliseconds;
         _swipeStart = null;
@@ -2900,7 +2909,7 @@ public sealed partial class MainWindow : Window
     /// 主页也可用（该通道只在终点贴边时触发，不会误伤中间的切页横滑）。</summary>
     private void OnDismissGesture()
     {
-        if (Root.Content is MainPage { IsMascotPointerCaptured: true }) return;
+        if (WindowSwipeBlocked) return;
         if (!Visible || GetForegroundWindow() != _hwnd) return;
         if (Environment.TickCount64 - _drawerTouchAt < 900) return; // 抽屉感应区触摸：让位给窗口指针通道
         if (Environment.TickCount64 - Math.Max(_backAt, _dismissAt) < 600) return; // 与指针通道去重
@@ -2909,10 +2918,10 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>原始输入触摸通道识别到"向下滑"：返回上一级（主页则最小化）。
-    /// 该方向与磁贴页的横向拖拽换位不冲突，故磁贴页也放行。</summary>
+    /// 编辑模式的拖拽由磁贴页处理。</summary>
     private void OnBackGesture()
     {
-        if (Root.Content is MainPage { IsMascotPointerCaptured: true }) return;
+        if (WindowSwipeBlocked) return;
         if (!Visible || GetForegroundWindow() != _hwnd) return;
         if (Environment.TickCount64 - _drawerTouchAt < 900) return; // 抽屉感应区触摸：让位给窗口指针通道
         if (Environment.TickCount64 - Math.Max(_backAt, _dismissAt) < 600) return; // 与指针通道去重

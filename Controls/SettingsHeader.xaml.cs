@@ -57,11 +57,7 @@ public sealed partial class SettingsHeader : UserControl
         SubtitleText.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    internal void ApplyTitleFont(FontFamily? font)
-    {
-        if (font is null) TitleText.ClearValue(TextBlock.FontFamilyProperty);
-        else TitleText.FontFamily = font;
-    }
+    internal void ApplyTitleFont(FontFamily font) => TitleText.FontFamily = font;
 
     internal void ApplyPanelStyle(TileTheme theme)
     {

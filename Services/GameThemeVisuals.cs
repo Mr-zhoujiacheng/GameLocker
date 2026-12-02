@@ -14,11 +14,14 @@ namespace GameLocker.Services;
 internal static class GameThemeVisuals
 {
     private const string ChromeName = "LauncherGameThemeChrome";
-    private static readonly FontFamily CyberTitleFont = new("Cascadia Mono, Microsoft YaHei UI, Segoe UI");
-    private static readonly FontFamily MechaTitleFont = new("Bahnschrift, Segoe UI");
-    private static readonly FontFamily GoldTitleFont = new("Georgia, SimSun, Segoe UI");
+    private static readonly FontFamily ReadingFont = new("Segoe UI, Microsoft YaHei UI");
+    private static readonly FontFamily CyberTitleFont = new("Cascadia Mono, Microsoft JhengHei UI, Microsoft YaHei UI, Segoe UI");
+    private static readonly FontFamily MechaTitleFont = new("Bahnschrift, SimHei, Microsoft YaHei UI, Segoe UI");
+    private static readonly FontFamily GoldTitleFont = new("Georgia, SimSun, Microsoft YaHei UI, Segoe UI");
     private static readonly FontFamily GlassTitleFont = new("Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI");
-    private static readonly FontFamily VoyageTitleFont = new("Bahnschrift SemiCondensed, Microsoft YaHei UI, Segoe UI");
+    private static readonly FontFamily VoyageTitleFont = new("Bahnschrift SemiCondensed, DengXian, Microsoft YaHei UI, Segoe UI");
+    private static readonly FontFamily PaperTitleFont = new("Georgia, KaiTi, Microsoft YaHei UI, Segoe UI");
+    private static readonly FontFamily MistTitleFont = new("Segoe UI Semilight, Microsoft YaHei UI, Segoe UI");
     private static readonly ConditionalWeakTable<Frame, FrameSkin> Frames = new();
     private static readonly ConditionalWeakTable<DependencyObject, OriginalCorner> Corners = new();
 
@@ -29,6 +32,22 @@ internal static class GameThemeVisuals
         internal TileTheme Theme;
         internal Brush? DefaultBackground;
     }
+
+    internal static FontFamily HintFont(TileTheme theme) => theme == TileTheme.PixelArcade
+        ? PixelArcadeVisuals.Type : ReadingFont;
+
+    private static FontFamily HeadingFont(TileTheme theme) => theme switch
+    {
+        TileTheme.PixelArcade => PixelArcadeVisuals.Type,
+        TileTheme.Cyberpunk => CyberTitleFont,
+        TileTheme.MechaWorkshop => MechaTitleFont,
+        TileTheme.BlackGold => GoldTitleFont,
+        TileTheme.NeonCyber => GlassTitleFont,
+        TileTheme.NightVoyage => VoyageTitleFont,
+        TileTheme.WarmPaper => PaperTitleFont,
+        TileTheme.SilverMist => MistTitleFont,
+        _ => ReadingFont
+    };
 
     internal static void ApplyFrame(Frame frame, AppSettings settings)
     {
@@ -60,28 +79,13 @@ internal static class GameThemeVisuals
             if (current.Tag is int value && value == (int)theme) return;
             root.Children.Remove(current);
         }
-        else if (!hasChrome) return;
-
         if (page is not MainPage && (hadPanelDetails || hasDetails))
             ApplyPanelDetails(root, theme);
 
-        var font = theme switch
-        {
-            TileTheme.PixelArcade => PixelArcadeVisuals.Type,
-            TileTheme.Cyberpunk => CyberTitleFont,
-            TileTheme.MechaWorkshop => MechaTitleFont,
-            TileTheme.BlackGold => GoldTitleFont,
-            TileTheme.NeonCyber => GlassTitleFont,
-            TileTheme.NightVoyage => VoyageTitleFont,
-            _ => null
-        };
+        var font = HeadingFont(theme);
         foreach (var header in root.Children.OfType<SettingsHeader>()) header.ApplyTitleFont(font);
-        foreach (var name in new[] { "CategoryTitle", "PageTitle", "WidgetTitle" })
-        {
-            if (page.FindName(name) is not TextBlock title) continue;
-            if (font is null) title.ClearValue(TextBlock.FontFamilyProperty);
-            else title.FontFamily = font;
-        }
+        foreach (var name in new[] { "CategoryTitle", "PageTitle", "WidgetTitle", "AboutProductName", "SloganText" })
+            if (page.FindName(name) is TextBlock title) title.FontFamily = font;
         if (!hasChrome) return;
 
         var chrome = theme switch

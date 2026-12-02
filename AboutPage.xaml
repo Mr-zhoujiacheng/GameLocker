@@ -100,7 +100,7 @@
                             <Image x:Name="AppIconImage" Width="56" Height="56"/>
                         </Border>
                         <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center">
-                            <TextBlock Text="Game Locker" FontSize="21" FontWeight="Bold"/>
+                            <TextBlock x:Name="AboutProductName" Text="Game Locker" FontSize="21" FontWeight="Bold"/>
                             <Border Background="{StaticResource LauncherPageAccentTint}" BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}"
                                     CornerRadius="9" Padding="9,2" HorizontalAlignment="Left">
                                 <TextBlock x:Name="VersionText" FontSize="11.5" Foreground="{StaticResource LauncherPageInk}"/>
@@ -261,9 +261,8 @@
 
                 <TextBlock x:Name="CopyrightText" FontSize="12" Foreground="{StaticResource LauncherPageMutedInk}" Margin="2,0,0,0"/>
 
-                <!-- 像素风标语：贴在内容末尾，顶边距由代码按「底部空白带」高度动态居中 -->
+                <!-- 标语跟随主题标题字体，顶边距在底部空白处动态居中 -->
                 <TextBlock x:Name="SloganText" Text="永久免费，谢谢支持：）！"
-                           FontFamily="ms-appx:///Assets/Fonts/fusion-pixel-10px-proportional-zh_hans.ttf#Fusion Pixel 10px Prop zh-Hans"
                            FontSize="20" Foreground="{StaticResource LauncherPageInk}" Opacity="0.9"
                            TextAlignment="Center" HorizontalAlignment="Stretch"
                            TextWrapping="Wrap" IsHitTestVisible="False"

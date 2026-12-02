@@ -26,8 +26,9 @@ public sealed partial class GamepadHintBar : UserControl
     private Brush? _homeLabelBrush;
     private Brush? _homeKeycapBrush;
     private bool _flatHomeKeycaps;
-    private TileTheme _panelTheme;
+    private TileTheme? _panelTheme;
     private bool _cyberPopupStyle;
+    private FontFamily HintFont => GameThemeVisuals.HintFont(_panelTheme ?? SettingsService.Current.TileTheme);
     private double? PanelKeycapRadius => _panelTheme switch
     {
         TileTheme.PixelArcade => 0,
@@ -43,8 +44,11 @@ public sealed partial class GamepadHintBar : UserControl
     {
         InitializeComponent();
         // 平板模式：每次连接视觉树（含缓存页返回）按设置隐藏提示条；触屏模式的图标本身就是操作入口，必须保留
-        Loaded += (_, _) => Visibility = SettingsService.Current.TabletMode && !TouchMode
-            ? Visibility.Collapsed : Visibility.Visible;
+        Loaded += (_, _) =>
+        {
+            Visibility = SettingsService.Current.TabletMode && !TouchMode ? Visibility.Collapsed : Visibility.Visible;
+            if (_panelTheme is null) SetHints(_currentHints);
+        };
     }
 
     /// <summary>缩放系数：徽章直径与说明文字一起放大/缩小（默认 0.85，主页悬浮提示条用 1.0）</summary>
@@ -168,10 +172,6 @@ public sealed partial class GamepadHintBar : UserControl
         _ => GamepadButtons.None
     };
 
-    /// <summary>提示条文字使用像素字体，图标使用 MDL2。</summary>
-    private static readonly FontFamily PixelFont = PixelArcadeVisuals.Type;
-    private static readonly FontFamily ReadingFont = new("Segoe UI");
-
     internal void SetHomeStyle(Brush labelBrush, Color keycapColor, bool flatKeycaps, TileTheme theme = default)
     {
         _homeLabelBrush = labelBrush;
@@ -250,7 +250,7 @@ public sealed partial class GamepadHintBar : UserControl
                 {
                     Text = label,
                     FontSize = (Highlight ? 12.5 : 11) * _scale * _textScale,
-                    FontFamily = _flatHomeKeycaps && _panelTheme != TileTheme.PixelArcade ? ReadingFont : PixelFont,
+                    FontFamily = HintFont,
                     FontWeight = Highlight ? FontWeights.SemiBold : FontWeights.Normal,
                     Opacity = Highlight ? 0.95 : 0.75,
                     VerticalAlignment = VerticalAlignment.Center
@@ -299,10 +299,10 @@ public sealed partial class GamepadHintBar : UserControl
         var capLabel = new TextBlock
         {
             Text = keyLabel, FontSize = 11, FontWeight = FontWeights.SemiBold,
+            FontFamily = key == "DPAD" ? GameThemeVisuals.HintFont(default) : HintFont,
             Foreground = arcadeAction ? LauncherPageTheme.OnAccent : emphasized ? LauncherPageTheme.Accent : LauncherPageTheme.Ink,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
         };
-        if (arcade && key != "DPAD") capLabel.FontFamily = PixelFont;
         row.Children.Add(new Border
         {
             MinWidth = 18,
@@ -320,10 +320,9 @@ public sealed partial class GamepadHintBar : UserControl
         {
             var text = new TextBlock
             {
-                Text = label, FontSize = 12, TextWrapping = TextWrapping.Wrap,
+                Text = label, FontSize = 12, FontFamily = HintFont, TextWrapping = TextWrapping.Wrap,
                 Foreground = LauncherPageTheme.MutedInk, VerticalAlignment = VerticalAlignment.Center
             };
-            if (arcade) text.FontFamily = PixelFont;
             Grid.SetColumn(text, 1);
             row.Children.Add(text);
         }
@@ -395,7 +394,7 @@ public sealed partial class GamepadHintBar : UserControl
         {
             Text = label,
             FontSize = fontSize * _textScale,
-            FontFamily = themed && _panelTheme != TileTheme.PixelArcade ? ReadingFont : PixelFont,
+            FontFamily = HintFont,
             Opacity = themed ? 1 : 0.75,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -406,7 +405,7 @@ public sealed partial class GamepadHintBar : UserControl
     /// <summary>按按键标识生成对应徽章：所有按键一律同直径圆形（字母、十字、肩键、摇杆、View/Menu），
     /// "LB/RB" 这类"A 或 B"的组合键拆成并排两个圆；只有中文等非按键文字才退回胶囊。
     /// keycap=true 时改画键帽拟物徽章（KeycapBadge）。</summary>
-    private static FrameworkElement BuildBadge(string key, double scale = DefaultScale, bool highlight = false,
+    private FrameworkElement BuildBadge(string key, double scale = DefaultScale, bool highlight = false,
         bool keycap = false, Brush? neutralKeycap = null, bool flatKeycaps = false, double? panelRadius = null)
     {
         var parts = key.ToUpperInvariant()
@@ -424,7 +423,7 @@ public sealed partial class GamepadHintBar : UserControl
         return row;
     }
 
-    private static FrameworkElement BuildKeyBadge(string key, double scale, bool highlight, bool keycap,
+    private FrameworkElement BuildKeyBadge(string key, double scale, bool highlight, bool keycap,
         Brush? neutralKeycap, bool flatKeycaps, double? panelRadius)
         => keycap ? KeycapBadge(key, scale, neutralKeycap, flatKeycaps, panelRadius) : key switch
         {
@@ -444,7 +443,7 @@ public sealed partial class GamepadHintBar : UserControl
 
     /// <summary>键帽拟物徽章：方形键帽 + 底部错位的暗色层形成 3D 厚度。
     /// A/B/X/Y 用手柄按键本色（Y 配深色字），十字/L3 等用深灰键帽 —— 和像素猫娘同一套街机语言。</summary>
-    private static FrameworkElement KeycapBadge(string key, double scale, Brush? neutralKeycap, bool flat, double? panelRadius)
+    private FrameworkElement KeycapBadge(string key, double scale, Brush? neutralKeycap, bool flat, double? panelRadius)
     {
         var arcadeAction = panelRadius == 0 && key is ("A" or "X");
         var side = 22 * scale;
@@ -557,7 +556,7 @@ public sealed partial class GamepadHintBar : UserControl
                 Text = key,
                 FontSize = side * (key.Length > 1 ? 0.36 : 0.5),
                 FontWeight = FontWeights.Bold,
-                FontFamily = panelRadius == 0 ? PixelFont : ReadingFont,
+                FontFamily = HintFont,
                 Foreground = arcadeAction ? LauncherPageTheme.OnAccent
                     : new SolidColorBrush(dark ? Color.FromArgb(0xFF, 0x20, 0x20, 0x20) : White),
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -587,14 +586,14 @@ public sealed partial class GamepadHintBar : UserControl
     }
 
     /// <summary>字母圆章（A/B/X/Y）：字形盒压成 1 em 再居中，视觉上才是正中间</summary>
-    private static FrameworkElement LetterCircle(string text, Color fill, double scale, bool highlight,
+    private FrameworkElement LetterCircle(string text, Color fill, double scale, bool highlight,
         bool darkText = false) =>
-        Fill(BadgeCircle(scale, highlight, fill), MakeText(text, 11 * scale, highlight,
+        Fill(BadgeCircle(scale, highlight, fill), MakeText(text, 11 * scale,
             darkText ? Color.FromArgb(0xFF, 0x20, 0x20, 0x20) : White, FontWeights.Bold));
 
     /// <summary>两字母圆章（LB/RB/L3/R3）：字号缩到能塞进圆里，同样居中</summary>
-    private static FrameworkElement WordCircle(string text, double scale, bool highlight) =>
-        Fill(BadgeCircle(scale, highlight), MakeText(text, 7.4 * scale, highlight, White, FontWeights.Bold));
+    private FrameworkElement WordCircle(string text, double scale, bool highlight) =>
+        Fill(BadgeCircle(scale, highlight), MakeText(text, 7.4 * scale, White, FontWeights.Bold));
 
     /// <summary>图标圆章（View/Menu/上下左右）：MDL2 字形居中</summary>
     private static FrameworkElement GlyphCircle(string glyph, double emRatio, double scale, bool highlight) =>
@@ -668,13 +667,13 @@ public sealed partial class GamepadHintBar : UserControl
     }
 
     /// <summary>圆章里的文字：靠居中对齐 + 一点上移补偿（字体行盒的降部留白会让字看着偏下）</summary>
-    private static TextBlock MakeText(string text, double fontSize, bool highlight, Color color,
+    private TextBlock MakeText(string text, double fontSize, Color color,
         Windows.UI.Text.FontWeight weight) => new()
     {
         Text = text,
         FontSize = fontSize,
         FontWeight = weight,
-        FontFamily = new FontFamily("Segoe UI"),
+        FontFamily = HintFont,
         Foreground = new SolidColorBrush(color),
         HorizontalAlignment = HorizontalAlignment.Center,
         VerticalAlignment = VerticalAlignment.Center,
@@ -688,8 +687,7 @@ public sealed partial class GamepadHintBar : UserControl
     private static readonly Color White = Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF);
 
     /// <summary>胶囊徽章（中文等非按键文字）：半透明底 + 居中文字</summary>
-    private static Border Pill(string content, bool icon = false, double scale = DefaultScale,
-        double fontScale = 1, bool highlight = false)
+    private Border Pill(string content, double scale = DefaultScale, bool highlight = false)
     {
         return new Border
         {
@@ -704,9 +702,9 @@ public sealed partial class GamepadHintBar : UserControl
             Child = new TextBlock
             {
                 Text = content,
-                FontSize = (icon ? 11 : 10) * scale * fontScale,
+                FontSize = 10 * scale,
                 FontWeight = FontWeights.SemiBold,
-                FontFamily = icon ? new FontFamily("Segoe MDL2 Assets") : PixelFont,
+                FontFamily = HintFont,
                 Foreground = new SolidColorBrush(White),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center

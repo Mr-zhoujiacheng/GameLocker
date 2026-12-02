@@ -914,7 +914,6 @@ public sealed partial class MainPage : Page
     {
         base.OnNavigatedTo(e);
         ApplyWindowTheme();
-        ApplyHomeHintTheme();
         UpdateHomeHintLayout();
         // 页号：沿用当前页，并同步到窗口供新建磁贴归属
         if (App.Main is { } main) main.CurrentHomePage = _page;
@@ -936,6 +935,7 @@ public sealed partial class MainPage : Page
     internal void ApplyWindowTheme()
     {
         ThemeWash.Fill = TileStyle.HomeWash();
+        ApplyHomeHintTheme();
         foreach (var overlay in new[] { ChoiceOverlay, RenameOverlay, PowerOverlay, PerformanceOverlay,
             WallpaperOverlay, FileTransferOverlay, SearchOverlay })
             LauncherPageTheme.ApplyPopup(overlay);
@@ -1084,26 +1084,22 @@ public sealed partial class MainPage : Page
     internal void UpdateHomeHintLayout()
     {
         var settings = SettingsService.Current;
-        // 提示条在编辑态也保留（黑板已移除），平板模式才隐藏
-        HomeHintShell.Visibility = settings.TabletMode ? Visibility.Collapsed : Visibility.Visible;
         HomeHintPlate.Margin = new Thickness(0, 0, 0,
             settings.TileTheme == TileTheme.MechaWorkshop ? 13 : HomeHintBottom);
         UpdateMechaHomeLayout();
+        RefreshHomeHints(force: true);
         UpdateMascotDuck();
     }
 
-    private void AlignHomeHintToTiles(double availableWidth, double tileOffset, double tileWidth)
+    private void FitHomeHintToViewport(double availableWidth, double tileOffset, double rightInset)
     {
+        // 机甲主题保留猫娘的位置，磁贴稀少且空间不足时把提示放回视口右侧。
+        var mascotSpace = SettingsService.Current.TileTheme == TileTheme.MechaWorkshop
+            ? tileOffset + MascotLayer.Width : 0;
+        if (mascotSpace > 0 && availableWidth - rightInset - mascotSpace < Unit) rightInset = 0;
         var padding = TileScroll.Padding;
-        var margin = HomeHintShell.Margin;
-        // 提示条的右沿与磁贴最右列的右边缘对齐（tileOffset 是磁贴组在可用区内的居中偏移，
-        // 磁贴少时整组居中，提示条就跟着那条竖线走，而不是死贴窗口右边）。
-        var mecha = SettingsService.Current.TileTheme == TileTheme.MechaWorkshop;
-        var right = Math.Max(8, availableWidth + padding.Right - tileOffset - tileWidth);
-        HomeHintShell.Margin = new Thickness(padding.Left, margin.Top, right, margin.Bottom);
-        // 还原页面宽度后扣掉提示条外边距，布局按实际可用宽度取舍次要键位。
-        var mascotSpace = mecha ? tileOffset + MascotLayer.Width : 0;
-        var width = Math.Floor(Math.Max(0, availableWidth + padding.Right - right - mascotSpace));
+        HomeHintShell.Margin = new Thickness(padding.Left, 0, padding.Right + rightInset, 0);
+        var width = Math.Floor(Math.Max(0, availableWidth - rightInset - mascotSpace));
         HomeHintPlate.MaxWidth = width;
         if (_homeHintWidth != width)
         {
@@ -1560,6 +1556,7 @@ public sealed partial class MainPage : Page
 
         if (MoveHintBar.Visibility != Visibility.Visible)
         {
+            HideHomePageNavigation(showAfterToast: HomePageNavigation.Visibility == Visibility.Visible);
             MoveHintBar.Visibility = Visibility.Visible;
             PlayToastIn();
         }
@@ -1570,6 +1567,11 @@ public sealed partial class MainPage : Page
             {
                 _dropToastTimer!.Stop();
                 MoveHintBar.Visibility = Visibility.Collapsed;
+                if (_homePageNavigationPending)
+                {
+                    _homePageNavigationPending = false;
+                    ShowHomePageNavigation();
+                }
             };
         }
         // 下载中每条进度都会重置计时器（正常下载不会中途消失），卡住超过 6 秒才收起
@@ -1817,65 +1819,25 @@ public sealed partial class MainPage : Page
         return false;
     }
 
-    /// <summary>L3 与长按设置共用入口；重排磁贴以挂上编辑手势，再用黑板替换顶部吊牌。</summary>
+    /// <summary>L3 与长按设置共用入口，重排磁贴并启用编辑操作。</summary>
     private void EnterEditMode()
     {
         if (_moving) return;
         _moving = true;
         Mascot.SetPageActive(false);
+        HideHomeGamepadHelp();
         // 若当前焦点在抽屉区域内部，先退出（编辑模式不建立区域内焦点）
         _inDrawer = false;
         _drawerClickSelected = -1;
         _drawerFocusPos = -1;
-        ClockText.Visibility = Visibility.Collapsed;
-        DateText.Visibility = Visibility.Collapsed;
-        EditModeText.Visibility = Visibility.Visible;
         LayoutTiles(scrollToSelection: false);
-        RefreshHomeHints(force: true);
         ApplyEditHeader(animate: true);
         // L3 / 长按设置进入编辑模式：底部弹一条提示，避免"进了编辑模式但没察觉"
         ShowToast("已进入编辑模式", ToastKind.Success, sound: UiSoundKind.Select);
     }
 
-    /// <summary>"编辑模式"大字弹出：0.6 → 1 缩放 + 淡入，收尾时清掉 RenderTransform 免得留残影</summary>
-    private void PopInEditModeText()
-    {
-        EditModeText.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
-        EditModeText.RenderTransform = new ScaleTransform { ScaleX = 0.6, ScaleY = 0.6 };
-        EditModeText.Opacity = 0;
-
-        var dur = new Duration(TimeSpan.FromMilliseconds(220));
-        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        var sb = new Storyboard();
-
-        var o = new DoubleAnimation { From = 0, To = 1, Duration = dur, EasingFunction = ease };
-        Storyboard.SetTarget(o, EditModeText);
-        Storyboard.SetTargetProperty(o, "Opacity");
-        sb.Children.Add(o);
-
-        foreach (var path in new[]
-                 {
-                     "(UIElement.RenderTransform).(ScaleTransform.ScaleX)",
-                     "(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
-                 })
-        {
-            var a = new DoubleAnimation { From = 0.6, To = 1, Duration = dur, EasingFunction = ease };
-            Storyboard.SetTarget(a, EditModeText);
-            Storyboard.SetTargetProperty(a, path);
-            sb.Children.Add(a);
-        }
-
-        sb.Completed += (_, _) =>
-        {
-            EditModeText.RenderTransform = null;
-            EditModeText.Opacity = 1;
-        };
-        sb.Begin();
-    }
-
     private void EndMove()
     {
-        RefreshHomeHints(force: true); // 退出编辑后提示条按当前选中项重写
         _moving = false;
         _marked.Clear();
         _grabbed = null;
@@ -1887,14 +1849,8 @@ public sealed partial class MainPage : Page
         RefreshSettingsBadge();
         // 选中项若停在"添加磁贴"（显示序列之外的末位），退出后回落到最后一个真实磁贴
         if (_selected >= _display.Count) _selected = Math.Max(0, _display.Count - 1);
-        // 恢复时钟+日期模块
-        EditModeText.Visibility = Visibility.Collapsed;
-        ClockText.Visibility = Visibility.Visible;
-        DateText.Visibility = Visibility.Visible;
-        UpdateClock();
         LayoutTiles(scrollToSelection: false);
         ApplyEditHeader(animate: true);
-        RefreshHomeHints(force: true); // 退出编辑后提示条回来，按当前选中项重写动态区
         // 退出编辑（L3/B、点设置磁贴、组合兜底）同一出口：底部弹提示
         ShowToast("已退出编辑模式", ToastKind.Success, sound: UiSoundKind.Select);
     }
@@ -2075,6 +2031,7 @@ public sealed partial class MainPage : Page
     }
 
     internal bool IsMascotPointerCaptured => Mascot.IsPointerCaptured;
+    internal bool IsEditing => _moving;
 
     private void PositionMascot()
     {
@@ -4363,6 +4320,7 @@ public sealed partial class MainPage : Page
         {
             _suppressTap = false;
             if (_choiceOpen) return;
+            StopEditModeTransition(); // 开始拖拽前让画布回到原比例，再取指针坐标。
             var p = e.GetCurrentPoint(TileHost).Position;
 
             // 常规模式长按与 Y 共用动作；组成员仅限制编辑/拖拽，不限制组件动作。

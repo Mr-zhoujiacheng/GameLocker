@@ -7,6 +7,7 @@
     xmlns:ctl="using:GameLocker.Controls">
 
     <Page.Resources>
+        <Thickness x:Key="HomeBottomHintMargin">0,0,0,20</Thickness>
         <!-- 顶栏状态图标：每枚图标仍有自己的圆角气泡（悬停/按下提亮），整组再收在一枚大圆角框里 -->
         <Style x:Key="StatusBubbleStyle" TargetType="Border">
             <Setter Property="Width" Value="46"/>
@@ -102,9 +103,6 @@
                                FontFamily="Segoe UI Variable Display, Segoe UI"/>
                     <TextBlock x:Name="DateText" Text="" FontSize="12.5" Opacity="0.65"
                                CharacterSpacing="30" Margin="0,1,0,0"/>
-                    <!-- 编辑模式：进入 L3 排列时替换整个时钟+日期模块，白色大字；高度与时钟+日期两行一致，顶栏不跳动 -->
-                    <TextBlock x:Name="EditModeText" Text="编辑模式" FontSize="34" FontWeight="Bold"
-                               Foreground="White" Height="58" VerticalAlignment="Center" Visibility="Collapsed"/>
                 </StackPanel>
             </Grid>
             <!-- 顶栏状态区：五枚图标收在一枚大圆角"玻璃框"里（渐变底 + 斜向亮边），
@@ -221,7 +219,12 @@
                 <!-- MinWidth 用视口宽度（ActualWidth 含左右 Padding 会让画布比可视区宽，导致最右列被裁） -->
                 <Canvas x:Name="TileHost"
                         MinWidth="{Binding ViewportWidth, ElementName=TileScroll}"
-                        MinHeight="{Binding ActualHeight, ElementName=TileScroll}"/>
+                        MinHeight="{Binding ActualHeight, ElementName=TileScroll}"
+                        RenderTransformOrigin="0.5,0">
+                    <Canvas.RenderTransform>
+                        <ScaleTransform x:Name="EditModeTileScale"/>
+                    </Canvas.RenderTransform>
+                </Canvas>
             </ScrollViewer>
 
             <!-- 磁贴抽屉：固定在主页下方的独立区域，宽度随窗口自适应铺满；内容（标签条 + 内层磁贴）由
@@ -265,26 +268,33 @@
             </Grid>
         </Grid>
 
-        <!-- 常驻操作跟随磁贴，并与磁贴区右沿对齐。 -->
+        <!-- 常驻操作贴齐磁贴右沿，稀疏副页保留在视口右侧。 -->
         <Grid x:Name="HomeHintShell" Grid.Row="0" HorizontalAlignment="Right"
               Margin="12,0,12,0" IsHitTestVisible="False">
-            <Grid.RenderTransform>
-                <TranslateTransform x:Name="HomeHintSlide"/>
-            </Grid.RenderTransform>
             <Border x:Name="HomeHintPlate" VerticalAlignment="Bottom" HorizontalAlignment="Right"
                     Margin="0,0,0,18" Padding="10,6" CornerRadius="12" MinHeight="36"
                     Loaded="OnHomeHintLoaded" SizeChanged="OnHomeHintSizeChanged"
                     BorderThickness="1">
-                <StackPanel x:Name="HomeHintDynamicHost" Orientation="Horizontal"
-                            VerticalAlignment="Center" Spacing="7">
-                    <StackPanel.RenderTransform>
-                        <TranslateTransform x:Name="HomeHintDynamicSlide"/>
-                    </StackPanel.RenderTransform>
-                    <ctl:GamepadHintBar BadgeScale="0.9" Highlight="True" KeycapStyle="True" TextScale="1.25"/>
-                    <ctl:GamepadHintBar BadgeScale="0.8" Highlight="True" KeycapStyle="True" TextScale="1.40625"/>
-                    <ctl:GamepadHintBar BadgeScale="0.8" Highlight="True" KeycapStyle="True" TextScale="1.40625"/>
-                    <ctl:GamepadHintBar BadgeScale="0.8" Highlight="True" KeycapStyle="True" TextScale="1.40625"/>
-                    <ctl:GamepadHintBar BadgeScale="0.8" Highlight="True" KeycapStyle="True" TextScale="1.40625"/>
+                <StackPanel x:Name="HomeHintContent" Orientation="Horizontal" VerticalAlignment="Center" Spacing="8">
+                    <Border x:Name="EditModeIndicator" VerticalAlignment="Center" Visibility="Collapsed"
+                            BorderBrush="{StaticResource LauncherPageAccentBorder}">
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <FontIcon x:Name="EditModeIcon" Glyph="&#xE70F;" FontSize="11" VerticalAlignment="Center"
+                                      Foreground="{StaticResource LauncherPageAccent}"/>
+                            <TextBlock x:Name="EditModeLabel" Text="编辑模式" FontSize="12" FontWeight="SemiBold"
+                                       VerticalAlignment="Center" Foreground="{StaticResource LauncherPageInk}"/>
+                        </StackPanel>
+                    </Border>
+                    <StackPanel x:Name="HomeHintDynamicHost" Orientation="Horizontal" VerticalAlignment="Center" Spacing="7">
+                        <StackPanel.RenderTransform>
+                            <TranslateTransform x:Name="HomeHintDynamicSlide"/>
+                        </StackPanel.RenderTransform>
+                        <ctl:GamepadHintBar BadgeScale="0.9" Highlight="True" KeycapStyle="True" TextScale="1.25"/>
+                        <ctl:GamepadHintBar BadgeScale="0.8" Highlight="True" KeycapStyle="True" TextScale="1.40625"/>
+                        <ctl:GamepadHintBar BadgeScale="0.8" Highlight="True" KeycapStyle="True" TextScale="1.40625"/>
+                        <ctl:GamepadHintBar BadgeScale="0.8" Highlight="True" KeycapStyle="True" TextScale="1.40625"/>
+                        <ctl:GamepadHintBar BadgeScale="0.8" Highlight="True" KeycapStyle="True" TextScale="1.40625"/>
+                    </StackPanel>
                 </StackPanel>
             </Border>
         </Grid>
@@ -317,11 +327,12 @@
 
         <!-- 仅底部窄带常驻感应，翻页提示显示时浮在磁贴区上方。 -->
         <Grid x:Name="HomePageNavigationZone" Grid.Row="1" Grid.RowSpan="2" MinWidth="142"
-              HorizontalAlignment="Center" VerticalAlignment="Bottom" Visibility="Collapsed"
+              HorizontalAlignment="Center" VerticalAlignment="Bottom" Background="Transparent" Visibility="Collapsed"
               PointerEntered="OnHomePageNavigationEntered" PointerExited="OnHomePageNavigationExited">
             <Border Height="10" VerticalAlignment="Bottom" Background="Transparent"
                     Tapped="OnHomePageNavigationEdgeTapped"/>
-            <Border x:Name="HomePageNavigation" Visibility="Collapsed" Margin="0,0,0,2"
+            <Border x:Name="HomePageNavigation" Visibility="Collapsed" VerticalAlignment="Bottom"
+                    Margin="{StaticResource HomeBottomHintMargin}"
                     Padding="3" BorderThickness="1" CornerRadius="10">
                 <Grid ColumnSpacing="3">
                     <Grid.ColumnDefinitions>
@@ -1161,7 +1172,7 @@
              （成功=对勾 / 警告=感叹号）切换 -->
         <Border x:Name="MoveHintBar" Grid.Row="0" Grid.RowSpan="3"
                 HorizontalAlignment="Center" VerticalAlignment="Bottom"
-                Margin="0,0,0,20" IsHitTestVisible="False"
+                Margin="{StaticResource HomeBottomHintMargin}" IsHitTestVisible="False"
                 CornerRadius="12" Padding="12,7,16,7"
                 BorderThickness="1.5"
                 Visibility="Collapsed">

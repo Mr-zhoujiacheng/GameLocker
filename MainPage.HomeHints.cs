@@ -39,6 +39,10 @@ public sealed partial class MainPage
         };
         var edge = new SolidColorBrush(palette.Edge);
         var ink = new SolidColorBrush(palette.Ink);
+        EditModeIndicator.BorderBrush = edge;
+        EditModeIcon.Foreground = new SolidColorBrush(palette.Accent);
+        EditModeLabel.Foreground = ink;
+        EditModeLabel.FontFamily = GameThemeVisuals.HintFont(settings.TileTheme);
         foreach (var plate in new[] { HomeHintPlate, HomeHintHelp, HomePageNavigation, MoveHintBar })
         {
             plate.Background = background;
@@ -65,6 +69,7 @@ public sealed partial class MainPage
         var color = palette.Ink;
         MoveHintProgress.Background = new SolidColorBrush(Color.FromArgb(0x32, color.R, color.G, color.B));
         ApplyHomeToastAccent(palette);
+        RefreshHomeHints(force: true);
     }
 
     private void ApplyHomeToastAccent(LauncherAppearance.HintPalette palette)
@@ -90,7 +95,7 @@ public sealed partial class MainPage
 
     private void RefreshHomeHintsCore(bool force)
     {
-        MechaDeckTitle.Text = _moving ? "编辑磁贴" : "机甲装备";
+        MechaDeckTitle.Text = _moving || _leavingEditMode ? "编辑磁贴" : "机甲装备";
         var (edit, home) = GetBoardLegend();
         var rows = _moving ? edit : home;
         var items = rows.Where(row => row.Key is not ("B" or "L3") && row.Text != "无").ToList();
@@ -106,7 +111,8 @@ public sealed partial class MainPage
         if (!force && !actionsChanged && _homeHintWidth == _homeHintAppliedWidth) return;
 
         var description = FitDynamicHomeHints(items, back);
-        AutomationProperties.SetName(HomeHintPlate, $"当前手柄操作：{description}。");
+        var mode = EditModeIndicator.Visibility == Visibility.Visible ? "编辑模式。" : "";
+        AutomationProperties.SetName(HomeHintPlate, description.Length > 0 ? $"{mode}当前手柄操作：{description}。" : mode);
 
         var first = _homeHintSpec is null;
         _homeHintSpec = spec;
@@ -118,9 +124,27 @@ public sealed partial class MainPage
 
     private string FitDynamicHomeHints(IReadOnlyList<KeyLegend> items, string? back)
     {
-        HomeHintPlate.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var settings = SettingsService.Current;
+        var showMode = (_moving || _leavingEditMode) && settings.TileTheme != Models.TileTheme.MechaWorkshop;
+        var showKeys = !settings.TabletMode && items.Count > 0;
+        EditModeIndicator.Visibility = showMode ? Visibility.Visible : Visibility.Collapsed;
+        HomeHintShell.Visibility = !settings.TabletMode || showMode ? Visibility.Visible : Visibility.Collapsed;
+        HomeHintDynamicHost.Visibility = showKeys ? Visibility.Visible : Visibility.Collapsed;
+        HomeHintPlate.Visibility = showMode || showKeys ? Visibility.Visible : Visibility.Collapsed;
+        if (showMode)
+        {
+            EditModeIndicator.BorderThickness = showKeys ? new Thickness(0, 0, 1, 0) : new Thickness(0);
+            EditModeIndicator.Padding = showKeys ? new Thickness(0, 0, HomeHintContent.Spacing, 0) : new Thickness(0);
+        }
+        if (!showKeys) return "";
+
         var available = _homeHintWidth - HomeHintPlate.Padding.Left - HomeHintPlate.Padding.Right
             - HomeHintPlate.BorderThickness.Left - HomeHintPlate.BorderThickness.Right;
+        if (showMode)
+        {
+            EditModeIndicator.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            available -= EditModeIndicator.DesiredSize.Width + HomeHintContent.Spacing;
+        }
         var children = HomeHintDynamicHost.Children;
         var backChip = (GamepadHintBar)children[^1];
         backChip.Visibility = Visibility.Collapsed;
@@ -166,7 +190,7 @@ public sealed partial class MainPage
         }
 
         if (back is not null) visible.Add($"B 键 {back}");
-        HomeHintPlate.Visibility = visible.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        HomeHintPlate.Visibility = showMode || visible.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         return string.Join("，", visible);
     }
 

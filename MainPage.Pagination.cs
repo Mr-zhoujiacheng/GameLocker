@@ -19,6 +19,7 @@ public sealed partial class MainPage
     private bool _resizeQueued;
     private DispatcherTimer? _homePageNavigationTimer;
     private bool _homePageNavigationHovered;
+    private bool _homePageNavigationPending;
 
     private static bool HomeViewportLocked =>
         SettingsService.Current.StartMenuMode || SettingsService.Current.SidebarSide == DockSide.Center;
@@ -123,7 +124,11 @@ public sealed partial class MainPage
             Canvas.SetLeft(tile, offset + column * pitch);
             Canvas.SetTop(tile, row * pitch);
         }
-        AlignHomeHintToTiles(availableWidth, offset, usedWidth);
+
+        var rightInset = Math.Max(0, availableWidth - offset - usedWidth);
+        // 主页贴齐磁贴右沿。副页的磁贴组偏窄时，提示保留在视口右上角。
+        var alignToTiles = usedWidth > 0 && (_visiblePageIndex == 0 || rightInset < pitch / 2);
+        FitHomeHintToViewport(availableWidth, offset, alignToTiles ? rightInset : 0);
         // ScrollViewer may reposition the canvas after the tiles have been measured.
         TileHost.LayoutUpdated -= OnMascotBoardArranged;
         TileHost.LayoutUpdated += OnMascotBoardArranged;
@@ -134,8 +139,13 @@ public sealed partial class MainPage
         if (_homePages.Count <= 1 || !IsLoaded || App.Main is not { IsShown: true } main || !main.IsCurrentPage(this))
             return;
 
+        if (MoveHintBar.Visibility == Visibility.Visible)
+        {
+            _homePageNavigationPending = true;
+            return;
+        }
+
         HomePageNavigation.Visibility = Visibility.Visible;
-        MoveHintBar.Margin = new Thickness(0, 0, 0, 40);
         RestartHomePageNavigationTimer();
     }
 
@@ -156,12 +166,12 @@ public sealed partial class MainPage
         _homePageNavigationTimer.Start();
     }
 
-    private void HideHomePageNavigation()
+    private void HideHomePageNavigation(bool showAfterToast = false)
     {
         _homePageNavigationTimer?.Stop();
         _homePageNavigationHovered = false;
+        _homePageNavigationPending = showAfterToast;
         HomePageNavigation.Visibility = Visibility.Collapsed;
-        MoveHintBar.Margin = new Thickness(0, 0, 0, 20);
     }
 
     private void OnHomePageNavigationEntered(object sender, PointerRoutedEventArgs e)

@@ -27,8 +27,10 @@ public sealed partial class GamepadHintBar : UserControl
     private Brush? _homeKeycapBrush;
     private bool _flatHomeKeycaps;
     private TileTheme? _panelTheme;
+    private TileTheme? _typographyTheme;
+    private FontFamily? _renderedHintFont;
     private bool _cyberPopupStyle;
-    private FontFamily HintFont => GameThemeVisuals.HintFont(_panelTheme ?? SettingsService.Current.TileTheme);
+    private FontFamily HintFont => GameThemeVisuals.HintFont(_typographyTheme ?? SettingsService.Current.TileTheme);
     private double? PanelKeycapRadius => _panelTheme switch
     {
         TileTheme.PixelArcade => 0,
@@ -47,7 +49,7 @@ public sealed partial class GamepadHintBar : UserControl
         Loaded += (_, _) =>
         {
             Visibility = SettingsService.Current.TabletMode && !TouchMode ? Visibility.Collapsed : Visibility.Visible;
-            if (_panelTheme is null) SetHints(_currentHints);
+            if (!ReferenceEquals(_renderedHintFont, HintFont)) SetHints(_currentHints);
         };
     }
 
@@ -165,6 +167,8 @@ public sealed partial class GamepadHintBar : UserControl
         "DPAD" => GamepadButtons.DPadDown,
         "VIEW" => GamepadButtons.View,
         "MENU" => GamepadButtons.Menu,
+        "LT" => GamepadButtons.LeftTrigger,
+        "RT" => GamepadButtons.RightTrigger,
         "LB" => GamepadButtons.LeftShoulder,
         "RB" => GamepadButtons.RightShoulder,
         "L3" => GamepadButtons.LeftThumb,
@@ -178,6 +182,7 @@ public sealed partial class GamepadHintBar : UserControl
         _homeKeycapBrush = new SolidColorBrush(Color.FromArgb(0xE8, keycapColor.R, keycapColor.G, keycapColor.B));
         _flatHomeKeycaps = flatKeycaps;
         _panelTheme = theme;
+        _typographyTheme = theme;
         SetHints(Hints);
     }
 
@@ -203,11 +208,22 @@ public sealed partial class GamepadHintBar : UserControl
 
     internal Func<string, bool>? CanTapHeaderHint { get; set; }
 
+    internal void ApplyTypography(TileTheme theme)
+    {
+        _typographyTheme = theme;
+        if (!ReferenceEquals(_renderedHintFont, HintFont)) SetHints(_currentHints);
+    }
+
     internal void ApplyPanelStyle(TileTheme theme, bool popup = false)
     {
         var cyberPopup = popup && theme == TileTheme.Cyberpunk;
-        if (_panelTheme == theme && _cyberPopupStyle == cyberPopup) return;
+        if (_panelTheme == theme && _cyberPopupStyle == cyberPopup)
+        {
+            ApplyTypography(theme);
+            return;
+        }
         _panelTheme = theme;
+        _typographyTheme = theme;
         _cyberPopupStyle = cyberPopup;
         SetHints(_currentHints);
     }
@@ -216,6 +232,7 @@ public sealed partial class GamepadHintBar : UserControl
     public void SetHints(string spec)
     {
         _currentHints = spec;
+        _renderedHintFont = HintFont;
         if (CompactHeader)
         {
             RenderHeaderHints(spec);
@@ -434,8 +451,8 @@ public sealed partial class GamepadHintBar : UserControl
         "DPAD" => CrossCircle(scale, highlight),                                              // ✚ 十字方向键
         "VIEW" => GlyphCircle("\uE713", 0.62, scale, highlight),                               // 齿轮（View=设置）
         "MENU" => GlyphCircle("\uE700", 0.62, scale, highlight),                               // ≡ 菜单
-        "UD" => GlyphCircle("\u2195", 0.60, scale, highlight),                                 // ↕
-        "LR" => GlyphCircle("\u2194", 0.60, scale, highlight),                                 // ↔
+        "UD" => ArrowCircle(vertical: true, scale, highlight),                                  // ↕ 矢量双箭头
+        "LR" => ArrowCircle(vertical: false, scale, highlight),                                 // ↔ 矢量双箭头
         "RS" => StickCircle(scale, highlight),                                                // 右摇杆
         "LB" or "RB" or "L3" or "R3" => WordCircle(key, scale, highlight),                     // 两字母按键盘位
         _ => Pill(key, scale: scale, highlight: highlight)                                     // 中文等文字仍是胶囊
@@ -504,19 +521,17 @@ public sealed partial class GamepadHintBar : UserControl
             });
             cap.Child = cross;
         }
-        else if (key is "VIEW" or "MENU" or "UD" or "LR")
+        else if (key is "UD" or "LR")
         {
-            var (glyph, ratio) = key switch
-            {
-                "VIEW" => ("\uE713", 0.58),
-                "MENU" => ("\uE700", 0.58),
-                "UD" => ("\u2195", 0.56),
-                _ => ("\u2194", 0.56)
-            };
+            cap.Child = BuildDoubleArrow(vertical: key == "UD", size: side * 0.60);
+        }
+        else if (key is "VIEW" or "MENU")
+        {
+            var glyph = key == "VIEW" ? "\uE713" : "\uE700";
             cap.Child = new TextBlock
             {
                 Text = glyph,
-                FontSize = side * ratio,
+                FontSize = side * 0.58,
                 FontFamily = new FontFamily("Segoe MDL2 Assets"),
                 Foreground = new SolidColorBrush(White),
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -606,6 +621,55 @@ public sealed partial class GamepadHintBar : UserControl
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         });
+
+    /// <summary>上下/左右双箭头圆章：矢量绘制，不依赖 MDL2 字体字形</summary>
+    private static FrameworkElement ArrowCircle(bool vertical, double scale, bool highlight) =>
+        Fill(BadgeCircle(scale, highlight), BuildDoubleArrow(vertical, 18 * scale * 0.62));
+
+    private static FrameworkElement BuildDoubleArrow(bool vertical, double size)
+    {
+        var geometry = new PathGeometry();
+        if (vertical)
+        {
+            // 中轴 + 上下箭头（16×16 坐标系）
+            geometry.Figures.Add(StrokeFigure(new(8, 2.8), new(8, 13.2)));
+            geometry.Figures.Add(StrokeFigure(new(4.4, 6.2), new(8, 2.4), new(11.6, 6.2)));
+            geometry.Figures.Add(StrokeFigure(new(4.4, 9.8), new(8, 13.6), new(11.6, 9.8)));
+        }
+        else
+        {
+            geometry.Figures.Add(StrokeFigure(new(2.8, 8), new(13.2, 8)));
+            geometry.Figures.Add(StrokeFigure(new(6.2, 4.4), new(2.4, 8), new(6.2, 11.6)));
+            geometry.Figures.Add(StrokeFigure(new(9.8, 4.4), new(13.6, 8), new(9.8, 11.6)));
+        }
+
+        var path = new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Data = geometry,
+            Stroke = new SolidColorBrush(White),
+            StrokeThickness = 1.9,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round
+        };
+        var canvas = new Canvas { Width = 16, Height = 16 };
+        canvas.Children.Add(path);
+        return new Viewbox
+        {
+            Width = size,
+            Height = size,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = canvas
+        };
+
+        static PathFigure StrokeFigure(params Windows.Foundation.Point[] pts)
+        {
+            var fig = new PathFigure { StartPoint = pts[0], IsClosed = false };
+            for (var i = 1; i < pts.Length; i++) fig.Segments.Add(new LineSegment { Point = pts[i] });
+            return fig;
+        }
+    }
 
     /// <summary>十字键：两条线段画出来的"＋"，几何居中，不受字体基线影响</summary>
     private static FrameworkElement CrossCircle(double scale, bool highlight)

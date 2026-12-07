@@ -890,6 +890,178 @@ public static class TrainerService
         return s.Length == 0 ? "Trainer-FLiNG" : s;
     }
 
+    // ---- 供游戏卡包修改器卡片复用的按游戏查询 / 下载 / 启停辅助入口 ----
+
+    private static List<(string Name, string Url)>? _cachedIndex;
+    private static long _cachedIndexAtMs;
+
+    internal static async Task<List<(string Name, string Url)>> GetTrainerIndexAsync(CancellationToken token, bool forceRefresh = false)
+    {
+        if (!forceRefresh && _cachedIndex is { Count: > 0 } cached && Environment.TickCount64 - _cachedIndexAtMs < 600_000)
+            return cached;
+
+        using var resp = await Http.GetAsync(AllTrainersUrl, token).ConfigureAwait(false);
+        resp.EnsureSuccessStatusCode();
+        var html = await resp.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+        var entries = ParseTrainerLinks(html);
+        if (entries.Count > 0)
+        {
+            _cachedIndex = entries;
+            _cachedIndexAtMs = Environment.TickCount64;
+        }
+        return entries;
+    }
+
+    internal static (string? BestUrl, string? BestName, List<TrainerCandidate> Candidates) MatchEntriesForKeys(
+        List<(string Name, string Url)> entries, IReadOnlyList<string> keys)
+    {
+        var cleanKeys = keys.Where(k => !string.IsNullOrWhiteSpace(k))
+            .Select(k => k.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (cleanKeys.Count == 0 || entries.Count == 0)
+            return (null, null, []);
+
+        var bestUrl = MatchBest(entries, cleanKeys, out _, out var bestName);
+        var candidates = RankCandidates(entries, cleanKeys);
+        return (bestUrl, string.IsNullOrWhiteSpace(bestName) ? null : bestName, candidates);
+    }
+
+    internal static async Task<string> FetchPageHtmlAsync(string pageUrl, CancellationToken token)
+    {
+        using var resp = await Http.GetAsync(pageUrl, token).ConfigureAwait(false);
+        resp.EnsureSuccessStatusCode();
+        return await resp.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+    }
+
+    internal static (string Url, string Name)? ParseDownloadLinkFromHtml(string html)
+    {
+        var m = DownloadLinkRegex.Match(html);
+        if (!m.Success) return null;
+        var url = m.Groups[1].Value;
+        var name = WebUtility.HtmlDecode(m.Groups[2].Value).Trim();
+        return (url, string.IsNullOrWhiteSpace(name) ? "Trainer-FLiNG" : name);
+    }
+
+    internal static async Task<string?> DownloadTrainerForGameAsync(
+        string downloadUrl,
+        string refererUrl,
+        string versionName,
+        string? gameInstallPath,
+        Action<long, long?>? onProgress,
+        CancellationToken token)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
+        req.Headers.Referrer = new Uri(refererUrl);
+        req.Headers.TryAddWithoutValidation("Accept", "*/*");
+        using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+        if (!resp.IsSuccessStatusCode) return null;
+
+        var finalUrl = resp.RequestMessage?.RequestUri?.ToString() ?? "";
+        if (finalUrl.Contains("wemod", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        using var buffer = new MemoryStream();
+        await using (var net = await resp.Content.ReadAsStreamAsync(token).ConfigureAwait(false))
+        {
+            var total = resp.Content.Headers.ContentLength;
+            var chunk = new byte[65536];
+            long received = 0;
+            int read;
+            while ((read = await net.ReadAsync(chunk, token).ConfigureAwait(false)) > 0)
+            {
+                await buffer.WriteAsync(chunk.AsMemory(0, read), token).ConfigureAwait(false);
+                received += read;
+                onProgress?.Invoke(received, total);
+            }
+        }
+
+        var bytes = buffer.ToArray();
+        var dir = Path.Combine(TrainersDir, SanitizeBaseName(versionName));
+        Directory.CreateDirectory(dir);
+
+        if (IsZip(bytes))
+        {
+            var candidates = new List<(string Path, string Name, long Size)>();
+            using (var ms = new MemoryStream(bytes))
+            using (var zip = new ZipArchive(ms, ZipArchiveMode.Read))
+            {
+                foreach (var e in zip.Entries)
+                {
+                    if (e.Length <= 0 || !e.FullName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
+                    var entryName = Path.GetFileName(e.FullName);
+                    var dest = Path.Combine(dir, SanitizeBaseName(entryName) + ".exe");
+                    using (var src = e.Open())
+                    using (var dst = File.Create(dest)) src.CopyTo(dst);
+                    candidates.Add((dest, entryName, e.Length));
+                }
+            }
+            if (candidates.Count == 0) return null;
+            return PickBestVariantForPath(candidates, gameInstallPath).Path;
+        }
+
+        if (!IsPe(bytes)) return null;
+        var pePath = Path.Combine(dir, SanitizeBaseName(versionName) + ".exe");
+        await File.WriteAllBytesAsync(pePath, bytes, token).ConfigureAwait(false);
+        return pePath;
+    }
+
+    private static (string Path, string Name, long Size) PickBestVariantForPath(
+        List<(string Path, string Name, long Size)> candidates, string? gameInstallPath)
+    {
+        var gamePath = (gameInstallPath ?? "").ToLowerInvariant();
+        var x64 = Environment.Is64BitOperatingSystem;
+        var best = candidates[0];
+        var bestScore = int.MinValue;
+        foreach (var c in candidates)
+        {
+            var n = c.Name.ToLowerInvariant();
+            var score = 0;
+            if (gamePath.Length > 0)
+            {
+                if (n.Contains("steam") && gamePath.Contains("steamapps")) score += 5;
+                if (n.Contains("gog") && gamePath.Contains("gog")) score += 5;
+                if (n.Contains("epic") && gamePath.Contains("epic")) score += 5;
+                if ((n.Contains("game pass") || n.Contains("gamepass")) &&
+                    (gamePath.Contains("windowsapps") || gamePath.Contains("xbox") || gamePath.Contains("gamepass")))
+                    score += 5;
+            }
+            if (x64)
+            {
+                if (n.Contains("64")) score += 2;
+                if (n.Contains("32")) score -= 1;
+            }
+            if (score > bestScore || (score == bestScore && c.Size > best.Size))
+            {
+                best = c;
+                bestScore = score;
+            }
+        }
+        return best;
+    }
+
+    internal static string? FindDownloadedByExeName(string? exeName)
+    {
+        if (string.IsNullOrWhiteSpace(exeName)) return null;
+        var key = Path.GetFileNameWithoutExtension(exeName).ToLowerInvariant();
+        var map = LoadMap();
+        if (!map.TryGetValue(key, out var rel)) return null;
+        var path = Path.Combine(TrainersDir, rel);
+        return File.Exists(path) ? path : null;
+    }
+
+    internal static void RememberDownloadForExeName(string? exeName, string exePath)
+    {
+        if (string.IsNullOrWhiteSpace(exeName) || !File.Exists(exePath)) return;
+        if (!exePath.StartsWith(TrainersDir, StringComparison.OrdinalIgnoreCase)) return;
+        var key = Path.GetFileNameWithoutExtension(exeName).ToLowerInvariant();
+        var map = LoadMap();
+        map[key] = Path.GetRelativePath(TrainersDir, exePath);
+        SaveMap(map);
+    }
+
+    internal static string? TryLaunchExe(string path) => TryLaunch(path);
+
     // ---- Win32 ----
 
     [DllImport("user32.dll")]

@@ -363,13 +363,15 @@ public static partial class LosslessScalingService
     /// 收起启动器、把游戏切回前台 → 等小黄鸭的输出层（插帧画面）恢复后判定当前状态 →
     /// 发送 Ctrl+Alt+S 朝相反方向切换。没找到游戏窗口时只打开小黄鸭，不发热键。
     /// </summary>
-    public static async Task<ScaleResult> ActivateAsync(LaunchItem item)
+    private static IntPtr _scalingWindow;
+
+    public static async Task<ScaleResult> ActivateAsync(LaunchItem item, Func<IntPtr, bool>? acceptsTarget = null)
     {
         if (Interlocked.Exchange(ref _activating, 1) == 1)
             return IsLsfgScaling ? ScaleResult.FrameGenOn : ScaleResult.FrameGenOff;
         try
         {
-            if (UsesOptiScaler(item)) return await ActivateOptiScalerAsync(item);
+            if (UsesOptiScaler(item)) return await ActivateOptiScalerAsync(item, acceptsTarget);
             if (IsOptiScalerRunning) return ScaleResult.BusyWithOtherEngine;
             if (!IsInstalled(item)) return ScaleResult.NotInstalled;
 
@@ -386,6 +388,8 @@ public static partial class LosslessScalingService
             // 前台记录随之变成小黄鸭自己，之后再取会把热键发给小黄鸭（表现为"只打开了小黄鸭"）。
             var app = ForegroundWatcherService.Current;
             var target = FindTargetGameWindow(app, out var targetName);
+            if (acceptsTarget is not null && (!acceptsTarget(target)
+                || (IsLsfgScaling && _scalingWindow != target))) return ScaleResult.NoGame;
             var running = IsRunning;
             var hasGame = target != IntPtr.Zero && IsWindow(target);
 
@@ -452,7 +456,8 @@ public static partial class LosslessScalingService
                 _frameGenState = true;
             var desired = !_frameGenState;
             DebugLog.Write($"小黄鸭: 切换前状态={(_frameGenState ? "开" : "关")} GPU={GpuValue(pids):0.#}% 覆盖层={(IsOverlayVisible ? "在" : "无")} 目标={targetName}");
-            var ok = await ToggleAsync(target, desired, targetName, pids);
+            var ok = await ToggleAsync(target, desired, targetName, pids, acceptsTarget);
+            if (ok) _scalingWindow = desired ? target : IntPtr.Zero;
             return ok
                 ? desired ? ScaleResult.FrameGenOn : ScaleResult.FrameGenOff
                 : ScaleResult.ToggleFailed;
@@ -470,7 +475,8 @@ public static partial class LosslessScalingService
     /// 所以发完必须按"连续采样"确认，不能刚发完就判失败；确认成功才记冷却，
     /// 确认状态完全没变才补发一次（避免把已经生效的切换又切回去）。
     /// </summary>
-    private static async Task<bool> ToggleAsync(IntPtr target, bool desired, string targetName, List<int> pids)
+    private static async Task<bool> ToggleAsync(IntPtr target, bool desired, string targetName, List<int> pids,
+        Func<IntPtr, bool>? acceptsTarget)
     {
         for (var attempt = 1; attempt <= 2; attempt++)
         {
@@ -479,6 +485,7 @@ public static partial class LosslessScalingService
                 BringToForeground(target);
                 await Task.Delay(450);
             }
+            if (acceptsTarget is not null && (GetForegroundWindow() != target || !acceptsTarget(target))) return false;
             var injected = await KeySendService.SendAsync(ScaleHotkeyKey, ScaleHotkeyMods);
             // 小黄鸭处理热键 + GPU 计数器刷新都要时间（约 1s 一次采样），先留出沉降时间，
             // 否则刚发完读到的还是切换前的旧值，会把"已生效"误判成"没生效"。

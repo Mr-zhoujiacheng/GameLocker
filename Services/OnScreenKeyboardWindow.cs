@@ -212,6 +212,24 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
         }
     }
 
+    public void EnsureEnglishFullMode()
+    {
+        var changed = false;
+        if (_mode != KeyboardMode.Full) { _mode = KeyboardMode.Full; changed = true; }
+        if (_chinese) { _chinese = false; changed = true; }
+        if (_pinyin.Length > 0 || _candidates.Count > 0)
+        {
+            _pinyin.Clear();
+            _candidates = [];
+            changed = true;
+        }
+        if (changed && _visible)
+        {
+            LayoutKeys();
+            Invalidate();
+        }
+    }
+
     /// <summary>显示（不激活、不抢焦点）</summary>
     public void Show()
     {
@@ -796,6 +814,62 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
 
     private void Execute(KeyDef key)
     {
+        if (OnScreenKeyboard.HasKeyCapture)
+        {
+            switch (key.Action)
+            {
+                case KeyAction.Caps:
+                    _caps = !_caps;
+                    Invalidate();
+                    return;
+                case KeyAction.Chinese:
+                    if (_chinese)
+                    {
+                        _chinese = false;
+                        _pinyin.Clear();
+                        _candidates = [];
+                        LayoutKeys();
+                        Invalidate();
+                    }
+                    return;
+                case KeyAction.TogglePad:
+                    _fnPad = !_fnPad;
+                    LayoutKeys();
+                    Invalidate();
+                    return;
+                case KeyAction.Close:
+                    Hide();
+                    return;
+                case KeyAction.Insert:
+                    if (TryMapCharToVirtualKey(key.Character, out var insertVk, out var insertMods))
+                        OnScreenKeyboard.DispatchCapturedKey(insertVk, insertMods);
+                    return;
+                case KeyAction.NineDigit:
+                    if (key.Digit is >= '0' and <= '9')
+                        OnScreenKeyboard.DispatchCapturedKey(key.Digit, 0);
+                    return;
+                case KeyAction.Vk:
+                    if (key.VirtualKey is > 0 and < 0xFF)
+                        OnScreenKeyboard.DispatchCapturedKey(key.VirtualKey, 0);
+                    return;
+                case KeyAction.Backspace:
+                    OnScreenKeyboard.DispatchCapturedKey(0x08, 0);
+                    return;
+                case KeyAction.Enter:
+                    OnScreenKeyboard.DispatchCapturedKey(0x0D, 0);
+                    return;
+                case KeyAction.Space:
+                    OnScreenKeyboard.DispatchCapturedKey(0x20, 0);
+                    return;
+                case KeyAction.Tab:
+                    OnScreenKeyboard.DispatchCapturedKey(0x09, 0);
+                    return;
+                case KeyAction.Escape:
+                    OnScreenKeyboard.DispatchCapturedKey(0x1B, 0);
+                    return;
+            }
+        }
+
         switch (key.Action)
         {
             case KeyAction.Caps:
@@ -871,6 +945,33 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
             case KeyAction.Escape:
                 KeySendService.Send(0x1B, 0);
                 break;
+        }
+    }
+
+    /// <summary>将屏幕键盘字符转换为标准虚拟键码与修饰位，供按键映射录入直接捕获真实键位（避免 UNICODE 产生 VK 0xE7）。</summary>
+    private static bool TryMapCharToVirtualKey(char ch, out int vk, out int mods)
+    {
+        mods = 0;
+        if (ch is >= 'a' and <= 'z') { vk = ch - 'a' + 0x41; return true; }
+        if (ch is >= 'A' and <= 'Z') { vk = ch; return true; }
+        if (ch is >= '0' and <= '9') { vk = ch; return true; }
+        switch (ch)
+        {
+            case ' ': vk = 0x20; return true;
+            case '.': vk = 0xBE; return true;
+            case ',': vk = 0xBC; return true;
+            case '-': vk = 0xBD; return true;
+            case '=': vk = 0xBB; return true;
+            case ';': vk = 0xBA; return true;
+            case '/': vk = 0xBF; return true;
+            case '`': vk = 0xC0; return true;
+            case '[': vk = 0xDB; return true;
+            case '\\': vk = 0xDC; return true;
+            case ']': vk = 0xDD; return true;
+            case '\'': vk = 0xDE; return true;
+            case '?': vk = 0xBF; mods = KeySendService.ModShift; return true;
+            case '!': vk = 0x31; mods = KeySendService.ModShift; return true;
+            default: vk = 0; return false;
         }
     }
 
@@ -1272,6 +1373,53 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
 internal static class OnScreenKeyboard
 {
     private static OnScreenKeyboardWindow? _window;
+    private static Action<int, int>? _keyCaptureCallback;
+    private static bool _openedForKeyCapture;
+
+    internal static bool HasKeyCapture => _keyCaptureCallback is not null;
+
+    internal static void DispatchCapturedKey(int vk, int mods) => _keyCaptureCallback?.Invoke(vk, mods);
+
+    /// <summary>注册或清除按键映射录制回调；屏幕键盘在录制期间直接回传虚拟键码，不走文本输入法缓冲。</summary>
+    public static void SetKeyCaptureCallback(Action<int, int>? callback)
+    {
+        _keyCaptureCallback = callback;
+        if (callback is null && _openedForKeyCapture)
+        {
+            _openedForKeyCapture = false;
+            _window?.Hide();
+        }
+    }
+
+    /// <summary>为按键映射录制打开全键位英文屏幕键盘（自动避让当前面板停靠侧，录入完成后自动收起）。</summary>
+    public static void ShowForKeyCapture(bool dockRight, Action<int, int> callback)
+    {
+        _keyCaptureCallback = callback;
+        try
+        {
+            var wasVisible = _window is { IsVisible: true };
+            if (_window is null)
+            {
+                var w = new OnScreenKeyboardWindow();
+                if (!w.Create())
+                {
+                    LastError = "创建键盘窗口失败";
+                    return;
+                }
+                _window = w;
+            }
+            _openedForKeyCapture = !wasVisible;
+            _window.SetDock(dockRight);
+            _window.SetQwerty(true);
+            _window.EnsureEnglishFullMode();
+            if (!_window.IsVisible) _window.Show();
+            LastError = "";
+        }
+        catch (Exception ex)
+        {
+            LastError = ex.Message;
+        }
+    }
 
     /// <summary>键盘是否正在显示</summary>
     public static bool IsVisible => _window is { IsVisible: true };

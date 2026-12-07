@@ -6,7 +6,7 @@ namespace GameLocker.Services;
 
 internal static class LauncherAppearance
 {
-    internal const string MechaBackground = "#ACBEC9";
+    internal const string MechaBackground = "#221719";
     internal const string WarmPaperBackground = "#E7D9C4";
     internal const string SilverMistBackground = "#CBD9E9";
     internal const string ParchmentColor = "#D8BF93";
@@ -18,7 +18,6 @@ internal static class LauncherAppearance
 
     internal static string ThemeBackground(TileTheme theme) => theme switch
     {
-        TileTheme.NeonCyber => "#16323A",
         TileTheme.MechaWorkshop => MechaBackground,
         TileTheme.WarmPaper => WarmPaperBackground,
         TileTheme.NightVoyage => "#0E1B2A",
@@ -36,11 +35,15 @@ internal static class LauncherAppearance
         var legacyCocoa = settings.TileTheme == TileTheme.BlackGold && savedTheme is "CocoaCeramic" or "SunsetEnamel" or "9";
         var legacyColor = settings.TileTheme switch
         {
+            TileTheme.NeonCyber when !saved.TryGetProperty(nameof(AppSettings.LiquidGlassGrayMigrated), out _) => "#16323A",
             TileTheme.WarmPaper => "#3A3226",
             TileTheme.Cyberpunk when legacyCyber => string.Equals(settings.BackgroundColor, ParchmentColor,
                 StringComparison.OrdinalIgnoreCase) ? ParchmentColor : "#3A3226",
             TileTheme.SilverMist => "#262332",
             TileTheme.BlackGold when legacyCocoa => "#3E2723",
+            TileTheme.MechaWorkshop when string.Equals(settings.BackgroundColor, "#ACBEC9", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(settings.BackgroundColor, "#202932", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(settings.BackgroundColor, "#211633", StringComparison.OrdinalIgnoreCase) => settings.BackgroundColor,
             TileTheme.MechaWorkshop when savedTheme is null or "GraphiteMatte" or "4" => "#202020",
             _ => null
         };
@@ -88,27 +91,27 @@ internal static class LauncherAppearance
     internal static bool UsesSharedPanelMaterial(TileTheme theme) =>
         theme is TileTheme.NeonCyber or TileTheme.NightVoyage;
 
-    internal static readonly Color GlassHighlight = FromArgb(0xFFE2FBFF);
+    internal static readonly Color GlassHighlight = FromArgb(0xFFF1F2F3);
     internal static readonly Color VoyageSignal = FromArgb(0xFFF1BA72);
 
     internal static Color GlassPanelAccent(AppSettings settings) =>
-        Blend(BackgroundColor(settings), FromArgb(0xFF559EA5), 0.28);
+        Blend(BackgroundColor(settings), FromArgb(0xFF8A8C90), 0.20);
 
     internal static HintPalette PanelMaterial(TileTheme theme, AppSettings? settings)
     {
         var backdrop = settings is null ? TileStyle.ParseTileColor(ThemeBackground(theme))!.Value : BackgroundColor(settings);
         var glass = theme == TileTheme.NeonCyber;
         return glass
-            ? new(Tint(0xBE244653), Tint(0xCF112830), TileStyle.TileBorderColorFor(theme,
+            ? new(Tint(0xBE45474A), Tint(0xCF242527), TileStyle.TileBorderColorFor(theme,
                     settings is null ? backdrop : GlassPanelAccent(settings)),
-                FromArgb(0xFFF0FCFC), FromArgb(0xFF31535E), GlassHighlight, FromArgb(0xFFFFD58B), 8)
+                FromArgb(0xFFF5F5F5), FromArgb(0xFF444649), GlassHighlight, FromArgb(0xFFFFD58B), 8)
             : new(Tint(0xF0131A25), Tint(0xF2080D15), FromArgb(0xC0455061), FromArgb(0xFFF4F3EE),
                 FromArgb(0xFF29303B), VoyageSignal, FromArgb(0xFFFFCB85), 3);
 
         Color Tint(uint argb)
         {
             var color = FromArgb(argb);
-            var tinted = Blend(backdrop, color, glass ? 0.23 : 0.13);
+            var tinted = Blend(backdrop, color, glass ? 0.18 : 0.13);
             return Color.FromArgb(settings?.GlassEffect == false ? (byte)255 : color.A, tinted.R, tinted.G, tinted.B);
         }
     }
@@ -120,7 +123,7 @@ internal static class LauncherAppearance
         var gameTheme = IsGameTheme(settings.TileTheme);
         return settings.TileTheme switch
         {
-            TileTheme.MechaWorkshop => Palette(0xF0374A58, 0xEF202E3A, 0xC48498A2, 0xFFF1F5F7, 0xFF435967, 0xFFFF8A4D, 0xFFFFC583, 2),
+            TileTheme.MechaWorkshop => Palette(0xF04E2B2D, 0xF021191B, 0xCAAB534A, 0xFFFFF4ED, 0xFF4B3032, 0xFFFFDEAA, 0xFFFFA452, 2),
             TileTheme.WarmPaper => Palette(0xF7FFFBF3, 0xF1F3E5D1, 0xABAC8B69, 0xFF35251B, 0xFF755D45, 0xFF795135, 0xFF8F410C, 8),
             TileTheme.SilverMist => Palette(0xF0EDF3FA, 0xEAC8D6E4, 0xB1829CB6, 0xFF223348, 0xFF556A82, 0xFF315F89, 0xFF87460F, 7),
             TileTheme.BlackGold => Palette(0xF0372D23, 0xF01B1714, 0xB7957952, 0xFFFBF1DF, 0xFF5E4D36, 0xFFF0D49F, 0xFFFFD18C, 9),
@@ -154,13 +157,35 @@ internal static class LauncherAppearance
 
     internal static Color GlassTint(AppSettings settings)
     {
+        if (settings.TileTheme == TileTheme.NeonCyber)
+            return Blend(BackgroundColor(settings), FromArgb(0xFF292A2C), 0.32);
+
         var neutral = UsesLightPages(settings.TileTheme) ? FromArgb(0xFFF8F5F1) : FromArgb(0xFF151820);
         return Blend(BackgroundColor(settings), neutral, 0.38);
     }
 
-    internal static bool IsLightColor(Color color) => Luminance(color) > 0.32;
-
     internal static Color CompositeLayer(Color layer, Color backdrop) => Blend(layer, backdrop, layer.A / 255.0);
+
+    internal static Color EnsureTextContrast(Color surface, Color ink)
+    {
+        const double minimumContrast = 4.5;
+        if (TextContrast(surface) >= minimumContrast) return surface;
+
+        var black = Microsoft.UI.Colors.Black;
+        var white = Microsoft.UI.Colors.White;
+        var target = TextContrast(black) >= TextContrast(white) ? black : white;
+        var low = 0.0;
+        var high = 1.0;
+        for (var step = 0; step < 8; step++)
+        {
+            var middle = (low + high) / 2;
+            if (TextContrast(Blend(target, surface, middle)) >= minimumContrast) high = middle;
+            else low = middle;
+        }
+        return Blend(target, surface, high);
+
+        double TextContrast(Color background) => Contrast(Luminance(background), Luminance(CompositeLayer(ink, background)));
+    }
 
     internal static bool PreferDarkInk(Color surface, Color backdrop, Color darkInk, double opacity)
     {

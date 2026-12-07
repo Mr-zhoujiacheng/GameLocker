@@ -280,7 +280,7 @@ public partial class App : Application
         var main = Main;
         main.HideToTray(animate: false);
         _tray = new TrayHotkeyService(
-            () => main.DispatcherQueue.TryEnqueue(main.ShowFromTray),
+            () => main.DispatcherQueue.TryEnqueue(main.ShowLauncherFromTray),
             () => main.DispatcherQueue.TryEnqueue(main.ExitApp),
             () => main.DispatcherQueue.TryEnqueue(main.OpenGamepadHelp));
 
@@ -307,7 +307,7 @@ public partial class App : Application
         AlwaysActiveAcrylicBackdrop? acrylic = null;
         var glass = LauncherPageTheme.ApplyWindowGlass(window, settings, ref acrylic);
         LauncherPageTheme.Apply(frame, settings, glass);
-        if (settings.GlassEffect) frame.Background = LauncherPageTheme.WorkSurface;
+        if (LauncherPageTheme.UsesWindowSurface(settings)) frame.Background = LauncherPageTheme.WorkSurface;
         return frame;
     }
 

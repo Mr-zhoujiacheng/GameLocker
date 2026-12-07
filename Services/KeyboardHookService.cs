@@ -59,7 +59,7 @@ public sealed class KeyboardHookService : IDisposable
 
     private volatile bool _suspended;
     private volatile bool _running;
-    private volatile bool _suppressUp;
+    private readonly HashSet<int> _suppressedKeys = new();
     private uint _threadId;
     private IntPtr _hook;
     private IntPtr _mouseHook;
@@ -188,7 +188,7 @@ public sealed class KeyboardHookService : IDisposable
         _forwardedWinKeys.Clear();
         _heldWinKeys.Clear();
         _winCombo = false;
-        _suppressUp = false;
+        _suppressedKeys.Clear();
         _suppressStartClick = false;
         if (_coverDown)
         {
@@ -232,7 +232,7 @@ public sealed class KeyboardHookService : IDisposable
 
     private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && _running && !_suspended)
+        if (nCode >= 0 && _running)
         {
             var msg = (int)wParam;
             var isDown = msg is WM_KEYDOWN or WM_SYSKEYDOWN;
@@ -246,24 +246,16 @@ public sealed class KeyboardHookService : IDisposable
                 // 自己补发的 Win 事件直接放行，不能当成物理按键再次处理。
                 if (injected) return CallNextHookEx(_hook, nCode, wParam, lParam);
 
+                if (isUp ? _suppressedKeys.Remove(vk) : _suppressedKeys.Contains(vk)) return (IntPtr)1;
+                if (_suspended) return CallNextHookEx(_hook, nCode, wParam, lParam);
+
                 // 先匹配呼出键，再补发系统组合键，避免 Win+Tab 等呼出键泄漏给系统。
-                if (Key != 0 && vk == Key)
+                if (isDown && Key != 0 && vk == Key && CurrentMods() == Mods)
                 {
-                    if (isDown && (_suppressUp || CurrentMods() == Mods))
-                    {
-                        if (!_suppressUp)
-                        {
-                            _suppressUp = true;
-                            if (_heldWinKeys.Count > 0) _winCombo = true;
-                            Triggered?.Invoke();
-                        }
-                        return (IntPtr)1;
-                    }
-                    if (isUp && _suppressUp)
-                    {
-                        _suppressUp = false;
-                        return (IntPtr)1;
-                    }
+                    _suppressedKeys.Add(vk);
+                    if (_heldWinKeys.Count > 0) _winCombo = true;
+                    Triggered?.Invoke();
+                    return (IntPtr)1;
                 }
 
                 if ((StartMenuMode || _heldWinKeys.Contains(vk)) && (vk == VK_LWIN || vk == VK_RWIN))

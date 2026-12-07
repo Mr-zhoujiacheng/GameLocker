@@ -10,12 +10,15 @@ namespace GameLocker.Services;
 
 internal static class MechaConsole
 {
-    internal static readonly Color Focus = ColorOf(0xFFFF8A4D);
-    private static readonly SolidColorBrush Edge = Paint(0x9E829AAD);
-    private static readonly SolidColorBrush Ceramic = Paint(0xFFD6DEE0);
-    private static readonly SolidColorBrush Vent = Paint(0xFF485C69);
-    private static readonly SolidColorBrush Heel = Paint(0xA0577286);
-    private static readonly SolidColorBrush Amber = new(Focus);
+    internal static readonly Color Focus = ColorOf(0xFFFFDEAA);
+    private static readonly SolidColorBrush Edge = Paint(0xD38F514D);
+    private static readonly SolidColorBrush Armor = Paint(0xEF9C382F);
+    private static readonly SolidColorBrush Ridge = Paint(0xDBE26A4E);
+    private static readonly SolidColorBrush Carbon = Paint(0xF0272225);
+    private static readonly SolidColorBrush Recess = Paint(0xF3161416);
+    private static readonly SolidColorBrush Fastener = Paint(0xCFC9B7A8);
+    private static readonly SolidColorBrush Signal = new(Focus);
+    private static readonly SolidColorBrush Warning = Paint(0xF3FFA452);
 
     internal static void MountTile(Border tile)
     {
@@ -50,7 +53,7 @@ internal static class MechaConsole
 
     internal static Path CreateFocusFrame() => new()
     {
-        IsHitTestVisible = false, Fill = null, Stroke = Amber, StrokeThickness = 2.2,
+        IsHitTestVisible = false, Fill = null, Stroke = Signal, StrokeThickness = 2.1,
         HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top
     };
 
@@ -58,70 +61,87 @@ internal static class MechaConsole
     {
         var frame = new PathGeometry();
         var cut = CornerCut(width, height);
-        AddBracket(new(2, 15), new(2, 2), new(22, 2));
-        AddBracket(new(width - 2, height - cut - 6), new(width - 2, height - cut),
-            new(width - cut, height - 2), new(width - cut - 14, height - 2));
+        var arm = Math.Min(15, Math.Min(width, height) * 0.23);
+        frame.Figures.Add(Trace(new(2, cut + arm), new(2, cut + 3), new(cut + 3, 2), new(cut + arm, 2)));
+        frame.Figures.Add(Trace(new(width - 2, height - cut - arm), new(width - 2, height - cut - 2),
+            new(width - cut - 2, height - 2), new(width - cut - arm, height - 2)));
+        frame.Figures.Add(Trace(new(cut + arm + 3, 2), new(cut + arm + 5, 5), new(cut + arm + 10, 5)));
+        frame.Figures.Add(Trace(new(width - cut - arm - 3, height - 2), new(width - cut - arm - 5, height - 5),
+            new(width - cut - arm - 10, height - 5)));
         cursor.Data = frame;
-
-        void AddBracket(Point first, params Point[] points)
-        {
-            var figure = new PathFigure { StartPoint = first, IsFilled = false };
-            foreach (var point in points) figure.Segments.Add(new LineSegment { Point = point });
-            frame.Figures.Add(figure);
-        }
     }
 
     internal static Grid CreateChassis(bool compact = false)
     {
         var root = new Grid { IsHitTestVisible = false };
-        var frame = new Canvas { IsHitTestVisible = false };
-        var outer = Shape(new PathGeometry(), null);
-        outer.Stroke = Paint(0xF019242D);
-        outer.StrokeThickness = compact ? 2 : 3;
-        var inner = Shape(new PathGeometry(), null);
-        inner.Stroke = Edge;
-        inner.StrokeThickness = 1;
-        var shoulder = Shape(new PathGeometry(), Ceramic);
-        var fastener = Shape(new PathGeometry(), Vent);
-        var latch = Shape(new PathGeometry(), Amber);
-        frame.Children.Add(outer);
-        frame.Children.Add(inner);
-        frame.Children.Add(shoulder);
-        frame.Children.Add(fastener);
-        frame.Children.Add(latch);
-        root.Children.Add(frame);
+        var housing = Shape(new PathGeometry(), Carbon);
+        var plates = Shape(new PathGeometry(), Armor);
+        var outline = Stroke(Edge, 1);
+        var seams = Stroke(Ridge, 1);
+        var bolts = Shape(new PathGeometry(), Fastener);
+        var caution = Shape(new PathGeometry(), Warning);
+        root.Children.Add(housing);
+        root.Children.Add(plates);
+        root.Children.Add(outline);
+        root.Children.Add(seams);
+        root.Children.Add(bolts);
+        root.Children.Add(caution);
         root.SizeChanged += (_, e) =>
         {
             var width = e.NewSize.Width;
             var height = e.NewSize.Height;
             if (width < 64 || height < 48) return;
-            var cut = compact ? 9 : 16;
-            outer.Data = Outline(width, height, 2, cut);
-            inner.Data = Outline(width, height, compact ? 3.5 : 5, cut);
-            var cap = Math.Min(width * 0.22, compact ? 82 : 124);
-            var depth = compact ? 5 : 8;
-            shoulder.Data = new PathGeometry
+            var cut = compact ? 9 : 12;
+            var arm = Math.Min(width * 0.25, compact ? 99 : 148);
+            var depth = compact ? 5 : 7;
+            var right = width - 2;
+            var bottom = height - 2;
+            outline.Data = Outline(width, height, 2, cut);
+            housing.Data = new PathGeometry
             {
                 Figures =
                 {
-                    ClosedFigure(new(1, 2), new(cap, 2), new(cap - 7, depth + 2), new(12, depth + 2),
-                        new(6, depth + 8), new(1, depth + 8)),
-                    ClosedFigure(new(width - 2, height - cut - 16), new(width - 2, height - cut),
-                        new(width - cut, height - 2), new(width - cap, height - 2),
-                        new(width - cap + 8, height - depth - 2), new(width - cut - 3, height - depth - 2),
-                        new(width - depth - 2, height - cut - 4))
+                    ClosedFigure(new(2, cut + 27), new(2, cut + 2), new(cut + 2, 2), new(arm + cut + 15, 2),
+                        new(arm + cut + 4, depth + 5), new(cut + 9, depth + 5), new(depth + 5, cut + 10),
+                        new(depth + 5, cut + 21)),
+                    ClosedFigure(new(right, bottom - cut - 26), new(right, bottom - cut), new(right - cut, bottom),
+                        new(right - cut - arm - 15, bottom), new(right - cut - arm - 4, bottom - depth - 5),
+                        new(right - cut - 8, bottom - depth - 5), new(right - depth - 4, bottom - cut - 10),
+                        new(right - depth - 4, bottom - cut - 21))
                 }
             };
-            fastener.Data = new PathGeometry
+            plates.Data = new PathGeometry
             {
                 Figures =
                 {
-                    ClosedFigure(new(16, 3), new(22, 3), new(19, depth + 1), new(13, depth + 1)),
-                    ClosedFigure(new(26, 3), new(32, 3), new(29, depth + 1), new(23, depth + 1))
+                    ClosedFigure(new(4, cut + 21), new(4, cut + 4), new(cut + 4, 4), new(arm + cut, 4),
+                        new(arm + cut - depth, depth + 4), new(cut + 7, depth + 4), new(depth + 3, cut + 9),
+                        new(depth + 3, cut + 16)),
+                    ClosedFigure(new(right - 2, bottom - cut - 21), new(right - 2, bottom - cut - 2),
+                        new(right - cut - 2, bottom - 2), new(right - cut - arm, bottom - 2),
+                        new(right - cut - arm + depth, bottom - depth - 2),
+                        new(right - cut - 5, bottom - depth - 2), new(right - depth - 2, bottom - cut - 6),
+                        new(right - depth - 2, bottom - cut - 16))
                 }
             };
-            latch.Data = Figure(new(width - 44, height - 5), new(width - cut - 4, height - 5),
-                new(width - cut, height - 9), new(width - 40, height - 9));
+            seams.Data = new PathGeometry
+            {
+                Figures =
+                {
+                    Trace(new(5, cut + 15), new(5, cut + 5), new(cut + 5, 5), new(cut + arm - 9, 5)),
+                    Trace(new(right - cut - arm + 10, bottom - 3), new(right - cut - 3, bottom - 3),
+                        new(right - 3, bottom - cut - 3), new(right - 3, bottom - cut - 15))
+                }
+            };
+            bolts.Data = new PathGeometry
+            {
+                Figures =
+                {
+                    Rivet(cut + 17, 7, 1.6), Rivet(cut + arm - 13, 7, 1.6),
+                    Rivet(right - cut - 17, bottom - 5, 1.6), Rivet(right - cut - arm + 13, bottom - 5, 1.6)
+                }
+            };
+            caution.Data = DiagonalMarks(Math.Max(7, right - cut - arm - 25), bottom - 7, 3, 4);
         };
         return root;
     }
@@ -129,11 +149,55 @@ internal static class MechaConsole
     internal static Grid CreateCardMount()
     {
         var mount = new Grid { IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Top,
-            HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(-7, -7, 0, 0) };
-        mount.Children.Add(Shape(Figure(new(0, 0), new(45, 0), new(39, 6), new(7, 6), new(2, 11), new(0, 11)), Ceramic));
-        mount.Children.Add(Shape(Figure(new(9, 2), new(15, 2), new(13, 4), new(7, 4)), Vent));
-        mount.Children.Add(Shape(Figure(new(17, 2), new(23, 2), new(21, 4), new(15, 4)), Vent));
+            HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(-4, -6, 0, 0) };
+        mount.Children.Add(Shape(Figure(new(0, 8), new(7, 0), new(34, 0), new(28, 6), new(10, 6), new(8, 8)), Carbon));
+        mount.Children.Add(Shape(Figure(new(3, 6), new(8, 1), new(29, 1), new(26, 4), new(10, 4), new(8, 6)), Armor));
+        mount.Children.Add(Shape(new PathGeometry { Figures = { Rivet(12, 2.5, 1), Rivet(23, 2.5, 1) } }, Fastener));
         return mount;
+    }
+
+    internal static void DrawSettingsCardPlate(Grid root)
+    {
+        root.IsHitTestVisible = false;
+        var housing = Shape(new PathGeometry(), Carbon);
+        var face = Shape(new PathGeometry(), LauncherPageTheme.Card);
+        var latch = Shape(new PathGeometry(), Recess);
+        var seams = Stroke(Ridge, 0.9);
+        var bolts = Shape(new PathGeometry(), Fastener);
+        housing.Stroke = Edge;
+        housing.StrokeThickness = 1;
+        // 装饰按最终尺寸绘制，不反过来撑开分类入口。
+        var chrome = new Canvas { Children = { housing, face, latch, seams, bolts } };
+        root.Children.Add(chrome);
+        root.SizeChanged += (_, e) =>
+        {
+            var width = e.NewSize.Width;
+            var height = e.NewSize.Height;
+            if (width < 70 || height < 30) return;
+            var right = width - 0.75;
+            var bottom = height - 0.75;
+            var middle = height / 2;
+            var cut = CornerCut(width, height);
+            housing.Data = Outline(width, height, 0.75, cut);
+            face.Data = Outline(width, height, 3.5, cut - 2);
+            latch.Data = Figure(new(right - 31, middle - 9), new(right - 26, middle - 14),
+                new(right - 7, middle - 14), new(right - 4, middle - 11), new(right - 4, middle + 9),
+                new(right - 10, middle + 14), new(right - 26, middle + 14), new(right - 31, middle + 9));
+            seams.Data = new PathGeometry
+            {
+                Figures =
+                {
+                    Trace(new(3, cut + 15), new(3, cut + 3), new(cut + 3, 3), new(cut + 21, 3), new(cut + 25, 6)),
+                    Trace(new(right - 29, middle - 8), new(right - 25, middle - 12), new(right - 8, middle - 12)),
+                    Trace(new(right - 43, bottom - 3), new(right - cut - 2, bottom - 3),
+                        new(right - 3, bottom - cut - 2), new(right - 3, bottom - cut - 10))
+                }
+            };
+            bolts.Data = new PathGeometry
+            {
+                Figures = { Rivet(cut + 6, 7, 1), Rivet(right - 12, middle + 10, 1) }
+            };
+        };
     }
 
     private sealed class TileFace : Grid
@@ -146,22 +210,32 @@ internal static class MechaConsole
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             var structure = new Grid { IsHitTestVisible = false };
             var cut = CornerCut(width, height);
-            structure.Children.Add(Plate(width, height, 0.8, cut, front, Edge, 1));
-            var shoulder = Math.Min(48, width * 0.38);
-            structure.Children.Add(Shape(Figure(new(1, 1), new(shoulder + 7, 1),
-                new(shoulder, 8), new(11, 8), new(5, 14), new(1, 14)), Ceramic));
-            for (var x = 8; x <= 18 && x + 5 < shoulder; x += 5)
+            structure.Children.Add(Plate(width, height, 0.75, cut, Carbon, Edge, 1));
+            structure.Children.Add(Plate(width, height, 3.5, cut - 2, front, null, 0));
+            var shoulder = Math.Min(width * 0.55, 64);
+            var seam = Stroke(Ridge, 1);
+            seam.Data = new PathGeometry { Figures = { Trace(new(3, cut + 12), new(3, cut + 3),
+                new(cut + 3, 3), new(shoulder, 3), new(shoulder + 3, 6)) } };
+            structure.Children.Add(seam);
+
+            var ventLeft = width - Math.Min(width * 0.34, 33);
+            structure.Children.Add(Shape(Figure(new(ventLeft, 3), new(width - 6, 3), new(width - 4, 6),
+                new(width - 4, 12), new(ventLeft + 5, 12), new(ventLeft, 7)), Recess));
+            structure.Children.Add(Shape(DiagonalMarks(ventLeft + 6, 6, width >= 60 ? 3 : 1, 3), Edge));
+            structure.Children.Add(Shape(new PathGeometry
             {
-                structure.Children.Add(Shape(Figure(new(x, 3), new(x + 2.6, 3),
-                    new(x + 0.6, 6), new(x - 2, 6)), Vent));
+                Figures = { Rivet(cut + 7, 6, 1.2), Rivet(width - cut - 7, height - 6, 1.2) }
+            }, Fastener));
+            if (width >= 56)
+            {
+                var latch = width - cut - 14;
+                structure.Children.Add(Shape(Figure(new(latch - 8, height - 3), new(latch - 4, height - 7),
+                    new(latch + 3, height - 7), new(latch - 1, height - 3)), Warning));
             }
-            structure.Children.Add(Shape(Figure(new(width - 1, height - cut - 10), new(width - 1, height - cut),
-                new(width - cut, height - 1), new(width - cut - 18, height - 1),
-                new(width - cut - 14, height - 5), new(width - cut - 2, height - 5)), Heel));
             _outline = Plate(width, height, 1.4, cut, null, _outlineBrush, 1);
             structure.Children.Add(_outline);
             Children.Add(structure);
-            Children.Add(new Border { Padding = padding, Margin = new Thickness(4, 7, 4, 4), Child = content });
+            Children.Add(new Border { Padding = padding, Margin = new Thickness(3, 4, 3, 3), Child = content });
         }
 
         internal void SetOutline(Color color, double thickness)
@@ -184,9 +258,17 @@ internal static class MechaConsole
         var right = width - inset;
         var bottom = height - inset;
         cut = Math.Min(cut, Math.Max(1, Math.Min(right - inset, bottom - inset) * 0.45));
-        return Figure(new(inset, inset), new(right - 4, inset), new(right, inset + 4),
-            new(right, bottom - cut), new(right - cut, bottom), new(inset, bottom));
+        const double heel = 4;
+        return Figure(new(inset, inset + cut), new(inset + cut, inset), new(right - heel, inset),
+            new(right, inset + heel), new(right, bottom - cut), new(right - cut, bottom),
+            new(inset + heel, bottom), new(inset, bottom - heel));
     }
+
+    private static Path Stroke(Brush brush, double thickness) => new()
+    {
+        Stroke = brush, StrokeThickness = thickness, HorizontalAlignment = HorizontalAlignment.Left,
+        VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false
+    };
 
     private static Path Shape(Geometry geometry, Brush? brush) => new()
     {
@@ -204,10 +286,37 @@ internal static class MechaConsole
         return figure;
     }
 
-    private static double CornerCut(double width, double height) => Math.Min(18, Math.Min(width, height) * 0.17);
+    private static PathFigure Trace(Point first, params Point[] remaining)
+    {
+        var figure = new PathFigure { StartPoint = first, IsFilled = false };
+        foreach (var point in remaining) figure.Segments.Add(new LineSegment { Point = point });
+        return figure;
+    }
+
+    private static PathGeometry DiagonalMarks(double x, double y, int count, double height)
+    {
+        var marks = new PathGeometry();
+        for (var index = 0; index < count; index++)
+        {
+            var left = x + index * (height + 3);
+            marks.Figures.Add(ClosedFigure(new(left, y), new(left + 4, y),
+                new(left + 4 - height, y + height), new(left - height, y + height)));
+        }
+        return marks;
+    }
+
+    private static PathFigure Rivet(double x, double y, double radius) =>
+        ClosedFigure(new(x - radius, y), new(x, y - radius), new(x + radius, y), new(x, y + radius));
+
+    private static double CornerCut(double width, double height) => Math.Min(15, Math.Min(width, height) * 0.17);
 
     private static SolidColorBrush Paint(uint argb) => new(ColorOf(argb));
 
     private static Color ColorOf(uint argb) =>
         Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb);
+}
+
+public sealed class MechaSettingsCardPlate : Grid
+{
+    public MechaSettingsCardPlate() => MechaConsole.DrawSettingsCardPlate(this);
 }

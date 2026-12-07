@@ -120,7 +120,7 @@ internal static class PixelArcadeVisuals
         switch (element)
         {
             case TextBlock text:
-                text.FontFamily = Type;
+                ApplyLabel(text, enabled: true);
                 break;
             case Panel panel:
                 for (var i = 0; i < panel.Children.Count; i++)

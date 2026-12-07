@@ -44,8 +44,9 @@ internal sealed class MonitorOverlayWindow : IDisposable
     private const int ChipTdp = 88;
     /// <summary>CPU 睿频块（"睿频" + "开启"/"关闭"）</summary>
     private const int ChipBoost = 68;
-    private const int PadH = 7;
-    private const int BarHeight = 36;
+    private const int PadH = 5;
+    private const int BarHeight = 38;
+    private const int CornerDiameter = 14;
 
     private IntPtr _hwnd;
     private IntPtr _instance;
@@ -74,7 +75,6 @@ internal sealed class MonitorOverlayWindow : IDisposable
 
     private IntPtr _fontLabel;
     private IntPtr _fontValue;
-    private IntPtr _fontTip;
     private IntPtr _fontFps;
 
     private MonitorSnapshot? _snapshot;
@@ -171,7 +171,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
     }
 
     /// <summary>背景透明度：半透明深色底片，保证在浅色 / 同色画面下文字依然清晰；圆角外仍完全透明</summary>
-    private const byte BackgroundAlpha = 190;
+    private const byte BackgroundAlpha = 213;
 
     /// <summary>推送新数据并重绘（可从任意线程调用）</summary>
     public void Update(MonitorSnapshot snapshot)
@@ -287,16 +287,11 @@ internal sealed class MonitorOverlayWindow : IDisposable
                 return Math.Clamp(Scaled(15) + Math.Max(labelW, valueW) + Scaled(10), Scaled(52), Scaled(ChipFps));
             }
 
-            if (MeasureText(hdc, _fontFps, FormatFps(snap), out var fpsW) != 0) return Scaled(ChipFps);
-            if (MeasureText(hdc, _fontValue, FormatOriginalFps(snap), out var originalW) != 0) return Scaled(ChipFps);
-            if (MeasureText(hdc, _fontLabel, FpsUnit(snap), out var unitW) != 0) return Scaled(ChipFps);
-            var content = fpsW + originalW + Scaled(3) + unitW;
-            if (Has(MonitorMetric.FrameTime))
-            {
-                if (MeasureText(hdc, _fontLabel, FormatFrameDelay(snap), out var delayW) != 0) return Scaled(ChipFps);
-                content = Math.Max(content, delayW);
-            }
-            return Math.Max(Scaled(15) + content + Scaled(6), Scaled(52));
+            if (MeasureText(hdc, _fontFps, FormatFps(snap), out var fpsW) != 0
+                || MeasureText(hdc, _fontLabel, "FPS", out var unitW) != 0
+                || MeasureText(hdc, _fontLabel, FormatFpsDetails(snap), out var detailsW) != 0)
+                return Scaled(ChipFps);
+            return Math.Max(Scaled(18) + Math.Max(fpsW + Scaled(4) + unitW, detailsW), Scaled(58));
         }
         finally { ReleaseDC(IntPtr.Zero, hdc); }
     }
@@ -338,7 +333,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
     {
         if (!Has(MonitorMetric.CpuAny)) return 0;
         var snap = _snapshot ?? new MonitorSnapshot();
-        return MeasureLabelValueWidth(CpuLabel(), CpuValue(snap), 104, 0);
+        return MeasureLabelValueWidth("CPU", CpuValue(snap), 104, 0);
     }
 
     /// <summary>GPU 块按实际标题/数值宽度收紧（无功耗时标题更短，后面的电池块贴上来）；未勾选时宽度为 0</summary>
@@ -346,7 +341,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
     {
         if (!Has(MonitorMetric.GpuAny)) return 0;
         var snap = _snapshot ?? new MonitorSnapshot();
-        return MeasureLabelValueWidth(GpuLabel(snap), FormatGpu(snap), 104, 0);
+        return MeasureLabelValueWidth("GPU", FormatGpu(snap), 104, 0);
     }
 
     /// <summary>电量块按实际文字宽度收紧；未勾选时宽度为 0</summary>
@@ -481,7 +476,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
 
     private void ApplyRoundedRegion()
     {
-        var r = Math.Max(6, Scaled(12));
+        var r = Math.Max(6, Scaled(CornerDiameter));
         var region = CreateRoundRectRgn(0, 0, _width + 1, Scaled(BarHeight) + 1, r, r);
         if (region != IntPtr.Zero) SetWindowRgn(_hwnd, region, false);
     }
@@ -543,10 +538,9 @@ internal sealed class MonitorOverlayWindow : IDisposable
         lock (_renderGate)
         {
             DeleteFonts();
-            _fontLabel = CreateFontW(-Scaled(9), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI");
-            _fontValue = CreateFontW(-Scaled(13), 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI");
-            _fontTip = CreateFontW(-Scaled(9), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI");
-            _fontFps = CreateFontW(-Scaled(24), 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI");
+            _fontLabel = CreateFontW(-Scaled(10), 0, 0, 0, 500, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI");
+            _fontValue = CreateFontW(-Scaled(13), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI");
+            _fontFps = CreateFontW(-Scaled(22), 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI");
         }
     }
 
@@ -554,7 +548,6 @@ internal sealed class MonitorOverlayWindow : IDisposable
     {
         if (_fontLabel != IntPtr.Zero) { DeleteObject(_fontLabel); _fontLabel = IntPtr.Zero; }
         if (_fontValue != IntPtr.Zero) { DeleteObject(_fontValue); _fontValue = IntPtr.Zero; }
-        if (_fontTip != IntPtr.Zero) { DeleteObject(_fontTip); _fontTip = IntPtr.Zero; }
         if (_fontFps != IntPtr.Zero) { DeleteObject(_fontFps); _fontFps = IntPtr.Zero; }
     }
 
@@ -616,7 +609,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
         try
         {
             var oldBmp = SelectObject(mem, dib);
-            var r = Math.Max(6, Scaled(12));
+            var r = Math.Max(6, Scaled(CornerDiameter));
             var clip = CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r);
             var oldClip = SelectClipRgn(mem, clip);
 
@@ -630,7 +623,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
                 DrawBackground(mem, w, h);
                 Marshal.Copy(bits, bg, 0, count);
 
-                DrawForeground(mem, w, h);
+                DrawForeground(mem);
                 Marshal.Copy(bits, buf, 0, count);
             }
 
@@ -706,7 +699,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
             Color(0x6F, 0xE0, 0xD8), Color(0xBB, 0xD8, 0xFF))
     };
 
-    private void DrawForeground(IntPtr hdc, int w, int h)
+    private void DrawForeground(IntPtr hdc)
     {
         SetBkMode(hdc, 1); // TRANSPARENT
 
@@ -719,14 +712,14 @@ internal sealed class MonitorOverlayWindow : IDisposable
         if (Has(MonitorMetric.FrameGraph))
             x = DrawGraph(hdc, x, Scaled(ChipGraph), snap.FrameHistory, p.Graph);
         if (Has(MonitorMetric.CpuAny))
-            x = DrawChip(hdc, x, _cpuWidth, CpuLabel(), CpuValue(snap), p.Cpu);
+            x = DrawChip(hdc, x, _cpuWidth, "CPU", CpuValue(snap), p.Cpu);
         // TDP 上限与睿频紧跟 CPU 块，属于同一组处理器信息
         if (Has(MonitorMetric.TdpLimit))
             x = DrawChip(hdc, x, _tdpWidth, "TDP 上限", TdpValue(), p.Cpu);
         if (Has(MonitorMetric.CpuBoost))
             x = DrawChip(hdc, x, _boostWidth, "睿频", BoostValue(), p.Graph);
         if (Has(MonitorMetric.GpuAny))
-            x = DrawChip(hdc, x, _gpuWidth, GpuLabel(snap), FormatGpu(snap), p.Gpu);
+            x = DrawChip(hdc, x, _gpuWidth, "GPU", FormatGpu(snap), p.Gpu);
         // 内存 · 显存紧跟 GPU 块（在 GPU 分割线之后），电池类信息排在最后
         if (HasMemoryBlock())
             x = DrawChip(hdc, x, _memoryWidth, MemoryLabel(), MemoryValue(snap), p.Memory);
@@ -738,55 +731,46 @@ internal sealed class MonitorOverlayWindow : IDisposable
             DrawChip(hdc, x, _clockWidth, "时间", ClockText(), p.Clock);
     }
 
-    /// <summary>竖渐变深色底 + 细描边，比纯色块更有层次</summary>
     private void DrawBackground(IntPtr hdc, int w, int h)
     {
-        var v = new TRIVERTEX[2];
-        v[0].X = 0; v[0].Y = 0;
-        v[0].Red = 0x2B00; v[0].Green = 0x3100; v[0].Blue = 0x3A00;
-        v[1].X = w; v[1].Y = h;
-        v[1].Red = 0x1700; v[1].Green = 0x1A00; v[1].Blue = 0x2100;
-        var mesh = new[] { new GRADIENT_RECT { UpperLeft = 0, LowerRight = 1 } };
-        if (!GradientFill(hdc, v, 2, mesh, 1, 1 /*GRADIENT_FILL_RECT_V*/))
-        {
-            var bg = CreateSolidBrush(Color(0x1A, 0x1D, 0x23));
-            var old = SelectObject(hdc, bg);
-            var r0 = Math.Max(6, Scaled(12));
-            RoundRect(hdc, 0, 0, w, h, r0, r0);
-            SelectObject(hdc, old);
-            DeleteObject(bg);
-            return;
-        }
+        DrawFilledRoundRect(hdc, 0, 0, w, h, Math.Max(6, Scaled(CornerDiameter)),
+            Color(0x11, 0x16, 0x1C), Color(0x37, 0x42, 0x4D));
 
-        // 只描边不填充（窗口区域已经把四角裁圆）
-        var border = CreatePen(0, Math.Max(1, Scaled(1)), Color(0x3E, 0x46, 0x52));
-        var hollow = GetStockObject(5); // NULL_BRUSH
-        var oldBrush = SelectObject(hdc, hollow);
-        var oldPen = SelectObject(hdc, border);
-        var r = Math.Max(6, Scaled(12));
-        RoundRect(hdc, 0, 0, w, h, r, r);
-        SelectObject(hdc, oldBrush);
-        SelectObject(hdc, oldPen);
-        DeleteObject(border);
+        ReadOnlySpan<int> widths =
+        [
+            _fpsWidth, Has(MonitorMetric.FrameGraph) ? Scaled(ChipGraph) : 0, _cpuWidth, _tdpWidth,
+            _boostWidth, _gpuWidth, _memoryWidth, _batteryWidth, _socWidth, _clockWidth
+        ];
+        var x = Scaled(PadH);
+        var separator = CreatePen(0, 1, Color(0x3B, 0x46, 0x52));
+        var previous = SelectObject(hdc, separator);
+        foreach (var width in widths)
+        {
+            if (width <= 0) continue;
+            if (x > Scaled(PadH))
+            {
+                MoveToEx(hdc, x, Scaled(8), IntPtr.Zero);
+                LineTo(hdc, x, h - Scaled(8));
+            }
+            x += width;
+        }
+        SelectObject(hdc, previous);
+        DeleteObject(separator);
     }
 
-    /// <summary>一块指标：左侧彩色竖条 + 彩色小标题 + 彩色数值（同一指标色，标题略暗保留层次）</summary>
     private int DrawChip(IntPtr hdc, int x, int width, string label, string value, uint accent)
     {
         if (width <= 0) return x;
-        DrawAccentBar(hdc, x, accent);
-        var left = x + Scaled(15);
+        var left = x + Scaled(9);
         SelectObject(hdc, _fontLabel);
-        SetTextColor(hdc, DimColor(accent, 0.78));
-        TextOutW(hdc, left, Scaled(3), label, label.Length);
-
+        SetTextColor(hdc, MixColor(Color(0xA5, 0xB3, 0xC0), accent, 0.34));
+        TextOutW(hdc, left, Scaled(5), label, label.Length);
         SelectObject(hdc, _fontValue);
-        SetTextColor(hdc, accent);
-        TextOutW(hdc, left, Scaled(13), value, value.Length);
+        SetTextColor(hdc, Color(0xEF, 0xF4, 0xF8));
+        TextOutW(hdc, left, Scaled(18), value, value.Length);
         return x + width;
     }
 
-    /// <summary>FPS 块：放大的帧率数字 + 脚下小号帧时间（只勾帧时间时退化为普通指标块）</summary>
     private int DrawFpsChip(IntPtr hdc, int x, int width, uint accent)
     {
         if (width <= 0 || !ShowFpsBlock()) return x;
@@ -794,76 +778,61 @@ internal sealed class MonitorOverlayWindow : IDisposable
         if (!Has(MonitorMetric.Fps))
             return DrawChip(hdc, x, width, "帧时间", FormatFrameDelay(snap), accent);
 
-        DrawAccentBar(hdc, x, accent);
-        var left = x + Scaled(15);
-        var offsetY = -Scaled(2);
-
+        var left = x + Scaled(9);
+        var details = FormatFpsDetails(snap);
+        var top = Scaled(details.Length == 0 ? 7 : 1);
+        var fps = FormatFps(snap);
         SelectObject(hdc, _fontFps);
         SetTextColor(hdc, accent);
-        var fps = FormatFps(snap);
-        TextOutW(hdc, left, offsetY, fps, fps.Length);
-
-        // 原始帧率使用小号字体，与主帧率底部对齐。
-        var extent = new SIZE();
-        if (GetTextExtentPoint32W(hdc, fps, fps.Length, out extent))
+        TextOutW(hdc, left, top, fps, fps.Length);
+        if (GetTextExtentPoint32W(hdc, fps, fps.Length, out var extent))
         {
-            var suffixX = left + extent.CX;
-            var original = FormatOriginalFps(snap);
-            if (original.Length > 0)
-            {
-                SelectObject(hdc, _fontValue);
-                SetTextColor(hdc, DimColor(accent, 0.86));
-                TextOutW(hdc, suffixX, Scaled(9) + offsetY, original, original.Length);
-                if (GetTextExtentPoint32W(hdc, original, original.Length, out var originalExtent))
-                    suffixX += originalExtent.CX;
-            }
             SelectObject(hdc, _fontLabel);
-            SetTextColor(hdc, DimColor(accent, 0.78));
-            var unit = FpsUnit(snap);
-            TextOutW(hdc, suffixX + Scaled(3), Scaled(8) + offsetY, unit, unit.Length);
+            SetTextColor(hdc, Color(0xB3, 0xBF, 0xCA));
+            TextOutW(hdc, left + extent.CX + Scaled(4), top + Scaled(10), "FPS", 3);
         }
-
-        if (Has(MonitorMetric.FrameTime))
+        if (details.Length > 0)
         {
             SelectObject(hdc, _fontLabel);
-            SetTextColor(hdc, DimColor(accent, 0.86));
-            var delay = FormatFrameDelay(snap);
-            TextOutW(hdc, left, Scaled(26) + offsetY, delay, delay.Length);
+            SetTextColor(hdc, Color(0xB3, 0xBF, 0xCA));
+            TextOutW(hdc, left, Scaled(25), details, details.Length);
         }
         return x + width;
     }
 
-    /// <summary>指标块左侧的彩色圆角竖条（颜色区分指标，替代生硬的分隔线）</summary>
-    private void DrawAccentBar(IntPtr hdc, int x, uint accent)
+    private static void DrawFilledRoundRect(IntPtr hdc, int left, int top, int right, int bottom, int radius, uint fill, uint outline)
     {
-        var barW = Math.Max(2, Scaled(3));
-        var bx = x + Scaled(6);
-        var brush = CreateSolidBrush(accent);
-        var pen = CreatePen(0, Math.Max(1, Scaled(1)), accent);
+        var brush = CreateSolidBrush(fill);
+        var pen = CreatePen(0, 1, outline);
         var oldBrush = SelectObject(hdc, brush);
         var oldPen = SelectObject(hdc, pen);
-        RoundRect(hdc, bx, Scaled(7), bx + barW, Scaled(BarHeight - 7), barW, barW);
+        RoundRect(hdc, left, top, right, bottom, radius, radius);
         SelectObject(hdc, oldBrush);
         SelectObject(hdc, oldPen);
         DeleteObject(pen);
         DeleteObject(brush);
     }
 
-    /// <summary>帧波动折线：无标题，块内拉伸帧时间序列，淡基线 + 青色折线 + 末端圆点</summary>
+    /// <summary>帧时间趋势与最新采样点。</summary>
     private int DrawGraph(IntPtr hdc, int x, int width, double[] history, uint accent)
     {
-        var left = x + Scaled(2);
-        var gx = left;
-        var gy = Scaled(12);
-        var gw = width - Scaled(6);
-        var gh = Scaled(18);
+        var gx = x + Scaled(9);
+        var gy = Scaled(17);
+        var gw = width - Scaled(19);
+        var gh = Scaled(13);
         if (gw <= 4 || gh <= 4) return x + width;
+        const string label = "帧时间趋势";
+        SelectObject(hdc, _fontLabel);
+        SetTextColor(hdc, MixColor(Color(0xB0, 0xBD, 0xCF), accent, 0.38));
+        TextOutW(hdc, gx, Scaled(5), label, label.Length);
 
         // 基线：给折线一个视觉落脚点
         var basePen = CreatePen(0, 1, Color(0x35, 0x3E, 0x49));
         var oldBase = SelectObject(hdc, basePen);
         MoveToEx(hdc, gx, gy + gh - 1, IntPtr.Zero);
         LineTo(hdc, gx + gw, gy + gh - 1);
+        MoveToEx(hdc, gx, gy + gh / 2, IntPtr.Zero);
+        LineTo(hdc, gx + gw, gy + gh / 2);
         SelectObject(hdc, oldBase);
         DeleteObject(basePen);
 
@@ -871,7 +840,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
         {
             var max = 0.0;
             foreach (var v in history) if (v > max) max = v;
-            var scaleMax = Math.Max(max, 33.3); // 至少按 30fps 量程，波动更有可读性
+            var scaleMax = Math.Max(max * 1.12, 16.7);
             var count = Math.Min(history.Length, 90);
             var start = history.Length - count;
             var pts = new POINT[count];
@@ -890,7 +859,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
 
             // 末端圆点：标出最新一帧
             var last = pts[^1];
-            var dot = Math.Max(2, Scaled(2));
+            var dot = Math.Max(1, Scaled(1));
             var brush = CreateSolidBrush(accent);
             var dotPen = CreatePen(0, Math.Max(1, Scaled(1)), accent);
             var oldBrush = SelectObject(hdc, brush);
@@ -905,7 +874,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
         {
             SelectObject(hdc, _fontValue);
             SetTextColor(hdc, accent);
-            TextOutW(hdc, gx, Scaled(17), "—", 1);
+            TextOutW(hdc, gx, Scaled(18), "—", 1);
         }
         return x + width;
     }
@@ -914,8 +883,6 @@ internal sealed class MonitorOverlayWindow : IDisposable
 
     private bool ShowFpsBlock() => Has(MonitorMetric.Fps) || Has(MonitorMetric.FrameTime);
 
-    private static string FpsUnit(MonitorSnapshot s) => "FPS";
-
     private static string FormatFps(MonitorSnapshot s)
     {
         var fps = s.OutputFps;
@@ -923,9 +890,15 @@ internal sealed class MonitorOverlayWindow : IDisposable
         return value;
     }
 
-    private static string FormatOriginalFps(MonitorSnapshot s) =>
-        s.FrameGenerationDetected
-            ? $" / {(double.IsFinite(s.OriginalFps) && s.OriginalFps > 0 ? s.OriginalFps.ToString("0.#") : "—")}" : "";
+    private string FormatFpsDetails(MonitorSnapshot sample)
+    {
+        var frameTime = Has(MonitorMetric.FrameTime) ? FormatFrameDelay(sample) : "";
+        if (!sample.FrameGenerationDetected) return frameTime;
+        var original = double.IsFinite(sample.OriginalFps) && sample.OriginalFps > 0
+            ? sample.OriginalFps.ToString("0.#") : "—";
+        var nativeFps = $"原生 {original}";
+        return frameTime.Length == 0 ? nativeFps : $"{frameTime} · {nativeFps}";
+    }
 
     /// <summary>帧时间：放在 FPS 数字脚下的小字；FPS 取不到时说明权限原因</summary>
     private static string FormatFrameDelay(MonitorSnapshot s)
@@ -937,17 +910,6 @@ internal sealed class MonitorOverlayWindow : IDisposable
         return MonitorService.FpsAvailable ? "—" : "需管理员";
     }
 
-    /// <summary>CPU 块标题：只保留勾选的项，例如只勾"使用/温度"时显示 "CPU 使用 · 温度"</summary>
-    private string CpuLabel()
-    {
-        var parts = new List<string>();
-        if (Has(MonitorMetric.CpuUsage)) parts.Add("使用");
-        if (Has(MonitorMetric.CpuFreq)) parts.Add("频率");
-        if (Has(MonitorMetric.CpuTemp)) parts.Add("温度");
-        if (Has(MonitorMetric.CpuPower)) parts.Add("功耗");
-        return "CPU " + string.Join(" · ", parts);
-    }
-
     private string CpuValue(MonitorSnapshot s)
     {
         var parts = new List<string>();
@@ -956,17 +918,6 @@ internal sealed class MonitorOverlayWindow : IDisposable
         if (Has(MonitorMetric.CpuTemp)) parts.Add(double.IsNaN(s.CpuTemp) ? "—" : $"{s.CpuTemp:0}°C");
         if (Has(MonitorMetric.CpuPower)) parts.Add(double.IsNaN(s.CpuPower) ? "—" : $"{s.CpuPower:0.0}W");
         return string.Join(" · ", parts);
-    }
-
-    /// <summary>GPU 块标题与数值保持相同的指标顺序，不可用项仍保留占位</summary>
-    private string GpuLabel(MonitorSnapshot s)
-    {
-        var parts = new List<string>();
-        if (Has(MonitorMetric.GpuUsage)) parts.Add("使用");
-        if (Has(MonitorMetric.GpuFreq)) parts.Add("频率");
-        if (Has(MonitorMetric.GpuPower)) parts.Add("功耗");
-        if (Has(MonitorMetric.GpuTemp)) parts.Add("温度");
-        return parts.Count == 0 ? "GPU" : "GPU " + string.Join(" · ", parts);
     }
 
     private string FormatGpu(MonitorSnapshot s)
@@ -1000,13 +951,15 @@ internal sealed class MonitorOverlayWindow : IDisposable
 
     private static uint Color(byte r, byte g, byte b) => (uint)(r | (g << 8) | (b << 16));
 
-    /// <summary>把配色按比例调暗（小标题 / 单位用同一种指标色，略暗以保留与数值的层次）</summary>
-    private static uint DimColor(uint color, double factor)
+    private static uint MixColor(uint baseColor, uint tint, double amount)
     {
-        var r = (int)((color & 0xFF) * factor);
-        var g = (int)(((color >> 8) & 0xFF) * factor);
-        var b = (int)(((color >> 16) & 0xFF) * factor);
-        return (uint)(r | (g << 8) | (b << 16));
+        byte Channel(int shift)
+        {
+            var baseline = (baseColor >> shift) & 0xFF;
+            var target = (tint >> shift) & 0xFF;
+            return (byte)Math.Round(baseline * (1 - amount) + target * amount);
+        }
+        return Color(Channel(0), Channel(8), Channel(16));
     }
 
     // ---- 窗口过程 ----
@@ -1051,24 +1004,6 @@ internal sealed class MonitorOverlayWindow : IDisposable
     {
         public int X;
         public int Y;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct TRIVERTEX
-    {
-        public int X;
-        public int Y;
-        public ushort Red;
-        public ushort Green;
-        public ushort Blue;
-        public ushort Alpha;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct GRADIENT_RECT
-    {
-        public uint UpperLeft;
-        public uint LowerRight;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -1222,14 +1157,6 @@ internal sealed class MonitorOverlayWindow : IDisposable
 
     [DllImport("gdi32.dll")]
     private static extern IntPtr CreateSolidBrush(uint color);
-
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr GetStockObject(int index);
-
-    [DllImport("msimg32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GradientFill(IntPtr hdc, [In] TRIVERTEX[] vertex, uint numVertex,
-        [In] GRADIENT_RECT[] mesh, uint numMesh, uint mode);
 
     [DllImport("gdi32.dll")]
     private static extern IntPtr CreatePen(int style, int width, uint color);

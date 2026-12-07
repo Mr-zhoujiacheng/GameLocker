@@ -22,7 +22,7 @@ internal sealed class CpuPowerBackend : IDisposable
     private static ulong Field(int index) => 0x7FFFUL << Shift(index);
     private double Watts(ulong raw, int index) => ((raw >> Shift(index)) & 0x7FFF) * _unit;
 
-    public CpuPowerBackend()
+    public CpuPowerBackend(bool installAmdDriverIfMissing = false, CancellationToken cancellationToken = default)
     {
         try
         {
@@ -30,7 +30,11 @@ internal sealed class CpuPowerBackend : IDisposable
             var id = X86Base.CpuId(0, 0);
             string vendor = Encoding.ASCII.GetString(BitConverter.GetBytes(id.Ebx)
                 .Concat(BitConverter.GetBytes(id.Edx)).Concat(BitConverter.GetBytes(id.Ecx)).ToArray());
-            if (vendor == "AuthenticAMD") { _amd = new AmdCpuPower(); return; }
+            if (vendor == "AuthenticAMD")
+            {
+                _amd = new AmdCpuPower(installAmdDriverIfMissing, cancellationToken);
+                return;
+            }
             if (vendor != "GenuineIntel") { _error = "当前处理器厂商不支持 CPU 原生功耗控制"; return; }
             using var search = new ManagementObjectSearcher("SELECT NumberOfProcessors FROM Win32_ComputerSystem");
             foreach (ManagementObject system in search.Get())

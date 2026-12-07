@@ -76,7 +76,8 @@ internal static class MonitorHelperHost
                     if (SetTimer(IntPtr.Zero, timer, requestedInterval, IntPtr.Zero) != UIntPtr.Zero)
                         interval = requestedInterval;
                 }
-                var trackFrames = sampling.HasFlag(MonitorShared.Sampling.Frames);
+                var trackFrames = sampling.HasFlag(MonitorShared.Sampling.Frames)
+                    || (panelActive && shared.ReadTargetPid() > 0);
                 var readCpu = panelActive || sampling.HasFlag(MonitorShared.Sampling.CpuTemperature);
                 var readGpu = sampling.HasFlag(MonitorShared.Sampling.GpuTemperature);
                 var background = !panelActive && sampling.HasFlag(MonitorShared.Sampling.Background);

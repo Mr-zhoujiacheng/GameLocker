@@ -43,6 +43,7 @@ public static class ScreenTranslateService
 
     /// <summary>当前是否处于翻译流程（等待选窗、已选中窗口等待开始，或正在显示译文）</summary>
     public static bool IsRunning => _running;
+    private static Func<IntPtr, bool>? _acceptLibraryWindow;
 
     /// <summary>是否正在翻译并显示译文（决定面板按钮是「停止翻译」还是「开始翻译」）</summary>
     private static bool IsTranslating => _stage == StageShowing;
@@ -59,15 +60,17 @@ public static class ScreenTranslateService
         return true;
     }
 
-    public static void Start(LaunchItem item)
+    public static void Start(LaunchItem item) => Start(item, null);
+
+    internal static void Start(LaunchItem item, Func<IntPtr, bool>? acceptsTarget)
     {
         if (App.Main?.DispatcherQueue is { HasThreadAccess: false })
         {
-            OnUi(() => Start(item));
+            OnUi(() => Start(item, acceptsTarget));
             return;
         }
         // 已在流程中（编辑页保存了翻译设置）：只更新设置；正在翻译时用新设置原地重译
-        if (_running && _target != IntPtr.Zero && IsLiveTarget(_target))
+        if (acceptsTarget is null && _acceptLibraryWindow is null && _running && _target != IntPtr.Zero && IsLiveTarget(_target))
         {
             _item = item;
             if (_stage == StageShowing)
@@ -78,6 +81,7 @@ public static class ScreenTranslateService
         }
 
         Stop();
+        _acceptLibraryWindow = acceptsTarget;
         _item = item;
         _selectedEngine = "auto";
         Hud.SetActivity("尚未调用接口");
@@ -115,6 +119,7 @@ public static class ScreenTranslateService
             return;
         }
         _running = false;
+        _acceptLibraryWindow = null;
         _stage = StageIdle;
         _target = IntPtr.Zero;
         _pending = IntPtr.Zero;
@@ -157,7 +162,7 @@ public static class ScreenTranslateService
         var clicked = down && !_mouseDown;
         _mouseDown = down;
 
-        if (!IsCandidate(hwnd))
+        if (!IsCandidate(hwnd) || (_acceptLibraryWindow is not null && !_acceptLibraryWindow(hwnd)))
         {
             _pending = IntPtr.Zero;
             _pendingSince = 0;

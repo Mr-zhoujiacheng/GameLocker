@@ -7,20 +7,21 @@ namespace GameLocker.Services;
 /// </summary>
 internal static class WindowStateWatcher
 {
-    public static bool HasForegroundMaximizedNonGameWindow()
+    public static nint GetForegroundMaximizedNonGameWindow()
     {
         var hwnd = GetForegroundWindow();
-        if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd) || IsIconic(hwnd) || !IsZoomed(hwnd)) return false;
+        if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd) || IsIconic(hwnd) || !IsZoomed(hwnd)) return IntPtr.Zero;
 
         GetWindowThreadProcessId(hwnd, out var pid);
-        if (pid == 0 || pid == (uint)Environment.ProcessId) return false;
+        if (pid == 0 || pid == (uint)Environment.ProcessId) return IntPtr.Zero;
 
         var cls = ClassName(hwnd);
         if (cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd"
-            or "Windows.UI.Core.CoreWindow") return false;
+            or "Windows.UI.Core.CoreWindow") return IntPtr.Zero;
 
         // 采样可能早于游戏态切换；同一前台窗口已识别为游戏时直接保留渐变。
-        return !GameWindowDetector.IsGameForSystemBars(hwnd, pid) && !GameWindowDetector.IsFullscreenGame(hwnd, pid);
+        return GameWindowDetector.IsGameForSystemBars(hwnd, pid) || GameWindowDetector.IsFullscreenGame(hwnd, pid)
+            ? IntPtr.Zero : hwnd;
     }
 
     private static string ClassName(IntPtr hwnd)

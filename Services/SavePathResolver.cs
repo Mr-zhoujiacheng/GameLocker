@@ -23,7 +23,19 @@ public static class SavePathResolver
     /// <param name="gameName">当前游戏显示名（窗口标题 / 进程名）</param>
     /// <param name="exeName">当前游戏进程名（不含扩展名）</param>
     /// <returns>命中方式为「清单(…)」「Steam 云存档」「启发式」；未命中时 Paths 为空</returns>
-    public static SaveLocation Resolve(string? exePath, string? gameName, string? exeName)
+    public static SaveLocation Resolve(string? exePath, string? gameName, string? exeName) =>
+        Resolve(exePath, gameName, exeName, installDirectory: null, steamAppId: null, alternateGameNames: null);
+
+    /// <summary>
+    /// 结合仓库已有游戏信息（可执行文件、安装目录、Steam AppID、英文原名/自定义名）定位存档路径。
+    /// </summary>
+    public static SaveLocation Resolve(
+        string? exePath,
+        string? gameName,
+        string? exeName,
+        string? installDirectory,
+        long? steamAppId = null,
+        IEnumerable<string?>? alternateGameNames = null)
     {
         var installRoot = "";
         var installDirName = "";
@@ -33,23 +45,57 @@ public static class SavePathResolver
             installRoot = Path.GetDirectoryName(exePath) ?? "";
             (steamRoot, installDirName) = DetectSteam(exePath);
         }
+        if (!string.IsNullOrWhiteSpace(installDirectory))
+        {
+            var normalizedInstall = installDirectory.TrimEnd('\\', '/');
+            if (installRoot.Length == 0) installRoot = normalizedInstall;
+            if (steamRoot is null)
+            {
+                var detected = DetectSteam(normalizedInstall + "\\");
+                if (detected.SteamRoot is not null)
+                {
+                    steamRoot = detected.SteamRoot;
+                    if (installDirName.Length == 0) installDirName = detected.InstallDirName;
+                }
+            }
+        }
 
-        var appId = ResolveAppId(steamRoot, installDirName);
-        // 游戏安装根：Steam 游戏取 steamapps\common\<目录名>（对应清单的 <base>），否则取 exe 所在目录
+        var appId = steamAppId ?? ResolveAppId(steamRoot, installDirName);
+        // 游戏安装根：Steam 游戏取 steamapps\common\<目录名>（对应清单的 <base>），否则取 exe/安装目录
         var baseDir = steamRoot is not null && installDirName.Length > 0
             ? Path.Combine(steamRoot, "steamapps", "common", installDirName)
             : installRoot;
         var installDirs = new List<string>();
         if (installDirName.Length > 0) installDirs.Add(installDirName);
-        // 非 Steam：exe 所在目录名也作为安装目录名候选
-        if (installDirs.Count == 0 && installRoot.Length > 0)
-            installDirs.Add(Path.GetFileName(installRoot));
+        // 非 Steam：exe/安装目录名也作为安装目录名候选
+        if (installRoot.Length > 0)
+        {
+            var leaf = Path.GetFileName(installRoot);
+            if (!string.IsNullOrWhiteSpace(leaf) && !installDirs.Contains(leaf, StringComparer.OrdinalIgnoreCase))
+                installDirs.Add(leaf);
+        }
+
+        var names = new List<string>();
+        void AddName(string? candidate)
+        {
+            var trimmed = candidate?.Trim();
+            if (!string.IsNullOrWhiteSpace(trimmed) && !names.Contains(trimmed, StringComparer.OrdinalIgnoreCase))
+                names.Add(trimmed);
+        }
+        AddName(gameName);
+        if (alternateGameNames is not null)
+            foreach (var alt in alternateGameNames) AddName(alt);
 
         // ① 清单命中 → 展开 files
-        DebugLog.Write($"存档定位: 输入 进程='{exeName}' 标题='{gameName}' exe路径='{exePath ?? "(无)"}' " +
-            $"→ steam='{steamRoot ?? "(无)"}' 安装目录='{installDirName}' appId={appId?.ToString() ?? "(无)"}");
+        DebugLog.Write($"存档定位: 输入 进程='{exeName}' 标题='{gameName}' exe路径='{exePath ?? "(无)"}' 安装目录='{installRoot}' " +
+            $"→ steam='{steamRoot ?? "(无)"}' 目录名='{installDirName}' appId={appId?.ToString() ?? "(无)"}");
 
-        var entry = SaveManifest.TryFind(gameName, installDirs, appId);
+        SaveManifestEntry? entry = null;
+        foreach (var candidateName in names.DefaultIfEmpty(gameName ?? ""))
+        {
+            entry = SaveManifest.TryFind(candidateName, installDirs, appId);
+            if (entry is not null) break;
+        }
         DebugLog.Write($"存档定位: 清单命中={(entry is not null)} 条目路径数={entry?.Files.Count ?? 0}");
         if (entry is not null && entry.Files.Count > 0)
         {
@@ -58,22 +104,22 @@ public static class SavePathResolver
             var filtered = Filter(paths, baseDir);
             if (filtered.Count > 0)
             {
-                var how = appId is not null && entry.SteamId == appId ? "Steam"
+                var how = appId is not null && (entry.SteamId == appId || entry.SteamExtra.Contains(appId.Value)) ? "Steam"
                     : installDirs.Count > 0 ? "目录名" : "名称";
                 return new SaveLocation(filtered, $"清单({how})");
             }
             DebugLog.Write("存档定位: 清单条目展开后无有效目录，候选 " + string.Join(" | ", paths.Distinct().Take(20)));
         }
 
-        // ② Steam 云存档直取（清单未命中或清单路径都不存在时）
-        if (steamRoot is not null && appId is not null)
+        // ② Steam 云存档直取（清单未命中或清单路径都不存在时；即便仅知道 appId 也可探测 Steam 客户端 userdata）
+        if (appId is not null)
         {
             var remote = FindSteamUserdata(steamRoot, appId.Value);
             if (remote.Count > 0) return new SaveLocation(remote, "Steam 云存档");
         }
 
         // ③ 引擎启发式兜底
-        var candidates = HeuristicCandidates(installDirName, gameName, exeName).Distinct().ToList();
+        var candidates = HeuristicCandidates(installDirs, names, exeName).Distinct().ToList();
         var heuristic = Filter(candidates, baseDir);
         if (heuristic.Count == 0)
             DebugLog.Write("存档定位: 清单未命中且启发式无结果，已尝试候选 " + string.Join(" | ", candidates));
@@ -331,7 +377,7 @@ public static class SavePathResolver
 
     /// <summary>按引擎惯例生成候选：Unreal / Unity / Godot / 常见「文档\My Games」目录</summary>
     private static List<string> HeuristicCandidates(
-        string installDirName, string? gameName, string? exeName)
+        IReadOnlyList<string> installDirs, IReadOnlyList<string> gameNames, string? exeName)
     {
         var names = new List<string>();
         void Add(string? n)
@@ -340,9 +386,9 @@ public static class SavePathResolver
             if (!string.IsNullOrWhiteSpace(n) && !names.Contains(n, StringComparer.OrdinalIgnoreCase))
                 names.Add(n!);
         }
-        Add(installDirName);
+        foreach (var dir in installDirs) Add(dir);
         Add(exeName);
-        Add(gameName);
+        foreach (var name in gameNames) Add(name);
 
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);

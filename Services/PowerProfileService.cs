@@ -24,7 +24,10 @@ internal static class PowerProfileService
     private static extern bool GetSystemPowerStatus(out SystemPowerStatus status);
 
     private static bool _lastKnownOnAc = true;
+    private static volatile bool _gameOverrideActive;
     private static readonly SemaphoreSlim ApplyGate = new(1, 1);
+
+    internal static bool IsGameOverrideActive => _gameOverrideActive;
 
     /// <summary>未知状态返回 null，恢复期间不把 ACLineStatus=255 误判为电池。</summary>
     public static bool? ReadOnAc()
@@ -115,6 +118,7 @@ internal static class PowerProfileService
 
     private static async Task<string> ApplyActiveCoreAsync()
     {
+        if (_gameOverrideActive) return "游戏独立配置运行中，已跳过系统供电切换";
         var detected = ReadOnAc();
         if (detected is null) return "供电状态暂不可用，等待重试";
         var onAc = detected.Value;
@@ -192,4 +196,272 @@ internal static class PowerProfileService
         p.PowerMode >= 0 || p.FrameLimitFps >= 0
         || (p.CpuPowerEnabled && p.CpuPowerPl1 > 0)
         || p.Boost >= 0 || p.MaxFrequencyMhz >= 0 || p.CoreModeCaptured || p.CoreSelection >= 0;
+
+    internal sealed class GamePerformanceSnapshot
+    {
+        public PerformanceService.TemporaryOverlay? PowerOverlay { get; set; }
+        public bool FrameLimitChanged { get; set; }
+        public int PreviousFrameLimitFps { get; set; }
+        public bool CpuPowerChanged { get; set; }
+        public double[] PreviousCpuPowerWatts { get; set; } = [];
+        public bool BoostChanged { get; set; }
+        public int PreviousBoostMode { get; set; }
+        public bool FrequencyChanged { get; set; }
+        public int PreviousMaxFrequencyMhz { get; set; }
+        public bool OnAcWhenApplied { get; set; } = true;
+        public bool CoreChanged { get; set; }
+        public int PreviousCoreCount { get; set; }
+        public GameCoreMode PreviousCoreMode { get; set; }
+    }
+
+    /// <summary>
+    /// 以安全顺序写入功耗上限（先抬高大索引、再降低小索引），确保任何中间状态均满足 PL1 ≤ PL2 ≤ FPPT。
+    /// </summary>
+    internal static (bool Ok, string Message) ApplyPowerLimitsSync(
+        (int Index, double Watts)[] targets, double[] current)
+    {
+        if (targets.Length == 0) return (true, "");
+        var raises = targets.Where(t => t.Watts > current[t.Index] + 0.05).OrderByDescending(t => t.Index).ToArray();
+        var lowers = targets.Where(t => t.Watts < current[t.Index] - 0.05).OrderBy(t => t.Index).ToArray();
+        foreach (var (index, watts) in raises.Concat(lowers))
+        {
+            var result = CpuPowerService.Apply(index, watts);
+            if (!result.Ok) return (false, result.Message);
+        }
+        return (true, "");
+    }
+
+    /// <summary>
+    /// 应用指定游戏的独立性能方案（不污染系统全局设置），返回可用于退出恢复的快照。
+    /// 若传入 existingSnapshot，则保留最初的退出恢复快照并直接增量覆盖新参数。
+    /// </summary>
+    internal static async Task<GamePerformanceSnapshot> ApplyGameOverrideAsync(
+        PowerProfile gameProfile,
+        GamePerformanceSnapshot? existingSnapshot = null)
+    {
+        var copy = gameProfile.Copy();
+        await ApplyGate.WaitAsync();
+        try
+        {
+            _gameOverrideActive = true;
+            return await Task.Run(() => ApplyGameOverrideCore(copy, existingSnapshot));
+        }
+        finally { ApplyGate.Release(); }
+    }
+
+    private static GamePerformanceSnapshot ApplyGameOverrideCore(PowerProfile profile, GamePerformanceSnapshot? existing)
+    {
+        var snapshot = existing ?? new GamePerformanceSnapshot { OnAcWhenApplied = OnAc };
+        var onAc = OnAc;
+        var applied = new List<string>();
+
+        // 1) 电源模式
+        if (profile.PowerMode is >= 0 and <= 2)
+        {
+            if (snapshot.PowerOverlay is { } oldOverlay)
+            {
+                PerformanceService.RestoreTemporaryOverlay(oldOverlay);
+                snapshot.PowerOverlay = null;
+            }
+            var overlay = PerformanceService.ApplyTemporaryOverlay((PerformanceLevel)profile.PowerMode);
+            if (overlay is not null)
+            {
+                snapshot.PowerOverlay = overlay;
+                applied.Add($"电源模式{(PerformanceLevel)profile.PowerMode}");
+            }
+        }
+
+        // 2) 全局锁帧（不写全局设置）
+        if (profile.FrameLimitFps >= 0)
+        {
+            var state = FrameLimitService.Read();
+            if (state.Supported)
+            {
+                if (!snapshot.FrameLimitChanged)
+                {
+                    snapshot.PreviousFrameLimitFps = state.Fps;
+                    snapshot.FrameLimitChanged = true;
+                }
+                if (state.Fps != profile.FrameLimitFps || (profile.FrameLimitFps > 0 && state.Backend == "RTSS"))
+                {
+                    var (ok, msg) = FrameLimitService.Apply(state, profile.FrameLimitFps, persistProfile: false);
+                    applied.Add(ok ? $"锁帧{profile.FrameLimitFps}" : $"锁帧失败({msg})");
+                }
+            }
+        }
+
+        // 3) CPU 功耗（不覆盖全局 SettingsService.CpuPowerPl*，仅在当前已启用功耗接管时临时调整）
+        if (profile.CpuPowerEnabled && profile.CpuPowerPl1 > 0)
+        {
+            var power = CpuPowerService.Read();
+            if (power.Enabled && power.Limits.Length > 0)
+            {
+                var currentWatts = power.Limits.Select(l => l.Watts).ToArray();
+                if (!snapshot.CpuPowerChanged)
+                {
+                    snapshot.PreviousCpuPowerWatts = currentWatts;
+                    snapshot.CpuPowerChanged = true;
+                }
+                var desired = new double[power.Limits.Length];
+                desired[0] = Math.Clamp(profile.CpuPowerPl1, power.Limits[0].Minimum, power.Limits[0].Maximum);
+                if (desired.Length > 1)
+                {
+                    var p2 = profile.CpuPowerPl2 > 0 ? profile.CpuPowerPl2 : desired[0];
+                    desired[1] = Math.Clamp(Math.Max(desired[0], p2), power.Limits[1].Minimum, power.Limits[1].Maximum);
+                }
+                if (desired.Length > 2)
+                {
+                    var fp = profile.CpuPowerFppt > 0 ? profile.CpuPowerFppt : desired[1];
+                    desired[2] = Math.Clamp(Math.Max(desired[1], fp), power.Limits[2].Minimum, power.Limits[2].Maximum);
+                }
+                var targets = Enumerable.Range(0, power.Limits.Length)
+                    .Where(i => power.Limits[i].Writable && Math.Abs(desired[i] - currentWatts[i]) > 0.05)
+                    .Select(i => (Index: i, Watts: desired[i]))
+                    .ToArray();
+                if (targets.Length > 0)
+                {
+                    var (ok, msg) = ApplyPowerLimitsSync(targets, currentWatts);
+                    applied.Add(ok ? $"功耗{desired[0]:0}W" : $"功耗失败({msg})");
+                }
+            }
+        }
+
+        // 4) CPU 睿频与最高频率
+        if (profile.Boost is 0 or 2 || profile.MaxFrequencyMhz >= 0)
+        {
+            var cpu = PerformanceService.GetCpuSettings();
+            if (profile.Boost is 0 or 2 && cpu.BoostSupported)
+            {
+                if (!snapshot.BoostChanged)
+                {
+                    snapshot.PreviousBoostMode = cpu.BoostMode;
+                    snapshot.BoostChanged = true;
+                }
+                if (cpu.BoostMode != profile.Boost)
+                {
+                    var (ok, msg) = PerformanceService.ApplyCpuSetting(true, profile.Boost, onAc, applyBothPowerSources: true);
+                    applied.Add(ok ? (profile.Boost == 0 ? "关闭睿频" : "开启睿频") : $"睿频失败({msg})");
+                }
+            }
+            if (profile.MaxFrequencyMhz >= 0 && cpu.FrequencySupported)
+            {
+                if (!snapshot.FrequencyChanged)
+                {
+                    snapshot.PreviousMaxFrequencyMhz = cpu.MaxFrequencyMhz;
+                    snapshot.FrequencyChanged = true;
+                }
+                if (cpu.MaxFrequencyMhz != profile.MaxFrequencyMhz)
+                {
+                    var (ok, msg) = PerformanceService.ApplyCpuSetting(false, profile.MaxFrequencyMhz, onAc, applyBothPowerSources: true);
+                    applied.Add(ok ? $"频率{profile.MaxFrequencyMhz}" : $"频率失败({msg})");
+                }
+            }
+        }
+
+        // 5) CPU 核心调度与核心选择（仅调 GameCpuService，不修改全局 SettingsService）
+        if (profile.CoreSelection >= 0 || profile.CoreModeCaptured)
+        {
+            var topology = GameCpuService.Topology;
+            if (topology.Supported)
+            {
+                var settings = SettingsService.Current;
+                if (!snapshot.CoreChanged)
+                {
+                    snapshot.PreviousCoreCount = settings.GameCoreCount;
+                    snapshot.PreviousCoreMode = settings.GameCoreMode;
+                    snapshot.CoreChanged = true;
+                }
+                var count = profile.CoreSelection >= 0
+                    ? (profile.CoreSelection >= topology.CoreCount ? 0 : profile.CoreSelection)
+                    : settings.GameCoreCount;
+                var mode = profile.CoreModeCaptured && topology.Hybrid ? profile.CoreMode : settings.GameCoreMode;
+                var res = GameCpuService.Configure(count, mode);
+                applied.Add(res.Ok ? "CPU核心" : $"CPU核心失败({res.Message})");
+            }
+        }
+
+        if (applied.Count > 0)
+            DebugLog.Write($"[游戏性能] 已应用独立方案：{string.Join("、", applied)}");
+        return snapshot;
+    }
+
+    /// <summary>退出或切出游戏后，将系统性能参数还原回游戏启动前状态。</summary>
+    internal static async Task RestoreGameOverrideAsync(GamePerformanceSnapshot snapshot)
+    {
+        var needReapplySystem = false;
+        await ApplyGate.WaitAsync();
+        try
+        {
+            await Task.Run(() => RestoreGameOverrideCore(snapshot));
+            _gameOverrideActive = false;
+            needReapplySystem = SettingsService.Current.SeparatePowerProfiles && OnAc != snapshot.OnAcWhenApplied;
+        }
+        finally { ApplyGate.Release(); }
+
+        if (needReapplySystem)
+            await ApplyActiveAsync();
+    }
+
+    private static void RestoreGameOverrideCore(GamePerformanceSnapshot snapshot)
+    {
+        var restored = new List<string>();
+        var onAc = OnAc;
+
+        if (snapshot.PowerOverlay is { } overlay)
+        {
+            PerformanceService.RestoreTemporaryOverlay(overlay);
+            snapshot.PowerOverlay = null;
+            restored.Add("电源模式");
+        }
+
+        if (snapshot.FrameLimitChanged)
+        {
+            var state = FrameLimitService.Read();
+            if (state.Supported)
+            {
+                var (ok, _) = FrameLimitService.Apply(state, snapshot.PreviousFrameLimitFps, persistProfile: false);
+                if (ok) restored.Add($"锁帧{snapshot.PreviousFrameLimitFps}");
+            }
+        }
+
+        if (snapshot.CpuPowerChanged && snapshot.PreviousCpuPowerWatts.Length > 0)
+        {
+            var power = CpuPowerService.Read();
+            if (power.Enabled && power.Limits.Length > 0)
+            {
+                var currentWatts = power.Limits.Select(l => l.Watts).ToArray();
+                var count = Math.Min(power.Limits.Length, snapshot.PreviousCpuPowerWatts.Length);
+                var targets = Enumerable.Range(0, count)
+                    .Where(i => power.Limits[i].Writable && Math.Abs(snapshot.PreviousCpuPowerWatts[i] - currentWatts[i]) > 0.05)
+                    .Select(i => (Index: i, Watts: Math.Clamp(snapshot.PreviousCpuPowerWatts[i], power.Limits[i].Minimum, power.Limits[i].Maximum)))
+                    .ToArray();
+                if (targets.Length > 0)
+                {
+                    var (ok, _) = ApplyPowerLimitsSync(targets, currentWatts);
+                    if (ok) restored.Add("CPU功耗");
+                }
+            }
+        }
+
+        if (snapshot.BoostChanged)
+        {
+            var (ok, _) = PerformanceService.ApplyCpuSetting(true, snapshot.PreviousBoostMode, onAc);
+            if (ok) restored.Add("睿频");
+        }
+
+        if (snapshot.FrequencyChanged)
+        {
+            var (ok, _) = PerformanceService.ApplyCpuSetting(false, snapshot.PreviousMaxFrequencyMhz, onAc);
+            if (ok) restored.Add("最高频率");
+        }
+
+        if (snapshot.CoreChanged)
+        {
+            var res = GameCpuService.Configure(snapshot.PreviousCoreCount, snapshot.PreviousCoreMode);
+            if (res.Ok) restored.Add("CPU核心");
+        }
+
+        if (restored.Count > 0)
+            DebugLog.Write($"[游戏性能] 已还原系统方案：{string.Join("、", restored)}");
+    }
 }

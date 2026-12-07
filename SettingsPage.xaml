@@ -4,7 +4,8 @@
     NavigationCacheMode="Required"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:ctl="using:GameLocker.Controls">
+    xmlns:ctl="using:GameLocker.Controls"
+    xmlns:svc="using:GameLocker.Services">
 
     <Page.Resources>
         <!-- 分类卡片：轻微圆角 + 透明描边（选中时由代码换成白框），内容横向铺满 -->
@@ -19,6 +20,31 @@
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
         </Style>
+        <ControlTemplate x:Key="MechaCategoryTemplate" TargetType="Button">
+            <Grid Background="Transparent">
+                <VisualStateManager.VisualStateGroups>
+                    <VisualStateGroup x:Name="CommonStates">
+                        <VisualState x:Name="Normal"/>
+                        <VisualState x:Name="PointerOver">
+                            <VisualState.Setters>
+                                <Setter Target="CardHighlight.Opacity" Value="0.32"/>
+                            </VisualState.Setters>
+                        </VisualState>
+                        <VisualState x:Name="Pressed">
+                            <VisualState.Setters>
+                                <Setter Target="CardHighlight.Opacity" Value="0.52"/>
+                            </VisualState.Setters>
+                        </VisualState>
+                    </VisualStateGroup>
+                </VisualStateManager.VisualStateGroups>
+                <svc:MechaSettingsCardPlate/>
+                <Border x:Name="CardHighlight" Margin="12,4" CornerRadius="2" Opacity="0"
+                        Background="{StaticResource LauncherPageAccentTint}" IsHitTestVisible="False"/>
+                <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                  Padding="{TemplateBinding Padding}" Foreground="{TemplateBinding Foreground}"
+                                  HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center"/>
+            </Grid>
+        </ControlTemplate>
     </Page.Resources>
 
     <Grid Background="{StaticResource LauncherPageBackground}" XYFocusKeyboardNavigation="Enabled">
@@ -40,6 +66,8 @@
                 </StackPanel>
                 <ctl:GamepadHintBar CompactHeader="True" Hints="DPAD:选择|A:进入|B:返回"/>
             </ctl:PageHeaderPanel>
+            <Rectangle x:Name="MechaHeaderRule" Height="1" VerticalAlignment="Bottom"
+                       Fill="{StaticResource LauncherPageBorder}" Visibility="Collapsed" IsHitTestVisible="False"/>
         </Grid>
 
         <!-- 分类入口：两列卡片（图标色块 + 标题 + 描述 + 箭头） -->
@@ -153,8 +181,29 @@
                     </Grid>
                 </Button>
 
+                <Button x:Name="GameLibraryCard" Grid.Row="2" Grid.Column="1"
+                        Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick" Background="{StaticResource LauncherPageCard}">
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Border Width="34" Height="34" Background="{StaticResource LauncherPageSurface}" BorderThickness="1"
+                                BorderBrush="{StaticResource LauncherPageBorder}" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE8F1;" FontSize="18" Foreground="{StaticResource LauncherCategoryIcon}"/>
+                        </Border>
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Text="卡包" FontSize="16" FontWeight="SemiBold"/>
+                            <TextBlock Text="游戏卡包，集中管理封面、启动与快捷卡片" FontSize="11"
+                                       Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
+                        </StackPanel>
+                        <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" Opacity="0.45" VerticalAlignment="Center"/>
+                    </Grid>
+                </Button>
+
                 <!-- 关于 -->
-                <Button x:Name="AboutCard" Grid.Row="2" Grid.Column="1"
+                <Button x:Name="AboutCard" Grid.Row="3" Grid.Column="0"
                         Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick" Background="{StaticResource LauncherPageCard}">
                     <Grid ColumnSpacing="10">
                         <Grid.ColumnDefinitions>

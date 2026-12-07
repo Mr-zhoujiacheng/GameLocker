@@ -12,6 +12,8 @@ public enum DockSide
     Center
 }
 
+public enum GameLibrarySide { Automatic, Left, Right }
+
 /// <summary>启动器外观中的磁贴主题。</summary>
 public enum TileTheme
 {
@@ -167,6 +169,26 @@ public class AppSettings
     /// <summary>窗口停靠方式（左右贴边，或居中悬浮）；居中时窗口不贴屏幕四边，边缘手势走顶边</summary>
     public DockSide SidebarSide { get; set; } = DockSide.Left;
 
+    public bool GameLibraryEnabled { get; set; }
+    public bool GameLibraryEdgeSummon { get; set; } = true;
+    public GameLibrarySide GameLibraryDockSide { get; set; } = GameLibrarySide.Automatic;
+    public GamepadButtons GameLibrarySummonCombo { get; set; }
+
+    /// <summary>游戏页卡包配置：按顺序保存已加入卡包的导航卡片 ID；null 表示使用默认卡包，仅卡包内的卡片会在游戏页显示</summary>
+    public List<string>? GameLibraryCardPack { get; set; }
+
+    /// <summary>游戏库自动存档：开启后，游戏库里的游戏每次打开并退出时自动备份存档</summary>
+    public bool GameLibraryAutoBackup { get; set; }
+
+    /// <summary>游戏库存档备份目标：本地目录 / 云端网盘</summary>
+    public BackupMode GameLibraryBackupMode { get; set; } = BackupMode.Local;
+
+    /// <summary>游戏库本地存档备份目录（空 = 默认 %APPDATA%\GameLocker\backups）</summary>
+    public string? GameLibraryBackupFolder { get; set; }
+
+    /// <summary>游戏库每个游戏保留的存档份数（默认 5，可选 3 / 5 / 10）</summary>
+    public int GameLibraryBackupKeep { get; set; } = 5;
+
     /// <summary>侧边栏宽度占屏幕比例（0.38~0.5，最小为允许的最窄观感，最大为屏幕一半；默认 40%）</summary>
     public double SidebarWidthPercent { get; set; } = 0.40;
 
@@ -266,6 +288,9 @@ public class AppSettings
     /// <summary>顶栏2 文字颜色（#AARRGGBB）</summary>
     public string StatusBarTextColor { get; set; } = "#F2FFFFFF";
 
+    /// <summary>普通应用最大化时，使用紧邻顶栏的窗口边缘色。</summary>
+    public bool StatusBarFollowWindowColor { get; set; } = true;
+
     /// <summary>顶栏2 字号（10–18，DIP）</summary>
     public int StatusBarFontSize { get; set; } = 12;
 
@@ -331,6 +356,9 @@ public class AppSettings
 
     /// <summary>窗口背景颜色（#RRGGBB 十六进制）</summary>
     public string BackgroundColor { get; set; } = LauncherAppearance.MechaBackground;
+
+    /// <summary>标记已使用新版液态玻璃配色，避免后来手动选择的青黛色被当成旧默认色。</summary>
+    public bool LiquidGlassGrayMigrated { get; set; } = true;
 
     /// <summary>玻璃（Acrylic 磨砂）效果，可与背景颜色叠加</summary>
     public bool GlassEffect { get; set; } = true;

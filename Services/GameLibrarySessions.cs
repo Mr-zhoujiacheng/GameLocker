@@ -1,0 +1,429 @@
+using GameLocker.Models;
+using Microsoft.UI.Dispatching;
+
+namespace GameLocker.Services;
+
+internal static class GameLibrarySessions
+{
+    private static DispatcherQueueTimer? _timer;
+    private static DispatcherQueueTimer? _playtimeTimer;
+    private static GameLibraryEntry[] _allGames = [];
+    private static GameLibraryEntry[] _configured = [];
+    private static GameLibraryEntry[] _playtimeTracked = [];
+    private static GameLibraryEntry? _active;
+    private static readonly HashSet<Guid> ManualPerformance = [];
+    private static readonly HashSet<Guid> ManualMapping = [];
+    private static readonly Dictionary<Guid, DateTimeOffset> ActivePlaySessions = [];
+    private static readonly Dictionary<Guid, int> PendingPlaySeconds = [];
+    private static readonly Dictionary<Guid, (GameLibraryEntry Game, int MissedTicks)> ObservedRunningForAutoBackup = [];
+    private static readonly HashSet<Guid> PendingAutoBackups = [];
+    private static readonly SemaphoreSlim AutoBackupGate = new(1, 1);
+    private static nint _gameWindow;
+    private static PerformanceService.TemporaryOverlay? _overlay;
+    private static PowerProfileService.GamePerformanceSnapshot? _gamePerfSnapshot;
+    private static LaunchItem? _monitorSettings;
+    private static bool _tickBusy;
+    private static bool _playtimeBusy;
+    private static bool _shuttingDown;
+
+    internal static event Action<Guid>? PlaytimeUpdated;
+    internal static event Action<Guid>? SaveBackupsChanged;
+
+    internal static void Load()
+    {
+        try { Update(GameLibraryStore.Load()); }
+        catch (Exception error) { DebugLog.Write($"[游戏库] 读取组件配置失败：{error.GetType().Name}"); }
+    }
+
+    internal static void OnAutoBackupSettingChanged()
+    {
+        if (!SettingsService.Current.GameLibraryAutoBackup)
+        {
+            ObservedRunningForAutoBackup.Clear();
+            if (_playtimeTracked.Length == 0 && ActivePlaySessions.Count == 0)
+                _playtimeTimer?.Stop();
+            return;
+        }
+        if (_allGames.Length == 0) Load();
+        else EnsurePlaytimeTimer();
+    }
+
+    internal static void Update(IEnumerable<GameLibraryEntry> games)
+    {
+        var list = games as GameLibraryEntry[] ?? games.ToArray();
+        _allGames = list;
+        ManualMapping.RemoveWhere(id => !list.Any(game => game.Id == id));
+        GamepadRemapService.SetLibraryMappings(list, list.Where(game =>
+            game.Profile.AutoApplyMappings || IsMappingEnabledForSession(game.Id)));
+        _configured = list.Where(game => game.Profile.AutoApplyPerformance
+            || (game.Profile.UseCustomPerformance && game.Profile.CustomPerformance is not null)
+            || ManualPerformance.Contains(game.Id)).ToArray();
+
+        // 非平台导入游戏由 GameLocker 自主记录游玩时长；非 Steam 平台也保留本地计时兜底
+        _playtimeTracked = list.Where(ShouldTrackLocalPlaytime).ToArray();
+
+        if (_configured.Length == 0 && _active is null) _timer?.Stop();
+        else EnsureOverlayTimer();
+
+        var needMonitor = _playtimeTracked.Length > 0 || ActivePlaySessions.Count > 0
+            || (SettingsService.Current.GameLibraryAutoBackup && _allGames.Length > 0);
+        if (!needMonitor) _playtimeTimer?.Stop();
+        else EnsurePlaytimeTimer();
+    }
+
+    internal static void NotifyLaunched(GameLibraryEntry game)
+    {
+        // 启动后清理成就缓存，便于退出游戏返回详情页时读取最新平台成就与游玩时长
+        GameLibraryPlatformDataService.InvalidateAchievements(game.Id);
+        if (!_allGames.Any(item => item.Id == game.Id))
+            _allGames = [.. _allGames, game];
+        if (ShouldTrackLocalPlaytime(game))
+        {
+            ActivePlaySessions[game.Id] = DateTimeOffset.UtcNow;
+            if (!_playtimeTracked.Any(item => item.Id == game.Id))
+                _playtimeTracked = [.. _playtimeTracked, game];
+            EnsurePlaytimeTimer();
+        }
+        else if (SettingsService.Current.GameLibraryAutoBackup)
+        {
+            EnsurePlaytimeTimer();
+        }
+    }
+
+    private static bool ShouldTrackLocalPlaytime(GameLibraryEntry game) =>
+        !game.IsPlatformGame || !string.Equals(game.Platform, "Steam", StringComparison.OrdinalIgnoreCase);
+
+    private static void EnsureOverlayTimer()
+    {
+        if (_timer is null && App.Main?.DispatcherQueue is { } dispatcher)
+        {
+            _timer = dispatcher.CreateTimer();
+            _timer.Interval = TimeSpan.FromMilliseconds(750);
+            _timer.Tick += async (_, _) => await RefreshAsync();
+        }
+        _timer?.Start();
+    }
+
+    private static void EnsurePlaytimeTimer()
+    {
+        if (_playtimeTimer is null && App.Main?.DispatcherQueue is { } dispatcher)
+        {
+            _playtimeTimer = dispatcher.CreateTimer();
+            _playtimeTimer.Interval = TimeSpan.FromSeconds(5);
+            _playtimeTimer.Tick += async (_, _) => await RefreshPlaytimeAsync();
+        }
+        _playtimeTimer?.Start();
+    }
+
+    internal static void Arm(Guid id, bool performance)
+    {
+        (performance ? ManualPerformance : ManualMapping).Add(id);
+        Load();
+    }
+
+    internal static bool IsMappingEnabledForSession(Guid id) => ManualMapping.Contains(id);
+
+    internal static void SetMappingEnabledForSession(Guid id, bool enabled)
+    {
+        if (enabled) ManualMapping.Add(id);
+        else ManualMapping.Remove(id);
+    }
+
+    internal static async Task SyncRunningGamePerformanceAsync(GameLibraryEntry game)
+    {
+        if (_shuttingDown) return;
+        var isActiveGame = _active?.Id == game.Id;
+        var isRunning = isActiveGame || await Task.Run(() => LaunchService.IsLibraryGameRunning(game));
+        if (!isRunning) return;
+
+        if (game.Profile.UseCustomPerformance && game.Profile.CustomPerformance is { } custom)
+        {
+            _active = game;
+            _gamePerfSnapshot = await PowerProfileService.ApplyGameOverrideAsync(custom, _gamePerfSnapshot);
+            EnsureOverlayTimer();
+        }
+        else if (_gamePerfSnapshot is { } snap && isActiveGame)
+        {
+            _gamePerfSnapshot = null;
+            await PowerProfileService.RestoreGameOverrideAsync(snap);
+        }
+    }
+
+    private static async Task RefreshAsync()
+    {
+        if (_tickBusy) return;
+        _tickBusy = true;
+        try
+        {
+            var window = LaunchService.Foreground;
+            if (App.Main?.IsLauncherForeground == true && _active is not null
+                && (LaunchService.MatchesLibraryGame(_active, _gameWindow) || LaunchService.IsLibraryGameRunning(_active))
+                && _configured.Any(game => game.Id == _active.Id)) return;
+            var matching = Match(window);
+            if (_active?.Id == matching?.Id && _active?.Profile == matching?.Profile) return;
+            await ReleaseAsync();
+            if (matching is null) return;
+            if (!LaunchService.MatchesLibraryGame(matching, window)) return;
+            _active = matching;
+            _gameWindow = window;
+            var profile = matching.Profile;
+            if (profile.UseCustomPerformance && profile.CustomPerformance is { } custom)
+            {
+                _gamePerfSnapshot = await PowerProfileService.ApplyGameOverrideAsync(custom);
+            }
+            else if (profile.AutoApplyPerformance || ManualPerformance.Contains(matching.Id))
+            {
+                if (Enum.TryParse<PerformanceLevel>(profile.PerformanceLevel, out var level))
+                {
+                    _overlay = PerformanceService.ApplyTemporaryOverlay(level);
+                    if (_overlay is null) FloatingToastService.Show("此设备无法临时应用游戏性能档位", warning: true);
+                }
+                if (profile.ShowMonitor && !MonitorService.IsRunning)
+                {
+                    _monitorSettings = new LaunchItem { MonitorPos = profile.MonitorPosition, MonitorMetrics = profile.MonitorMetrics };
+                    MonitorService.Start(_monitorSettings);
+                }
+            }
+        }
+        catch (Exception error) { DebugLog.Write($"[游戏库] 切换组件配置失败：{error}"); }
+        finally
+        {
+            _tickBusy = false;
+            if (_configured.Length == 0 && _active is null) _timer?.Stop();
+        }
+    }
+
+    private static async Task RefreshPlaytimeAsync()
+    {
+        if (_playtimeBusy || _shuttingDown) return;
+        var autoBackupEnabled = SettingsService.Current.GameLibraryAutoBackup;
+        var playtimeSnapshot = _playtimeTracked;
+        var probeSnapshot = autoBackupEnabled ? _allGames : playtimeSnapshot;
+        if (probeSnapshot.Length == 0 && ActivePlaySessions.Count == 0 && ObservedRunningForAutoBackup.Count == 0)
+        {
+            _playtimeTimer?.Stop();
+            return;
+        }
+
+        _playtimeBusy = true;
+        try
+        {
+            var runningIds = await Task.Run(() =>
+            {
+                var set = new HashSet<Guid>();
+                foreach (var game in probeSnapshot)
+                {
+                    try
+                    {
+                        if (LaunchService.IsLibraryGameRunning(game))
+                            set.Add(game.Id);
+                    }
+                    catch { }
+                }
+                return set;
+            });
+
+            var now = DateTimeOffset.UtcNow;
+            var toFlush = new List<Guid>();
+            var playtimeIdSet = new HashSet<Guid>(playtimeSnapshot.Select(g => g.Id));
+
+            foreach (var id in runningIds)
+            {
+                if (!playtimeIdSet.Contains(id)) continue;
+                if (ActivePlaySessions.TryGetValue(id, out var lastTick))
+                {
+                    var delta = (int)Math.Round((now - lastTick).TotalSeconds);
+                    // 限制单次增量，避免休眠唤醒产生异常时长跳变
+                    if (delta is > 0 and <= 30)
+                    {
+                        PendingPlaySeconds[id] = PendingPlaySeconds.GetValueOrDefault(id) + delta;
+                        if (PendingPlaySeconds[id] >= 30) toFlush.Add(id);
+                    }
+                }
+                ActivePlaySessions[id] = now;
+            }
+
+            foreach (var id in ActivePlaySessions.Keys.ToArray())
+            {
+                if (runningIds.Contains(id)) continue;
+                var lastTick = ActivePlaySessions[id];
+                var elapsed = (now - lastTick).TotalSeconds;
+                // 给刚启动但窗口尚未出现的游戏留 20 秒缓冲，超过则判定为已退出
+                if (elapsed < 20 && !PendingPlaySeconds.ContainsKey(id)) continue;
+                ActivePlaySessions.Remove(id);
+                if (PendingPlaySeconds.GetValueOrDefault(id) > 0) toFlush.Add(id);
+            }
+
+            foreach (var id in toFlush.Distinct())
+                FlushPlaytime(id);
+
+            // 自动存档监听：开启时记录正在运行的库内游戏，待连续确认退出后自动触发备份
+            if (autoBackupEnabled && !_shuttingDown)
+            {
+                var lookup = probeSnapshot.ToDictionary(g => g.Id);
+                foreach (var id in runningIds)
+                {
+                    if (lookup.TryGetValue(id, out var runningGame))
+                        ObservedRunningForAutoBackup[id] = (runningGame, 0);
+                }
+
+                foreach (var (id, state) in ObservedRunningForAutoBackup.ToArray())
+                {
+                    if (runningIds.Contains(id)) continue;
+                    // 留一次轮询缓冲（约 5 秒），等待启动器交接或游戏落盘存档
+                    if (state.MissedTicks == 0)
+                    {
+                        ObservedRunningForAutoBackup[id] = (state.Game, 1);
+                        continue;
+                    }
+                    ObservedRunningForAutoBackup.Remove(id);
+                    EnqueueAutoBackup(state.Game);
+                }
+            }
+            else if (!autoBackupEnabled && ObservedRunningForAutoBackup.Count > 0)
+            {
+                ObservedRunningForAutoBackup.Clear();
+            }
+        }
+        catch (Exception error)
+        {
+            DebugLog.Write($"[游戏库] 运行状态刷新失败：{error.GetType().Name}");
+        }
+        finally
+        {
+            _playtimeBusy = false;
+            var keepRunning = _playtimeTracked.Length > 0 || ActivePlaySessions.Count > 0
+                || (SettingsService.Current.GameLibraryAutoBackup && _allGames.Length > 0);
+            if (!keepRunning) _playtimeTimer?.Stop();
+        }
+    }
+
+    private static void EnqueueAutoBackup(GameLibraryEntry game)
+    {
+        lock (PendingAutoBackups)
+        {
+            if (!PendingAutoBackups.Add(game.Id)) return;
+        }
+        _ = RunAutoBackupAsync(game);
+    }
+
+    private static async Task RunAutoBackupAsync(GameLibraryEntry snapshot)
+    {
+        try
+        {
+            await AutoBackupGate.WaitAsync();
+            try
+            {
+                if (_shuttingDown || !SettingsService.Current.GameLibraryAutoBackup) return;
+                // 重新读取最新游戏配置（避免游玩期间用户修改过自定义存档路径）
+                var latest = snapshot;
+                try
+                {
+                    latest = GameLibraryStore.Load().Find(g => g.Id == snapshot.Id) ?? snapshot;
+                }
+                catch { }
+
+                if (LaunchService.IsLibraryGameRunning(latest)) return;
+
+                DebugLog.Write($"[游戏库] 自动存档开始：{latest.DisplayName}");
+                var result = await SaveBackupService.BackupLibraryGameAsync(latest, isAuto: true);
+                DebugLog.Write($"[游戏库] 自动存档完成：{latest.DisplayName} -> {result.Summary}");
+                SaveBackupsChanged?.Invoke(latest.Id);
+                ShowToastOnUi($"已自动存档：{latest.DisplayName}（{SaveBackupService.FormatSize(result.Record.Size)}）");
+            }
+            finally
+            {
+                AutoBackupGate.Release();
+            }
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write($"[游戏库] 自动存档失败（{snapshot.DisplayName}）：{ex.Message}");
+            ShowToastOnUi($"自动存档失败（{snapshot.DisplayName}）：{ex.Message}", warning: true);
+        }
+        finally
+        {
+            lock (PendingAutoBackups) PendingAutoBackups.Remove(snapshot.Id);
+        }
+    }
+
+    private static void ShowToastOnUi(string message, bool warning = false)
+    {
+        if (App.Main?.DispatcherQueue is { } dispatcher)
+            dispatcher.TryEnqueue(() => FloatingToastService.Show(message, warning: warning));
+    }
+
+    private static void FlushPlaytime(Guid gameId)
+    {
+        if (!PendingPlaySeconds.TryGetValue(gameId, out var delta) || delta <= 0) return;
+        PendingPlaySeconds.Remove(gameId);
+        try
+        {
+            var todayKey = DateTime.Now.ToString("yyyy-MM-dd");
+            var cutoffKey = DateTime.Now.AddDays(-13).ToString("yyyy-MM-dd");
+            if (GameLibraryStore.Update(gameId, item =>
+            {
+                var daily = item.DailyPlaytimeSeconds is { } existing
+                    ? new Dictionary<string, int>(existing, StringComparer.Ordinal)
+                    : new Dictionary<string, int>(StringComparer.Ordinal);
+                daily[todayKey] = daily.GetValueOrDefault(todayKey) + delta;
+                foreach (var key in daily.Keys.Where(k => string.CompareOrdinal(k, cutoffKey) < 0).ToArray())
+                    daily.Remove(key);
+                return item with
+                {
+                    LocalPlaytimeSeconds = Math.Max(0, item.LocalPlaytimeSeconds) + delta,
+                    DailyPlaytimeSeconds = daily
+                };
+            }))
+            {
+                PlaytimeUpdated?.Invoke(gameId);
+            }
+        }
+        catch (Exception error)
+        {
+            DebugLog.Write($"[游戏库] 保存本地游玩时长失败：{error.GetType().Name}");
+        }
+    }
+
+    private static GameLibraryEntry? Match(nint window)
+    {
+        var tracked = _configured.Where(game => LaunchService.MatchesLibraryGame(game, window, trackedOnly: true)).Take(2).ToArray();
+        if (tracked.Length != 0) return tracked.Length == 1 ? tracked[0] : null;
+        var matching = _configured.Where(game => LaunchService.MatchesLibraryGame(game, window)).Take(2).ToArray();
+        return matching.Length == 1 ? matching[0] : null;
+    }
+
+    private static async Task ReleaseAsync()
+    {
+        if (_gamePerfSnapshot is { } snap)
+        {
+            _gamePerfSnapshot = null;
+            await PowerProfileService.RestoreGameOverrideAsync(snap);
+        }
+        if (_overlay is { } overlay) PerformanceService.RestoreTemporaryOverlay(overlay);
+        _overlay = null;
+        _active = null;
+        if (_monitorSettings is { } settings)
+        {
+            _monitorSettings = null;
+            await MonitorService.StopSessionAsync(settings);
+        }
+    }
+
+    internal static async Task ShutdownAsync()
+    {
+        _shuttingDown = true;
+        _timer?.Stop();
+        _playtimeTimer?.Stop();
+        GamepadRemapService.SetLibraryMappings([], []);
+        _allGames = [];
+        _configured = [];
+        _playtimeTracked = [];
+        ObservedRunningForAutoBackup.Clear();
+        while (_tickBusy || _playtimeBusy) await Task.Delay(50);
+        foreach (var id in PendingPlaySeconds.Keys.ToArray())
+            FlushPlaytime(id);
+        ActivePlaySessions.Clear();
+        await ReleaseAsync();
+    }
+}

@@ -108,12 +108,12 @@ public static class AppSearchService
         finally { ShellSearchGate.Release(); }
     }
 
-    private static List<SearchEntry> ShellApps()
+    private static List<SearchEntry> ShellApps(bool refresh = false)
     {
-        if (_shellApps is not null) return _shellApps;
+        if (!refresh && _shellApps is not null) return _shellApps;
         lock (ShellAppsLock)
         {
-            if (_shellApps is not null) return _shellApps;
+            if (!refresh && _shellApps is not null) return _shellApps;
             List<SearchEntry>? built = null;
             // Shell.Application 在 STA 上最稳（后台线程池是 MTA），枚举只做一次，阻塞一下可以接受
             var thread = new Thread(() => built = BuildShellApps()) { IsBackground = true };
@@ -127,6 +127,8 @@ public static class AppSearchService
             return _shellApps = built ?? [];
         }
     }
+
+    internal static IReadOnlyList<SearchEntry> EnumerateShellApps() => ShellApps(refresh: true);
 
     private static List<SearchEntry> BuildShellApps()
     {

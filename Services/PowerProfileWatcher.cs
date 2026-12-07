@@ -14,6 +14,8 @@ internal static class PowerProfileWatcher
     private static string _reason = "";
     public static event Action? Applied;
 
+    internal static void NotifyExternalApplied() => Applied?.Invoke();
+
     public static void Start()
     {
         lock (Gate)

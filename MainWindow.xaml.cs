@@ -31,6 +31,8 @@ public sealed partial class MainWindow : Window
     private bool _allowClose;
     internal bool IsExiting => _exiting;
     private bool _fullscreen;
+    private bool _inGameLibrary, _restoreFullscreenAfterGameLibrary;
+    private DockSide EffectiveSidebarSide => _inGameLibrary ? GameLibraryDockPosition.Side : SettingsService.Current.SidebarSide;
     private EdgeGestureService? _edgeGesture;
 
     private readonly DispatcherTimer _foregroundFallback = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -225,11 +227,19 @@ public sealed partial class MainWindow : Window
     private Action? _afterExitCleanup;
     public string? EdgeGesturePolicyError { get; private set; }
 
-    public async Task<bool> SetEdgeGestureEnabledAsync(bool enabled)
+    public Task<bool> SetEdgeGestureEnabledAsync(bool enabled) => ApplyEdgeGesturePreferencesAsync(enabled, null);
+
+    internal Task<bool> SetGameLibraryEdgeGestureEnabledAsync(bool enabled) => ApplyEdgeGesturePreferencesAsync(null, enabled);
+
+    private async Task<bool> ApplyEdgeGesturePreferencesAsync(bool? launcher, bool? library)
     {
         if (_edgePolicyChanging || _exiting) return false;
         _edgePolicyChanging = true;
-        var previous = SettingsService.Current.EdgeGestureSummon;
+        var settings = SettingsService.Current;
+        var previousLauncher = settings.EdgeGestureSummon;
+        var previousLibrary = settings.GameLibraryEdgeSummon;
+        var previousPolicy = _edgePolicyReady;
+        var enabled = (launcher ?? previousLauncher) || (settings.GameLibraryEnabled && (library ?? previousLibrary));
         try
         {
             var result = await SystemEdgeSwipePolicy.SetAsync(enabled);
@@ -237,12 +247,18 @@ public sealed partial class MainWindow : Window
             if (!result.Ok) return false;
             try
             {
-                SettingsService.Update(s => s.EdgeGestureSummon = enabled);
+                if (launcher is not null || library is not null)
+                    SettingsService.Update(s =>
+                    {
+                        s.EdgeGestureSummon = launcher ?? previousLauncher;
+                        s.GameLibraryEdgeSummon = library ?? previousLibrary;
+                    });
             }
             catch (Exception ex)
             {
-                SettingsService.Current.EdgeGestureSummon = previous;
-                var rollback = await SystemEdgeSwipePolicy.SetAsync(previous);
+                settings.EdgeGestureSummon = previousLauncher;
+                settings.GameLibraryEdgeSummon = previousLibrary;
+                var rollback = await SystemEdgeSwipePolicy.SetAsync(previousPolicy);
                 EdgeGesturePolicyError = rollback.Ok
                     ? "设置保存失败，已恢复原系统策略，请检查磁盘后重试"
                     : "设置保存失败且系统策略恢复未完成，请重新授权后重试";
@@ -264,30 +280,38 @@ public sealed partial class MainWindow : Window
     public void SyncEdgeGesture()
     {
         if (_exiting || _edgeGesture == null) return;
-        if (!SettingsService.Current.EdgeGestureSummon || !_edgePolicyReady)
+        var settings = SettingsService.Current;
+        var position = GameLibraryDockPosition;
+        var conflict = WantsGameLibraryEdge(settings) && position.Conflict;
+        if (conflict && !_gameLibrarySideConflict && _shown)
+            FloatingToastService.Show($"仓库与主窗口的呼出边缘冲突。请在仓库设置里改为{GameLibrarySummonSettings.SideName(position.Side)}或自动。", warning: true);
+        _gameLibrarySideConflict = conflict;
+        if (!_edgePolicyReady || (!settings.EdgeGestureSummon && !GameLibraryEdgeAvailable))
         {
             _edgeGesture.Stop();
             return;
         }
-        _edgeGesture.SetEdge(CurrentSummonEdge());
+        var libraryEdge = position.Side == DockSide.Left ? SummonEdge.Left : SummonEdge.Right;
+        _edgeGesture.SetEdges(CurrentSummonEdge(), settings.EdgeGestureSummon ? LauncherGestureEdge() : null,
+            GameLibraryEdgeAvailable ? libraryEdge : null);
         _edgeGesture.Start();
     }
 
     /// <summary>是否"满幅悬浮"形态（全屏 / 居中停靠）：这两种模式窗口很宽，
     /// 抽屉面板按窗口宽度的固定比例居中显示，避免横向拉满显得过长（见 MainPage.ApplyDrawerWidth）</summary>
     public bool IsWideOverlay =>
-        _fullscreen || SettingsService.Current.SidebarSide == DockSide.Center;
+        _fullscreen || EffectiveSidebarSide == DockSide.Center;
 
     private async void OnFirstEdgePolicyActivation(object sender, WindowActivatedEventArgs args)
     {
         Activated -= OnFirstEdgePolicyActivation;
         try
         {
-            var enabled = SettingsService.Current.EdgeGestureSummon;
-            if (!await SetEdgeGestureEnabledAsync(enabled) && enabled)
+            var settings = SettingsService.Current;
+            var enabled = settings.EdgeGestureSummon || WantsGameLibraryEdge(settings);
+            if (!await ApplyEdgeGesturePreferencesAsync(null, null) && enabled)
             {
-                SettingsService.Current.EdgeGestureSummon = false;
-                SettingsService.Save(SettingsService.Current);
+                if (settings.EdgeGestureSummon) SettingsService.Update(s => s.EdgeGestureSummon = false);
                 SyncEdgeGesture();
                 FloatingToastService.Show(EdgeGesturePolicyError ?? "边缘呼出未启用，请重新授权", warning: true);
             }
@@ -297,10 +321,10 @@ public sealed partial class MainWindow : Window
 
     private SummonEdge CurrentSummonEdge()
     {
-        if (SettingsService.Current.StartMenuMode) return StartMenuEdge();
+        if (SettingsService.Current.StartMenuMode && !_inGameLibrary) return StartMenuEdge();
         // 全屏与居中都是"上方悬浮"形态，边缘手势统一走顶边
-        if (_fullscreen || SettingsService.Current.SidebarSide == DockSide.Center) return SummonEdge.Top;
-        return SettingsService.Current.SidebarSide == DockSide.Right
+        if (_fullscreen || EffectiveSidebarSide == DockSide.Center) return SummonEdge.Top;
+        return EffectiveSidebarSide == DockSide.Right
             ? SummonEdge.Right
             : SummonEdge.Left;
     }
@@ -406,13 +430,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        Root.Navigated += (_, _) =>
-        {
-            Interlocked.Increment(ref _pageInputVersion);
-            _pageInputBlockedUntilRelease = Gamepad.Current != GamepadButtons.None;
-            _bPending = false;
-            _bTimer?.Stop();
-        };
+        LauncherFrame.Navigated += (_, _) => ResetPageInput();
         Title = "Game Locker";
 
         _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -447,22 +465,24 @@ public sealed partial class MainWindow : Window
         Gamepad.AllReleased += OnGamepadAllReleased;
         Gamepad.SummonTriggered += () => DispatcherQueue.TryEnqueue(() =>
         {
-            if ((Root.Content as ISettingsGamepad)?.IsCapturing == true) return;
+            if (IsCapturingNow()) return;
             SummonFromHotkey();
         });
         Gamepad.SummonCombo = SettingsService.Current.SummonCombo;
         Gamepad.DockSummonCombo = SettingsService.Current.DockSummonCombo;
         Gamepad.DockSummonTriggered += () => DispatcherQueue.TryEnqueue(() =>
         {
-            if ((Root.Content as ISettingsGamepad)?.IsCapturing == true) return;
+            if (IsCapturingNow()) return;
             _ = SummonDockAsync();
         });
+        Gamepad.GameLibrarySummonTriggered += () => DispatcherQueue.TryEnqueue(SummonGameLibrary);
+        SyncGameLibraryGamepad();
         Gamepad.FullscreenCombo = SettingsService.Current.FullscreenCombo;
         Gamepad.FullscreenTriggered += () => DispatcherQueue.TryEnqueue(() =>
         {
-            if (_exiting) return;
+            if (_exiting || _inGameLibrary) return;
             // 正在捕获组合键时忽略（避免按住新键位 1 秒把全屏切了）
-            if ((Root.Content as ISettingsGamepad)?.IsCapturing == true) return;
+            if (IsCapturingNow()) return;
             // 全屏组合键：隐藏时唤出并进入全屏；显示时开/关切换
             if (!Visible)
             {
@@ -477,6 +497,7 @@ public sealed partial class MainWindow : Window
             if (Root.Content is MainPage page) page.SetDrawerSummoned(true);
         });
         GamepadRemapService.Init(); // 订阅原始手柄事件，托盘状态也生效
+        DispatcherQueue.TryEnqueue(GameLibrarySessions.Load);
         Gamepad.Start();
 
         // 键盘呼出键：命中即刻呼出（对比：手柄呼出键需长按 1 秒）
@@ -520,10 +541,11 @@ public sealed partial class MainWindow : Window
             {
                 try
                 {
-                    if (!_shown || GetForegroundWindow() != _hwnd)
+                    if (!SettingsService.Current.EdgeGestureSummon) return;
+                    if (_inGameLibrary || !_shown || GetForegroundWindow() != _hwnd)
                     {
                         DebugLog.Write("任务栏联动: 边缘手势呼出");
-                        ShowFromTray();
+                        ShowLauncherFromTray();
                     }
                 }
                 catch (Exception ex)
@@ -532,6 +554,10 @@ public sealed partial class MainWindow : Window
                 }
             });
         };
+        _edgeGesture.GameLibrarySummonTriggered += () => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (GameLibraryEdgeAvailable) SummonGameLibrary();
+        });
         // 收起手势（呼出的反方向）：走原始输入触摸通道，与页面内容无关，任何页面都生效（现为"直接最小化"）
         _edgeGesture.DismissTriggered += () => DispatcherQueue.TryEnqueue(OnDismissGesture);
         // 向下滑：返回上一级（主页则最小化）
@@ -551,7 +577,7 @@ public sealed partial class MainWindow : Window
             StatusBarHost.SetGameMode(inGame);
         };
         // 首次激活后检查持久化策略；旧配置开启但尚未授权时弹出 UAC。
-        if (SettingsService.Current.EdgeGestureSummon && SystemEdgeSwipePolicy.IsAlreadyBlocked())
+        if ((SettingsService.Current.EdgeGestureSummon || WantsGameLibraryEdge(SettingsService.Current)) && SystemEdgeSwipePolicy.IsAlreadyBlocked())
         {
             _edgePolicyReady = true;
             SyncEdgeGesture();
@@ -582,16 +608,16 @@ public sealed partial class MainWindow : Window
 
         // 根页面在首次唤出时创建，登录自启只初始化常驻入口。
 
-        // 鼠标 / 触摸点击音效：挂在根 Frame 上并接收已被子控件处理的事件，
+        // 鼠标 / 触摸点击音效：接收页面容器内已被子控件处理的事件，
         // 只有真的点中控件（按钮/开关/下拉/磁贴等）才发声，点空白处保持安静。
-        Root.AddHandler(UIElement.PointerPressedEvent,
+        PageHost.AddHandler(UIElement.PointerPressedEvent,
             new PointerEventHandler((_, _) => _pointerSoundVersion = UiSound.PlayVersion), handledEventsToo: true);
-        Root.AddHandler(UIElement.TappedEvent,
+        PageHost.AddHandler(UIElement.TappedEvent,
             new TappedEventHandler(OnAnyTapped), handledEventsToo: true);
 
         // 启动器打开时覆盖在桌面上：右键先收起，再补发一次桌面右键，
         // 否则桌面右键会被这层窗口吃掉。
-        Root.AddHandler(UIElement.RightTappedEvent,
+        PageHost.AddHandler(UIElement.RightTappedEvent,
             new RightTappedEventHandler((_, e) =>
             {
                 if (!_shown || (IsHomeEditing && e.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Mouse)) return;
@@ -1364,7 +1390,7 @@ public sealed partial class MainWindow : Window
     private Windows.Graphics.PointInt32 OffscreenPos(
         Windows.Graphics.PointInt32 target, Windows.Graphics.SizeInt32 size)
     {
-        if (SettingsService.Current.StartMenuMode)
+        if (SettingsService.Current.StartMenuMode && !_inGameLibrary)
         {
             var outer = Microsoft.UI.Windowing.DisplayArea.Primary.OuterBounds;
             return StartMenuEdge() switch
@@ -1376,21 +1402,21 @@ public sealed partial class MainWindow : Window
                 _ => new Windows.Graphics.PointInt32(target.X, outer.Y + outer.Height)
             };
         }
-        if (_fullscreen || SettingsService.Current.SidebarSide == Models.DockSide.Center)
+        if (_fullscreen || EffectiveSidebarSide == DockSide.Center)
             return new Windows.Graphics.PointInt32(target.X, target.Y - size.Height);
-        return SettingsService.Current.SidebarSide == Models.DockSide.Right
+        return EffectiveSidebarSide == DockSide.Right
             ? new Windows.Graphics.PointInt32(target.X + size.Width, target.Y)
             : new Windows.Graphics.PointInt32(target.X - size.Width, target.Y);
     }
 
     /// <summary>显示窗口前调用：目标位取停靠位 _homePos，把窗口移到其屏外起点，等待 Activated 滑入；
-    /// 动画开关关闭时直接摆到目标位、不播放滑入</summary>
+    /// 呼出仓库或动画开关关闭时直接摆到目标位</summary>
     private void PrepareSummon()
     {
         StopMoveAnimation();
         var size = AppWindow.Size;
         _summonTarget = _homePos;
-        if (!SettingsService.Current.SummonAnimation)
+        if (_inGameLibrary || !SettingsService.Current.SummonAnimation)
         {
             MoveWindowTo(_summonTarget);
             _summonPending = false;
@@ -1566,7 +1592,7 @@ public sealed partial class MainWindow : Window
         // 回前台：先退出效率模式，避免滑入动画与手柄响应被系统降频
         PowerModeService.SetEfficiencyMode(false);
         _shown = true;
-        if (Root.Content is null) Root.Navigate(typeof(MainPage));
+        if (!_inGameLibrary && LauncherFrame.Content is null) LauncherFrame.Navigate(typeof(MainPage));
         (Root.Content as MainPage)?.CancelPendingLaunch();
         (Root.Content as MainPage)?.SetBackground(false);
         _edgeGesture?.SetStripVisible(false);
@@ -1587,7 +1613,8 @@ public sealed partial class MainWindow : Window
             AnimateMove(_summonStart, _summonTarget, 260, easeOut: true, OnSummonDone);
         }
         else if (SettingsService.Current.StartMenuMode) BringToForeground(); // 无动画时没有完成回调，直接抢前台
-        (Root.Content as MainPage)?.FocusGrid();
+        if (Root.Content is GameLibraryPage library) library.FocusLibrary();
+        else (Root.Content as MainPage)?.FocusGrid();
         // 已呼出显示：恢复手柄对启动器的操作。只跟显示状态走，不依赖抢前台是否成功
         // （抢前台失败时窗口照样显示，若不在这里打开门控，手柄就会永久失效）
         SetGamepadRouting(true);
@@ -1655,8 +1682,8 @@ public sealed partial class MainWindow : Window
         _lastStartMenuToggle = now;
         DebugLog.Write($"开始菜单: 切换 shown={_shown}");
         KeyboardHook.BeginStartUiBlockWatch();
-        if (_shown) HideToTray();
-        else ShowFromTray();
+        if (_shown && !_inGameLibrary) HideToTray();
+        else ShowLauncherFromTray();
     }
 
     /// <summary>
@@ -1667,7 +1694,7 @@ public sealed partial class MainWindow : Window
     {
         if (_exiting || !KeyboardHook.StartMenuMode) return;
         _startMenuAutoHide.Stop();
-        if (!_shown) ShowFromTray();
+        if (!_shown || _inGameLibrary) ShowLauncherFromTray();
         else BringToForeground();
         _ = ReclaimForegroundAsync();
     }
@@ -1728,7 +1755,7 @@ public sealed partial class MainWindow : Window
     /// 显示状态用 _shown 判定——AppWindow.Hide() 后 Window.Visible 不一定同步翻转。</summary>
     private void SummonFromHotkey()
     {
-        if (!_shown || GetForegroundWindow() != _hwnd) ShowFromTray();
+        if (_inGameLibrary || !_shown || GetForegroundWindow() != _hwnd) ShowLauncherFromTray();
         else HideToTray();
     }
 
@@ -1771,7 +1798,7 @@ public sealed partial class MainWindow : Window
                 && GamePresence.InGame && source != IntPtr.Zero && source == GetForegroundWindow())
             {
                 _gameSwipeSource = source;
-                ShowFromTray();
+                ShowLauncherFromTray();
             }
         }
         catch (Exception ex) { DebugLog.Write("[底栏] 手势呼出失败：" + ex.Message); }
@@ -1857,7 +1884,7 @@ public sealed partial class MainWindow : Window
             _shown = false;
             _summonPending = false;
             RunExitStep("停止滑动动画", StopMoveAnimation);
-            RunExitStep("停止首页任务", () => (Root.Content as MainPage)?.PrepareForExit());
+            RunExitStep("停止首页任务", () => (LauncherFrame.Content as MainPage)?.PrepareForExit());
             _startMenuAutoHide.Stop();
             _taskbarWatch.Stop();
             _foregroundFallback.Stop();
@@ -1882,6 +1909,7 @@ public sealed partial class MainWindow : Window
 
             var proxy = RunExitStepAsync("停止代理", ProxyService.ShutdownAsync);
             var capture = RunExitStepAsync("停止捕获助手", LosslessScalingService.StopOptiScalerForExitAsync);
+            await RunExitStepAsync("恢复仓库组件", GameLibrarySessions.ShutdownAsync);
             var monitor = RunExitStepAsync("停止监控", MonitorService.ShutdownAsync);
             await RunExitStepAsync("停止供电监听", app.StopBackgroundWorkAsync);
             await RunExitStepAsync("恢复下载模式", () => Task.Run(DownloadModeService.Exit));
@@ -2004,7 +2032,7 @@ public sealed partial class MainWindow : Window
         var pct = Math.Clamp(SettingsService.Current.SidebarWidthPercent, 0.38, 0.5);
 
         int x, y, width, height;
-        if (SettingsService.Current.StartMenuMode)
+        if (SettingsService.Current.StartMenuMode && !_inGameLibrary)
         {
             // 贴住和呼出手势相同的边缘，对面留边距。宽度沿用居中模式的倍率（38% ≈ 70% 屏宽）。
             var menuPct = Math.Min(pct / 0.38 * 0.70, 0.96);
@@ -2061,7 +2089,7 @@ public sealed partial class MainWindow : Window
 
             AppWindow.Resize(new Windows.Graphics.SizeInt32(width, height));
         }
-        else if (SettingsService.Current.SidebarSide == Models.DockSide.Center)
+        else if (EffectiveSidebarSide == DockSide.Center)
         {
             // 居中模式宽度换算：设置里的最小值 38% 对应实际 70% 屏宽（居中比贴边需要占更大一块），
             // 按同一倍率往上放大；上限 96% 保证左右始终留边
@@ -2081,7 +2109,7 @@ public sealed partial class MainWindow : Window
             width = Math.Max(360, (int)(bounds.Width * pct));
             height = bounds.Height;
             AppWindow.Resize(new Windows.Graphics.SizeInt32(width, height));
-            x = SettingsService.Current.SidebarSide == Models.DockSide.Right
+            x = EffectiveSidebarSide == DockSide.Right
                 ? bounds.X + bounds.Width - width
                 : bounds.X;
             y = bounds.Y;
@@ -2121,8 +2149,8 @@ public sealed partial class MainWindow : Window
     private void ApplyWindowCorners()
     {
         if (_hwnd == IntPtr.Zero) return;
-        var round = !_fullscreen && (SettingsService.Current.StartMenuMode
-            || SettingsService.Current.SidebarSide == DockSide.Center);
+        var round = !_fullscreen && !_inGameLibrary && (SettingsService.Current.StartMenuMode
+            || EffectiveSidebarSide == DockSide.Center);
         var pref = round ? DWMWCP_ROUND : DWMWCP_DONOTROUND;
         DwmSetWindowAttribute(_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
     }
@@ -2159,13 +2187,15 @@ public sealed partial class MainWindow : Window
     {
         var s = SettingsService.Current;
         var useGlass = LauncherPageTheme.ApplyWindowGlass(this, s, ref _acrylic);
-        LauncherPageTheme.Apply(Root, s, useGlass);
+        LauncherPageTheme.Apply(LauncherFrame, s, useGlass);
+        GameLibraryFrame.RequestedTheme = LauncherFrame.RequestedTheme;
+        GameThemeVisuals.ApplyFrame(GameLibraryFrame, s);
         foreach (var overlay in new[] { TrainerChoiceOverlay, OptiOverlay, OptiManualOverlay, SaveRestoreOverlay })
             LauncherPageTheme.ApplyPopup(overlay);
         var content = (Microsoft.UI.Xaml.Controls.Panel)Content;
         content.Background = new SolidColorBrush(Colors.Transparent);
 
-        BackgroundRect.Fill = s.GlassEffect ? LauncherPageTheme.WorkSurface
+        BackgroundRect.Fill = LauncherPageTheme.UsesWindowSurface(s) ? LauncherPageTheme.WorkSurface
             : new SolidColorBrush(LauncherAppearance.BackgroundColor(s));
 
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -2189,6 +2219,7 @@ public sealed partial class MainWindow : Window
     /// <summary>返回主页（从任意子页逐级回退到 MainPage）</summary>
     public void ShowMainPage()
     {
+        SetGameLibraryActive(false);
         while (Root.Content is not MainPage && Root.CanGoBack)
             Root.GoBack();
         if (Root.Content is not MainPage)
@@ -2198,7 +2229,7 @@ public sealed partial class MainWindow : Window
     internal void OpenGamepadHelp()
     {
         if (_exiting) return;
-        if (!_shown || !IsLauncherForeground) ShowFromTray();
+        if (_inGameLibrary || !_shown || !IsLauncherForeground) ShowLauncherFromTray();
         if (Root.Content is KeybindPage) return;
 
         ShowMainPage();
@@ -2230,6 +2261,14 @@ public sealed partial class MainWindow : Window
     /// <summary>主页选择遮罩确认后：进入小组件页</summary>
     public void RootNavigateWidget() => Root.Navigate(typeof(WidgetPage));
 
+    private void ResetPageInput()
+    {
+        Interlocked.Increment(ref _pageInputVersion);
+        _pageInputBlockedUntilRelease = Gamepad.Current != GamepadButtons.None;
+        _bPending = false;
+        _bTimer?.Stop();
+    }
+
     internal async void ReturnToDock(object page)
     {
         if (_exiting || !IsCurrentPage(page)) return;
@@ -2243,7 +2282,7 @@ public sealed partial class MainWindow : Window
     /// <summary>底栏性能组件：呼出启动器，并在主页里按 Y 打开完整性能面板。</summary>
     public void OpenPerformanceFromDock()
     {
-        ShowFromTray();
+        ShowLauncherFromTray();
         if (Root.Content is MainPage page)
         {
             page.OpenPerformanceFromDock();
@@ -2332,6 +2371,7 @@ public sealed partial class MainWindow : Window
         {
             _pageInputBlockedUntilRelease = false;
             if (Root.Content is ISettingsGamepad page) page.NotifyAllReleased();
+            else if (Root.Content is GameLibraryPage library) library.NotifyAllReleased();
         });
 
     private int _pageInputVersion;
@@ -2499,6 +2539,13 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (Root.Content is GameLibraryPage library)
+        {
+            if (library.IsCapturing) library.CaptureButtons(buttons);
+            else library.HandleGamepad(buttons);
+            return;
+        }
+
         // 设置主页与各分类子页：捕获模式下按键原样交给页面；
         // 否则方向/A 页面处理，View/B 逐级返回
         if (Root.Content is ISettingsGamepad page)
@@ -2582,7 +2629,8 @@ public sealed partial class MainWindow : Window
     /// <summary>当前页是否在"捕获按键"（此时 B 是待捕获的原始输入，不能延迟/劫持）</summary>
     private bool IsCapturingNow() =>
         (Root.Content as ISettingsGamepad)?.IsCapturing == true ||
-        (Root.Content is AddItemPage a && a.IsCapturing);
+        (Root.Content is AddItemPage a && a.IsCapturing) ||
+        (Root.Content is GameLibraryPage g && g.IsCapturing);
 
     public void ToggleFullscreen()
     {
@@ -2893,6 +2941,10 @@ public sealed partial class MainWindow : Window
         {
             home.SwitchPageBySwipe(dx > 0 ? -1 : 1);
         }
+        else if (Root.Content is GameLibraryPage library)
+        {
+            library.SwitchCard(dx > 0 ? -1 : 1);
+        }
     }
 
     /// <summary>反向滑：直接最小化（收起启动器：滑出屏外再隐藏到托盘）</summary>
@@ -2902,6 +2954,7 @@ public sealed partial class MainWindow : Window
     private void BackOneLevel()
     {
         if (Root.Content is MainPage) HideToTray();
+        else if (Root.Content is GameLibraryPage library) library.GoBack();
         else if (Root.CanGoBack) Root.GoBack();
     }
 

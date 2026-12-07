@@ -13,7 +13,7 @@
     <EnableMsixTooling>false</EnableMsixTooling>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>GameLocker</AssemblyName>
-    <Version>3.6.2</Version>
+    <Version>3.7.0</Version>
     <ApplicationIcon>Assets\GameLocker.ico</ApplicationIcon>
     <NoWarn>$(NoWarn);CA1416</NoWarn>
     <!-- dotnet CLI 构建时指向 VS BuildTools 的 AppxPackage 任务目录（生成 PRI 所需） -->
@@ -26,8 +26,8 @@
 
   <ItemGroup>
     <PackageReference Include="Interop.UIAutomationClient" Version="10.19041.0" />
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.*" />
-    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.422" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.4654" />
     <PackageReference Include="SharpCompress" Version="0.39.0" />
     <PackageReference Include="System.Drawing.Common" Version="8.0.0" />
     <PackageReference Include="System.Management" Version="8.0.0" />
@@ -48,6 +48,7 @@
     <Content Include="Assets\OptiScaler.svg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- 小黄鸭（LSFG）：编辑页「插帧引擎」下拉里与 OptiScaler 图标同一风格 -->
     <Content Include="Assets\LosslessScaling.svg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Assets\GameLibraryPlatforms\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- 手柄映射编辑器的手柄底图（ms-appx:///Assets/gamepad-base.png） -->
     <Content Include="Assets\gamepad-base.png" CopyToOutputDirectory="PreserveNewest" />
     <!-- 像素街机主题字体（Fusion Pixel，OFL 授权，许可文本随字体一起分发） -->
@@ -60,10 +61,9 @@
     <Content Include="Resources\COPYING-PawnIO.txt" Link="COPYING-PawnIO.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Resources\PresentMon.exe" Link="PresentMon.exe" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Resources\LICENSE-PresentMon.txt" Link="LICENSE-PresentMon.txt" CopyToOutputDirectory="PreserveNewest" />
-    <!-- RyzenAdj 官方 x64 运行库与许可；仅在 AMD 功耗助手显式启用时加载 -->
-    <Content Include="Resources\RyzenAdj\*" Exclude="Resources\RyzenAdj\WinRing0x64.sys" Link="RyzenAdj\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <!-- WinRing0 按 helper EXE 目录寻找驱动文件 -->
-    <Content Include="Resources\RyzenAdj\WinRing0x64.sys" Link="WinRing0x64.sys" CopyToOutputDirectory="PreserveNewest" Condition="Exists('Resources\RyzenAdj\WinRing0x64.sys')" />
+    <!-- AMD 功耗使用 PawnIO.Modules 0.2.12 的官方签名模块，驱动随安装包提供 -->
+    <EmbeddedResource Include="Resources\RyzenSMU.bin" LogicalName="GameLocker.Resources.RyzenSMU.bin" />
+    <Content Include="Resources\RyzenSMU-NOTICE.txt" Link="RyzenSMU-NOTICE.txt" CopyToOutputDirectory="PreserveNewest" />
     <!-- IntelMSR 签名模块（PawnIO 驱动校验签名后执行） -->
     <EmbeddedResource Include="Resources\IntelMSR.bin" />
     <!-- LpcACPIEC 签名模块：ACPI EC 端口访问，用于探测厂商 EC 里的 GPU 温度 -->

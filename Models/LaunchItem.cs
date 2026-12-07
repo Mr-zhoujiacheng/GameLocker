@@ -74,7 +74,9 @@ public enum WidgetKind
     /// <summary>性能控制（用 powercfg 真实切换电源方案与处理器性能偏好 EPP；右摇杆←→切换查看档位/CPU 功耗/CPU 温度/GPU 温度，A=打开调节弹窗）</summary>
     Performance,
     /// <summary>下载模式（A/点击=先设定下载时长与完成动作，随后熄屏静音进入全屏黑色遮罩，只留剩余时间/网速/时钟与两个按钮）</summary>
-    DownloadMode
+    DownloadMode,
+    // 仅用于反序列化旧版主页游戏库磁贴。
+    GameLibrary
 }
 
 /// <summary>手柄映射的目标类型（仅 GamepadMapping 使用）</summary>
@@ -233,6 +235,9 @@ public class LaunchItem
 {
     public string Name { get; set; } = "";
     public string Target { get; set; } = "";
+    [JsonIgnore] internal string? Arguments { get; set; }
+    [JsonIgnore] internal string? WorkingDirectory { get; set; }
+    [JsonIgnore] internal string? LaunchIdentity { get; set; }
     public LaunchKind Kind { get; set; } = LaunchKind.App;
 
     /// <summary>磁贴尺寸（默认长方形）</summary>

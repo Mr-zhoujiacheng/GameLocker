@@ -2012,7 +2012,7 @@ public sealed partial class DockWindow : Window
 			if (command == 0)
 			{
 				AddItemPage.PendingDockAdd = true;
-				App.Main?.ShowFromTray();
+				App.Main?.ShowLauncherFromTray();
 				App.Main?.RootNavigateAddItem();
 			}
 			else
@@ -2024,7 +2024,7 @@ public sealed partial class DockWindow : Window
 					return;
 				}
 				WidgetPage.PendingDockAdd = true;
-				App.Main?.ShowFromTray();
+				App.Main?.ShowLauncherFromTray();
 				App.Main?.RootNavigateWidget();
 			}
 			DebugLog.Write($"[底栏] 开始添加卡片选择 {command}");

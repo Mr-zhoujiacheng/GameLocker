@@ -6,6 +6,22 @@ using GameLocker.Models;
 
 namespace GameLocker.Services;
 
+public sealed record GameFrameTelemetry(
+    bool IsRunning,
+    bool HasFrameData,
+    double Fps,
+    double AvgFps,
+    double OnePercentLowFps,
+    double FrameMs,
+    double JitterMs,
+    double MaxFrameMs,
+    double StabilityPercent,
+    double[] FrameHistoryMs,
+    int TargetHz,
+    bool OnAc,
+    double BatteryPercent,
+    string StatusHint);
+
 /// <summary>一次采样得到的监控数据（NaN / 0 表示该项不可用，界面显示"—"）</summary>
 public sealed class MonitorSnapshot
 {
@@ -184,6 +200,231 @@ public static class MonitorService
         finally { Interlocked.Exchange(ref _ticking, 0); }
     }
 
+    private static readonly object GameFrameGate = new();
+    private static PresentEtwListener? _panelEtw;
+    private static Guid _frameSessionGameId;
+    private static int _frameSessionPid;
+    private static readonly Queue<double> _frameSessionFps = new();
+    private static readonly Queue<double> _frameSessionMsPool = new();
+
+    /// <summary>释放仓库性能页临时建立的帧率采样通道。</summary>
+    internal static void StopGameFrameTelemetry()
+    {
+        lock (GameFrameGate)
+        {
+            _panelEtw?.Dispose();
+            _panelEtw = null;
+            _frameSessionGameId = Guid.Empty;
+            _frameSessionPid = 0;
+            _frameSessionFps.Clear();
+            _frameSessionMsPool.Clear();
+        }
+        var shared = _shared;
+        if (shared is not null && !IsRunning)
+            shared.SetPanelDemandUntil(0);
+    }
+
+    /// <summary>
+    /// 面向仓库「游戏状态」的实时帧率监控：返回 FPS、平均帧、1% Low 帧、帧波动与帧时间波形序列。
+    /// 复用 ETW / 提权助手共享内存通道，仅在目标游戏运行时采集帧率。
+    /// </summary>
+    internal static GameFrameTelemetry ReadGameFrameTelemetry(GameLibraryEntry game)
+    {
+        var powerSnap = new MonitorSnapshot();
+        try { ReadBattery(powerSnap); } catch { }
+        var targetHz = FrameLimitService.ReadDisplayHz();
+        if (targetHz <= 0) targetHz = 60;
+
+        if (_exiting || IsStopping)
+            return IdleGameTelemetry(targetHz, powerSnap.OnAc, powerSnap.BatteryPercent, "未运行");
+
+        var pid = ResolveRunningGamePid(game);
+        if (pid <= 0)
+        {
+            lock (GameFrameGate)
+            {
+                if (_frameSessionGameId == game.Id)
+                {
+                    _frameSessionPid = 0;
+                    _frameSessionFps.Clear();
+                    _frameSessionMsPool.Clear();
+                }
+            }
+            return IdleGameTelemetry(targetHz, powerSnap.OnAc, powerSnap.BatteryPercent, "未运行");
+        }
+
+        double fps = 0, frameMs = 0;
+        double[] history = [];
+        var frameSourceAvailable = false;
+
+        if (IsRunning && _frameTargetPid == pid)
+        {
+            var cur = Current;
+            fps = double.IsFinite(cur.OutputFps) && cur.OutputFps > 0 ? cur.OutputFps : cur.Fps;
+            frameMs = cur.FrameMs;
+            history = cur.FrameHistory;
+            frameSourceAvailable = FpsAvailable;
+        }
+        else if (IsElevated())
+        {
+            lock (GameFrameGate)
+            {
+                if (_etw is { Available: true } activeEtw && IsRunning)
+                {
+                    // 悬浮条正在运行且针对其他进程时，不干扰其目标
+                    frameSourceAvailable = true;
+                }
+                else
+                {
+                    if (_panelEtw is null)
+                    {
+                        var candidate = new PresentEtwListener();
+                        if (candidate.Start()) _panelEtw = candidate;
+                        else candidate.Dispose();
+                    }
+                    if (_panelEtw is { Available: true } etw)
+                    {
+                        etw.TargetPid = pid;
+                        (fps, frameMs, history) = etw.GetStats();
+                        frameSourceAvailable = true;
+                    }
+                }
+            }
+        }
+        else
+        {
+            EnsureStatusHelper();
+            var shared = _shared;
+            if (shared is not null)
+            {
+                if (!IsRunning) shared.SetTargetPid(pid);
+                shared.SetPanelDemandUntil(Environment.TickCount64 + 6500);
+                if (shared.TryRead(out var sharedFps, out var sharedFrameMs, out var sharedHistory, out _, out _, out _, out _))
+                {
+                    _helperAlive = true;
+                    frameSourceAvailable = true;
+                    if (!IsRunning || _frameTargetPid == pid)
+                    {
+                        fps = sharedFps;
+                        frameMs = sharedFrameMs;
+                        history = sharedHistory;
+                    }
+                }
+            }
+        }
+
+        if (fps <= 0 && frameMs > 0) fps = 1000.0 / frameMs;
+        if (frameMs <= 0 && fps > 0) frameMs = 1000.0 / fps;
+
+        var validHistory = history.Where(ms => double.IsFinite(ms) && ms is >= 0.4 and <= 1000).ToArray();
+        double avgFps = 0, onePercentLow = 0, jitterMs = 0, maxFrameMs = 0, stability = 100;
+
+        lock (GameFrameGate)
+        {
+            if (_frameSessionGameId != game.Id || _frameSessionPid != pid)
+            {
+                _frameSessionGameId = game.Id;
+                _frameSessionPid = pid;
+                _frameSessionFps.Clear();
+                _frameSessionMsPool.Clear();
+            }
+
+            if (fps > 0 && double.IsFinite(fps))
+            {
+                _frameSessionFps.Enqueue(fps);
+                while (_frameSessionFps.Count > 120) _frameSessionFps.Dequeue();
+            }
+
+            if (validHistory.Length > 0)
+            {
+                // 取最近一秒内的增量帧（最多 60 帧）并入滚动池，用于稳定计算 1% Low 帧
+                var take = Math.Min(validHistory.Length, 60);
+                for (var i = validHistory.Length - take; i < validHistory.Length; i++)
+                {
+                    _frameSessionMsPool.Enqueue(validHistory[i]);
+                    while (_frameSessionMsPool.Count > 600) _frameSessionMsPool.Dequeue();
+                }
+            }
+
+            if (_frameSessionFps.Count > 0)
+                avgFps = _frameSessionFps.Average();
+            else if (validHistory.Length > 0)
+                avgFps = 1000.0 / validHistory.Average();
+
+            if (_frameSessionMsPool.Count >= 5)
+            {
+                var sorted = _frameSessionMsPool.ToArray();
+                Array.Sort(sorted); // 升序，最慢的帧在末尾
+                var worstCount = Math.Max(1, (int)Math.Ceiling(sorted.Length * 0.01));
+                double worstSum = 0;
+                for (var i = sorted.Length - worstCount; i < sorted.Length; i++)
+                    worstSum += sorted[i];
+                var worstAvgMs = worstSum / worstCount;
+                onePercentLow = worstAvgMs > 0 ? 1000.0 / worstAvgMs : 0;
+                if (avgFps > 0 && onePercentLow > avgFps) onePercentLow = avgFps;
+            }
+            else if (fps > 0)
+            {
+                onePercentLow = fps;
+            }
+        }
+
+        if (validHistory.Length > 0)
+        {
+            var mean = validHistory.Average();
+            double variance = 0;
+            foreach (var ms in validHistory)
+            {
+                var diff = ms - mean;
+                variance += diff * diff;
+                if (ms > maxFrameMs) maxFrameMs = ms;
+            }
+            jitterMs = Math.Sqrt(variance / validHistory.Length);
+            var denom = Math.Max(4.0, mean);
+            stability = Math.Clamp(100.0 - (jitterMs / denom) * 165.0, 8.0, 100.0);
+        }
+
+        var wave = validHistory.Length > 72 ? validHistory[^72..] : validHistory;
+        var hasData = fps > 0 || validHistory.Length > 0;
+        var hint = hasData
+            ? (stability >= 82 && fps >= 50 ? "流畅稳定" : stability >= 60 && fps >= 35 ? "轻微波动" : "帧率波动")
+            : frameSourceAvailable ? "正在采样帧率…" : "需要管理员权限采集帧率";
+
+        return new GameFrameTelemetry(
+            IsRunning: true,
+            HasFrameData: hasData,
+            Fps: fps,
+            AvgFps: avgFps,
+            OnePercentLowFps: onePercentLow,
+            FrameMs: frameMs,
+            JitterMs: jitterMs,
+            MaxFrameMs: maxFrameMs,
+            StabilityPercent: stability,
+            FrameHistoryMs: wave,
+            TargetHz: targetHz,
+            OnAc: powerSnap.OnAc,
+            BatteryPercent: powerSnap.BatteryPercent,
+            StatusHint: hint);
+    }
+
+    private static GameFrameTelemetry IdleGameTelemetry(int targetHz, bool onAc, double batteryPercent, string hint) =>
+        new(false, false, 0, 0, 0, 0, 0, 0, 0, [], targetHz, onAc, batteryPercent, hint);
+
+    private static int ResolveRunningGamePid(GameLibraryEntry game)
+    {
+        try
+        {
+            foreach (var w in AppWindows.Enumerate())
+            {
+                if (LaunchService.MatchesLibraryGame(game, w.Handle) && w.WindowPid > 0)
+                    return w.WindowPid;
+            }
+            var pids = LaunchService.FindRunningLibraryGamePids(game);
+            return pids.Count > 0 ? pids.First() : 0;
+        }
+        catch { return 0; }
+    }
+
     /// <summary>性能面板首次需要真实温度时，若未提权且助手未运行，拉起一次提权助手（与监控同一通道）</summary>
     private static void EnsureStatusHelper()
     {
@@ -244,9 +485,12 @@ public static class MonitorService
     internal static bool IsStopping => !_stopWork.IsCompleted;
 
     /// <summary>开启监控：创建悬浮条、启动帧率来源和采样计时器。</summary>
-    public static void Start()
+    private static LaunchItem? _sessionSettings;
+
+    public static void Start(LaunchItem? sessionSettings = null)
     {
         if (_exiting || IsRunning || IsStopping) return;
+        _sessionSettings = sessionSettings;
         IsRunning = true;
         _tickCount = 0;
         _frameTargetPid = _lastOutputPid = 0;
@@ -265,7 +509,7 @@ public static class MonitorService
         if (_kmtAdapter == 0) _kmtTries = 0;
         lock (Gate) _snapshot = new MonitorSnapshot();
 
-        var item = FindMonitorItem();
+        var item = sessionSettings ?? FindMonitorItem();
         _metrics = NormalizeMetrics(item?.MonitorMetrics);
         // CPU 温度也需要初始化 MSR 或提权助手，不显示帧率时不启动本地 ETW。
         if (NeedsFrameStats() || Want(MonitorMetric.CpuTemp | MonitorMetric.GpuTemp)) StartFrameSource();
@@ -349,11 +593,19 @@ public static class MonitorService
     public static Task ShutdownAsync()
     {
         _exiting = true;
+        StopGameFrameTelemetry();
         return StopAsync();
     }
 
     /// <summary>调用方在 UI 线程发起停止，采集资源在后台释放。</summary>
-    public static Task StopAsync() => IsStopping ? _stopWork : _stopWork = StopOnUiAsync();
+    public static Task StopAsync()
+    {
+        _sessionSettings = null;
+        return IsStopping ? _stopWork : _stopWork = StopOnUiAsync();
+    }
+
+    internal static Task StopSessionAsync(LaunchItem sessionSettings) =>
+        ReferenceEquals(sessionSettings, _sessionSettings) ? StopAsync() : Task.CompletedTask;
 
     private static async Task StopOnUiAsync()
     {
@@ -443,7 +695,7 @@ public static class MonitorService
     public static void ApplySettings()
     {
         if (!IsRunning) return;
-        var item = FindMonitorItem();
+        var item = _sessionSettings ?? FindMonitorItem();
         _metrics = NormalizeMetrics(item?.MonitorMetrics);
         // 运行中才勾上帧率指标：按需补开 ETW；全部取消则关掉本地 ETW（助手仍保留温度采集）
         if (NeedsFrameStats() || Want(MonitorMetric.CpuTemp | MonitorMetric.GpuTemp)) StartFrameSource();

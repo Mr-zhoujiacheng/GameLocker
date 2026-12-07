@@ -354,10 +354,10 @@ public static class PerformanceService
         }
     }
 
-    /// <summary>修改当前方案的睿频或最高频率；分供电保存时仅写入目标供电侧。</summary>
-    public static (bool Ok, string Message) ApplyCpuSetting(bool boost, int value, bool? onAc = null)
+    /// <summary>修改当前方案的睿频或最高频率；分供电保存时仅写入目标供电侧，applyBothPowerSources=true 时同时写入交直流（供游戏独立配置使用）。</summary>
+    public static (bool Ok, string Message) ApplyCpuSetting(bool boost, int value, bool? onAc = null, bool applyBothPowerSources = false)
     {
-        var separate = SettingsService.Current.SeparatePowerProfiles;
+        var separate = !applyBothPowerSources && SettingsService.Current.SeparatePowerProfiles;
         var targetOnAc = onAc ?? PowerProfileService.OnAc;
         if (boost ? value != 0 && value != 2 : value != 0 && (value < 1000 || value > 5000 || value % 100 != 0))
             return (false, boost ? "睿频模式只允许 0 或 2，未修改设置" : "最高频率只允许 0（不限制）或 1000–5000 MHz（步长 100），未修改设置");
@@ -692,6 +692,36 @@ public static class PerformanceService
             SetCached(PerformanceState.Unknown);
             return (false, "应用性能档位失败（系统可能不支持电源模式 API）：" + ex.Message);
         }
+    }
+
+    internal readonly record struct TemporaryOverlay(Guid Previous, Guid Applied);
+
+    internal static TemporaryOverlay? ApplyTemporaryOverlay(PerformanceLevel level)
+    {
+        try
+        {
+            if (PowerGetEffectiveOverlayScheme(out var previous) != 0) return null;
+            var desired = level switch
+            {
+                PerformanceLevel.Eco => EcoOverlayGuid,
+                PerformanceLevel.Balanced => BalancedOverlayGuid,
+                PerformanceLevel.Performance => PerformanceOverlayGuid,
+                _ => previous
+            };
+            if (desired == previous) return new(previous, desired);
+            return PowerSetActiveOverlayScheme(desired) == 0 ? new(previous, desired) : null;
+        }
+        catch { return null; }
+    }
+
+    internal static void RestoreTemporaryOverlay(TemporaryOverlay overlay)
+    {
+        try
+        {
+            if (overlay.Previous != overlay.Applied && PowerGetEffectiveOverlayScheme(out var current) == 0 && current == overlay.Applied)
+                PowerSetActiveOverlayScheme(overlay.Previous);
+        }
+        catch { /* Windows or the device driver may have already reset the setting. */ }
     }
 
     /// <summary>把基础电源方案切到标准档位（overlay 被 OEM 忽略时的回退）。</summary>

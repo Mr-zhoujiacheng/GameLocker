@@ -5,8 +5,8 @@
     xmlns:local="using:GameLocker.Controls"
     Background="Transparent">
     <!-- 设置子页共用的标题栏。 -->
-    <Grid Padding="18,14,20,14">
-        <local:PageHeaderPanel>
+    <Grid>
+        <local:PageHeaderPanel Margin="18,14,20,14">
             <Grid ColumnSpacing="10">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
@@ -27,5 +27,7 @@
             </Grid>
             <local:GamepadHintBar x:Name="HintBar" CompactHeader="True"/>
         </local:PageHeaderPanel>
+        <Rectangle x:Name="MechaHeaderRule" Height="1" Margin="18,0,20,4" VerticalAlignment="Bottom"
+                   Fill="{StaticResource LauncherPageBorder}" Visibility="Collapsed" IsHitTestVisible="False"/>
     </Grid>
 </UserControl>

@@ -95,20 +95,6 @@
             </Setter>
         </Style>
 
-        <Style x:Key="EditPageTriggerStyle" TargetType="Button">
-            <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
-            <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="8"/>
-            <Setter Property="MinWidth" Value="36"/>
-            <Setter Property="MinHeight" Value="36"/>
-            <Setter Property="Padding" Value="6,0"/>
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-        </Style>
-
         <Style x:Key="SaveButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Foreground" Value="{StaticResource LauncherPageMutedInk}"/>
@@ -834,11 +820,11 @@
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <Button x:Name="PrevCardButton" Content="LT" Style="{StaticResource EditPageTriggerStyle}"
+            <Button x:Name="PrevCardButton" Content="LT" Style="{StaticResource LauncherPageTriggerStyle}"
                     AutomationProperties.Name="上一页" Click="OnPrevCardClick"/>
             <Grid x:Name="EditCategoryTabs" Grid.Column="1" ColumnSpacing="8"
                   Visibility="Collapsed" AutomationProperties.Name="编辑分类"/>
-            <Button x:Name="NextCardButton" Grid.Column="2" Content="RT" Style="{StaticResource EditPageTriggerStyle}"
+            <Button x:Name="NextCardButton" Grid.Column="2" Content="RT" Style="{StaticResource LauncherPageTriggerStyle}"
                     AutomationProperties.Name="下一页" Click="OnNextCardClick"/>
         </Grid>
 

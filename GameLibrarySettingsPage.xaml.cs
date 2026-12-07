@@ -1,0 +1,2008 @@
+using GameLocker.Models;
+using GameLocker.Services;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Navigation;
+using System.Numerics;
+using Windows.Foundation;
+using Windows.System;
+using Windows.UI;
+
+namespace GameLocker;
+
+/// <summary>
+/// 仓库设置：呼出与停靠、卡包和单排可用卡片。
+/// 可以横向浏览卡片、拖入或移出卡包，也可以用手柄选卡、加入和调序。
+/// </summary>
+public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
+{
+    private const double SummonTwoColMinWidth = 560;
+    private const double CompactOpenLabelWidth = 420;
+    private const double DragStartThreshold = 7.0;
+    private static readonly SolidColorBrush ClearBrush = new(Microsoft.UI.Colors.Transparent);
+    private static readonly SolidColorBrush PocketRestStroke = new(Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF));
+
+    private enum NavItemKind
+    {
+        InlineRow,
+        AccentButton,
+        SubtleButton,
+        SegmentRadio,
+        RecordButton,
+        PackCard,
+        PoolCard
+    }
+
+    private enum NavZone
+    {
+        Top,
+        CardPack,
+        CardPool
+    }
+
+    private enum DragSource
+    {
+        None,
+        Pack,
+        Pool
+    }
+
+    private readonly record struct NavItem(
+        Control Control,
+        NavItemKind Kind,
+        NavZone Zone,
+        Action Activate,
+        string? CardId = null,
+        Brush? IdleBorder = null);
+
+    private sealed class PackFanSlot(
+        string cardId,
+        Button button,
+        CompositeTransform transform,
+        Border removeBadge,
+        Border reorderBadge,
+        Brush idleBorder)
+    {
+        public string CardId { get; } = cardId;
+        public Button Button { get; } = button;
+        public CompositeTransform Transform { get; } = transform;
+        public Border RemoveBadge { get; } = removeBadge;
+        public Border ReorderBadge { get; } = reorderBadge;
+        public Brush IdleBorder { get; } = idleBorder;
+        public bool IsHovered { get; set; }
+    }
+
+    private sealed class PoolCardSlot(string cardId, Button button, Viewbox face, Brush idleBorder)
+    {
+        public string CardId { get; } = cardId;
+        public Button Button { get; } = button;
+        public Viewbox Face { get; } = face;
+        public Brush IdleBorder { get; } = idleBorder;
+    }
+
+    private readonly DispatcherTimer _captureTimer = new() { Interval = TimeSpan.FromSeconds(5) };
+    private readonly List<NavItem> _staticItems = [];
+    private readonly List<NavItem> _items = [];
+    private readonly List<PackFanSlot> _packSlots = [];
+    private readonly List<PoolCardSlot> _poolSlots = [];
+    private int _index;
+    private double _poolCardWidth = 114;
+    private double _poolCardHeight = 144;
+    private bool _ready;
+    private bool _refreshing;
+    private bool _busy;
+    private bool _waitingForRelease;
+    private bool _gamepadConflict;
+    private bool _stackCardAssembly;
+    private GamepadButtons _combo;
+    private SelectionGlow? _glow;
+
+    // 手柄/键盘卡包内排序态
+    private string? _reorderingCardId;
+
+    // 触屏/鼠标拖拽态
+    private DragSource _dragSource = DragSource.None;
+    private string? _dragCardId;
+    private uint _dragPointerId;
+    private int _cardPointerGesture;
+    private bool _cardPointerActionPending;
+    private UIElement? _dragCaptureControl;
+    private Point _dragStartPoint;
+    private bool _isDragging;
+    private bool _dragOverPack;
+    private bool _dragOutsidePack;
+    private Border? _dragRemoveBadge;
+    private int _dragOriginPackIndex = -1;
+    private int _dragCurrentPackIndex = -1;
+    private int _dragInsertIndex = -1;
+    private List<string>? _dragPreviewOrder;
+    private Border? _dragGhost;
+    private TextBlock? _dragGhostHint;
+
+    public GameLibrarySettingsPage()
+    {
+        InitializeComponent();
+        FocusRing.Attach(this);
+        InitializeCardGallery();
+        if (Content is Panel root) _glow = SelectionGlow.Attach(root, themeBrush: LauncherPageTheme.Accent);
+
+        RegisterStaticNavItem(EnabledRow, NavItemKind.InlineRow, () => ToggleSwitch(EnabledToggle));
+        RegisterStaticNavItem(OpenButton, NavItemKind.AccentButton, OpenLibrary);
+        RegisterStaticNavItem(EdgeRow, NavItemKind.InlineRow, () => ToggleSwitch(EdgeToggle));
+        RegisterStaticNavItem(AutoSide, NavItemKind.SegmentRadio, () => SaveSide(GameLibrarySide.Automatic));
+        RegisterStaticNavItem(LeftSide, NavItemKind.SegmentRadio, () => SaveSide(GameLibrarySide.Left));
+        RegisterStaticNavItem(RightSide, NavItemKind.SegmentRadio, () => SaveSide(GameLibrarySide.Right));
+        RegisterStaticNavItem(RecordPadButton, NavItemKind.RecordButton, BeginCapture);
+        RegisterStaticNavItem(ClearPadButton, NavItemKind.SubtleButton, ClearGamepadCombo);
+
+        _captureTimer.Tick += (_, _) => EndCapture("录制超时，原组合键已保留。");
+        ContentScroll.SizeChanged += (_, _) => LayoutCards();
+        PackFanCanvas.SizeChanged += (_, _) => LayoutPackFanCards();
+        PackPocketFront.SizeChanged += (_, _) => UpdatePackPocketGeometry();
+        Loaded += (_, _) =>
+        {
+            Refresh();
+            LayoutCards();
+            UpdatePackPocketGeometry();
+            LayoutPackFanCards();
+            EnsureValidCursor();
+            Focus(FocusState.Programmatic);
+            FocusCurrent();
+        };
+    }
+
+    private void RegisterStaticNavItem(Control control, NavItemKind kind, Action activate)
+    {
+        control.IsTabStop = false;
+        control.AllowFocusOnInteraction = false;
+        _staticItems.Add(new NavItem(control, kind, NavZone.Top, activate));
+    }
+
+    protected override void OnNavigatedTo(NavigationEventArgs e)
+    {
+        base.OnNavigatedTo(e);
+        _ready = true;
+        _reorderingCardId = null;
+        ConsumedBack = false;
+        CancelActiveDrag();
+        Refresh();
+        LayoutCards();
+        UpdatePackPocketGeometry();
+        LayoutPackFanCards();
+        EnsureValidCursor();
+        Focus(FocusState.Programmatic);
+        FocusCurrent();
+    }
+
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        EndCapture();
+        _reorderingCardId = null;
+        ConsumedBack = false;
+        CancelActiveDrag();
+        _ready = false;
+        _glow?.Hide();
+        base.OnNavigatedFrom(e);
+    }
+
+    /// <summary>绘制磨砂卡包前景袋身的 U 形指槽轮廓、底部氛围微光与高光口沿。</summary>
+    private void UpdatePackPocketGeometry()
+    {
+        if (PackPocketFront is null) return;
+        var w = PackPocketFront.ActualWidth;
+        var h = PackPocketFront.ActualHeight;
+        if (w < 60 || h < 50) return;
+
+        PackPocketShape.Data = BuildPocketGeometry(w, h, inset: 0.75);
+        PackPocketTint.Data = BuildPocketGeometry(w, h, inset: 1.5);
+        PackPocketInnerFrame.Data = BuildPocketGeometry(w, h, inset: 5.5);
+        PackPocketInnerLip.Data = BuildPocketTopLipGeometry(w, inset: 1.6);
+
+        var accent = LauncherPageTheme.Accent.Color;
+        PackPocketTint.Fill = new LinearGradientBrush
+        {
+            StartPoint = new Point(0.5, 0.15),
+            EndPoint = new Point(0.5, 1),
+            GradientStops =
+            {
+                new GradientStop { Color = Color.FromArgb(0x00, accent.R, accent.G, accent.B), Offset = 0 },
+                new GradientStop { Color = Color.FromArgb(0x90, accent.R, accent.G, accent.B), Offset = 1 }
+            }
+        };
+    }
+
+    private static PathGeometry BuildPocketGeometry(double width, double height, double inset)
+    {
+        var left = inset;
+        var top = inset;
+        var right = Math.Max(left + 20, width - inset);
+        var bottom = Math.Max(top + 20, height - inset);
+        var w = right - left;
+        var cx = left + w / 2.0;
+
+        var topCorner = Math.Min(7.0, w * 0.08);
+        var bottomCorner = Math.Min(12.0, w * 0.12);
+        var notchHalf = Math.Clamp(w * 0.21, 18.0, 40.0);
+        var notchDepth = Math.Clamp(w * 0.085, 12, 24);
+        var notchLeft = cx - notchHalf;
+        var notchRight = cx + notchHalf;
+
+        var figure = new PathFigure { StartPoint = new Point(left, top + topCorner), IsClosed = true, IsFilled = true };
+        figure.Segments.Add(new ArcSegment
+        {
+            Point = new Point(left + topCorner, top),
+            Size = new Size(topCorner, topCorner),
+            SweepDirection = SweepDirection.Clockwise
+        });
+        figure.Segments.Add(new LineSegment { Point = new Point(notchLeft, top) });
+        figure.Segments.Add(new BezierSegment
+        {
+            Point1 = new Point(notchLeft + notchHalf * 0.34, top),
+            Point2 = new Point(cx - notchHalf * 0.52, top + notchDepth),
+            Point3 = new Point(cx, top + notchDepth)
+        });
+        figure.Segments.Add(new BezierSegment
+        {
+            Point1 = new Point(cx + notchHalf * 0.52, top + notchDepth),
+            Point2 = new Point(notchRight - notchHalf * 0.34, top),
+            Point3 = new Point(notchRight, top)
+        });
+        figure.Segments.Add(new LineSegment { Point = new Point(right - topCorner, top) });
+        figure.Segments.Add(new ArcSegment
+        {
+            Point = new Point(right, top + topCorner),
+            Size = new Size(topCorner, topCorner),
+            SweepDirection = SweepDirection.Clockwise
+        });
+        figure.Segments.Add(new LineSegment { Point = new Point(right, bottom - bottomCorner) });
+        figure.Segments.Add(new ArcSegment
+        {
+            Point = new Point(right - bottomCorner, bottom),
+            Size = new Size(bottomCorner, bottomCorner),
+            SweepDirection = SweepDirection.Clockwise
+        });
+        figure.Segments.Add(new LineSegment { Point = new Point(left + bottomCorner, bottom) });
+        figure.Segments.Add(new ArcSegment
+        {
+            Point = new Point(left, bottom - bottomCorner),
+            Size = new Size(bottomCorner, bottomCorner),
+            SweepDirection = SweepDirection.Clockwise
+        });
+
+        var geo = new PathGeometry();
+        geo.Figures.Add(figure);
+        return geo;
+    }
+
+    /// <summary>仅勾勒卡包开口 U 形边缘的一条细微内描线，简约有层次。</summary>
+    private static PathGeometry BuildPocketTopLipGeometry(double width, double inset)
+    {
+        var left = inset + 6;
+        var right = Math.Max(left + 20, width - inset - 6);
+        var top = inset;
+        var w = width - inset * 2;
+        var cx = width / 2.0;
+        var notchHalf = Math.Clamp(w * 0.21, 18.0, 40.0);
+        var notchDepth = Math.Clamp(w * 0.085, 12, 24) - 0.5;
+        var notchLeft = cx - notchHalf;
+        var notchRight = cx + notchHalf;
+
+        var figure = new PathFigure { StartPoint = new Point(left, top), IsClosed = false, IsFilled = false };
+        figure.Segments.Add(new LineSegment { Point = new Point(notchLeft, top) });
+        figure.Segments.Add(new BezierSegment
+        {
+            Point1 = new Point(notchLeft + notchHalf * 0.34, top),
+            Point2 = new Point(cx - notchHalf * 0.52, top + notchDepth),
+            Point3 = new Point(cx, top + notchDepth)
+        });
+        figure.Segments.Add(new BezierSegment
+        {
+            Point1 = new Point(cx + notchHalf * 0.52, top + notchDepth),
+            Point2 = new Point(notchRight - notchHalf * 0.34, top),
+            Point3 = new Point(notchRight, top)
+        });
+        figure.Segments.Add(new LineSegment { Point = new Point(right, top) });
+
+        var geo = new PathGeometry();
+        geo.Figures.Add(figure);
+        return geo;
+    }
+
+    /// <summary>按可用宽度调整设置列数和展台卡片大小。</summary>
+    private void LayoutCards()
+    {
+        if (SummonGrid is null || ContentScroll is null) return;
+        var avail = ContentScroll.ViewportWidth;
+        if (avail <= 0) return;
+
+        OpenButtonText.Text = avail >= CompactOpenLabelWidth ? "打开卡包" : "打开";
+
+        // 呼出与停靠：宽屏左右两栏并排，窄屏上下折叠
+        var summonTwo = avail >= SummonTwoColMinWidth;
+        SummonLeftCol.Width = new GridLength(1, GridUnitType.Star);
+        SummonRightCol.Width = summonTwo ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+
+        Grid.SetRow(EdgeCard, 0);
+        Grid.SetColumn(EdgeCard, 0);
+        Grid.SetColumnSpan(EdgeCard, summonTwo ? 1 : 2);
+
+        Grid.SetRow(GamepadCard, summonTwo ? 0 : 1);
+        Grid.SetColumn(GamepadCard, summonTwo ? 1 : 0);
+        Grid.SetColumnSpan(GamepadCard, summonTwo ? 1 : 2);
+
+        var usable = Math.Max(1, ContentScroll.ActualWidth - ContentScroll.Padding.Left - ContentScroll.Padding.Right);
+        LayoutCardAssembly(usable, stacked: !SettingsService.Current.StartMenuMode && App.Main?.IsWideOverlay == false);
+    }
+
+    private void LayoutCardAssembly(double usable, bool stacked)
+    {
+        _stackCardAssembly = stacked;
+        CardAssemblyGrid.RowSpacing = stacked ? 16 : 0;
+        Grid.SetColumnSpan(PackContainer, stacked ? 2 : 1);
+        Grid.SetRow(PoolGallery, stacked ? 1 : 0);
+        Grid.SetColumn(PoolGallery, stacked ? 0 : 1);
+        Grid.SetColumnSpan(PoolGallery, stacked ? 2 : 1);
+
+        var spacing = Math.Min(usable * 0.05, 28);
+        var columnsWidth = usable - spacing;
+        var originalPackWidth = Math.Min(234, Math.Min(usable * 0.335 + 24, columnsWidth * 0.50));
+        // 借用列间留白，让卡包右移和加宽，保持右侧卡片轨道的宽度。
+        var packInset = stacked ? 0 : spacing * 0.25;
+        var packGrowth = stacked ? 0 : spacing * 0.40;
+        CardAssemblyGrid.ColumnSpacing = stacked ? 0 : spacing - packInset - packGrowth;
+        PackContainer.Margin = new Thickness(packInset, 0, 0, 0);
+        var packWidth = stacked ? Math.Min(usable, Math.Clamp(usable * 0.52, 140, 204)) : originalPackWidth + packGrowth;
+        PackContainer.Width = packWidth;
+        PackContainer.Height = Math.Round(Math.Clamp(packWidth * 0.68 + 59, 118, 220));
+        PackFanCanvas.Height = Math.Round(PackContainer.Height * 0.69);
+        PackPocketFront.Height = Math.Round(PackContainer.Height * 0.52);
+        var logoSize = Math.Clamp(packWidth * 0.15, 24, 36);
+        PackBadgeIcon.Width = PackBadgeIcon.Height = logoSize;
+        PackLogo.FontSize = logoSize * 0.52;
+        PackBadgeIcon.Visibility = packWidth < 139 ? Visibility.Collapsed : Visibility.Visible;
+        PackTitleText.FontSize = Math.Clamp(packWidth * 0.073, 13, 19);
+        PackCountText.FontSize = Math.Clamp(packWidth * 0.057, 10.5, 14);
+        PackFooterHint.FontSize = Math.Clamp(packWidth * 0.048, 9, 12);
+
+        var railWidth = stacked ? usable : Math.Max(1, columnsWidth - originalPackWidth);
+        var gap = Math.Clamp(usable * 0.016, 7, 13);
+        var targetWidth = Math.Min(railWidth, Math.Clamp(usable * 0.10 + 55, 66, 126));
+        if (Math.Abs(targetWidth - _poolCardWidth) > 0.5 || Math.Abs(gap - _galleryGap) > 0.5)
+        {
+            _galleryGap = gap;
+            _poolCardWidth = targetWidth;
+            _poolCardHeight = Math.Round(targetWidth * 1.26);
+            ApplyPoolCardDimensions();
+        }
+
+        LayoutPackFanCards();
+        UpdatePackPocketGeometry();
+        _glow?.Refresh();
+    }
+
+    private void Refresh()
+    {
+        var settings = SettingsService.Current;
+        _refreshing = true;
+        try
+        {
+            var cardBorder = LauncherPageTheme.MaterialCardEdge ?? LauncherPageTheme.Border;
+            MasterCard.BorderBrush = cardBorder;
+            EdgeCard.BorderBrush = cardBorder;
+            GamepadCard.BorderBrush = cardBorder;
+
+            var position = App.Main?.GameLibraryDockPosition
+                ?? GameLibrarySummonSettings.ResolveSide(settings.GameLibraryDockSide, settings.SidebarSide);
+            var side = GameLibrarySummonSettings.SideName(position.Side);
+
+            EnabledToggle.IsOn = settings.GameLibraryEnabled;
+            EnabledDesc.Text = settings.GameLibraryEnabled
+                ? $"已开启 · 停靠在{side}，可用手柄或边缘呼出"
+                : "开启侧边游戏卡包，集中管理启动与快捷卡片";
+            OpenButton.Visibility = settings.GameLibraryEnabled ? Visibility.Visible : Visibility.Collapsed;
+
+            EdgeToggle.IsOn = settings.GameLibraryEdgeSummon;
+            AutoSide.IsChecked = settings.GameLibraryDockSide == GameLibrarySide.Automatic;
+            LeftSide.IsChecked = settings.GameLibraryDockSide == GameLibrarySide.Left;
+            RightSide.IsChecked = settings.GameLibraryDockSide == GameLibrarySide.Right;
+            UpdateSideVisuals();
+
+            var hasCombo = settings.GameLibrarySummonCombo != GamepadButtons.None;
+            ClearPadButton.Visibility = !IsCapturing && hasCombo ? Visibility.Visible : Visibility.Collapsed;
+            ClearPadButton.IsEnabled = !IsCapturing && hasCombo;
+            if (!IsCapturing) UpdateGamepadSummary(settings);
+
+            EdgeText.Text = position.Conflict
+                ? $"边缘冲突，请改为{side}或自动"
+                : settings.GameLibraryEnabled && settings.GameLibraryEdgeSummon && App.Main?.GameLibraryEdgeAvailable == false
+                    ? $"{side}边缘暂不可用，重开可重试"
+                    : "从屏幕边缘向内滑动唤起";
+            EdgeText.Foreground = position.Conflict ? LauncherPageTheme.Warning : LauncherPageTheme.MutedInk;
+
+            RebuildCardPackSection(settings);
+        }
+        finally { _refreshing = false; }
+
+        LayoutCards();
+        EnsureValidCursor();
+        if (_ready && IsLoaded && _items.Count > 0) UpdateCursor(_items[_index].Control);
+    }
+
+    private void RebuildCardPackSection(AppSettings settings)
+    {
+        var activeCards = GameLibraryCardCatalog.ResolveActiveCards(settings.GameLibraryCardPack);
+        var orderMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < activeCards.Count; i++) orderMap[activeCards[i].Id] = i + 1;
+
+        if (_reorderingCardId is not null && !orderMap.ContainsKey(_reorderingCardId))
+            _reorderingCardId = null;
+
+        var canRemove = activeCards.Count > 1;
+        PackCountText.Text = $"已装 {activeCards.Count} 张";
+        UpdatePackFooterText(canRemove);
+
+        PackFanCanvas.Children.Clear();
+        _packSlots.Clear();
+        for (var i = 0; i < activeCards.Count; i++)
+        {
+            var slot = CreatePackFanSlot(activeCards[i], canRemove);
+            PackFanCanvas.Children.Add(slot.Button);
+            _packSlots.Add(slot);
+        }
+        LayoutPackFanCards();
+
+        var selectedCard = _poolSlots.Count > 0 ? _poolSlots[_galleryIndex].CardId : null;
+        _poolSlots.Clear();
+        PoolCardsPanel.Children.Clear();
+        foreach (var card in GameLibraryCardCatalog.All)
+        {
+            if (orderMap.ContainsKey(card.Id)) continue;
+            var slot = CreatePoolCardSlot(card);
+            _poolSlots.Add(slot);
+            PoolCardsPanel.Children.Add(slot.Button);
+        }
+        var selectedIndex = selectedCard is null ? -1 : _poolSlots.FindIndex(slot => slot.CardId == selectedCard);
+        _galleryIndex = selectedIndex >= 0 ? selectedIndex : Math.Clamp(_galleryIndex, 0, Math.Max(0, _poolSlots.Count - 1));
+        PoolCardsPanel.Visibility = _poolSlots.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        PoolEmptyTitle.Visibility = _poolSlots.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ApplyPoolCardDimensions();
+
+        UpdateGallerySelection();
+
+        // 重建顶部设置、卡包与卡片区的手柄导航顺序
+        _items.Clear();
+        _items.AddRange(_staticItems);
+        foreach (var slot in _packSlots)
+        {
+            var id = slot.CardId;
+            _items.Add(new NavItem(slot.Button, NavItemKind.PackCard, NavZone.CardPack,
+                () => ToggleReorderMode(id), id, slot.IdleBorder));
+        }
+        foreach (var slot in _poolSlots)
+        {
+            var id = slot.CardId;
+            _items.Add(new NavItem(slot.Button, NavItemKind.PoolCard, NavZone.CardPool,
+                () => AddCardToPack(id), id, slot.IdleBorder));
+        }
+    }
+
+    private void UpdatePackFooterText(bool canRemove)
+    {
+        if (_reorderingCardId is not null)
+        {
+            PackFooterHint.Text = "◀ ▶ 调序 · A 确认 · X 移出";
+            PackFooterHint.Foreground = LauncherPageTheme.Accent;
+        }
+        else
+        {
+            PackFooterHint.Text = canRemove ? "拖动调序 · 拖出移出" : "至少保留 1 张卡片";
+            PackFooterHint.Foreground = new SolidColorBrush(Color.FromArgb(0xA8, 0xE4, 0xEB, 0xF5));
+        }
+    }
+
+    /// <summary>按顺序排布卡包内扇形卡片；支持拖拽实时腾位与手柄选中上抽。</summary>
+    private void LayoutPackFanCards()
+    {
+        if (PackFanCanvas is null || _packSlots.Count == 0) return;
+        var width = PackFanCanvas.ActualWidth;
+        if (width <= 0)
+            width = PackContainer.Width - 8;
+
+        var orderedSlots = GetDisplayOrderedPackSlots();
+        var hidingDraggedOut = _isDragging && _dragSource == DragSource.Pack && _dragOutsidePack;
+        var visibleCount = hidingDraggedOut ? Math.Max(0, orderedSlots.Count - 1) : orderedSlots.Count;
+        var previewExtraSlot = _isDragging && _dragSource == DragSource.Pool && _dragOverPack && _dragInsertIndex >= 0;
+        var visualCount = Math.Max(1, previewExtraSlot ? visibleCount + 1 : visibleCount);
+
+        var cardWidth = Math.Clamp(width * (visualCount <= 2 ? 0.58 : 0.49), 34, 110);
+        var cardHeight = Math.Round(cardWidth * 1.36);
+        var center = (visualCount - 1) / 2.0;
+        var maxTilt = visualCount switch { 1 => 0.0, 2 => 4.5, 3 => 6.5, _ => 8.0 };
+        var usable = Math.Max(cardWidth, width - 16);
+        var intervals = Math.Max(0, visualCount - 1);
+        var spacing = intervals > 0 ? Math.Clamp((usable - cardWidth) / intervals, 4, cardWidth * 0.58) : 0;
+        var totalSpan = cardWidth + spacing * intervals;
+        var firstLeft = (width - totalSpan) / 2.0;
+        var restTop = Math.Clamp(PackContainer.Width * 0.12, 12, 28);
+
+        var focusedControl = _ready && _index >= 0 && _index < _items.Count ? _items[_index].Control : null;
+
+        var placedIndex = 0;
+        for (var i = 0; i < orderedSlots.Count; i++)
+        {
+            var slot = orderedSlots[i];
+            var isDraggedSelf = _isDragging && _dragSource == DragSource.Pack &&
+                string.Equals(slot.CardId, _dragCardId, StringComparison.OrdinalIgnoreCase);
+
+            // 拖离卡片时原地彻底隐藏（Opacity=0 保持指针捕获不中断）
+            if (isDraggedSelf)
+            {
+                slot.Button.Opacity = 0;
+                slot.ReorderBadge.Visibility = Visibility.Collapsed;
+                slot.RemoveBadge.Opacity = 0;
+                slot.RemoveBadge.IsHitTestVisible = false;
+                if (!hidingDraggedOut) placedIndex++;
+                continue;
+            }
+
+            var visualIndex = previewExtraSlot && placedIndex >= _dragInsertIndex ? placedIndex + 1 : placedIndex;
+            placedIndex++;
+
+            var isReordering = string.Equals(slot.CardId, _reorderingCardId, StringComparison.OrdinalIgnoreCase);
+            var isFocused = ReferenceEquals(slot.Button, focusedControl);
+            var active = isReordering || slot.IsHovered || isFocused;
+
+            var offsetNorm = center > 0 ? (visualIndex - center) / center : 0.0;
+            var angle = active ? 0.0 : offsetNorm * maxTilt;
+            var arcDrop = offsetNorm * offsetNorm * (visualCount <= 2 ? 3.0 : 6.0);
+            var lift = isReordering ? -20.0 : active ? -12.0 : 0.0;
+            var scale = isReordering ? 1.07 : active ? 1.04 : 1.0;
+
+            slot.Button.Width = cardWidth;
+            slot.Button.Height = cardHeight;
+            slot.Button.Opacity = 1.0;
+            Canvas.SetLeft(slot.Button, firstLeft + visualIndex * spacing);
+            Canvas.SetTop(slot.Button, restTop + arcDrop);
+            Canvas.SetZIndex(slot.Button, isReordering ? 80 : active ? 60 : 10 + i);
+
+            slot.Transform.Rotation = angle;
+            slot.Transform.TranslateY = lift;
+            slot.Transform.ScaleX = scale;
+            slot.Transform.ScaleY = scale;
+
+            slot.ReorderBadge.Visibility = isReordering ? Visibility.Visible : Visibility.Collapsed;
+            slot.RemoveBadge.Opacity = !isReordering && slot.IsHovered ? 0.9 : 0.0;
+            slot.RemoveBadge.IsHitTestVisible = slot.RemoveBadge.Opacity > 0.5;
+        }
+    }
+
+    private List<PackFanSlot> GetDisplayOrderedPackSlots()
+    {
+        if (!_isDragging || _dragSource != DragSource.Pack || _dragPreviewOrder is null)
+            return _packSlots;
+
+        var byId = new Dictionary<string, PackFanSlot>(StringComparer.OrdinalIgnoreCase);
+        foreach (var slot in _packSlots) byId[slot.CardId] = slot;
+
+        var ordered = new List<PackFanSlot>(_packSlots.Count);
+        foreach (var id in _dragPreviewOrder)
+            if (byId.TryGetValue(id, out var slot)) ordered.Add(slot);
+        foreach (var slot in _packSlots)
+            if (!ordered.Contains(slot)) ordered.Add(slot);
+        return ordered;
+    }
+
+    private void ApplyPoolCardDimensions()
+    {
+        if (PoolCardsPanel is null) return;
+        foreach (var slot in _poolSlots)
+        {
+            slot.Button.Width = _poolCardWidth;
+            slot.Button.Height = _poolCardHeight;
+            slot.Face.Width = Math.Min(_poolCardWidth * 0.69, 128);
+        }
+        PoolStage.Height = _poolCardHeight + 2;
+        LayoutCardGallery();
+    }
+
+    /// <summary>生成与设置主页一致的「深炭底 + 柔和低饱和色晕」磨砂卡面渐变。</summary>
+    private static LinearGradientBrush CreateAtmosphericCardBrush(Color accent, bool inPack)
+    {
+        var mix = inPack ? 0.24 : 0.17;
+        Color Blend(byte r, byte g, byte b) => Color.FromArgb(
+            0xF4,
+            (byte)Math.Clamp(r * (1 - mix) + accent.R * mix, 0, 255),
+            (byte)Math.Clamp(g * (1 - mix) + accent.G * mix, 0, 255),
+            (byte)Math.Clamp(b * (1 - mix) + accent.B * mix, 0, 255));
+
+        return new LinearGradientBrush
+        {
+            StartPoint = new Point(0.08, 0),
+            EndPoint = new Point(0.92, 1),
+            GradientStops =
+            {
+                new GradientStop { Color = Color.FromArgb(0xF0, 0x32, 0x37, 0x42), Offset = 0 },
+                new GradientStop { Color = Color.FromArgb(0xF4, 0x26, 0x2B, 0x35), Offset = 0.52 },
+                new GradientStop { Color = Blend(0x1D, 0x22, 0x2C), Offset = 1 }
+            }
+        };
+    }
+
+    /// <summary>生成卡片外缘的细腻斜向磨砂高光描边。</summary>
+    private static LinearGradientBrush CreateFrostedBorderBrush(Color accent, bool inPack) => new()
+    {
+        StartPoint = new Point(0, 0),
+        EndPoint = new Point(1, 1),
+        GradientStops =
+        {
+            new GradientStop { Color = Color.FromArgb(inPack ? (byte)0x52 : (byte)0x3E, 0xFF, 0xFF, 0xFF), Offset = 0 },
+            new GradientStop { Color = WithAlpha(accent, inPack ? (byte)0x66 : (byte)0x30), Offset = 1 }
+        }
+    };
+
+    private PackFanSlot CreatePackFanSlot(GameLibraryCardDefinition card, bool canRemove)
+    {
+        var accentBrush = new SolidColorBrush(card.Accent);
+        var idleBorder = CreateFrostedBorderBrush(card.Accent, inPack: true);
+        var whiteInk = new SolidColorBrush(Color.FromArgb(0xFF, 0xF5, 0xF7, 0xFC));
+
+        var face = new Grid { CornerRadius = new CornerRadius(8) };
+
+        // 右下角大号极淡水印（呼应主页抽屉卡质感）
+        face.Children.Add(new FontIcon
+        {
+            Glyph = card.Glyph,
+            FontFamily = new FontFamily("Segoe MDL2 Assets"),
+            FontSize = 44,
+            Foreground = whiteInk,
+            Opacity = 0.08,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, -6, -8),
+            IsHitTestVisible = false
+        });
+
+        // 细腻内框线
+        face.Children.Add(new Border
+        {
+            Margin = new Thickness(3.5),
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF)),
+            IsHitTestVisible = false
+        });
+
+        var content = new Grid { Padding = new Thickness(6, 6, 5, 6) };
+        content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        content.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        // 露在卡包口正上方的卡头（柔和色彩图标 + 清晰白字卡名 + 悬停删除 pip）
+        var topRow = new Grid { ColumnSpacing = 4 };
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        topRow.Children.Add(new FontIcon
+        {
+            Glyph = card.Glyph,
+            FontFamily = new FontFamily("Segoe MDL2 Assets"),
+            FontSize = 11.5,
+            Foreground = accentBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false
+        });
+
+        var title = new TextBlock
+        {
+            Text = card.Title,
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = whiteInk,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            IsHitTestVisible = false
+        };
+        Grid.SetColumn(title, 1);
+        topRow.Children.Add(title);
+
+        var removeBadge = new Border
+        {
+            Width = 16,
+            Height = 16,
+            CornerRadius = new CornerRadius(8),
+            Background = new SolidColorBrush(Color.FromArgb(0x90, 0x10, 0x13, 0x1A)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(1),
+            Opacity = 0,
+            IsHitTestVisible = false,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new FontIcon
+            {
+                Glyph = "\uE711",
+                FontFamily = new FontFamily("Segoe MDL2 Assets"),
+                FontSize = 7.5,
+                Foreground = whiteInk,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+        Grid.SetColumn(removeBadge, 2);
+        topRow.Children.Add(removeBadge);
+        content.Children.Add(topRow);
+
+        // 手柄排序中提示胶囊
+        var reorderBadge = new Border
+        {
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(6, 2, 6, 2),
+            Background = LauncherPageTheme.Accent,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 8, 0, 0),
+            Visibility = Visibility.Collapsed,
+            IsHitTestVisible = false,
+            Child = new TextBlock
+            {
+                Text = "◀ 排序 ▶",
+                FontSize = 9.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = LauncherPageTheme.OnAccent
+            }
+        };
+        Grid.SetRow(reorderBadge, 1);
+        content.Children.Add(reorderBadge);
+
+        face.Children.Add(content);
+
+        var transform = new CompositeTransform();
+        var button = new Button
+        {
+            Style = (Style)Resources["PackFanCardButtonStyle"],
+            Background = CreateAtmosphericCardBrush(card.Accent, inPack: true),
+            BorderBrush = idleBorder,
+            Content = face,
+            RenderTransform = transform,
+            RenderTransformOrigin = new Point(0.5, 1),
+            ManipulationMode = ManipulationModes.None,
+            Tag = card.Id
+        };
+        AutomationProperties.SetName(button, $"卡包中的卡片：{card.Title}，拖动可排序，按 A 排序，按 X 移出");
+        ToolTipService.SetToolTip(button, canRemove ? $"左右拖动排序，拖出卡包或按 X 移出「{card.Title}」" : "卡包中至少保留 1 张卡片");
+
+        var slot = new PackFanSlot(card.Id, button, transform, removeBadge, reorderBadge, idleBorder);
+        button.PointerEntered += (_, _) =>
+        {
+            slot.IsHovered = true;
+            LayoutPackFanCards();
+        };
+        button.PointerExited += (_, _) =>
+        {
+            slot.IsHovered = false;
+            LayoutPackFanCards();
+        };
+        button.AddHandler(UIElement.PointerPressedEvent,
+            new PointerEventHandler((_, e) => OnCardPointerPressed(button, card.Id, DragSource.Pack, e, removeBadge)), handledEventsToo: true);
+        button.AddHandler(UIElement.PointerMovedEvent,
+            new PointerEventHandler((_, e) => OnCardPointerMoved(e)), handledEventsToo: true);
+        button.AddHandler(UIElement.PointerReleasedEvent,
+            new PointerEventHandler((_, e) => OnCardPointerReleased(e)), handledEventsToo: true);
+        button.AddHandler(UIElement.PointerCanceledEvent,
+            new PointerEventHandler((_, e) => OnCardPointerInterrupted(button, e)), handledEventsToo: true);
+        button.PointerCaptureLost += (_, e) => OnCardPointerInterrupted(button, e);
+        return slot;
+    }
+
+    private PoolCardSlot CreatePoolCardSlot(GameLibraryCardDefinition card)
+    {
+        var outline = CreateFrostedBorderBrush(card.Accent, inPack: true);
+        var ink = new SolidColorBrush(Color.FromArgb(0xFF, 0xF5, 0xF7, 0xFC));
+        var badge = new Border
+        {
+            Width = 48, Height = 48, CornerRadius = new CornerRadius(14),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Background = new SolidColorBrush(WithAlpha(card.Accent, 0x22)),
+            BorderBrush = new SolidColorBrush(WithAlpha(card.Accent, 0x66)),
+            BorderThickness = new Thickness(1),
+            Child = new FontIcon
+            {
+                Glyph = card.Glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 23,
+                Foreground = new SolidColorBrush(card.Accent)
+            }
+        };
+        var label = new StackPanel
+        {
+            Width = 69, Spacing = 8,
+            Children =
+            {
+                badge,
+                new TextBlock
+                {
+                    Text = card.Title, FontSize = 14, FontWeight = FontWeights.SemiBold,
+                    Foreground = ink, TextAlignment = TextAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                }
+            }
+        };
+        var face = new Viewbox
+        {
+            Width = Math.Min(_poolCardWidth * 0.69, 128), Child = label,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+        };
+        var button = new Button
+        {
+            Style = (Style)Resources["PoolCardButtonStyle"], Width = _poolCardWidth, Height = _poolCardHeight,
+            Background = CreateAtmosphericCardBrush(card.Accent, inPack: true),
+            BorderBrush = outline, CornerRadius = new CornerRadius(10),
+            Content = face, Tag = card.Id
+        };
+        AutomationProperties.SetName(button, $"将「{card.Title}」加入卡包");
+        AutomationProperties.SetHelpText(button, card.Description);
+        button.Click += (_, _) =>
+        {
+            if (_dragSource == DragSource.None && Environment.TickCount64 - _galleryPointerReleasedAt >= 150)
+                QueueCardPointerAction(() => AddCardToPack(card.Id));
+        };
+        return new PoolCardSlot(card.Id, button, face, outline);
+    }
+
+    // ---- 触屏 / 鼠标统一拖拽引擎（拖入卡包、卡包内排序、拖出移出） ----
+
+    private void OnCardPointerPressed(UIElement control, string? cardId, DragSource source, PointerRoutedEventArgs e,
+        Border? removeBadge = null)
+    {
+        if (_busy || IsCapturing || _cardPointerActionPending || _dragSource != DragSource.None) return;
+        var point = e.GetCurrentPoint(PageRoot);
+        if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse && !point.Properties.IsLeftButtonPressed)
+            return;
+
+        CancelActiveDrag();
+        _reorderingCardId = null;
+
+        _dragSource = source;
+        _dragCardId = cardId;
+        _dragRemoveBadge = removeBadge is { IsHitTestVisible: true } && GetBoundsInRoot(removeBadge).Contains(point.Position)
+            ? removeBadge : null;
+        _dragPointerId = e.Pointer.PointerId;
+        _cardPointerGesture++;
+        _dragCaptureControl = control;
+        _dragStartPoint = point.Position;
+        _isDragging = false;
+        _dragOverPack = false;
+        _dragOutsidePack = false;
+        _dragInsertIndex = -1;
+
+        if (source == DragSource.Pack)
+        {
+            _dragPreviewOrder = GameLibraryCardCatalog.ResolveActiveIds(SettingsService.Current.GameLibraryCardPack);
+            _dragOriginPackIndex = _dragPreviewOrder.FindIndex(id => string.Equals(id, cardId, StringComparison.OrdinalIgnoreCase));
+            _dragCurrentPackIndex = _dragOriginPackIndex;
+        }
+        else
+        {
+            _dragPreviewOrder = null;
+            _dragOriginPackIndex = -1;
+            _dragCurrentPackIndex = -1;
+        }
+
+        control.CapturePointer(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void OnCardPointerMoved(PointerRoutedEventArgs e)
+    {
+        if (_dragSource == DragSource.None || _dragRemoveBadge is not null || e.Pointer.PointerId != _dragPointerId) return;
+        var pos = e.GetCurrentPoint(PageRoot).Position;
+        var dx = pos.X - _dragStartPoint.X;
+        var dy = pos.Y - _dragStartPoint.Y;
+
+        if (!_isDragging && !_swipingGallery)
+        {
+            if (dx * dx + dy * dy < DragStartThreshold * DragStartThreshold) return;
+            if (_dragSource == DragSource.Pool && (Math.Abs(dx) > Math.Abs(dy) || _dragCardId is null))
+                _swipingGallery = true;
+        }
+        if (_swipingGallery)
+        {
+            if (_poolSlots.Count > 1) PanGallery(dx);
+            e.Handled = true;
+            return;
+        }
+
+        if (!_isDragging && _dragCardId is not null)
+        {
+            _isDragging = true;
+            if (_dragSource == DragSource.Pool) LayoutCardGallery();
+            CreateDragGhost(_dragCardId);
+            LayoutPackFanCards();
+        }
+
+        UpdateDragGhostPosition(pos);
+        UpdateDragTargetState(pos);
+        e.Handled = true;
+    }
+
+    private void OnCardPointerReleased(PointerRoutedEventArgs e)
+    {
+        if (_dragSource == DragSource.None || e.Pointer.PointerId != _dragPointerId) return;
+        e.Handled = true;
+        if (_dragSource == DragSource.Pool) _galleryPointerReleasedAt = Environment.TickCount64;
+        var release = e.GetCurrentPoint(PageRoot).Position;
+        if (_dragRemoveBadge is { } removeBadge && _dragCardId is { } removedCard)
+        {
+            var releasedOnBadge = GetBoundsInRoot(removeBadge).Contains(release);
+            CancelActiveDrag(releaseCapture: false);
+            if (releasedOnBadge) QueueCardPointerAction(() => RemoveCardFromPack(removedCard, fromPackZone: true));
+            return;
+        }
+        var dx = release.X - _dragStartPoint.X;
+        var dy = release.Y - _dragStartPoint.Y;
+        var swipeThreshold = Math.Min(42, GallerySpacing * 0.34);
+        if (_dragSource == DragSource.Pool && _dragCardId is { } movingCard
+            && !_swipingGallery && (_isDragging || Math.Abs(dy) > Math.Abs(dx))
+            && dx * dx + dy * dy >= DragStartThreshold * DragStartThreshold
+            && GetBoundsInRoot(PackContainer).Contains(release))
+        {
+            var target = ComputeInsertionIndex(GetBoundsInRoot(PackFanCanvas), release.X, _packSlots.Count);
+            CancelActiveDrag(releaseCapture: false);
+            QueueCardPointerAction(() => InsertOrMoveCardInPack(movingCard, target));
+            return;
+        }
+        if (_dragSource == DragSource.Pool && (_swipingGallery ||
+            (!_isDragging && Math.Abs(dx) >= DragStartThreshold && Math.Abs(dx) > Math.Abs(dy))))
+        {
+            CancelActiveDrag(resetGallery: false, releaseCapture: false);
+            if (_poolSlots.Count > 1 && Math.Abs(dx) >= swipeThreshold)
+            {
+                var steps = Math.Clamp((int)Math.Round(Math.Abs(dx) / GallerySpacing), 1, _poolSlots.Count - 1);
+                QueueCardPointerAction(() => BrowseGallery(dx < 0 ? steps : -steps));
+            }
+            else LayoutCardGallery(animate: true);
+            return;
+        }
+        var source = _dragSource;
+        var cardId = _dragCardId;
+        var wasDragging = _isDragging;
+        var overPack = _dragOverPack;
+        var outsidePack = _dragOutsidePack;
+        var insertIndex = _dragInsertIndex;
+        var originIndex = _dragOriginPackIndex;
+        var currentIndex = _dragCurrentPackIndex;
+        var previewOrder = _dragPreviewOrder is null ? null : new List<string>(_dragPreviewOrder);
+        var control = _dragCaptureControl;
+
+        CancelActiveDrag(releaseCapture: false);
+        if (cardId is null) return;
+
+        if (source == DragSource.Pool)
+        {
+            if (wasDragging)
+            {
+                if (overPack)
+                    QueueCardPointerAction(() => InsertOrMoveCardInPack(cardId, insertIndex));
+            }
+            else if (dx * dx + dy * dy < DragStartThreshold * DragStartThreshold)
+                QueueCardPointerAction(() => AddCardToPack(cardId));
+            return;
+        }
+
+        if (source == DragSource.Pack)
+        {
+            if (wasDragging)
+            {
+                if (outsidePack)
+                {
+                    QueueCardPointerAction(() => RemoveCardFromPack(cardId, fromPackZone: true));
+                }
+                else if (previewOrder is not null && currentIndex != originIndex)
+                {
+                    QueueCardPointerAction(() =>
+                    {
+                        if (SaveSettings(s => s.GameLibraryCardPack = previewOrder))
+                            PlaySelectSound();
+                        FocusPackCard(cardId);
+                    });
+                }
+            }
+            else if (control is Control cardControl)
+            {
+                QueueCardPointerAction(() => SelectControl(cardControl));
+            }
+        }
+    }
+
+    private void OnCardPointerInterrupted(UIElement control, PointerRoutedEventArgs e)
+    {
+        if (_dragCaptureControl != control || _dragPointerId != e.Pointer.PointerId) return;
+        var gesture = _cardPointerGesture;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (_dragCaptureControl == control && _cardPointerGesture == gesture)
+                CancelActiveDrag(releaseCapture: false);
+        });
+    }
+
+    private void QueueCardPointerAction(Action action)
+    {
+        if (_cardPointerActionPending) return;
+        // Let WinUI finish routing the input before changing focus or rebuilding captured controls.
+        _cardPointerActionPending = DispatcherQueue.TryEnqueue(() =>
+        {
+            _cardPointerActionPending = false;
+            if (_ready && IsLoaded) action();
+        });
+    }
+
+    private void CreateDragGhost(string cardId)
+    {
+        DragOverlayCanvas.Children.Clear();
+        var def = GameLibraryCardCatalog.Find(cardId);
+        if (def is null) return;
+
+        var whiteInk = new SolidColorBrush(Color.FromArgb(0xFF, 0xF5, 0xF7, 0xFC));
+        var accentBrush = new SolidColorBrush(def.Accent);
+        var body = new StackPanel
+        {
+            Padding = new Thickness(8, 10, 8, 8),
+            Spacing = 6,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        body.Children.Add(new Border
+        {
+            Width = 30,
+            Height = 30,
+            CornerRadius = new CornerRadius(8),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Background = new SolidColorBrush(WithAlpha(def.Accent, 0x28)),
+            BorderBrush = new SolidColorBrush(WithAlpha(def.Accent, 0x60)),
+            BorderThickness = new Thickness(1),
+            Child = new FontIcon
+            {
+                Glyph = def.Glyph,
+                FontFamily = new FontFamily("Segoe MDL2 Assets"),
+                FontSize = 15,
+                Foreground = accentBrush,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        });
+        body.Children.Add(new TextBlock
+        {
+            Text = def.Title,
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = whiteInk,
+            HorizontalAlignment = HorizontalAlignment.Center
+        });
+        _dragGhostHint = new TextBlock
+        {
+            Text = "",
+            FontSize = 9.5,
+            Foreground = LauncherPageTheme.Accent,
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        body.Children.Add(_dragGhostHint);
+
+        _dragGhost = new Border
+        {
+            Width = 92,
+            Height = 122,
+            CornerRadius = new CornerRadius(11),
+            Background = CreateAtmosphericCardBrush(def.Accent, inPack: true),
+            BorderBrush = LauncherPageTheme.Accent,
+            BorderThickness = new Thickness(1.8),
+            Opacity = 0.96,
+            RenderTransform = new CompositeTransform { Rotation = 2.5 },
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            Child = body
+        };
+        DragOverlayCanvas.Children.Add(_dragGhost);
+    }
+
+    private void UpdateDragGhostPosition(Point pagePoint)
+    {
+        if (_dragGhost is null) return;
+        Canvas.SetLeft(_dragGhost, pagePoint.X - _dragGhost.Width / 2.0);
+        Canvas.SetTop(_dragGhost, pagePoint.Y - _dragGhost.Height / 2.0);
+    }
+
+    private void UpdateDragTargetState(Point pagePoint)
+    {
+        var packRect = GetBoundsInRoot(PackContainer);
+        var fanRect = GetBoundsInRoot(PackFanCanvas);
+
+        if (_dragSource == DragSource.Pool)
+        {
+            var hitRect = ExpandRect(packRect, 18, 18);
+            var isOver = hitRect.Contains(pagePoint);
+            var insertIdx = isOver ? ComputeInsertionIndex(fanRect, pagePoint.X, _packSlots.Count) : -1;
+
+            var changed = isOver != _dragOverPack || insertIdx != _dragInsertIndex;
+            _dragOverPack = isOver;
+            _dragInsertIndex = insertIdx;
+
+            PackPocketShape.Stroke = isOver ? LauncherPageTheme.Accent : PocketRestStroke;
+            PackPocketShape.StrokeThickness = isOver ? 1.8 : 1.2;
+
+            if (_dragGhostHint is not null)
+                _dragGhostHint.Text = isOver ? $"放入第 {insertIdx + 1} 位" : _stackCardAssembly ? "往上拖入卡包" : "拖向左侧卡包";
+            if (_dragGhost is not null)
+                _dragGhost.BorderBrush = isOver ? LauncherPageTheme.Accent : PocketRestStroke;
+
+            PackFooterHint.Text = isOver ? "松手加入卡包" : "拖动调序 · 拖出移出";
+            PackFooterHint.Foreground = isOver
+                ? LauncherPageTheme.Accent
+                : new SolidColorBrush(Color.FromArgb(0xA8, 0xE4, 0xEB, 0xF5));
+            if (changed) LayoutPackFanCards();
+            return;
+        }
+
+        if (_dragSource == DragSource.Pack && _dragPreviewOrder is not null && _dragCardId is not null)
+        {
+            var reorderZone = ExpandRect(packRect, 36, 46);
+            var outside = !reorderZone.Contains(pagePoint);
+            var outsideChanged = outside != _dragOutsidePack;
+            _dragOutsidePack = outside;
+            var canRemove = _dragPreviewOrder.Count > 1;
+
+            if (outside)
+            {
+                if (outsideChanged) LayoutPackFanCards();
+                PackPocketShape.Stroke = LauncherPageTheme.Warning;
+                PackPocketShape.StrokeThickness = 1.6;
+                if (_dragGhost is not null) _dragGhost.BorderBrush = LauncherPageTheme.Warning;
+                if (_dragGhostHint is not null)
+                {
+                    _dragGhostHint.Text = canRemove ? "松手移出卡包" : "至少保留 1 张";
+                    _dragGhostHint.Foreground = LauncherPageTheme.Warning;
+                }
+                PackFooterHint.Text = canRemove ? "松手移出卡包" : "至少保留 1 张卡片";
+                PackFooterHint.Foreground = LauncherPageTheme.Warning;
+                if (PoolEmptyTitle.Visibility == Visibility.Visible)
+                    PoolEmptyTitle.Text = canRemove ? "松手放回此处" : "至少保留 1 张";
+                return;
+            }
+
+            if (outsideChanged)
+            {
+                ResetPoolEmptyVisual();
+                LayoutPackFanCards();
+            }
+
+            var targetIdx = ComputeSlotIndex(fanRect, pagePoint.X, _dragPreviewOrder.Count);
+            if (targetIdx != _dragCurrentPackIndex && _dragCurrentPackIndex >= 0 && _dragCurrentPackIndex < _dragPreviewOrder.Count)
+            {
+                var moved = _dragPreviewOrder[_dragCurrentPackIndex];
+                _dragPreviewOrder.RemoveAt(_dragCurrentPackIndex);
+                _dragPreviewOrder.Insert(targetIdx, moved);
+                _dragCurrentPackIndex = targetIdx;
+                LayoutPackFanCards();
+            }
+
+            PackPocketShape.Stroke = LauncherPageTheme.Accent;
+            PackPocketShape.StrokeThickness = 1.6;
+            if (_dragGhost is not null) _dragGhost.BorderBrush = LauncherPageTheme.Accent;
+            if (_dragGhostHint is not null)
+            {
+                _dragGhostHint.Text = $"第 {_dragCurrentPackIndex + 1} 位";
+                _dragGhostHint.Foreground = LauncherPageTheme.Accent;
+            }
+            PackFooterHint.Text = $"松手放到第 {_dragCurrentPackIndex + 1} 位";
+            PackFooterHint.Foreground = LauncherPageTheme.Accent;
+        }
+    }
+
+    private Rect GetBoundsInRoot(FrameworkElement element)
+    {
+        if (element.ActualWidth <= 0 || element.ActualHeight <= 0) return Rect.Empty;
+        try
+        {
+            return element.TransformToVisual(PageRoot)
+                .TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
+        }
+        catch { return Rect.Empty; }
+    }
+
+    private static Rect ExpandRect(Rect rect, double padX, double padY) =>
+        rect.IsEmpty ? Rect.Empty : new Rect(rect.X - padX, rect.Y - padY, rect.Width + padX * 2, rect.Height + padY * 2);
+
+    private static int ComputeInsertionIndex(Rect fanRect, double pointerX, int count)
+    {
+        if (count <= 0 || fanRect.Width <= 0) return 0;
+        var ratio = Math.Clamp((pointerX - fanRect.X) / fanRect.Width, 0.0, 1.0);
+        return Math.Clamp((int)Math.Round(ratio * count), 0, count);
+    }
+
+    private static int ComputeSlotIndex(Rect fanRect, double pointerX, int count)
+    {
+        if (count <= 1 || fanRect.Width <= 0) return 0;
+        var ratio = Math.Clamp((pointerX - fanRect.X) / fanRect.Width, 0.0, 0.999);
+        return Math.Clamp((int)Math.Floor(ratio * count), 0, count - 1);
+    }
+
+    private void ResetPoolEmptyVisual()
+    {
+        if (PoolEmptyTitle is not null) PoolEmptyTitle.Text = "卡片已全部装入";
+    }
+
+    private void CancelActiveDrag(bool resetGallery = true, bool releaseCapture = true)
+    {
+        var control = _dragCaptureControl;
+        var wasGallery = _dragSource == DragSource.Pool;
+        _dragCaptureControl = null;
+        _dragSource = DragSource.None;
+        _dragCardId = null;
+        _dragRemoveBadge = null;
+        _isDragging = false;
+        _swipingGallery = false;
+        _galleryPan = 0;
+        _dragOverPack = false;
+        _dragOutsidePack = false;
+        _dragOriginPackIndex = -1;
+        _dragCurrentPackIndex = -1;
+        _dragInsertIndex = -1;
+        _dragPreviewOrder = null;
+        _dragGhost = null;
+        _dragGhostHint = null;
+        if (releaseCapture) control?.ReleasePointerCaptures();
+        if (wasGallery && resetGallery) LayoutCardGallery();
+        DragOverlayCanvas?.Children.Clear();
+
+        if (PackPocketShape is not null)
+        {
+            PackPocketShape.Stroke = PocketRestStroke;
+            PackPocketShape.StrokeThickness = 1.2;
+        }
+        ResetPoolEmptyVisual();
+        if (PackFooterHint is not null)
+            UpdatePackFooterText(_packSlots.Count > 1);
+        LayoutPackFanCards();
+    }
+
+    // ---- 卡包数据操作（加入、插入、调序、移出） ----
+
+    private void AddCardToPack(string cardId)
+    {
+        if (_busy || IsCapturing) return;
+        var oldPoolIdx = _poolSlots.FindIndex(s => string.Equals(s.CardId, cardId, StringComparison.OrdinalIgnoreCase));
+        var current = GameLibraryCardCatalog.ResolveActiveIds(SettingsService.Current.GameLibraryCardPack);
+        if (current.Exists(id => string.Equals(id, cardId, StringComparison.OrdinalIgnoreCase)))
+        {
+            FocusPackCard(cardId);
+            return;
+        }
+        current.Add(cardId);
+        if (SaveSettings(s => s.GameLibraryCardPack = current))
+            PlaySelectSound();
+
+        if (_poolSlots.Count > 0 && oldPoolIdx >= 0)
+            SelectControl(_poolSlots[Math.Min(oldPoolIdx, _poolSlots.Count - 1)].Button);
+        else
+            FocusPackCard(cardId);
+    }
+
+    private void InsertOrMoveCardInPack(string cardId, int insertIndex)
+    {
+        if (_busy || IsCapturing) return;
+        var current = GameLibraryCardCatalog.ResolveActiveIds(SettingsService.Current.GameLibraryCardPack);
+        var existing = current.FindIndex(id => string.Equals(id, cardId, StringComparison.OrdinalIgnoreCase));
+        if (existing >= 0)
+        {
+            current.RemoveAt(existing);
+            if (existing < insertIndex) insertIndex--;
+        }
+        var target = insertIndex < 0 ? current.Count : Math.Clamp(insertIndex, 0, current.Count);
+        current.Insert(target, cardId);
+        if (SaveSettings(s => s.GameLibraryCardPack = current))
+            PlaySelectSound();
+        FocusPackCard(cardId);
+    }
+
+    private void RemoveCardFromPack(string cardId, bool fromPackZone)
+    {
+        if (_busy || IsCapturing) return;
+        var current = GameLibraryCardCatalog.ResolveActiveIds(SettingsService.Current.GameLibraryCardPack);
+        var idx = current.FindIndex(id => string.Equals(id, cardId, StringComparison.OrdinalIgnoreCase));
+        if (idx < 0) return;
+
+        if (current.Count <= 1)
+        {
+            SetNotice("卡包中至少保留 1 张卡片，避免游戏页无内容可显示。");
+            if (fromPackZone) FocusPackSlot(0);
+            else FocusPoolCard(cardId);
+            return;
+        }
+
+        if (string.Equals(_reorderingCardId, cardId, StringComparison.OrdinalIgnoreCase))
+            _reorderingCardId = null;
+
+        current.RemoveAt(idx);
+        if (SaveSettings(s => s.GameLibraryCardPack = current))
+            PlaySelectSound();
+
+        if (fromPackZone) FocusPackSlot(Math.Min(idx, _packSlots.Count - 1));
+        else FocusPoolCard(cardId);
+    }
+
+    private void ToggleReorderMode(string cardId)
+    {
+        if (_busy || IsCapturing) return;
+        if (string.Equals(_reorderingCardId, cardId, StringComparison.OrdinalIgnoreCase))
+        {
+            ExitReorderMode(playSound: true);
+            return;
+        }
+        if (_packSlots.Count <= 1)
+        {
+            SetNotice("当前只有 1 张卡片，添加更多卡片后即可调整顺序。");
+            return;
+        }
+        SetNotice(null);
+        _reorderingCardId = cardId;
+        PlaySelectSound();
+        UpdatePackFooterText(_packSlots.Count > 1);
+        FocusPackCard(cardId);
+    }
+
+    private void ExitReorderMode(bool playSound)
+    {
+        var cardId = _reorderingCardId;
+        _reorderingCardId = null;
+        if (playSound) PlaySelectSound();
+        UpdatePackFooterText(_packSlots.Count > 1);
+        if (cardId is not null) FocusPackCard(cardId);
+        else FocusCurrent();
+    }
+
+    private void MoveReorderingCard(int delta)
+    {
+        if (_reorderingCardId is null || _busy || IsCapturing) return;
+        var current = GameLibraryCardCatalog.ResolveActiveIds(SettingsService.Current.GameLibraryCardPack);
+        var idx = current.FindIndex(id => string.Equals(id, _reorderingCardId, StringComparison.OrdinalIgnoreCase));
+        if (idx < 0) { ExitReorderMode(playSound: false); return; }
+
+        var next = idx + delta;
+        if (next < 0 || next >= current.Count) return;
+
+        (current[idx], current[next]) = (current[next], current[idx]);
+        var keepId = _reorderingCardId;
+        if (SaveSettings(s => s.GameLibraryCardPack = current))
+            PlaySelectSound();
+        _reorderingCardId = keepId;
+        UpdatePackFooterText(_packSlots.Count > 1);
+        FocusPackCard(keepId);
+    }
+
+    private void FocusPackSlot(int slotIndex)
+    {
+        if (slotIndex >= 0 && slotIndex < _packSlots.Count)
+            SelectControl(_packSlots[slotIndex].Button);
+    }
+
+    private void FocusPackCard(string cardId)
+    {
+        foreach (var slot in _packSlots)
+        {
+            if (string.Equals(slot.CardId, cardId, StringComparison.OrdinalIgnoreCase))
+            {
+                SelectControl(slot.Button);
+                return;
+            }
+        }
+    }
+
+    private void FocusPoolCard(string cardId)
+    {
+        foreach (var slot in _poolSlots)
+        {
+            if (string.Equals(slot.CardId, cardId, StringComparison.OrdinalIgnoreCase))
+            {
+                SelectControl(slot.Button);
+                return;
+            }
+        }
+    }
+
+    private static Color WithAlpha(Color color, byte alpha) => Color.FromArgb(alpha, color.R, color.G, color.B);
+
+    // ---- 基础仓库设置逻辑 ----
+
+    private void UpdateGamepadSummary(AppSettings settings)
+    {
+        if (settings.GameLibrarySummonCombo == GamepadButtons.None)
+        {
+            _gamepadConflict = false;
+            GamepadText.Text = "录制";
+            GamepadText.Foreground = LauncherPageTheme.Ink;
+            GamepadHintText.Text = "长按 1 秒呼出卡包";
+            GamepadHintText.Foreground = LauncherPageTheme.MutedInk;
+            return;
+        }
+
+        _gamepadConflict = GameLibrarySummonSettings.GamepadConflict(
+            settings.GameLibrarySummonCombo, settings.SummonCombo,
+            settings.DockSummonCombo, settings.FullscreenCombo);
+        GamepadText.Text = GamepadService.Describe(settings.GameLibrarySummonCombo);
+        GamepadText.Foreground = _gamepadConflict ? LauncherPageTheme.Warning : LauncherPageTheme.Ink;
+        GamepadHintText.Text = _gamepadConflict ? "与现有组合键冲突，请重录" : "长按 1 秒呼出 · 点键帽重录";
+        GamepadHintText.Foreground = _gamepadConflict ? LauncherPageTheme.Warning : LauncherPageTheme.MutedInk;
+    }
+
+    private void UpdateSideVisuals()
+    {
+        foreach (var radio in new[] { AutoSide, LeftSide, RightSide })
+        {
+            var selected = radio.IsChecked == true;
+            radio.Background = selected ? LauncherPageTheme.AccentTint : ClearBrush;
+            radio.Foreground = selected ? LauncherPageTheme.Ink : LauncherPageTheme.MutedInk;
+            radio.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
+        }
+    }
+
+    private void OnEnabledRowClick(object sender, RoutedEventArgs e)
+    {
+        SelectControl(EnabledRow);
+        ToggleSwitch(EnabledToggle);
+    }
+
+    private void OnEdgeRowClick(object sender, RoutedEventArgs e)
+    {
+        SelectControl(EdgeRow);
+        ToggleSwitch(EdgeToggle);
+    }
+
+    private void ToggleSwitch(ToggleSwitch toggle)
+    {
+        if (_busy || IsCapturing) return;
+        toggle.IsOn = !toggle.IsOn;
+    }
+
+    private async void EnabledChanged(object sender, RoutedEventArgs e)
+    {
+        if (_refreshing || _items.Count == 0 || App.Main is not { } main) return;
+        if (_busy) { Refresh(); return; }
+        _busy = true;
+        SetNotice(null);
+        try
+        {
+            await main.SetGameLibraryEnabledAsync(EnabledToggle.IsOn);
+            PlaySelectSound();
+        }
+        catch (Exception error) { SetNotice($"保存失败。{error.Message}"); }
+        finally { _busy = false; Refresh(); }
+    }
+
+    private async void EdgeChanged(object sender, RoutedEventArgs e)
+    {
+        if (_refreshing || _items.Count == 0 || App.Main is not { } main) return;
+        if (_busy) { Refresh(); return; }
+        if (EdgeToggle.IsOn && main.GameLibraryDockPosition.Conflict)
+        {
+            SetNotice("所选边缘与主窗口冲突，请先选择另一侧或自动。");
+            Refresh();
+            return;
+        }
+        _busy = true;
+        SetNotice(null);
+        try
+        {
+            if (!await main.SetGameLibraryEdgeGestureEnabledAsync(EdgeToggle.IsOn))
+                SetNotice(main.EdgeGesturePolicyError ?? "边缘呼出设置暂时无法更新，请稍后重试。");
+            else
+                PlaySelectSound();
+        }
+        catch (Exception error) { SetNotice($"保存失败。{error.Message}"); }
+        finally { _busy = false; Refresh(); }
+    }
+
+    private void SideClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is Control control) SelectControl(control);
+        SaveSide(ReferenceEquals(sender, LeftSide) ? GameLibrarySide.Left
+            : ReferenceEquals(sender, RightSide) ? GameLibrarySide.Right : GameLibrarySide.Automatic);
+    }
+
+    private void SaveSide(GameLibrarySide side)
+    {
+        var available = App.Main?.IsGameLibrarySideAvailable(side)
+            ?? !GameLibrarySummonSettings.ResolveSide(side, SettingsService.Current.SidebarSide).Conflict;
+        if (!available)
+        {
+            SetNotice("该侧已被主窗口占用，请选择另一侧或自动。");
+            Refresh();
+            return;
+        }
+        if (SaveSettings(settings => settings.GameLibraryDockSide = side))
+        {
+            App.Main?.SyncEdgeGesture();
+            PlaySelectSound();
+        }
+    }
+
+    private void OpenLibraryClicked(object sender, RoutedEventArgs e)
+    {
+        SelectControl(OpenButton);
+        OpenLibrary();
+    }
+
+    private void OpenLibrary() => App.Main?.SummonGameLibrary();
+
+    private void RecordGamepadClicked(object sender, RoutedEventArgs e)
+    {
+        SelectControl(RecordPadButton);
+        BeginCapture();
+    }
+
+    private void ClearGamepadClicked(object sender, RoutedEventArgs e)
+    {
+        SelectControl(ClearPadButton);
+        ClearGamepadCombo();
+    }
+
+    private void ClearGamepadCombo()
+    {
+        SaveCombo(GamepadButtons.None);
+        SelectControl(RecordPadButton);
+    }
+
+    private void BeginCapture()
+    {
+        if (_busy) return;
+        if (IsCapturing) { EndCapture(); return; }
+        _reorderingCardId = null;
+        IsCapturing = true;
+        _combo = GamepadButtons.None;
+        _waitingForRelease = (App.Main?.Gamepad.Current ?? GamepadButtons.None) != GamepadButtons.None;
+        App.Main?.KeyboardHook.SetSuspended(true);
+        SetNotice(null);
+        ClearPadButton.Visibility = Visibility.Collapsed;
+        ClearPadButton.IsEnabled = false;
+        GamepadText.Text = "等待按键…";
+        GamepadText.Foreground = LauncherPageTheme.Accent;
+        GamepadHintText.Text = "5 秒内同时按两键（Esc 取消）";
+        GamepadHintText.Foreground = LauncherPageTheme.Accent;
+        RecordPadButton.BorderBrush = LauncherPageTheme.Accent;
+        _captureTimer.Start();
+    }
+
+    private void EndCapture(string? message = null)
+    {
+        if (!IsCapturing) return;
+        _captureTimer.Stop();
+        IsCapturing = false;
+        App.Main?.KeyboardHook.SetSuspended(false);
+        Refresh();
+        if (message is not null) SetNotice(message);
+        SelectControl(RecordPadButton);
+    }
+
+    protected override void OnKeyDown(KeyRoutedEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (IsCapturing)
+        {
+            if (e.Key != VirtualKey.Escape) return;
+            e.Handled = true;
+            EndCapture();
+            return;
+        }
+        if (!_ready || _busy) return;
+
+        if (_reorderingCardId is not null)
+        {
+            switch (e.Key)
+            {
+                case VirtualKey.Left: MoveReorderingCard(-1); e.Handled = true; return;
+                case VirtualKey.Right: MoveReorderingCard(1); e.Handled = true; return;
+                case VirtualKey.Enter:
+                case VirtualKey.Space:
+                    ExitReorderMode(playSound: true);
+                    e.Handled = true;
+                    return;
+                case VirtualKey.Escape:
+                    ExitReorderMode(playSound: false);
+                    e.Handled = true;
+                    return;
+                case VirtualKey.Delete:
+                case VirtualKey.Back:
+                    var id = _reorderingCardId;
+                    ExitReorderMode(playSound: false);
+                    RemoveCardFromPack(id, fromPackZone: true);
+                    e.Handled = true;
+                    return;
+            }
+            return;
+        }
+
+        switch (e.Key)
+        {
+            case VirtualKey.Up: MoveRow(-1); e.Handled = true; break;
+            case VirtualKey.Down: MoveRow(1); e.Handled = true; break;
+            case VirtualKey.Left: MoveCol(-1); e.Handled = true; break;
+            case VirtualKey.Right: MoveCol(1); e.Handled = true; break;
+            case VirtualKey.Enter:
+            case VirtualKey.Space:
+                ActivateCurrent();
+                e.Handled = true;
+                break;
+            case VirtualKey.Delete:
+            case VirtualKey.Back:
+                HandleDeleteShortcut();
+                e.Handled = true;
+                break;
+        }
+    }
+
+    private void SaveCombo(GamepadButtons combo)
+    {
+        var settings = SettingsService.Current;
+        if (combo != GamepadButtons.None && BitOperations.PopCount((uint)combo) < 2)
+        {
+            SetNotice("手柄组合键至少需要两个按键。");
+            return;
+        }
+        if (GameLibrarySummonSettings.GamepadConflict(combo, settings.SummonCombo, settings.DockSummonCombo, settings.FullscreenCombo))
+        {
+            SetNotice("该组合与主窗口、底栏、全屏或抽屉键冲突，请重新录制。");
+            return;
+        }
+        if (SaveSettings(s => s.GameLibrarySummonCombo = combo))
+        {
+            App.Main?.SyncGameLibraryGamepad();
+            PlaySelectSound();
+        }
+    }
+
+    private bool SaveSettings(Action<AppSettings> edit)
+    {
+        if (_busy || IsCapturing) { Refresh(); return false; }
+        var settings = SettingsService.Current;
+        var previousPack = settings.GameLibraryCardPack is null ? null : new List<string>(settings.GameLibraryCardPack);
+        var previous = (settings.GameLibraryDockSide, settings.GameLibrarySummonCombo, previousPack);
+        try { SettingsService.Update(edit); SetNotice(null); return true; }
+        catch (Exception error)
+        {
+            (settings.GameLibraryDockSide, settings.GameLibrarySummonCombo, settings.GameLibraryCardPack) = previous;
+            SetNotice($"保存失败。{error.Message}");
+            return false;
+        }
+        finally { Refresh(); }
+    }
+
+    // ---- ISettingsGamepad 实现 ----
+
+    public bool IsCapturing { get; private set; }
+    public bool ConsumedBack { get; private set; }
+
+    public void CaptureButtons(GamepadButtons pressed)
+    {
+        if (!IsCapturing || _waitingForRelease) return;
+        var current = App.Main?.Gamepad.Current ?? pressed;
+        if (BitOperations.PopCount((uint)current) >= BitOperations.PopCount((uint)_combo)) _combo = current;
+        GamepadText.Text = GamepadService.Describe(_combo);
+    }
+
+    public void NotifyAllReleased()
+    {
+        if (!IsCapturing) return;
+        if (_waitingForRelease) { _waitingForRelease = false; return; }
+        if (_combo == GamepadButtons.None) return;
+        var combo = _combo;
+        EndCapture();
+        SaveCombo(combo);
+    }
+
+    public void HandleGamepad(GamepadButtons buttons)
+    {
+        ConsumedBack = false;
+        if (!_ready || _busy || IsCapturing || XamlRoot is null) return;
+        EnsureValidCursor();
+
+        // 排序态：方向左右移动卡位，A 确认，B 结束排序（不退出设置页），X 移出卡包
+        if (_reorderingCardId is not null)
+        {
+            if (buttons.HasFlag(GamepadButtons.DPadLeft)) MoveReorderingCard(-1);
+            else if (buttons.HasFlag(GamepadButtons.DPadRight)) MoveReorderingCard(1);
+            else if (buttons.HasFlag(GamepadButtons.A)) ExitReorderMode(playSound: true);
+            else if (buttons.HasFlag(GamepadButtons.B))
+            {
+                ConsumedBack = true;
+                ExitReorderMode(playSound: false);
+            }
+            else if (buttons.HasFlag(GamepadButtons.X))
+            {
+                var id = _reorderingCardId;
+                ExitReorderMode(playSound: false);
+                RemoveCardFromPack(id, fromPackZone: true);
+            }
+            return;
+        }
+
+        if (buttons.HasFlag(GamepadButtons.DPadUp)) MoveRow(-1);
+        else if (buttons.HasFlag(GamepadButtons.DPadDown)) MoveRow(1);
+        else if (buttons.HasFlag(GamepadButtons.DPadLeft)) MoveCol(-1);
+        else if (buttons.HasFlag(GamepadButtons.DPadRight)) MoveCol(1);
+        else if (buttons.HasFlag(GamepadButtons.A)) ActivateCurrent();
+        else if (buttons.HasFlag(GamepadButtons.X)) HandleDeleteShortcut();
+    }
+
+    private void HandleDeleteShortcut()
+    {
+        EnsureValidCursor();
+        if (_items.Count == 0) return;
+        var item = _items[_index];
+        if (item.CardId is null) return;
+        if (item.Zone == NavZone.CardPack)
+            RemoveCardFromPack(item.CardId, fromPackZone: true);
+        else if (item.Zone == NavZone.CardPool)
+            RemoveCardFromPack(item.CardId, fromPackZone: false);
+    }
+
+    private void ActivateCurrent()
+    {
+        EnsureValidCursor();
+        if (_items.Count > 0 && CanFocus(_items[_index].Control)) _items[_index].Activate();
+    }
+
+    // ---- 二维分区导航 ----
+
+    private List<List<(int idx, double x, double y)>> BuildZoneRows(NavZone? filterZone = null)
+    {
+        var rows = new List<List<(int idx, double x, double y)>>();
+        var points = new List<(int idx, double x, double y)>();
+        for (var i = 0; i < _items.Count; i++)
+        {
+            if (filterZone is { } zone && _items[i].Zone != zone) continue;
+            if (!CanFocus(_items[i].Control)) continue;
+            if (!TryCenter(_items[i].Control, out var x, out var y)) continue;
+            points.Add((i, x, y));
+        }
+        points.Sort((a, b) => a.y.CompareTo(b.y));
+
+        const double tol = 28;
+        for (var k = 0; k < points.Count;)
+        {
+            var rowY = points[k].y;
+            var row = new List<(int idx, double x, double y)>();
+            while (k < points.Count && points[k].y - rowY <= tol) row.Add(points[k++]);
+            row.Sort((a, b) => a.x.CompareTo(b.x));
+            rows.Add(row);
+        }
+        return rows;
+    }
+
+    private static (int row, int col) LocateInRows(List<List<(int idx, double x, double y)>> rows, int index)
+    {
+        for (var r = 0; r < rows.Count; r++)
+            for (var c = 0; c < rows[r].Count; c++)
+                if (rows[r][c].idx == index) return (r, c);
+        return (-1, -1);
+    }
+
+    private static (int idx, double x, double y) PickClosestX(List<(int idx, double x, double y)> row, double targetX)
+    {
+        var best = row[0];
+        var bestDist = Math.Abs(row[0].x - targetX);
+        foreach (var item in row)
+        {
+            var dist = Math.Abs(item.x - targetX);
+            if (dist < bestDist) { bestDist = dist; best = item; }
+        }
+        return best;
+    }
+
+    private List<int> CollectPackIndices()
+    {
+        var indices = new List<int>(_packSlots.Count);
+        for (var i = 0; i < _items.Count; i++)
+            if (_items[i].Zone == NavZone.CardPack && CanFocus(_items[i].Control))
+                indices.Add(i);
+        return indices;
+    }
+
+    private void MoveRow(int delta)
+    {
+        if (_items.Count == 0) return;
+        var item = _items[_index];
+        if (item.Zone == NavZone.CardPool)
+        {
+            if (delta < 0) FocusPackSlot(_packSlots.Count / 2);
+            return;
+        }
+
+        var rows = BuildZoneRows(NavZone.Top);
+        var currentX = TryCenter(item.Control, out var x, out _) ? x : 0;
+        if (item.Zone == NavZone.CardPack)
+        {
+            if (delta > 0) SelectGalleryCard(_galleryIndex);
+            else if (rows.Count > 0) SelectControl(_items[PickClosestX(rows[^1], currentX).idx].Control);
+            return;
+        }
+
+        var (row, _) = LocateInRows(rows, _index);
+        if (row < 0) { MoveLinear(delta); return; }
+        var target = row + delta;
+        if (target >= 0 && target < rows.Count)
+            SelectControl(_items[PickClosestX(rows[target], currentX).idx].Control);
+        else if (target == rows.Count)
+            FocusPackSlot(_packSlots.Count / 2);
+    }
+
+    private void MoveCol(int delta)
+    {
+        if (_items.Count == 0) return;
+        var item = _items[_index];
+        if (item.Zone == NavZone.CardPool)
+        {
+            BrowseGallery(delta);
+            return;
+        }
+        if (item.Zone == NavZone.CardPack)
+        {
+            var pack = CollectPackIndices();
+            var index = pack.IndexOf(_index) + delta;
+            if (index >= 0 && index < pack.Count) SelectControl(_items[pack[index]].Control);
+            else if (!_stackCardAssembly && index == pack.Count && delta > 0) SelectGalleryCard(_galleryIndex);
+            return;
+        }
+
+        var rows = BuildZoneRows(NavZone.Top);
+        var (row, column) = LocateInRows(rows, _index);
+        if (row < 0) { MoveLinear(delta); return; }
+        var target = column + delta;
+        if (target >= 0 && target < rows[row].Count)
+            SelectControl(_items[rows[row][target].idx].Control);
+    }
+
+    private void MoveLinear(int delta)
+    {
+        var next = _index + delta;
+        while (next >= 0 && next < _items.Count && !CanFocus(_items[next].Control)) next += delta;
+        if (next < 0 || next >= _items.Count) return;
+        _index = next;
+        FocusCurrent();
+    }
+
+    private bool TryCenter(Control control, out double x, out double y)
+    {
+        x = y = 0;
+        if (control.ActualWidth <= 0 || control.ActualHeight <= 0) return false;
+        try
+        {
+            var rect = control.TransformToVisual(ContentScroll)
+                .TransformBounds(new Rect(0, 0, control.ActualWidth, control.ActualHeight));
+            x = rect.X + rect.Width / 2;
+            y = rect.Y + rect.Height / 2;
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private void SelectControl(Control control)
+    {
+        var idx = _items.FindIndex(item => ReferenceEquals(item.Control, control));
+        if (idx < 0 || !CanFocus(_items[idx].Control)) return;
+        _index = idx;
+        var galleryIndex = _poolSlots.FindIndex(slot => ReferenceEquals(slot.Button, control));
+        if (galleryIndex >= 0 && galleryIndex != _galleryIndex)
+        {
+            _galleryIndex = galleryIndex;
+            UpdateGallerySelection();
+            LayoutCardGallery();
+        }
+        FocusCurrent();
+    }
+
+    private void EnsureValidCursor()
+    {
+        if (_index >= 0 && _index < _items.Count && CanFocus(_items[_index].Control)) return;
+        for (var i = 0; i < _items.Count; i++)
+            if (CanFocus(_items[i].Control)) { _index = i; return; }
+        _index = 0;
+    }
+
+    private void FocusCurrent()
+    {
+        EnsureValidCursor();
+        if (_items.Count == 0) return;
+        var control = _items[_index].Control;
+        FocusRing.HideCurrent(XamlRoot);
+        UpdateCursor(control);
+        EnsureVisible(control);
+        if (control.ActualWidth <= 0)
+        {
+            DispatcherQueue?.TryEnqueue(() =>
+            {
+                if (_ready && _items.Count > 0 && ReferenceEquals(_items[_index].Control, control))
+                {
+                    LayoutPackFanCards();
+                    if (_items[_index].Zone != NavZone.CardPool) _glow?.Show(control);
+                    EnsureVisible(control);
+                }
+            });
+        }
+    }
+
+    private void UpdateCursor(Control? cursor)
+    {
+        NavZone? activeZone = null;
+        foreach (var item in _items)
+        {
+            var on = ReferenceEquals(item.Control, cursor);
+            if (on) activeZone = item.Zone;
+            var reordering = item.Kind == NavItemKind.PackCard &&
+                string.Equals(item.CardId, _reorderingCardId, StringComparison.OrdinalIgnoreCase);
+
+            item.Control.BorderBrush = item.Kind switch
+            {
+                NavItemKind.InlineRow => on ? LauncherPageTheme.Accent : ClearBrush,
+                NavItemKind.AccentButton => on ? LauncherPageTheme.Accent : LauncherPageTheme.AccentBorder,
+                NavItemKind.SubtleButton => on ? LauncherPageTheme.Accent : LauncherPageTheme.Border,
+                NavItemKind.PackCard => on || reordering ? LauncherPageTheme.Accent : (item.IdleBorder ?? PocketRestStroke),
+                NavItemKind.PoolCard => on ? LauncherPageTheme.Accent
+                    : ReferenceEquals(_poolSlots[_galleryIndex].Button, item.Control) ? LauncherPageTheme.AccentBorder
+                    : item.IdleBorder ?? PocketRestStroke,
+                NavItemKind.RecordButton => on || IsCapturing
+                    ? LauncherPageTheme.Accent
+                    : _gamepadConflict ? LauncherPageTheme.Warning : LauncherPageTheme.AccentBorder,
+                NavItemKind.SegmentRadio => on
+                    ? LauncherPageTheme.Accent
+                    : item.Control is RadioButton { IsChecked: true } ? LauncherPageTheme.AccentBorder : ClearBrush,
+                _ => on ? LauncherPageTheme.Accent : ClearBrush
+            };
+
+            if (item.Kind is NavItemKind.PackCard or NavItemKind.PoolCard)
+                item.Control.BorderThickness = new Thickness(reordering ? 2.0 : on ? 1.5 : 1.0);
+        }
+
+        UpdateHeaderHints(activeZone);
+        LayoutPackFanCards();
+
+        if (cursor is not null && activeZone != NavZone.CardPool) _glow?.Show(cursor);
+        else _glow?.Hide();
+    }
+
+    private void UpdateHeaderHints(NavZone? activeZone)
+    {
+        if (LibraryHeader is null) return;
+        LibraryHeader.Hints = _reorderingCardId is not null
+            ? "DPAD:调序|A:确认|X:移出|B:完成"
+            : activeZone switch
+            {
+                NavZone.CardPack => "DPAD:选择|A:排序|X:移出|B:返回",
+                NavZone.CardPool => "DPAD:选择|A:加入卡包|B:返回",
+                _ => "DPAD:选择|A:切换|B:返回"
+            };
+    }
+
+    private void EnsureVisible(Control control)
+    {
+        try
+        {
+            if (_items.Count > 0 && ReferenceEquals(control, _items[0].Control))
+            {
+                ContentScroll.ChangeView(null, 0, null);
+                return;
+            }
+            SelectionGlow.ScrollIntoView(ContentScroll, control, topMargin: 44);
+        }
+        catch { }
+    }
+
+    private static bool CanFocus(Control control) => control.IsEnabled && control.Visibility == Visibility.Visible;
+
+    private static void PlaySelectSound()
+    {
+        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
+    }
+
+    private void SetNotice(string? message)
+    {
+        Notice.Text = message ?? "";
+        NoticeBanner.Visibility = string.IsNullOrWhiteSpace(message) ? Visibility.Collapsed : Visibility.Visible;
+    }
+}

@@ -84,6 +84,21 @@ public static class DropImportService
         return string.IsNullOrEmpty(target) ? null : target;
     }
 
+    internal static string? ReadShortcutArguments(string path)
+    {
+        object? instance = null;
+        try
+        {
+            instance = new ShellLink();
+            ((IPersistFile)instance).Load(path, 0);
+            var arguments = new System.Text.StringBuilder(32768);
+            ((IShellLinkW)instance).GetArguments(arguments, arguments.Capacity);
+            return arguments.ToString();
+        }
+        catch { return null; }
+        finally { if (instance is not null) Marshal.FinalReleaseComObject(instance); }
+    }
+
     [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
     private class ShellLink { }
 

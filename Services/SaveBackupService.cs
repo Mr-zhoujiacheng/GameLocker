@@ -14,6 +14,23 @@ public sealed record SaveBackupVersion(string Location, string FileName, DateTim
 public sealed record SaveRestoreRequest(string GameName, string SourceName, IReadOnlyList<SaveBackupVersion> Versions);
 public sealed record SaveRestoreChoice(SaveBackupVersion Version, bool RestartGame);
 
+public sealed record LibrarySaveRecord(
+    string FileName,
+    string Location,
+    DateTime Created,
+    long Size,
+    bool IsCloud,
+    CloudProvider? Provider,
+    string SourceLabel,
+    string? CloudFolder,
+    string? Trigger,
+    string? Method,
+    int? FileCount);
+
+public sealed record LibrarySaveBackupResult(string Summary, LibrarySaveRecord Record);
+
+public sealed record LibraryCloudListResult(IReadOnlyList<LibrarySaveRecord> Items, string? Warning);
+
 /// <summary>
 /// 游戏存档小组件服务：点磁贴 / A 键 → 定位当前正在玩的游戏的存档 → 打包为 zip；
 /// Y 键 / 长按 → 把用户选定的备份版本解压覆盖回游戏本地存档（见 Sync）。
@@ -73,6 +90,394 @@ public static class SaveBackupService
             return;
         }
         _ = SyncAsync(item);
+    }
+
+    internal static string LibraryLocalBackupRoot()
+    {
+        var configured = SettingsService.Current.GameLibraryBackupFolder;
+        return string.IsNullOrWhiteSpace(configured) ? DefaultBackupsDir : configured;
+    }
+
+    internal static string LibraryGameSaveKey(GameLibraryEntry game) =>
+        Sanitize(string.IsNullOrWhiteSpace(game.Name) ? game.DisplayName : game.Name);
+
+    internal static string[] LibraryGameCandidateKeys(GameLibraryEntry game)
+    {
+        var list = new List<string>();
+        void Add(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return;
+            var key = Sanitize(raw);
+            if (!list.Contains(key, StringComparer.OrdinalIgnoreCase)) list.Add(key);
+        }
+        Add(game.Name);
+        Add(game.DisplayName);
+        Add(game.Metadata?.OriginalName);
+        if (!string.IsNullOrWhiteSpace(game.Executable))
+            Add(Path.GetFileNameWithoutExtension(game.Executable));
+        if (list.Count == 0) list.Add("未命名游戏");
+        return list.ToArray();
+    }
+
+    internal static string LibraryBackupDirectory(GameLibraryEntry game) =>
+        Path.Combine(LibraryLocalBackupRoot(), LibraryGameSaveKey(game));
+
+    internal static async Task<SaveLocation> ResolveLibrarySaveLocationAsync(GameLibraryEntry game, Action<string>? onProgress = null)
+    {
+        if (game.Profile.SaveDirectory is { Length: > 0 } manual)
+        {
+            if (!Path.IsPathFullyQualified(manual) || !Directory.Exists(manual)
+                || string.Equals(Path.TrimEndingDirectorySeparator(manual), Path.GetPathRoot(manual), StringComparison.OrdinalIgnoreCase))
+                throw new IOException("指定的游戏存档目录无效或不存在");
+            return new SaveLocation([manual], "自定义目录");
+        }
+
+        await SaveManifest.EnsureLoadedAsync(onProgress);
+        var exeName = string.IsNullOrWhiteSpace(game.Executable) ? null : Path.GetFileNameWithoutExtension(game.Executable);
+        long? steamAppId = string.Equals(game.Platform, "Steam", StringComparison.OrdinalIgnoreCase)
+            && long.TryParse(game.PlatformId, out var parsedId) ? parsedId : null;
+        return await Task.Run(() => SavePathResolver.Resolve(
+            game.Executable,
+            game.Name,
+            exeName,
+            game.InstallDirectory,
+            steamAppId,
+            [game.Metadata?.OriginalName, game.DisplayName]));
+    }
+
+    internal static IReadOnlyList<LibrarySaveRecord> ListLibraryLocalBackups(GameLibraryEntry game)
+    {
+        var roots = new List<string>();
+        void AddRoot(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return;
+            try
+            {
+                var full = Path.GetFullPath(path).TrimEnd('\\', '/');
+                if (!roots.Contains(full, StringComparer.OrdinalIgnoreCase)) roots.Add(full);
+            }
+            catch { }
+        }
+        AddRoot(LibraryLocalBackupRoot());
+        AddRoot(DefaultBackupsDir);
+        AddRoot(game.Profile.BackupDirectory);
+
+        var keys = LibraryGameCandidateKeys(game);
+        var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var results = new List<LibrarySaveRecord>();
+
+        void ScanFolder(string dir, string prefix)
+        {
+            if (!Directory.Exists(dir)) return;
+            try
+            {
+                foreach (var path in Directory.EnumerateFiles(dir, "*.zip"))
+                {
+                    var full = Path.GetFullPath(path);
+                    if (!seenFiles.Add(full)) continue;
+                    var name = Path.GetFileName(full);
+                    if (!IsBackupFile(name, prefix)) continue;
+                    var fi = new FileInfo(full);
+                    var created = BackupCreated(name, prefix, fi.LastWriteTime);
+                    var (trigger, method, fileCount) = ReadMeta(dir, Path.GetFileNameWithoutExtension(name));
+                    results.Add(new LibrarySaveRecord(
+                        FileName: name,
+                        Location: full,
+                        Created: created,
+                        Size: fi.Length,
+                        IsCloud: false,
+                        Provider: null,
+                        SourceLabel: "本地",
+                        CloudFolder: null,
+                        Trigger: trigger,
+                        Method: method,
+                        FileCount: fileCount));
+                }
+            }
+            catch { }
+        }
+
+        foreach (var root in roots)
+        {
+            foreach (var key in keys)
+                ScanFolder(Path.Combine(root, key), key);
+            ScanFolder(Path.Combine(root, "game-library", game.Id.ToString("N")), "backup");
+        }
+
+        return results.OrderByDescending(r => r.Created).ToArray();
+    }
+
+    internal static async Task<LibraryCloudListResult> ListLibraryCloudBackupsAsync(GameLibraryEntry game, CancellationToken ct = default)
+    {
+        var settings = SettingsService.Current;
+        var providers = settings.CloudProvider == CloudProvider.Baidu
+            ? new[] { CloudProvider.Baidu, CloudProvider.Tianyi }
+            : new[] { CloudProvider.Tianyi, CloudProvider.Baidu };
+
+        var keys = LibraryGameCandidateKeys(game).Take(3).ToArray();
+        var results = new List<LibrarySaveRecord>();
+        var seenHrefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string? warning = null;
+
+        foreach (var provider in providers)
+        {
+            ct.ThrowIfCancellationRequested();
+            var session = CloudBackupProvider.TryCaptureSession(provider);
+            if (session is null) continue;
+            var root = Sanitize(session.RootFolder);
+            foreach (var key in keys)
+            {
+                ct.ThrowIfCancellationRequested();
+                var folder = $"{root}/{key}";
+                try
+                {
+                    var list = await CloudBackupProvider.ListAsync(session, folder).WaitAsync(ct);
+                    foreach (var entry in list)
+                    {
+                        if (!IsBackupFile(entry.Name, key)) continue;
+                        var dedupKey = $"{provider}:{entry.Href}";
+                        if (!seenHrefs.Add(dedupKey)) continue;
+                        var created = BackupCreated(entry.Name, key, entry.Modified.LocalDateTime);
+                        results.Add(new LibrarySaveRecord(
+                            FileName: entry.Name,
+                            Location: entry.Href,
+                            Created: created,
+                            Size: entry.Size,
+                            IsCloud: true,
+                            Provider: provider,
+                            SourceLabel: $"云端 · {session.DisplayName}",
+                            CloudFolder: folder,
+                            Trigger: null,
+                            Method: null,
+                            FileCount: null));
+                    }
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception ex) when (IsMissingCloudFolder(ex))
+                {
+                    // 该游戏尚未在云端创建目录，静默跳过
+                }
+                catch (Exception ex)
+                {
+                    DebugLog.Write($"[游戏库] 读取{session.DisplayName}存档列表失败({folder})：{ex.Message}");
+                    if (provider == settings.CloudProvider && warning is null)
+                        warning = $"{session.DisplayName}存档列表读取失败：{ex.Message}";
+                }
+            }
+        }
+
+        return new LibraryCloudListResult(results.OrderByDescending(r => r.Created).ToArray(), warning);
+    }
+
+    private static bool IsMissingCloudFolder(Exception ex)
+    {
+        var msg = ex.Message ?? "";
+        return msg.Contains("不存在", StringComparison.OrdinalIgnoreCase)
+            || msg.Contains("not found", StringComparison.OrdinalIgnoreCase)
+            || msg.Contains("404", StringComparison.OrdinalIgnoreCase)
+            || msg.Contains("FileNotFound", StringComparison.OrdinalIgnoreCase)
+            || msg.Contains("errno=-9", StringComparison.OrdinalIgnoreCase)
+            || msg.Contains("errno\":-9", StringComparison.OrdinalIgnoreCase)
+            || msg.Contains("目录为空", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static Task<LibrarySaveBackupResult> BackupLibraryGameAsync(
+        GameLibraryEntry game,
+        bool isAuto = false,
+        Action<string>? onProgress = null) => RunLibrarySaveOperationAsync(async () =>
+    {
+        onProgress?.Invoke("定位中…");
+        var location = await ResolveLibrarySaveLocationAsync(game, onProgress);
+        if (location.Paths.Count == 0)
+            throw new IOException("未找到存档，请在设置中指定目录");
+
+        var settings = SettingsService.Current;
+        var keep = settings.GameLibraryBackupKeep <= 0 ? 5 : settings.GameLibraryBackupKeep;
+        var gameKey = LibraryGameSaveKey(game);
+        var stamp = DateTime.Now;
+        var baseName = $"{gameKey}-{stamp:yyyyMMdd-HHmmss-fffffff}";
+        var fileName = baseName + ".zip";
+        var trigger = isAuto ? "auto" : "manual";
+
+        if (settings.GameLibraryBackupMode == BackupMode.Cloud)
+        {
+            var session = CloudBackupProvider.CaptureSession();
+            var root = Sanitize(session.RootFolder);
+            var folder = $"{root}/{gameKey}";
+            var tmpDir = Path.Combine(DefaultBackupsDir, "_tmp");
+            var tmpZip = Path.Combine(tmpDir, fileName);
+            try
+            {
+                onProgress?.Invoke("准备云端…");
+                await CloudBackupProvider.EnsureFolderAsync(session, folder);
+
+                onProgress?.Invoke("打包中…");
+                Directory.CreateDirectory(tmpDir);
+                var (bytes, fileCount) = await Task.Run(() => PackWithCount(location.Paths, tmpZip));
+
+                onProgress?.Invoke("上传中…");
+                await CloudBackupProvider.UploadAsync(session, folder, fileName, tmpZip);
+
+                onProgress?.Invoke("整理中…");
+                var uploadedHref = folder + "/" + fileName;
+                try
+                {
+                    var list = await CloudBackupProvider.ListAsync(session, folder);
+                    var matched = list.FirstOrDefault(e => string.Equals(e.Name, fileName, StringComparison.OrdinalIgnoreCase));
+                    if (matched is not null) uploadedHref = matched.Href;
+                    foreach (var old in list.Where(e => IsBackupFile(e.Name, gameKey))
+                        .OrderByDescending(e => e.Modified).Skip(keep))
+                    {
+                        try { await CloudBackupProvider.DeleteAsync(session, folder, old.Href); }
+                        catch { }
+                    }
+                }
+                catch { }
+
+                var record = new LibrarySaveRecord(
+                    FileName: fileName,
+                    Location: uploadedHref,
+                    Created: stamp,
+                    Size: bytes,
+                    IsCloud: true,
+                    Provider: session.Provider,
+                    SourceLabel: $"云端 · {session.DisplayName}",
+                    CloudFolder: folder,
+                    Trigger: trigger,
+                    Method: location.Method,
+                    FileCount: fileCount);
+                return new LibrarySaveBackupResult($"已备份到{session.DisplayName}（{FormatSize(bytes)}）", record);
+            }
+            finally
+            {
+                try { if (File.Exists(tmpZip)) File.Delete(tmpZip); } catch { }
+            }
+        }
+
+        onProgress?.Invoke("打包中…");
+        var dir = Path.Combine(LibraryLocalBackupRoot(), gameKey);
+        Directory.CreateDirectory(dir);
+        var zipPath = Path.Combine(dir, fileName);
+        var (localBytes, localCount) = await Task.Run(() => PackWithCount(location.Paths, zipPath));
+        SaveMeta(dir, baseName, location, localBytes, localCount, trigger);
+        Prune(dir, keep, gameKey);
+
+        var localRecord = new LibrarySaveRecord(
+            FileName: fileName,
+            Location: zipPath,
+            Created: stamp,
+            Size: localBytes,
+            IsCloud: false,
+            Provider: null,
+            SourceLabel: "本地",
+            CloudFolder: null,
+            Trigger: trigger,
+            Method: location.Method,
+            FileCount: localCount);
+        return new LibrarySaveBackupResult($"已备份到本地（{FormatSize(localBytes)}）", localRecord);
+    });
+
+    internal static Task<int> RestoreLibraryGameAsync(
+        GameLibraryEntry game,
+        LibrarySaveRecord record,
+        Action<string>? onProgress = null) => RunLibrarySaveOperationAsync(async () =>
+    {
+        onProgress?.Invoke("定位中…");
+        var location = await ResolveLibrarySaveLocationAsync(game, onProgress);
+        if (location.Paths.Count == 0)
+            throw new IOException("未找到存档，请在设置中指定目录");
+
+        void EnsureStopped()
+        {
+            if (LaunchService.IsLibraryGameRunning(game))
+                throw new IOException("请先退出游戏再还原");
+        }
+        EnsureStopped();
+
+        if (record.IsCloud)
+        {
+            var provider = record.Provider ?? SettingsService.Current.CloudProvider;
+            var session = CloudBackupProvider.CaptureSession(provider);
+            var tmpDir = Path.Combine(DefaultBackupsDir, "_tmp");
+            Directory.CreateDirectory(tmpDir);
+            var tmpZip = Path.Combine(tmpDir, Guid.NewGuid().ToString("N") + ".zip");
+            try
+            {
+                onProgress?.Invoke("下载中…");
+                await CloudBackupProvider.DownloadAsync(session, record.Location, tmpZip);
+                onProgress?.Invoke("还原中…");
+                return await Task.Run(() => RestoreSafely(location.Paths, tmpZip, "", ensureStopped: EnsureStopped));
+            }
+            finally
+            {
+                try { if (File.Exists(tmpZip)) File.Delete(tmpZip); } catch { }
+            }
+        }
+
+        if (!File.Exists(record.Location))
+            throw new IOException("所选本地存档文件已不存在");
+        onProgress?.Invoke("还原中…");
+        return await Task.Run(() => RestoreSafely(location.Paths, record.Location, "", ensureStopped: EnsureStopped));
+    });
+
+    internal static Task DeleteLibraryBackupAsync(LibrarySaveRecord record) => RunLibrarySaveOperationAsync(async () =>
+    {
+        if (record.IsCloud)
+        {
+            var provider = record.Provider ?? SettingsService.Current.CloudProvider;
+            var session = CloudBackupProvider.CaptureSession(provider);
+            var folder = record.CloudFolder ?? $"{Sanitize(session.RootFolder)}";
+            await CloudBackupProvider.DeleteAsync(session, folder, record.Location);
+            return true;
+        }
+
+        await Task.Run(() =>
+        {
+            if (File.Exists(record.Location))
+                File.Delete(record.Location);
+            var dir = Path.GetDirectoryName(record.Location);
+            var baseName = Path.GetFileNameWithoutExtension(record.Location);
+            if (!string.IsNullOrEmpty(dir) && !string.IsNullOrEmpty(baseName))
+            {
+                var meta = Path.Combine(dir, baseName + ".meta.json");
+                if (File.Exists(meta))
+                {
+                    try { File.Delete(meta); } catch { }
+                }
+            }
+        });
+        return true;
+    });
+
+    internal static string FormatSize(long bytes) => bytes switch
+    {
+        >= 1024L * 1024 * 1024 => $"{bytes / 1024d / 1024d / 1024d:0.##} GB",
+        >= 1024L * 1024 => $"{bytes / 1024d / 1024d:0.##} MB",
+        >= 1024L => $"{bytes / 1024d:0.#} KB",
+        _ => $"{Math.Max(0, bytes)} B"
+    };
+
+    private static async Task<T> RunLibrarySaveOperationAsync<T>(Func<Task<T>> operation)
+    {
+        if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0) throw new IOException("正在处理其他存档任务，请稍候");
+        try { return await operation(); }
+        finally { Interlocked.Exchange(ref _busy, 0); }
+    }
+
+    private static (string? Trigger, string? Method, int? FileCount) ReadMeta(string dir, string baseName)
+    {
+        var metaPath = Path.Combine(dir, baseName + ".meta.json");
+        if (!File.Exists(metaPath)) return (null, null, null);
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllBytes(metaPath));
+            var root = doc.RootElement;
+            var trigger = root.TryGetProperty("trigger", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
+            var method = root.TryGetProperty("method", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() : null;
+            int? count = root.TryGetProperty("fileCount", out var c) && c.TryGetInt32(out var n) ? n : null;
+            return (trigger, method, count);
+        }
+        catch { return (null, null, null); }
     }
 
     private static async Task ActivateAsync(LaunchItem item)
@@ -428,15 +833,17 @@ public static class SaveBackupService
         }
     }
 
-    private static int RestoreSafely(IReadOnlyList<string> sources, string zipPath, string exeName, bool allowRunning = false)
+    private static int RestoreSafely(IReadOnlyList<string> sources, string zipPath, string exeName, bool allowRunning = false,
+        Action? ensureStopped = null)
     {
-        if (!allowRunning) EnsureGameStopped(exeName);
+        void CheckStopped() { if (ensureStopped is not null) ensureStopped(); else if (!allowRunning) EnsureGameStopped(exeName); }
+        CheckStopped();
         var dir = Path.Combine(DefaultBackupsDir, "_before-restore");
         Directory.CreateDirectory(dir);
         var snapshot = Path.Combine(dir, DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N") + ".zip");
         Pack(sources, snapshot);
         Report($"恢复前已保留本地快照：{snapshot}");
-        if (!allowRunning) EnsureGameStopped(exeName);
+        CheckStopped();
         try { return Restore(sources, zipPath); }
         catch (Exception ex) { throw new IOException($"恢复未完成：{ex.Message}。原存档快照：{snapshot}", ex); }
     }
@@ -507,15 +914,18 @@ public static class SaveBackupService
     // ---- 打包 ----
 
     /// <summary>把各存档目录打包：以源目录名为包内前缀保留相对结构；返回 zip 字节数</summary>
-    private static long Pack(IReadOnlyList<string> sources, string zipPath)
+    private static long Pack(IReadOnlyList<string> sources, string zipPath) => PackWithCount(sources, zipPath).Bytes;
+
+    /// <summary>把各存档目录打包：以源目录名为包内前缀保留相对结构；返回 zip 字节数与文件数</summary>
+    private static (long Bytes, int FileCount) PackWithCount(IReadOnlyList<string> sources, string zipPath)
     {
         var partial = zipPath + "." + Guid.NewGuid().ToString("N") + ".partial";
         try
         {
+            var fileCount = 0;
             using (var zip = ZipFile.Open(partial, ZipArchiveMode.Create))
             {
                 var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                var fileCount = 0;
                 foreach (var src in sources)
                 {
                     var root = Path.GetFullPath(src).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
@@ -526,7 +936,7 @@ public static class SaveBackupService
                 if (fileCount == 0) throw new IOException("没有可备份的存档文件");
             }
             File.Move(partial, zipPath);
-            return new FileInfo(zipPath).Length;
+            return (new FileInfo(zipPath).Length, fileCount);
         }
         finally
         {
@@ -556,8 +966,8 @@ public static class SaveBackupService
         return count;
     }
 
-    /// <summary>写一份与 zip 同名的 meta.json：命中方式、源路径、字节数、时间</summary>
-    private static void SaveMeta(string dir, string baseName, SaveLocation location, long bytes)
+    /// <summary>写一份与 zip 同名的 meta.json：命中方式、源路径、字节数、文件数、触发方式、时间</summary>
+    private static void SaveMeta(string dir, string baseName, SaveLocation location, long bytes, int? fileCount = null, string? trigger = null)
     {
         try
         {
@@ -566,6 +976,8 @@ public static class SaveBackupService
                 method = location.Method,
                 sources = location.Paths,
                 bytes,
+                fileCount,
+                trigger,
                 time = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")
             };
             File.WriteAllText(Path.Combine(dir, baseName + ".meta.json"), JsonSerializer.Serialize(meta));

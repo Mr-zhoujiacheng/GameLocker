@@ -123,6 +123,8 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         AddCycle("顶栏主题", "深色/浅色/纯色/渐变/高透；始终保持左右渐变透明", "\uE793",
             DockThemes.Names, Math.Clamp(s.StatusBarTheme, 0, DockThemes.All.Length - 1),
             v => SettingsService.Update(x => x.StatusBarTheme = v));
+        AddToggle("跟随窗口边缘染色", "前台应用最大化时取色，取不到时使用原底色", "\uE790",
+            s.StatusBarFollowWindowColor, v => SettingsService.Update(x => x.StatusBarFollowWindowColor = v));
 
         AddToggle("控制中心", "打开用本程序控制中心；关闭改用 Windows 自带控制中心（Win+A）", "\uE713",
             s.StatusBarCustomControlCenter, v => SettingsService.Update(x => x.StatusBarCustomControlCenter = v));

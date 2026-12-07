@@ -57,10 +57,15 @@ public sealed partial class SettingsHeader : UserControl
         SubtitleText.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    internal void ApplyTitleFont(FontFamily font) => TitleText.FontFamily = font;
+    internal void ApplyTypography(TileTheme theme, FontFamily headingFont)
+    {
+        TitleText.FontFamily = headingFont;
+        HintBar.ApplyTypography(theme);
+    }
 
     internal void ApplyPanelStyle(TileTheme theme)
     {
+        MechaHeaderRule.Visibility = theme == TileTheme.MechaWorkshop ? Visibility.Visible : Visibility.Collapsed;
         if (theme is TileTheme.MechaWorkshop or TileTheme.PixelArcade || LauncherAppearance.UsesSharedPanelMaterial(theme))
         {
             Background = LauncherPageTheme.Header;

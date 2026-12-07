@@ -101,11 +101,18 @@ public static partial class LosslessScalingService
             ? value : value with { Status = null, Confirmed = false };
     }
 
-    private static async Task<ScaleResult> ActivateOptiScalerAsync(LaunchItem item)
+    private static async Task<ScaleResult> ActivateOptiScalerAsync(LaunchItem item, Func<IntPtr, bool>? acceptsTarget)
     {
         OptiFailureReason = "";
         if (IsOptiScalerRunning)
         {
+            if (acceptsTarget is not null)
+            {
+                ForegroundWatcherService.RefreshFrameGenTarget();
+                var candidate = ForegroundWatcherService.FrameGenTargetWindow;
+                GetWindowThreadProcessId(candidate, out var pid);
+                if (!acceptsTarget(candidate) || (int)pid != ActiveOptiSession?.GamePid) return ScaleResult.NoGame;
+            }
             try
             {
                 await OptiHost.StopAsync();
@@ -147,6 +154,7 @@ public static partial class LosslessScalingService
             ForegroundWatcherService.RefreshFrameGenTarget();
             var target = ForegroundWatcherService.FrameGenTargetWindow;
             if (target == 0 || !IsWindow(target) || !IsWindowVisible(target) || IsIconic(target)) return ScaleResult.NoGame;
+            if (acceptsTarget is not null && !acceptsTarget(target)) return ScaleResult.NoGame;
             GetWindowThreadProcessId(target, out var targetPid);
             try
             {
@@ -165,6 +173,7 @@ public static partial class LosslessScalingService
                 await Task.Delay(150, start.Token);
             }
             if (GetForegroundWindow() != target) return ScaleResult.FocusFailed;
+            if (acceptsTarget is not null && !acceptsTarget(target)) return ScaleResult.NoGame;
 
             try { OptiCaptureMenuLocalization.Apply(directory, item.OptiCaptureMenuLanguage); }
             catch (Exception ex) { DebugLog.Write($"OptiScaler menu language: {ex}"); }

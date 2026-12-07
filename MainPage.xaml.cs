@@ -940,6 +940,7 @@ public sealed partial class MainPage : Page
             WallpaperOverlay, FileTransferOverlay, SearchOverlay })
             LauncherPageTheme.ApplyPopup(overlay);
         LauncherPageTheme.ApplyPopup(DownloadSetupPanel, card: false);
+        GameThemeVisuals.ApplyTypography(DownloadRunningPanel, SettingsService.Current.TileTheme);
     }
 
     private void ResumePageWork()
@@ -2463,12 +2464,10 @@ public sealed partial class MainPage : Page
     /// <summary>收起时扇形卡牌区高度</summary>
     private const double DrawerFanHeight = 240;
     /// <summary>参考 DropShelf FanPanel：中心间距上限 / 每张倾斜角 / 两侧下沉 / 选中上提 / 选中放大 / 邻居让位</summary>
-    private const double DrawerFanMaxSpacing = FanCardStyle.MaxSpacing;
     private const double DrawerFanTilt = FanCardStyle.Tilt;
     private const double DrawerFanEdgeDrop = FanCardStyle.EdgeDrop;
     private const double DrawerFanLift = 60;
     private const double DrawerFanHotScale = FanCardStyle.HotScale;
-    private const double DrawerFanPush = FanCardStyle.Push;
     /// <summary>卡牌常态顶边（卡底伸出可见区，下面由画布裁掉）</summary>
     private const double DrawerFanRestTop = DrawerFanHeight - FanCardStyle.ExposedHeight;
     private const double DrawerCardHeight = FanCardStyle.Height;
@@ -2662,24 +2661,8 @@ public sealed partial class MainPage : Page
 
         var n = drawers.Count;
         var slots = n + 1; // 末尾固定一张"添加卡牌"
-        var cardW = Math.Clamp(avail * 0.23, 150, 200);
-        var mid = (slots - 1) / 2.0;
-        // 卡片绕底边旋转会让最外侧卡的顶角向外探出，选中卡还会放大；
-        // 两侧按最大倾斜角 + 放大余量留白，否则抽屉1/添加卡的两边会被画布裁掉
-        var maxTilt = Math.Abs(mid) * DrawerFanTilt * Math.PI / 180;
-        var side = Math.Clamp(
-            DrawerCardHeight * Math.Sin(maxTilt) + cardW * (DrawerFanHotScale - 1) / 2 + 12,
-            12, 76);
-        var usable = Math.Max(120, avail - side * 2);
-        // 参考 DropShelf：中心间距最多 98px，卡多时继续叠压，整手牌始终居中
-        var step = slots > 1
-            ? Math.Clamp((usable - cardW) / (slots - 1), 0, DrawerFanMaxSpacing)
-            : 0;
-        var totalW = step * Math.Max(0, slots - 1) + cardW;
-        var startX = side + Math.Max(0, (usable - totalW) / 2);
-        // 中间高、两侧低：两侧最多下沉 34px
-        double RestY(int slot) => DrawerFanRestTop
-            + (mid > 0 ? Math.Pow(Math.Abs(slot - mid) / mid, 2) * DrawerFanEdgeDrop : 0);
+        var cardW = FanCardStyle.CardWidth(avail);
+        var track = FanCardStyle.Arrange(avail, cardW, DrawerCardHeight, slots);
         // 只显示卡片的上半部分，下半部分裁掉，形成"从窗口底边插出来"的牌堆
         canvas.Clip = new RectangleGeometry
         {
@@ -2690,8 +2673,8 @@ public sealed partial class MainPage : Page
         {
             var idx = i;
             var card = BuildDrawerCard(drawers[i], idx, cardW, DrawerCardHeight, accent);
-            Canvas.SetLeft(card, startX + idx * step);
-            Canvas.SetTop(card, RestY(idx));
+            Canvas.SetLeft(card, track.Left(idx));
+            Canvas.SetTop(card, DrawerFanRestTop + track.Drop(idx));
             card.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 1);
             var group = new TransformGroup();
             group.Children.Add(new ScaleTransform());
@@ -2705,8 +2688,8 @@ public sealed partial class MainPage : Page
 
         // 末尾固定一张"添加卡牌"，触发即新增一个抽屉
         var addCard = BuildDrawerAddCard(cardW, DrawerCardHeight);
-        Canvas.SetLeft(addCard, startX + n * step);
-        Canvas.SetTop(addCard, RestY(n));
+        Canvas.SetLeft(addCard, track.Left(n));
+        Canvas.SetTop(addCard, DrawerFanRestTop + track.Drop(n));
         addCard.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 1);
         var addGroup = new TransformGroup();
         addGroup.Children.Add(new ScaleTransform());
@@ -2824,8 +2807,7 @@ public sealed partial class MainPage : Page
             var hot = i == hotIndex;
             var restY = mid > 0 ? Math.Pow(Math.Abs(i - mid) / mid, 2) * DrawerFanEdgeDrop : 0;
             // 相邻卡向两侧让开，越远让得越少
-            var push = hotIndex < 0 || hot ? 0
-                : Math.Sign(i - hotIndex) * Math.Max(0, 3 - Math.Abs(i - hotIndex)) / 3.0 * DrawerFanPush;
+            var push = FanCardStyle.NeighborPush(i, hotIndex);
             EasingFunctionBase ease = hot ? liftEase : moveEase;
             Anim(scale, "ScaleX", hot ? DrawerFanHotScale : 1, ease);
             Anim(scale, "ScaleY", hot ? DrawerFanHotScale : 1, ease);
@@ -5814,6 +5796,8 @@ public sealed partial class MainPage : Page
             };
             foreach (var value in values) combo.Items.Add(value);
             combo.SelectedIndex = 0;
+            combo.DropDownOpened += (_, _) => _perfOpenCombo = combo;
+            combo.DropDownClosed += OnPerformanceComboClosed;
             return combo;
         }
         // 紧凑开关：34×18 胶囊 + 12px 圆点，替代默认的大号 ToggleSwitch

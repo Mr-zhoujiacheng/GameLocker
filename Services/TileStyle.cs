@@ -136,12 +136,14 @@ public static class TileStyle
         var fill = ThemeTileFill(theme, accent, settings);
         var glass = settings?.GlassEffect != false;
         if (!glass && (LauncherAppearance.IsGameTheme(theme) || theme == TileTheme.NightVoyage)) return fill;
+        Color? backing = !glass && theme == TileTheme.NeonCyber
+            ? LauncherAppearance.PanelMaterial(theme, settings).Bottom : null;
         foreach (var stop in fill.GradientStops)
         {
             var color = stop.Color;
             var alpha = glass ? Math.Min(color.A, LauncherAppearance.GlassCardAlpha) : (byte)255;
-            if (!glass && theme == TileTheme.NeonCyber)
-                color = LauncherAppearance.CompositeLayer(color, LauncherAppearance.BackgroundColor(settings!));
+            if (backing is { } solid)
+                color = LauncherAppearance.CompositeLayer(color, solid);
             stop.Color = Color.FromArgb(alpha, color.R, color.G, color.B);
         }
         return fill;
@@ -149,6 +151,10 @@ public static class TileStyle
 
     private static LinearGradientBrush ThemeTileFill(TileTheme theme, Color accent, AppSettings? settings)
     {
+        if (theme == TileTheme.NeonCyber)
+            return AngledFill(Mix(Color.FromArgb(0x62, 209, 211, 214), accent, 0.16),
+                Mix(Color.FromArgb(0x4A, 118, 120, 123), accent, 0.11),
+                Color.FromArgb(0x34, 81, 83, 86));
         if (theme == TileTheme.WarmPaper)
             return AngledFill(Mix(Color.FromArgb(0xF1, 255, 251, 242), accent, 0.18),
                 Mix(Color.FromArgb(0xE8, 250, 243, 229), accent, 0.055),
@@ -185,9 +191,9 @@ public static class TileStyle
         if (theme == TileTheme.MechaWorkshop)
         {
             var armorAlpha = glass ? (byte)0xD8 : (byte)0xFC;
-            var lightPlate = Tint(Mix(Color.FromArgb(armorAlpha, 34, 55, 73), accent, 0.12));
-            var armor = Tint(Mix(Color.FromArgb(armorAlpha, 18, 34, 49), accent, 0.08));
-            var bevel = Tint(Color.FromArgb(armorAlpha, 11, 24, 37));
+            var lightPlate = Tint(Mix(Color.FromArgb(armorAlpha, 171, 54, 44), accent, 0.06));
+            var armor = Tint(Mix(Color.FromArgb(armorAlpha, 107, 36, 37), accent, 0.06));
+            var bevel = Tint(Color.FromArgb(armorAlpha, 56, 25, 29));
             return AngledFill(lightPlate, armor, bevel);
         }
         if (theme == TileTheme.PixelArcade)
@@ -276,7 +282,7 @@ public static class TileStyle
     private static Color ThemedBackdropColor()
     {
         var settings = SettingsService.Current;
-        if (settings.GlassEffect)
+        if (LauncherPageTheme.UsesWindowSurface(settings))
         {
             var stops = LauncherPageTheme.WorkSurface.GradientStops;
             var midpoint = Mix(stops[0].Color, stops[1].Color, 0.5);
@@ -303,9 +309,12 @@ public static class TileStyle
 
     internal static readonly Color HomeFocusKeyline = Color.FromArgb(255, 24, 25, 30);
 
-    public static Color EditMarkColor(byte alpha = 255) => IsPaperTheme
-        ? Color.FromArgb(alpha, 20, 96, 133)
-        : Color.FromArgb(alpha, 76, 194, 255);
+    public static Color EditMarkColor(byte alpha = 255) => SettingsService.Current.TileTheme switch
+    {
+        TileTheme.NeonCyber => Color.FromArgb(alpha, 186, 192, 198),
+        TileTheme.WarmPaper => Color.FromArgb(alpha, 20, 96, 133),
+        _ => Color.FromArgb(alpha, 76, 194, 255)
+    };
 
     public static Color EditGrabColor => IsPaperTheme
         ? Color.FromArgb(255, 147, 87, 26)
@@ -317,8 +326,8 @@ public static class TileStyle
 
     public static Color DrawerAccentFor(Color accent) => SettingsService.Current.TileTheme switch
     {
-        TileTheme.MechaWorkshop => Mix(Color.FromArgb(255, 88, 130, 153), accent, 0.22),
-        TileTheme.NeonCyber => accent,
+        TileTheme.MechaWorkshop => Mix(Color.FromArgb(255, 158, 69, 60), accent, 0.12),
+        TileTheme.NeonCyber => Mix(Color.FromArgb(255, 82, 84, 87), accent, 0.23),
         TileTheme.WarmPaper => Mix(Color.FromArgb(255, 165, 111, 70), accent, 0.18),
         TileTheme.NightVoyage => Mix(Color.FromArgb(255, 49, 59, 76), accent, 0.14),
         TileTheme.SilverMist => Mix(Color.FromArgb(255, 112, 131, 151), accent, 0.15),
@@ -336,8 +345,8 @@ public static class TileStyle
 
     public static Color TileBorderColorFor(TileTheme theme, Color? accent) => theme switch
     {
-        TileTheme.MechaWorkshop => Color.FromArgb(0xB8, 75, 96, 106),
-        TileTheme.NeonCyber => Mix(Color.FromArgb(0x80, 237, 247, 255), accent ?? Microsoft.UI.Colors.White, 0.32),
+        TileTheme.MechaWorkshop => Color.FromArgb(0xB8, 151, 70, 62),
+        TileTheme.NeonCyber => Mix(Color.FromArgb(0x70, 235, 237, 239), accent ?? Microsoft.UI.Colors.White, 0.16),
         TileTheme.WarmPaper => Color.FromArgb(255, 191, 164, 133),
         TileTheme.NightVoyage => Color.FromArgb(0xC0, 69, 80, 97),
         TileTheme.SilverMist => Color.FromArgb(0x9E, 234, 242, 252),

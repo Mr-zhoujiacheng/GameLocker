@@ -119,11 +119,11 @@ internal static class PawnIoMsr
         }
     }
 
-    private static IntPtr OpenDevice() =>
+    internal static IntPtr OpenDevice() =>
         CreateFileW(DevicePath, 0xC0000000u, 3u, IntPtr.Zero, 3u, 0x80u, IntPtr.Zero);
 
     /// <summary>用随包附带的安装器静默安装驱动；成功返回空串，失败返回原因</summary>
-    private static string InstallDriver(CancellationToken cancellationToken)
+    internal static string InstallDriver(CancellationToken cancellationToken)
     {
         var exe = Path.Combine(AppContext.BaseDirectory, "PawnIO_setup.exe");
         if (!File.Exists(exe)) return "未找到 PawnIO_setup.exe，无法安装驱动";

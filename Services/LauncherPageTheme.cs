@@ -27,6 +27,8 @@ internal static class LauncherPageTheme
     internal static LinearGradientBrush Card => Brush<LinearGradientBrush>("LauncherPageCard");
     internal static LinearGradientBrush WorkSurface => Brush<LinearGradientBrush>("LauncherPageWorkSurface");
     internal static SolidColorBrush Header => Brush<SolidColorBrush>("LauncherGalleryHeader");
+    internal static bool UsesWindowSurface(AppSettings settings) => settings.GlassEffect || settings.TileTheme == TileTheme.NeonCyber;
+
     internal static Brush? MaterialCardEdge => SettingsService.Current.TileTheme switch
     {
         TileTheme.NeonCyber or TileTheme.NightVoyage or TileTheme.PixelArcade => Border,
@@ -53,7 +55,6 @@ internal static class LauncherPageTheme
         var arcade = settings.TileTheme == TileTheme.PixelArcade;
         var light = LauncherAppearance.UsesLightPages(settings.TileTheme);
         var backdrop = LauncherAppearance.BackgroundColor(settings);
-        var lightWindow = LauncherAppearance.IsLightColor(backdrop);
         // Lift dark window colors enough for the short rail to read against the tile.
         CyberRail.Color = LauncherAppearance.CompositeLayer(WithAlpha(Microsoft.UI.Colors.White, 0x40), backdrop);
         var shade = light ? palette.Ink : Microsoft.UI.Colors.Black;
@@ -62,12 +63,8 @@ internal static class LauncherPageTheme
         var mecha = settings.TileTheme == TileTheme.MechaWorkshop;
         if (glassSkin)
         {
-            pageTop = LauncherAppearance.CompositeLayer(
-                lightWindow ? WithAlpha(backdrop, 0x15) : WithAlpha(palette.Top, 0xA6),
-                Color.FromArgb(255, 14, 28, 34));
-            pageBottom = LauncherAppearance.CompositeLayer(
-                lightWindow ? WithAlpha(backdrop, 0x11) : WithAlpha(palette.Bottom, 0xB0),
-                Color.FromArgb(255, 9, 21, 27));
+            pageTop = palette.Top;
+            pageBottom = palette.Bottom;
         }
         else if (voyage)
         {
@@ -81,8 +78,8 @@ internal static class LauncherPageTheme
         }
         else if (mecha)
         {
-            pageTop = LauncherAppearance.TintGameSurface(Color.FromArgb(255, 25, 38, 48), backdrop, settings.TileTheme);
-            pageBottom = LauncherAppearance.TintGameSurface(Color.FromArgb(255, 9, 17, 24), backdrop, settings.TileTheme);
+            pageTop = LauncherAppearance.TintGameSurface(Color.FromArgb(255, 51, 33, 35), backdrop, settings.TileTheme);
+            pageBottom = LauncherAppearance.TintGameSurface(Color.FromArgb(255, 19, 15, 17), backdrop, settings.TileTheme);
         }
         else if (cyber)
         {
@@ -92,19 +89,20 @@ internal static class LauncherPageTheme
         var pageAlpha = glass ? LauncherAppearance.GlassSurfaceAlpha : (byte)0xFF;
         var top = WithAlpha(pageTop, pageAlpha);
         var bottom = WithAlpha(pageBottom, pageAlpha);
+        WorkSurface.EndPoint = glassSkin ? new Point(0.65, 1) : new Point(0, 1);
         SetGradient("LauncherPageWorkSurface", top, bottom);
         var gold = settings.TileTheme == TileTheme.BlackGold;
-        // Glass is painted once, behind the navigation host, so crossfades cannot stack two tints.
-        var sharedSurface = settings.GlassEffect || mecha;
+        // Paint the shared surface once behind navigation so transitions cannot stack two tints.
+        var sharedSurface = UsesWindowSurface(settings) || mecha;
         SetGradient("LauncherPageBackground", sharedSurface ? Microsoft.UI.Colors.Transparent : top,
             sharedSurface ? Microsoft.UI.Colors.Transparent : bottom);
-        Header.Color = settings.GlassEffect ? Microsoft.UI.Colors.Transparent : settings.TileTheme switch
+        Header.Color = UsesWindowSurface(settings) ? Microsoft.UI.Colors.Transparent : settings.TileTheme switch
         {
-            TileTheme.MechaWorkshop or TileTheme.NeonCyber or TileTheme.NightVoyage => pageTop,
+            TileTheme.MechaWorkshop or TileTheme.NightVoyage => pageTop,
             TileTheme.BlackGold or TileTheme.Cyberpunk or TileTheme.PixelArcade => WithAlpha(palette.Bottom, 255),
             _ => Microsoft.UI.Colors.Transparent
         };
-        ApplyCardFill(settings, palette, glassSkin && lightWindow && !settings.GlassEffect ? pageBottom : null);
+        ApplyCardFill(settings, palette);
 
         Ink.Color = palette.Ink;
         Brush<SolidColorBrush>("LauncherCategoryIcon").Color = cyber ? CyberInventorySlot.Glyph
@@ -124,7 +122,7 @@ internal static class LauncherPageTheme
         Danger.Color = light ? Color.FromArgb(255, 155, 32, 49) : Color.FromArgb(255, 255, 134, 138);
         Success.Color = light ? Color.FromArgb(255, 18, 100, 53) : Color.FromArgb(255, 139, 231, 172);
         var modalBottom = light ? LauncherAppearance.CompositeLayer(WithAlpha(palette.Top, 0x82), palette.Bottom) : palette.Bottom;
-        Popup.EndPoint = glassSkin && !settings.GlassEffect ? new Point(1, 1) : new Point(0, 1);
+        Popup.EndPoint = WorkSurface.EndPoint;
         SetGradient("LauncherPopupBackground", settings.GlassEffect ? top : WithAlpha(palette.Top, 255),
             settings.GlassEffect ? bottom : WithAlpha(modalBottom, 255));
         var modalTint = LauncherAppearance.CompositeLayer(WithAlpha(palette.Top, 0x65), WithAlpha(modalBottom, 255));
@@ -134,8 +132,8 @@ internal static class LauncherPageTheme
         InAppPopup.TintLuminosityOpacity = LauncherAppearance.GlassLuminosityOpacity;
         InAppPopup.AlwaysUseFallback = !settings.GlassEffect;
         Brush<SolidColorBrush>("ComboBoxDropDownBorderBrush").Color = palette.Edge;
-        Brush<SolidColorBrush>("LauncherPopupMask").Color = Color.FromArgb(
-            settings.GlassEffect ? (byte)0x58 : (byte)0x98, 8, 9, 13);
+        var mask = glassSkin ? Color.FromArgb(255, 8, 8, 8) : Color.FromArgb(255, 8, 9, 13);
+        Brush<SolidColorBrush>("LauncherPopupMask").Color = WithAlpha(mask, settings.GlassEffect ? (byte)0x58 : (byte)0x98);
     }
 
     internal static SolidColorBrush ReadableStatus(SolidColorBrush brush)
@@ -151,7 +149,10 @@ internal static class LauncherPageTheme
         var settings = SettingsService.Current;
         overlay.RequestedTheme = PageElementTheme(settings);
         if (!card || overlay.Children.OfType<Microsoft.UI.Xaml.Controls.Border>().LastOrDefault() is not { } panel)
+        {
+            GameThemeVisuals.ApplyTypography(overlay, settings.TileTheme);
             return;
+        }
         panel.CornerRadius = new CornerRadius(PopupRadius(settings.TileTheme));
         GameThemeVisuals.ApplyPopupFrame(panel, settings.TileTheme);
     }
@@ -189,7 +190,7 @@ internal static class LauncherPageTheme
         row.BorderThickness = new Thickness(selected ? 2 : 1);
     }
 
-    private static double PopupRadius(TileTheme theme) => theme switch
+    internal static double PopupRadius(TileTheme theme) => theme switch
     {
         TileTheme.Cyberpunk or TileTheme.PixelArcade => 0,
         TileTheme.MechaWorkshop => 2,
@@ -209,7 +210,7 @@ internal static class LauncherPageTheme
         brush.GradientStops[1].Color = bottom;
     }
 
-    private static void ApplyCardFill(AppSettings settings, LauncherAppearance.HintPalette palette, Color? opaqueGlassBacking)
+    private static void ApplyCardFill(AppSettings settings, LauncherAppearance.HintPalette palette)
     {
         var theme = settings.TileTheme;
         var card = Card;
@@ -228,13 +229,11 @@ internal static class LauncherPageTheme
         switch (theme)
         {
             case TileTheme.NeonCyber:
-                var tile = (LinearGradientBrush)TileStyle.FillFor(theme, LauncherAppearance.GlassPanelAccent(settings),
-                    opaqueGlassBacking is null ? settings : null);
+                var tile = (LinearGradientBrush)TileStyle.FillFor(theme, LauncherAppearance.GlassPanelAccent(settings), settings);
                 for (var i = 0; i < stops.Count; i++)
                 {
                     var stop = tile.GradientStops[Math.Min(i, tile.GradientStops.Count - 1)];
-                    SetStop(i, opaqueGlassBacking is { } backing ? LauncherAppearance.CompositeLayer(stop.Color, backing) : stop.Color,
-                        stop.Offset);
+                    SetStop(i, stop.Color, stop.Offset);
                 }
                 break;
             case TileTheme.PixelArcade:
@@ -254,11 +253,12 @@ internal static class LauncherPageTheme
                 SetStop(5, palette.Bottom, 1);
                 break;
             case TileTheme.MechaWorkshop:
-                SetStop(0, palette.Edge, 0);
-                SetStop(1, palette.Top, 0.026);
-                SetStop(2, palette.Top, 0.075);
-                SetStop(3, palette.Bottom, 0.78);
-                SetStop(4, WithAlpha(palette.Bottom, palette.Top.A), 0.95);
+                var plateEdge = WithAlpha(palette.Edge, palette.Top.A);
+                SetStop(0, plateEdge, 0);
+                SetStop(1, palette.Top, 0.035);
+                SetStop(2, palette.Top, 0.13);
+                SetStop(3, palette.Bottom, 0.75);
+                SetStop(4, palette.Bottom, 0.96);
                 SetStop(5, palette.Bottom, 1);
                 break;
             case TileTheme.BlackGold:

@@ -18,6 +18,7 @@ internal static class CpuPowerService
     private sealed record Request(string Command, int Index = 0, double Watts = 0);
     private sealed record Response(State? State, Result Result);
     private const int TimeoutMilliseconds = 8000;
+    private const int InitialReadTimeoutMilliseconds = 105000;
     private const int MaximumLineLength = 65536;
     private const string DisabledMessage = "点击设备功耗启用并授权";
     private const string LogonTaskName = "GameLocker CPU Power AutoApply";
@@ -26,6 +27,7 @@ internal static class CpuPowerService
     private static StreamReader? _reader;
     private static Stream? _writer;
     private static Process? _helper;
+    private static State? _enableFailure;
     private static readonly object CacheGate = new();
     private static State _cached = new(false, false, DisabledMessage, []);
 
@@ -92,15 +94,9 @@ internal static class CpuPowerService
         {
             if (_pipe is null)
             {
-                var saved = SavedTakeoverState();
-                if (saved is not null)
-                {
-                    SetCached(saved);
-                    return saved;
-                }
-                var disabled = new State(false, false, DisabledMessage, []);
-                SetCached(disabled);
-                return disabled;
+                var state = _enableFailure ?? SavedTakeoverState() ?? new State(false, false, DisabledMessage, []);
+                SetCached(state);
+                return state;
             }
             try
             {
@@ -150,26 +146,32 @@ internal static class CpuPowerService
                     throw new IOException("CPU 功耗管道连接的不是已授权助手");
                 _reader = CreateReader(_pipe);
                 _writer = _pipe;
-                var response = Exchange(new("read"));
-                if (!response.Result.Ok)
+                var response = Exchange(new("read"), InitialReadTimeoutMilliseconds);
+                var state = response.State;
+                if (!response.Result.Ok || state is { Supported: false })
                 {
+                    string message = state?.Message ?? response.Result.Message;
                     CloseSession();
-                    return response.Result;
+                    DebugLog.Write("[功耗] 启用失败：" + message);
+                    _enableFailure = new State(false, false, message, []);
+                    SetCached(_enableFailure);
+                    return new(false, message);
                 }
-                if (response.State is null) throw new IOException("CPU 功耗助手未返回设备状态");
-                SetCached(response.State);
+                if (state is null) throw new IOException("CPU 功耗助手未返回设备状态");
+                _enableFailure = null;
+                SetCached(state);
                 // 首次成功接管后记住状态：之后每次启动自动恢复，不再要求点击启用
                 if (!SettingsService.Current.CpuPowerTakeover)
                     SettingsService.Update(s => s.CpuPowerTakeover = true);
                 // 只开了开关、还没拖过滑块时也要把当前限制存成目标，
                 // 否则重启后 Settings 里 Pl1=0，会被当成“未接管”又提示点击启用
-                if (SettingsService.Current.CpuPowerPl1 <= 0 && response.State.Limits.Length > 0
-                    && response.State.Limits[0].Watts >= 1)
+                if (SettingsService.Current.CpuPowerPl1 <= 0 && state.Limits.Length > 0
+                    && state.Limits[0].Watts >= 1)
                 {
-                    CpuPowerAutoApply.RememberOriginals(response.State);
-                    var pl1 = (int)Math.Round(response.State.Limits[0].Watts);
-                    var pl2 = response.State.Limits.Length > 1 ? (int)Math.Round(response.State.Limits[1].Watts) : 0;
-                    var fppt = response.State.Limits.Length > 2 ? (int)Math.Round(response.State.Limits[2].Watts) : 0;
+                    CpuPowerAutoApply.RememberOriginals(state);
+                    var pl1 = (int)Math.Round(state.Limits[0].Watts);
+                    var pl2 = state.Limits.Length > 1 ? (int)Math.Round(state.Limits[1].Watts) : 0;
+                    var fppt = state.Limits.Length > 2 ? (int)Math.Round(state.Limits[2].Watts) : 0;
                     SettingsService.Update(s =>
                     {
                         s.CpuPowerPl1 = pl1;
@@ -187,7 +189,7 @@ internal static class CpuPowerService
                 {
                     DebugLog.Write("[功耗] 授权后注册登录任务失败：" + ErrorMessage(ex));
                 }
-                return new(response.State.Supported, response.State.Message);
+                return new(true, state.Message);
             }
             catch (Exception ex)
             {
@@ -290,6 +292,7 @@ internal static class CpuPowerService
                 savedGate = false;
                 DebugLog.Write("[功耗] 保存关闭标记失败：" + ErrorMessage(ex));
             }
+            _enableFailure = null;
             SetCached(new State(false, false, DisabledMessage, []));
 
             var taskRemoved = false;
@@ -403,11 +406,11 @@ internal static class CpuPowerService
     /// <summary>异步等待助手完成 keep/restore 及进程退出；不得在 UI Dispatcher 同步等待。</summary>
     public static Task ShutdownAsync() => Task.Run(Shutdown);
 
-    private static Response Exchange(Request request)
+    private static Response Exchange(Request request, int responseTimeoutMilliseconds = TimeoutMilliseconds)
     {
-        using var timeout = new CancellationTokenSource(TimeoutMilliseconds);
+        using var timeout = new CancellationTokenSource(responseTimeoutMilliseconds);
         WriteLineAsync(_writer!, request, timeout.Token).GetAwaiter().GetResult();
-        string line = ReadLineAsync(_reader!, timeout.Token).GetAwaiter().GetResult();
+        string line = ReadLineAsync(_reader!, timeout.Token, allowIdle: true).GetAwaiter().GetResult();
         var response = JsonSerializer.Deserialize<Response>(line)
             ?? throw new IOException("CPU 功耗助手返回了空响应");
         if (response.Result is null) throw new IOException("CPU 功耗助手响应格式无效");
@@ -471,7 +474,7 @@ internal static class CpuPowerService
             if (serverPid != (uint)parentPid) throw new IOException("CPU 功耗管道不属于父进程");
             reader = CreateReader(pipe);
             writer = pipe;
-            backend = new CpuPowerBackend();
+            backend = new CpuPowerBackend(installAmdDriverIfMissing: true, cancellationToken: lifetime.Token);
             while (!lifetime.IsCancellationRequested)
             {
                 // Idle sessions stay connected; once a line starts it must complete within eight seconds.

@@ -1,0 +1,927 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Net;
+using System.Net.Http;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+using GameLocker.Models;
+
+namespace GameLocker.Services;
+
+internal sealed record GameNewsItem(
+    string Title,
+    string Summary,
+    string Source,
+    DateTimeOffset? PublishedAt,
+    Uri? Url,
+    bool IsOfficial = false,
+    string? FullContent = null);
+
+/// <summary>
+/// 多源免密钥中文游戏新闻聚合服务：
+/// 1. Steam 官方新闻接口（ISteamNews/GetNewsForApp/v2，优先官方公告与更新日志）；
+/// 2. 国内中文媒体 RSS（游研社、机核 GCORES）按游戏名精准匹配；
+/// 3. 对英文标题与摘要优先使用国内直连的 cn.bing.com 翻译会话批量译为简体中文（带会话与结果缓存）。
+/// </summary>
+internal static partial class GameLibraryNewsService
+{
+    private const int MaxItemsPerGame = 6;
+    private static readonly TimeSpan GameCacheTtl = TimeSpan.FromHours(24);
+    private static readonly TimeSpan EmptyGameCacheTtl = TimeSpan.FromHours(6);
+    private static readonly TimeSpan MediaFeedTtl = TimeSpan.FromHours(6);
+    private static readonly TimeSpan BingTokenTtl = TimeSpan.FromMinutes(9);
+
+    private static string NewsCacheDir => Path.Combine(GameLibraryMediaCache.CacheRoot, "news");
+    private static string FullContentCachePath => Path.Combine(NewsCacheDir, "full-content.json");
+    private static readonly object DiskCacheLock = new();
+    private static readonly JsonSerializerOptions CacheJsonOptions = new() { WriteIndented = false };
+    private static bool _fullContentLoaded;
+
+    private sealed class DiskNewsItemDto
+    {
+        public string Title { get; set; } = "";
+        public string Summary { get; set; } = "";
+        public string Source { get; set; } = "";
+        public DateTimeOffset? PublishedAt { get; set; }
+        public string? Url { get; set; }
+        public bool IsOfficial { get; set; }
+        public string? FullContent { get; set; }
+    }
+
+    private sealed class DiskNewsEntryDto
+    {
+        public DateTimeOffset CachedAtUtc { get; set; }
+        public List<DiskNewsItemDto> Items { get; set; } = [];
+    }
+
+    private const string BrowserUserAgent =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
+    private static readonly HttpClient Http = new(new HttpClientHandler
+    {
+        AllowAutoRedirect = true,
+        MaxAutomaticRedirections = 3
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(10)
+    };
+
+    private static readonly CookieContainer BingCookies = new();
+    private static readonly HttpClient BingHttp = new(new HttpClientHandler
+    {
+        CookieContainer = BingCookies,
+        UseCookies = true,
+        AllowAutoRedirect = true,
+        MaxAutomaticRedirections = 3
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(10)
+    };
+
+    private sealed record CacheEntry(IReadOnlyList<GameNewsItem> Items, DateTimeOffset CachedAtUtc);
+    private sealed record FeedCache(IReadOnlyList<GameNewsItem> Items, long CachedAtMs);
+    private sealed record BingSession(string Ig, string Iid, string Key, string Token, long FetchedAtMs);
+
+    private static readonly ConcurrentDictionary<Guid, CacheEntry> Cache = new();
+    private static readonly ConcurrentDictionary<string, FeedCache> MediaFeeds = new();
+    private static readonly ConcurrentDictionary<string, string> FullContentCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly SemaphoreSlim MediaFeedLock = new(1);
+    private static readonly SemaphoreSlim BingSessionLock = new(1);
+    private static BingSession? _bingSession;
+    private static int _bingCallSeq;
+
+    private static readonly (string Name, string Url)[] ChineseMediaFeeds =
+    [
+        ("游研社", "https://www.yystv.cn/rss/feed"),
+        ("机核", "https://www.gcores.com/rss")
+    ];
+
+    static GameLibraryNewsService()
+    {
+        Http.DefaultRequestHeaders.UserAgent.ParseAdd("GameLocker/1.0 (+https://github.com/Mr-zhoujiacheng/GameLocker)");
+        BingHttp.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", BrowserUserAgent);
+    }
+
+    private static bool IsCacheFresh(CacheEntry entry)
+    {
+        var ttl = entry.Items.Count > 0 ? GameCacheTtl : EmptyGameCacheTtl;
+        return DateTimeOffset.UtcNow - entry.CachedAtUtc < ttl;
+    }
+
+    internal static bool TryGetCached(Guid gameId, out IReadOnlyList<GameNewsItem> items)
+    {
+        if (Cache.TryGetValue(gameId, out var entry) && IsCacheFresh(entry))
+        {
+            items = entry.Items;
+            return true;
+        }
+        if (TryLoadDiskNews(gameId, out var diskEntry) && IsCacheFresh(diskEntry))
+        {
+            Cache[gameId] = diskEntry;
+            items = diskEntry.Items;
+            return true;
+        }
+        items = [];
+        return false;
+    }
+
+    internal static void Invalidate(Guid gameId)
+    {
+        Cache.TryRemove(gameId, out _);
+        try
+        {
+            var path = Path.Combine(NewsCacheDir, $"{gameId:N}.json");
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch { }
+    }
+
+    private static bool TryLoadDiskNews(Guid gameId, out CacheEntry entry)
+    {
+        entry = default!;
+        try
+        {
+            var path = Path.Combine(NewsCacheDir, $"{gameId:N}.json");
+            if (!File.Exists(path)) return false;
+            var dto = JsonSerializer.Deserialize<DiskNewsEntryDto>(File.ReadAllText(path));
+            if (dto is null) return false;
+            var list = dto.Items.Select(i => new GameNewsItem(
+                i.Title, i.Summary, i.Source, i.PublishedAt, SafeHttpUri(i.Url), i.IsOfficial, i.FullContent)).ToList();
+            entry = new CacheEntry(list, dto.CachedAtUtc);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private static void SaveDiskNews(Guid gameId, CacheEntry entry)
+    {
+        try
+        {
+            Directory.CreateDirectory(NewsCacheDir);
+            var path = Path.Combine(NewsCacheDir, $"{gameId:N}.json");
+            var dto = new DiskNewsEntryDto
+            {
+                CachedAtUtc = entry.CachedAtUtc,
+                Items = entry.Items.Select(i => new DiskNewsItemDto
+                {
+                    Title = i.Title,
+                    Summary = i.Summary,
+                    Source = i.Source,
+                    PublishedAt = i.PublishedAt,
+                    Url = i.Url?.AbsoluteUri,
+                    IsOfficial = i.IsOfficial,
+                    FullContent = i.FullContent
+                }).ToList()
+            };
+            var tmp = path + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(dto, CacheJsonOptions));
+            File.Move(tmp, path, overwrite: true);
+        }
+        catch { }
+    }
+
+    private static void EnsureFullContentLoaded()
+    {
+        if (_fullContentLoaded) return;
+        lock (DiskCacheLock)
+        {
+            if (_fullContentLoaded) return;
+            _fullContentLoaded = true;
+            try
+            {
+                if (!File.Exists(FullContentCachePath)) return;
+                var map = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(FullContentCachePath));
+                if (map is null) return;
+                foreach (var (k, v) in map) FullContentCache.TryAdd(k, v);
+            }
+            catch { }
+        }
+    }
+
+    private static void SaveFullContentDisk()
+    {
+        lock (DiskCacheLock)
+        {
+            try
+            {
+                Directory.CreateDirectory(NewsCacheDir);
+                var snapshot = FullContentCache.Count > 200
+                    ? FullContentCache.Take(200).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase)
+                    : new Dictionary<string, string>(FullContentCache, StringComparer.OrdinalIgnoreCase);
+                var tmp = FullContentCachePath + ".tmp";
+                File.WriteAllText(tmp, JsonSerializer.Serialize(snapshot, CacheJsonOptions));
+                File.Move(tmp, FullContentCachePath, overwrite: true);
+            }
+            catch { }
+        }
+    }
+
+    internal static async Task<IReadOnlyList<GameNewsItem>> FetchAsync(GameLibraryEntry game, CancellationToken token, bool forceRefresh = false)
+    {
+        if (!forceRefresh && TryGetCached(game.Id, out var cached)) return cached;
+
+        // 限制 6 秒拉取窗口，留足翻译时间
+        using var fetchCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        fetchCts.CancelAfter(TimeSpan.FromSeconds(6));
+
+        var collected = new List<GameNewsItem>();
+        if (game.IsPlatformGame)
+        {
+            // 平台游戏：仅使用对应平台官方新闻源，不混入第三方媒体
+            collected.AddRange(await FetchPlatformNewsAsync(game, fetchCts.Token).ConfigureAwait(false));
+        }
+        else
+        {
+            // 非平台（手动添加）游戏：使用第三方游戏媒体与资讯源
+            var mediaTask = SafeMatchChineseMediaAsync(game, fetchCts.Token);
+            var thirdPartyTask = FetchThirdPartyNewsAsync(game, fetchCts.Token);
+            await Task.WhenAll(mediaTask, thirdPartyTask).ConfigureAwait(false);
+            collected.AddRange(await mediaTask.ConfigureAwait(false));
+            collected.AddRange(await thirdPartyTask.ConfigureAwait(false));
+        }
+
+        // 去重并严格按发布时间倒序排列（最新新闻永远在第一个），同时间再优先官方与中文
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var picked = new List<GameNewsItem>();
+        foreach (var item in collected
+            .OrderByDescending(i => i.PublishedAt ?? DateTimeOffset.MinValue)
+            .ThenByDescending(i => i.IsOfficial)
+            .ThenByDescending(i => HasChinese(i.Title)))
+        {
+            var key = NormalizeKey(item.Title);
+            if (key.Length == 0 || !seen.Add(key)) continue;
+            picked.Add(item);
+            if (picked.Count >= MaxItemsPerGame) break;
+        }
+
+        // 将英文新闻标题与摘要翻译为简体中文
+        var localized = await TranslateNonChineseAsync(picked, token).ConfigureAwait(false);
+
+        if (localized.Count > 0 || !forceRefresh)
+        {
+            var entry = new CacheEntry(localized, DateTimeOffset.UtcNow);
+            Cache[game.Id] = entry;
+            SaveDiskNews(game.Id, entry);
+        }
+        return localized;
+    }
+
+    private static async Task<IReadOnlyList<GameNewsItem>> FetchPlatformNewsAsync(GameLibraryEntry game, CancellationToken token)
+    {
+        try
+        {
+            if (string.Equals(game.Platform, "Steam", StringComparison.OrdinalIgnoreCase))
+                return await FetchSteamPlatformNewsAsync(game, token).ConfigureAwait(false);
+            if (string.Equals(game.Platform, "Epic", StringComparison.OrdinalIgnoreCase))
+                return await FetchEpicPlatformNewsAsync(game, token).ConfigureAwait(false);
+            if (string.Equals(game.Platform, "Xbox / Microsoft Store", StringComparison.OrdinalIgnoreCase))
+                return await FetchXboxPlatformNewsAsync(game, token).ConfigureAwait(false);
+            return [];
+        }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            DebugLog.Write($"[游戏新闻] {game.Platform} 平台新闻拉取失败：{error.GetType().Name}");
+            return [];
+        }
+    }
+
+    private static async Task<IReadOnlyList<GameNewsItem>> FetchSteamPlatformNewsAsync(GameLibraryEntry game, CancellationToken token)
+    {
+        var appId = !string.IsNullOrWhiteSpace(game.PlatformId) && uint.TryParse(game.PlatformId, out var id) && id > 0
+            ? id.ToString(CultureInfo.InvariantCulture)
+            : await GameLibraryScraper.ResolveSteamAppIdAsync(game, token).ConfigureAwait(false);
+        if (appId is null) return [];
+        // 仅拉取 Steam 官方社区公告（不混入 PC Gamer / Eurogamer 等第三方资讯）
+        return await FetchSteamNewsAsync(appId, officialOnly: true, token).ConfigureAwait(false);
+    }
+
+    private static async Task<IReadOnlyList<GameNewsItem>> FetchEpicPlatformNewsAsync(GameLibraryEntry game, CancellationToken token)
+    {
+        var keywords = BuildKeywords(game);
+        if (keywords.Count == 0) return [];
+
+        const string cacheKey = "platform:epic-blog";
+        IReadOnlyList<GameNewsItem> feedItems;
+        if (MediaFeeds.TryGetValue(cacheKey, out var cached)
+            && Environment.TickCount64 - cached.CachedAtMs < MediaFeedTtl.TotalMilliseconds)
+        {
+            feedItems = cached.Items;
+        }
+        else
+        {
+            await MediaFeedLock.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                if (MediaFeeds.TryGetValue(cacheKey, out cached)
+                    && Environment.TickCount64 - cached.CachedAtMs < MediaFeedTtl.TotalMilliseconds)
+                {
+                    feedItems = cached.Items;
+                }
+                else
+                {
+                    feedItems = await FetchEpicBlogAsync(token).ConfigureAwait(false);
+                    MediaFeeds[cacheKey] = new FeedCache(feedItems, Environment.TickCount64);
+                }
+            }
+            catch { feedItems = cached?.Items ?? []; }
+            finally { MediaFeedLock.Release(); }
+        }
+
+        return feedItems
+            .Where(item => MatchesKeywords(item, keywords))
+            .Take(MaxItemsPerGame)
+            .ToList();
+    }
+
+    private static async Task<IReadOnlyList<GameNewsItem>> FetchEpicBlogAsync(CancellationToken token)
+    {
+        const string url = "https://store-content-ipv4.ak.epicgames.com/api/zh-CN/content/blog";
+        using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode) return [];
+        await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: token).ConfigureAwait(false);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array) return [];
+
+        var list = new List<GameNewsItem>();
+        foreach (var item in doc.RootElement.EnumerateArray().Take(60))
+        {
+            var title = CleanText(JsonString(item, "title"));
+            if (string.IsNullOrWhiteSpace(title)) continue;
+
+            var rawContent = JsonString(item, "content");
+            var fullContent = CleanRichParagraphs(rawContent);
+            var summary = CleanText(JsonString(item, "short"));
+            if (string.IsNullOrWhiteSpace(summary)) summary = CleanText(rawContent);
+            if (summary.Length > 180) summary = summary[..180].TrimEnd() + "…";
+
+            var rawDate = JsonString(item, "date") ?? JsonString(item, "lastModified");
+            DateTimeOffset? published = DateTimeOffset.TryParse(rawDate, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed)
+                ? parsed : null;
+
+            var rawUrl = JsonString(item, "url");
+            if (string.IsNullOrWhiteSpace(rawUrl))
+            {
+                var pattern = JsonString(item, "urlPattern") ?? JsonString(item, "_urlPattern");
+                if (!string.IsNullOrWhiteSpace(pattern))
+                    rawUrl = pattern.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                        ? pattern
+                        : "https://store.epicgames.com" + (pattern.StartsWith('/') ? pattern : "/" + pattern);
+                else if (JsonString(item, "slug") is { Length: > 0 } slug)
+                    rawUrl = $"https://store.epicgames.com/zh-CN/news/{slug}";
+            }
+
+            list.Add(new GameNewsItem(title, summary, "Epic 官方", published, SafeHttpUri(rawUrl), IsOfficial: true,
+                FullContent: fullContent.Length > 0 ? fullContent : summary));
+        }
+        return list;
+    }
+
+    private static async Task<IReadOnlyList<GameNewsItem>> FetchXboxPlatformNewsAsync(GameLibraryEntry game, CancellationToken token)
+    {
+        var keywords = BuildKeywords(game);
+        if (keywords.Count == 0) return [];
+        var feedItems = await GetMediaFeedAsync("Xbox 官方", "https://news.xbox.com/en-us/feed/", token).ConfigureAwait(false);
+        return feedItems
+            .Where(item => MatchesKeywords(item, keywords))
+            .Select(item => item with { IsOfficial = true })
+            .Take(MaxItemsPerGame)
+            .ToList();
+    }
+
+    private static async Task<IReadOnlyList<GameNewsItem>> FetchThirdPartyNewsAsync(GameLibraryEntry game, CancellationToken token)
+    {
+        try
+        {
+            var appId = await GameLibraryScraper.ResolveSteamAppIdAsync(game, token).ConfigureAwait(false);
+            if (appId is null) return [];
+            return await FetchSteamNewsAsync(appId, officialOnly: false, token).ConfigureAwait(false);
+        }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            DebugLog.Write($"[游戏新闻] 第三方资讯拉取失败：{error.GetType().Name}");
+            return [];
+        }
+    }
+
+    private static async Task<IReadOnlyList<GameNewsItem>> SafeMatchChineseMediaAsync(GameLibraryEntry game, CancellationToken token)
+    {
+        try { return await MatchChineseMediaAsync(game, token).ConfigureAwait(false); }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            DebugLog.Write($"[游戏新闻] 中文媒体 RSS 匹配失败：{error.GetType().Name}");
+            return [];
+        }
+    }
+
+    private static async Task<IReadOnlyList<GameNewsItem>> TranslateNonChineseAsync(IReadOnlyList<GameNewsItem> items, CancellationToken token)
+    {
+        if (items.Count == 0) return items;
+
+        var lines = new List<string>();
+        var titleIndex = new int[items.Count];
+        var summaryIndex = new int[items.Count];
+        Array.Fill(titleIndex, -1);
+        Array.Fill(summaryIndex, -1);
+
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (!HasChinese(items[i].Title))
+            {
+                titleIndex[i] = lines.Count;
+                lines.Add(SingleLine(items[i].Title));
+            }
+            if (!string.IsNullOrWhiteSpace(items[i].Summary) && !HasChinese(items[i].Summary))
+            {
+                summaryIndex[i] = lines.Count;
+                lines.Add(SingleLine(items[i].Summary));
+            }
+        }
+
+        if (lines.Count == 0) return items;
+
+        // 优先走实测国内直连秒返的 cn.bing.com 翻译（按批分块控制长度），失败再回退 TranslateService
+        var translated = await TranslateViaBingCnAsync(lines, token).ConfigureAwait(false);
+        if (translated is null || translated.All(string.IsNullOrWhiteSpace))
+        {
+            try
+            {
+                using var fallbackCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                fallbackCts.CancelAfter(TimeSpan.FromSeconds(8));
+                var fallback = await TranslateService.TranslateLinesAsync(lines, "free", null, null, "en", "zh", fallbackCts.Token)
+                    .ConfigureAwait(false);
+                translated = fallback.ToArray();
+            }
+            catch (Exception error) when (!token.IsCancellationRequested)
+            {
+                DebugLog.Write($"[游戏新闻] 备用翻译跳过：{error.GetType().Name}");
+            }
+        }
+
+        if (translated is null) return items;
+
+        var result = new List<GameNewsItem>(items.Count);
+        for (var i = 0; i < items.Count; i++)
+        {
+            var title = titleIndex[i] >= 0 && titleIndex[i] < translated.Length && !string.IsNullOrWhiteSpace(translated[titleIndex[i]])
+                ? translated[titleIndex[i]]!.Trim()
+                : items[i].Title;
+            var summary = summaryIndex[i] >= 0 && summaryIndex[i] < translated.Length && !string.IsNullOrWhiteSpace(translated[summaryIndex[i]])
+                ? translated[summaryIndex[i]]!.Trim()
+                : items[i].Summary;
+            result.Add(items[i] with { Title = title, Summary = summary });
+        }
+        return result;
+    }
+
+    internal static async Task<string?[]?> TranslateViaBingCnAsync(IReadOnlyList<string> lines, CancellationToken token)
+    {
+        var session = await GetBingSessionAsync(forceRefresh: false, token).ConfigureAwait(false);
+        if (session is null) return null;
+
+        var output = new string?[lines.Count];
+        // 每批最多 4 行且总长 <= 700 字符，避免超长被拒或换行错位
+        var offset = 0;
+        while (offset < lines.Count)
+        {
+            token.ThrowIfCancellationRequested();
+            var batch = new List<string>();
+            var chars = 0;
+            while (offset + batch.Count < lines.Count && batch.Count < 4)
+            {
+                var next = lines[offset + batch.Count];
+                if (batch.Count > 0 && chars + next.Length > 700) break;
+                batch.Add(next);
+                chars += next.Length + 1;
+            }
+
+            var translatedBatch = session is not null
+                ? await CallBingTranslateBatchAsync(session, batch, token).ConfigureAwait(false)
+                : null;
+            if (translatedBatch is null)
+            {
+                // 会话过期时刷新一次令牌重试
+                session = await GetBingSessionAsync(forceRefresh: true, token).ConfigureAwait(false);
+                if (session is null) break;
+                translatedBatch = await CallBingTranslateBatchAsync(session, batch, token).ConfigureAwait(false);
+            }
+
+            if (translatedBatch is not null && translatedBatch.Length == batch.Count)
+            {
+                for (var i = 0; i < batch.Count; i++)
+                    output[offset + i] = translatedBatch[i];
+            }
+            else if (session is not null)
+            {
+                // 行数不一致时逐行兜底翻译，保证每条都能变成中文
+                for (var i = 0; i < batch.Count; i++)
+                {
+                    var single = await CallBingTranslateBatchAsync(session, [batch[i]], token).ConfigureAwait(false);
+                    if (single is { Length: >= 1 }) output[offset + i] = single[0];
+                }
+            }
+
+            offset += batch.Count;
+        }
+        return output;
+    }
+
+    private static async Task<BingSession?> GetBingSessionAsync(bool forceRefresh, CancellationToken token)
+    {
+        var current = _bingSession;
+        if (!forceRefresh && current is not null && Environment.TickCount64 - current.FetchedAtMs < BingTokenTtl.TotalMilliseconds)
+            return current;
+
+        await BingSessionLock.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            current = _bingSession;
+            if (!forceRefresh && current is not null && Environment.TickCount64 - current.FetchedAtMs < BingTokenTtl.TotalMilliseconds)
+                return current;
+
+            using var resp = await BingHttp.GetAsync("https://cn.bing.com/translator", token).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return null;
+            var html = await resp.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+            var helper = BingHelperRegex().Match(html);
+            var ig = BingIgRegex().Match(html);
+            var iid = BingIidRegex().Match(html);
+            if (!helper.Success || !ig.Success || !iid.Success) return null;
+
+            _bingCallSeq = 0;
+            _bingSession = new BingSession(ig.Groups[1].Value, iid.Groups[1].Value, helper.Groups[1].Value, helper.Groups[2].Value, Environment.TickCount64);
+            return _bingSession;
+        }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            DebugLog.Write($"[游戏新闻] BingCN 令牌获取失败：{error.GetType().Name}");
+            return null;
+        }
+        finally { BingSessionLock.Release(); }
+    }
+
+    private static async Task<string[]?> CallBingTranslateBatchAsync(BingSession session, IReadOnlyList<string> lines, CancellationToken token)
+    {
+        try
+        {
+            var seq = Interlocked.Increment(ref _bingCallSeq);
+            var url = $"https://cn.bing.com/ttranslatev3?isVertical=1&IG={Uri.EscapeDataString(session.Ig)}&IID={Uri.EscapeDataString(session.Iid)}.{seq}";
+            var joined = string.Join("\n", lines);
+            using var req = new HttpRequestMessage(HttpMethod.Post, url)
+            {
+                Content = new FormUrlEncodedContent(
+                [
+                    new KeyValuePair<string, string>("fromLang", "auto-detect"),
+                    new KeyValuePair<string, string>("to", "zh-Hans"),
+                    new KeyValuePair<string, string>("text", joined),
+                    new KeyValuePair<string, string>("token", session.Token),
+                    new KeyValuePair<string, string>("key", session.Key),
+                    new KeyValuePair<string, string>("tryFetchingGenderDebiasedTranslations", "true")
+                ])
+            };
+            req.Headers.TryAddWithoutValidation("Referer", "https://cn.bing.com/translator");
+            req.Headers.TryAddWithoutValidation("Origin", "https://cn.bing.com");
+
+            using var resp = await BingHttp.SendAsync(req, token).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return null;
+            var body = await resp.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0) return null;
+            var first = doc.RootElement[0];
+            if (!first.TryGetProperty("translations", out var trans) || trans.ValueKind != JsonValueKind.Array || trans.GetArrayLength() == 0)
+                return null;
+            var text = trans[0].TryGetProperty("text", out var t) ? t.GetString() : null;
+            if (string.IsNullOrWhiteSpace(text)) return null;
+
+            if (lines.Count == 1) return [text.Replace("\r", " ").Replace("\n", " ").Trim()];
+            var split = text.Replace("\r", "").Split('\n');
+            return split.Length == lines.Count ? split.Select(s => s.Trim()).ToArray() : null;
+        }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            DebugLog.Write($"[游戏新闻] BingCN 翻译失败：{error.GetType().Name}");
+            return null;
+        }
+    }
+
+    private static async Task<IReadOnlyList<GameNewsItem>> FetchSteamNewsAsync(string appId, bool officialOnly, CancellationToken token)
+    {
+        var feedsParam = officialOnly ? "&feeds=steam_community_announcements" : "";
+        // maxlength=0 获取完整正文，用于站内新闻预览弹窗（摘要单独截断展示在卡片上）
+        var url = $"https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid={appId}&count=8&maxlength=0{feedsParam}&l=schinese&format=json";
+        using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode) return [];
+        await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: token).ConfigureAwait(false);
+        if (!doc.RootElement.TryGetProperty("appnews", out var appnews)
+            || !appnews.TryGetProperty("newsitems", out var items)
+            || items.ValueKind != JsonValueKind.Array)
+            return [];
+
+        var list = new List<GameNewsItem>();
+        foreach (var item in items.EnumerateArray())
+        {
+            var title = CleanText(JsonString(item, "title"));
+            if (string.IsNullOrWhiteSpace(title)) continue;
+
+            var feedName = JsonString(item, "feedname") ?? "";
+            var isOfficial = string.Equals(feedName, "steam_community_announcements", StringComparison.OrdinalIgnoreCase);
+            if (officialOnly && !isOfficial) continue;
+            var source = officialOnly ? "Steam 官方" : LocalizeSource(JsonString(item, "feedlabel"), isOfficial);
+
+            var rawContents = JsonString(item, "contents");
+            var summary = CleanSteamContents(rawContents);
+            var fullContent = CleanSteamFullText(rawContents);
+            DateTimeOffset? published = item.TryGetProperty("date", out var d) && d.TryGetInt64(out var unix) && unix > 0
+                ? DateTimeOffset.FromUnixTimeSeconds(unix)
+                : null;
+            var link = SafeHttpUri(JsonString(item, "url"));
+            list.Add(new GameNewsItem(title, summary, source, published, link, isOfficial,
+                FullContent: fullContent.Length > 0 ? fullContent : summary));
+        }
+        return list;
+    }
+
+    internal static async Task<string> GetLocalizedFullContentAsync(GameNewsItem item, CancellationToken token)
+    {
+        var raw = string.IsNullOrWhiteSpace(item.FullContent) ? item.Summary : item.FullContent!;
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        if (HasChinese(raw)) return raw;
+
+        var cacheKey = item.Url?.AbsoluteUri ?? item.Title;
+        EnsureFullContentLoaded();
+        if (FullContentCache.TryGetValue(cacheKey, out var cached)) return cached;
+
+        var paragraphs = raw
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(p => p.Length > 0)
+            .Take(16)
+            .ToList();
+        if (paragraphs.Count == 0) return item.Summary;
+
+        var translated = await TranslateViaBingCnAsync(paragraphs, token).ConfigureAwait(false);
+        if (translated is null || translated.All(string.IsNullOrWhiteSpace))
+            return string.IsNullOrWhiteSpace(item.Summary) ? raw : item.Summary;
+
+        var merged = new List<string>(paragraphs.Count);
+        for (var i = 0; i < paragraphs.Count; i++)
+        {
+            var line = i < translated.Length && !string.IsNullOrWhiteSpace(translated[i])
+                ? translated[i]!.Trim()
+                : paragraphs[i];
+            merged.Add(line);
+        }
+        var result = string.Join("\n\n", merged);
+        FullContentCache[cacheKey] = result;
+        SaveFullContentDisk();
+        return result;
+    }
+
+    private static string LocalizeSource(string? raw, bool isOfficial)
+    {
+        if (isOfficial) return "官方公告";
+        if (string.IsNullOrWhiteSpace(raw)) return "游戏资讯";
+        return raw.Trim() switch
+        {
+            "Steam Community Announcements" => "官方公告",
+            "SteamDB" => "SteamDB",
+            "PC Gamer" => "PC Gamer",
+            "Rock, Paper, Shotgun" => "RPS 资讯",
+            "Eurogamer" => "Eurogamer",
+            "PCGamesN" => "PCGamesN",
+            "Kotaku" => "Kotaku",
+            "VG247" => "VG247",
+            "GamingOnLinux" => "游戏资讯",
+            var other => other.Length > 12 ? other[..12] : other
+        };
+    }
+
+    private static async Task<IReadOnlyList<GameNewsItem>> MatchChineseMediaAsync(GameLibraryEntry game, CancellationToken token)
+    {
+        var keywords = BuildKeywords(game);
+        if (keywords.Count == 0) return [];
+
+        var matches = new List<GameNewsItem>();
+        foreach (var (name, feedUrl) in ChineseMediaFeeds)
+        {
+            var feedItems = await GetMediaFeedAsync(name, feedUrl, token).ConfigureAwait(false);
+            foreach (var item in feedItems)
+            {
+                if (MatchesKeywords(item, keywords))
+                {
+                    matches.Add(item);
+                    if (matches.Count >= 3) break;
+                }
+            }
+        }
+        return matches;
+    }
+
+    private static List<string> BuildKeywords(GameLibraryEntry game)
+    {
+        var keywords = new List<string>();
+        AddKeyword(keywords, game.DisplayName);
+        AddKeyword(keywords, game.Metadata?.OriginalName);
+        AddKeyword(keywords, game.Name);
+        return keywords;
+    }
+
+    private static bool MatchesKeywords(GameNewsItem item, IReadOnlyList<string> keywords) =>
+        keywords.Any(k => item.Title.Contains(k, StringComparison.OrdinalIgnoreCase)
+            || item.Summary.Contains(k, StringComparison.OrdinalIgnoreCase));
+
+    private static void AddKeyword(List<string> keywords, string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return;
+        var trimmed = raw.Trim();
+        if (trimmed.Length < 2) return;
+        if (!keywords.Contains(trimmed, StringComparer.OrdinalIgnoreCase))
+            keywords.Add(trimmed);
+        foreach (var part in trimmed.Split([':', '：', '-', '—'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (part.Length >= 3 && !keywords.Contains(part, StringComparer.OrdinalIgnoreCase))
+                keywords.Add(part);
+        }
+    }
+
+    private static async Task<IReadOnlyList<GameNewsItem>> GetMediaFeedAsync(string sourceName, string feedUrl, CancellationToken token)
+    {
+        if (MediaFeeds.TryGetValue(sourceName, out var cached)
+            && Environment.TickCount64 - cached.CachedAtMs < MediaFeedTtl.TotalMilliseconds)
+            return cached.Items;
+
+        await MediaFeedLock.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            if (MediaFeeds.TryGetValue(sourceName, out cached)
+                && Environment.TickCount64 - cached.CachedAtMs < MediaFeedTtl.TotalMilliseconds)
+                return cached.Items;
+
+            var items = await FetchRssAsync(feedUrl, sourceName, maxCount: 40, token).ConfigureAwait(false);
+            MediaFeeds[sourceName] = new FeedCache(items, Environment.TickCount64);
+            return items;
+        }
+        catch
+        {
+            return cached?.Items ?? [];
+        }
+        finally { MediaFeedLock.Release(); }
+    }
+
+    private static async Task<IReadOnlyList<GameNewsItem>> FetchRssAsync(string url, string defaultSource, int maxCount, CancellationToken token)
+    {
+        using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode) return [];
+        var xml = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(xml)) return [];
+
+        var doc = XDocument.Parse(xml, LoadOptions.None);
+        var list = new List<GameNewsItem>();
+        foreach (var node in doc.Descendants().Where(e => e.Name.LocalName == "item").Take(maxCount))
+        {
+            var title = CleanText(ElementValue(node, "title"));
+            if (string.IsNullOrWhiteSpace(title)) continue;
+            var rawDesc = ElementValue(node, "description");
+            var fullContent = CleanRichParagraphs(rawDesc);
+            var summary = CleanText(rawDesc);
+            if (summary.Length > 130) summary = summary[..130].TrimEnd() + "…";
+            var source = CleanText(ElementValue(node, "Source")) is { Length: > 0 } s ? s : defaultSource;
+            DateTimeOffset? pubDate = DateTimeOffset.TryParse(ElementValue(node, "pubDate"), CultureInfo.InvariantCulture,
+                DateTimeStyles.AllowWhiteSpaces, out var parsed) ? parsed : null;
+            var link = SafeHttpUri(ElementValue(node, "link"));
+            list.Add(new GameNewsItem(title, summary, source, pubDate, link, IsOfficial: false,
+                FullContent: fullContent.Length > 0 ? fullContent : summary));
+        }
+        return list;
+    }
+
+    internal static string FormatRelativeDate(DateTimeOffset? date)
+    {
+        if (date is not { } value) return "";
+        var local = value.ToLocalTime();
+        var span = DateTimeOffset.Now - local;
+        if (span.TotalMinutes < 60 && span.TotalMinutes >= 0) return $"{Math.Max(1, (int)span.TotalMinutes)} 分钟前";
+        if (span.TotalHours < 24 && span.TotalHours >= 0) return $"{(int)span.TotalHours} 小时前";
+        if (span.TotalDays < 7 && span.TotalDays >= 0) return $"{(int)span.TotalDays} 天前";
+        return local.Year == DateTimeOffset.Now.Year ? local.ToString("MM/dd") : local.ToString("yyyy/MM/dd");
+    }
+
+    private static bool HasChinese(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        var cjk = 0;
+        foreach (var ch in text)
+        {
+            if (ch is >= '\u4E00' and <= '\u9FFF')
+                if (++cjk >= 2) return true;
+        }
+        return false;
+    }
+
+    private static string SingleLine(string text) => MultiWhitespace().Replace(text, " ").Trim();
+
+    private static string? ElementValue(XElement parent, string localName) =>
+        parent.Elements().FirstOrDefault(e => e.Name.LocalName.Equals(localName, StringComparison.OrdinalIgnoreCase))?.Value;
+
+    private static string? JsonString(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.String
+            ? prop.GetString()
+            : null;
+
+    private static Uri? SafeHttpUri(string? raw) =>
+        Uri.TryCreate(raw, UriKind.Absolute, out var uri)
+        && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp)
+            ? uri
+            : null;
+
+    private static string CleanSteamContents(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        var text = SteamClanAsset().Replace(raw, " ");
+        text = SteamImgBlock().Replace(text, " ");
+        text = SteamUrlOpen().Replace(text, " ");
+        text = SteamBbCode().Replace(text, " ");
+        text = CleanText(text);
+        if (text.Length > 140) text = text[..140].TrimEnd() + "…";
+        return text;
+    }
+
+    private static string CleanSteamFullText(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        var text = raw.Replace("\r\n", "\n").Replace("\r", "\n");
+        text = SteamClanAsset().Replace(text, "");
+        text = SteamImgBlock().Replace(text, "");
+        text = SteamUrlOpen().Replace(text, "");
+        text = text.Replace("[*]", "\n• ", StringComparison.OrdinalIgnoreCase);
+        text = SteamBlockBreak().Replace(text, "\n");
+        text = SteamBbCode().Replace(text, "");
+        return CleanRichParagraphs(text);
+    }
+
+    private static string CleanRichParagraphs(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        var text = raw.Replace("\r\n", "\n").Replace("\r", "\n");
+        text = HtmlBlockBreak().Replace(text, "\n");
+        text = WebUtility.HtmlDecode(HtmlTags().Replace(text, " "));
+        var lines = new List<string>();
+        var total = 0;
+        foreach (var rawLine in text.Split('\n'))
+        {
+            var line = MultiWhitespace().Replace(rawLine, " ").Trim();
+            if (line.Length == 0) continue;
+            if (total + line.Length > 1800)
+            {
+                var remain = 1800 - total;
+                if (remain > 40) lines.Add(line[..remain].TrimEnd() + "…");
+                break;
+            }
+            lines.Add(line);
+            total += line.Length + 2;
+        }
+        return string.Join("\n\n", lines);
+    }
+
+    private static string CleanText(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        var decoded = WebUtility.HtmlDecode(HtmlTags().Replace(raw, " "));
+        return MultiWhitespace().Replace(decoded, " ").Trim();
+    }
+
+    private static string NormalizeKey(string title) =>
+        new(title.Where(char.IsLetterOrDigit).ToArray());
+
+    [GeneratedRegex(@"params_AbusePreventionHelper\s*=\s*\[(\d+),""([^""]+)""")]
+    private static partial Regex BingHelperRegex();
+
+    [GeneratedRegex(@"IG:""([^""]+)""")]
+    private static partial Regex BingIgRegex();
+
+    [GeneratedRegex(@"data-iid=""([^""]+)""")]
+    private static partial Regex BingIidRegex();
+
+    [GeneratedRegex(@"\{STEAM_CLAN_IMAGE\}/[^\s\]""']+")]
+    private static partial Regex SteamClanAsset();
+
+    [GeneratedRegex(@"\[img\].*?\[/img\]", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex SteamImgBlock();
+
+    [GeneratedRegex(@"\[url=[^\]]*\]", RegexOptions.IgnoreCase)]
+    private static partial Regex SteamUrlOpen();
+
+    [GeneratedRegex(@"\[/(?:h1|h2|h3|p|list|quote|tr)\]", RegexOptions.IgnoreCase)]
+    private static partial Regex SteamBlockBreak();
+
+    [GeneratedRegex(@"\[/?[a-z0-9\*=_-]+\]", RegexOptions.IgnoreCase)]
+    private static partial Regex SteamBbCode();
+
+    [GeneratedRegex(@"</?(?:p|br|div|li|h[1-6]|tr)[^>]*>", RegexOptions.IgnoreCase)]
+    private static partial Regex HtmlBlockBreak();
+
+    [GeneratedRegex("<[^>]+>")]
+    private static partial Regex HtmlTags();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex MultiWhitespace();
+}

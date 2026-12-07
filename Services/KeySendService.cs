@@ -67,9 +67,10 @@ public static class KeySendService
         return "未设置";
     }
 
-    /// <summary>键盘按键显示名（"Ctrl+Shift+A" 形式；修饰键顺序 Ctrl/Shift/Alt/Win）</summary>
+    /// <summary>键盘按键显示名（"Ctrl+Shift+A" 形式；修饰键顺序 Ctrl/Shift/Alt/Win；独立修饰键不重复前缀）</summary>
     public static string Describe(int vk, int mods)
     {
+        mods &= ~ModFlag(vk);
         var parts = new List<string>();
         if ((mods & ModCtrl) != 0) parts.Add("Ctrl");
         if ((mods & ModShift) != 0) parts.Add("Shift");
@@ -91,6 +92,9 @@ public static class KeySendService
             0x08 => "Backspace",
             0x09 => "Tab",
             0x0D => "Enter",
+            0x10 => "Shift",
+            0x11 => "Ctrl",
+            0x12 => "Alt",
             0x13 => "Pause",
             0x14 => "CapsLock",
             0x1B => "Esc",
@@ -106,6 +110,9 @@ public static class KeySendService
             0x2C => "PrintScreen",
             0x2D => "Insert",
             0x2E => "Delete",
+            0x5B => "Win",
+            0x5C => "右Win",
+            0x5D => "Menu",
             0x6A => "小键盘*",
             0x6B => "小键盘+",
             0x6D => "小键盘-",
@@ -113,6 +120,12 @@ public static class KeySendService
             0x6F => "小键盘/",
             0x90 => "NumLock",
             0x91 => "ScrollLock",
+            0xA0 => "左Shift",
+            0xA1 => "右Shift",
+            0xA2 => "左Ctrl",
+            0xA3 => "右Ctrl",
+            0xA4 => "左Alt",
+            0xA5 => "右Alt",
             0xBA => ";",
             0xBB => "=",
             0xBC => ",",
@@ -128,14 +141,17 @@ public static class KeySendService
         };
     }
 
-    /// <summary>需要 EXTENDEDKEY 标记的按键（方向/编辑/Home 区与右侧 Ctrl/Alt、小键盘除号等）</summary>
+    /// <summary>需要 EXTENDEDKEY 标记的按键（方向/编辑/Home 区与右侧 Ctrl/Alt、Win、小键盘除号等）</summary>
     private static bool IsExtended(int vk) => vk switch
     {
         0x21 or 0x22 or 0x23 or 0x24 or 0x25 or 0x26 or 0x27 or 0x28 or 0x2D or 0x2E => true, // PageUp/Down/End/Home/方向/Insert/Delete
-        0x6F or 0x0D => true, // 小键盘除号 / 小键盘 Enter
+        0x5B or 0x5C or 0x5D => true, // Win / Menu
+        0x6F => true, // 小键盘除号
         0xA3 or 0xA5 => true, // 右 Ctrl / 右 Alt
         _ => false
     };
+
+    private static ushort ScanCodeOf(int vk) => (ushort)(MapVirtualKeyW((uint)vk, 0) & 0xFF);
 
     /// <summary>
     /// 把键盘按键（含修饰键组合）注入到当前前台窗口。
@@ -144,6 +160,7 @@ public static class KeySendService
     public static uint Send(int vk, int mods)
     {
         if (vk == 0) return 0;
+        mods &= ~ModFlag(vk);
 
         var inputs = new List<INPUT>(8);
         void Key(int code, bool up, bool ext) => inputs.Add(new INPUT
@@ -154,7 +171,7 @@ public static class KeySendService
                 ki = new KEYBDINPUT
                 {
                     wVk = (ushort)code,
-                    wScan = 0,
+                    wScan = ScanCodeOf(code),
                     dwFlags = (uint)((up ? KEYEVENTF_KEYUP : 0) | (ext ? KEYEVENTF_EXTENDEDKEY : 0)),
                     time = 0,
                     dwExtraInfo = IntPtr.Zero
@@ -221,6 +238,7 @@ public static class KeySendService
     public static async Task<uint> SendAsync(int vk, int mods)
     {
         if (vk == 0) return 0;
+        mods &= ~ModFlag(vk);
 
         var ctrl = (mods & ModCtrl) != 0;
         var shift = (mods & ModShift) != 0;
@@ -261,7 +279,7 @@ public static class KeySendService
                 ki = new KEYBDINPUT
                 {
                     wVk = (ushort)vk,
-                    wScan = 0,
+                    wScan = ScanCodeOf(vk),
                     dwFlags = (uint)((up ? KEYEVENTF_KEYUP : 0) | (ext ? KEYEVENTF_EXTENDEDKEY : 0)),
                     time = 0,
                     dwExtraInfo = IntPtr.Zero
@@ -271,6 +289,22 @@ public static class KeySendService
         return SendInput(1, [input], Marshal.SizeOf<INPUT>());
     }
 
+    /// <summary>向当前前台注入单键按下或松开状态（携带硬件扫描码，支持按住移动/冲刺/连射）。</summary>
+    public static void SendKeyState(int vk, bool down)
+    {
+        if (vk <= 0 || vk >= 0xFF) return;
+        SendOne(vk, up: !down, ext: IsExtended(vk));
+    }
+
+    /// <summary>获取修饰键标志对应的标准虚拟键码序列。</summary>
+    public static IEnumerable<int> ExpandModifierVks(int mods)
+    {
+        if ((mods & ModCtrl) != 0) yield return VkCtrl;
+        if ((mods & ModShift) != 0) yield return VkShift;
+        if ((mods & ModAlt) != 0) yield return VkAlt;
+        if ((mods & ModWin) != 0) yield return VkWin;
+    }
+
     /// <summary>
     /// 只注入一次按键按下或抬起（不配对），并带上标记值 dwExtraInfo。
     /// 供键盘钩子在"Win 键被吞掉后补发"时使用：标记让钩子能识别自己注入的事件并放行，避免自吞。
@@ -278,6 +312,7 @@ public static class KeySendService
     public static void SendKeyOnly(int vk, bool up, IntPtr extraInfo)
     {
         if (vk == 0) return;
+        var ext = IsExtended(vk);
         var input = new INPUT
         {
             type = INPUT_KEYBOARD,
@@ -286,8 +321,8 @@ public static class KeySendService
                 ki = new KEYBDINPUT
                 {
                     wVk = (ushort)vk,
-                    wScan = 0,
-                    dwFlags = up ? KEYEVENTF_KEYUP : 0,
+                    wScan = ScanCodeOf(vk),
+                    dwFlags = (uint)((up ? KEYEVENTF_KEYUP : 0) | (ext ? KEYEVENTF_EXTENDEDKEY : 0)),
                     time = 0,
                     dwExtraInfo = extraInfo
                 }
@@ -334,6 +369,31 @@ public static class KeySendService
 
         var arr = inputs.ToArray();
         SendInput((uint)arr.Length, arr, Marshal.SizeOf<INPUT>());
+    }
+
+    /// <summary>向当前前台注入鼠标按键按下或松开状态（支持长按瞄准、蓄力、连射与拖拽）。</summary>
+    public static void SendMouseButtonState(int button, bool down)
+    {
+        uint flags;
+        uint data = 0;
+        switch (button)
+        {
+            case MouseLeft: flags = down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP; break;
+            case MouseRight: flags = down ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_RIGHTUP; break;
+            case MouseMiddle: flags = down ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_MIDDLEUP; break;
+            case MouseX1: flags = down ? MOUSEEVENTF_XDOWN : MOUSEEVENTF_XUP; data = XBUTTON1; break;
+            case MouseX2: flags = down ? MOUSEEVENTF_XDOWN : MOUSEEVENTF_XUP; data = XBUTTON2; break;
+            default: return;
+        }
+        var input = new INPUT
+        {
+            type = INPUT_MOUSE,
+            U = new InputUnion
+            {
+                mi = new MOUSEINPUT { dx = 0, dy = 0, mouseData = data, dwFlags = flags, time = 0, dwExtraInfo = IntPtr.Zero }
+            }
+        };
+        SendInput(1, [input], Marshal.SizeOf<INPUT>());
     }
 
     // ---- SendInput P/Invoke ----
@@ -402,4 +462,7 @@ public static class KeySendService
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+    [DllImport("user32.dll")]
+    private static extern uint MapVirtualKeyW(uint uCode, uint uMapType);
 }

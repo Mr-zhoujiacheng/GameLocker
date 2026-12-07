@@ -1,0 +1,519 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="GameLocker.GameLibrarySettingsPage"
+    IsTabStop="True"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ctl="using:GameLocker.Controls">
+
+    <Page.Resources>
+        <!-- 紧凑模块容器卡片 -->
+        <Style x:Key="SectionCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource LauncherPageCard}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="10,8"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        </Style>
+
+        <!-- 卡片内可点击设置行 -->
+        <Style x:Key="InlineRowButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="BorderThickness" Value="1.5"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Padding" Value="6,4"/>
+            <Setter Property="MinHeight" Value="40"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="VerticalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="IsTabStop" Value="False"/>
+            <Setter Property="AllowFocusOnInteraction" Value="False"/>
+        </Style>
+
+        <!-- 紧凑主操作 / 键帽按钮 -->
+        <Style x:Key="CompactAccentButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="{StaticResource LauncherPageAccentTint}"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageAccentBorder}"/>
+            <Setter Property="BorderThickness" Value="1.5"/>
+            <Setter Property="CornerRadius" Value="7"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="Padding" Value="11,4"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="IsTabStop" Value="False"/>
+            <Setter Property="AllowFocusOnInteraction" Value="False"/>
+        </Style>
+
+        <!-- 紧凑次级操作按钮 -->
+        <Style x:Key="CompactSubtleButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+            <Setter Property="BorderThickness" Value="1.5"/>
+            <Setter Property="CornerRadius" Value="7"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="Padding" Value="10,4"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="IsTabStop" Value="False"/>
+            <Setter Property="AllowFocusOnInteraction" Value="False"/>
+        </Style>
+
+        <!-- 左侧简约卡包内探出的实体卡片按钮 -->
+        <Style x:Key="PackFanCardButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="{StaticResource LauncherPageCard}"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="9"/>
+            <Setter Property="MinHeight" Value="0"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+            <Setter Property="IsTabStop" Value="False"/>
+            <Setter Property="AllowFocusOnInteraction" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="CardRoot"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{TemplateBinding CornerRadius}">
+                            <ContentPresenter Content="{TemplateBinding Content}"
+                                              HorizontalAlignment="Stretch"
+                                              VerticalAlignment="Stretch"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 右侧简约竖版卡片按钮（无外框直接展示） -->
+        <Style x:Key="PoolCardButtonStyle" TargetType="Button">
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="MinHeight" Value="0"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="VerticalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+            <Setter Property="IsTabStop" Value="False"/>
+            <Setter Property="AllowFocusOnInteraction" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border x:Name="CardRoot"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="{TemplateBinding CornerRadius}">
+                                <ContentPresenter Content="{TemplateBinding Content}"
+                                                  HorizontalAlignment="Stretch"
+                                                  VerticalAlignment="Stretch"/>
+                            </Border>
+                            <Border x:Name="HoverSheen" CornerRadius="{TemplateBinding CornerRadius}"
+                                    Background="{StaticResource LauncherPageAccentTint}" Opacity="0" IsHitTestVisible="False"/>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal"/>
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="HoverSheen.Opacity" Value="0.45"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="HoverSheen.Opacity" Value="0.7"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 紧凑分段单选胶囊 -->
+        <Style x:Key="CompactSegmentRadioStyle" TargetType="RadioButton">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageMutedInk}"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="1.5"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="8,3"/>
+            <Setter Property="MinWidth" Value="42"/>
+            <Setter Property="MinHeight" Value="28"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="IsTabStop" Value="False"/>
+            <Setter Property="AllowFocusOnInteraction" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              Foreground="{TemplateBinding Foreground}"
+                                              FontSize="{TemplateBinding FontSize}"
+                                              FontWeight="{TemplateBinding FontWeight}"
+                                              Content="{TemplateBinding Content}"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 开关本体：自绘胶囊 -->
+        <Style x:Key="CleanToggleStyle" TargetType="ToggleSwitch">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleSwitch">
+                        <Grid Width="44" Height="22" Background="Transparent">
+                            <Border Width="40" Height="20" CornerRadius="10" Background="{StaticResource LauncherPageSurface}"
+                                    BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
+                                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <Border x:Name="Fill" Width="40" Height="20" CornerRadius="10" Background="{StaticResource LauncherPageAccent}"
+                                    Opacity="0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <Ellipse x:Name="Knob" Width="14" Height="14" Fill="{StaticResource LauncherPageInk}"
+                                     HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,0,0">
+                                <Ellipse.RenderTransform>
+                                    <CompositeTransform/>
+                                </Ellipse.RenderTransform>
+                            </Ellipse>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="ToggleStates">
+                                    <VisualState x:Name="Off">
+                                        <VisualState.Setters>
+                                            <Setter Target="Knob.Fill" Value="{StaticResource LauncherPageInk}"/>
+                                        </VisualState.Setters>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Knob"
+                                                             Storyboard.TargetProperty="(UIElement.RenderTransform).(CompositeTransform.TranslateX)"
+                                                             To="0" Duration="0:0:0.12"/>
+                                            <DoubleAnimation Storyboard.TargetName="Fill"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             To="0" Duration="0:0:0.12"/>
+                                        </Storyboard>
+                                    </VisualState>
+                                    <VisualState x:Name="On">
+                                        <VisualState.Setters>
+                                            <Setter Target="Knob.Fill" Value="{StaticResource LauncherPageOnAccent}"/>
+                                        </VisualState.Setters>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Knob"
+                                                             Storyboard.TargetProperty="(UIElement.RenderTransform).(CompositeTransform.TranslateX)"
+                                                             To="20" Duration="0:0:0.12"/>
+                                            <DoubleAnimation Storyboard.TargetName="Fill"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             To="1" Duration="0:0:0.12"/>
+                                        </Storyboard>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Page.Resources>
+
+    <Grid x:Name="PageRoot" Background="{StaticResource LauncherPageBackground}" XYFocusKeyboardNavigation="Enabled">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <ctl:SettingsHeader x:Name="LibraryHeader" Grid.Row="0" Title="卡包" Subtitle="CARD PACK" Hints="DPAD:选择|A:切换|B:返回"/>
+
+        <ScrollViewer x:Name="ContentScroll" Grid.Row="1" Padding="20,4,20,12"
+                      HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollMode="Enabled" VerticalScrollBarVisibility="Hidden">
+            <StackPanel x:Name="ContentStack" Spacing="10" VerticalAlignment="Top">
+
+                <!-- 顶部总控栏：启用卡包 + 打开卡包 -->
+                <Border x:Name="MasterCard" Style="{StaticResource SectionCardStyle}" Padding="5">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Button x:Name="EnabledRow" Grid.Column="0" Style="{StaticResource InlineRowButtonStyle}"
+                                Click="OnEnabledRowClick" AutomationProperties.Name="启用卡包">
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Width="3" Height="28" CornerRadius="1.5" Background="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                                <Border Grid.Column="1" Width="28" Height="28" CornerRadius="6" Background="{StaticResource LauncherPageAccentTint}"
+                                        BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE8F1;" FontSize="14"/>
+                                </Border>
+                                <StackPanel Grid.Column="2" Spacing="1" VerticalAlignment="Center">
+                                    <TextBlock Text="启用卡包" FontSize="14" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="EnabledDesc" Text="开启侧边游戏卡包，集中管理启动与快捷卡片" FontSize="11"
+                                               Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                                <ToggleSwitch x:Name="EnabledToggle" Grid.Column="3" Style="{StaticResource CleanToggleStyle}"
+                                              IsHitTestVisible="False" IsTabStop="False" VerticalAlignment="Center"
+                                              OnContent="" OffContent="" Toggled="EnabledChanged"/>
+                            </Grid>
+                        </Button>
+
+                        <Button x:Name="OpenButton" Grid.Column="1" Style="{StaticResource CompactAccentButtonStyle}"
+                                MinHeight="34" Margin="0,0,4,0" Click="OpenLibraryClicked" AutomationProperties.Name="打开卡包">
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE8A7;" FontSize="12.5"/>
+                                <TextBlock x:Name="OpenButtonText" Text="打开卡包" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                </Border>
+
+                <!-- 呼出与停靠：左右双卡并排，给下方卡包留足空间（窄屏自动折为上下） -->
+                <Grid x:Name="SummonGrid" ColumnSpacing="10" RowSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition x:Name="SummonLeftCol" Width="*"/>
+                        <ColumnDefinition x:Name="SummonRightCol" Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- 左卡：边缘滑动呼出 + 停靠位置 -->
+                    <Border x:Name="EdgeCard" Grid.Row="0" Grid.Column="0" Style="{StaticResource SectionCardStyle}" Padding="8,7">
+                        <StackPanel Spacing="6">
+                            <Button x:Name="EdgeRow" Style="{StaticResource InlineRowButtonStyle}" MinHeight="38"
+                                    Click="OnEdgeRowClick" AutomationProperties.Name="边缘滑动呼出">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="26" Height="26" CornerRadius="6" Background="{StaticResource LauncherPageAccentTint}"
+                                            BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE927;" FontSize="13"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="边缘呼出与停靠" FontSize="13.5" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="EdgeText" Text="从屏幕边缘向内滑动唤起仓库" FontSize="11"
+                                                   Foreground="{StaticResource LauncherPageMutedInk}"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="EdgeToggle" Grid.Column="2" Style="{StaticResource CleanToggleStyle}"
+                                                  IsHitTestVisible="False" IsTabStop="False" VerticalAlignment="Center"
+                                                  OnContent="" OffContent="" Toggled="EdgeChanged"/>
+                                </Grid>
+                            </Button>
+
+                            <Border x:Name="SidePanel" CornerRadius="7" Padding="2" Margin="4,0,4,0"
+                                    Background="{StaticResource LauncherPageSurface}"
+                                    BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
+                                <Grid ColumnSpacing="2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <RadioButton x:Name="AutoSide" Grid.Column="0" GroupName="LibrarySide"
+                                                 Style="{StaticResource CompactSegmentRadioStyle}"
+                                                 Content="自动" AutomationProperties.Name="自动" Click="SideClicked"/>
+                                    <RadioButton x:Name="LeftSide" Grid.Column="1" GroupName="LibrarySide"
+                                                 Style="{StaticResource CompactSegmentRadioStyle}"
+                                                 Content="左侧" AutomationProperties.Name="左侧" Click="SideClicked"/>
+                                    <RadioButton x:Name="RightSide" Grid.Column="2" GroupName="LibrarySide"
+                                                 Style="{StaticResource CompactSegmentRadioStyle}"
+                                                 Content="右侧" AutomationProperties.Name="右侧" Click="SideClicked"/>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 右卡：手柄组合键 -->
+                    <Border x:Name="GamepadCard" Grid.Row="0" Grid.Column="1" Style="{StaticResource SectionCardStyle}" Padding="8,7">
+                        <Grid RowSpacing="6">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+
+                            <Grid Grid.Row="0" ColumnSpacing="8" Padding="6,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Width="26" Height="26" CornerRadius="6" Background="{StaticResource LauncherPageAccentTint}"
+                                        BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE7FC;" FontSize="13"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                    <TextBlock Text="手柄呼出组合键" FontSize="13.5" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="GamepadHintText" Text="长按 1 秒直接呼出或切到仓库" FontSize="11"
+                                               Foreground="{StaticResource LauncherPageMutedInk}"
+                                               TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid Grid.Row="1" ColumnSpacing="6" Padding="4,0,4,0" VerticalAlignment="Bottom">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="RecordPadButton" Grid.Column="0" Style="{StaticResource CompactAccentButtonStyle}"
+                                        HorizontalAlignment="Stretch"
+                                        AutomationProperties.Name="录制手柄组合键" Click="RecordGamepadClicked">
+                                    <TextBlock x:Name="GamepadText" Text="录制" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis"/>
+                                </Button>
+                                <Button x:Name="ClearPadButton" Grid.Column="1" Style="{StaticResource CompactSubtleButtonStyle}"
+                                        Content="清除" AutomationProperties.Name="清除手柄组合键" Click="ClearGamepadClicked"/>
+                            </Grid>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <StackPanel Spacing="10" Margin="0,6,0,11">
+                    <TextBlock Text="卡片装配" FontSize="14" FontWeight="SemiBold"
+                               Foreground="{StaticResource LauncherPageInk}"/>
+
+                    <Grid x:Name="CardAssemblyGrid" RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                        <Grid x:Name="PackContainer" Height="212" Width="200"
+                              VerticalAlignment="Center" HorizontalAlignment="Center">
+                            <!-- 1. 卡包内槽背壁（柔和深色景深，衬托探出卡片） -->
+                            <Border x:Name="PackBackShell" Margin="8,42,8,4" CornerRadius="13"
+                                    BorderThickness="1" BorderBrush="#2EFFFFFF" IsHitTestVisible="False">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                        <GradientStop Color="#D8141820" Offset="0"/>
+                                        <GradientStop Color="#EE1F2430" Offset="1"/>
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                            </Border>
+
+                            <!-- 2. 卡包内扇形探出卡片层 -->
+                            <Canvas x:Name="PackFanCanvas" Height="156" VerticalAlignment="Top" Margin="4,0,4,0"/>
+
+                            <!-- 3. 磨砂卡包前景袋身（U 形指槽高光口沿 + 细腻内框 + 居中徽章） -->
+                            <Grid x:Name="PackPocketFront" Height="107" VerticalAlignment="Bottom"
+                                  Margin="2,0,2,0" IsHitTestVisible="False">
+                                <Path x:Name="PackPocketShape" StrokeThickness="1.2" Stroke="#42FFFFFF">
+                                    <Path.Fill>
+                                        <LinearGradientBrush StartPoint="0.1,0" EndPoint="0.9,1">
+                                            <GradientStop Color="#F6313744" Offset="0"/>
+                                            <GradientStop Color="#F8232833" Offset="0.55"/>
+                                            <GradientStop Color="#FA1B202A" Offset="1"/>
+                                        </LinearGradientBrush>
+                                    </Path.Fill>
+                                </Path>
+                                <!-- 底部柔和氛围微光（呼应设置主页卡片的底部色晕） -->
+                                <Path x:Name="PackPocketTint" IsHitTestVisible="False" Opacity="0.32"/>
+                                <!-- 细微内框线 + U 形口沿高光 -->
+                                <Path x:Name="PackPocketInnerFrame" StrokeThickness="1" Fill="Transparent" Stroke="#1CFFFFFF"/>
+                                <Path x:Name="PackPocketInnerLip" StrokeThickness="1.2" Fill="Transparent" Stroke="#48FFFFFF"/>
+
+                                <!-- 正面居中徽标与信息 -->
+                                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="5" Margin="0,8,0,13">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <Border x:Name="PackBadgeIcon" Width="26" Height="26" CornerRadius="6"
+                                                Background="#1EFFFFFF" BorderBrush="#34FFFFFF" BorderThickness="1">
+                                            <FontIcon x:Name="PackLogo" Glyph="&#xE82D;" FontSize="13.5" Foreground="#FFF2F5FA"
+                                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <StackPanel Spacing="1" VerticalAlignment="Center">
+                                            <TextBlock x:Name="PackTitleText" Text="游戏卡包" FontSize="13" FontWeight="SemiBold"
+                                                       Foreground="#FFF4F6FA"/>
+                                            <TextBlock x:Name="PackCountText" Text="已装 3 张" FontSize="10.5"
+                                                       Foreground="#B8E4EBF5"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <Border VerticalAlignment="Bottom" Height="20" CornerRadius="0,0,12,12"
+                                        Background="#22000000" BorderBrush="#18FFFFFF" BorderThickness="0,1,0,0">
+                                    <TextBlock x:Name="PackFooterHint" Text="拖动调序 · 拖出移出" FontSize="9"
+                                               Foreground="#A8E4EBF5" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"/>
+                                </Border>
+                            </Grid>
+                        </Grid>
+
+                        <Grid x:Name="PoolGallery" Grid.Column="1" VerticalAlignment="Center">
+                            <Grid x:Name="PoolStage" Height="152" Background="Transparent" AutomationProperties.Name="卡片列表">
+                                <Canvas x:Name="PoolCardsPanel" IsHitTestVisible="False"/>
+                                <Border x:Name="PoolPointerSurface" Background="Transparent" ManipulationMode="None"/>
+                                <TextBlock x:Name="PoolEmptyTitle" Text="卡片已全部装入" FontSize="11"
+                                           Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"
+                                           VerticalAlignment="Center" HorizontalAlignment="Center"
+                                           TextAlignment="Center" IsHitTestVisible="False" Visibility="Collapsed"/>
+                            </Grid>
+
+                            <!-- 托槽贴住卡片底沿，滑动时停留在卡片轨道下方。 -->
+                            <Grid x:Name="PoolCardTray" VerticalAlignment="Bottom" Height="12" IsHitTestVisible="False">
+                                <Grid.RenderTransform>
+                                    <TranslateTransform Y="9"/>
+                                </Grid.RenderTransform>
+                                <Border CornerRadius="3,3,6,6" BorderThickness="1" BorderBrush="#526E7E95">
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                            <GradientStop Color="#E1394456" Offset="0"/>
+                                            <GradientStop Color="#F22A3342" Offset="0.28"/>
+                                            <GradientStop Color="#F5161C26" Offset="1"/>
+                                        </LinearGradientBrush>
+                                    </Border.Background>
+                                </Border>
+                                <Border Height="1" VerticalAlignment="Top" Margin="6,2,6,0" CornerRadius="0.5"
+                                        Background="#7798ACC5"/>
+                            </Grid>
+                        </Grid>
+                    </Grid>
+                </StackPanel>
+
+                <!-- 后续新增仓库功能模块可直接追加在下方 -->
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- 底部状态/警告提示横幅 -->
+        <Border x:Name="NoticeBanner" Grid.Row="2" Margin="20,0,20,12" Padding="12,8" CornerRadius="8"
+                Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageWarning}"
+                BorderThickness="1" Visibility="Collapsed">
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <FontIcon Glyph="&#xE7BA;" FontSize="14" Foreground="{StaticResource LauncherPageWarning}" VerticalAlignment="Center"/>
+                <TextBlock x:Name="Notice" Grid.Column="1" FontSize="12.5" TextWrapping="Wrap" VerticalAlignment="Center"
+                           AutomationProperties.LiveSetting="Polite" Foreground="{StaticResource LauncherPageWarning}"/>
+            </Grid>
+        </Border>
+
+        <!-- 触屏/鼠标拖拽悬浮卡片层（覆盖全页，不随滚动裁剪） -->
+        <Canvas x:Name="DragOverlayCanvas" Grid.RowSpan="3" IsHitTestVisible="False"/>
+    </Grid>
+</Page>

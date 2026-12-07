@@ -71,6 +71,8 @@ public sealed class GamepadService : IDisposable
     private bool _comboFired;
     private long _dockComboStartMs;
     private bool _dockComboFired;
+    private long _libraryComboStartMs;
+    private volatile GamepadButtons _librarySummonCombo;
     private long _fsStartMs;
     private bool _fsFired;
     private long _drawerHoldStartMs;
@@ -106,6 +108,8 @@ public sealed class GamepadService : IDisposable
     /// <summary>按钮按下的边沿事件（不经 RoutingEnabled 门控：窗口隐藏到托盘、游戏在前台时手柄映射仍需生效）。
     /// 与 ButtonPressed 的区别：ButtonPressed 仅在按键派发给页面时触发，本事件始终触发（静态，供手柄映射服务订阅）。</summary>
     public static event Action<GamepadButtons>? ButtonDown;
+    /// <summary>按钮松开的边沿事件（不经 RoutingEnabled 门控：参数为本次松开的按键与松开后的当前按键状态，供手柄映射释放长按输出）。</summary>
+    public static event Action<GamepadButtons, GamepadButtons>? ButtonUp;
     /// <summary>手柄连接状态变化</summary>
     public event Action<bool>? ConnectionChanged;
     /// <summary>所有按键松开</summary>
@@ -114,6 +118,7 @@ public sealed class GamepadService : IDisposable
     public event Action? SummonTriggered;
     /// <summary>底栏呼出组合键长按达到 SummonHoldMs 触发（松开前只触发一次）</summary>
     public event Action? DockSummonTriggered;
+    internal event Action? GameLibrarySummonTriggered;
     /// <summary>全屏组合键长按达到 SummonHoldMs 触发（松开前只触发一次）</summary>
     public event Action? FullscreenTriggered;
     /// <summary>右摇杆持续上推达到 DrawerSummonHoldMs 触发（松开前只触发一次）</summary>
@@ -162,6 +167,13 @@ public sealed class GamepadService : IDisposable
         DockSummonCombo = combo;
         _dockComboStartMs = 0;
         _dockComboFired = false;
+    }
+
+    internal void SetGameLibrarySummonCombo(GamepadButtons combo)
+    {
+        if (_librarySummonCombo == combo) return;
+        _librarySummonCombo = combo;
+        Interlocked.Exchange(ref _libraryComboStartMs, 0);
     }
 
     /// <summary>全屏组合键（默认 Start+Select 长按 1 秒切换全屏；实际值由设置页捕获后覆盖）</summary>
@@ -264,6 +276,11 @@ public sealed class GamepadService : IDisposable
 
         _current = current;
 
+        // 边沿松开先触发，确保同一帧换键时旧映射先干净抬起
+        var released = _last & ~current;
+        if (released != GamepadButtons.None)
+            ButtonUp?.Invoke(released, current);
+
         // 边沿：本帧按下且上一帧未按下
         var pressed = current & ~_last;
         if (pressed != GamepadButtons.None)
@@ -296,6 +313,19 @@ public sealed class GamepadService : IDisposable
 
         if (_routingEnabled && _last != GamepadButtons.None && current == GamepadButtons.None)
             AllReleased?.Invoke();
+
+        var libraryCombo = _librarySummonCombo;
+        if (libraryCombo != GamepadButtons.None && current == libraryCombo
+            && !GameLibrarySummonSettings.GamepadConflict(libraryCombo, SummonCombo, DockSummonCombo, FullscreenCombo))
+        {
+            var now = Environment.TickCount64;
+            var started = Interlocked.Read(ref _libraryComboStartMs);
+            if (started == 0) Interlocked.CompareExchange(ref _libraryComboStartMs, now, 0);
+            else if (started > 0 && now - started >= SummonHoldMs
+                && Interlocked.CompareExchange(ref _libraryComboStartMs, -1, started) == started)
+                GameLibrarySummonTriggered?.Invoke();
+        }
+        else Interlocked.Exchange(ref _libraryComboStartMs, 0);
 
         // 呼出组合键长按检测
         if (SummonCombo != GamepadButtons.None &&
@@ -449,12 +479,18 @@ public sealed class GamepadService : IDisposable
 
     public void Dispose()
     {
+        GamepadButtons heldBeforeDispose;
         lock (_timerGate)
         {
             _disposed = true;
             _timer?.Dispose();
             _timer = null;
+            heldBeforeDispose = _current;
+            _current = GamepadButtons.None;
+            _last = GamepadButtons.None;
         }
+        if (heldBeforeDispose != GamepadButtons.None)
+            ButtonUp?.Invoke(heldBeforeDispose, GamepadButtons.None);
     }
 
     /// <summary>组合键的界面描述（如 "LT+RT"）</summary>
@@ -470,6 +506,8 @@ public sealed class GamepadService : IDisposable
             (GamepadButtons.Menu, "Start"), (GamepadButtons.View, "Select"),
             (GamepadButtons.Guide, "Guide"),
             (GamepadButtons.LeftThumb, "左摇杆"), (GamepadButtons.RightThumb, "右摇杆"),
+            (GamepadButtons.RightStickUp, "右摇杆↑"), (GamepadButtons.RightStickDown, "右摇杆↓"),
+            (GamepadButtons.RightStickLeft, "右摇杆←"), (GamepadButtons.RightStickRight, "右摇杆→"),
             (GamepadButtons.DPadUp, "十字键↑"), (GamepadButtons.DPadDown, "十字键↓"),
             (GamepadButtons.DPadLeft, "十字键←"), (GamepadButtons.DPadRight, "十字键→"),
         };

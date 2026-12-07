@@ -1,0 +1,342 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="GameLocker.Controls.GameLibrarySaveSettingsControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <UserControl.Resources>
+        <Style x:Key="SectionCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource LauncherPageCard}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="Padding" Value="14,12"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        </Style>
+
+        <Style x:Key="SectionTitleStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="15"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+
+        <Style x:Key="EditFieldLabelStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+
+        <Style x:Key="EditFieldHelpStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageMutedInk}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="LineHeight" Value="18"/>
+            <Setter Property="LineStackingStrategy" Value="BlockLineHeight"/>
+        </Style>
+
+        <Style x:Key="WidgetSettingButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="MinHeight" Value="38"/>
+            <Setter Property="Padding" Value="12,6"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid x:Name="WidgetButtonRoot">
+                            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}"/>
+                            <Border x:Name="Interaction" CornerRadius="{TemplateBinding CornerRadius}"
+                                    Background="White" Opacity="0" IsHitTestVisible="False"/>
+                            <ContentPresenter Content="{TemplateBinding Content}" Padding="{TemplateBinding Padding}"
+                                              HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalContentAlignment="Center"/>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal"/>
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="Interaction.Opacity" Value="0.07"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="Interaction.Opacity" Value="0.14"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="WidgetButtonRoot.Opacity" Value="0.55"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="OptionCardRadioStyle" TargetType="RadioButton">
+            <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+            <Setter Property="BorderThickness" Value="1.5"/>
+            <Setter Property="CornerRadius" Value="9"/>
+            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="MinHeight" Value="42"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Root" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{TemplateBinding CornerRadius}">
+                            <Grid>
+                                <Border x:Name="Accent" Width="3" MaxHeight="24" CornerRadius="1.5"
+                                        Background="{StaticResource LauncherPageAccent}" Margin="4,8,0,8" HorizontalAlignment="Left"
+                                        Visibility="Collapsed"/>
+                                <ContentPresenter Content="{TemplateBinding Content}" Margin="{TemplateBinding Padding}"
+                                                  ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+                            </Grid>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal"/>
+                                    <VisualState x:Name="PointerOver"/>
+                                    <VisualState x:Name="Pressed"/>
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="Root.Opacity" Value="0.4"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                                <VisualStateGroup x:Name="CheckStates">
+                                    <VisualState x:Name="Unchecked"/>
+                                    <VisualState x:Name="Indeterminate"/>
+                                    <VisualState x:Name="Checked">
+                                        <VisualState.Setters>
+                                            <Setter Target="Root.Background" Value="{StaticResource LauncherPageAccentTint}"/>
+                                            <Setter Target="Root.BorderBrush" Value="{StaticResource LauncherPageAccent}"/>
+                                            <Setter Target="Accent.Visibility" Value="Visible"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <!-- 移植自游戏存档组件设置：无顶部标题、无外观页 -->
+    <StackPanel Spacing="12">
+        <!-- 1. 备份方式与位置 -->
+        <Border Style="{StaticResource SectionCardStyle}">
+            <StackPanel Spacing="10">
+                <TextBlock Text="备份方式与位置" Style="{StaticResource SectionTitleStyle}"/>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                    <RadioButton x:Name="BackupLocalRadio" Content="本地" GroupName="LibBackupMode"
+                                 Style="{StaticResource OptionCardRadioStyle}"
+                                 Checked="OnBackupModeChanged"/>
+                    <RadioButton x:Name="BackupCloudRadio" Content="云端" GroupName="LibBackupMode" Grid.Column="1"
+                                 Style="{StaticResource OptionCardRadioStyle}"
+                                 Checked="OnBackupModeChanged"/>
+                </Grid>
+
+                <StackPanel x:Name="BackupLocalPanel" Spacing="10">
+                    <StackPanel Spacing="5">
+                        <TextBlock Text="备份文件夹" Style="{StaticResource EditFieldLabelStyle}"/>
+                        <Border Background="{StaticResource LauncherPageSurface}"
+                                BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                CornerRadius="8" Padding="10,8">
+                            <TextBlock x:Name="BackupFolderText" FontSize="12.5"
+                                       Foreground="{StaticResource LauncherPageMutedInk}"
+                                       TextWrapping="Wrap" Text="默认目录"/>
+                        </Border>
+                        <Grid ColumnSpacing="8" Margin="0,2,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="BackupFolderButton" Style="{StaticResource WidgetSettingButtonStyle}"
+                                    Click="OnBackupFolderClick" AutomationProperties.Name="选择备份文件夹">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE8B7;" FontSize="13.5" Foreground="{StaticResource LauncherPageAccent}"/>
+                                    <TextBlock Text="选择文件夹…" FontSize="13"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="ResetBackupFolderButton" Grid.Column="1" Visibility="Collapsed"
+                                    Style="{StaticResource WidgetSettingButtonStyle}" Padding="10,6"
+                                    Click="OnResetBackupFolderClick" AutomationProperties.Name="恢复默认备份目录">
+                                <TextBlock Text="恢复默认" FontSize="12.5" Foreground="{StaticResource LauncherPageMutedInk}"/>
+                            </Button>
+                        </Grid>
+                    </StackPanel>
+
+                    <Button x:Name="OpenBackupFolderButton" Style="{StaticResource WidgetSettingButtonStyle}"
+                            HorizontalContentAlignment="Left" Click="OnOpenBackupFolderClick"
+                            AutomationProperties.Name="打开备份目录">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE838;" FontSize="13.5" Foreground="{StaticResource LauncherPageAccent}"/>
+                            <TextBlock Text="打开备份目录…" FontSize="13"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- 2. 云端备份设置（选中云端时显示） -->
+        <Border x:Name="BackupCloudPanel" Style="{StaticResource SectionCardStyle}" Visibility="Collapsed">
+            <StackPanel Spacing="12">
+                <TextBlock Text="云端备份设置" Style="{StaticResource SectionTitleStyle}"/>
+
+                <StackPanel Spacing="6">
+                    <TextBlock Text="备份网盘" Style="{StaticResource EditFieldLabelStyle}"/>
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                        <RadioButton x:Name="TianyiProviderRadio" Content="天翼云盘" GroupName="LibCloudProvider"
+                                     Style="{StaticResource OptionCardRadioStyle}" Checked="OnCloudProviderChanged"/>
+                        <RadioButton x:Name="BaiduProviderRadio" Content="百度网盘" GroupName="LibCloudProvider" Grid.Column="1"
+                                     Style="{StaticResource OptionCardRadioStyle}" Checked="OnCloudProviderChanged"/>
+                    </Grid>
+                </StackPanel>
+
+                <Border x:Name="CloudAccountCard" Background="{StaticResource LauncherPageSurface}"
+                        BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" CornerRadius="10" Padding="12">
+                    <Grid x:Name="CloudAccountGrid" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnDefinitions="Auto,*,Auto"
+                          SizeChanged="OnCloudAccountSizeChanged">
+                        <Grid x:Name="CloudAccountHeading" Grid.ColumnSpan="2" ColumnDefinitions="Auto,*" ColumnSpacing="9" VerticalAlignment="Center">
+                            <Border Width="34" Height="34" CornerRadius="7" Background="{StaticResource LauncherPageAccentTint}" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE753;" FontSize="16" Foreground="{StaticResource LauncherPageAccent}"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                <TextBlock x:Name="CloudAccountTitle" Style="{StaticResource EditFieldLabelStyle}"/>
+                                <TextBlock x:Name="CloudAccountText" FontSize="12" Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <Button x:Name="CloudLogoutButton" Grid.Column="2" Content="退出登录" Visibility="Collapsed" IsEnabled="False"
+                                Style="{StaticResource WidgetSettingButtonStyle}" MinHeight="34" Padding="10,4" Margin="8,0,0,0"
+                                Foreground="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center" Click="OnCloudLogoutClick"/>
+
+                        <Border x:Name="CloudQrPlate" Grid.Row="1" Grid.RowSpan="2" Margin="0,10,0,0" Padding="10"
+                                Background="White" CornerRadius="8" HorizontalAlignment="Left" VerticalAlignment="Center" Visibility="Collapsed">
+                            <Grid x:Name="CloudQrViewport" Width="132" Height="132">
+                                <Image x:Name="CloudQrImage" Stretch="Uniform" Visibility="Collapsed" AutomationProperties.Name="网盘登录二维码"/>
+                                <ProgressRing x:Name="CloudQrProgress" Width="28" Height="28" Foreground="#405571" Visibility="Collapsed"/>
+                                <FontIcon x:Name="CloudQrUnavailable" Glyph="&#xE7BA;" FontSize="24" Foreground="#405571" Visibility="Collapsed"/>
+                            </Grid>
+                        </Border>
+
+                        <StackPanel x:Name="CloudScanCopy" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Spacing="2" Visibility="Collapsed">
+                            <TextBlock x:Name="CloudScanTitle" Text="用手机扫码" Style="{StaticResource EditFieldLabelStyle}"/>
+                            <TextBlock x:Name="CloudAccountStatus" Style="{StaticResource EditFieldHelpStyle}" Visibility="Collapsed"
+                                       AutomationProperties.LiveSetting="Polite"/>
+                        </StackPanel>
+
+                        <Button x:Name="CloudLoginButton" Grid.Column="2" Style="{StaticResource WidgetSettingButtonStyle}"
+                                Background="{StaticResource LauncherPageAccent}" Foreground="{StaticResource LauncherPageOnAccent}"
+                                BorderBrush="Transparent" MinHeight="36" Padding="12,4" VerticalAlignment="Center"
+                                AutomationProperties.Name="扫码登录" Click="OnCloudLoginClick">
+                            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                <FontIcon x:Name="CloudRefreshIcon" Glyph="&#xE72C;" FontSize="13" Visibility="Collapsed"
+                                          Foreground="{Binding Foreground, ElementName=CloudLoginButton}"/>
+                                <TextBlock x:Name="CloudLoginLabel" Text="扫码登录" FontSize="13" FontWeight="SemiBold"
+                                           Foreground="{Binding Foreground, ElementName=CloudLoginButton}"/>
+                            </StackPanel>
+                        </Button>
+
+                        <Grid x:Name="CloudConnectionRow" Grid.Row="4" Grid.ColumnSpan="3" Margin="0,10,0,0"
+                              RowDefinitions="Auto,Auto" Visibility="Collapsed">
+                            <Rectangle Height="1" Fill="{StaticResource LauncherPageBorder}" IsHitTestVisible="False"/>
+                            <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="10" Margin="0,8,0,0">
+                                <TextBlock x:Name="CloudConnectionStatus" Text="连接未检测" VerticalAlignment="Center"
+                                           FontSize="12.5" Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"
+                                           AutomationProperties.LiveSetting="Polite"/>
+                                <Button x:Name="CloudTestButton" Grid.Column="1" Content="测试连接" IsEnabled="False"
+                                        Style="{StaticResource WidgetSettingButtonStyle}" MinHeight="34" Padding="10,4"
+                                        VerticalAlignment="Center" Click="OnCloudTestClick"/>
+                            </Grid>
+                        </Grid>
+                    </Grid>
+                </Border>
+
+                <Border x:Name="CloudDirectoryCard" Background="{StaticResource LauncherPageSurface}"
+                        BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" CornerRadius="10" Padding="12">
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="云端目录名" Style="{StaticResource EditFieldLabelStyle}"/>
+                        <Grid x:Name="CloudDirectoryFields" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto"
+                              SizeChanged="OnCloudDirectorySizeChanged">
+                            <TextBox x:Name="CloudRootBox" PlaceholderText="GameLocker" AutomationProperties.Name="云端目录名"
+                                     TextChanged="OnCloudDirectoryTextChanged"/>
+                            <Button x:Name="CloudSaveButton" Grid.Column="1" Content="保存目录" Margin="8,0,0,0"
+                                    Style="{StaticResource WidgetSettingButtonStyle}" Padding="12,6" MinHeight="36"
+                                    Background="{StaticResource LauncherPageAccentTint}" Foreground="{StaticResource LauncherPageAccent}"
+                                    BorderBrush="{StaticResource LauncherPageAccentBorder}" Click="OnCloudSaveDirectoryClick"/>
+                        </Grid>
+                        <TextBlock x:Name="CloudRootHint" Style="{StaticResource EditFieldHelpStyle}"/>
+                        <TextBlock x:Name="CloudDirectoryStatus" Style="{StaticResource EditFieldHelpStyle}" Visibility="Collapsed"
+                                   AutomationProperties.LiveSetting="Polite"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </Border>
+
+        <!-- 3. 保留份数 -->
+        <Border x:Name="BackupKeepCard" Style="{StaticResource SectionCardStyle}">
+            <StackPanel Spacing="10">
+                <TextBlock Text="保留份数" Style="{StaticResource SectionTitleStyle}"/>
+                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+                    <RadioButton x:Name="Keep3Radio" Content="3 份" GroupName="LibBackupKeep"
+                                 Style="{StaticResource OptionCardRadioStyle}" Checked="OnBackupKeepChanged"/>
+                    <RadioButton x:Name="Keep5Radio" Content="5 份" GroupName="LibBackupKeep" Grid.Column="1"
+                                 Style="{StaticResource OptionCardRadioStyle}" Checked="OnBackupKeepChanged"/>
+                    <RadioButton x:Name="Keep10Radio" Content="10 份" GroupName="LibBackupKeep" Grid.Column="2"
+                                 Style="{StaticResource OptionCardRadioStyle}" Checked="OnBackupKeepChanged"/>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- 4. 当前游戏存档路径（可选手动覆盖，默认自动识别） -->
+        <Border x:Name="GameSaveDirCard" Style="{StaticResource SectionCardStyle}">
+            <StackPanel Spacing="8">
+                <TextBlock Text="本游戏存档目录" Style="{StaticResource SectionTitleStyle}"/>
+                <Border Background="{StaticResource LauncherPageSurface}"
+                        BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                        CornerRadius="8" Padding="10,8">
+                    <TextBlock x:Name="GameSaveDirText" FontSize="12"
+                               Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
+                </Border>
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="PickGameSaveDirButton" Style="{StaticResource WidgetSettingButtonStyle}"
+                            Click="OnPickGameSaveDirClick" AutomationProperties.Name="指定本游戏存档目录">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE838;" FontSize="13.5" Foreground="{StaticResource LauncherPageAccent}"/>
+                            <TextBlock Text="手动指定目录…" FontSize="13"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="ResetGameSaveDirButton" Grid.Column="1" Visibility="Collapsed"
+                            Style="{StaticResource WidgetSettingButtonStyle}" Padding="10,6"
+                            Click="OnResetGameSaveDirClick" AutomationProperties.Name="恢复自动识别存档目录">
+                        <TextBlock Text="自动识别" FontSize="12.5" Foreground="{StaticResource LauncherPageMutedInk}"/>
+                    </Button>
+                </Grid>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

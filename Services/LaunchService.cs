@@ -43,9 +43,19 @@ public static class LaunchService
     private static readonly ConcurrentDictionary<string, LaunchRecord> Records = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, byte> InFlight = new(StringComparer.OrdinalIgnoreCase);
 
+    internal static async Task<LaunchResult> LaunchLibraryGameAsync(GameLibraryEntry game, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var running = AppWindows.Enumerate().FirstOrDefault(window => MatchesLibraryGame(game, window.Handle));
+        if (running.Handle != IntPtr.Zero)
+            return await ActivateResultAsync(running.Handle, token, expectedPid: running.WindowPid);
+        return await LaunchOrActivateAsync(game.CreateLaunchItem(), token);
+    }
+
     public static async Task<LaunchResult> LaunchOrActivateAsync(LaunchItem item, CancellationToken token, bool fromDock = false)
     {
-        if (!InFlight.TryAdd(item.Target, 0)) return new(LaunchOutcome.Failed, "该程序正在处理中，请稍候");
+        var key = item.LaunchIdentity ?? item.Target;
+        if (!InFlight.TryAdd(key, 0)) return new(LaunchOutcome.Failed, "该程序正在处理中，请稍候");
         var started = false;
         try
         {
@@ -132,7 +142,7 @@ public static class LaunchService
             Diag($"打开 {item.Name}: {ex.GetType().Name} {ex.Message}");
             return new(LaunchOutcome.Failed, $"打开失败：{ex.Message}");
         }
-        finally { InFlight.TryRemove(item.Target, out _); }
+        finally { InFlight.TryRemove(key, out _); }
     }
 
     /// <summary>
@@ -241,10 +251,13 @@ public static class LaunchService
             process = Process.Start(new ProcessStartInfo
             {
                 FileName = item.Target, UseShellExecute = true, WindowStyle = ProcessWindowStyle.Maximized,
-                WorkingDirectory = path is not null ? Path.GetDirectoryName(path) ?? "" : ""
+                Arguments = item.Arguments ?? "",
+                WorkingDirectory = item.WorkingDirectory ?? (item.LaunchIdentity is not null
+                    && Path.GetExtension(item.Target).Equals(".lnk", StringComparison.OrdinalIgnoreCase)
+                        ? "" : (path is not null ? Path.GetDirectoryName(path) ?? "" : ""))
             });
         }
-        var record = Records.GetOrAdd(item.Target, _ => new LaunchRecord());
+        var record = Records.GetOrAdd(item.LaunchIdentity ?? item.Target, _ => new LaunchRecord());
         if (process is not null && ReadIdentity(process.Id) is { } identity)
         {
             lock (record)
@@ -260,11 +273,12 @@ public static class LaunchService
             catch (Exception ex) { Diag($"调度登记跳过 {item.Name}: {ex.Message}"); }
         }
         Diag($"启动 {item.Name}: pid={process?.Id} executable={path is not null}");
+        process?.Dispose();
     }
 
     private static TargetState CollectTargetProcesses(LaunchItem item, string? path)
     {
-        var record = Records.GetOrAdd(item.Target, _ => new LaunchRecord());
+        var record = Records.GetOrAdd(item.LaunchIdentity ?? item.Target, _ => new LaunchRecord());
         var pids = new HashSet<int>();
         var uncertain = false;
         lock (record)
@@ -283,7 +297,7 @@ public static class LaunchService
                     record.ExitedBefore[known.Pid] = DateTime.UtcNow.ToFileTimeUtc();
             }
             var leaf = path is null ? Path.GetFileNameWithoutExtension(item.Target) : Path.GetFileNameWithoutExtension(path);
-            foreach (var process in Process.GetProcesses())
+            foreach (var process in item.LaunchIdentity is null ? Process.GetProcesses() : [])
             {
                 using (process)
                 {
@@ -353,6 +367,404 @@ public static class LaunchService
             }
         }
         return false;
+    }
+
+    internal static nint Foreground => GetForegroundWindow();
+
+    internal static bool CanConfirmLibraryGameStopped(GameLibraryEntry game)
+    {
+        if (string.IsNullOrWhiteSpace(game.Executable) && string.IsNullOrWhiteSpace(game.InstallDirectory)) return false;
+        var expectedName = Path.GetFileNameWithoutExtension(game.Executable);
+        var directory = game.InstallDirectory is { Length: > 0 } path
+            ? Path.TrimEndingDirectorySeparator(path) + Path.DirectorySeparatorChar : null;
+        var item = game.CreateLaunchItem();
+        if (CollectTargetProcesses(item, null).Pids.Count > 0) return false;
+        var running = Process.GetProcesses();
+        try
+        {
+            foreach (var process in running)
+            {
+                string name;
+                try { name = process.ProcessName; }
+                catch (InvalidOperationException) { continue; }
+                var named = string.Equals(name, expectedName, StringComparison.OrdinalIgnoreCase);
+                if (!named && directory is null) continue;
+                var actual = ReadIdentity(process.Id);
+                if ((named && (actual is null || string.Equals(actual.Path, game.Executable, StringComparison.OrdinalIgnoreCase)))
+                    || (directory is not null && actual?.Path.StartsWith(directory, StringComparison.OrdinalIgnoreCase) == true)) return false;
+            }
+            return true;
+        }
+        finally { foreach (var process in running) process.Dispose(); }
+    }
+
+    internal static bool IsLibraryGameRunning(GameLibraryEntry game) =>
+        FindRunningLibraryGamePids(game).Count > 0;
+
+    internal static HashSet<int> FindRunningLibraryGamePids(GameLibraryEntry game)
+    {
+        var pids = new HashSet<int>();
+        var key = "game-library:" + game.Id.ToString("N");
+        if (Records.TryGetValue(key, out var record))
+        {
+            ProcessIdentity[] tracked;
+            lock (record) tracked = record.Processes.Values.ToArray();
+            foreach (var known in tracked)
+            {
+                if (ReadIdentity(known.Pid) == known)
+                    pids.Add(known.Pid);
+            }
+        }
+
+        foreach (var window in AppWindows.Enumerate())
+        {
+            if (MatchesLibraryGame(game, window.Handle))
+            {
+                GetWindowThreadProcessId(window.Handle, out var wpid);
+                if (wpid != 0 && wpid != Environment.ProcessId)
+                    pids.Add((int)wpid);
+            }
+        }
+
+        var hasExe = !string.IsNullOrWhiteSpace(game.Executable);
+        var directory = game.InstallDirectory is { Length: > 0 } root
+            ? Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar
+            : null;
+        if (!hasExe && directory is null) return pids;
+
+        var running = Process.GetProcesses();
+        try
+        {
+            foreach (var process in running)
+            {
+                var pid = process.Id;
+                if (pid == 0 || pid == Environment.ProcessId || pids.Contains(pid)) continue;
+                var actual = ReadIdentity(pid);
+                if (actual is null) continue;
+
+                var exeMatch = hasExe && string.Equals(actual.Path, game.Executable, StringComparison.OrdinalIgnoreCase);
+                var dirMatch = directory is not null
+                    && actual.Path.StartsWith(directory, StringComparison.OrdinalIgnoreCase)
+                    && !IsIgnoredAuxiliaryProcess(actual.Path);
+                if (!exeMatch && !dirMatch) continue;
+
+                var ownedByOther = false;
+                foreach (var (owner, other) in Records)
+                {
+                    if (owner == key || !owner.StartsWith("game-library:", StringComparison.Ordinal)) continue;
+                    lock (other)
+                    {
+                        if (other.Processes.TryGetValue(pid, out var owned) && owned == actual)
+                        {
+                            ownedByOther = true;
+                            break;
+                        }
+                    }
+                }
+                if (!ownedByOther) pids.Add(pid);
+            }
+        }
+        finally
+        {
+            foreach (var process in running) process.Dispose();
+        }
+        return pids;
+    }
+
+    private static bool IsIgnoredAuxiliaryProcess(string path)
+    {
+        var name = Path.GetFileNameWithoutExtension(path);
+        return name.Contains("CrashHandler", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("CrashReport", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("unins", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("vcredist", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("DXSETUP", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static async Task<bool> StopLibraryGameAsync(GameLibraryEntry game, CancellationToken token = default)
+    {
+        var pids = FindRunningLibraryGamePids(game);
+        if (pids.Count == 0) return true;
+
+        // 1) 先礼貌请求关闭主窗口，让游戏有机会自动保存进度
+        foreach (var pid in pids)
+        {
+            try
+            {
+                using var process = Process.GetProcessById(pid);
+                process.CloseMainWindow();
+            }
+            catch { }
+        }
+
+        // 等待最多 2.5 秒看是否正常退出
+        for (var i = 0; i < 16; i++)
+        {
+            await Task.Delay(150, token).ConfigureAwait(false);
+            pids = FindRunningLibraryGamePids(game);
+            if (pids.Count == 0) break;
+        }
+
+        // 2) 仍驻留的进程直接结束进程树
+        if (pids.Count > 0)
+        {
+            foreach (var pid in pids)
+            {
+                try
+                {
+                    using var process = Process.GetProcessById(pid);
+                    if (!process.HasExited)
+                        process.Kill(entireProcessTree: true);
+                }
+                catch { }
+            }
+            for (var i = 0; i < 6; i++)
+            {
+                await Task.Delay(100, token).ConfigureAwait(false);
+                pids = FindRunningLibraryGamePids(game);
+                if (pids.Count == 0) break;
+            }
+        }
+
+        var key = "game-library:" + game.Id.ToString("N");
+        Records.TryRemove(key, out _);
+        return pids.Count == 0;
+    }
+
+    internal static bool MatchesLibraryGame(GameLibraryEntry game, nint window, bool trackedOnly = false)
+    {
+        return ReadLibraryWindowIdentity(window) is { } actual && MatchesLibraryGame(game, window, actual, trackedOnly);
+    }
+
+    internal static bool IsPointerOverWindowOfProcess(nint window)
+    {
+        if (!GetCursorPos(out var point)) return false;
+        GetWindowThreadProcessId(WindowFromPoint(point), out var pointerPid);
+        GetWindowThreadProcessId(window, out var windowPid);
+        return pointerPid != 0 && pointerPid == windowPid;
+    }
+
+    private static ProcessIdentity? ReadLibraryWindowIdentity(nint window)
+    {
+        if (!GameWindowDetector.IsUsableWindow(window)) return null;
+        GetWindowThreadProcessId(window, out var pid);
+        return pid == 0 || pid == Environment.ProcessId ? null : ReadIdentity((int)pid);
+    }
+
+    internal static GameLibraryEntry? MatchUniqueLibraryGame(IReadOnlyList<GameLibraryEntry> games, nint window)
+    {
+        if (ReadLibraryWindowIdentity(window) is not { } actual) return null;
+        foreach (var trackedOnly in new[] { true, false })
+        {
+            GameLibraryEntry? match = null;
+            foreach (var game in games)
+            {
+                if (!MatchesLibraryGame(game, window, actual, trackedOnly)) continue;
+                if (match is not null) return null;
+                match = game;
+            }
+            if (match is not null) return match;
+        }
+        return MatchUniquePathToLibraryGame(games, actual);
+    }
+
+    private static GameLibraryEntry? MatchUniquePathToLibraryGame(IReadOnlyList<GameLibraryEntry> games, ProcessIdentity actual)
+    {
+        if (string.IsNullOrWhiteSpace(actual.Path) || IsIgnoredAuxiliaryProcess(actual.Path))
+            return null;
+        var exeName = Path.GetFileNameWithoutExtension(actual.Path);
+        if (exeName.Length == 0 || GameWindowDetector.IsDesktopApp(exeName, ""))
+            return null;
+
+        bool IsOwnedByAnotherGame(Guid candidateId)
+        {
+            var key = "game-library:" + candidateId.ToString("N");
+            foreach (var (owner, other) in Records)
+            {
+                if (owner == key || !owner.StartsWith("game-library:", StringComparison.Ordinal)) continue;
+                lock (other)
+                    if (other.Processes.TryGetValue(actual.Pid, out var owned) && owned == actual) return true;
+            }
+            return false;
+        }
+
+        // 1) 主程序路径唯一匹配（覆盖 .lnk 快捷方式、带自定义启动参数或经外部启动器拉起的游戏；多条目共用同一模拟器 exe 时因非唯一安全跳过）
+        GameLibraryEntry? exeMatch = null;
+        foreach (var game in games)
+        {
+            if (string.IsNullOrWhiteSpace(game.Executable)
+                || !string.Equals(game.Executable, actual.Path, StringComparison.OrdinalIgnoreCase)
+                || IsOwnedByAnotherGame(game.Id)) continue;
+            if (exeMatch is not null) return null;
+            exeMatch = game;
+        }
+        if (exeMatch is not null) return exeMatch;
+
+        // 2) 安装目录前缀唯一最深匹配（覆盖无边框窗口模式且安装在自定义非标准目录下的平台/独立游戏）
+        GameLibraryEntry? bestDirMatch = null;
+        var bestDirLength = -1;
+        var bestDirAmbiguous = false;
+        foreach (var game in games)
+        {
+            if (game.InstallDirectory is not { Length: > 0 } root || IsOwnedByAnotherGame(game.Id)) continue;
+            var dir = Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar;
+            if (!actual.Path.StartsWith(dir, StringComparison.OrdinalIgnoreCase)) continue;
+            if (dir.Length > bestDirLength)
+            {
+                bestDirMatch = game;
+                bestDirLength = dir.Length;
+                bestDirAmbiguous = false;
+            }
+            else if (dir.Length == bestDirLength)
+            {
+                bestDirAmbiguous = true;
+            }
+        }
+        return bestDirAmbiguous ? null : bestDirMatch;
+    }
+
+    private static bool MatchesLibraryGame(GameLibraryEntry game, nint window, ProcessIdentity actual, bool trackedOnly)
+    {
+        var pid = (uint)actual.Pid;
+        var key = "game-library:" + game.Id.ToString("N");
+        if (Records.TryGetValue(key, out var record))
+        {
+            lock (record)
+            {
+                if (record.Processes.TryGetValue((int)pid, out var known) && known == actual
+                    && (string.Equals(game.Executable, actual.Path, StringComparison.OrdinalIgnoreCase)
+                        || GameWindowDetector.IsGameForSystemBars(window, pid))) return true;
+            }
+        }
+        if (trackedOnly) return false;
+        var executableMatch = string.IsNullOrEmpty(game.Arguments) && string.IsNullOrEmpty(game.WorkingDirectory)
+            && !game.Target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(game.Executable, actual.Path, StringComparison.OrdinalIgnoreCase);
+        var directoryMatch = game.InstallDirectory is { Length: > 0 } root
+            && actual.Path.StartsWith(Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            && GameWindowDetector.IsGameForSystemBars(window, pid);
+        if (!executableMatch && !directoryMatch) return false;
+        foreach (var (owner, other) in Records)
+        {
+            if (owner == key || !owner.StartsWith("game-library:", StringComparison.Ordinal)) continue;
+            lock (other)
+                if (other.Processes.TryGetValue((int)pid, out var owned) && owned == actual) return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// 查找当前正在运行且已收录于游戏库的游戏：
+    /// 优先匹配呼出前的前台窗口；若前台是未入库的游戏则直接返回 null（不误切到后台其它游戏）；
+    /// 否则再按顶层窗口 Z 序与运行进程回退查找正在运行的库内游戏。
+    /// </summary>
+    internal static GameLibraryEntry? FindRunningLibraryGame(IReadOnlyList<GameLibraryEntry> games, nint preferredForegroundWindow = 0)
+    {
+        if (games.Count == 0) return null;
+
+        // 1. 优先检查呼出前的前台窗口
+        if (preferredForegroundWindow != 0 && GameWindowDetector.IsUsableWindow(preferredForegroundWindow))
+        {
+            GetWindowThreadProcessId(preferredForegroundWindow, out var fgPid);
+            if (fgPid != 0 && fgPid != Environment.ProcessId)
+            {
+                var fgMatch = MatchWindowToLibraryGame(games, preferredForegroundWindow, (int)fgPid);
+                if (fgMatch is not null) return fgMatch;
+
+                // 前台本身就是一款正在运行的游戏，但未添加到游戏库 -> 返回 null，打开卡包主页
+                if (GameWindowDetector.IsGameForSystemBars(preferredForegroundWindow, fgPid))
+                    return null;
+            }
+        }
+
+        // 2. 按可见窗口 Z 序从上到下查找正在运行的库内游戏
+        foreach (var window in AppWindows.Enumerate())
+        {
+            GetWindowThreadProcessId(window.Handle, out var wpid);
+            if (wpid == 0 || wpid == Environment.ProcessId) continue;
+            var match = MatchWindowToLibraryGame(games, window.Handle, (int)wpid);
+            if (match is not null) return match;
+        }
+
+        // 3. 兜底：检查已追踪进程与当前运行进程（支持最小化/启动过渡期）
+        var ordered = games.OrderByDescending(g => g.LastLaunched ?? DateTimeOffset.MinValue).ToList();
+        foreach (var game in ordered)
+        {
+            var key = "game-library:" + game.Id.ToString("N");
+            if (!Records.TryGetValue(key, out var record)) continue;
+            ProcessIdentity[] tracked;
+            lock (record) tracked = record.Processes.Values.ToArray();
+            foreach (var known in tracked)
+            {
+                if (ReadIdentity(known.Pid) == known)
+                    return game;
+            }
+        }
+
+        var running = Process.GetProcesses();
+        try
+        {
+            var matched = new HashSet<Guid>();
+            foreach (var process in running)
+            {
+                var pid = process.Id;
+                if (pid == 0 || pid == Environment.ProcessId) continue;
+                var actual = ReadIdentity(pid);
+                if (actual is null) continue;
+                var hit = MatchPathToLibraryGame(ordered, actual.Path);
+                if (hit is not null) matched.Add(hit.Id);
+            }
+            if (matched.Count > 0)
+                return ordered.FirstOrDefault(g => matched.Contains(g.Id));
+        }
+        finally
+        {
+            foreach (var process in running) process.Dispose();
+        }
+        return null;
+    }
+
+    private static GameLibraryEntry? MatchWindowToLibraryGame(IReadOnlyList<GameLibraryEntry> games, nint window, int pid)
+    {
+        foreach (var game in games)
+        {
+            if (MatchesLibraryGame(game, window, trackedOnly: true))
+                return game;
+        }
+        foreach (var game in games)
+        {
+            if (MatchesLibraryGame(game, window, trackedOnly: false))
+                return game;
+        }
+        var actual = ReadIdentity(pid);
+        return actual is not null ? MatchPathToLibraryGame(games, actual.Path) : null;
+    }
+
+    private static GameLibraryEntry? MatchPathToLibraryGame(IReadOnlyList<GameLibraryEntry> games, string processPath)
+    {
+        if (string.IsNullOrWhiteSpace(processPath) || IsIgnoredAuxiliaryProcess(processPath))
+            return null;
+
+        foreach (var game in games)
+        {
+            if (!string.IsNullOrWhiteSpace(game.Executable)
+                && string.Equals(game.Executable, processPath, StringComparison.OrdinalIgnoreCase))
+                return game;
+        }
+
+        GameLibraryEntry? bestDirMatch = null;
+        var bestDirLength = -1;
+        foreach (var game in games)
+        {
+            if (game.InstallDirectory is not { Length: > 0 } root) continue;
+            var dir = Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar;
+            if (dir.Length > bestDirLength && processPath.StartsWith(dir, StringComparison.OrdinalIgnoreCase))
+            {
+                bestDirMatch = game;
+                bestDirLength = dir.Length;
+            }
+        }
+        return bestDirMatch;
     }
 
     private static ProcessIdentity? ReadIdentity(int pid)
@@ -686,6 +1098,11 @@ public static class LaunchService
     [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr hwnd, int command);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hwnd, uint command);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CursorPoint { public int X, Y; }
+
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out CursorPoint point);
+    [DllImport("user32.dll")] private static extern nint WindowFromPoint(CursorPoint point);
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")] private static extern IntPtr GetLastActivePopup(IntPtr hwnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string? className, string? windowTitle);

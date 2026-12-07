@@ -36,6 +36,8 @@ public sealed class EdgeGestureService : IDisposable
     private volatile bool _running;
     private volatile bool _disposed;
     private volatile SummonEdge _edge = SummonEdge.Left;
+    private volatile int _launcherEdge = (int)SummonEdge.Left;
+    private volatile int _libraryEdge = -1;
     private readonly HookProcDelegate _hookProc; // 防 GC 回收
     private IntPtr _hook = 0;
     private int _downX, _downY;
@@ -56,6 +58,7 @@ public sealed class EdgeGestureService : IDisposable
 
     /// <summary>边缘向内滑动被识别 → 请求呼出</summary>
     public event Action? SummonTriggered;
+    internal event Action? GameLibrarySummonTriggered;
 
     /// <summary>从屏幕边缘起手、朝边缘外快滑被识别 → 请求最小化（中间横滑不再触发，
     /// 主页中间横滑由 MainPage 用于切换副页）。
@@ -111,9 +114,11 @@ public sealed class EdgeGestureService : IDisposable
     }
 
     /// <summary>切换呼出边缘（停靠侧/全屏变化时调用）</summary>
-    public void SetEdge(SummonEdge edge)
+    internal void SetEdges(SummonEdge visibleEdge, SummonEdge? launcherEdge, SummonEdge? libraryEdge)
     {
-        _edge = edge;
+        _edge = visibleEdge;
+        _launcherEdge = launcherEdge is { } launcher ? (int)launcher : -1;
+        _libraryEdge = libraryEdge is { } library && library != launcherEdge ? (int)library : -1;
     }
 
     /// <summary>兼容旧接口：原始触摸监听不遮挡输入，无需显隐控制。</summary>
@@ -190,7 +195,7 @@ public sealed class EdgeGestureService : IDisposable
         _tStartX = x;
         _tStartY = y;
         _tDownAt = Environment.TickCount64;
-        var near = NearEdge(x, y);
+        var near = _launcherEdge >= 0 && NearEdge(x, y, (SummonEdge)_launcherEdge);
         if (near) NotifyEdgeTouched();
         Log($"touch down ({x},{y}) nearEdge={near}");
     }
@@ -200,12 +205,14 @@ public sealed class EdgeGestureService : IDisposable
         if (!_tDown) return;
         _tDown = false;
         var elapsed = Environment.TickCount64 - _tDownAt;
+        if (TrySummon(_libraryEdge, GameLibrarySummonTriggered, _tStartX, _tStartY, x, y, elapsed)) return;
         // 游戏内右上/底部边缘：交给顶栏/底栏手势，启动器这次不再响应
         if (GameSwipeService.TryHandleGesture(_tStartX, _tStartY, x, y, elapsed))
         {
             Log("game swipe consumed (touch)");
             return;
         }
+        if (TrySummon(_launcherEdge, SummonTriggered, _tStartX, _tStartY, x, y, elapsed)) return;
         var inward = _edge switch
         {
             SummonEdge.Left => x - _tStartX,
@@ -213,18 +220,11 @@ public sealed class EdgeGestureService : IDisposable
             SummonEdge.Bottom => _tStartY - y,
             _ => y - _tStartY
         };
-        var nearEdge = NearEdge(_tStartX, _tStartY);
+        var nearEdge = NearEdge(_tStartX, _tStartY, _edge);
         Log($"touch up ({x},{y}) inward={inward} nearEdge={nearEdge} ms={elapsed}");
         var cross = _edge is SummonEdge.Left or SummonEdge.Right
             ? Math.Abs(y - _tStartY) : Math.Abs(x - _tStartX);
-        if (nearEdge && inward >= Threshold && cross < inward && elapsed < 800 &&
-            (Environment.TickCount64 - _lastTrigger) > 600)
-        {
-            _lastTrigger = Environment.TickCount64;
-            try { SummonTriggered?.Invoke(); Log("touch summon dispatched"); }
-            catch (Exception ex) { Log($"summon invoke EX: {ex.GetType().Name}: {ex.Message}"); }
-        }
-        else if (!nearEdge && _edge == SummonEdge.Top && -inward >= DismissThreshold &&
+        if (!nearEdge && _edge == SummonEdge.Top && -inward >= DismissThreshold &&
             cross < 80 && elapsed < 500 && Environment.TickCount64 - _lastDismiss > 600)
         {
             _lastDismiss = Environment.TickCount64;
@@ -268,9 +268,9 @@ public sealed class EdgeGestureService : IDisposable
                 // 每次都记起点：抬起时按起点是否在边缘带内，判呼出或收起
                 _downX = info.ptX; _downY = info.ptY;
                 _downAt = Environment.TickCount64;
-                _downNearEdge = NearEdge(info.ptX, info.ptY);
+                _downNearEdge = NearEdge(info.ptX, info.ptY, _edge);
                 _tracking = true;
-                if (_downNearEdge)
+                if (_launcherEdge >= 0 && NearEdge(info.ptX, info.ptY, (SummonEdge)_launcherEdge))
                 {
                     NotifyEdgeTouched();
                     Log($"down near edge {_edge} at ({info.ptX},{info.ptY})");
@@ -279,29 +279,23 @@ public sealed class EdgeGestureService : IDisposable
             else if (msgId == WM_LBUTTONUP && _tracking)
             {
                 _tracking = false;
+                var elapsed = Environment.TickCount64 - _downAt;
+                if (TrySummon(_libraryEdge, GameLibrarySummonTriggered, _downX, _downY, info.ptX, info.ptY, elapsed))
+                    return CallNextHookEx(_hook, nCode, wParam, lParam);
                 // 游戏内右上/底部边缘：交给顶栏/底栏手势，启动器这次不再响应
-                if (GameSwipeService.TryHandleGesture(_downX, _downY, info.ptX, info.ptY,
-                        Environment.TickCount64 - _downAt))
+                if (GameSwipeService.TryHandleGesture(_downX, _downY, info.ptX, info.ptY, elapsed))
                 {
                     Log("game swipe consumed (mouse)");
                     return CallNextHookEx(_hook, nCode, wParam, lParam);
                 }
+                if (TrySummon(_launcherEdge, SummonTriggered, _downX, _downY, info.ptX, info.ptY, elapsed))
+                    return CallNextHookEx(_hook, nCode, wParam, lParam);
                 var inward = Inward(info.ptX, info.ptY);
-                var elapsed = Environment.TickCount64 - _downAt;
-                var cross = _edge is SummonEdge.Left or SummonEdge.Right
-                    ? Math.Abs(info.ptY - _downY) : Math.Abs(info.ptX - _downX);
                 if (_downNearEdge)
                 {
                     Log($"up at ({info.ptX},{info.ptY}) inward={inward}");
-                    // 触摸会合成重复的鼠标消息，600ms 冷却去重，防双触发
-                    if (inward >= Threshold && cross < inward && elapsed < 800 && (Environment.TickCount64 - _lastTrigger) > 600)
-                    {
-                        _lastTrigger = Environment.TickCount64;
-                        try { SummonTriggered?.Invoke(); Log("summon dispatched"); }
-                        catch (Exception ex) { Log($"summon invoke EX: {ex.GetType().Name}: {ex.Message}"); }
-                    }
                     // 从屏幕边缘朝外滑 → 最小化（与从边缘内滑呼出相反方向）
-                    else if (-inward >= DismissThreshold && (Environment.TickCount64 - _lastDismiss) > 600)
+                    if (-inward >= DismissThreshold && (Environment.TickCount64 - _lastDismiss) > 600)
                     {
                         _lastDismiss = Environment.TickCount64;
                         try { DismissTriggered?.Invoke(); Log("dismiss dispatched"); }
@@ -338,18 +332,38 @@ public sealed class EdgeGestureService : IDisposable
     }
 
     /// <summary>按下点是否落在当前呼出边缘的感应带内</summary>
-    private bool NearEdge(int x, int y)
+    private static bool NearEdge(int x, int y, SummonEdge edge)
     {
         var sw = GetSystemMetrics(0);
         var sh = GetSystemMetrics(1);
         if (x < 0 || x >= sw || y < 0 || y >= sh) return false;
-        return _edge switch
+        return edge switch
         {
             SummonEdge.Right => x >= sw - EdgeZone,
             SummonEdge.Top => y <= EdgeZone,
             SummonEdge.Bottom => y >= sh - EdgeZone,
             _ => x <= EdgeZone
         };
+    }
+
+    private bool TrySummon(int configuredEdge, Action? handler, int startX, int startY, int endX, int endY, long elapsed)
+    {
+        if (configuredEdge < 0 || handler is null || elapsed >= 800) return false;
+        var edge = (SummonEdge)configuredEdge;
+        if (!NearEdge(startX, startY, edge)) return false;
+        var dx = endX - startX;
+        var dy = endY - startY;
+        var inward = edge switch { SummonEdge.Left => dx, SummonEdge.Right => -dx, SummonEdge.Bottom => -dy, _ => dy };
+        var across = edge is SummonEdge.Left or SummonEdge.Right ? Math.Abs(dy) : Math.Abs(dx);
+        if (inward < Threshold || across >= inward) return false;
+        var now = Environment.TickCount64;
+        if (now - _lastTrigger > 600)
+        {
+            _lastTrigger = now;
+            try { handler(); }
+            catch (Exception ex) { Log($"summon invoke EX: {ex.GetType().Name}: {ex.Message}"); }
+        }
+        return true;
     }
 
     /// <summary>抬起点相对按下点的"向屏幕中心"位移</summary>

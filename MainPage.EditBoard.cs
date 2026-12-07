@@ -54,15 +54,13 @@ public sealed partial class MainPage
             transition.Children.Add(scale);
         }
 
-        var useMechaTitle = EditModeIndicator.Visibility != Visibility.Visible;
-        UIElement indicator = useMechaTitle ? MechaDeckTitle : EditModeIndicator;
         var fade = new DoubleAnimation
         {
             From = entering ? 0.25 : 1,
-            To = entering ? 1 : useMechaTitle ? 0.25 : 0,
+            To = entering ? 1 : 0,
             Duration = duration
         };
-        Storyboard.SetTarget(fade, indicator);
+        Storyboard.SetTarget(fade, EditModeIndicator);
         Storyboard.SetTargetProperty(fade, nameof(UIElement.Opacity));
         transition.Children.Add(fade);
 

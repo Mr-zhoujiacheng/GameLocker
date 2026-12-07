@@ -28,8 +28,8 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
     /// <summary>磁贴主题可选项（名称 + 说明 + 迷你预览条）</summary>
     private static readonly TileThemeOption[] ThemeOptions =
     [
-        new(TileTheme.NeonCyber, "液态玻璃", "半透明玻璃 · 带色高光"),
-        new(TileTheme.MechaWorkshop, "机甲装备", "钛灰装甲与深蓝舱体 · 橙色锁定角标"),
+        new(TileTheme.NeonCyber, "液态玻璃", "石墨灰半透明玻璃 · 银灰高光"),
+        new(TileTheme.MechaWorkshop, "机甲装备", "朱红装甲 · 碳黑骨架与暖白锁扣"),
         new(TileTheme.WarmPaper, "暖白纸面", "淡暖白铺底 · 纸面微染"),
         new(TileTheme.NightVoyage, "深黑夜航", "午夜黑仪表面 · 琥珀航标"),
         new(TileTheme.SilverMist, "雾银柔光", "半透明银灰 · 单色图标着色"),
@@ -81,7 +81,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
             ("#0E1B2A", InkBlueCard, InkBlueCheck),
             ("#33141C", WineCard, WineCheck),
             ("#16323A", TealCard, TealCheck),
-            AddLightColorCard(1, LauncherAppearance.MechaBackground, "钛灰"),
+            AddLightColorCard(1, "#B4C2CD", "钛灰"),
             AddLightColorCard(2, LauncherAppearance.SilverMistBackground, "雾蓝"),
             AddLightColorCard(3, LauncherAppearance.WarmPaperBackground, "暖白"),
         ];
@@ -790,7 +790,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
             FontSize = size,
             Foreground = new SolidColorBrush(theme switch
             {
-                TileTheme.MechaWorkshop => Windows.UI.Color.FromArgb(255, 34, 65, 82),
+                TileTheme.MechaWorkshop => MechaConsole.Focus,
                 TileTheme.SilverMist => TileStyle.SilverGlyphColor(PreviewAccent, darkInk: true),
                 TileTheme.Cyberpunk => CyberInventorySlot.Glyph,
                 TileTheme.BlackGold => TileStyle.BlackGoldGlyph,

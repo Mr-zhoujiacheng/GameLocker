@@ -9,7 +9,10 @@
     <!-- BackgroundRect：用户可选的背景色层，页面背景透明后透出 -->
     <Grid>
         <Rectangle x:Name="BackgroundRect" IsHitTestVisible="False" Fill="#202020"/>
-        <Frame x:Name="Root" Background="Transparent"/>
+        <Grid x:Name="PageHost">
+            <Frame x:Name="LauncherFrame" Background="Transparent"/>
+            <Frame x:Name="GameLibraryFrame" Background="Transparent" Visibility="Collapsed"/>
+        </Grid>
 
         <!-- 修改器候选选择遮罩：精确匹配失败时弹出，让用户从相似结果里挑一个下载。
              视觉语言与主页"添加"弹窗一致：玻璃质感面板 + 强调色图标徽章 + 选中描边高亮，手柄可操作 -->

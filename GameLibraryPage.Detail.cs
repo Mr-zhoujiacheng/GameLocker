@@ -1,0 +1,1674 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using GameLocker.Services;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
+using Windows.Foundation;
+
+namespace GameLocker;
+
+public sealed partial class GameLibraryPage
+{
+    private const double NavigationCardScale = 0.60;
+    private const double SelectedLabelHeight = 46;
+    private sealed record RestBorder(Brush? BorderBrush, Thickness BorderThickness);
+    private static readonly ConditionalWeakTable<Control, RestBorder> RestControlBorders = new();
+
+    private DetailSection[] _detailSections = [];
+    private int _detailSection;
+    private int _viewTransitionSeq;
+    private int _detailTransitionSeq;
+    private bool _detailViewTransitionActive;
+    private bool _detailCardTransitionActive;
+    private bool IsDetailTransitionActive => _detailViewTransitionActive || _detailCardTransitionActive;
+    private Storyboard? _detailNavigationMotion;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _detailNavRetractTimer;
+    private SelectionGlow? _detailGlow;
+    private Control? _detailCursor;
+    private Slider? _activeGlowSlider;
+    private bool _detailCursorOnNavBar;
+    private bool _detailNavExpanded;
+    private long _detailNavProtectUntilMs;
+    private long _lastComboClosedTickMs;
+    private long _detailNavSwipedAt = long.MinValue;
+
+    private sealed class DetailSection(string id, string title, ScrollViewer view, Button navigationCard, StackPanel cardTitle, FontIcon titleIcon,
+        CompositeTransform motion)
+    {
+        public string Id { get; } = id;
+        public string Title { get; } = title;
+        public ScrollViewer View { get; } = view;
+        public Button NavigationCard { get; } = navigationCard;
+        public StackPanel CardTitle { get; } = cardTitle;
+        public FontIcon TitleIcon { get; } = titleIcon;
+        public CompositeTransform Motion { get; } = motion;
+        public Control? PrimaryFocusTarget { get; set; }
+    }
+
+    private string CurrentDetailCardId =>
+        _detailSection >= 0 && _detailSection < _detailSections.Length
+            ? _detailSections[_detailSection].Id
+            : "";
+
+    private int FindDetailSectionIndex(string cardId) =>
+        Array.FindIndex(_detailSections, s => string.Equals(s.Id, cardId, StringComparison.OrdinalIgnoreCase));
+
+    private void InitializeDetailSections()
+    {
+        FocusRing.Attach(DetailPages);
+        _detailGlow = SelectionGlow.Attach(GameView, SelectionGlow.GlowProfile.Full, themeBrush: LauncherPageTheme.Accent, adjustTargetBorder: false);
+        _detailGlow?.SetPageStyle(SettingsService.Current.TileTheme);
+        PreviousDetailCard.IsTabStop = false;
+        NextDetailCard.IsTabStop = false;
+        SyncDetailSections();
+        DetailNavigation.SizeChanged += (_, _) => LayoutDetailNavigation();
+        DetailCenterDock.ManipulationCompleted += (_, e) =>
+        {
+            var distance = e.Cumulative.Translation.X;
+            if (Math.Abs(distance) < 34) return;
+            _detailNavSwipedAt = Environment.TickCount64;
+            SwitchCard(distance < 0 ? 1 : -1);
+        };
+        DetailCenterDock.PointerWheelChanged += (_, e) =>
+        {
+            var pointer = e.GetCurrentPoint(DetailCenterDock).Properties;
+            if (!pointer.IsHorizontalMouseWheel || pointer.MouseWheelDelta == 0) return;
+            SwitchCard(Math.Sign(pointer.MouseWheelDelta));
+            e.Handled = true;
+        };
+        DetailPages.SizeChanged += (_, e) =>
+            DetailPages.Clip = new RectangleGeometry { Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
+        DetailCenterDock.SizeChanged += (_, e) =>
+            DetailCenterDock.Clip = new RectangleGeometry { Rect = new Rect(0, -10, e.NewSize.Width, e.NewSize.Height + 10) };
+
+        ElementCompositionPreview.SetIsTranslationEnabled(LibraryView, true);
+        ElementCompositionPreview.SetIsTranslationEnabled(GameView, true);
+        ElementCompositionPreview.SetIsTranslationEnabled(DetailNavigation, true);
+        ElementCompositionPreview.SetIsTranslationEnabled(DetailActionHintBar, true);
+
+        _detailNavRetractTimer = DispatcherQueue.CreateTimer();
+        _detailNavRetractTimer.Interval = TimeSpan.FromMilliseconds(2600);
+        _detailNavRetractTimer.IsRepeating = false;
+        _detailNavRetractTimer.Tick += (_, _) =>
+        {
+            if (_detailNavExpanded && !_detailCursorOnNavBar)
+                SetDetailNavExpanded(false, animate: true);
+        };
+        ApplyDetailBottomBarTheme();
+        SetDetailNavExpanded(false, animate: false);
+    }
+
+    /// <summary>按当前卡包配置同步详情页导航卡片；配置未变时不重建控件。</summary>
+    private void SyncDetailSections()
+    {
+        var activeCards = GameLibraryCardCatalog.ResolveActiveCards(SettingsService.Current.GameLibraryCardPack);
+        var unchanged = _detailSections.Length == activeCards.Count;
+        if (unchanged)
+        {
+            for (var i = 0; i < activeCards.Count; i++)
+            {
+                if (!string.Equals(_detailSections[i].Id, activeCards[i].Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    unchanged = false;
+                    break;
+                }
+            }
+        }
+        if (unchanged) return;
+
+        _detailNavigationMotion?.Stop();
+        _detailNavigationMotion = null;
+        DetailPages.Children.Clear();
+        DetailNavigation.Children.Clear();
+
+        var list = new DetailSection[activeCards.Count];
+        for (var i = 0; i < activeCards.Count; i++)
+            list[i] = CreateDetailSection(i, activeCards[i]);
+        _detailSections = list;
+        _detailSection = 0;
+
+        var canCycle = _detailSections.Length > 1;
+        PreviousDetailCard.IsEnabled = canCycle;
+        NextDetailCard.IsEnabled = canCycle;
+        PreviousDetailCard.Opacity = canCycle ? 1.0 : 0.35;
+        NextDetailCard.Opacity = canCycle ? 1.0 : 0.35;
+    }
+
+    private DetailSection CreateDetailSection(int index, GameLibraryCardDefinition card)
+    {
+        var title = card.Title;
+        var glyph = card.Glyph;
+        var view = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            HorizontalScrollMode = ScrollMode.Disabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            BringIntoViewOnFocusChange = false,
+            Visibility = Visibility.Collapsed
+        };
+        view.ViewChanged += (_, e) =>
+        {
+            if (!e.IsIntermediate
+                && !IsDetailTransitionActive
+                && Environment.TickCount64 >= _detailNavProtectUntilMs
+                && view.VerticalOffset > 8
+                && _detailNavExpanded && !_detailCursorOnNavBar)
+                SetDetailNavExpanded(false, animate: true);
+        };
+        view.PointerPressed += (_, _) =>
+        {
+            if (_detailNavExpanded)
+                SetDetailNavExpanded(false, animate: true);
+        };
+        AutomationProperties.SetName(view, title);
+        ElementCompositionPreview.SetIsTranslationEnabled(view, true);
+        DetailPages.Children.Add(view);
+
+        var ink = new SolidColorBrush(Microsoft.UI.Colors.White);
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Top };
+        var titleIcon = new FontIcon { Glyph = glyph, FontSize = 12, Foreground = ink, VerticalAlignment = VerticalAlignment.Center };
+        var titleText = new TextBlock
+        {
+            Text = title, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ink,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        titleRow.Children.Add(titleIcon);
+        titleRow.Children.Add(titleText);
+        var cardFace = new Grid { IsHitTestVisible = false };
+        cardFace.Children.Add(titleRow);
+        var motion = new CompositeTransform();
+        var navigationCard = new Button
+        {
+            Content = cardFace, Height = FanCardStyle.Height * NavigationCardScale, MinWidth = 0, Padding = new Thickness(8),
+            Style = (Style)Resources["DetailNavigationCardStyle"], CornerRadius = new CornerRadius(FanCardStyle.CornerRadius),
+            RenderTransform = motion, RenderTransformOrigin = new Point(0.5, 1), IsTabStop = false
+        };
+        AutomationProperties.SetName(navigationCard, title);
+        navigationCard.Click += (_, _) =>
+        {
+            if (_detailNavSwipedAt != long.MinValue && Environment.TickCount64 - _detailNavSwipedAt < 160) return;
+            ShowDetailNavigationTemporarily();
+            SwitchDetailSection(index, focusContent: true);
+        };
+        DetailNavigation.Children.Add(navigationCard);
+        return new DetailSection(card.Id, title, view, navigationCard, titleRow, titleIcon, motion);
+    }
+
+    private void RefreshDetailContent()
+    {
+        if (_game is not { } game) return;
+        SyncDetailSections();
+        RestoreDetailCursorVisual();
+        _detailCursor = null;
+        _detailCursorOnNavBar = false;
+        _activePerformanceControl?.SetActive(false);
+        _activePerformanceControl = null;
+        _detailGlow?.SetPageStyle(SettingsService.Current.TileTheme);
+        _detailGlow?.Hide();
+
+        for (var index = 0; index < _detailSections.Length; index++)
+        {
+            var section = _detailSections[index];
+            // 底部留白随内容滚动，让最后一张卡片能完整滚到悬浮扇形导航上方。
+            var body = new StackPanel
+            {
+                Spacing = 12, Padding = new Thickness(0, 0, 0, DetailNavigation.Height + 24)
+            };
+            Control? primary = section.Id switch
+            {
+                GameLibraryCardIds.Overview => BuildOverview(body, game),
+                GameLibraryCardIds.Save => BuildSaveSection(body, game),
+                GameLibraryCardIds.Performance => BuildPerformanceSection(body, game),
+                GameLibraryCardIds.Trainer => BuildTrainerSection(body, game),
+                GameLibraryCardIds.OptiScaler => BuildOptiSection(body, game),
+                GameLibraryCardIds.GamepadMap => BuildGamepadMapSection(body, game),
+                _ => null
+            };
+            section.PrimaryFocusTarget = primary;
+            section.View.Content = body;
+            var currentTheme = SettingsService.Current.TileTheme;
+            GameThemeVisuals.ApplyPanelDetailsTo(body, currentTheme);
+            GameThemeVisuals.ApplyTypography(body, currentTheme);
+            section.View.ChangeView(null, 0, null, disableAnimation: true);
+        }
+        ShowDetailSection();
+        FocusDetailContent();
+    }
+
+    private Control BuildSaveSection(StackPanel body, Models.GameLibraryEntry game)
+    {
+        if (_saveSettingsOpen)
+        {
+            var settingsContent = new StackPanel { Spacing = 12, Padding = new Thickness(16, 14, 16, 0) };
+            var settingsPrimary = BuildSaveSettingsPage(settingsContent, game);
+            body.Children.Add(settingsContent);
+            return settingsPrimary;
+        }
+
+        body.Children.Add(BuildCompactHeroStrip(game));
+        var content = new StackPanel { Spacing = 12, Padding = new Thickness(16, 0, 16, 0), Margin = new Thickness(0, -40, 0, 0) };
+        var primary = BuildSaveCard(content, game, game.Profile);
+        body.Children.Add(content);
+        return primary;
+    }
+
+    private void RebuildSaveSectionOnly(bool focusContent = true)
+    {
+        var saveIndex = FindDetailSectionIndex(GameLibraryCardIds.Save);
+        if (_game is not { } game || saveIndex < 0) return;
+        RestoreDetailCursorVisual();
+        _detailCursor = null;
+        _detailCursorOnNavBar = false;
+
+        var section = _detailSections[saveIndex];
+        var body = new StackPanel
+        {
+            Spacing = 12,
+            Padding = new Thickness(0, 0, 0, DetailNavigation.Height + 24)
+        };
+        section.PrimaryFocusTarget = BuildSaveSection(body, game);
+        section.View.Content = body;
+        var currentTheme = SettingsService.Current.TileTheme;
+        GameThemeVisuals.ApplyPanelDetailsTo(body, currentTheme);
+        GameThemeVisuals.ApplyTypography(body, currentTheme);
+        section.View.ChangeView(null, 0, null, disableAnimation: true);
+        if (focusContent && _detailSection == saveIndex) FocusDetailContent();
+    }
+
+    private Control BuildPerformanceSection(StackPanel body, Models.GameLibraryEntry game)
+    {
+        body.Children.Add(BuildCompactHeroStrip(game));
+        var content = new StackPanel { Spacing = 12, Padding = new Thickness(16, 0, 16, 0), Margin = new Thickness(0, -40, 0, 0) };
+        var primary = BuildPerformanceCard(content, game, game.Profile);
+        body.Children.Add(content);
+        return primary;
+    }
+
+    private void SwitchDetailSection(int index, bool focusContent = true, int direction = 0)
+    {
+        if (_game is null || _dialog is not null || _detailSections.Length == 0 || index < 0 || index >= _detailSections.Length || index == _detailSection) return;
+        if (CurrentDetailCardId == GameLibraryCardIds.Save && _saveSettingsOpen)
+        {
+            _activeSaveSettingsControl?.CancelPendingOperations();
+            _activeSaveSettingsControl = null;
+            _saveSettingsOpen = false;
+            RebuildSaveSectionOnly(focusContent: false);
+        }
+        if (CurrentDetailCardId == GameLibraryCardIds.OptiScaler && _optiSettingsOpen)
+        {
+            _optiSettingsOpen = false;
+            RebuildOptiSectionOnly(focusContent: false);
+        }
+        if (CurrentDetailCardId == GameLibraryCardIds.GamepadMap && _gamepadMapEditorOpen)
+        {
+            StopGamepadMapCapture();
+            _gamepadMapEditorOpen = false;
+            RebuildGamepadMapSectionOnly(focusContent: false);
+        }
+        var previousIndex = _detailSection;
+        var dir = direction != 0 ? Math.Sign(direction) : (index > previousIndex ? 1 : -1);
+        RestoreDetailCursorVisual();
+        _detailGlow?.Hide();
+        _detailSection = index;
+        _detailCursor = null;
+        if (focusContent)
+        {
+            _detailCursorOnNavBar = false;
+            _detailSections[_detailSection].View.ChangeView(null, 0, null, disableAnimation: true);
+        }
+        ShowDetailSection(animate: true, previousIndex: previousIndex, direction: dir);
+        if (focusContent) FocusDetailContent();
+        else if (_detailCursorOnNavBar) HighlightDetailNavBar();
+    }
+
+    private void ShowDetailSection(bool animate = false, int previousIndex = -1, int direction = 0)
+    {
+        if (_detailSections.Length == 0) return;
+        _detailSection = Math.Clamp(_detailSection, 0, _detailSections.Length - 1);
+        var seq = ++_detailTransitionSeq;
+        var canAnimate = animate && previousIndex >= 0 && previousIndex < _detailSections.Length
+            && previousIndex != _detailSection
+            && new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
+
+        for (var index = 0; index < _detailSections.Length; index++)
+        {
+            var section = _detailSections[index];
+            var selected = index == _detailSection;
+            AutomationProperties.SetItemStatus(section.NavigationCard, selected ? "当前页" : "");
+            if (!canAnimate)
+            {
+                section.View.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+                section.View.IsHitTestVisible = selected;
+                Canvas.SetZIndex(section.View, selected ? 1 : 0);
+                ResetCardVisual(section.View);
+            }
+            else if (index != previousIndex && index != _detailSection)
+            {
+                section.View.Visibility = Visibility.Collapsed;
+                section.View.IsHitTestVisible = false;
+                Canvas.SetZIndex(section.View, 0);
+                ResetCardVisual(section.View);
+            }
+        }
+
+        if (canAnimate)
+            AnimateDetailSectionDeckSwitch(previousIndex, _detailSection, direction, seq);
+        else
+            _detailCardTransitionActive = false;
+
+        LayoutDetailNavigation(animate);
+        _activePerformanceControl?.SetActive(CurrentDetailCardId == GameLibraryCardIds.Performance);
+        if (CurrentDetailCardId == GameLibraryCardIds.OptiScaler)
+            OnOptiSectionActivated();
+        UpdateLibraryStatusVisibility();
+    }
+
+    private void AnimateDetailSectionDeckSwitch(int previousIndex, int nextIndex, int direction, int seq)
+    {
+        var oldView = _detailSections[previousIndex].View;
+        var newView = _detailSections[nextIndex].View;
+        var dir = direction != 0 ? Math.Sign(direction) : (nextIndex > previousIndex ? 1 : -1);
+
+        _detailCardTransitionActive = true;
+        _detailGlow?.Hide();
+
+        oldView.Visibility = Visibility.Visible;
+        oldView.IsHitTestVisible = false;
+        Canvas.SetZIndex(oldView, 0);
+
+        newView.Visibility = Visibility.Visible;
+        newView.IsHitTestVisible = true;
+        Canvas.SetZIndex(newView, 1);
+
+        try
+        {
+            var width = (float)(DetailPages.ActualWidth > 0 ? DetailPages.ActualWidth : (ActualWidth > 0 ? ActualWidth : 440));
+            var height = (float)(DetailPages.ActualHeight > 0 ? DetailPages.ActualHeight : (ActualHeight > 0 ? ActualHeight : 680));
+            var center = new Vector3(width * 0.5f, height * 0.68f, 0f);
+            var slideOutX = Math.Clamp(width * 0.24f, 76f, 136f);
+            var slideInX = Math.Clamp(width * 0.36f, 116f, 200f);
+
+            var oldVisual = ElementCompositionPreview.GetElementVisual(oldView);
+            var newVisual = ElementCompositionPreview.GetElementVisual(newView);
+            var compositor = newVisual.Compositor;
+
+            var easeOut = compositor.CreateCubicBezierEasingFunction(new Vector2(0.16f, 1.0f), new Vector2(0.30f, 1.0f));
+            var easeOutSoft = compositor.CreateCubicBezierEasingFunction(new Vector2(0.30f, 0.0f), new Vector2(0.70f, 1.0f));
+
+            oldVisual.CenterPoint = center;
+            oldVisual.RotationAxis = new Vector3(0f, 0f, 1f);
+            newVisual.CenterPoint = center;
+            newVisual.RotationAxis = new Vector3(0f, 0f, 1f);
+
+            var batch = compositor.CreateScopedBatch(Microsoft.UI.Composition.CompositionBatchTypes.Animation);
+
+            // 旧卡片向侧后方轻倾退回卡堆
+            var oldMove = compositor.CreateVector3KeyFrameAnimation();
+            oldMove.Duration = TimeSpan.FromMilliseconds(230);
+            oldMove.InsertKeyFrame(0f, Vector3.Zero);
+            oldMove.InsertKeyFrame(1f, new Vector3(-dir * slideOutX, 14f, 0f), easeOutSoft);
+
+            var oldScale = compositor.CreateVector3KeyFrameAnimation();
+            oldScale.Duration = TimeSpan.FromMilliseconds(230);
+            oldScale.InsertKeyFrame(0f, Vector3.One);
+            oldScale.InsertKeyFrame(1f, new Vector3(0.92f, 0.92f, 1f), easeOutSoft);
+
+            var oldRotate = compositor.CreateScalarKeyFrameAnimation();
+            oldRotate.Duration = TimeSpan.FromMilliseconds(230);
+            oldRotate.InsertKeyFrame(0f, 0f);
+            oldRotate.InsertKeyFrame(1f, -dir * 3.4f, easeOutSoft);
+
+            var oldFade = compositor.CreateScalarKeyFrameAnimation();
+            oldFade.Duration = TimeSpan.FromMilliseconds(200);
+            oldFade.InsertKeyFrame(0f, 1f);
+            oldFade.InsertKeyFrame(1f, 0f, easeOutSoft);
+
+            oldVisual.StartAnimation("Translation", oldMove);
+            oldVisual.StartAnimation("Scale", oldScale);
+            oldVisual.StartAnimation("RotationAngleInDegrees", oldRotate);
+            oldVisual.StartAnimation("Opacity", oldFade);
+
+            // 新卡片如抽卡般从侧方滑入、抬升并摆正
+            var newMove = compositor.CreateVector3KeyFrameAnimation();
+            newMove.Duration = TimeSpan.FromMilliseconds(290);
+            newMove.InsertKeyFrame(0f, new Vector3(dir * slideInX, 20f, 0f));
+            newMove.InsertKeyFrame(1f, Vector3.Zero, easeOut);
+
+            var newScale = compositor.CreateVector3KeyFrameAnimation();
+            newScale.Duration = TimeSpan.FromMilliseconds(290);
+            newScale.InsertKeyFrame(0f, new Vector3(0.93f, 0.93f, 1f));
+            newScale.InsertKeyFrame(1f, Vector3.One, easeOut);
+
+            var newRotate = compositor.CreateScalarKeyFrameAnimation();
+            newRotate.Duration = TimeSpan.FromMilliseconds(290);
+            newRotate.InsertKeyFrame(0f, dir * 4.0f);
+            newRotate.InsertKeyFrame(1f, 0f, easeOut);
+
+            var newFade = compositor.CreateScalarKeyFrameAnimation();
+            newFade.Duration = TimeSpan.FromMilliseconds(220);
+            newFade.InsertKeyFrame(0f, 0f);
+            newFade.InsertKeyFrame(1f, 1f, easeOut);
+
+            newVisual.StartAnimation("Translation", newMove);
+            newVisual.StartAnimation("Scale", newScale);
+            newVisual.StartAnimation("RotationAngleInDegrees", newRotate);
+            newVisual.StartAnimation("Opacity", newFade);
+
+            batch.Completed += (_, _) =>
+            {
+                if (seq != _detailTransitionSeq) return;
+                _detailCardTransitionActive = false;
+                if (previousIndex < _detailSections.Length && _detailSection != previousIndex)
+                {
+                    oldView.Visibility = Visibility.Collapsed;
+                    oldView.IsHitTestVisible = true;
+                    ResetCardVisual(oldView);
+                }
+                ResetCardVisual(newView);
+                RevealDetailGlowAfterTransition();
+            };
+            batch.End();
+        }
+        catch
+        {
+            _detailCardTransitionActive = false;
+            oldView.Visibility = Visibility.Collapsed;
+            oldView.IsHitTestVisible = true;
+            ResetCardVisual(oldView);
+            ResetCardVisual(newView);
+            RevealDetailGlowAfterTransition();
+        }
+    }
+
+    private void AnimateEnterDetailView(bool animate = true)
+    {
+        var seq = ++_viewTransitionSeq;
+        GameView.Visibility = Visibility.Visible;
+        GameView.IsHitTestVisible = true;
+        LibraryView.IsHitTestVisible = false;
+
+        if (!animate || !new Windows.UI.ViewManagement.UISettings().AnimationsEnabled)
+        {
+            _detailViewTransitionActive = false;
+            LibraryView.Visibility = Visibility.Collapsed;
+            ResetCardVisual(LibraryView);
+            ResetCardVisual(GameView);
+            RevealDetailGlowAfterTransition();
+            return;
+        }
+
+        _detailViewTransitionActive = true;
+        _detailGlow?.Hide();
+
+        try
+        {
+            var width = (float)(ActualWidth > 0 ? ActualWidth : 440);
+            var height = (float)(ActualHeight > 0 ? ActualHeight : 760);
+            var center = new Vector3(width * 0.5f, height * 0.58f, 0f);
+
+            var libVisual = ElementCompositionPreview.GetElementVisual(LibraryView);
+            var gameVisual = ElementCompositionPreview.GetElementVisual(GameView);
+            var compositor = gameVisual.Compositor;
+
+            var easeOut = compositor.CreateCubicBezierEasingFunction(new Vector2(0.16f, 1.0f), new Vector2(0.30f, 1.0f));
+            var easeIn = compositor.CreateCubicBezierEasingFunction(new Vector2(0.32f, 0.0f), new Vector2(0.68f, 1.0f));
+
+            libVisual.CenterPoint = center;
+            gameVisual.CenterPoint = center;
+
+            var batch = compositor.CreateScopedBatch(Microsoft.UI.Composition.CompositionBatchTypes.Animation);
+
+            // 主页作为底牌轻退缩放淡出
+            var libMove = compositor.CreateVector3KeyFrameAnimation();
+            libMove.Duration = TimeSpan.FromMilliseconds(200);
+            libMove.InsertKeyFrame(0f, Vector3.Zero);
+            libMove.InsertKeyFrame(1f, new Vector3(0f, -14f, 0f), easeIn);
+
+            var libScale = compositor.CreateVector3KeyFrameAnimation();
+            libScale.Duration = TimeSpan.FromMilliseconds(200);
+            libScale.InsertKeyFrame(0f, Vector3.One);
+            libScale.InsertKeyFrame(1f, new Vector3(0.955f, 0.955f, 1f), easeIn);
+
+            var libFade = compositor.CreateScalarKeyFrameAnimation();
+            libFade.Duration = TimeSpan.FromMilliseconds(180);
+            libFade.InsertKeyFrame(0f, 1f);
+            libFade.InsertKeyFrame(1f, 0f, easeIn);
+
+            libVisual.StartAnimation("Translation", libMove);
+            libVisual.StartAnimation("Scale", libScale);
+            libVisual.StartAnimation("Opacity", libFade);
+
+            // 详情页如实体卡片般由下向上浮起展开
+            var gameMove = compositor.CreateVector3KeyFrameAnimation();
+            gameMove.Duration = TimeSpan.FromMilliseconds(290);
+            gameMove.InsertKeyFrame(0f, new Vector3(0f, 48f, 0f));
+            gameMove.InsertKeyFrame(1f, Vector3.Zero, easeOut);
+
+            var gameScale = compositor.CreateVector3KeyFrameAnimation();
+            gameScale.Duration = TimeSpan.FromMilliseconds(290);
+            gameScale.InsertKeyFrame(0f, new Vector3(0.93f, 0.93f, 1f));
+            gameScale.InsertKeyFrame(1f, Vector3.One, easeOut);
+
+            var gameFade = compositor.CreateScalarKeyFrameAnimation();
+            gameFade.Duration = TimeSpan.FromMilliseconds(220);
+            gameFade.InsertKeyFrame(0f, 0f);
+            gameFade.InsertKeyFrame(1f, 1f, easeOut);
+
+            gameVisual.StartAnimation("Translation", gameMove);
+            gameVisual.StartAnimation("Scale", gameScale);
+            gameVisual.StartAnimation("Opacity", gameFade);
+
+            batch.Completed += (_, _) =>
+            {
+                if (seq != _viewTransitionSeq || _game is null) return;
+                _detailViewTransitionActive = false;
+                LibraryView.Visibility = Visibility.Collapsed;
+                ResetCardVisual(LibraryView);
+                ResetCardVisual(GameView);
+                RevealDetailGlowAfterTransition();
+            };
+            batch.End();
+        }
+        catch
+        {
+            _detailViewTransitionActive = false;
+            LibraryView.Visibility = Visibility.Collapsed;
+            ResetCardVisual(LibraryView);
+            ResetCardVisual(GameView);
+            RevealDetailGlowAfterTransition();
+        }
+    }
+
+    private void AnimateExitDetailView(Action onFinished)
+    {
+        var seq = ++_viewTransitionSeq;
+        LibraryNavigation.Visibility = Visibility.Visible;
+        LibraryView.Visibility = Visibility.Visible;
+        LibraryView.IsHitTestVisible = true;
+        GameView.IsHitTestVisible = false;
+
+        if (!new Windows.UI.ViewManagement.UISettings().AnimationsEnabled || GameView.Visibility != Visibility.Visible)
+        {
+            GameView.Visibility = Visibility.Collapsed;
+            ResetCardVisual(GameView);
+            ResetCardVisual(LibraryView);
+            onFinished();
+            return;
+        }
+
+        try
+        {
+            var width = (float)(ActualWidth > 0 ? ActualWidth : 440);
+            var height = (float)(ActualHeight > 0 ? ActualHeight : 760);
+            var center = new Vector3(width * 0.5f, height * 0.58f, 0f);
+
+            var libVisual = ElementCompositionPreview.GetElementVisual(LibraryView);
+            var gameVisual = ElementCompositionPreview.GetElementVisual(GameView);
+            var compositor = gameVisual.Compositor;
+
+            var easeOut = compositor.CreateCubicBezierEasingFunction(new Vector2(0.18f, 1.0f), new Vector2(0.32f, 1.0f));
+            var easeIn = compositor.CreateCubicBezierEasingFunction(new Vector2(0.40f, 0.0f), new Vector2(0.75f, 1.0f));
+
+            libVisual.CenterPoint = center;
+            gameVisual.CenterPoint = center;
+
+            var batch = compositor.CreateScopedBatch(Microsoft.UI.Composition.CompositionBatchTypes.Animation);
+
+            // 详情卡片顺滑向下收起退场
+            var gameMove = compositor.CreateVector3KeyFrameAnimation();
+            gameMove.Duration = TimeSpan.FromMilliseconds(210);
+            gameMove.InsertKeyFrame(0f, Vector3.Zero);
+            gameMove.InsertKeyFrame(1f, new Vector3(0f, 42f, 0f), easeIn);
+
+            var gameScale = compositor.CreateVector3KeyFrameAnimation();
+            gameScale.Duration = TimeSpan.FromMilliseconds(210);
+            gameScale.InsertKeyFrame(0f, Vector3.One);
+            gameScale.InsertKeyFrame(1f, new Vector3(0.94f, 0.94f, 1f), easeIn);
+
+            var gameFade = compositor.CreateScalarKeyFrameAnimation();
+            gameFade.Duration = TimeSpan.FromMilliseconds(180);
+            gameFade.InsertKeyFrame(0f, 1f);
+            gameFade.InsertKeyFrame(1f, 0f, easeIn);
+
+            gameVisual.StartAnimation("Translation", gameMove);
+            gameVisual.StartAnimation("Scale", gameScale);
+            gameVisual.StartAnimation("Opacity", gameFade);
+
+            // 主页由后方柔和浮回前景
+            var libMove = compositor.CreateVector3KeyFrameAnimation();
+            libMove.Duration = TimeSpan.FromMilliseconds(250);
+            libMove.InsertKeyFrame(0f, new Vector3(0f, -14f, 0f));
+            libMove.InsertKeyFrame(1f, Vector3.Zero, easeOut);
+
+            var libScale = compositor.CreateVector3KeyFrameAnimation();
+            libScale.Duration = TimeSpan.FromMilliseconds(250);
+            libScale.InsertKeyFrame(0f, new Vector3(0.965f, 0.965f, 1f));
+            libScale.InsertKeyFrame(1f, Vector3.One, easeOut);
+
+            var libFade = compositor.CreateScalarKeyFrameAnimation();
+            libFade.Duration = TimeSpan.FromMilliseconds(220);
+            libFade.InsertKeyFrame(0f, 0f);
+            libFade.InsertKeyFrame(1f, 1f, easeOut);
+
+            libVisual.StartAnimation("Translation", libMove);
+            libVisual.StartAnimation("Scale", libScale);
+            libVisual.StartAnimation("Opacity", libFade);
+
+            batch.Completed += (_, _) =>
+            {
+                if (seq != _viewTransitionSeq || _game is not null) return;
+                GameView.Visibility = Visibility.Collapsed;
+                ResetCardVisual(GameView);
+                ResetCardVisual(LibraryView);
+                onFinished();
+            };
+            batch.End();
+        }
+        catch
+        {
+            GameView.Visibility = Visibility.Collapsed;
+            ResetCardVisual(GameView);
+            ResetCardVisual(LibraryView);
+            onFinished();
+        }
+    }
+
+    private static void ResetCardVisual(UIElement element)
+    {
+        try
+        {
+            var visual = ElementCompositionPreview.GetElementVisual(element);
+            visual.StopAnimation("Translation");
+            visual.StopAnimation("Scale");
+            visual.StopAnimation("RotationAngleInDegrees");
+            visual.StopAnimation("Opacity");
+            visual.Properties.InsertVector3("Translation", Vector3.Zero);
+            visual.Scale = Vector3.One;
+            visual.RotationAngleInDegrees = 0f;
+            visual.Opacity = 1f;
+        }
+        catch { }
+    }
+
+    private void LayoutDetailNavigation(bool animate = false)
+    {
+        var width = DetailNavigation.ActualWidth;
+        var count = _detailSections.Length;
+        if (width <= 0 || count == 0) return;
+        var height = DetailNavigation.ActualHeight;
+        var cardHeight = FanCardStyle.Height * NavigationCardScale;
+
+        // 保持紧凑的扇形聚拢感：只留出足够每张卡完整显示标题的露边宽度，尽量向中间靠拢不松散
+        const double edgePad = 8.0;
+        var usable = Math.Max(120.0, width - edgePad * 2);
+        var slotWidth = usable / count;
+        var showTitleIcons = slotWidth >= 74 && count <= 4;
+        var compactTitle = slotWidth < 62;
+        var cardWidth = count switch
+        {
+            1 => Math.Clamp(usable * 0.36, 92, 118),
+            2 => Math.Clamp(usable * 0.34, 84, 108),
+            3 => Math.Clamp(usable * 0.30, 78, 102),
+            _ => Math.Clamp(slotWidth * 1.06, 62, 92)
+        };
+        var intervals = Math.Max(0, count - 1);
+        var desiredSpacing = showTitleIcons
+            ? Math.Min(cardWidth * 0.76, 66.0)
+            : Math.Min(cardWidth * 0.78, 54.0);
+        var spacing = intervals > 0
+            ? Math.Max(0, Math.Min((usable - cardWidth) / intervals, desiredSpacing))
+            : 0;
+        var totalSpan = cardWidth + spacing * intervals;
+        var firstLeft = edgePad + Math.Max(0, (usable - totalSpan) / 2);
+        var center = (count - 1) / 2.0;
+
+        var titleInset = showTitleIcons ? 6 : (compactTitle ? 4 : 5);
+        var restTop = height - (showTitleIcons ? 36 : 38);
+        var hotScale = count >= 4 ? 1.09 : FanCardStyle.HotScale;
+        var tiltStep = count >= 4 ? Math.Min(1.8, 5.6 / count) : FanCardStyle.Tilt;
+        var pushMax = count >= 4 ? Math.Min(14.0, Math.Max(4.0, (cardWidth - spacing) * 0.65)) : FanCardStyle.Push * NavigationCardScale;
+        DetailNavigation.Clip = new RectangleGeometry { Rect = new Rect(0, 0, width, height) };
+
+        var settings = SettingsService.Current;
+        var accent = TileStyle.DrawerAccentFor(TileStyle.ParseTileColor(settings.DrawerColor) ?? LauncherPageTheme.Accent.Color);
+        // 底部扇形导航卡片始终使用 100% 不透明实体渐变，避免与下方滚动内容重影
+        var fill = NavigationCardFill(accent, transparent: false);
+        ApplyDetailBottomBarTheme();
+        var board = animate && new Windows.UI.ViewManagement.UISettings().AnimationsEnabled ? new Storyboard() : null;
+        for (var index = 0; index < _detailSections.Length; index++)
+        {
+            var section = _detailSections[index];
+            var card = section.NavigationCard;
+            var difference = index - _detailSection;
+            var selected = difference == 0;
+            var side = Math.Sign(difference);
+            var scale = selected ? hotScale : 1.0;
+            var angle = selected ? 0 : (index - center) * tiltStep;
+            var dropRatio = center > 0 ? Math.Pow(Math.Abs(index - center) / center, 2) : 0;
+            var cardTop = restTop + dropRatio * (FanCardStyle.EdgeDrop * 0.12);
+            var cardLeft = firstLeft + index * spacing;
+            var tiltOverhang = cardHeight * Math.Abs(Math.Sin(angle * Math.PI / 180));
+            var edgeRoom = side < 0 ? cardLeft : width - cardLeft - cardWidth;
+            var rawPush = side * Math.Max(0, 3 - Math.Abs(difference)) / 3.0 * pushMax;
+            var push = side * Math.Min(Math.Abs(rawPush), Math.Max(0, edgeRoom - tiltOverhang - 2));
+            var lift = selected ? height - SelectedLabelHeight - cardTop + card.Height * (scale - 1) : 0;
+
+            var cardRadius = settings.TileTheme switch
+            {
+                Models.TileTheme.Cyberpunk or Models.TileTheme.PixelArcade => 0.0,
+                Models.TileTheme.MechaWorkshop => 2.0,
+                Models.TileTheme.NightVoyage => 3.0,
+                _ => FanCardStyle.CornerRadius
+            };
+            card.CornerRadius = new CornerRadius(cardRadius);
+            if (section.CardTitle.Children.OfType<TextBlock>().FirstOrDefault() is { } titleLabel)
+            {
+                titleLabel.FontFamily = GameThemeVisuals.HintFont(settings.TileTheme);
+                titleLabel.FontSize = compactTitle ? 11 : 12;
+            }
+            card.Width = cardWidth;
+            card.Padding = new Thickness(titleInset, 7, titleInset, 7);
+            Canvas.SetLeft(card, cardLeft);
+            Canvas.SetTop(card, cardTop);
+            // 以当前选中卡为最高层，向两侧逐级递减，与左/右对齐标题严格配合，保证每张卡的标题都不被邻卡盖住
+            Canvas.SetZIndex(card, selected ? count + 2 : count + 1 - Math.Abs(difference));
+            section.CardTitle.Visibility = Visibility.Visible;
+            section.CardTitle.HorizontalAlignment = selected
+                ? HorizontalAlignment.Center
+                : (side > 0 ? HorizontalAlignment.Right : HorizontalAlignment.Left);
+            section.TitleIcon.Visibility = showTitleIcons ? Visibility.Visible : Visibility.Collapsed;
+            card.Background = fill;
+            var borderAlpha = selected ? FanCardStyle.HotBorderAlpha : (byte)0x88;
+            card.BorderBrush = selected && _detailCursorOnNavBar
+                ? LauncherPageTheme.Accent
+                : new SolidColorBrush(Windows.UI.Color.FromArgb(borderAlpha, 255, 255, 255));
+            card.BorderThickness = new Thickness(selected && _detailCursorOnNavBar ? 2.5 : selected ? 2 : 1);
+
+            var motion = section.Motion;
+            AddNavigationMotion(board, motion, nameof(motion.ScaleX), motion.ScaleX, scale);
+            AddNavigationMotion(board, motion, nameof(motion.ScaleY), motion.ScaleY, scale);
+            AddNavigationMotion(board, motion, nameof(motion.Rotation), motion.Rotation, angle);
+            AddNavigationMotion(board, motion, nameof(motion.TranslateX), motion.TranslateX, push);
+            AddNavigationMotion(board, motion, nameof(motion.TranslateY), motion.TranslateY, lift);
+            motion.ScaleX = motion.ScaleY = scale;
+            motion.Rotation = angle;
+            motion.TranslateX = push;
+            motion.TranslateY = lift;
+        }
+        _detailNavigationMotion?.Stop();
+        _detailNavigationMotion = board;
+        if (board?.Children.Count > 0) board.Begin();
+    }
+
+    private static void AddNavigationMotion(Storyboard? board, CompositeTransform target, string property, double from, double to)
+    {
+        if (board is null || Math.Abs(from - to) < 0.01) return;
+        var animation = new DoubleAnimation
+        {
+            From = from, To = to, Duration = TimeSpan.FromMilliseconds(FanCardStyle.SelectionMilliseconds),
+            FillBehavior = FillBehavior.Stop, EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        Storyboard.SetTarget(animation, target);
+        Storyboard.SetTargetProperty(animation, property);
+        board.Children.Add(animation);
+    }
+
+    private void ApplyDetailBottomBarTheme()
+    {
+        var settings = SettingsService.Current;
+        var theme = settings.TileTheme;
+        var light = LauncherAppearance.UsesLightPages(theme);
+        var palette = LauncherAppearance.HomeHints(settings);
+        var barFill = BuildOpaqueThemedSurfaceBrush(palette, light);
+        var barBorder = theme is Models.TileTheme.Cyberpunk or Models.TileTheme.BlackGold
+            ? LauncherPageTheme.AccentBorder
+            : LauncherPageTheme.Border;
+        var barRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8));
+        var triggerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 7));
+        var keycapRadius = new CornerRadius(ThemeKeycapRadius(theme));
+        var hintFont = GameThemeVisuals.HintFont(theme);
+
+        PreviousDetailCard.Background = barFill;
+        PreviousDetailCard.BorderBrush = barBorder;
+        PreviousDetailCard.Foreground = LauncherPageTheme.Ink;
+        PreviousDetailCard.CornerRadius = triggerRadius;
+        PreviousDetailCard.FontFamily = hintFont;
+
+        NextDetailCard.Background = barFill;
+        NextDetailCard.BorderBrush = barBorder;
+        NextDetailCard.Foreground = LauncherPageTheme.Ink;
+        NextDetailCard.CornerRadius = triggerRadius;
+        NextDetailCard.FontFamily = hintFont;
+
+        DetailActionHintBar.Background = barFill;
+        DetailActionHintBar.BorderBrush = barBorder;
+        DetailActionHintBar.CornerRadius = barRadius;
+
+        DetailHintKeyA.CornerRadius = keycapRadius;
+        DetailHintKeyB.CornerRadius = keycapRadius;
+        DetailHintKeyTextA.FontFamily = hintFont;
+        DetailHintKeyTextB.FontFamily = hintFont;
+        DetailHintPrimaryAction.Foreground = LauncherPageTheme.Ink;
+        DetailHintPrimaryAction.FontFamily = hintFont;
+        DetailHintLabelB.Foreground = LauncherPageTheme.Ink;
+        DetailHintLabelB.FontFamily = hintFont;
+    }
+
+    private void ShowDetailNavigationTemporarily()
+    {
+        _detailNavProtectUntilMs = Environment.TickCount64 + 650;
+        SetDetailNavExpanded(true, animate: true, autoRetract: true);
+    }
+
+    /// <summary>
+    /// 仅在左右 LT/RT 之间的中间区域平滑切换「扇形卡片」与「A/B 操作提示条」：
+    /// 使用 WinUI GPU Composition Translation + Opacity 动画，保证弹出与缩回双向均有流畅过渡。
+    /// </summary>
+    private void SetDetailNavExpanded(bool expanded, bool animate = true, bool autoRetract = false)
+    {
+        _detailNavRetractTimer?.Stop();
+        if (expanded && autoRetract && !_detailCursorOnNavBar)
+            _detailNavRetractTimer?.Start();
+
+        var stateChanged = expanded != _detailNavExpanded;
+        _detailNavExpanded = expanded;
+        DetailNavigation.IsHitTestVisible = expanded;
+        DetailActionHintBar.IsHitTestVisible = !expanded;
+
+        var navTargetY = expanded ? 0f : 56f;
+        var navTargetOpacity = expanded ? 1f : 0f;
+        var hintTargetY = expanded ? 36f : 0f;
+        var hintTargetOpacity = expanded ? 0f : 1f;
+
+        try
+        {
+            var navVisual = ElementCompositionPreview.GetElementVisual(DetailNavigation);
+            var hintVisual = ElementCompositionPreview.GetElementVisual(DetailActionHintBar);
+
+            if (!animate || !stateChanged || !new Windows.UI.ViewManagement.UISettings().AnimationsEnabled)
+            {
+                navVisual.StopAnimation("Translation");
+                navVisual.StopAnimation("Opacity");
+                hintVisual.StopAnimation("Translation");
+                hintVisual.StopAnimation("Opacity");
+                navVisual.Properties.InsertVector3("Translation", new Vector3(0f, navTargetY, 0f));
+                navVisual.Opacity = navTargetOpacity;
+                hintVisual.Properties.InsertVector3("Translation", new Vector3(0f, hintTargetY, 0f));
+                hintVisual.Opacity = hintTargetOpacity;
+                return;
+            }
+
+            var compositor = navVisual.Compositor;
+            var ease = compositor.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1.0f), new Vector2(0.36f, 1.0f));
+
+            void AnimateSlideFade(Microsoft.UI.Composition.Visual visual, float y, float opacity, int ms)
+            {
+                var move = compositor.CreateVector3KeyFrameAnimation();
+                move.Duration = TimeSpan.FromMilliseconds(ms);
+                move.InsertKeyFrame(1.0f, new Vector3(0f, y, 0f), ease);
+
+                var fade = compositor.CreateScalarKeyFrameAnimation();
+                fade.Duration = TimeSpan.FromMilliseconds(ms);
+                fade.InsertKeyFrame(1.0f, opacity, ease);
+
+                visual.StartAnimation("Translation", move);
+                visual.StartAnimation("Opacity", fade);
+            }
+
+            if (expanded)
+            {
+                // 提示条先快速滑出，扇形卡片紧随弹起
+                AnimateSlideFade(hintVisual, hintTargetY, hintTargetOpacity, 180);
+                AnimateSlideFade(navVisual, navTargetY, navTargetOpacity, 260);
+            }
+            else
+            {
+                // 扇形卡片平滑缩回下方，A/B 提示条自然滑入
+                AnimateSlideFade(navVisual, navTargetY, navTargetOpacity, 240);
+                AnimateSlideFade(hintVisual, hintTargetY, hintTargetOpacity, 240);
+            }
+        }
+        catch { }
+    }
+
+    private void UpdateDetailActionHint(Control? target)
+    {
+        var label = target switch
+        {
+            Slider => "左右调节",
+            RadioButton => "选择",
+            ToggleButton => "切换",
+            ComboBox => "选择",
+            TextBox => "编辑",
+            Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
+                && name.Contains("刷新", StringComparison.Ordinal) => "刷新状态",
+            Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
+                && name.Contains("开关", StringComparison.Ordinal) => "切换",
+            Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
+                && name.Contains("一键注入", StringComparison.Ordinal) => "一键注入",
+            Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
+                && name.Contains("已注入", StringComparison.Ordinal) => "重新注入",
+            Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
+                && (name.Contains("超分引擎", StringComparison.Ordinal)
+                    || name.Contains("帧生成倍数", StringComparison.Ordinal)
+                    || name.Contains("帧率", StringComparison.Ordinal)) => "切换",
+            Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
+                && name.Contains("一键存档", StringComparison.Ordinal) => "存档",
+            Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
+                && name.Contains("还原", StringComparison.Ordinal) => "还原",
+            Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
+                && name.Contains("删除", StringComparison.Ordinal) => "删除",
+            Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
+                && name.Contains("触发修改器", StringComparison.Ordinal) => "触发热键",
+            Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
+                && name.Contains("自动获取修改器", StringComparison.Ordinal) => "获取修改器",
+            Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
+                && name.Contains("启动修改器", StringComparison.Ordinal) => "启动",
+            Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
+                && name.Contains("关闭修改器", StringComparison.Ordinal) => "关闭",
+            Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
+                && name.Contains("关闭游戏", StringComparison.Ordinal) => "关闭",
+            Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
+                && name.Contains("开始游戏", StringComparison.Ordinal) => "启动",
+            Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
+                && (name.Contains("编辑键位映射", StringComparison.Ordinal)
+                    || name.Contains("配置键位映射", StringComparison.Ordinal)
+                    || name.Contains("改键", StringComparison.Ordinal)) => "编辑映射",
+            Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
+                && name.Contains("生效方式", StringComparison.Ordinal) => "切换",
+            Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
+                && name.Contains("取消", StringComparison.Ordinal)
+                && name.Contains("录入", StringComparison.Ordinal) => "取消录入",
+            Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
+                && name.Contains("录入", StringComparison.Ordinal) => "录入",
+            Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
+                && name.Contains("绑定输出", StringComparison.Ordinal) => "绑定",
+            Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
+                && name.Contains("完成映射编辑", StringComparison.Ordinal) => "完成",
+            _ => "打开"
+        };
+        DetailHintPrimaryAction.Text = label;
+    }
+
+    private static LinearGradientBrush NavigationCardFill(Windows.UI.Color accent, bool transparent)
+    {
+        var fill = new LinearGradientBrush { EndPoint = new Point(0, 1) };
+        foreach (var (color, offset) in FanCardStyle.Gradient(accent, transparent))
+            fill.GradientStops.Add(new GradientStop { Color = color, Offset = offset });
+        return fill;
+    }
+
+    private void UpdateLibraryStatusVisibility()
+    {
+        var hasStatus = StatusText.Text.Length > 0;
+        var showingDetails = _game is not null;
+        StatusBanner.Visibility = !showingDetails && hasStatus ? Visibility.Visible : Visibility.Collapsed;
+        DetailStatus.Text = StatusText.Text;
+        DetailStatusBanner.Visibility = showingDetails && hasStatus ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void FocusDetailContent()
+    {
+        if (_detailSections.Length == 0) return;
+        var section = _detailSections[_detailSection];
+        if (section.View.Content is not StackPanel body) return;
+        section.View.ChangeView(null, 0, null, disableAnimation: true);
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (_game is null || _detailSections.Length == 0 || !ReferenceEquals(_detailSections[_detailSection], section) || !ReferenceEquals(section.View.Content, body)) return;
+            section.View.ChangeView(null, 0, null, disableAnimation: true);
+            var target = ResolveFirstDetailControl(section, body);
+            if (target is not null) SetDetailCursor(target, scrollIntoView: true, isFirstRow: true);
+        });
+    }
+
+    private static Control? ResolveFirstDetailControl(DetailSection section, StackPanel body)
+    {
+        if (section.PrimaryFocusTarget is { IsEnabled: true, Visibility: Visibility.Visible } primary)
+            return primary;
+        var rows = BuildDetailNavRows(body);
+        if (rows.Count > 0 && rows[0].Count > 0)
+            return rows[0][0].Control;
+        return CollectDetailControls(body).FirstOrDefault();
+    }
+
+    /// <summary>切卡或进入详情页的合成动画落定后，再将选中光晕精准吸附到当前控件，杜绝动画中途漂移错位。</summary>
+    private void RevealDetailGlowAfterTransition()
+    {
+        if (_game is null || IsDetailTransitionActive || _dialog is not null) return;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+        {
+            if (_game is null || IsDetailTransitionActive || _dialog is not null || _detailSections.Length == 0) return;
+            var activeSection = _detailSections[_detailSection];
+            activeSection.View.UpdateLayout();
+            if (_detailCursorOnNavBar)
+            {
+                LayoutDetailNavigation();
+                _detailGlow?.Show(activeSection.NavigationCard);
+                return;
+            }
+            if (_detailCursor is { IsLoaded: true, Visibility: Visibility.Visible } cursor)
+            {
+                ApplyDetailGlowVisual(cursor);
+                return;
+            }
+            FocusDetailContent();
+        });
+    }
+
+    /// <summary>详情页二维行感知手柄导航：支持跨行/同行到达主按钮、简介外链、横向单行新闻轨道与底部扇形卡片。</summary>
+    private bool HandleDetailGamepad(GamepadButtons buttons)
+    {
+        if (_detailSections.Length == 0) return false;
+        var section = _detailSections[_detailSection];
+        if (section.View.Content is not StackPanel body) return false;
+
+        // 正在展开的 ComboBox 下拉框优先拦截所有按键（方向上下切选项、A 确认收起、B 仅收起不退页）
+        if (FindOpenComboBox(body) is { } openCombo)
+            return HandleOpenComboGamepad(openCombo, buttons, inDialog: false);
+
+        // 光标位于底部扇形导航卡片栏时：左右切页，上键回到本页最末一行控件，A 键进入当前页内容
+        if (_detailCursorOnNavBar)
+        {
+            if (buttons.HasFlag(GamepadButtons.DPadLeft))
+            {
+                if (_detailSections.Length > 1)
+                {
+                    SwitchDetailSection((_detailSection - 1 + _detailSections.Length) % _detailSections.Length, focusContent: false, direction: -1);
+                    HighlightDetailNavBar();
+                }
+                return true;
+            }
+            if (buttons.HasFlag(GamepadButtons.DPadRight))
+            {
+                if (_detailSections.Length > 1)
+                {
+                    SwitchDetailSection((_detailSection + 1) % _detailSections.Length, focusContent: false, direction: 1);
+                    HighlightDetailNavBar();
+                }
+                return true;
+            }
+            if (buttons.HasFlag(GamepadButtons.A))
+            {
+                _detailCursorOnNavBar = false;
+                SetDetailNavExpanded(false, animate: true);
+                LayoutDetailNavigation();
+                FocusDetailContent();
+                return true;
+            }
+            if (buttons.HasFlag(GamepadButtons.DPadUp))
+            {
+                _detailCursorOnNavBar = false;
+                SetDetailNavExpanded(false, animate: true);
+                LayoutDetailNavigation();
+                var rows = BuildDetailNavRows(body);
+                if (rows.Count > 0) SetDetailCursor(rows[^1][0].Control, scrollIntoView: true, isLastRow: true);
+                return true;
+            }
+            return true;
+        }
+
+        if (buttons.HasFlag(GamepadButtons.A))
+        {
+            if (_detailNavExpanded) SetDetailNavExpanded(false, animate: true);
+            var active = _detailCursor ?? (FocusManager.GetFocusedElement(XamlRoot) as Control);
+            if (active is RadioButton radio)
+            {
+                if (radio.IsEnabled) radio.IsChecked = true;
+                return true;
+            }
+            if (active is ToggleButton toggle)
+            {
+                if (toggle.IsEnabled) toggle.IsChecked = toggle.IsChecked != true;
+                return true;
+            }
+            if (active is ComboBox combo)
+            {
+                combo.IsDropDownOpen = !combo.IsDropDownOpen;
+                return true;
+            }
+            if (active is ButtonBase button && Invoke(button)) return true;
+            if (active is TextBox textBox)
+            {
+                textBox.Focus(FocusState.Keyboard);
+                return true;
+            }
+            return true;
+        }
+
+        var rowsList = BuildDetailNavRows(body);
+        if (rowsList.Count == 0) return false;
+
+        var (ri, ci) = LocateDetailCursor(rowsList);
+        if (ri < 0)
+        {
+            if (_detailNavExpanded) SetDetailNavExpanded(false, animate: true);
+            SetDetailCursor(rowsList[0][0].Control, scrollIntoView: true, isFirstRow: true);
+            return true;
+        }
+
+        if (buttons.HasFlag(GamepadButtons.DPadUp))
+        {
+            if (_detailNavExpanded) SetDetailNavExpanded(false, animate: true);
+            if (ri == 0)
+            {
+                section.View.ChangeView(null, 0, null);
+                return true;
+            }
+            var targetRow = rowsList[ri - 1];
+            SetDetailCursor(NearestInRow(targetRow, rowsList[ri][ci].X), scrollIntoView: true, isFirstRow: ri - 1 == 0);
+            return true;
+        }
+        if (buttons.HasFlag(GamepadButtons.DPadDown))
+        {
+            if (ri == rowsList.Count - 1)
+            {
+                _detailCursorOnNavBar = true;
+                SetDetailNavExpanded(true, animate: true, autoRetract: false);
+                HighlightDetailNavBar();
+                return true;
+            }
+            if (_detailNavExpanded) SetDetailNavExpanded(false, animate: true);
+            var targetRow = rowsList[ri + 1];
+            SetDetailCursor(targetRow[0].Control, scrollIntoView: true, isLastRow: ri + 1 == rowsList.Count - 1);
+            return true;
+        }
+        if (buttons.HasFlag(GamepadButtons.DPadLeft))
+        {
+            if (_detailNavExpanded) SetDetailNavExpanded(false, animate: true);
+            if (_detailCursor is Slider slider)
+            {
+                StepDetailSlider(slider, -1);
+                return true;
+            }
+            if (ci > 0) SetDetailCursor(rowsList[ri][ci - 1].Control, scrollIntoView: true, isFirstRow: ri == 0, isLastRow: ri == rowsList.Count - 1);
+            return true;
+        }
+        if (buttons.HasFlag(GamepadButtons.DPadRight))
+        {
+            if (_detailNavExpanded) SetDetailNavExpanded(false, animate: true);
+            if (_detailCursor is Slider slider)
+            {
+                StepDetailSlider(slider, 1);
+                return true;
+            }
+            if (ci + 1 < rowsList[ri].Count) SetDetailCursor(rowsList[ri][ci + 1].Control, scrollIntoView: true, isFirstRow: ri == 0, isLastRow: ri == rowsList.Count - 1);
+            return true;
+        }
+        return false;
+    }
+
+    private ComboBox? FindOpenComboBox(DependencyObject? preferredRoot = null)
+    {
+        if (XamlRoot is not null && FocusManager.GetFocusedElement(XamlRoot) is ComboBox { IsDropDownOpen: true } focusedCombo)
+            return focusedCombo;
+        if (_dialog is not null && _dialogCursor is ComboBox { IsDropDownOpen: true } dialogCombo)
+            return dialogCombo;
+        if (_dialog is null && _detailCursor is ComboBox { IsDropDownOpen: true } detailCombo)
+            return detailCombo;
+
+        DependencyObject? root = preferredRoot;
+        if (root is null)
+        {
+            if (_dialog is not null)
+                root = (DependencyObject?)_dialogBackgroundHost ?? _dialog;
+            else if (_game is not null && _detailSections.Length > 0 && _detailSection >= 0 && _detailSection < _detailSections.Length)
+                root = _detailSections[_detailSection].View.Content as DependencyObject;
+            else
+                root = this;
+        }
+        return FindOpenComboBoxRecursive(root);
+    }
+
+    private static ComboBox? FindOpenComboBoxRecursive(DependencyObject? node)
+    {
+        if (node is null) return null;
+        if (node is UIElement { Visibility: Visibility.Collapsed }) return null;
+        if (node is ComboBox combo)
+            return combo.IsDropDownOpen ? combo : null;
+        if (node is ScrollViewer sv)
+            return FindOpenComboBoxRecursive(sv.Content as DependencyObject);
+        var count = VisualTreeHelper.GetChildrenCount(node);
+        for (var i = 0; i < count; i++)
+        {
+            var found = FindOpenComboBoxRecursive(VisualTreeHelper.GetChild(node, i));
+            if (found is not null) return found;
+        }
+        return null;
+    }
+
+    private bool TryCloseOpenComboBox(DependencyObject? preferredRoot = null)
+    {
+        var openCombo = FindOpenComboBox(preferredRoot);
+        if (openCombo is null) return false;
+        CloseOpenComboAndRestoreFocus(openCombo, inDialog: _dialog is not null);
+        return true;
+    }
+
+    private void AttachComboCloseGuard(ComboBox combo)
+    {
+        combo.DropDownClosed += (_, _) => _lastComboClosedTickMs = Environment.TickCount64;
+    }
+
+    private void CloseOpenComboAndRestoreFocus(ComboBox openCombo, bool inDialog)
+    {
+        _lastComboClosedTickMs = Environment.TickCount64;
+        openCombo.IsDropDownOpen = false;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (inDialog && _dialog is not null && openCombo.IsLoaded)
+                SetDialogCursor(openCombo, scrollIntoView: false);
+            else if (!inDialog && _game is not null && openCombo.IsLoaded)
+                SetDetailCursor(openCombo, scrollIntoView: false);
+        });
+    }
+
+    private bool HandleOpenComboGamepad(ComboBox openCombo, GamepadButtons buttons, bool inDialog)
+    {
+        if (buttons.HasFlag(GamepadButtons.B) || buttons.HasFlag(GamepadButtons.View))
+        {
+            CloseOpenComboAndRestoreFocus(openCombo, inDialog);
+            return true;
+        }
+        if (buttons.HasFlag(GamepadButtons.A))
+        {
+            CloseOpenComboAndRestoreFocus(openCombo, inDialog);
+            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
+            return true;
+        }
+        if (buttons.HasFlag(GamepadButtons.DPadUp) || buttons.HasFlag(GamepadButtons.DPadDown))
+        {
+            if (openCombo.Items.Count > 0)
+            {
+                var step = buttons.HasFlag(GamepadButtons.DPadDown) ? 1 : -1;
+                var current = openCombo.SelectedIndex < 0 ? 0 : openCombo.SelectedIndex;
+                var next = Math.Clamp(current + step, 0, openCombo.Items.Count - 1);
+                if (next != openCombo.SelectedIndex)
+                    openCombo.SelectedIndex = next;
+            }
+            return true;
+        }
+        // 吞掉左右/肩键/其他按键，避免下拉框展开期间背后页面误切卡或误触发
+        return true;
+    }
+
+    private void StepDetailSlider(Slider slider, int delta)
+    {
+        if (CurrentDetailCardId == GameLibraryCardIds.Performance && _activePerformanceControl is not null)
+        {
+            _activePerformanceControl.StepSlider(slider, delta);
+            return;
+        }
+        if (!slider.IsEnabled) return;
+        var step = slider.StepFrequency > 0 ? slider.StepFrequency : (slider.SmallChange > 0 ? slider.SmallChange : 1.0);
+        var next = Math.Clamp(Math.Round((slider.Value + delta * step) / step) * step, slider.Minimum, slider.Maximum);
+        if (Math.Abs(next - slider.Value) > 0.0001)
+        {
+            slider.Value = next;
+            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Move);
+        }
+    }
+
+    private void HighlightDetailNavBar()
+    {
+        RestoreDetailCursorVisual();
+        _detailCursor = null;
+        FocusRing.HideCurrent(XamlRoot);
+        LayoutDetailNavigation();
+        if (IsDetailTransitionActive)
+        {
+            _detailGlow?.Hide();
+            return;
+        }
+        var activeCard = _detailSections[_detailSection].NavigationCard;
+        _detailGlow?.Show(activeCard);
+        _ = Task.Delay(240).ContinueWith(_ => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_detailCursorOnNavBar && _game is not null && !IsDetailTransitionActive)
+                _detailGlow?.Refresh();
+        }));
+    }
+
+    private void RestoreDetailCursorVisual()
+    {
+        _detailGlow?.Hide();
+        if (_activeGlowSlider is not null)
+        {
+            _activeGlowSlider.ValueChanged -= OnActiveGlowSliderValueChanged;
+            _activeGlowSlider = null;
+        }
+        SetHighlightedSaveCard(null);
+        SetHighlightedMapRuleCard(null);
+        if (_detailCursor is { } previous)
+        {
+            if (previous is not Slider)
+            {
+                AnimateFocusScale(previous, focused: false);
+                if (RestControlBorders.TryGetValue(previous, out var rest))
+                {
+                    previous.BorderBrush = rest.BorderBrush;
+                    previous.BorderThickness = rest.BorderThickness;
+                }
+            }
+        }
+        _activePerformanceControl?.SyncDualSelection(null);
+    }
+
+    private void OnActiveGlowSliderValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (!ReferenceEquals(_detailCursor, sender) || _detailCursorOnNavBar) return;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (ReferenceEquals(_detailCursor, sender) && !_detailCursorOnNavBar)
+                _detailGlow?.Refresh();
+        });
+    }
+
+    private static Thumb? FindSliderThumb(DependencyObject root)
+    {
+        if (root is Slider slider) slider.ApplyTemplate();
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is Thumb thumb) return thumb;
+            var nested = FindSliderThumb(child);
+            if (nested is not null) return nested;
+        }
+        return null;
+    }
+
+    private void SetDetailCursor(Control target, bool scrollIntoView, bool isFirstRow = false, bool isLastRow = false)
+    {
+        RestoreDetailCursorVisual();
+        _detailCursorOnNavBar = false;
+        _detailCursor = target;
+        SyncHighlightedSaveCardFor(target);
+        SyncHighlightedMapRuleCardFor(target);
+        _activePerformanceControl?.SyncDualSelection(target);
+
+        if (target is not Slider && !RestControlBorders.TryGetValue(target, out _))
+            RestControlBorders.Add(target, new RestBorder(target.BorderBrush, target.BorderThickness));
+
+        target.Focus(FocusState.Programmatic);
+        if (target is not TextBox) FocusRing.HideCurrent(XamlRoot);
+
+        var view = _detailSections[_detailSection].View;
+        if (scrollIntoView)
+        {
+            ScrollHorizontalParentIntoView(target);
+            if (isFirstRow)
+                view.ChangeView(null, 0, null, disableAnimation: true);
+            else if (isLastRow)
+                view.ChangeView(null, view.ScrollableHeight, null, disableAnimation: true);
+            else
+                SelectionGlow.ScrollIntoView(view, target, topMargin: 16, bottomMargin: DetailNavigation.Height + 20);
+        }
+
+        _detailGlow?.SetPageStyle(SettingsService.Current.TileTheme);
+        UpdateDetailActionHint(target);
+
+        if (target is Slider slider)
+        {
+            _activeGlowSlider = slider;
+            slider.ValueChanged += OnActiveGlowSliderValueChanged;
+        }
+        else
+        {
+            target.BorderBrush = LauncherPageTheme.Accent;
+            if (target is HyperlinkButton)
+                target.CornerRadius = new CornerRadius(6);
+        }
+
+        // 卡片切页或入场动画进行期间隐藏外部光晕层，待卡片完全落定后再精准贴合，防止选中框悬空位移
+        if (IsDetailTransitionActive)
+        {
+            _detailGlow?.Hide();
+            return;
+        }
+
+        ApplyDetailGlowVisual(target);
+    }
+
+    private void ApplyDetailGlowVisual(Control target)
+    {
+        if (IsDetailTransitionActive || !ReferenceEquals(_detailCursor, target) || _detailCursorOnNavBar) return;
+        _detailGlow?.SetPageStyle(SettingsService.Current.TileTheme);
+
+        if (target is Slider slider)
+        {
+            var thumb = FindSliderThumb(slider);
+            if (thumb is not null)
+            {
+                var radius = Math.Max(10, Math.Max(thumb.ActualWidth, thumb.ActualHeight) / 2.0);
+                _detailGlow?.Show(thumb, radius);
+            }
+
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (!ReferenceEquals(_detailCursor, slider) || _detailCursorOnNavBar || IsDetailTransitionActive) return;
+                var latestThumb = FindSliderThumb(slider);
+                if (latestThumb is not null)
+                {
+                    var radius = Math.Max(10, Math.Max(latestThumb.ActualWidth, latestThumb.ActualHeight) / 2.0);
+                    _detailGlow?.Show(latestThumb, radius);
+                    _detailGlow?.Refresh();
+                }
+            });
+            return;
+        }
+
+        _detailGlow?.Show(target);
+        AnimateFocusScale(target, focused: true);
+
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (ReferenceEquals(_detailCursor, target) && !_detailCursorOnNavBar && !IsDetailTransitionActive)
+                _detailGlow?.Refresh();
+        });
+    }
+
+    /// <summary>GPU Composition 聚焦选中微动画（仅作用于紧凑按钮，大尺寸卡片保持 1:1 避免整页忽大忽小）。</summary>
+    private static void AnimateFocusScale(UIElement element, bool focused, bool pulse = false)
+    {
+        try
+        {
+            var visual = ElementCompositionPreview.GetElementVisual(element);
+            if (element is FrameworkElement fe && fe.ActualWidth > 0 && fe.ActualHeight > 0)
+            {
+                if (focused && !pulse && (fe.ActualWidth > 200 || fe.ActualHeight > 80))
+                {
+                    visual.Scale = Vector3.One;
+                    return;
+                }
+                visual.CenterPoint = new Vector3((float)(fe.ActualWidth / 2.0), (float)(fe.ActualHeight / 2.0), 0f);
+            }
+            var compositor = visual.Compositor;
+            var anim = compositor.CreateVector3KeyFrameAnimation();
+            var ease = compositor.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1.0f), new Vector2(0.36f, 1.0f));
+            if (pulse)
+            {
+                anim.Duration = TimeSpan.FromMilliseconds(320);
+                anim.InsertKeyFrame(0.00f, new Vector3(0.985f, 0.985f, 1f));
+                anim.InsertKeyFrame(0.45f, new Vector3(1.022f, 1.022f, 1f), ease);
+                anim.InsertKeyFrame(1.00f, new Vector3(1.010f, 1.010f, 1f), ease);
+            }
+            else if (focused)
+            {
+                anim.Duration = TimeSpan.FromMilliseconds(160);
+                anim.InsertKeyFrame(0.55f, new Vector3(1.016f, 1.016f, 1f), ease);
+                anim.InsertKeyFrame(1.00f, new Vector3(1.008f, 1.008f, 1f), ease);
+            }
+            else
+            {
+                anim.Duration = TimeSpan.FromMilliseconds(130);
+                anim.InsertKeyFrame(1.00f, Vector3.One, ease);
+            }
+            visual.StartAnimation("Scale", anim);
+        }
+        catch { }
+    }
+
+    /// <summary>如果控件位于横向滚动容器（例如单行新闻轨道）内，自动将它平滑滚入水平可视区。</summary>
+    private static void ScrollHorizontalParentIntoView(FrameworkElement target)
+    {
+        ScrollViewer? horizontal = null;
+        for (var parent = VisualTreeHelper.GetParent(target); parent is not null; parent = VisualTreeHelper.GetParent(parent))
+        {
+            if (parent is ScrollViewer sv && sv.HorizontalScrollMode != ScrollMode.Disabled)
+            {
+                horizontal = sv;
+                break;
+            }
+        }
+        if (horizontal is null || horizontal.ViewportWidth <= 0 || target.ActualWidth <= 0) return;
+        try
+        {
+            var left = target.TransformToVisual(horizontal).TransformPoint(new Point(0, 0)).X;
+            const double margin = 16;
+            var delta = left < margin
+                ? left - margin
+                : Math.Max(0, left + target.ActualWidth - horizontal.ViewportWidth + margin);
+            var next = Math.Clamp(horizontal.HorizontalOffset + delta, 0, horizontal.ScrollableWidth);
+            if (Math.Abs(next - horizontal.HorizontalOffset) > 0.5)
+                horizontal.ChangeView(next, null, null, disableAnimation: false);
+        }
+        catch { }
+    }
+
+    private static List<List<(Control Control, double X, double Y)>> BuildDetailNavRows(StackPanel body)
+    {
+        var controls = CollectDetailControls(body);
+        var points = new List<(Control Control, double X, double Y)>();
+        foreach (var control in controls)
+        {
+            if (control.ActualWidth <= 0 || control.ActualHeight <= 0) continue;
+            try
+            {
+                var rect = control.TransformToVisual(body)
+                    .TransformBounds(new Rect(0, 0, control.ActualWidth, control.ActualHeight));
+                points.Add((control, rect.X + rect.Width / 2, rect.Y + rect.Height / 2));
+            }
+            catch { }
+        }
+        points.Sort((a, b) => a.Y.CompareTo(b.Y));
+
+        var rows = new List<List<(Control Control, double X, double Y)>>();
+        const double tolerance = 32;
+        for (var i = 0; i < points.Count;)
+        {
+            var rowY = points[i].Y;
+            var row = new List<(Control Control, double X, double Y)>();
+            while (i < points.Count && points[i].Y - rowY <= tolerance) row.Add(points[i++]);
+            row.Sort((a, b) => a.X.CompareTo(b.X));
+            rows.Add(row);
+        }
+        return rows;
+    }
+
+    private (int Row, int Col) LocateDetailCursor(List<List<(Control Control, double X, double Y)>> rows)
+    {
+        var current = _detailCursor ?? (FocusManager.GetFocusedElement(XamlRoot) as Control);
+        if (current is null) return (-1, -1);
+        for (var r = 0; r < rows.Count; r++)
+            for (var c = 0; c < rows[r].Count; c++)
+                if (ReferenceEquals(rows[r][c].Control, current)) return (r, c);
+        return (-1, -1);
+    }
+
+    private static Control NearestInRow(List<(Control Control, double X, double Y)> row, double targetX)
+    {
+        var best = row[0];
+        var bestDist = Math.Abs(best.X - targetX);
+        foreach (var item in row)
+        {
+            var dist = Math.Abs(item.X - targetX);
+            if (dist < bestDist) { bestDist = dist; best = item; }
+        }
+        return best.Control;
+    }
+
+    private static List<Control> CollectDetailControls(DependencyObject root)
+    {
+        var list = new List<Control>();
+        CollectRecursive(root, list);
+        return list;
+
+        static void CollectRecursive(DependencyObject node, List<Control> output)
+        {
+            if (node is UIElement { Visibility: Visibility.Collapsed }) return;
+            if (node is FrameworkElement { Tag: "SkipDetailGamepadNav" }) return;
+            if (node is ScrollViewer sv)
+            {
+                if (sv.Content is DependencyObject content) CollectRecursive(content, output);
+                return;
+            }
+            if (node is ButtonBase or ComboBox or TextBox or Slider)
+            {
+                if (node is Control { IsEnabled: true, Visibility: Visibility.Visible } ctl)
+                    output.Add(ctl);
+                return;
+            }
+            var count = VisualTreeHelper.GetChildrenCount(node);
+            for (var i = 0; i < count; i++)
+                CollectRecursive(VisualTreeHelper.GetChild(node, i), output);
+        }
+    }
+
+    private void BeginCloseDetailContent()
+    {
+        _detailTransitionSeq++;
+        _detailViewTransitionActive = false;
+        _detailCardTransitionActive = false;
+        CancelNewsFetch();
+        CancelAchievementsFetch();
+        CancelMediaFetch();
+        ResetSaveViewState();
+        ResetTrainerViewState();
+        ResetOptiViewState();
+        ResetGamepadMapViewState();
+        _activePerformanceControl?.SetActive(false);
+        _activePerformanceControl = null;
+        StopDetailRunStateMonitor();
+        _heroStatusDot = null;
+        _heroStatusText = null;
+        _heroActionButton = null;
+        _heroActionGlyph = null;
+        _heroActionLabel = null;
+        _heroGameRunning = false;
+        _launchGraceUntilMs = 0;
+        RestoreDetailCursorVisual();
+        _detailCursor = null;
+        _detailCursorOnNavBar = false;
+        _detailGlow?.Hide();
+        _detailNavigationMotion?.Stop();
+        _detailNavigationMotion = null;
+        _detailNavRetractTimer?.Stop();
+    }
+
+    private void FinalizeClearDetailContent()
+    {
+        SetDetailNavExpanded(false, animate: false);
+        foreach (var section in _detailSections)
+        {
+            section.PrimaryFocusTarget = null;
+            section.View.Content = null;
+            section.View.Visibility = Visibility.Collapsed;
+            section.View.IsHitTestVisible = true;
+            ResetCardVisual(section.View);
+        }
+    }
+
+    private void ClearDetailContent()
+    {
+        BeginCloseDetailContent();
+        FinalizeClearDetailContent();
+    }
+}

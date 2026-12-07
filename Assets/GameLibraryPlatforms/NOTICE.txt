@@ -1,0 +1,11 @@
+Steam, Epic Games, GOG, Ubisoft, EA, Battle.net, and WeGame icons
+Simple Icons 16.0.0 (CC0 1.0)
+https://github.com/simple-icons/simple-icons/tree/16.0.0/icons
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Xbox icon by Fonticons, Inc. (Font Awesome Free 6.7.2, CC BY 4.0)
+https://github.com/FortAwesome/Font-Awesome/blob/6.7.2/svgs/brands/xbox.svg
+https://creativecommons.org/licenses/by/4.0/
+
+GameLocker changed the icon fills to white for contrast. Platform marks
+belong to their respective owners and identify supported integrations.

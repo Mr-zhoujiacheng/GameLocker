@@ -1,3 +1,4 @@
+using GameLocker.Models;
 using GameLocker.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -20,6 +21,7 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
     private bool _ready;
     private bool _openingCategory;
     private bool _twoColumn = true;
+    private bool _mechaLayout;
     private SelectionGlow? _glow;
 
     public SettingsPage()
@@ -28,7 +30,7 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
         // 分类卡片用手绘白框当光标：子控件拿到焦点时不再画系统焦点框（避免两个框）
         FocusRing.Attach(this);
         if (Content is Panel root) _glow = SelectionGlow.Attach(root, themeBrush: LauncherPageTheme.Accent);
-        _cards = [GeneralCard, AppearanceCard, SystemCard, ControlCard, DrawerCard, AboutCard];
+        _cards = [GeneralCard, AppearanceCard, SystemCard, ControlCard, DrawerCard, GameLibraryCard, AboutCard];
         foreach (var card in _cards) card.UseSystemFocusVisuals = false;
         // 选中上浮作用在 RenderTransform 上，不影响卡片排布
         foreach (var c in _cards) c.RenderTransform = new CompositeTransform();
@@ -47,9 +49,10 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
         if (CategoryPanel is null || CategoryScroll is null) return;
         var avail = CategoryScroll.ViewportWidth;   // 已扣除 ScrollViewer 的 Padding
         if (avail <= 0) return;
-        _twoColumn = App.Main?.IsWideOverlay != false;
+        _twoColumn = (SettingsService.Current.StartMenuMode || App.Main?.IsWideOverlay != false)
+            && (!_mechaLayout || avail >= 460);
         var gold = SettingsService.Current.TileTheme == Models.TileTheme.BlackGold;
-        CategoryPanel.RowSpacing = gold ? 9 : 12;
+        CategoryPanel.RowSpacing = gold || _mechaLayout ? 9 : 12;
         CategoryPanel.ColumnDefinitions[1].Width = _twoColumn
             ? new GridLength(1, GridUnitType.Star)
             : new GridLength(0);
@@ -61,15 +64,33 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
             CategoryPanel.RowDefinitions.RemoveAt(CategoryPanel.RowDefinitions.Count - 1);
         for (var i = 0; i < _cards.Length; i++)
         {
-            if (gold) _cards[i].MinHeight = 68;
+            if (gold || _mechaLayout) _cards[i].MinHeight = 68;
             else _cards[i].ClearValue(MinHeightProperty);
             Grid.SetRow(_cards[i], _twoColumn ? i / 2 : i);
             Grid.SetColumn(_cards[i], _twoColumn ? i % 2 : 0);
         }
+        Grid.SetColumnSpan(AboutCard, _twoColumn ? 2 : 1);
         CategoryPanel.Width = Math.Min(720, avail);
         CategoryPanel.VerticalAlignment = _twoColumn && avail >= 640
             ? VerticalAlignment.Center
             : VerticalAlignment.Top;
+    }
+
+    internal void ApplyCategoryTheme(TileTheme theme)
+    {
+        var mecha = theme == TileTheme.MechaWorkshop;
+        if (_mechaLayout == mecha) return;
+        _mechaLayout = mecha;
+        MechaHeaderRule.Visibility = mecha ? Visibility.Visible : Visibility.Collapsed;
+        var template = (ControlTemplate)Resources["MechaCategoryTemplate"];
+        foreach (var card in _cards)
+        {
+            if (mecha) card.Template = template;
+            else card.ClearValue(TemplateProperty);
+        }
+        CategoryPanel.Padding = new Thickness(0, mecha ? 2 : 8, 0, 0);
+        LayoutCategories();
+        if (_ready && IsLoaded) UpdateCursor();
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -96,7 +117,7 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
         if (_twoColumn && buttons.HasFlag(GamepadButtons.DPadLeft) && col == 1) Move(-1);
         else if (_twoColumn && buttons.HasFlag(GamepadButtons.DPadRight) && col == 0) Move(1);
         else if (buttons.HasFlag(GamepadButtons.DPadUp)) Move(_twoColumn ? -2 : -1);
-        else if (buttons.HasFlag(GamepadButtons.DPadDown)) Move(_twoColumn ? 2 : 1);
+        else if (buttons.HasFlag(GamepadButtons.DPadDown)) Move(_twoColumn ? Math.Min(2, _cards.Length - 1 - _index) : 1);
         else if (buttons.HasFlag(GamepadButtons.A)) OpenCategory(_index);
     }
 
@@ -164,7 +185,8 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
             2 => typeof(StatusBarSettingsPage),
             3 => typeof(KeybindPage),
             4 => typeof(DrawerSettingsPage),
-            5 => typeof(AboutPage),
+            5 => typeof(GameLibrarySettingsPage),
+            6 => typeof(AboutPage),
             _ => typeof(GeneralPage)
         };
         App.Main?.NavigateSettings(page);

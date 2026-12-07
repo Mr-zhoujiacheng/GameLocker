@@ -347,6 +347,7 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
         if (!_ready) return;
         Persist();
         App.Main?.ApplySidebarLayout();
+        App.Main?.SyncEdgeGesture();
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
     }
 

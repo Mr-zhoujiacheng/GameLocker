@@ -179,7 +179,7 @@ public static class ConfigService
     /// </summary>
     private static bool EnsureSettingsTile(List<LaunchItem> items)
     {
-        var changed = false;
+        var changed = RemoveLegacyGameLibraryTiles(items);
         if (!items.Any(it => it.Kind == LaunchKind.Widget && it.WidgetKind == WidgetKind.Settings))
         {
             items.Add(new LaunchItem
@@ -204,6 +204,19 @@ public static class ConfigService
                 TileColor = "#C42B1C" // 默认深红：一眼识别为电源入口（仍可在编辑页改色）
             });
             changed = true;
+        }
+        return changed;
+    }
+
+    private static bool RemoveLegacyGameLibraryTiles(List<LaunchItem> items)
+    {
+        var changed = items.RemoveAll(item => item.Kind == LaunchKind.Widget && item.WidgetKind == WidgetKind.GameLibrary) > 0;
+        foreach (var item in items)
+        {
+            changed |= RemoveLegacyGameLibraryTiles(item.Members);
+            if (item.Snapshot is { } snapshot) changed |= RemoveLegacyGameLibraryTiles(snapshot);
+            if (item.Drawers is { } drawers)
+                foreach (var drawer in drawers) changed |= RemoveLegacyGameLibraryTiles(drawer.Items);
         }
         return changed;
     }

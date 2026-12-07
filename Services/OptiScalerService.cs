@@ -379,7 +379,7 @@ public static class OptiScalerService
     }
 
     /// <summary>该组件的 FSR4 附加文件变体：画质提升=FSR4 时必注入，未选或旧配置的空值/auto 一律按 INT8</summary>
-    private static string Fsr4VariantOf(LaunchItem item)
+    internal static string Fsr4VariantOf(LaunchItem item)
     {
         if (!string.Equals(item.OptiDx12Upscaler, "fsr4", StringComparison.OrdinalIgnoreCase)) return "";
         var v = (item.OptiFsr4Files ?? "").Trim().ToLowerInvariant();
@@ -387,7 +387,7 @@ public static class OptiScalerService
     }
 
     /// <summary>按配置取 FSR4 附加文件；画质提升不是 FSR4 时不需要，返回 null（不报错）</summary>
-    private static async Task<string?> EnsureFsr4ForItemAsync(LaunchItem item)
+    internal static async Task<string?> EnsureFsr4ForItemAsync(LaunchItem item)
     {
         var variant = Fsr4VariantOf(item);
         if (variant.Length == 0) return null;
@@ -590,14 +590,37 @@ public static class OptiScalerService
             if (m is null) return "备份清单损坏";
 
             var removed = 0;
+            var createdDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var rel in m.Created)
             {
                 try
                 {
                     var p = Path.Combine(m.GameDir, rel);
                     if (File.Exists(p)) { File.Delete(p); removed++; }
+                    var parent = Path.GetDirectoryName(p);
+                    if (!string.IsNullOrEmpty(parent)
+                        && !string.Equals(parent.TrimEnd('\\', '/'), m.GameDir.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+                        createdDirs.Add(parent);
                 }
                 catch { /* 单个文件删不掉不影响其余 */ }
+            }
+            // 清理还原后留下的空子目录（如 v10 的 OptiScaler\），避免被误判为仍处于已注入状态
+            foreach (var sub in createdDirs.OrderByDescending(d => d.Length))
+            {
+                try
+                {
+                    var cur = sub;
+                    var rootNorm = m.GameDir.TrimEnd('\\', '/');
+                    while (!string.IsNullOrEmpty(cur)
+                           && cur.StartsWith(rootNorm, StringComparison.OrdinalIgnoreCase)
+                           && !string.Equals(cur.TrimEnd('\\', '/'), rootNorm, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!Directory.Exists(cur) || Directory.EnumerateFileSystemEntries(cur).Any()) break;
+                        Directory.Delete(cur);
+                        cur = Path.GetDirectoryName(cur);
+                    }
+                }
+                catch { }
             }
             var restored = 0;
             foreach (var rel in m.BackedUp)
@@ -638,7 +661,7 @@ public static class OptiScalerService
 
     // ---- 适配性检查 ----
 
-    private static async Task<OptiScalerInspection> InspectAsync(string exePath, string? gameName = null)
+    internal static async Task<OptiScalerInspection> InspectAsync(string exePath, string? gameName = null)
     {
         var exeName = Path.GetFileNameWithoutExtension(exePath);
         var insp = new OptiScalerInspection
@@ -665,20 +688,57 @@ public static class OptiScalerService
     }
 
     /// <summary>游戏目录是否已有 OptiScaler 注入痕迹：本工具写入的 OptiScaler.ini、
-    /// v10 版的 OptiScaler 子目录，或上次注入留下的备份清单（要求游戏目录一致）</summary>
-    private static bool DetectInjected(string gameDir, string exeName)
+    /// v10 版的非空 OptiScaler 子目录，或上次注入留下的备份清单（要求游戏目录一致）</summary>
+    internal static bool DetectInjected(string gameDir, string exeName)
     {
         if (string.IsNullOrEmpty(gameDir)) return false;
         try
         {
             if (File.Exists(Path.Combine(gameDir, "OptiScaler.ini"))) return true;
-            if (Directory.Exists(Path.Combine(gameDir, "OptiScaler"))) return true;
-            var manifestPath = Path.Combine(BackupDir, Sanitize(exeName), "manifest.json");
-            if (!File.Exists(manifestPath)) return false;
-            var m = JsonSerializer.Deserialize<OptiBackupManifest>(File.ReadAllText(manifestPath));
-            return m is not null && string.Equals(m.GameDir, gameDir, StringComparison.OrdinalIgnoreCase);
+            var optiSub = Path.Combine(gameDir, "OptiScaler");
+            if (Directory.Exists(optiSub) && Directory.EnumerateFiles(optiSub, "*", SearchOption.AllDirectories).Any())
+                return true;
+            return FindBackupForGame(gameDir, exeName) is not null;
         }
         catch { return false; }
+    }
+
+    /// <summary>按游戏目录与可执行文件名匹配对应的 OptiScaler 备份（返回备份 key 与代理 DLL 名）</summary>
+    internal static (string Key, string Proxy)? FindBackupForGame(string gameDir, string? exeName)
+    {
+        if (string.IsNullOrWhiteSpace(gameDir) && string.IsNullOrWhiteSpace(exeName)) return null;
+        try
+        {
+            var normDir = gameDir?.TrimEnd('\\', '/') ?? "";
+            if (!string.IsNullOrWhiteSpace(exeName))
+            {
+                var key = Sanitize(exeName);
+                var manifestPath = Path.Combine(BackupDir, key, "manifest.json");
+                if (File.Exists(manifestPath))
+                {
+                    var m = JsonSerializer.Deserialize<OptiBackupManifest>(File.ReadAllText(manifestPath));
+                    if (m is not null && (normDir.Length == 0 || string.Equals(m.GameDir.TrimEnd('\\', '/'), normDir, StringComparison.OrdinalIgnoreCase)))
+                        return (key, m.Proxy ?? "");
+                }
+            }
+            if (normDir.Length > 0 && Directory.Exists(BackupDir))
+            {
+                foreach (var dir in Directory.GetDirectories(BackupDir))
+                {
+                    var manifestPath = Path.Combine(dir, "manifest.json");
+                    if (!File.Exists(manifestPath)) continue;
+                    try
+                    {
+                        var m = JsonSerializer.Deserialize<OptiBackupManifest>(File.ReadAllText(manifestPath));
+                        if (m is not null && string.Equals(m.GameDir.TrimEnd('\\', '/'), normDir, StringComparison.OrdinalIgnoreCase))
+                            return (Path.GetFileName(dir), m.Proxy ?? "");
+                    }
+                    catch { }
+                }
+            }
+        }
+        catch { }
+        return null;
     }
 
     /// <summary>匹配用的名字：窗口标题、进程名、Steam 安装目录名（去空、去重）。
@@ -965,7 +1025,7 @@ public static class OptiScalerService
 
     /// <summary>取得解压后的 OptiScaler 包根目录（含 OptiScaler.dll）；失败返回 null。
     /// 指定了具体版本（OptiVersionTag）就取那个 Release，否则取该渠道最新版。</summary>
-    private static async Task<string?> EnsurePackageAsync(LaunchItem item)
+    internal static async Task<string?> EnsurePackageAsync(LaunchItem item)
     {
         var channel = ChannelOf(item);
         // 本地包渠道：显式选过包就用它，否则扫描"本地包文件夹"；失败直接报错，不回退联网下载
@@ -1832,7 +1892,7 @@ public static class OptiScalerService
     /// 把包内文件复制到游戏目录（OptiScaler.dll 改名为代理 DLL）；fsr4Root 非空时再补入 FSR4 附加文件。
     /// 覆盖前统一备份并写 manifest，可在编辑页一键还原。
     /// </summary>
-    private static bool InjectFiles(
+    internal static bool InjectFiles(
         string pkgRoot, string gameDir, string proxy, LaunchItem item, out string error,
         string? fsr4Root = null, string? backupKey = null, string? gameName = null)
     {
@@ -2118,7 +2178,7 @@ public static class OptiScalerService
 
     /// <summary>关闭游戏进程并等待其完全退出（成功返回 true；无法结束进程时返回 false，避免在游戏运行时注入）。
     /// useTrainerState=false 时只按进程名判断（手动注入不依赖"最后记录的游戏"）。</summary>
-    private static async Task<bool> CloseGameAsync(string exeName, bool useTrainerState = true)
+    internal static async Task<bool> CloseGameAsync(string exeName, bool useTrainerState = true)
     {
         if (string.IsNullOrEmpty(exeName)) return false;
         var killed = 0;
@@ -2156,7 +2216,7 @@ public static class OptiScalerService
     }
 
     /// <summary>按进程名判断是否仍有存活进程</summary>
-    private static bool IsProcessAlive(string exeName)
+    internal static bool IsProcessAlive(string exeName)
     {
         try { return Process.GetProcessesByName(exeName).Length > 0; }
         catch { return false; }
@@ -2200,7 +2260,7 @@ public static class OptiScalerService
     }
 
     /// <summary>整理成合法目录名</summary>
-    private static string Sanitize(string name)
+    internal static string Sanitize(string name)
     {
         var sb = new StringBuilder(name.Length);
         foreach (var c in name)

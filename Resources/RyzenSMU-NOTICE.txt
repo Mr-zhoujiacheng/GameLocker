@@ -1,0 +1,8 @@
+RyzenSMU.bin is the unmodified signed RyzenSMU module from PawnIO.Modules 0.2.12.
+Copyright (C) 2025 namazso <admin@namazso.eu>
+Licensed under LGPL-2.1-or-later. The license accompanies this file as COPYING-PawnIO.txt.
+
+Corresponding source and build instructions:
+https://github.com/namazso/PawnIO.Modules/tree/0.2.12
+Official signed binaries:
+https://github.com/namazso/PawnIO.Modules/releases/tag/0.2.12

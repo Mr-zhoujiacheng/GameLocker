@@ -17,6 +17,34 @@ internal static class FanCardStyle
     public const int SlideMilliseconds = 240;
     public const int SelectionMilliseconds = 300;
 
+    internal readonly record struct Track(double Center, double FirstLeft, double Spacing, int Count)
+    {
+        public double Left(int index) => FirstLeft + index * Spacing;
+
+        public double Drop(int index, double height = EdgeDrop) =>
+            Center > 0 ? Math.Pow(Math.Abs(index - Center) / Center, 2) * height : 0;
+
+        public int Layer(int index) => (int)Math.Max(1, Count - Math.Ceiling(Math.Abs(index - Center)));
+    }
+
+    public static double CardWidth(double width, double scale = 1) => Math.Clamp(width * 0.23, 150 * scale, 200 * scale);
+
+    public static Track Arrange(double width, double cardWidth, double cardHeight, int count, double scale = 1)
+    {
+        var center = (count - 1) / 2.0;
+        var maxTilt = Math.Abs(center) * Tilt * Math.PI / 180;
+        var side = Math.Clamp(cardHeight * Math.Sin(maxTilt) + cardWidth * (HotScale - 1) / 2 + 12 * scale,
+            12 * scale, 76 * scale);
+        var intervals = Math.Max(0, count - 1);
+        var usable = Math.Max(120 * scale, width - side * 2);
+        var spacing = intervals > 0 ? Math.Clamp((usable - cardWidth) / intervals, 0, MaxSpacing * scale) : 0;
+        var firstLeft = side + Math.Max(0, (usable - cardWidth - spacing * intervals) / 2);
+        return new Track(center, firstLeft, spacing, count);
+    }
+
+    public static double NeighborPush(int index, int selected, double scale = 1) => selected < 0 ? 0 :
+        Math.Sign(index - selected) * Math.Max(0, 3 - Math.Abs(index - selected)) / 3.0 * Push * scale;
+
     public static (Color Color, float Offset)[] Gradient(Color accent, bool transparent)
     {
         if (transparent)

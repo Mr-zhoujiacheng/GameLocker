@@ -62,6 +62,8 @@ internal sealed class SelectionGlow
 
     private readonly Canvas _layer = new() { IsHitTestVisible = false, IsTabStop = false };
     private readonly Border?[] _rings;
+    private Border? _crispBorder;
+    private bool _adjustTargetBorder = true;
     private Microsoft.UI.Xaml.Shapes.Path? _mechaFrame;
     private Microsoft.UI.Xaml.Shapes.Path? _cyberFrame;
     private Microsoft.UI.Xaml.Shapes.Path? _cyberRail;
@@ -105,11 +107,12 @@ internal sealed class SelectionGlow
     /// <summary>在页面根 Grid 上挂一层光晕；根不是 Panel 时返回 null（页面自己判断）。</summary>
     public static SelectionGlow? Attach(Panel root, GlowProfile profile = GlowProfile.Full,
         Windows.UI.Color? color = null, bool clipToScrollHost = true, FrameworkElement? viewport = null,
-        SolidColorBrush? themeBrush = null)
+        SolidColorBrush? themeBrush = null, bool adjustTargetBorder = true)
     {
         var glow = new SelectionGlow(profile);
         if (color is { } c) glow._color = c;
         glow._themeBrush = themeBrush;
+        glow._adjustTargetBorder = adjustTargetBorder;
         if (themeBrush is not null) glow._layer.Tag = new WeakReference<SelectionGlow>(glow);
         glow._clipToScrollHost = clipToScrollHost;
         glow._viewport = viewport;
@@ -154,7 +157,8 @@ internal sealed class SelectionGlow
             rest = new RestThickness { Value = ReadThickness(target) };
             Rest.Add(target, rest);
         }
-        WriteThickness(target, new Thickness(PageCursorThickness));
+        if (_adjustTargetBorder)
+            WriteThickness(target, new Thickness(PageCursorThickness));
         Move();
     }
 
@@ -229,7 +233,7 @@ internal sealed class SelectionGlow
         _cyberStyle = cyber;
         _arcadeStyle = arcade;
         _compactStyle = compact;
-        if (_target is not null) WriteThickness(_target, new Thickness(PageCursorThickness));
+        if (_target is not null && _adjustTargetBorder) WriteThickness(_target, new Thickness(PageCursorThickness));
         _drawnBounds = null;
         SetRingsVisible(false);
         Move();
@@ -242,7 +246,7 @@ internal sealed class SelectionGlow
             _target.SizeChanged -= OnTargetSizeChanged;
             _target.Unloaded -= OnTargetUnloaded;
             _target.Loaded -= OnTargetLoaded;
-            if (Rest.TryGetValue(_target, out var rest))
+            if (_adjustTargetBorder && Rest.TryGetValue(_target, out var rest))
                 WriteThickness(_target, rest.Value);
         }
         _target = null;
@@ -255,6 +259,7 @@ internal sealed class SelectionGlow
 
     private void SetRingsVisible(bool visible)
     {
+        if (_crispBorder is not null) _crispBorder.Visibility = Visibility.Collapsed;
         if (_mechaFrame is not null) _mechaFrame.Visibility = Visibility.Collapsed;
         if (_cyberFrame is not null) _cyberFrame.Visibility = Visibility.Collapsed;
         if (_cyberRail is not null) _cyberRail.Visibility = Visibility.Collapsed;
@@ -344,6 +349,23 @@ internal sealed class SelectionGlow
             return;
         }
 
+        if (!_adjustTargetBorder)
+        {
+            _crispBorder ??= new Border
+            {
+                IsHitTestVisible = false,
+                BorderBrush = _themeBrush ?? new SolidColorBrush(_color)
+            };
+            if (_crispBorder.Parent is null) _layer.Children.Add(_crispBorder);
+            _crispBorder.BorderBrush = _themeBrush ?? new SolidColorBrush(_color);
+            _crispBorder.BorderThickness = new Thickness(2);
+            _crispBorder.Width = rect.Width;
+            _crispBorder.Height = rect.Height;
+            _crispBorder.CornerRadius = new CornerRadius(_radius);
+            Canvas.SetLeft(_crispBorder, rect.X);
+            Canvas.SetTop(_crispBorder, rect.Y);
+            _crispBorder.Visibility = Visibility.Visible;
+        }
         var ringCount = _compactStyle ? 1 : _thickness.Length;
         for (var i = 0; i < ringCount; i++)
         {

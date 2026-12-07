@@ -1,0 +1,2413 @@
+using System.Diagnostics;
+using System.Globalization;
+using GameLocker.Models;
+using GameLocker.Services;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
+using Windows.UI;
+using Path = System.IO.Path;
+
+namespace GameLocker;
+
+public sealed partial class GameLibraryPage
+{
+    private bool _optiSettingsOpen;
+    private bool _optiBusy;
+    private bool _optiPendingRestart;
+    private CancellationTokenSource? _optiCts;
+    private CancellationTokenSource? _optiSliderDebounceCts;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _optiMonitorTimer;
+    private GameOptiState? _currentOptiState;
+
+    private Button? _optiPrimaryButton;
+    private FontIcon? _optiPrimaryGlyph;
+    private TextBlock? _optiPrimaryTitle;
+    private TextBlock? _optiPrimarySubtext;
+    private Button? _optiRestoreButton;
+    private Border? _optiStatusBanner;
+    private TextBlock? _optiStatusText;
+    private ProgressBar? _optiProgressBar;
+    private TextBlock? _optiSyncBadgeText;
+    private Border? _optiSyncBadgeBorder;
+    private TextBlock? _optiFsr4MissingTip;
+
+    // 已注入实时状态总览控件引用（修改任一参数后即时刷新，无需重建页面）
+    private TextBlock? _optiLiveUpscalerValue;
+    private TextBlock? _optiLiveFrameGenValue;
+    private TextBlock? _optiLiveSharpnessValue;
+    private TextBlock? _optiLiveOverlayValue;
+    private TextBlock? _optiLiveApplyBadgeText;
+    private Border? _optiLiveApplyBadgeBorder;
+    private TextBlock? _optiLiveSyncTipText;
+    private Button? _optiRestartGameButton;
+
+    // 联动引用：开启帧生成时自动把 auto/nofg 切换为通用可用管道并同步下拉框
+    private ComboBox? _optiFgInputCombo;
+    private ComboBox? _optiFgOutputCombo;
+    private bool _optiSuppressComboEvents;
+
+    private void ResetOptiViewState()
+    {
+        CancelOptiOperations();
+        CancelOptiSliderDebounce();
+        StopOptiMonitor();
+        _optiSettingsOpen = false;
+        _optiBusy = false;
+        _optiPendingRestart = false;
+        _currentOptiState = null;
+        _optiPrimaryButton = null;
+        _optiPrimaryGlyph = null;
+        _optiPrimaryTitle = null;
+        _optiPrimarySubtext = null;
+        _optiRestoreButton = null;
+        _optiStatusBanner = null;
+        _optiStatusText = null;
+        _optiProgressBar = null;
+        _optiSyncBadgeText = null;
+        _optiSyncBadgeBorder = null;
+        _optiFsr4MissingTip = null;
+        _optiLiveUpscalerValue = null;
+        _optiLiveFrameGenValue = null;
+        _optiLiveSharpnessValue = null;
+        _optiLiveOverlayValue = null;
+        _optiLiveApplyBadgeText = null;
+        _optiLiveApplyBadgeBorder = null;
+        _optiLiveSyncTipText = null;
+        _optiRestartGameButton = null;
+        _optiFgInputCombo = null;
+        _optiFgOutputCombo = null;
+    }
+
+    private DateTime _optiLastIniWriteUtc;
+
+    private void OnOptiSectionActivated()
+    {
+        if (_game is not { } game || _optiSettingsOpen || _optiBusy) return;
+        var state = _currentOptiState;
+        if (state is null || !state.IsInjected) return;
+        _ = Task.Run(async () =>
+        {
+            var running = !string.IsNullOrWhiteSpace(state.ExeName) && OptiScalerService.IsProcessAlive(state.ExeName);
+            var iniWrite = File.Exists(state.IniPath) ? File.GetLastWriteTimeUtc(state.IniPath) : DateTime.MinValue;
+            if (running == state.IsGameRunning && iniWrite == _optiLastIniWriteUtc) return;
+            var fresh = await GameLibraryOptiService.LoadStateAsync(game);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_game?.Id != game.Id || _optiSettingsOpen || _optiBusy) return;
+                _optiLastIniWriteUtc = iniWrite;
+                _currentOptiState = fresh;
+                RebuildOptiSectionOnly(focusContent: CurrentDetailCardId == GameLibraryCardIds.OptiScaler && !_detailCursorOnNavBar);
+            });
+        });
+    }
+
+    private void CancelOptiOperations()
+    {
+        var prev = Interlocked.Exchange(ref _optiCts, null);
+        if (prev is null) return;
+        try { prev.Cancel(); }
+        catch { }
+        finally { prev.Dispose(); }
+    }
+
+    private void CancelOptiSliderDebounce()
+    {
+        var prev = Interlocked.Exchange(ref _optiSliderDebounceCts, null);
+        if (prev is null) return;
+        try { prev.Cancel(); }
+        catch { }
+        finally { prev.Dispose(); }
+    }
+
+    private void StopOptiMonitor()
+    {
+        _optiMonitorTimer?.Stop();
+        _optiMonitorTimer = null;
+    }
+
+    private void StartOptiMonitor(GameLibraryEntry game)
+    {
+        StopOptiMonitor();
+        if (_currentOptiState is not { IsInjected: true, ExeName.Length: > 0 } state) return;
+        var exeName = state.ExeName;
+        var timer = DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(2500);
+        timer.IsRepeating = true;
+        timer.Tick += async (_, _) =>
+        {
+            if (_game?.Id != game.Id || _currentOptiState is null || !_currentOptiState.IsInjected)
+            {
+                StopOptiMonitor();
+                return;
+            }
+            var running = await Task.Run(() => OptiScalerService.IsProcessAlive(exeName));
+            if (_game?.Id != game.Id || _currentOptiState is null) return;
+            if (running != _currentOptiState.IsGameRunning)
+            {
+                if (!running) _optiPendingRestart = false;
+                _currentOptiState = await GameLibraryOptiService.LoadStateAsync(game);
+                if (_game?.Id == game.Id && !_optiSettingsOpen && CurrentDetailCardId == GameLibraryCardIds.OptiScaler)
+                    RebuildOptiSectionOnly(focusContent: false);
+            }
+        };
+        _optiMonitorTimer = timer;
+        timer.Start();
+    }
+
+    private void OpenOptiSettings()
+    {
+        if (_game is null || _optiSettingsOpen || _optiBusy) return;
+        _optiSettingsOpen = true;
+        RebuildOptiSectionOnly(focusContent: true);
+    }
+
+    private void CloseOptiSettings()
+    {
+        if (!_optiSettingsOpen) return;
+        _optiSettingsOpen = false;
+        RebuildOptiSectionOnly(focusContent: true);
+    }
+
+    private Control BuildOptiSection(StackPanel body, GameLibraryEntry game)
+    {
+        if (_optiSettingsOpen)
+        {
+            var settingsContent = new StackPanel { Spacing = 12, Padding = new Thickness(16, 14, 16, 0) };
+            var settingsPrimary = BuildOptiSettingsPage(settingsContent, game);
+            body.Children.Add(settingsContent);
+            return settingsPrimary;
+        }
+
+        body.Children.Add(BuildCompactHeroStrip(game));
+        var content = new StackPanel { Spacing = 12, Padding = new Thickness(16, 0, 16, 0), Margin = new Thickness(0, -40, 0, 0) };
+        var primary = BuildOptiCard(content, game);
+        body.Children.Add(content);
+        return primary;
+    }
+
+    private void RebuildOptiSectionOnly(bool focusContent = true)
+    {
+        var optiIndex = FindDetailSectionIndex(GameLibraryCardIds.OptiScaler);
+        if (_game is not { } game || optiIndex < 0) return;
+        RestoreDetailCursorVisual();
+        _detailCursor = null;
+        _detailCursorOnNavBar = false;
+
+        var section = _detailSections[optiIndex];
+        var body = new StackPanel
+        {
+            Spacing = 12,
+            Padding = new Thickness(0, 0, 0, DetailNavigation.Height + 24)
+        };
+        section.PrimaryFocusTarget = BuildOptiSection(body, game);
+        section.View.Content = body;
+        var currentTheme = SettingsService.Current.TileTheme;
+        GameThemeVisuals.ApplyPanelDetailsTo(body, currentTheme);
+        GameThemeVisuals.ApplyTypography(body, currentTheme);
+        section.View.ChangeView(null, 0, null, disableAnimation: true);
+        if (focusContent && _detailSection == optiIndex) FocusDetailContent();
+    }
+
+    /// <summary>标签统一使用方形（极小主题化圆角，拒绝椭圆胶囊）。</summary>
+    private static CornerRadius GetOptiSquareBadgeRadius()
+    {
+        var theme = SettingsService.Current.TileTheme;
+        return theme switch
+        {
+            TileTheme.Cyberpunk or TileTheme.PixelArcade => new CornerRadius(0),
+            TileTheme.MechaWorkshop => new CornerRadius(2),
+            _ => new CornerRadius(3)
+        };
+    }
+
+    // ---- 主卡片：一键注入 / 还原 / 设置 + 已注入状态总览 / 未注入 Wiki + 面板实时同步 ----
+
+    private Control BuildOptiCard(StackPanel card, GameLibraryEntry game)
+    {
+        var state = _currentOptiState;
+        if (state is null || !string.Equals(_game?.Id.ToString(), game.Id.ToString(), StringComparison.Ordinal))
+        {
+            var cfg = GameLibraryOptiService.LoadConfig(game.Id);
+            state = new GameOptiState { Config = cfg, Menu = cfg.Menu.Clone() };
+            _currentOptiState = state;
+            _ = RefreshOptiStateAsync(game, rebuildOnComplete: true);
+        }
+
+        var isInjected = state.IsInjected;
+        var canRestore = state.HasBackup;
+        var isUnsupported = !isInjected && state.Inspection?.Status == "❌";
+        var lightTheme = LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+        var dangerInk = new SolidColorBrush(lightTheme
+            ? Color.FromArgb(0xFF, 0xB9, 0x1C, 0x1C)
+            : Color.FromArgb(0xFF, 0xFC, 0xA5, 0xA5));
+        var dangerBg = new SolidColorBrush(lightTheme
+            ? Color.FromArgb(0x22, 0xDC, 0x26, 0x26)
+            : Color.FromArgb(0x30, 0xEF, 0x44, 0x44));
+        var dangerBorder = new SolidColorBrush(lightTheme
+            ? Color.FromArgb(0xCC, 0xDC, 0x26, 0x26)
+            : Color.FromArgb(0xCC, 0xF8, 0x71, 0x71));
+
+        // 1. 顶部操作行：一键注入 / 已注入 + 还原 + 设置
+        var topRow = new Grid { ColumnSpacing = 8 };
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var primaryGlyph = new FontIcon
+        {
+            Glyph = isInjected ? "\uE73E" : (isUnsupported ? "\uE7BA" : "\uE8C8"),
+            FontSize = 14,
+            Foreground = isInjected
+                ? LauncherPageTheme.Accent
+                : (isUnsupported ? dangerInk : LauncherPageTheme.OnAccent),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var primaryTitle = new TextBlock
+        {
+            Text = isInjected ? "已注入" : "一键注入",
+            FontSize = 14,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = isInjected
+                ? LauncherPageTheme.Ink
+                : (isUnsupported ? dangerInk : LauncherPageTheme.OnAccent),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var primarySubtext = new TextBlock
+        {
+            Text = BuildOptiPrimarySubtext(state),
+            FontSize = 10.5,
+            Foreground = isInjected
+                ? LauncherPageTheme.MutedInk
+                : (isUnsupported ? dangerInk : LauncherPageTheme.OnAccent),
+            Opacity = isInjected ? 0.92 : (isUnsupported ? 0.92 : 0.84),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        var primaryContent = new StackPanel
+        {
+            Spacing = 1,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 7,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Children = { primaryGlyph, primaryTitle }
+                },
+                primarySubtext
+            }
+        };
+        var primaryBtn = new Button
+        {
+            Content = primaryContent,
+            Height = 46,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            CornerRadius = new CornerRadius(10),
+            Background = isInjected
+                ? LauncherPageTheme.AccentTint
+                : (isUnsupported ? dangerBg : LauncherPageTheme.Accent),
+            BorderBrush = isInjected
+                ? LauncherPageTheme.Accent
+                : (isUnsupported ? dangerBorder : LauncherPageTheme.Accent),
+            BorderThickness = new Thickness(1, 1, 1, 2),
+            Padding = new Thickness(12, 4, 12, 4)
+        };
+        AutomationProperties.SetName(primaryBtn, isInjected ? "已注入 OptiScaler（点此重新注入）" : "一键注入 OptiScaler");
+        primaryBtn.Click += async (_, _) => await HandleOptiPrimaryClickAsync(game);
+        topRow.Children.Add(primaryBtn);
+
+        _optiPrimaryButton = primaryBtn;
+        _optiPrimaryGlyph = primaryGlyph;
+        _optiPrimaryTitle = primaryTitle;
+        _optiPrimarySubtext = primarySubtext;
+
+        var restoreBtn = new Button
+        {
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    new FontIcon
+                    {
+                        Glyph = "\uE777",
+                        FontSize = 13,
+                        Foreground = canRestore ? LauncherPageTheme.Ink : LauncherPageTheme.MutedInk
+                    },
+                    new TextBlock
+                    {
+                        Text = "还原",
+                        FontSize = 13,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = canRestore ? LauncherPageTheme.Ink : LauncherPageTheme.MutedInk
+                    }
+                }
+            },
+            Height = 46,
+            MinWidth = 76,
+            Padding = new Thickness(12, 0, 12, 0),
+            CornerRadius = new CornerRadius(10),
+            Background = LauncherPageTheme.Card,
+            BorderBrush = canRestore ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border,
+            BorderThickness = new Thickness(1, 1, 1, 2),
+            IsEnabled = canRestore && !_optiBusy,
+            Opacity = canRestore ? 1.0 : 0.42
+        };
+        AutomationProperties.SetName(restoreBtn, "还原 OptiScaler 注入");
+        ToolTipService.SetToolTip(restoreBtn, canRestore ? "删除注入文件并复原备份的原 DLL" : "当前游戏暂无可还原的注入备份");
+        restoreBtn.Click += async (_, _) => await HandleOptiRestoreClickAsync(game);
+        Grid.SetColumn(restoreBtn, 1);
+        topRow.Children.Add(restoreBtn);
+        _optiRestoreButton = restoreBtn;
+
+        var settingsBtn = new Button
+        {
+            Content = new FontIcon { Glyph = "\uE713", FontSize = 15, Foreground = LauncherPageTheme.Ink },
+            Width = 46,
+            Height = 46,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(10),
+            Background = LauncherPageTheme.Card,
+            BorderBrush = LauncherPageTheme.Border,
+            BorderThickness = new Thickness(1, 1, 1, 2)
+        };
+        AutomationProperties.SetName(settingsBtn, "OptiScaler 设置");
+        ToolTipService.SetToolTip(settingsBtn, "组件版本、代理 DLL、FSR4 模型与主程序路径设置");
+        settingsBtn.Click += (_, _) => OpenOptiSettings();
+        Grid.SetColumn(settingsBtn, 2);
+        topRow.Children.Add(settingsBtn);
+
+        card.Children.Add(topRow);
+
+        // 2. 进度/同步状态条（默认隐藏）
+        var statusText = new TextBlock
+        {
+            FontSize = 12,
+            Foreground = LauncherPageTheme.Ink,
+            TextWrapping = TextWrapping.Wrap
+        };
+        var progressBar = new ProgressBar
+        {
+            Minimum = 0,
+            Maximum = 100,
+            Height = 4,
+            Visibility = Visibility.Collapsed
+        };
+        var statusBanner = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Background = LauncherPageTheme.AccentTint,
+            BorderBrush = LauncherPageTheme.AccentBorder,
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(12, 9, 12, 9),
+            Visibility = Visibility.Collapsed,
+            Child = new StackPanel { Spacing = 6, Children = { statusText, progressBar } }
+        };
+        _optiStatusBanner = statusBanner;
+        _optiStatusText = statusText;
+        _optiProgressBar = progressBar;
+        card.Children.Add(statusBanner);
+
+        // 3. 未注入显示醒目 Wiki 适配性卡片；已注入后隐藏 Wiki，改为展示「当前 Opti 参数生效状态」实时总览！
+        if (isInjected)
+        {
+            card.Children.Add(BuildOptiLiveStatusCard(game, state));
+            StartOptiMonitor(game);
+        }
+        else
+        {
+            StopOptiMonitor();
+            _optiLiveUpscalerValue = null;
+            _optiLiveFrameGenValue = null;
+            _optiLiveSharpnessValue = null;
+            _optiLiveOverlayValue = null;
+            _optiLiveApplyBadgeText = null;
+            _optiLiveApplyBadgeBorder = null;
+            _optiLiveSyncTipText = null;
+            _optiRestartGameButton = null;
+            card.Children.Add(BuildOptiSummaryCard(state));
+        }
+
+        // 4. 下方 OptiScaler 菜单同步面板（与 OptiScaler.ini 实时同步；未注入时暗色锁定）
+        var badgeRadius = GetOptiSquareBadgeRadius();
+        var syncBadgeText = new TextBlock
+        {
+            Text = isInjected ? "已同步 OptiScaler.ini" : "注入后解锁调节",
+            FontSize = 10.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = isInjected ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk
+        };
+        _optiSyncBadgeText = syncBadgeText;
+        var syncBadge = new Border
+        {
+            CornerRadius = badgeRadius,
+            Background = isInjected ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface,
+            BorderBrush = isInjected ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border,
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(8, 3, 8, 3),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = syncBadgeText
+        };
+        _optiSyncBadgeBorder = syncBadge;
+
+        var panelHeader = new Grid();
+        panelHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        panelHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        panelHeader.Children.Add(CreateSectionHeader("Opti 菜单控制"));
+        Grid.SetColumn(syncBadge, 1);
+        panelHeader.Children.Add(syncBadge);
+        card.Children.Add(panelHeader);
+
+        if (!isInjected)
+        {
+            card.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                Background = LauncherPageTheme.Surface,
+                BorderBrush = LauncherPageTheme.Border,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(12, 9, 12, 9),
+                Child = new TextBlock
+                {
+                    Text = "请先点击上方「一键注入」。注入完成后即可直接在此修改 OptiScaler 菜单各项功能并查看实时生效状态。",
+                    FontSize = 11.5,
+                    Foreground = LauncherPageTheme.MutedInk,
+                    TextWrapping = TextWrapping.Wrap
+                }
+            });
+        }
+
+        var controlsHost = new StackPanel
+        {
+            Spacing = 10,
+            Opacity = isInjected ? 1.0 : 0.42
+        };
+
+        controlsHost.Children.Add(BuildOptiUpscalerCard(game, state, isInjected));
+        controlsHost.Children.Add(BuildOptiFrameGenCard(game, state, isInjected));
+        controlsHost.Children.Add(BuildOptiSharpnessAndScalingCard(game, state, isInjected));
+        controlsHost.Children.Add(BuildOptiFramerateAndOverlayCard(game, state, isInjected));
+
+        if (isInjected)
+            controlsHost.Children.Add(BuildOptiIniActionRow(game, state));
+
+        card.Children.Add(controlsHost);
+        if (isInjected) UpdateOptiLiveStatusDashboard(state);
+        return primaryBtn;
+    }
+
+    // ---- 已注入状态总览卡片（替代 Wiki 卡片，直观展示画质、帧生成、锐化缩放、浮层与生效方式） ----
+
+    private Border BuildOptiLiveStatusCard(GameLibraryEntry game, GameOptiState state)
+    {
+        var light = LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+        var badgeRadius = GetOptiSquareBadgeRadius();
+        var running = state.IsGameRunning;
+
+        var runColor = running
+            ? Color.FromArgb(0xFF, 0x10, 0xB9, 0x81)
+            : Color.FromArgb(0xFF, 0x64, 0x74, 0x8B);
+        var runFg = running
+            ? (light ? Color.FromArgb(0xFF, 0x04, 0x78, 0x57) : Color.FromArgb(0xFF, 0x34, 0xD3, 0x99))
+            : (light ? Color.FromArgb(0xFF, 0x47, 0x55, 0x69) : Color.FromArgb(0xFF, 0x94, 0xA3, 0xB8));
+
+        var stack = new StackPanel { Spacing = 9 };
+
+        // 顶部状态栏：运行状态 + 代理 DLL + 右侧方形状态标签
+        var header = new Grid { ColumnSpacing = 8 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var leftHeader = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 7,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new Ellipse
+                {
+                    Width = 8,
+                    Height = 8,
+                    Fill = new SolidColorBrush(runColor),
+                    VerticalAlignment = VerticalAlignment.Center
+                },
+                new TextBlock
+                {
+                    Text = "当前 Opti 参数状态",
+                    FontSize = 13,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = LauncherPageTheme.Ink,
+                    VerticalAlignment = VerticalAlignment.Center
+                },
+                new Border
+                {
+                    CornerRadius = badgeRadius,
+                    Background = new SolidColorBrush(Color.FromArgb(light ? (byte)0x20 : (byte)0x2B, runColor.R, runColor.G, runColor.B)),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(0x88, runColor.R, runColor.G, runColor.B)),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(6, 1.5, 6, 1.5),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock
+                    {
+                        Text = running ? "游戏运行中" : "未启动",
+                        FontSize = 10,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = new SolidColorBrush(runFg)
+                    }
+                }
+            }
+        };
+        header.Children.Add(leftHeader);
+
+        var applyBadgeText = new TextBlock
+        {
+            FontSize = 10.5,
+            FontWeight = FontWeights.Bold
+        };
+        var applyBadge = new Border
+        {
+            CornerRadius = badgeRadius,
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(7, 2.5, 7, 2.5),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = applyBadgeText
+        };
+        _optiLiveApplyBadgeText = applyBadgeText;
+        _optiLiveApplyBadgeBorder = applyBadge;
+        Grid.SetColumn(applyBadge, 1);
+        header.Children.Add(applyBadge);
+        stack.Children.Add(header);
+
+        // 2×2 参数状态格（实时显示修改后的画质超分、帧生成、锐化缩放、浮层与锁帧）
+        var statusGrid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+        statusGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        statusGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        statusGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        statusGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var (upTile, upVal) = BuildOptiStatusMetricTile("画质超分", "\uE7F4");
+        var (fgTile, fgVal) = BuildOptiStatusMetricTile("帧生成", "\uE945");
+        var (shTile, shVal) = BuildOptiStatusMetricTile("锐化与缩放", "\uE790");
+        var (ovTile, ovVal) = BuildOptiStatusMetricTile("浮层与锁帧", "\uE9D9");
+        _optiLiveUpscalerValue = upVal;
+        _optiLiveFrameGenValue = fgVal;
+        _optiLiveSharpnessValue = shVal;
+        _optiLiveOverlayValue = ovVal;
+
+        statusGrid.Children.Add(upTile);
+        Grid.SetColumn(fgTile, 1);
+        statusGrid.Children.Add(fgTile);
+        Grid.SetRow(shTile, 1);
+        statusGrid.Children.Add(shTile);
+        Grid.SetRow(ovTile, 1);
+        Grid.SetColumn(ovTile, 1);
+        statusGrid.Children.Add(ovTile);
+        stack.Children.Add(statusGrid);
+
+        // 生效机制提示文本（告知哪些支持运行中热键实时生效、哪些需重启游戏）
+        var syncTipText = new TextBlock
+        {
+            FontSize = 11,
+            Foreground = LauncherPageTheme.MutedInk,
+            TextWrapping = TextWrapping.Wrap
+        };
+        _optiLiveSyncTipText = syncTipText;
+        stack.Children.Add(syncTipText);
+
+        // 游戏运行中提供实时控制快捷行：呼出游戏内菜单 / 实时切换FPS浮层 / 重启游戏应用
+        if (running)
+        {
+            var liveRow = new Grid { ColumnSpacing = 6 };
+            liveRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            liveRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            liveRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var menuBtn = BuildOptiCompactLiveButton("游戏内菜单", "\uE8A7", async () =>
+            {
+                var ok = await GameLibraryOptiService.SendLiveHotkeyToGameAsync(state.ExeName, state.Menu.MenuShortcutVk, bringToFront: true);
+                ShowOptiStatus(ok ? "已切回游戏并触发 Opti 菜单 (Insert)" : "未找到游戏主窗口", null, autoHideMs: 2600);
+            });
+            AutomationProperties.SetName(menuBtn, "呼出游戏内 Opti 菜单");
+            liveRow.Children.Add(menuBtn);
+
+            var fpsToggleBtn = BuildOptiCompactLiveButton("切 FPS 浮层", "\uE7C4", async () =>
+            {
+                var ok = await GameLibraryOptiService.SendLiveHotkeyToGameAsync(state.ExeName, state.Menu.FpsShortcutVk, bringToFront: false);
+                ShowOptiStatus(ok ? "已向游戏发送 FPS 浮层热键 (PgUp)" : "未找到游戏主窗口", null, autoHideMs: 2600);
+            });
+            AutomationProperties.SetName(fpsToggleBtn, "实时切换游戏内 FPS 浮层");
+            Grid.SetColumn(fpsToggleBtn, 1);
+            liveRow.Children.Add(fpsToggleBtn);
+
+            var restartBtn = BuildOptiCompactLiveButton("重启生效", "\uE72C", async () =>
+            {
+                await HandleOptiRestartGameAsync(game, state);
+            });
+            AutomationProperties.SetName(restartBtn, "重启游戏应用最新 OptiScaler 参数");
+            _optiRestartGameButton = restartBtn;
+            Grid.SetColumn(restartBtn, 2);
+            liveRow.Children.Add(restartBtn);
+
+            stack.Children.Add(liveRow);
+        }
+
+        return WrapOptiSectionCard(stack);
+    }
+
+    private static (Border Tile, TextBlock ValueText) BuildOptiStatusMetricTile(string label, string glyph)
+    {
+        var valueText = new TextBlock
+        {
+            Text = "-",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Ink,
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 2,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        var tile = new Border
+        {
+            CornerRadius = new CornerRadius(7),
+            Background = LauncherPageTheme.Surface,
+            BorderBrush = LauncherPageTheme.Border,
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(9, 7, 9, 7),
+            Child = new StackPanel
+            {
+                Spacing = 3,
+                Children =
+                {
+                    new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Spacing = 5,
+                        Children =
+                        {
+                            new FontIcon { Glyph = glyph, FontSize = 11, Foreground = LauncherPageTheme.Accent },
+                            new TextBlock { Text = label, FontSize = 10.5, Foreground = LauncherPageTheme.MutedInk }
+                        }
+                    },
+                    valueText
+                }
+            }
+        };
+        return (tile, valueText);
+    }
+
+    private static Button BuildOptiCompactLiveButton(string text, string glyph, Func<Task> action)
+    {
+        var btn = new Button
+        {
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    new FontIcon { Glyph = glyph, FontSize = 11.5, Foreground = LauncherPageTheme.Ink },
+                    new TextBlock { Text = text, FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = LauncherPageTheme.Ink }
+                }
+            },
+            Height = 34,
+            MinWidth = 0,
+            Padding = new Thickness(6, 0, 6, 0),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            CornerRadius = new CornerRadius(7),
+            Background = LauncherPageTheme.Surface,
+            BorderBrush = LauncherPageTheme.Border,
+            BorderThickness = new Thickness(1)
+        };
+        btn.Click += async (_, _) => await action();
+        return btn;
+    }
+
+    private void UpdateOptiLiveStatusDashboard(GameOptiState state)
+    {
+        var menu = state.Menu;
+        var light = LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+
+        if (_optiLiveUpscalerValue is not null)
+        {
+            var upName = menu.Upscaler.ToLowerInvariant() switch
+            {
+                "dlss" => "NVIDIA DLSS",
+                "ffx" or "fsr31" => "AMD FSR 3.1",
+                "fsr4" => $"AMD FSR 4 ({Fsr4PresetShortLabel(menu.Fsr4Preset)})",
+                "xess" => "Intel XeSS",
+                _ => "自动 (默认 XeSS)"
+            };
+            _optiLiveUpscalerValue.Text = upName;
+        }
+
+        if (_optiLiveFrameGenValue is not null)
+        {
+            if (!menu.FrameGenEnabled)
+            {
+                _optiLiveFrameGenValue.Text = "已关闭";
+                _optiLiveFrameGenValue.Foreground = LauncherPageTheme.MutedInk;
+            }
+            else
+            {
+                var fgIn = FgShortLabel(menu.FgInput);
+                var fgOut = FgShortLabel(menu.FgOutput);
+                var mult = FgMultShortLabel(menu.FgMultiplier);
+                _optiLiveFrameGenValue.Text = mult.Length > 0
+                    ? $"已开启 · {fgIn}→{fgOut} · {mult}"
+                    : $"已开启 · {fgIn}→{fgOut}";
+                _optiLiveFrameGenValue.Foreground = new SolidColorBrush(light
+                    ? Color.FromArgb(0xFF, 0x04, 0x78, 0x57)
+                    : Color.FromArgb(0xFF, 0x34, 0xD3, 0x99));
+            }
+        }
+
+        if (_optiLiveSharpnessValue is not null)
+        {
+            var parts = new List<string>();
+            if (menu.OverrideSharpness) parts.Add($"锐化 {Math.Round(menu.Sharpness * 100):0}%");
+            if (menu.CasEnabled) parts.Add("CAS 开");
+            if (menu.OutputScalingEnabled) parts.Add($"缩放 {menu.OutputScalingMultiplier:0.00}x");
+            _optiLiveSharpnessValue.Text = parts.Count > 0 ? string.Join(" · ", parts) : "游戏默认 (未覆写)";
+        }
+
+        if (_optiLiveOverlayValue is not null)
+        {
+            var fpsPart = menu.ShowFps
+                ? $"FPS 开 ({FpsTypeShortLabel(menu.FpsOverlayType)} · {FpsPosShortLabel(menu.FpsOverlayPos)})"
+                : "FPS 浮层关";
+            var limitPart = menu.FramerateLimit > 0 ? $"锁 {menu.FramerateLimit} 帧" : "不限帧";
+            _optiLiveOverlayValue.Text = $"{fpsPart} · {limitPart}";
+        }
+
+        if (_optiLiveApplyBadgeText is not null && _optiLiveApplyBadgeBorder is not null)
+        {
+            if (state.IsGameRunning && _optiPendingRestart)
+            {
+                var amber = Color.FromArgb(0xFF, 0xF5, 0x9E, 0x0B);
+                var amberFg = light ? Color.FromArgb(0xFF, 0xB4, 0x53, 0x09) : Color.FromArgb(0xFF, 0xFB, 0xBF, 0x24);
+                _optiLiveApplyBadgeText.Text = "需重启游戏生效";
+                _optiLiveApplyBadgeText.Foreground = new SolidColorBrush(amberFg);
+                _optiLiveApplyBadgeBorder.Background = new SolidColorBrush(Color.FromArgb(light ? (byte)0x22 : (byte)0x2E, amber.R, amber.G, amber.B));
+                _optiLiveApplyBadgeBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(0xAA, amber.R, amber.G, amber.B));
+            }
+            else
+            {
+                var green = Color.FromArgb(0xFF, 0x10, 0xB9, 0x81);
+                var greenFg = light ? Color.FromArgb(0xFF, 0x04, 0x78, 0x57) : Color.FromArgb(0xFF, 0x34, 0xD3, 0x99);
+                _optiLiveApplyBadgeText.Text = state.IsGameRunning ? "已同步生效" : "启动即生效";
+                _optiLiveApplyBadgeText.Foreground = new SolidColorBrush(greenFg);
+                _optiLiveApplyBadgeBorder.Background = new SolidColorBrush(Color.FromArgb(light ? (byte)0x20 : (byte)0x2B, green.R, green.G, green.B));
+                _optiLiveApplyBadgeBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(0x99, green.R, green.G, green.B));
+            }
+        }
+
+        if (_optiRestartGameButton is not null)
+        {
+            _optiRestartGameButton.Background = _optiPendingRestart ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface;
+            _optiRestartGameButton.BorderBrush = _optiPendingRestart ? LauncherPageTheme.Accent : LauncherPageTheme.Border;
+        }
+
+        if (_optiLiveSyncTipText is not null)
+        {
+            _optiLiveSyncTipText.Text = state.IsGameRunning
+                ? (_optiPendingRestart
+                    ? $"代理 {state.ActiveProxyDll} · 超分/帧生成管线/浮层样式等 INI 项需重启游戏生效，点「重启生效」即可载入。"
+                    : $"代理 {state.ActiveProxyDll} · FPS 浮层与帧生成开关支持运行中热键即时切换，其余配置写入 INI 后重启游戏生效。")
+                : $"代理 {state.ActiveProxyDll} · 当前全部修改已实时写入 OptiScaler.ini，下次启动游戏自动按上方状态生效。";
+        }
+    }
+
+    // ---- 未注入时的醒目 Wiki 适配性卡片（方形标签） ----
+
+    private Border BuildOptiSummaryCard(GameOptiState state)
+    {
+        var insp = state.Inspection;
+        var light = LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+        var badgeRadius = GetOptiSquareBadgeRadius();
+
+        string badgeGlyph;
+        string headline;
+        string pillText;
+        string summaryHint;
+        Color accentColor;
+        Color fgColor;
+        bool emphasizeCard;
+
+        if (!state.HasExecutable)
+        {
+            badgeGlyph = "\uE7BA";
+            headline = "未定位游戏主程序";
+            pillText = "待选择";
+            summaryHint = "点击右上角「设置」手动选择游戏 .exe 后自动检测 Wiki 适配性";
+            accentColor = Color.FromArgb(0xFF, 0xF5, 0x9E, 0x0B);
+            fgColor = light ? Color.FromArgb(0xFF, 0xB4, 0x53, 0x09) : Color.FromArgb(0xFF, 0xFB, 0xBF, 0x24);
+            emphasizeCard = false;
+        }
+        else if (insp is null)
+        {
+            badgeGlyph = "\uE895";
+            headline = "正在检测 Wiki 适配性…";
+            pillText = "检测中";
+            summaryHint = "正在匹配 OptiScaler 官方兼容列表";
+            accentColor = Color.FromArgb(0xFF, 0x38, 0xBD, 0xF8);
+            fgColor = light ? Color.FromArgb(0xFF, 0x03, 0x69, 0xA1) : Color.FromArgb(0xFF, 0x7D, 0xD3, 0xFC);
+            emphasizeCard = false;
+        }
+        else if (insp.Status == "✅")
+        {
+            badgeGlyph = "\uE73E";
+            headline = "支持适配";
+            pillText = "Wiki 已验证";
+            summaryHint = !string.IsNullOrWhiteSpace(insp.Inputs)
+                ? $"Wiki 确认支持，可放心一键注入 · 支持输入：{insp.Inputs}"
+                : "OptiScaler Wiki 已确认支持，可放心一键注入";
+            accentColor = Color.FromArgb(0xFF, 0x10, 0xB9, 0x81);
+            fgColor = light ? Color.FromArgb(0xFF, 0x04, 0x78, 0x57) : Color.FromArgb(0xFF, 0x34, 0xD3, 0x99);
+            emphasizeCard = true;
+        }
+        else if (insp.Status == "❌")
+        {
+            badgeGlyph = "\uE711";
+            headline = "不建议注入";
+            pillText = "Wiki 不支持";
+            summaryHint = "OptiScaler Wiki 标记该游戏不支持（可能闪退或触发反作弊），不建议注入";
+            accentColor = Color.FromArgb(0xFF, 0xEF, 0x44, 0x44);
+            fgColor = light ? Color.FromArgb(0xFF, 0xB9, 0x1C, 0x1C) : Color.FromArgb(0xFF, 0xFC, 0xA5, 0xA5);
+            emphasizeCard = true;
+        }
+        else if (insp.Status == "💥")
+        {
+            badgeGlyph = "\uE7BA";
+            headline = "存在兼容冲突 · 谨慎注入";
+            pillText = "Wiki 有冲突";
+            summaryHint = "OptiScaler Wiki 标记该游戏存在已知兼容问题，请先查看下方提示";
+            accentColor = Color.FromArgb(0xFF, 0xF5, 0x9E, 0x0B);
+            fgColor = light ? Color.FromArgb(0xFF, 0xB4, 0x53, 0x09) : Color.FromArgb(0xFF, 0xFB, 0xBF, 0x24);
+            emphasizeCard = true;
+        }
+        else
+        {
+            badgeGlyph = "\uE946";
+            headline = "Wiki 暂未收录";
+            pillText = "未收录";
+            summaryHint = "暂未在兼容列表中查到记录，注入前会自动备份，可随时一键还原";
+            accentColor = Color.FromArgb(0xFF, 0x38, 0xBD, 0xF8);
+            fgColor = light ? Color.FromArgb(0xFF, 0x03, 0x69, 0xA1) : Color.FromArgb(0xFF, 0x7D, 0xD3, 0xFC);
+            emphasizeCard = false;
+        }
+
+        var accentBrush = new SolidColorBrush(accentColor);
+        var fgBrush = new SolidColorBrush(fgColor);
+        var tintFill = new SolidColorBrush(Color.FromArgb(emphasizeCard ? (byte)(light ? 0x1C : 0x26) : (byte)0x12, accentColor.R, accentColor.G, accentColor.B));
+        var pillBorder = new SolidColorBrush(Color.FromArgb(emphasizeCard ? (byte)0xB0 : (byte)0x55, accentColor.R, accentColor.G, accentColor.B));
+
+        var bannerGrid = new Grid { ColumnSpacing = 9 };
+        bannerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bannerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        bannerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var iconChip = new Border
+        {
+            Width = 28,
+            Height = 28,
+            CornerRadius = badgeRadius,
+            Background = new SolidColorBrush(Color.FromArgb(light ? (byte)0x26 : (byte)0x38, accentColor.R, accentColor.G, accentColor.B)),
+            BorderBrush = pillBorder,
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new FontIcon
+            {
+                Glyph = badgeGlyph,
+                FontSize = 13,
+                Foreground = fgBrush,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+        bannerGrid.Children.Add(iconChip);
+
+        var titleCol = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        titleCol.Children.Add(new TextBlock
+        {
+            Text = headline,
+            FontSize = 14,
+            FontWeight = FontWeights.Bold,
+            Foreground = fgBrush,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        titleCol.Children.Add(new TextBlock
+        {
+            Text = summaryHint,
+            FontSize = 11,
+            Foreground = LauncherPageTheme.Ink,
+            Opacity = emphasizeCard ? 0.90 : 0.72,
+            TextWrapping = TextWrapping.Wrap
+        });
+        Grid.SetColumn(titleCol, 1);
+        bannerGrid.Children.Add(titleCol);
+
+        var wikiBadge = new Border
+        {
+            CornerRadius = badgeRadius,
+            Background = new SolidColorBrush(Color.FromArgb(emphasizeCard ? (byte)(light ? 0x24 : 0x34) : (byte)0x16, accentColor.R, accentColor.G, accentColor.B)),
+            BorderBrush = pillBorder,
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(8, 3, 8, 3),
+            VerticalAlignment = VerticalAlignment.Top,
+            Child = new TextBlock
+            {
+                Text = pillText,
+                FontSize = 10.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = fgBrush
+            }
+        };
+        Grid.SetColumn(wikiBadge, 2);
+        bannerGrid.Children.Add(wikiBadge);
+
+        var bannerBox = new Border
+        {
+            CornerRadius = new CornerRadius(6),
+            Background = tintFill,
+            BorderBrush = new SolidColorBrush(Color.FromArgb(emphasizeCard ? (byte)0x66 : (byte)0x28, accentColor.R, accentColor.G, accentColor.B)),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(10, 8, 10, 8),
+            Child = bannerGrid
+        };
+
+        var stack = new StackPanel { Spacing = 7 };
+        stack.Children.Add(bannerBox);
+
+        var metaParts = new List<string>();
+        if (state.HasExecutable)
+            metaParts.Add($"程序: {Path.GetFileName(state.ExePath)}");
+        if (!string.IsNullOrWhiteSpace(state.ActiveProxyDll))
+            metaParts.Add($"代理 DLL: {state.ActiveProxyDll}");
+        metaParts.Add($"渠道: {ChannelLabel(state.Config.Channel)}");
+        stack.Children.Add(new TextBlock
+        {
+            Text = string.Join(" · ", metaParts),
+            FontSize = 11,
+            Foreground = LauncherPageTheme.MutedInk,
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        if (!string.IsNullOrWhiteSpace(insp?.Note))
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = $"Wiki 备注：{insp.Note}",
+                FontSize = 11,
+                Foreground = emphasizeCard && insp.Status is "❌" or "💥" ? fgBrush : LauncherPageTheme.MutedInk,
+                TextWrapping = TextWrapping.Wrap,
+                MaxLines = 3,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+        }
+
+        var cardLayout = new Grid();
+        cardLayout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4, GridUnitType.Pixel) });
+        cardLayout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var accentBar = new Border
+        {
+            Background = accentBrush,
+            CornerRadius = new CornerRadius(9, 0, 0, 9)
+        };
+        cardLayout.Children.Add(accentBar);
+
+        var inner = new Border
+        {
+            Padding = new Thickness(11, 10, 12, 10),
+            Child = stack
+        };
+        Grid.SetColumn(inner, 1);
+        cardLayout.Children.Add(inner);
+
+        return new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Background = LauncherPageTheme.Card,
+            BorderBrush = emphasizeCard ? pillBorder : LauncherPageTheme.Border,
+            BorderThickness = new Thickness(emphasizeCard ? 1.5 : 1),
+            Child = cardLayout
+        };
+    }
+
+    // ---- 面板子卡 1：画质超分 ----
+
+    private Border BuildOptiUpscalerCard(GameLibraryEntry game, GameOptiState state, bool enabled)
+    {
+        var menu = state.Menu;
+        var stack = new StackPanel { Spacing = 10 };
+        stack.Children.Add(BuildOptiCardTitle("画质超分 (Upscaler)", "\uE7F4"));
+
+        var upscalerGrid = new Grid { ColumnSpacing = 6 };
+        var upscalerButtons = new List<(string Value, Button Btn, TextBlock Label)>();
+        for (var i = 0; i < OptiScalerService.UpscalerOptions.Length; i++)
+        {
+            upscalerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var opt = OptiScalerService.UpscalerOptions[i];
+            var labelText = opt.Value switch
+            {
+                "auto" => "自动",
+                "dlss" => "DLSS",
+                "ffx" => "FSR",
+                "fsr4" => "FSR4",
+                "xess" => "XeSS",
+                _ => opt.Label
+            };
+            var lbl = new TextBlock
+            {
+                Text = labelText,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            var btn = new Button
+            {
+                Content = lbl,
+                Height = 34,
+                MinWidth = 0,
+                Padding = new Thickness(4, 0, 4, 0),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                CornerRadius = new CornerRadius(8),
+                BorderThickness = new Thickness(1),
+                IsEnabled = enabled
+            };
+            AutomationProperties.SetName(btn, $"超分引擎 {labelText}");
+            Grid.SetColumn(btn, i);
+            upscalerGrid.Children.Add(btn);
+            upscalerButtons.Add((opt.Value, btn, lbl));
+        }
+
+        void RefreshUpscalerButtons()
+        {
+            foreach (var (val, btn, lbl) in upscalerButtons)
+            {
+                var active = string.Equals(menu.Upscaler, val, StringComparison.OrdinalIgnoreCase);
+                btn.Background = active ? LauncherPageTheme.Accent : LauncherPageTheme.Surface;
+                btn.BorderBrush = active ? LauncherPageTheme.Accent : LauncherPageTheme.Border;
+                lbl.Foreground = active ? LauncherPageTheme.OnAccent : LauncherPageTheme.Ink;
+            }
+            if (_optiFsr4MissingTip is not null)
+            {
+                var needFsr4Tip = enabled
+                    && string.Equals(menu.Upscaler, "fsr4", StringComparison.OrdinalIgnoreCase)
+                    && !GameLibraryOptiService.HasFsr4FilesInDir(state.GameDir);
+                _optiFsr4MissingTip.Visibility = needFsr4Tip ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+
+        foreach (var (val, btn, _) in upscalerButtons)
+        {
+            var captured = val;
+            btn.Click += (_, _) =>
+            {
+                if (!enabled) return;
+                menu.Upscaler = captured;
+                RefreshUpscalerButtons();
+                CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: true);
+            };
+        }
+
+        stack.Children.Add(upscalerGrid);
+
+        var fsr4PresetCombo = BuildOptiComboBox(OptiScalerService.Fsr4PresetOptions, menu.Fsr4Preset, enabled, "FSR4 画质档");
+        fsr4PresetCombo.SelectionChanged += (_, _) =>
+        {
+            if (!enabled || _optiSuppressComboEvents || fsr4PresetCombo.SelectedValue is not string val) return;
+            menu.Fsr4Preset = val;
+            CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: true);
+        };
+        stack.Children.Add(BuildOptiLabeledRow("FSR4 画质档", "使用 FSR4 时生效", fsr4PresetCombo));
+
+        var fsr4MissingTip = new TextBlock
+        {
+            Text = "提示：当前游戏目录尚未补入 FSR4 模型 DLL，可点击上方「已注入」按钮重新注入以自动下载补全。",
+            FontSize = 11,
+            Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xFB, 0xBF, 0x24)),
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed
+        };
+        _optiFsr4MissingTip = fsr4MissingTip;
+        stack.Children.Add(fsr4MissingTip);
+
+        RefreshUpscalerButtons();
+        return WrapOptiSectionCard(stack);
+    }
+
+    // ---- 面板子卡 2：帧生成 ----
+
+    private Border BuildOptiFrameGenCard(GameLibraryEntry game, GameOptiState state, bool enabled)
+    {
+        var menu = state.Menu;
+        var stack = new StackPanel { Spacing = 10 };
+        stack.Children.Add(BuildOptiCardTitle("帧生成 (Frame Generation)", "\uE945"));
+
+        stack.Children.Add(BuildOptiToggleRow(
+            "启用帧生成",
+            "开启时若输入/输出为自动，将自动配置 OptiFG → FSRFG",
+            menu.FrameGenEnabled,
+            enabled,
+            next =>
+            {
+                var pipelineChanged = false;
+                menu.FrameGenEnabled = next;
+                if (next)
+                {
+                    // OptiScaler 默认 FGInput/FGOutput=auto 等价于 nofg，首次开启自动配好通用可用通道
+                    if (IsAutoOrOff(menu.FgInput))
+                    {
+                        menu.FgInput = "upscaler";
+                        SelectComboValueSilently(_optiFgInputCombo, menu.FgInput);
+                        pipelineChanged = true;
+                    }
+                    if (IsAutoOrOff(menu.FgOutput))
+                    {
+                        menu.FgOutput = "fsrfg";
+                        SelectComboValueSilently(_optiFgOutputCombo, menu.FgOutput);
+                        pipelineChanged = true;
+                    }
+                    menu.OverlayMenu = true;
+                }
+
+                CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: pipelineChanged);
+
+                if (state.IsGameRunning)
+                {
+                    if (pipelineChanged)
+                    {
+                        ShowOptiStatus("已自动配置帧生成管道 (OptiFG → FSRFG) 并写入 INI，请点击「重启生效」载入", null, autoHideMs: 4200);
+                    }
+                    else
+                    {
+                        _ = SendLiveToggleAndNotifyAsync(state.ExeName, menu.FgShortcutVk,
+                            next ? "已向运行中的游戏发送开启帧生成热键 (End)" : "已向运行中的游戏发送关闭帧生成热键 (End)");
+                    }
+                }
+            }));
+
+        var ioGrid = new Grid { ColumnSpacing = 8 };
+        ioGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        ioGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var fgInputCombo = BuildOptiComboBox(GameLibraryOptiService.FgInputOptions, menu.FgInput, enabled, "帧生成输入源");
+        _optiFgInputCombo = fgInputCombo;
+        fgInputCombo.SelectionChanged += (_, _) =>
+        {
+            if (!enabled || _optiSuppressComboEvents || fgInputCombo.SelectedValue is not string val) return;
+            menu.FgInput = val;
+            CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: true);
+        };
+        var fgOutputCombo = BuildOptiComboBox(GameLibraryOptiService.FgOutputOptions, menu.FgOutput, enabled, "帧生成输出后端");
+        _optiFgOutputCombo = fgOutputCombo;
+        fgOutputCombo.SelectionChanged += (_, _) =>
+        {
+            if (!enabled || _optiSuppressComboEvents || fgOutputCombo.SelectedValue is not string val) return;
+            menu.FgOutput = val;
+            CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: true);
+        };
+
+        var inBox = new StackPanel
+        {
+            Spacing = 4,
+            Children =
+            {
+                new TextBlock { Text = "输入源 (FGInput)", FontSize = 11, Foreground = LauncherPageTheme.MutedInk },
+                fgInputCombo
+            }
+        };
+        var outBox = new StackPanel
+        {
+            Spacing = 4,
+            Children =
+            {
+                new TextBlock { Text = "输出后端 (FGOutput)", FontSize = 11, Foreground = LauncherPageTheme.MutedInk },
+                fgOutputCombo
+            }
+        };
+        ioGrid.Children.Add(inBox);
+        Grid.SetColumn(outBox, 1);
+        ioGrid.Children.Add(outBox);
+        stack.Children.Add(ioGrid);
+
+        stack.Children.Add(new TextBlock { Text = "插帧倍数 (DLSSG / XeFG)", FontSize = 11, Foreground = LauncherPageTheme.MutedInk });
+        var multGrid = new Grid { ColumnSpacing = 5 };
+        var multButtons = new List<(string Value, Button Btn, TextBlock Label)>();
+        for (var i = 0; i < OptiScalerService.FgMultiplierOptions.Length; i++)
+        {
+            multGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var opt = OptiScalerService.FgMultiplierOptions[i];
+            var lbl = new TextBlock
+            {
+                Text = opt.Label,
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            var btn = new Button
+            {
+                Content = lbl,
+                Height = 32,
+                MinWidth = 0,
+                Padding = new Thickness(2, 0, 2, 0),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                CornerRadius = new CornerRadius(7),
+                BorderThickness = new Thickness(1),
+                IsEnabled = enabled
+            };
+            AutomationProperties.SetName(btn, $"帧生成倍数 {opt.Label}");
+            Grid.SetColumn(btn, i);
+            multGrid.Children.Add(btn);
+            multButtons.Add((opt.Value, btn, lbl));
+        }
+
+        void RefreshMultButtons()
+        {
+            foreach (var (val, btn, lbl) in multButtons)
+            {
+                var active = string.Equals(menu.FgMultiplier, val, StringComparison.OrdinalIgnoreCase);
+                btn.Background = active ? LauncherPageTheme.Accent : LauncherPageTheme.Surface;
+                btn.BorderBrush = active ? LauncherPageTheme.Accent : LauncherPageTheme.Border;
+                lbl.Foreground = active ? LauncherPageTheme.OnAccent : LauncherPageTheme.Ink;
+            }
+        }
+
+        foreach (var (val, btn, _) in multButtons)
+        {
+            var captured = val;
+            btn.Click += (_, _) =>
+            {
+                if (!enabled) return;
+                menu.FgMultiplier = captured;
+                RefreshMultButtons();
+                CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: true);
+            };
+        }
+        RefreshMultButtons();
+        stack.Children.Add(multGrid);
+
+        stack.Children.Add(BuildOptiToggleRow(
+            "OptiFG HUD 防闪烁",
+            "减少 UI 界面在插帧时的重影与闪烁",
+            menu.OptiFgHudFix,
+            enabled,
+            next =>
+            {
+                menu.OptiFgHudFix = next;
+                CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: true);
+            }));
+
+        return WrapOptiSectionCard(stack);
+    }
+
+    // ---- 面板子卡 3：锐化与输出缩放 ----
+
+    private Border BuildOptiSharpnessAndScalingCard(GameLibraryEntry game, GameOptiState state, bool enabled)
+    {
+        var menu = state.Menu;
+        var stack = new StackPanel { Spacing = 10 };
+        stack.Children.Add(BuildOptiCardTitle("锐化与分辨率缩放", "\uE790"));
+
+        stack.Children.Add(BuildOptiToggleRow(
+            "覆写画面锐化",
+            "启用后接管游戏自带锐化强度",
+            menu.OverrideSharpness,
+            enabled,
+            next =>
+            {
+                menu.OverrideSharpness = next;
+                CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: true);
+            }));
+
+        var sharpValueText = new TextBlock
+        {
+            Text = $"{Math.Round(menu.Sharpness * 100):0}%",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Accent,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var sharpSlider = new Slider
+        {
+            Minimum = 0,
+            Maximum = 100,
+            StepFrequency = 5,
+            SmallChange = 5,
+            LargeChange = 10,
+            Value = Math.Round(Math.Clamp(menu.Sharpness, 0.0, 1.0) * 100),
+            IsEnabled = enabled,
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        AutomationProperties.SetName(sharpSlider, "锐化强度滑块");
+        sharpSlider.ValueChanged += (_, e) =>
+        {
+            if (!enabled) return;
+            menu.Sharpness = Math.Clamp(e.NewValue / 100.0, 0.0, 1.0);
+            sharpValueText.Text = $"{Math.Round(e.NewValue):0}%";
+            CommitOptiMenuChange(game, state, immediate: false, requiresRestartIfRunning: true);
+        };
+        stack.Children.Add(BuildOptiSliderBlock("锐化强度 (Sharpness)", sharpValueText, sharpSlider));
+
+        stack.Children.Add(BuildOptiToggleRow(
+            "RCAS / CAS 对比度锐化",
+            "AMD FidelityFX 对比度自适应锐化",
+            menu.CasEnabled,
+            enabled,
+            next =>
+            {
+                menu.CasEnabled = next;
+                CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: true);
+            }));
+
+        stack.Children.Add(BuildOptiToggleRow(
+            "输出分辨率缩放 (OutputScaling)",
+            "按比例超采样或降采样输出分辨率",
+            menu.OutputScalingEnabled,
+            enabled,
+            next =>
+            {
+                menu.OutputScalingEnabled = next;
+                CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: true);
+            }));
+
+        var scaleValueText = new TextBlock
+        {
+            Text = $"{menu.OutputScalingMultiplier:0.00}x",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Accent,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var scaleSlider = new Slider
+        {
+            Minimum = 50,
+            Maximum = 200,
+            StepFrequency = 5,
+            SmallChange = 5,
+            LargeChange = 10,
+            Value = Math.Round(Math.Clamp(menu.OutputScalingMultiplier, 0.50, 2.00) * 100),
+            IsEnabled = enabled,
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        AutomationProperties.SetName(scaleSlider, "输出缩放倍率滑块");
+        scaleSlider.ValueChanged += (_, e) =>
+        {
+            if (!enabled) return;
+            menu.OutputScalingMultiplier = Math.Clamp(e.NewValue / 100.0, 0.50, 2.00);
+            scaleValueText.Text = $"{menu.OutputScalingMultiplier:0.00}x";
+            CommitOptiMenuChange(game, state, immediate: false, requiresRestartIfRunning: true);
+        };
+        stack.Children.Add(BuildOptiSliderBlock("缩放倍率 (Multiplier)", scaleValueText, scaleSlider));
+
+        return WrapOptiSectionCard(stack);
+    }
+
+    // ---- 面板子卡 4：帧率上限、FPS 浮层与显卡伪装 ----
+
+    private Border BuildOptiFramerateAndOverlayCard(GameLibraryEntry game, GameOptiState state, bool enabled)
+    {
+        var menu = state.Menu;
+        var stack = new StackPanel { Spacing = 10 };
+        stack.Children.Add(BuildOptiCardTitle("帧率限制与浮层", "\uE9D9"));
+
+        var fpsHeader = new Grid();
+        fpsHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        fpsHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        fpsHeader.Children.Add(new TextBlock { Text = "帧率上限 (FramerateLimit)", FontSize = 11.5, Foreground = LauncherPageTheme.MutedInk });
+        var fpsValueLabel = new TextBlock
+        {
+            Text = menu.FramerateLimit <= 0 ? "不限制" : $"{menu.FramerateLimit} FPS",
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Accent
+        };
+        Grid.SetColumn(fpsValueLabel, 1);
+        fpsHeader.Children.Add(fpsValueLabel);
+        stack.Children.Add(fpsHeader);
+
+        var fpsGrid = new Grid { ColumnSpacing = 5 };
+        var fpsButtons = new List<(int Value, Button Btn, TextBlock Label)>();
+        for (var i = 0; i < GameLibraryOptiService.FrameratePresets.Length; i++)
+        {
+            fpsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var val = GameLibraryOptiService.FrameratePresets[i];
+            var text = val == 0 ? "不限" : val.ToString(CultureInfo.InvariantCulture);
+            var lbl = new TextBlock
+            {
+                Text = text,
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            var btn = new Button
+            {
+                Content = lbl,
+                Height = 32,
+                MinWidth = 0,
+                Padding = new Thickness(2, 0, 2, 0),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                CornerRadius = new CornerRadius(7),
+                BorderThickness = new Thickness(1),
+                IsEnabled = enabled
+            };
+            AutomationProperties.SetName(btn, val == 0 ? "帧率不限制" : $"限制帧率 {val} FPS");
+            Grid.SetColumn(btn, i);
+            fpsGrid.Children.Add(btn);
+            fpsButtons.Add((val, btn, lbl));
+        }
+
+        void RefreshFpsButtons()
+        {
+            fpsValueLabel.Text = menu.FramerateLimit <= 0 ? "不限制" : $"{menu.FramerateLimit} FPS";
+            foreach (var (val, btn, lbl) in fpsButtons)
+            {
+                var active = menu.FramerateLimit == val;
+                btn.Background = active ? LauncherPageTheme.Accent : LauncherPageTheme.Surface;
+                btn.BorderBrush = active ? LauncherPageTheme.Accent : LauncherPageTheme.Border;
+                lbl.Foreground = active ? LauncherPageTheme.OnAccent : LauncherPageTheme.Ink;
+            }
+        }
+
+        foreach (var (val, btn, _) in fpsButtons)
+        {
+            var captured = val;
+            btn.Click += (_, _) =>
+            {
+                if (!enabled) return;
+                menu.FramerateLimit = captured;
+                RefreshFpsButtons();
+                CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: true);
+            };
+        }
+        RefreshFpsButtons();
+        stack.Children.Add(fpsGrid);
+
+        stack.Children.Add(BuildOptiToggleRow(
+            "内置 FPS 浮层",
+            "游戏运行中将同步触发 PgUp 热键实时开关浮层",
+            menu.ShowFps,
+            enabled,
+            next =>
+            {
+                menu.ShowFps = next;
+                CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: false);
+                if (state.IsGameRunning)
+                {
+                    _ = SendLiveToggleAndNotifyAsync(state.ExeName, menu.FpsShortcutVk,
+                        next ? "已同步 INI 并实时触发游戏内 FPS 浮层 (PgUp)" : "已同步 INI 并关闭游戏内 FPS 浮层 (PgUp)");
+                }
+            }));
+
+        // FPS 浮层位置与样式
+        var overlayGrid = new Grid { ColumnSpacing = 8 };
+        overlayGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        overlayGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var fpsPosCombo = BuildOptiComboBox(GameLibraryOptiService.FpsOverlayPosOptions, menu.FpsOverlayPos, enabled, "FPS 浮层位置");
+        fpsPosCombo.SelectionChanged += (_, _) =>
+        {
+            if (!enabled || _optiSuppressComboEvents || fpsPosCombo.SelectedValue is not string val) return;
+            menu.FpsOverlayPos = val;
+            CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: true);
+        };
+        var fpsTypeCombo = BuildOptiComboBox(GameLibraryOptiService.FpsOverlayTypeOptions, menu.FpsOverlayType, enabled, "FPS 浮层样式");
+        fpsTypeCombo.SelectionChanged += (_, _) =>
+        {
+            if (!enabled || _optiSuppressComboEvents || fpsTypeCombo.SelectedValue is not string val) return;
+            menu.FpsOverlayType = val;
+            CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: true);
+        };
+
+        overlayGrid.Children.Add(new StackPanel
+        {
+            Spacing = 4,
+            Children =
+            {
+                new TextBlock { Text = "浮层位置 (FpsOverlayPos)", FontSize = 11, Foreground = LauncherPageTheme.MutedInk },
+                fpsPosCombo
+            }
+        });
+        var typeBox = new StackPanel
+        {
+            Spacing = 4,
+            Children =
+            {
+                new TextBlock { Text = "浮层模式 (FpsOverlayType)", FontSize = 11, Foreground = LauncherPageTheme.MutedInk },
+                fpsTypeCombo
+            }
+        };
+        Grid.SetColumn(typeBox, 1);
+        overlayGrid.Children.Add(typeBox);
+        stack.Children.Add(overlayGrid);
+
+        stack.Children.Add(BuildOptiToggleRow(
+            "允许游戏内呼出 Opti 菜单",
+            "开启后支持帧生成及游戏内 Insert 菜单同步",
+            menu.OverlayMenu,
+            enabled,
+            next =>
+            {
+                menu.OverlayMenu = next;
+                CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: true);
+            }));
+
+        stack.Children.Add(BuildOptiToggleRow(
+            "显卡伪装 (DLSS Spoofing)",
+            "非 N 卡向游戏伪装 RTX 显卡以解锁 DLSS 选项",
+            menu.DxgiSpoofing,
+            enabled,
+            next =>
+            {
+                menu.DxgiSpoofing = next;
+                CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: true);
+            }));
+
+        var menuScaleCombo = BuildOptiComboBox(GameLibraryOptiService.MenuScaleOptions, menu.MenuScale, enabled, "游戏内菜单缩放");
+        menuScaleCombo.SelectionChanged += (_, _) =>
+        {
+            if (!enabled || _optiSuppressComboEvents || menuScaleCombo.SelectedValue is not string val) return;
+            menu.MenuScale = val;
+            CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: true);
+        };
+        stack.Children.Add(BuildOptiLabeledRow("游戏内菜单缩放", "调整 Insert 菜单字体大小", menuScaleCombo));
+
+        return WrapOptiSectionCard(stack);
+    }
+
+    private Grid BuildOptiIniActionRow(GameLibraryEntry game, GameOptiState state)
+    {
+        var row = new Grid { ColumnSpacing = 8 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var reloadBtn = SecondaryIconButton("同步读取 INI", "\uE72C", async () =>
+        {
+            _optiPendingRestart = false;
+            await RefreshOptiStateAsync(game, rebuildOnComplete: true);
+            ShowOptiStatus("已从游戏目录重新同步 OptiScaler.ini 参数", progress: null, autoHideMs: 2400);
+        });
+        AutomationProperties.SetName(reloadBtn, "刷新状态 重新读取 OptiScaler.ini");
+        row.Children.Add(reloadBtn);
+
+        var openIniBtn = SecondaryIconButton("打开 OptiScaler.ini", "\uE8A5", () =>
+        {
+            if (File.Exists(state.IniPath))
+            {
+                try { Process.Start(new ProcessStartInfo(state.IniPath) { UseShellExecute = true }); }
+                catch { }
+            }
+            else if (Directory.Exists(state.GameDir))
+            {
+                try { Process.Start(new ProcessStartInfo("explorer.exe", $"\"{state.GameDir}\"") { UseShellExecute = true }); }
+                catch { }
+            }
+            return Task.CompletedTask;
+        });
+        Grid.SetColumn(openIniBtn, 1);
+        row.Children.Add(openIniBtn);
+        return row;
+    }
+
+    // ---- 内嵌设置页（原 OptiScaler 组件设置迁移至此） ----
+
+    private Control BuildOptiSettingsPage(StackPanel host, GameLibraryEntry game)
+    {
+        var state = _currentOptiState;
+        var cfg = state?.Config ?? GameLibraryOptiService.LoadConfig(game.Id);
+
+        host.Children.Add(CreateSectionHeader("OptiScaler 卡片设置"));
+
+        // 1. 目标游戏主程序 (.exe)
+        var exeCardStack = new StackPanel { Spacing = 8 };
+        exeCardStack.Children.Add(BuildOptiCardTitle("目标游戏主程序", "\uE756"));
+        var exePathLabel = new TextBlock
+        {
+            Text = !string.IsNullOrWhiteSpace(cfg.TargetExePath)
+                ? $"手动指定：{cfg.TargetExePath}"
+                : (!string.IsNullOrWhiteSpace(state?.ExePath)
+                    ? $"自动识别：{state.ExePath}"
+                    : "未自动识别到游戏主程序，请手动选择 .exe"),
+            FontSize = 11.5,
+            Foreground = LauncherPageTheme.MutedInk,
+            TextWrapping = TextWrapping.Wrap
+        };
+        exeCardStack.Children.Add(exePathLabel);
+
+        var exeBtnRow = new Grid { ColumnSpacing = 8 };
+        exeBtnRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        exeBtnRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var pickExeBtn = SecondaryIconButton("选择游戏 .exe", "\uE8E5", async () =>
+        {
+            try
+            {
+                var picker = Picker(".exe");
+                var file = await picker.PickSingleFileAsync();
+                if (file is null) return;
+                cfg.TargetExePath = file.Path;
+                GameLibraryOptiService.SaveConfig(game.Id, cfg);
+                exePathLabel.Text = $"手动指定：{file.Path}";
+                await RefreshOptiStateAsync(game, rebuildOnComplete: false);
+                if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
+            }
+            catch { }
+        });
+        exeBtnRow.Children.Add(pickExeBtn);
+
+        var resetExeBtn = SecondaryIconButton("自动识别", "\uE72C", async () =>
+        {
+            cfg.TargetExePath = null;
+            GameLibraryOptiService.SaveConfig(game.Id, cfg);
+            await RefreshOptiStateAsync(game, rebuildOnComplete: false);
+            exePathLabel.Text = !string.IsNullOrWhiteSpace(_currentOptiState?.ExePath)
+                ? $"自动识别：{_currentOptiState.ExePath}"
+                : "未自动识别到游戏主程序，请手动选择 .exe";
+            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
+        });
+        Grid.SetColumn(resetExeBtn, 1);
+        exeBtnRow.Children.Add(resetExeBtn);
+        exeCardStack.Children.Add(exeBtnRow);
+        host.Children.Add(WrapOptiSectionCard(exeCardStack));
+
+        // 2. 版本渠道与包管理
+        var pkgStack = new StackPanel { Spacing = 10 };
+        pkgStack.Children.Add(BuildOptiCardTitle("注入包与版本渠道", "\uE896"));
+
+        var channelCombo = BuildOptiComboBox(OptiScalerService.VersionChannelOptions, cfg.Channel, enabled: true, "OptiScaler 版本渠道");
+        var versionCombo = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            MinWidth = 148,
+            DisplayMemberPath = "Label",
+            SelectedValuePath = "Value"
+        };
+        AttachComboCloseGuard(versionCombo);
+        AutomationProperties.SetName(versionCombo, "OptiScaler 具体版本");
+
+        var localFolderBtn = SecondaryIconButton("打开本地包目录", "\uE838", () =>
+        {
+            OptiScalerService.OpenLocalFolder();
+            return Task.CompletedTask;
+        });
+        localFolderBtn.Visibility = string.Equals(cfg.Channel, "local", StringComparison.OrdinalIgnoreCase)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        var versionLoadSeq = 0;
+        async Task ReloadChannelVersionsAsync(string channel, string desiredTag)
+        {
+            var seq = ++versionLoadSeq;
+            var isLocal = string.Equals(channel, "local", StringComparison.OrdinalIgnoreCase);
+            versionCombo.IsEnabled = !isLocal;
+            localFolderBtn.Visibility = isLocal ? Visibility.Visible : Visibility.Collapsed;
+            if (isLocal)
+            {
+                versionCombo.ItemsSource = new[] { new OptiComboItem("", "使用本地包目录") };
+                versionCombo.SelectedIndex = 0;
+                return;
+            }
+            versionCombo.ItemsSource = new[] { new OptiComboItem(desiredTag, string.IsNullOrEmpty(desiredTag) ? "最新版（加载中…）" : desiredTag) };
+            versionCombo.SelectedIndex = 0;
+            try
+            {
+                var options = await OptiScalerService.GetVersionOptionsAsync(channel);
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!_optiSettingsOpen || seq != versionLoadSeq) return;
+                    var items = options.Select(o => new OptiComboItem(o.Value, o.Label)).ToList();
+                    if (items.Count == 0) items.Add(new OptiComboItem("", "最新版"));
+                    versionCombo.ItemsSource = items;
+                    var match = items.FindIndex(i => string.Equals(i.Value, desiredTag, StringComparison.OrdinalIgnoreCase));
+                    versionCombo.SelectedIndex = match >= 0 ? match : 0;
+                });
+            }
+            catch { }
+        }
+
+        channelCombo.SelectionChanged += (_, _) =>
+        {
+            if (channelCombo.SelectedValue is not string ch) return;
+            cfg.Channel = ch;
+            cfg.VersionTag = "";
+            GameLibraryOptiService.SaveConfig(game.Id, cfg);
+            _ = ReloadChannelVersionsAsync(ch, "");
+        };
+        versionCombo.SelectionChanged += (_, _) =>
+        {
+            if (!versionCombo.IsEnabled || versionCombo.SelectedValue is not string tag) return;
+            cfg.VersionTag = tag;
+            GameLibraryOptiService.SaveConfig(game.Id, cfg);
+        };
+
+        pkgStack.Children.Add(BuildOptiLabeledRow("版本渠道", "正式版 / 测试版 / 中文版 / 本地包", channelCombo));
+        pkgStack.Children.Add(BuildOptiLabeledRow("指定版本", "默认跟随该渠道最新版", versionCombo));
+        pkgStack.Children.Add(localFolderBtn);
+        _ = ReloadChannelVersionsAsync(cfg.Channel, cfg.VersionTag);
+
+        var dllCombo = BuildOptiComboBox(OptiScalerService.ProxyOptions, cfg.DllName, enabled: true, "注入代理 DLL");
+        dllCombo.SelectionChanged += (_, _) =>
+        {
+            if (dllCombo.SelectedValue is not string dll) return;
+            cfg.DllName = dll;
+            GameLibraryOptiService.SaveConfig(game.Id, cfg);
+        };
+        pkgStack.Children.Add(BuildOptiLabeledRow("代理 DLL 名", "自动模式按 Wiki 建议选择", dllCombo));
+        host.Children.Add(WrapOptiSectionCard(pkgStack));
+
+        // 3. FSR4 模型文件设置
+        var fsr4Stack = new StackPanel { Spacing = 10 };
+        fsr4Stack.Children.Add(BuildOptiCardTitle("FSR4 附加模型", "\uE8B7"));
+
+        var fsr4FilesCombo = BuildOptiComboBox(OptiScalerService.Fsr4FilesOptions, cfg.Fsr4Files, enabled: true, "FSR4 模型变体");
+        var fsr4VerCombo = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            MinWidth = 148,
+            DisplayMemberPath = "Label",
+            SelectedValuePath = "Value"
+        };
+        AttachComboCloseGuard(fsr4VerCombo);
+        AutomationProperties.SetName(fsr4VerCombo, "FSR4 模型版本");
+
+        var fsr4LoadSeq = 0;
+        async Task ReloadFsr4VersionsAsync(string variant, string desiredTag)
+        {
+            var seq = ++fsr4LoadSeq;
+            var isXmx = string.Equals(variant, OptiScalerService.XmxVariant, StringComparison.OrdinalIgnoreCase);
+            fsr4VerCombo.IsEnabled = !isXmx;
+            if (isXmx)
+            {
+                fsr4VerCombo.ItemsSource = new[] { new OptiComboItem("", $"固定版 ({OptiScalerService.XmxTag})") };
+                fsr4VerCombo.SelectedIndex = 0;
+                return;
+            }
+            fsr4VerCombo.ItemsSource = new[] { new OptiComboItem(desiredTag, string.IsNullOrEmpty(desiredTag) ? "最新版（加载中…）" : desiredTag) };
+            fsr4VerCombo.SelectedIndex = 0;
+            try
+            {
+                var options = await OptiScalerService.GetFsr4VersionOptionsAsync(variant);
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!_optiSettingsOpen || seq != fsr4LoadSeq) return;
+                    var items = options.Select(o => new OptiComboItem(o.Value, o.Label)).ToList();
+                    if (items.Count == 0) items.Add(new OptiComboItem("", "最新版"));
+                    fsr4VerCombo.ItemsSource = items;
+                    var match = items.FindIndex(i => string.Equals(i.Value, desiredTag, StringComparison.OrdinalIgnoreCase));
+                    fsr4VerCombo.SelectedIndex = match >= 0 ? match : 0;
+                });
+            }
+            catch { }
+        }
+
+        fsr4FilesCombo.SelectionChanged += (_, _) =>
+        {
+            if (fsr4FilesCombo.SelectedValue is not string v) return;
+            cfg.Fsr4Files = v;
+            cfg.Fsr4VersionTag = "";
+            GameLibraryOptiService.SaveConfig(game.Id, cfg);
+            _ = ReloadFsr4VersionsAsync(v, "");
+        };
+        fsr4VerCombo.SelectionChanged += (_, _) =>
+        {
+            if (!fsr4VerCombo.IsEnabled || fsr4VerCombo.SelectedValue is not string tag) return;
+            cfg.Fsr4VersionTag = tag;
+            GameLibraryOptiService.SaveConfig(game.Id, cfg);
+        };
+
+        fsr4Stack.Children.Add(BuildOptiLabeledRow("模型精度", "INT8 通用 / FP8 限 90 系 / XMX 限 Intel", fsr4FilesCombo));
+        fsr4Stack.Children.Add(BuildOptiLabeledRow("FSR4 版本", "选择 FSR4 时自动下载补入", fsr4VerCombo));
+        _ = ReloadFsr4VersionsAsync(cfg.Fsr4Files, cfg.Fsr4VersionTag);
+        host.Children.Add(WrapOptiSectionCard(fsr4Stack));
+
+        // 4. 快捷目录与返回
+        var dirRow = new Grid { ColumnSpacing = 8 };
+        dirRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        dirRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var openCacheBtn = SecondaryIconButton("打开缓存与备份目录", "\uE8B7", () =>
+        {
+            OptiScalerService.OpenFolder();
+            return Task.CompletedTask;
+        });
+        dirRow.Children.Add(openCacheBtn);
+
+        var openGameDirBtn = SecondaryIconButton("打开游戏目录", "\uE838", () =>
+        {
+            var dir = _currentOptiState?.GameDir;
+            if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
+            {
+                try { Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true }); }
+                catch { }
+            }
+            return Task.CompletedTask;
+        });
+        openGameDirBtn.IsEnabled = !string.IsNullOrWhiteSpace(_currentOptiState?.GameDir) && Directory.Exists(_currentOptiState.GameDir);
+        Grid.SetColumn(openGameDirBtn, 1);
+        dirRow.Children.Add(openGameDirBtn);
+        host.Children.Add(dirRow);
+
+        var backButton = SecondaryIconButton("返回 Opti 面板", "\uE72B", () =>
+        {
+            CloseOptiSettings();
+            return Task.CompletedTask;
+        });
+        backButton.HorizontalContentAlignment = HorizontalAlignment.Center;
+        host.Children.Add(backButton);
+
+        return pickExeBtn;
+    }
+
+    // ---- 异步加载、注入、还原、重启应用与实时写入 ----
+
+    private async Task RefreshOptiStateAsync(GameLibraryEntry game, bool rebuildOnComplete)
+    {
+        CancelOptiOperations();
+        var cts = new CancellationTokenSource();
+        _optiCts = cts;
+        var token = cts.Token;
+        try
+        {
+            var state = await GameLibraryOptiService.LoadStateAsync(game);
+            if (token.IsCancellationRequested || _game?.Id != game.Id) return;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (token.IsCancellationRequested || _game?.Id != game.Id) return;
+                _currentOptiState = state;
+                if (state.IniExists)
+                {
+                    try { _optiLastIniWriteUtc = File.GetLastWriteTimeUtc(state.IniPath); } catch { }
+                }
+                if (rebuildOnComplete && !_optiSettingsOpen)
+                    RebuildOptiSectionOnly(focusContent: CurrentDetailCardId == GameLibraryCardIds.OptiScaler);
+            });
+        }
+        catch { }
+    }
+
+    private async Task HandleOptiPrimaryClickAsync(GameLibraryEntry game)
+    {
+        if (_optiBusy) return;
+        var state = _currentOptiState ?? await GameLibraryOptiService.LoadStateAsync(game);
+        _currentOptiState = state;
+
+        if (!state.HasExecutable)
+        {
+            var res = await ShowDialogAsync(
+                "未定位游戏主程序",
+                Body("未能自动找到该游戏的可执行文件（.exe）。请打开设置页手动选择游戏主程序后再注入。"),
+                "去设置");
+            if (res == ContentDialogResult.Primary) OpenOptiSettings();
+            return;
+        }
+
+        if (state.IsInjected)
+        {
+            var confirm = await ShowDialogAsync(
+                "已注入 OptiScaler",
+                Body($"「{game.DisplayName}」已注入 OptiScaler（{state.ActiveProxyDll}）。\n\n是否按当前设置重新注入或更新组件文件？"),
+                "重新注入");
+            if (confirm != ContentDialogResult.Primary) return;
+        }
+        else if (state.Inspection?.Status == "❌")
+        {
+            var noteLine = !string.IsNullOrWhiteSpace(state.Inspection.Note)
+                ? $"\n\nWiki 备注：{state.Inspection.Note}"
+                : "";
+            var warn = await ShowDialogAsync(
+                "不建议注入 OptiScaler",
+                Body($"OptiScaler Wiki 标记「{game.DisplayName}」不支持适配，强行注入可能导致游戏闪退、无法启动或触发反作弊拦截。{noteLine}\n\n是否仍要继续注入？"),
+                "仍要注入");
+            if (warn != ContentDialogResult.Primary) return;
+        }
+
+        CancelOptiOperations();
+        var cts = new CancellationTokenSource();
+        _optiCts = cts;
+        _optiBusy = true;
+        SetOptiButtonsBusy(true, "正在注入…");
+        ShowOptiStatus("准备注入 OptiScaler…", progress: null);
+
+        try
+        {
+            var (ok, message) = await GameLibraryOptiService.InjectAsync(
+                game,
+                state,
+                (text, progress) => DispatcherQueue.TryEnqueue(() => ShowOptiStatus(text, progress)),
+                cts.Token);
+
+            if (SettingsService.Current.UiSoundEnabled)
+                UiSound.Play(ok ? UiSoundKind.Confirm : UiSoundKind.Error);
+
+            _optiPendingRestart = false;
+            _currentOptiState = await GameLibraryOptiService.LoadStateAsync(game);
+            _optiBusy = false;
+            if (_game?.Id == game.Id && !_optiSettingsOpen)
+            {
+                RebuildOptiSectionOnly(focusContent: CurrentDetailCardId == GameLibraryCardIds.OptiScaler);
+                ShowOptiStatus(message, progress: null, autoHideMs: ok ? 3600 : 5000);
+            }
+        }
+        catch (Exception ex)
+        {
+            _optiBusy = false;
+            SetOptiButtonsBusy(false);
+            ShowOptiStatus("注入失败：" + ex.Message, progress: null, autoHideMs: 5000);
+        }
+    }
+
+    private async Task HandleOptiRestoreClickAsync(GameLibraryEntry game)
+    {
+        if (_optiBusy) return;
+        var state = _currentOptiState;
+        if (state is null || !state.HasBackup) return;
+
+        var confirm = await ShowDialogAsync(
+            "还原 OptiScaler 注入",
+            Body($"将删除「{game.DisplayName}」目录中注入的 OptiScaler 文件，并恢复注入前备份的原文件。\n\n确定立即还原？"),
+            "还原");
+        if (confirm != ContentDialogResult.Primary) return;
+
+        _optiBusy = true;
+        SetOptiButtonsBusy(true, "正在还原…");
+        ShowOptiStatus("正在还原备份文件…", progress: null);
+
+        try
+        {
+            var (ok, message) = await GameLibraryOptiService.RestoreAsync(game, state);
+            if (SettingsService.Current.UiSoundEnabled)
+                UiSound.Play(ok ? UiSoundKind.Confirm : UiSoundKind.Error);
+
+            _optiPendingRestart = false;
+            _currentOptiState = await GameLibraryOptiService.LoadStateAsync(game);
+            _optiBusy = false;
+            if (_game?.Id == game.Id && !_optiSettingsOpen)
+            {
+                RebuildOptiSectionOnly(focusContent: CurrentDetailCardId == GameLibraryCardIds.OptiScaler);
+                ShowOptiStatus(message, progress: null, autoHideMs: 3600);
+            }
+        }
+        catch (Exception ex)
+        {
+            _optiBusy = false;
+            SetOptiButtonsBusy(false);
+            ShowOptiStatus("还原失败：" + ex.Message, progress: null, autoHideMs: 5000);
+        }
+    }
+
+    private async Task HandleOptiRestartGameAsync(GameLibraryEntry game, GameOptiState state)
+    {
+        if (_optiBusy) return;
+        var confirm = await ShowDialogAsync(
+            "重启游戏应用 OptiScaler 配置",
+            Body($"OptiScaler 仅在游戏启动时加载部分 INI 参数（如超分引擎、帧生成管道、浮层位置/模式、缩放倍率）。\n\n是否立即关闭并重新启动「{game.DisplayName}」？"),
+            "重启游戏");
+        if (confirm != ContentDialogResult.Primary) return;
+
+        _optiBusy = true;
+        ShowOptiStatus("正在重启游戏以应用最新 OptiScaler.ini 参数…", null);
+        try
+        {
+            var (ok, message) = await GameLibraryOptiService.RestartGameToApplyAsync(game, state);
+            if (SettingsService.Current.UiSoundEnabled)
+                UiSound.Play(ok ? UiSoundKind.Confirm : UiSoundKind.Error);
+            if (ok) _optiPendingRestart = false;
+            _currentOptiState = await GameLibraryOptiService.LoadStateAsync(game);
+            _optiBusy = false;
+            if (_game?.Id == game.Id && !_optiSettingsOpen)
+            {
+                RebuildOptiSectionOnly(focusContent: false);
+                ShowOptiStatus(message, null, autoHideMs: 3600);
+            }
+        }
+        catch (Exception ex)
+        {
+            _optiBusy = false;
+            ShowOptiStatus("重启游戏失败：" + ex.Message, null, autoHideMs: 4000);
+        }
+    }
+
+    private async Task SendLiveToggleAndNotifyAsync(string exeName, ushort vk, string successText)
+    {
+        var sent = await GameLibraryOptiService.SendLiveHotkeyToGameAsync(exeName, vk, bringToFront: false);
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            ShowOptiStatus(sent ? successText : "已写入 OptiScaler.ini（未检测到游戏主窗口，重启游戏后生效）", null, autoHideMs: 3000);
+        });
+    }
+
+    private void CommitOptiMenuChange(GameLibraryEntry game, GameOptiState state, bool immediate, bool requiresRestartIfRunning)
+    {
+        state.Config.Menu = state.Menu.Clone();
+        if (requiresRestartIfRunning && state.IsGameRunning)
+            _optiPendingRestart = true;
+        UpdateOptiLiveStatusDashboard(state);
+
+        if (immediate)
+        {
+            CancelOptiSliderDebounce();
+            WriteOptiMenuNow(game, state);
+            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
+            return;
+        }
+
+        CancelOptiSliderDebounce();
+        var cts = new CancellationTokenSource();
+        _optiSliderDebounceCts = cts;
+        var token = cts.Token;
+        _ = Task.Delay(160, token).ContinueWith(_ =>
+        {
+            if (token.IsCancellationRequested) return;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (token.IsCancellationRequested || _game?.Id != game.Id) return;
+                WriteOptiMenuNow(game, state);
+            });
+        });
+    }
+
+    private void WriteOptiMenuNow(GameLibraryEntry game, GameOptiState state)
+    {
+        GameLibraryOptiService.SaveConfig(game.Id, state.Config);
+        if (!state.IsInjected || string.IsNullOrWhiteSpace(state.IniPath)) return;
+        var ok = GameLibraryOptiService.WriteMenuToIni(state.IniPath, state.Menu, state.Config.Fsr4Files);
+        if (ok && File.Exists(state.IniPath))
+        {
+            try { _optiLastIniWriteUtc = File.GetLastWriteTimeUtc(state.IniPath); } catch { }
+        }
+        if (_optiSyncBadgeText is not null)
+            _optiSyncBadgeText.Text = ok ? "已同步 OptiScaler.ini" : "写入 INI 失败";
+        UpdateOptiLiveStatusDashboard(state);
+    }
+
+    private void SelectComboValueSilently(ComboBox? combo, string value)
+    {
+        if (combo?.ItemsSource is not IEnumerable<OptiComboItem> items) return;
+        var list = items.ToList();
+        var idx = list.FindIndex(i => string.Equals(i.Value, value, StringComparison.OrdinalIgnoreCase));
+        if (idx < 0) return;
+        _optiSuppressComboEvents = true;
+        try { combo.SelectedIndex = idx; }
+        finally { _optiSuppressComboEvents = false; }
+    }
+
+    private void SetOptiButtonsBusy(bool busy, string? busyTitle = null)
+    {
+        if (_optiPrimaryButton is not null) _optiPrimaryButton.IsEnabled = !busy;
+        if (_optiRestoreButton is not null)
+            _optiRestoreButton.IsEnabled = !busy && (_currentOptiState?.HasBackup ?? false);
+        if (busy && busyTitle is not null && _optiPrimaryTitle is not null)
+            _optiPrimaryTitle.Text = busyTitle;
+    }
+
+    private void ShowOptiStatus(string message, double? progress, int autoHideMs = 0)
+    {
+        if (_optiStatusBanner is null || _optiStatusText is null || _optiProgressBar is null) return;
+        _optiStatusText.Text = message;
+        if (progress is { } p)
+        {
+            _optiProgressBar.Visibility = Visibility.Visible;
+            _optiProgressBar.Value = Math.Clamp(p * 100.0, 0, 100);
+        }
+        else
+        {
+            _optiProgressBar.Visibility = Visibility.Collapsed;
+        }
+        _optiStatusBanner.Visibility = Visibility.Visible;
+
+        if (autoHideMs > 0)
+        {
+            var captured = message;
+            _ = Task.Delay(autoHideMs).ContinueWith(_ => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_optiStatusBanner is not null && _optiStatusText?.Text == captured && !_optiBusy)
+                    _optiStatusBanner.Visibility = Visibility.Collapsed;
+            }));
+        }
+    }
+
+    // ---- 控件构建与标签格式化辅助 ----
+
+    private sealed record OptiComboItem(string Value, string Label);
+
+    private static bool IsAutoOrOff(string? value) =>
+        string.IsNullOrWhiteSpace(value)
+        || value.Equals("auto", StringComparison.OrdinalIgnoreCase)
+        || value.Equals("nofg", StringComparison.OrdinalIgnoreCase);
+
+    private static string BuildOptiPrimarySubtext(GameOptiState state)
+    {
+        if (!state.HasExecutable) return "未检测到 .exe · 请在设置中选择";
+        if (state.IsInjected)
+        {
+            return !string.IsNullOrWhiteSpace(state.InstalledVersionShort)
+                ? $"{state.InstalledVersionShort} · {state.ActiveProxyDll}"
+                : $"{state.ActiveProxyDll} · 点此重新注入/更新";
+        }
+        return state.Inspection?.Status switch
+        {
+            "✅" => $"支持适配 · {state.ActiveProxyDll} · {ChannelLabel(state.Config.Channel)}",
+            "❌" => $"不建议注入 · Wiki 标记不支持",
+            "💥" => $"有兼容冲突 · {state.ActiveProxyDll} · 谨慎注入",
+            _ => $"{state.ActiveProxyDll} · {ChannelLabel(state.Config.Channel)}"
+        };
+    }
+
+    private static string ChannelLabel(string? channel) => (channel ?? "").ToLowerInvariant() switch
+    {
+        "beta" => "测试版",
+        "zh" => "中文版",
+        "local" => "本地包",
+        _ => "正式版"
+    };
+
+    private static string Fsr4PresetShortLabel(string? preset) => (preset ?? "").ToLowerInvariant() switch
+    {
+        "0" => "原生 AA",
+        "1" => "质量",
+        "2" => "平衡",
+        "3" => "性能",
+        "4" => "DRS",
+        "5" => "超级性能",
+        _ => "自动"
+    };
+
+    private static string FgShortLabel(string? val) => (val ?? "").ToLowerInvariant() switch
+    {
+        "upscaler" => "OptiFG",
+        "dlssg" => "DLSSG",
+        "fsrfg" => "FSRFG",
+        "fsrfg30" => "FSRFG 3.0",
+        "xefg" => "XeFG",
+        "nukems" => "Nukem",
+        "nvngxfg" => "NvngxFG",
+        "dlssgwithnvngx" => "DLSSG+Nv",
+        "nofg" => "关",
+        _ => "自动"
+    };
+
+    private static string FgMultShortLabel(string? mult) => (mult ?? "").ToLowerInvariant() switch
+    {
+        "1" => "2X",
+        "2" => "3X",
+        "3" => "4X",
+        "4" => "5X",
+        "5" => "6X",
+        _ => ""
+    };
+
+    private static string FpsPosShortLabel(string? pos) => (pos ?? "").ToLowerInvariant() switch
+    {
+        "1" => "右上",
+        "2" => "左下",
+        "3" => "右下",
+        _ => "左上"
+    };
+
+    private static string FpsTypeShortLabel(string? type) => (type ?? "").ToLowerInvariant() switch
+    {
+        "1" => "简约",
+        "2" => "详细",
+        "3" => "详细+曲线",
+        "4" => "完整",
+        "5" => "完整+曲线",
+        "6" => "Reflex",
+        _ => "仅帧率"
+    };
+
+    private static Border WrapOptiSectionCard(UIElement child) => new()
+    {
+        CornerRadius = new CornerRadius(10),
+        Background = LauncherPageTheme.Card,
+        BorderBrush = LauncherPageTheme.Border,
+        BorderThickness = new Thickness(1),
+        Padding = new Thickness(12, 11, 12, 11),
+        Child = child
+    };
+
+    private static StackPanel BuildOptiCardTitle(string title, string glyph) => new()
+    {
+        Orientation = Orientation.Horizontal,
+        Spacing = 7,
+        VerticalAlignment = VerticalAlignment.Center,
+        Children =
+        {
+            new FontIcon { Glyph = glyph, FontSize = 13, Foreground = LauncherPageTheme.Accent },
+            new TextBlock
+            {
+                Text = title,
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = LauncherPageTheme.Ink
+            }
+        }
+    };
+
+    private ComboBox BuildOptiComboBox((string Value, string Label)[] options, string currentValue, bool enabled, string accessibleName)
+    {
+        var items = options.Select(o => new OptiComboItem(o.Value, o.Label)).ToList();
+        var combo = new ComboBox
+        {
+            ItemsSource = items,
+            DisplayMemberPath = nameof(OptiComboItem.Label),
+            SelectedValuePath = nameof(OptiComboItem.Value),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            MinWidth = 132,
+            IsEnabled = enabled
+        };
+        var idx = items.FindIndex(i => string.Equals(i.Value, currentValue ?? "", StringComparison.OrdinalIgnoreCase));
+        combo.SelectedIndex = idx >= 0 ? idx : 0;
+        AttachComboCloseGuard(combo);
+        AutomationProperties.SetName(combo, accessibleName);
+        return combo;
+    }
+
+    private static Grid BuildOptiLabeledRow(string title, string subtitle, FrameworkElement control)
+    {
+        var row = new Grid { ColumnSpacing = 10 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(168, GridUnitType.Pixel) });
+
+        var textCol = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        textCol.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Ink
+        });
+        textCol.Children.Add(new TextBlock
+        {
+            Text = subtitle,
+            FontSize = 10.5,
+            Foreground = LauncherPageTheme.MutedInk,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        row.Children.Add(textCol);
+
+        control.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(control, 1);
+        row.Children.Add(control);
+        return row;
+    }
+
+    private static StackPanel BuildOptiSliderBlock(string label, TextBlock valueText, Slider slider)
+    {
+        var header = new Grid();
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.Children.Add(new TextBlock { Text = label, FontSize = 11.5, Foreground = LauncherPageTheme.MutedInk });
+        Grid.SetColumn(valueText, 1);
+        header.Children.Add(valueText);
+        return new StackPanel { Spacing = 2, Children = { header, slider } };
+    }
+
+    private static Button BuildOptiToggleRow(string title, string subtitle, bool initial, bool enabled, Action<bool> onChanged)
+    {
+        var current = initial;
+        var track = new Border
+        {
+            Width = 38,
+            Height = 20,
+            CornerRadius = new CornerRadius(10),
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var knob = new Ellipse
+        {
+            Width = 14,
+            Height = 14,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var switchHost = new Grid { Width = 38, Height = 20, VerticalAlignment = VerticalAlignment.Center };
+        switchHost.Children.Add(track);
+        switchHost.Children.Add(knob);
+
+        var stateLabel = new TextBlock
+        {
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        void Sync(bool on)
+        {
+            track.Background = on ? LauncherPageTheme.Accent : LauncherPageTheme.Surface;
+            track.BorderBrush = on ? LauncherPageTheme.Accent : LauncherPageTheme.Border;
+            knob.Fill = on ? LauncherPageTheme.OnAccent : LauncherPageTheme.Ink;
+            knob.Margin = on ? new Thickness(21, 0, 0, 0) : new Thickness(3, 0, 0, 0);
+            stateLabel.Text = on ? "已开启" : "已关闭";
+            stateLabel.Foreground = on ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
+        }
+        Sync(current);
+
+        var row = new Grid { ColumnSpacing = 8 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var textCol = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        textCol.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Ink
+        });
+        textCol.Children.Add(new TextBlock
+        {
+            Text = subtitle,
+            FontSize = 10.5,
+            Foreground = LauncherPageTheme.MutedInk,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        row.Children.Add(textCol);
+
+        var right = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 7,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { stateLabel, switchHost }
+        };
+        Grid.SetColumn(right, 1);
+        row.Children.Add(right);
+
+        var btn = new Button
+        {
+            Content = row,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(10, 8, 10, 8),
+            CornerRadius = new CornerRadius(8),
+            Background = LauncherPageTheme.Surface,
+            BorderBrush = LauncherPageTheme.Border,
+            BorderThickness = new Thickness(1),
+            IsEnabled = enabled
+        };
+        AutomationProperties.SetName(btn, $"{title}开关");
+        btn.Click += (_, _) =>
+        {
+            if (!enabled) return;
+            current = !current;
+            Sync(current);
+            onChanged(current);
+        };
+        return btn;
+    }
+}

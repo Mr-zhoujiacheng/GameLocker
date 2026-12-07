@@ -11,6 +11,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using WinRT.Interop;
 using Windows.System;
+using Color = Windows.UI.Color;
 
 namespace GameLocker;
 
@@ -57,8 +58,7 @@ public sealed partial class StatusBarWindow : Window
     private static readonly byte[] BarDesktopAlphas = { 0x00, 0x00, 0x48, 0xB8, 0xE8 };
 
     private bool _maximizedWindow;      // 已生效（过渡目标）的状态
-    private bool? _maximizedSeen;       // 上次采样到的状态，用于判断"真的变了"
-    private bool _maximizedInitialized;
+    private bool _maximizedSeen;        // 上次采样到的状态，用于判断"真的变了"
     private double _barOpacity = 1;     // 0=桌面渐变透明，1=最大化不透明
     private double _barOpacityFrom;
     private double _barOpacityTo;
@@ -66,8 +66,11 @@ public sealed partial class StatusBarWindow : Window
     private System.Diagnostics.Stopwatch? _barFadeWatch;
     private LinearGradientBrush? _barBrush;
     private GradientStop[]? _barStops;
-    private readonly Windows.UI.Color[] _barDesktopColors = new Windows.UI.Color[5];
-    private readonly Windows.UI.Color[] _barOpaqueColors = new Windows.UI.Color[5];
+    private readonly Color[] _barDesktopColors = new Color[5];
+    private Color _barFallbackColor;
+    private Color _barOpaqueColor;
+    private Color _barOpaqueFrom;
+    private Color _barOpaqueTo;
 
     private double _scale = 1;
     private int _barHeight = 32;
@@ -179,7 +182,6 @@ public sealed partial class StatusBarWindow : Window
         UpdateNotifications();
         UpdateFocus();
         UpdateTrayState();
-        UpdateMaximizedState();
         UpdateTimer();
         UpdateResource();
         if (SettingsService.Current.StatusBarShowBatteryHealth) _ = UpdateBatteryHealthAsync();
@@ -221,6 +223,7 @@ public sealed partial class StatusBarWindow : Window
         {
             StartTimers();
             // 从全屏/挂起恢复时立即刷新，不等下一个定时器周期
+            UpdateMaximizedState();
             UpdateClock();
             UpdateBattery();
             UpdateNetwork();
@@ -294,7 +297,11 @@ public sealed partial class StatusBarWindow : Window
         EnsureBarBrush();
 
         // 设置变更/首次创建直接落到当前状态，不播放过渡
-        SetBarOpacity(_maximizedWindow && !StatusBarHost.GameMode ? 1 : 0);
+        _maximizedConfirmTimer.Stop();
+        var window = GetMaximizedWindow();
+        _maximizedWindow = _maximizedSeen = window != 0;
+        _barOpaqueColor = _barOpaqueTo = GetOpaqueColor(window, s);
+        SetBarOpacity(_maximizedWindow ? 1 : 0);
     }
 
     private void SetBarOpacity(double opacity)
@@ -324,9 +331,17 @@ public sealed partial class StatusBarWindow : Window
             _barDesktopColors[i] = Windows.UI.Color.FromArgb(BarDesktopAlphas[i], color.R, color.G, color.B);
         }
 
-        var solid = ParseColor(s.StatusBarColor, forceOpaque: true);
-        var opaque = Windows.UI.Color.FromArgb(0xFF, solid.R, solid.G, solid.B);
-        for (var i = 0; i < _barOpaqueColors.Length; i++) _barOpaqueColors[i] = opaque;
+        _barFallbackColor = ParseColor(s.StatusBarColor, forceOpaque: true);
+    }
+
+    private Color GetOpaqueColor(nint window, AppSettings settings)
+    {
+        if (window == 0 || !settings.StatusBarFollowWindowColor ||
+            WindowEdgeTint.Sample(window, Hwnd, StatusBarHost.IsAtTop, Scale) is not { } sample)
+            return _barFallbackColor;
+
+        var tint = LerpColor(sample, _barFallbackColor, 0.12);
+        return LauncherAppearance.EnsureTextContrast(tint, ParseColor(settings.StatusBarTextColor));
     }
 
     /// <summary>创建/复用渐变笔刷并挂到 Bar 上（ApplyBackdrop 可能换过 Bar.Background，这里重新挂回）。</summary>
@@ -355,7 +370,7 @@ public sealed partial class StatusBarWindow : Window
         if (_barStops is null) return;
         var p = Math.Clamp(progress, 0, 1);
         for (var i = 0; i < _barStops.Length; i++)
-            _barStops[i].Color = LerpColor(_barDesktopColors[i], _barOpaqueColors[i], p);
+            _barStops[i].Color = LerpColor(_barDesktopColors[i], _barOpaqueColor, p);
     }
 
     private static Windows.UI.Color LerpColor(Windows.UI.Color from, Windows.UI.Color to, double t)
@@ -365,12 +380,15 @@ public sealed partial class StatusBarWindow : Window
     }
 
     /// <summary>开始过渡：从当前进度平滑走到目标（中途反向也不会跳）。</summary>
-    private void StartBarFade(bool toOpaque)
+    private void StartBarFade(bool toOpaque, Color color)
     {
         var target = toOpaque ? 1 : 0;
-        if (!_barFading && Math.Abs(_barOpacity - target) < 0.001) return;
+        if (_barFading && _barOpacityTo == target && _barOpaqueTo == color) return;
+        if (!_barFading && Math.Abs(_barOpacity - target) < 0.001 && _barOpaqueColor == color) return;
         _barOpacityFrom = _barOpacity;
         _barOpacityTo = target;
+        _barOpaqueFrom = _barOpaqueColor;
+        _barOpaqueTo = color;
         _barFadeWatch = System.Diagnostics.Stopwatch.StartNew();
         _barFading = true;
         _barFadeTimer.Start();
@@ -387,10 +405,12 @@ public sealed partial class StatusBarWindow : Window
         var t = Math.Clamp(_barFadeWatch.Elapsed.TotalMilliseconds / BarFadeMs, 0, 1);
         var k = 1 - Math.Pow(1 - t, 3);   // ease-out：起步快、收尾慢
         _barOpacity = _barOpacityFrom + (_barOpacityTo - _barOpacityFrom) * k;
+        _barOpaqueColor = LerpColor(_barOpaqueFrom, _barOpaqueTo, k);
         ApplyBarColors(_barOpacity);
         if (t < 1) return;
 
         _barOpacity = _barOpacityTo;
+        _barOpaqueColor = _barOpaqueTo;
         ApplyBarColors(_barOpacity);
         _barFading = false;
         _barFadeTimer.Stop();
@@ -648,20 +668,15 @@ public sealed partial class StatusBarWindow : Window
     /// </summary>
     private void UpdateMaximizedState()
     {
-        var next = ShouldUseOpaqueBackground();
+        var window = GetMaximizedWindow();
+        var next = window != 0;
 
-        // 首次（创建/应用设置）直接落位，不播过渡
-        if (!_maximizedInitialized)
+        if (next == _maximizedSeen)
         {
-            _maximizedInitialized = true;
-            _maximizedSeen = next;
-            if (next == _maximizedWindow) return;
-            _maximizedWindow = next;
-            ApplyFloatingBar(SettingsService.Current);
+            if (next && _maximizedWindow) StartBarFade(true, GetOpaqueColor(window, SettingsService.Current));
             return;
         }
 
-        if (next == _maximizedSeen) return;   // 与上次采样一致，不重开缓冲
         _maximizedSeen = next;
         _maximizedConfirmTimer.Stop();
         _maximizedConfirmTimer.Start();       // 状态保持一个缓冲期后才确认
@@ -670,16 +685,17 @@ public sealed partial class StatusBarWindow : Window
     private void ConfirmMaximizedState()
     {
         _maximizedConfirmTimer.Stop();
-        var next = ShouldUseOpaqueBackground();
+        var window = GetMaximizedWindow();
+        var next = window != 0;
         _maximizedSeen = next;
         if (next == _maximizedWindow) return;
         _maximizedWindow = next;
         DebugLog.Write($"[顶栏2] 普通应用最大化={next}，顶栏开始{(next ? "渐变为不透明" : "渐变回透明")}（{BarFadeMs}ms）");
-        StartBarFade(next);
+        StartBarFade(next, next ? GetOpaqueColor(window, SettingsService.Current) : _barOpaqueColor);
     }
 
-    private static bool ShouldUseOpaqueBackground() =>
-        !StatusBarHost.GameMode && WindowStateWatcher.HasForegroundMaximizedNonGameWindow();
+    private static nint GetMaximizedWindow() =>
+        StatusBarHost.GameMode ? 0 : WindowStateWatcher.GetForegroundMaximizedNonGameWindow();
 
     private void UpdateTrayState()
     {
@@ -1128,8 +1144,9 @@ internal sealed class TransparentBackdrop : SystemBackdrop
 
     protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop target)
     {
-        base.OnTargetDisconnected(target);
+        target.SystemBackdrop = null;
         _brush?.Dispose();
         _brush = null;
+        base.OnTargetDisconnected(target);
     }
 }

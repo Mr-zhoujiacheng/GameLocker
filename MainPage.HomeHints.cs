@@ -48,7 +48,7 @@ public sealed partial class MainPage
             plate.Background = background;
             plate.BorderBrush = edge;
             plate.CornerRadius = new CornerRadius(palette.Radius);
-            plate.BorderThickness = mecha ? new Thickness(1, 1, 1, 3) : new Thickness(1);
+            plate.BorderThickness = new Thickness(1);
         }
         foreach (var chip in HomeHintDynamicHost.Children.Concat(HomeHintHelpHost.Children).OfType<GamepadHintBar>())
             chip.SetHomeStyle(ink, palette.Keycap, flatKeycaps, settings.TileTheme);
@@ -95,7 +95,6 @@ public sealed partial class MainPage
 
     private void RefreshHomeHintsCore(bool force)
     {
-        MechaDeckTitle.Text = _moving || _leavingEditMode ? "编辑磁贴" : "机甲装备";
         var (edit, home) = GetBoardLegend();
         var rows = _moving ? edit : home;
         var items = rows.Where(row => row.Key is not ("B" or "L3") && row.Text != "无").ToList();
@@ -125,7 +124,7 @@ public sealed partial class MainPage
     private string FitDynamicHomeHints(IReadOnlyList<KeyLegend> items, string? back)
     {
         var settings = SettingsService.Current;
-        var showMode = (_moving || _leavingEditMode) && settings.TileTheme != Models.TileTheme.MechaWorkshop;
+        var showMode = _moving || _leavingEditMode;
         var showKeys = !settings.TabletMode && items.Count > 0;
         EditModeIndicator.Visibility = showMode ? Visibility.Visible : Visibility.Collapsed;
         HomeHintShell.Visibility = !settings.TabletMode || showMode ? Visibility.Visible : Visibility.Collapsed;

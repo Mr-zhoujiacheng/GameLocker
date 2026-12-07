@@ -23,6 +23,7 @@ internal static class GameThemeVisuals
     private static readonly FontFamily PaperTitleFont = new("Georgia, KaiTi, Microsoft YaHei UI, Segoe UI");
     private static readonly FontFamily MistTitleFont = new("Segoe UI Semilight, Microsoft YaHei UI, Segoe UI");
     private static readonly ConditionalWeakTable<Frame, FrameSkin> Frames = new();
+    private static readonly ConditionalWeakTable<Page, PageTypography> Typography = new();
     private static readonly ConditionalWeakTable<DependencyObject, OriginalCorner> Corners = new();
 
     private sealed record OriginalCorner(object Value);
@@ -31,12 +32,18 @@ internal static class GameThemeVisuals
     {
         internal TileTheme Theme;
         internal Brush? DefaultBackground;
+        internal List<WeakReference<Page>> CachedPages { get; } = [];
+    }
+
+    private sealed class PageTypography
+    {
+        internal TileTheme? Theme;
     }
 
     internal static FontFamily HintFont(TileTheme theme) => theme == TileTheme.PixelArcade
         ? PixelArcadeVisuals.Type : ReadingFont;
 
-    private static FontFamily HeadingFont(TileTheme theme) => theme switch
+    internal static FontFamily HeadingFont(TileTheme theme) => theme switch
     {
         TileTheme.PixelArcade => PixelArcadeVisuals.Type,
         TileTheme.Cyberpunk => CyberTitleFont,
@@ -49,14 +56,111 @@ internal static class GameThemeVisuals
         _ => ReadingFont
     };
 
+    internal static double PanelCornerRadius(TileTheme theme, double defaultRadius = 10) => theme switch
+    {
+        TileTheme.Cyberpunk or TileTheme.PixelArcade => 0,
+        TileTheme.MechaWorkshop => 2,
+        TileTheme.NightVoyage => 3,
+        TileTheme.NeonCyber => Math.Min(defaultRadius, TileStyle.Radius),
+        _ => defaultRadius
+    };
+
+    internal static void ApplyPanelDetailsTo(UIElement element, TileTheme theme, bool popup = false, bool useMechaCardMount = true) =>
+        ApplyPanelDetails(element, theme, popup: popup, useMechaCardMount: useMechaCardMount);
+
+    internal static Grid? CreateDialogFrame(TileTheme theme) => theme switch
+    {
+        TileTheme.PixelArcade => PixelArcadeVisuals.CreateFrame(new Thickness(0), cabinet: true),
+        TileTheme.MechaWorkshop => MechaConsole.CreateChassis(compact: true),
+        TileTheme.Cyberpunk => CyberFrame(),
+        TileTheme.BlackGold => GoldDialogFrame(),
+        TileTheme.NightVoyage => VoyageFrame(2, new Thickness(0)),
+        TileTheme.NeonCyber => GlassFrame(9, new Thickness(0)),
+        _ => null
+    };
+
+    private static Grid GoldDialogFrame()
+    {
+        var chrome = Overlay();
+        chrome.Children.Add(new Border
+        {
+            Margin = new Thickness(0), CornerRadius = new CornerRadius(11),
+            BorderBrush = Paint(0x647E6648), BorderThickness = new Thickness(1)
+        });
+        var crest = new Grid
+        {
+            Width = 88, Height = 10, Margin = new Thickness(0, 1, 0, 0),
+            VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Center
+        };
+        crest.Children.Add(new Border { Height = 1, VerticalAlignment = VerticalAlignment.Center, Background = GoldRule() });
+        crest.Children.Add(new Path
+        {
+            Data = new RectangleGeometry { Rect = new Rect(0, 0, 5, 5) },
+            Fill = Paint(0xFFF0D49F), RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = new RotateTransform { Angle = 45 },
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+        });
+        chrome.Children.Add(crest);
+        return chrome;
+    }
+
+    private static Grid CreateLibraryWindowChrome(TileTheme theme) => theme switch
+    {
+        TileTheme.PixelArcade => PixelArcadeVisuals.CreateFrame(new Thickness(0), cabinet: true),
+        TileTheme.MechaWorkshop => MechaConsole.CreateChassis(compact: true),
+        TileTheme.BlackGold => GoldFlushWindow(),
+        TileTheme.NeonCyber => GlassFrame(0, new Thickness(0)),
+        TileTheme.NightVoyage => VoyageFrame(0, new Thickness(0)),
+        _ => CyberFrame()
+    };
+
+    private static Grid GoldFlushWindow()
+    {
+        var chrome = Overlay();
+        chrome.Children.Add(new Border
+        {
+            Margin = new Thickness(0), CornerRadius = new CornerRadius(0),
+            BorderBrush = Paint(0x706E5537), BorderThickness = new Thickness(1)
+        });
+        var crest = new Grid
+        {
+            Width = 108, Height = 12, Margin = new Thickness(0, 1, 0, 0),
+            VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Center
+        };
+        crest.Children.Add(new Border { Height = 1, VerticalAlignment = VerticalAlignment.Center, Background = GoldRule() });
+        crest.Children.Add(new Path
+        {
+            Data = new RectangleGeometry { Rect = new Rect(0, 0, 6, 6) },
+            Fill = Paint(0xFFF0D49F), RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = new RotateTransform { Angle = 45 },
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+        });
+        chrome.Children.Add(crest);
+        return chrome;
+    }
+
     internal static void ApplyFrame(Frame frame, AppSettings settings)
     {
         var state = Frames.GetValue(frame, owner =>
         {
             var skin = new FrameSkin { DefaultBackground = owner.Background };
-            owner.Navigated += (_, args) => ApplyPage(args.Content as Page, skin.Theme);
+            owner.Navigated += (_, args) =>
+            {
+                if (args.Content is not Page page) return;
+                if (page.NavigationCacheMode != Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Disabled &&
+                    !skin.CachedPages.Any(reference => reference.TryGetTarget(out var cached) && ReferenceEquals(cached, page)))
+                    skin.CachedPages.Add(new WeakReference<Page>(page));
+                ApplyPage(page, skin.Theme);
+            };
             return skin;
         });
+        if (state.Theme != settings.TileTheme)
+        {
+            state.CachedPages.RemoveAll(reference => !reference.TryGetTarget(out _));
+            foreach (var reference in state.CachedPages)
+                if (reference.TryGetTarget(out var cached) && !ReferenceEquals(cached, frame.Content))
+                    ApplyPage(cached, settings.TileTheme);
+        }
         state.Theme = settings.TileTheme;
         frame.Background = !settings.GlassEffect && state.Theme == TileTheme.MechaWorkshop
             ? LauncherPageTheme.WorkSurface : state.DefaultBackground;
@@ -65,47 +169,94 @@ internal static class GameThemeVisuals
 
     private static void ApplyPage(Page? page, TileTheme theme)
     {
-        if (page?.Content is not Panel root) return;
+        if (page?.Content is not UIElement content) return;
+        var typography = Typography.GetValue(page, static _ => new PageTypography());
+        var previousTheme = typography.Theme;
+        if (previousTheme != theme)
+        {
+            ApplyTypography(content, theme);
+            if (page is SettingsPage settingsPage) settingsPage.ApplyCategoryTheme(theme);
+            typography.Theme = theme;
+        }
+        if (content is not Panel root) return;
         foreach (var layer in root.Children.OfType<Canvas>())
             if (layer.Tag is WeakReference<SelectionGlow> reference && reference.TryGetTarget(out var glow))
                 glow.SetPageStyle(theme);
         var hasDetails = HasPanelDetails(theme);
+        var isLibrary = page is GameLibraryPage;
         var hasChrome = hasDetails || theme == TileTheme.BlackGold;
         if (theme == TileTheme.NeonCyber && page is MainPage) hasChrome = false;
         var current = root.Children.OfType<Grid>().FirstOrDefault(grid => grid.Name == ChromeName);
         var hadPanelDetails = current?.Tag is int oldTheme && HasPanelDetails((TileTheme)oldTheme);
-        if (current is not null)
-        {
-            if (current.Tag is int value && value == (int)theme) return;
+        var chromeUnchanged = current is not null && current.Tag is int value && value == (int)theme;
+        if (current is not null && !chromeUnchanged)
             root.Children.Remove(current);
-        }
-        if (page is not MainPage && (hadPanelDetails || hasDetails))
-            ApplyPanelDetails(root, theme);
 
-        var font = HeadingFont(theme);
-        foreach (var header in root.Children.OfType<SettingsHeader>()) header.ApplyTitleFont(font);
-        foreach (var name in new[] { "CategoryTitle", "PageTitle", "WidgetTitle", "AboutProductName", "SloganText" })
-            if (page.FindName(name) is TextBlock title) title.FontFamily = font;
-        if (!hasChrome) return;
+        if (page is not MainPage && (hadPanelDetails || hasDetails || (isLibrary && previousTheme != theme)))
+            ApplyPanelDetails(root, theme, useMechaCardMount: page is not SettingsPage);
 
-        var chrome = theme switch
-        {
-            TileTheme.PixelArcade => PixelArcadeVisuals.CreateFrame(new Thickness(4), cabinet: true),
-            TileTheme.MechaWorkshop => MechaWindow(page is MainPage),
-            TileTheme.BlackGold => GoldWindow(),
-            TileTheme.NeonCyber => GlassFrame(9, new Thickness(5)),
-            TileTheme.NightVoyage => VoyageFrame(3, new Thickness(5)),
-            _ => CyberWindow()
-        };
+        if (page is GameLibraryPage libraryPage)
+            libraryPage.ApplyThemeVisuals(theme);
+
+        if (!hasChrome || chromeUnchanged) return;
+
+        var chrome = isLibrary
+            ? CreateLibraryWindowChrome(theme)
+            : theme switch
+            {
+                TileTheme.PixelArcade => PixelArcadeVisuals.CreateFrame(new Thickness(4), cabinet: true),
+                TileTheme.MechaWorkshop => MechaWindow(page is MainPage),
+                TileTheme.BlackGold => GoldWindow(),
+                TileTheme.NeonCyber => GlassFrame(9, new Thickness(5)),
+                TileTheme.NightVoyage => VoyageFrame(3, new Thickness(5)),
+                _ => CyberWindow()
+            };
         chrome.Name = ChromeName;
         chrome.Tag = (int)theme;
         Grid.SetRowSpan(chrome, 99);
         Grid.SetColumnSpan(chrome, 99);
-        if (page is not MainPage && (theme == TileTheme.PixelArcade || LauncherAppearance.UsesSharedPanelMaterial(theme)))
+        if (isLibrary)
+            Canvas.SetZIndex(chrome, 200);
+        else if (page is not MainPage && (theme == TileTheme.PixelArcade || LauncherAppearance.UsesSharedPanelMaterial(theme)))
             Canvas.SetZIndex(chrome, 1);
         var index = page is MainPage && page.FindName("ThemeWash") is UIElement wash
-            ? root.Children.IndexOf(wash) + 1 : 0;
+            ? root.Children.IndexOf(wash) + 1 : (isLibrary ? root.Children.Count : 0);
         root.Children.Insert(index, chrome);
+    }
+
+    internal static void ApplyTypography(UIElement element, TileTheme theme, bool tileContent = false)
+    {
+        switch (element)
+        {
+            case SettingsHeader header:
+                header.ApplyTypography(theme, HeadingFont(theme));
+                break;
+            case GamepadHintBar hint:
+                hint.ApplyTypography(theme);
+                break;
+            case TextBlock { Name: "CategoryTitle" or "PageTitle" or "WidgetTitle" or "AboutProductName" or "SloganText" } title:
+                title.FontFamily = HeadingFont(theme);
+                break;
+            case TextBlock { Name: "EditModeLabel" } label:
+                label.FontFamily = HintFont(theme);
+                break;
+            case TextBlock text when tileContent || theme != TileTheme.PixelArcade:
+                PixelArcadeVisuals.ApplyLabel(text, theme == TileTheme.PixelArcade);
+                break;
+            case Panel panel:
+                var inTiles = tileContent || panel.Name == "TileHost";
+                foreach (var child in panel.Children) ApplyTypography(child, theme, inTiles);
+                break;
+            case Border { Child: { } child }:
+                ApplyTypography(child, theme, tileContent);
+                break;
+            case ScrollViewer { Content: UIElement scrollContent }:
+                ApplyTypography(scrollContent, theme, tileContent);
+                break;
+            case ContentControl { Content: UIElement content }:
+                ApplyTypography(content, theme, tileContent);
+                break;
+        }
     }
 
     private static bool HasPanelDetails(TileTheme theme) =>
@@ -350,9 +501,9 @@ internal static class GameThemeVisuals
             }
             panel.Child = host.Content;
         }
-        if (!HasPanelDetails(theme)) return;
         var body = panel.Child;
         if (body is not null) ApplyPanelDetails(body, theme, popup: true);
+        if (!HasPanelDetails(theme)) return;
         panel.Child = null;
         panel.Child = new ThemedPopupHost(body, panel.Padding, theme);
     }
@@ -391,7 +542,8 @@ internal static class GameThemeVisuals
         }
     }
 
-    private static void ApplyPanelDetails(UIElement element, TileTheme theme, bool popup = false, bool cardContent = false)
+    private static void ApplyPanelDetails(UIElement element, TileTheme theme, bool popup = false, bool cardContent = false,
+        bool useMechaCardMount = true)
     {
         var arcade = theme == TileTheme.PixelArcade;
         double? radius = theme switch
@@ -424,13 +576,13 @@ internal static class GameThemeVisuals
                                ReferenceEquals(border.BorderBrush, LauncherPageTheme.Accent))))
                     ApplyCorner(border, Border.CornerRadiusProperty, radius);
                 PixelArcadeVisuals.ApplyIconBadge(border, arcade && (cardContent || popup));
-                if (border.Child is { } child) ApplyPanelDetails(child, theme, popup, cardContent);
+                if (border.Child is { } child) ApplyPanelDetails(child, theme, popup, cardContent, useMechaCardMount);
                 break;
             case Panel panel:
-                foreach (var childElement in panel.Children) ApplyPanelDetails(childElement, theme, popup, cardContent);
+                foreach (var childElement in panel.Children) ApplyPanelDetails(childElement, theme, popup, cardContent, useMechaCardMount);
                 break;
             case ScrollViewer { Content: UIElement scrollContent }:
-                ApplyPanelDetails(scrollContent, theme, popup, cardContent);
+                ApplyPanelDetails(scrollContent, theme, popup, cardContent, useMechaCardMount);
                 break;
             case ContentControl control:
                 var card = ReferenceEquals(control.Background, LauncherPageTheme.Card);
@@ -443,11 +595,11 @@ internal static class GameThemeVisuals
                     ApplyCorner(control, Control.CornerRadiusProperty, radius);
                 if (control.Content is Grid contentGrid)
                 {
-                    ApplyMechaCardMount(contentGrid, card && theme == TileTheme.MechaWorkshop);
+                    ApplyMechaCardMount(contentGrid, useMechaCardMount && card && theme == TileTheme.MechaWorkshop);
                     ApplyVoyageCardBeacon(contentGrid, card && theme == TileTheme.NightVoyage);
                     ApplyArcadeCardMarker(contentGrid, card && theme == TileTheme.PixelArcade);
                 }
-                if (control.Content is UIElement controlContent) ApplyPanelDetails(controlContent, theme, popup, card || cardContent);
+                if (control.Content is UIElement controlContent) ApplyPanelDetails(controlContent, theme, popup, card || cardContent, useMechaCardMount);
                 break;
             case Control input when input is TextBox or ComboBox:
                 ApplyCorner(input, Control.CornerRadiusProperty,

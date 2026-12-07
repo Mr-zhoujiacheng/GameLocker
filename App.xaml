@@ -51,6 +51,20 @@
             <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#806D7075"/>
             <SolidColorBrush x:Key="LauncherPopupMask" Color="#920A0C10"/>
 
+            <Style x:Key="LauncherPageTriggerStyle" TargetType="Button">
+                <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
+                <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
+                <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="CornerRadius" Value="8"/>
+                <Setter Property="MinWidth" Value="36"/>
+                <Setter Property="MinHeight" Value="36"/>
+                <Setter Property="Padding" Value="6,0"/>
+                <Setter Property="FontSize" Value="12"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+            </Style>
+
             <Style x:Key="LauncherBackButtonStyle" TargetType="Button">
                 <Setter Property="MinWidth" Value="0"/>
                 <Setter Property="MinHeight" Value="0"/>

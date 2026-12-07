@@ -39,16 +39,24 @@ public static class CloudBackupProvider
         ? BaiduCloudService.CurrentAccount()?.User ?? ""
         : TianyiCloudService.CurrentAccount()?.User ?? "";
 
-    internal static CloudBackupSession CaptureSession()
+    internal static CloudBackupSession CaptureSession() => CaptureSession(SettingsService.Current.CloudProvider);
+
+    internal static CloudBackupSession CaptureSession(CloudProvider provider)
+    {
+        var session = TryCaptureSession(provider);
+        if (session is null)
+            throw new IOException($"{(provider == CloudProvider.Baidu ? "百度网盘" : "天翼云")}未登录，请扫码登录。");
+        return session;
+    }
+
+    internal static CloudBackupSession? TryCaptureSession(CloudProvider provider)
     {
         var settings = SettingsService.Current;
-        var provider = settings.CloudProvider;
         var rawRoot = provider == CloudProvider.Baidu ? settings.BaiduRootFolder : settings.TianyiRootFolder;
         var root = string.IsNullOrWhiteSpace(rawRoot) ? "GameLocker" : rawRoot;
         var baidu = provider == CloudProvider.Baidu ? BaiduCloudService.CurrentAccount() : null;
         var tianyi = provider == CloudProvider.Baidu ? null : TianyiCloudService.CurrentAccount();
-        if (baidu is null && tianyi is null)
-            throw new IOException($"{(provider == CloudProvider.Baidu ? "百度网盘" : "天翼云")}未登录，请扫码登录。");
+        if (baidu is null && tianyi is null) return null;
         return new CloudBackupSession(provider, root, baidu, tianyi);
     }
 

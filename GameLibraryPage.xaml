@@ -1,0 +1,551 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="GameLocker.GameLibraryPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:primitives="using:Microsoft.UI.Xaml.Controls.Primitives"
+    Background="{StaticResource LauncherPageBackground}">
+    <Page.KeyboardAccelerators>
+        <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="SearchShortcutInvoked"/>
+    </Page.KeyboardAccelerators>
+    <Page.Resources>
+        <Style x:Key="LibraryTriggerStyle" TargetType="Button" BasedOn="{StaticResource LauncherPageTriggerStyle}">
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="CornerRadius" Value="7"/>
+            <Setter Property="MinWidth" Value="24"/>
+            <Setter Property="MinHeight" Value="26"/>
+            <Setter Property="FontSize" Value="10"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="6,0"/>
+        </Style>
+        <Style x:Key="LibraryTabStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#CCF0F4FA"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="7"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="MinHeight" Value="26"/>
+            <Setter Property="Padding" Value="10,3"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        </Style>
+        <Style x:Key="LibraryToolbarIconStyle" TargetType="Button">
+            <Setter Property="Width" Value="32"/>
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="CornerRadius" Value="9"/>
+            <Setter Property="Background" Value="#7A0E121B"/>
+            <Setter Property="Foreground" Value="#F2FFFFFF"/>
+            <Setter Property="BorderBrush" Value="#34FFFFFF"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="IsTabStop" Value="False"/>
+            <Setter Property="AllowFocusOnInteraction" Value="False"/>
+        </Style>
+        <Style x:Key="DetailNavigationCardStyle" TargetType="Button">
+            <Setter Property="UseSystemFocusVisuals" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal"/>
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters><Setter Target="Highlight.Opacity" Value="1"/></VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters><Setter Target="Highlight.Opacity" Value="0.5"/></VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
+                                <ContentPresenter Content="{TemplateBinding Content}" Margin="{TemplateBinding Padding}"
+                                                  HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+                            </Border>
+                            <Border x:Name="Highlight" Background="#1CFFFFFF" Opacity="0" IsHitTestVisible="False"
+                                    CornerRadius="{TemplateBinding CornerRadius}"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="CoverKeyBadgeStyle" TargetType="Border">
+            <Setter Property="Width" Value="11"/>
+            <Setter Property="Height" Value="11"/>
+            <Setter Property="CornerRadius" Value="3"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="CoverKeyLetterStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="FontSize" Value="7.5"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="CoverKeyLabelStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#F0FFFFFF"/>
+            <Setter Property="FontSize" Value="8.5"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+    </Page.Resources>
+
+    <Grid RowDefinitions="Auto,*,Auto" RowSpacing="0" KeyDown="PageKeyDown" AllowDrop="True"
+          DragOver="LibraryDragOver" Drop="LibraryDrop">
+
+        <!-- 游戏库主页：顶部固定全出血壁纸/视频舞台（融入所有顶栏按钮与标题）+ 实体游戏卡片墙 + 底部悬浮按键提示条 -->
+        <Grid x:Name="LibraryView" Grid.RowSpan="3" RowDefinitions="Auto,*">
+
+            <!-- 1. 固定在顶部的全出血壁纸 / 预告视频播放舞台（无外框，底部平滑融进页面背景） -->
+            <Grid x:Name="HomeHeroStage" Grid.Row="0" Height="224" Tapped="SpotlightBannerTapped">
+                <!-- 壁纸层（由 CreateSeamlessHeroBackdrop 或回退底图填充） -->
+                <Grid x:Name="SpotlightBackdropHost" IsHitTestVisible="False"/>
+
+                <!-- 封面柔和氛围回退（尚无宽屏壁纸时提供柔和底色，并叠加底部无缝羽化） -->
+                <Grid x:Name="SpotlightCoverFallbackHost" Visibility="Collapsed" IsHitTestVisible="False">
+                    <Image x:Name="SpotlightCoverFallback" Stretch="UniformToFill" Opacity="0.30"
+                           IsHitTestVisible="False"
+                           AutomationProperties.AccessibilityView="Raw"/>
+                    <Border x:Name="SpotlightFallbackBottomFade" IsHitTestVisible="False"/>
+                </Grid>
+
+                <!-- 预告视频播放层：缓冲完毕开始出画后平滑淡入，像壁纸一样固定在顶部播放 -->
+                <Grid x:Name="SpotlightVideoHost" IsHitTestVisible="False" Opacity="0">
+                    <Grid.OpacityTransition>
+                        <ScalarTransition Duration="0:0:0.35"/>
+                    </Grid.OpacityTransition>
+                    <MediaPlayerElement x:Name="SpotlightVideo" Stretch="UniformToFill"
+                                        AreTransportControlsEnabled="False" AutoPlay="False"
+                                        IsHitTestVisible="False"/>
+                    <!-- 视频景深氛围暗纱：补齐静态壁纸层自带的暗部层次，避免高亮画面冲淡渐变 -->
+                    <Border IsHitTestVisible="False">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                <GradientStop Offset="0.00" Color="#44080B12"/>
+                                <GradientStop Offset="0.24" Color="#1E080B12"/>
+                                <GradientStop Offset="0.46" Color="#52080B12"/>
+                                <GradientStop Offset="0.64" Color="#82080B12"/>
+                                <GradientStop Offset="0.80" Color="#48080B12"/>
+                                <GradientStop Offset="0.93" Color="#16080B12"/>
+                                <GradientStop Offset="1.00" Color="#00080B12"/>
+                            </LinearGradientBrush>
+                        </Border.Background>
+                    </Border>
+                    <!-- 底部主题色多段无缝羽化遮罩：让播放中的视频底边平滑融进页面背景 -->
+                    <Border x:Name="SpotlightVideoBottomFade" IsHitTestVisible="False"/>
+                </Grid>
+
+                <!-- 顶部与文字区柔和可读性保护层：底端自然归零，杜绝中下段黑带与底边硬切线 -->
+                <Border IsHitTestVisible="False">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Offset="0.00" Color="#8A080B12"/>
+                            <GradientStop Offset="0.22" Color="#34080B12"/>
+                            <GradientStop Offset="0.48" Color="#18080B12"/>
+                            <GradientStop Offset="0.72" Color="#68080B12"/>
+                            <GradientStop Offset="0.86" Color="#2C080B12"/>
+                            <GradientStop Offset="0.95" Color="#0C080B12"/>
+                            <GradientStop Offset="1.00" Color="#00080B12"/>
+                        </LinearGradientBrush>
+                    </Border.Background>
+                </Border>
+                <Border IsHitTestVisible="False">
+                    <Border.Background>
+                        <RadialGradientBrush Center="0.08,0.72" GradientOrigin="0.08,0.72" RadiusX="0.62" RadiusY="0.46">
+                            <GradientStop Offset="0.00" Color="#6E080B12"/>
+                            <GradientStop Offset="0.56" Color="#2A080B12"/>
+                            <GradientStop Offset="1.00" Color="#00080B12"/>
+                        </RadialGradientBrush>
+                    </Border.Background>
+                </Border>
+
+                <!-- 融入顶部的悬浮控件层：页签 + 视频状态/静音 + 添加 + 搜索 + 折叠搜索栏 -->
+                <StackPanel VerticalAlignment="Top" Margin="14,12,14,0" Spacing="8">
+                    <Grid x:Name="LibraryNavigation" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <Border x:Name="LibraryTabPill" HorizontalAlignment="Left" CornerRadius="10" Padding="3"
+                                Background="#7A0E121B" BorderBrush="#32FFFFFF" BorderThickness="1">
+                            <Grid x:Name="LibraryTabs" ColumnDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="2"
+                                  AutomationProperties.Name="游戏库分页">
+                                <Button x:Name="PreviousLibraryTab" Content="LT" Style="{StaticResource LibraryTriggerStyle}"
+                                        Background="Transparent" Foreground="#B8E8EEF8"
+                                        IsTabStop="False" AllowFocusOnInteraction="False"
+                                        AutomationProperties.Name="上一页" AutomationProperties.AcceleratorKey="LT" Click="PreviousCardClicked"/>
+                                <Button x:Name="AllTab" Grid.Column="1" Content="全部" Style="{StaticResource LibraryTabStyle}"
+                                        IsTabStop="False" AllowFocusOnInteraction="False" Click="LibraryTabClicked"/>
+                                <Button x:Name="FavoritesTab" Grid.Column="2" Content="喜欢" Style="{StaticResource LibraryTabStyle}"
+                                        IsTabStop="False" AllowFocusOnInteraction="False" Click="LibraryTabClicked"/>
+                                <Button x:Name="NextLibraryTab" Grid.Column="3" Content="RT" Style="{StaticResource LibraryTriggerStyle}"
+                                        Background="Transparent" Foreground="#B8E8EEF8"
+                                        IsTabStop="False" AllowFocusOnInteraction="False"
+                                        AutomationProperties.Name="下一页" AutomationProperties.AcceleratorKey="RT" Click="NextCardClicked"/>
+                            </Grid>
+                        </Border>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Border x:Name="SpotlightVideoPill" Height="32" CornerRadius="9" Padding="9,0"
+                                    Background="#7A0E121B" BorderBrush="#32FFFFFF" BorderThickness="1"
+                                    Visibility="Collapsed" IsHitTestVisible="False">
+                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                    <Ellipse x:Name="SpotlightVideoDot" Width="6" Height="6" Fill="#FF4CD99A" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="SpotlightVideoStatusText" Text="预览中" FontSize="10.5"
+                                               FontWeight="SemiBold" Foreground="#F0FFFFFF" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Button x:Name="SpotlightMuteButton" Style="{StaticResource LibraryToolbarIconStyle}"
+                                    Visibility="Collapsed" Click="SpotlightMuteClicked"
+                                    AutomationProperties.Name="切换预览视频静音" ToolTipService.ToolTip="切换视频声音">
+                                <FontIcon x:Name="SpotlightMuteIcon" Glyph="&#xE74F;" FontSize="13" Foreground="#F2FFFFFF"/>
+                            </Button>
+
+                            <Button x:Name="AddToolbarButton" Style="{StaticResource LibraryToolbarIconStyle}"
+                                    AutomationProperties.Name="添加游戏" AutomationProperties.AcceleratorKey="X"
+                                    ToolTipService.ToolTip="添加游戏 (X)" Click="AddClicked">
+                                <FontIcon x:Name="AddToolbarIcon" Glyph="&#xE710;" FontSize="13" Foreground="#F2FFFFFF"/>
+                            </Button>
+
+                            <Button x:Name="SearchButton" Style="{StaticResource LibraryToolbarIconStyle}"
+                                    AutomationProperties.Name="搜索游戏" AutomationProperties.AcceleratorKey="Ctrl+F"
+                                    ToolTipService.ToolTip="搜索游戏 (Ctrl+F)" Click="SearchClicked">
+                                <FontIcon x:Name="SearchToolbarIcon" Glyph="&#xE721;" FontSize="13" Foreground="#F2FFFFFF"/>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- 融入顶栏下方的主题磨砂搜索条 -->
+                    <Border x:Name="SearchBarHost" Padding="10,3,5,3" CornerRadius="10"
+                            Background="{StaticResource LauncherPopupBackground}" BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1"
+                            Visibility="Collapsed">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                            <FontIcon Glyph="&#xE721;" FontSize="13" Foreground="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                            <TextBox x:Name="SearchBox" Grid.Column="1" PlaceholderText="输入游戏名或英文原名搜索…"
+                                     BorderThickness="0" Background="Transparent" Foreground="{StaticResource LauncherPageInk}" Padding="2,5"
+                                     AutomationProperties.Name="搜索游戏" TextChanged="SearchChanged"/>
+                            <Button x:Name="ClearSearchButton" Grid.Column="2" Width="28" Height="28" Padding="0"
+                                    CornerRadius="7" Background="Transparent" BorderThickness="0"
+                                    AutomationProperties.Name="关闭搜索" ToolTipService.ToolTip="关闭搜索"
+                                    Click="ClearSearchClicked">
+                                <FontIcon x:Name="ClearSearchIcon" Glyph="&#xE711;" FontSize="11" Foreground="{StaticResource LauncherPageMutedInk}"/>
+                            </Button>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+
+                <!-- 融入舞台底部的当前选中/上次游玩游戏标题、游玩信息与快捷启动/详情入口 -->
+                <Grid x:Name="HomeSpotlightContent" VerticalAlignment="Bottom" Margin="16,0,16,28"
+                      ColumnDefinitions="*,Auto" ColumnSpacing="10" Visibility="Collapsed">
+                    <StackPanel Spacing="4" VerticalAlignment="Bottom" IsHitTestVisible="False">
+                        <Border x:Name="SpotlightStatusBadge" HorizontalAlignment="Left" CornerRadius="7"
+                                Padding="7,2.5" Background="#7A0E121B" BorderBrush="#2EFFFFFF" BorderThickness="1">
+                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <Ellipse x:Name="SpotlightStatusDot" Width="5.5" Height="5.5"
+                                         Fill="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="SpotlightStatusText" Text="上次游玩" FontSize="10.5" FontWeight="SemiBold"
+                                           Foreground="#F0FFFFFF" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock x:Name="SpotlightTitle" FontSize="21" FontWeight="Bold" Foreground="#FFF8FAFD"
+                                   TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                        <TextBlock x:Name="SpotlightMeta" FontSize="11.5" Foreground="#D2E2EAF6"
+                                   TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Bottom">
+                        <Button x:Name="SpotlightLaunchButton" Height="32" Padding="12,0" CornerRadius="8"
+                                Background="{StaticResource LauncherPageAccent}"
+                                Foreground="{StaticResource LauncherPageOnAccent}"
+                                BorderThickness="0" IsTabStop="False" AllowFocusOnInteraction="False"
+                                Click="SpotlightLaunchClicked" AutomationProperties.Name="启动游戏">
+                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE768;" FontSize="11"/>
+                                <TextBlock Text="启动" FontSize="12" FontWeight="SemiBold"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="SpotlightDetailButton" Height="32" Padding="10,0" CornerRadius="8"
+                                Background="#8A121620" Foreground="#F2FFFFFF"
+                                BorderBrush="#3EFFFFFF" BorderThickness="1"
+                                IsTabStop="False" AllowFocusOnInteraction="False"
+                                Click="SpotlightDetailClicked" AutomationProperties.Name="查看游戏详情">
+                            <TextBlock Text="详情" FontSize="12" FontWeight="SemiBold"/>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Grid>
+
+            <!-- 2. 下方质感游戏卡片墙（向上轻叠 14px 自然承接顶部羽化壁纸/视频） -->
+            <GridView x:Name="GameGrid" Grid.Row="1" Margin="10,-14,10,0" Padding="0,10,0,54"
+                      SelectionMode="Single"
+                      ScrollViewer.VerticalScrollBarVisibility="Hidden" SizeChanged="GameGridSizeChanged"
+                      SelectionChanged="GameGridSelectionChanged"
+                      PreviewKeyDown="GameGridKeyDown">
+                <GridView.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <ItemsWrapGrid Orientation="Horizontal" ItemWidth="136" ItemHeight="136" MaximumRowsOrColumns="4"/>
+                    </ItemsPanelTemplate>
+                </GridView.ItemsPanel>
+                <GridView.ItemContainerStyle>
+                    <Style TargetType="GridViewItem">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                        <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+                        <Setter Property="Padding" Value="0"/>
+                        <Setter Property="FocusVisualPrimaryThickness" Value="0"/>
+                        <Setter Property="FocusVisualSecondaryThickness" Value="0"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="GridViewItem">
+                                    <primitives:ListViewItemPresenter Control.IsTemplateFocusTarget="True"
+                                        ContentTransitions="{TemplateBinding ContentTransitions}" ContentMargin="{TemplateBinding Padding}"
+                                        HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                        VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                        FocusVisualPrimaryThickness="{TemplateBinding FocusVisualPrimaryThickness}"
+                                        FocusVisualSecondaryThickness="{TemplateBinding FocusVisualSecondaryThickness}"
+                                        FocusBorderBrush="Transparent" PointerOverBorderBrush="Transparent"
+                                        SelectedBorderThickness="0" SelectionCheckMarkVisualEnabled="False"
+                                        PointerOverBackground="Transparent" PressedBackground="Transparent"
+                                        SelectedBackground="Transparent" SelectedPointerOverBackground="Transparent"
+                                        SelectedPressedBackground="Transparent"/>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </GridView.ItemContainerStyle>
+                <GridView.ItemTemplate>
+                    <DataTemplate>
+                        <!-- 全出血 1:1 正方形质感游戏卡片：选中时柔和发光并立体浮起 -->
+                        <Grid x:Name="CardRoot" Margin="7,7" CornerRadius="14" Loaded="CoverLoaded" DataContextChanged="CoverDataContextChanged" DoubleTapped="CoverDoubleTapped"
+                              RenderTransformOrigin="0.5,0.5"
+                              Background="#FF181C26"
+                              AutomationProperties.Name="{Binding DisplayName, Mode=OneTime}">
+                            <Grid.RenderTransform>
+                                <CompositeTransform/>
+                            </Grid.RenderTransform>
+
+                            <!-- 无封面时的氛围渐变占位层 -->
+                            <Grid x:Name="FallbackPoster">
+                                <Border x:Name="FallbackPosterBg">
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                            <GradientStop Color="#FF282E3C" Offset="0"/>
+                                            <GradientStop Color="#FF171B24" Offset="1"/>
+                                        </LinearGradientBrush>
+                                    </Border.Background>
+                                </Border>
+                                <FontIcon Glyph="&#xE7FC;" FontSize="26" Foreground="{StaticResource LauncherPageMutedInk}" Opacity="0.55"
+                                          VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,0,0,12"/>
+                            </Grid>
+
+                            <!-- 1:1 全出血正方形封面主图（通过 GameLibraryMediaCache 内存复用解码） -->
+                            <Image x:Name="PosterImage" Stretch="UniformToFill"
+                                   ImageFailed="PosterImageFailed" AutomationProperties.AccessibilityView="Raw"/>
+
+                            <!-- 极细顶部层压高光（营造实体覆膜卡牌光泽） -->
+                            <Border IsHitTestVisible="False">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0.85,0.55">
+                                        <GradientStop Offset="0" Color="#1CFFFFFF"/>
+                                        <GradientStop Offset="0.42" Color="#00FFFFFF"/>
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                            </Border>
+
+                            <!-- 仅入口失效时显示精简警告标，正常游戏不再在封面左上角贴黑块 -->
+                            <Border x:Name="PlatformBadge" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                    Margin="7,7,0,0" Padding="6,2" CornerRadius="6" Background="#CC181214"
+                                    BorderBrush="{StaticResource LauncherPageWarning}" BorderThickness="1"
+                                    Visibility="Collapsed" IsHitTestVisible="False">
+                                <TextBlock x:Name="PlatformBadgeText" FontSize="9" FontWeight="SemiBold"
+                                           Foreground="{StaticResource LauncherPageWarning}"/>
+                            </Border>
+
+                            <!-- 右上角精巧收藏心形 -->
+                            <Border x:Name="FavoriteBadge" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                    Margin="0,7,7,0" Width="22" Height="22" CornerRadius="11" Background="#9E0D1118"
+                                    BorderBrush="#36FFFFFF" BorderThickness="1" Visibility="Collapsed" IsHitTestVisible="False">
+                                <FontIcon Glyph="&#xEB52;" FontSize="10" Foreground="#FFFF5C77"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+
+                            <!-- 通透底部柔雾渐变 + 浮动卡名（无实心黑块底座，画面自然透出） -->
+                            <Border VerticalAlignment="Bottom" Padding="8,22,8,7" IsHitTestVisible="False">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                        <GradientStop Offset="0.00" Color="#00080B12"/>
+                                        <GradientStop Offset="0.46" Color="#72080B12"/>
+                                        <GradientStop Offset="1.00" Color="#DC080B12"/>
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                                <StackPanel Spacing="1">
+                                    <TextBlock x:Name="CardTitleText" Text="{Binding DisplayName, Mode=OneTime}" FontSize="11.5" FontWeight="SemiBold"
+                                               Foreground="#FFF6F8FC" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                                    <TextBlock x:Name="CoverMeta" FontSize="9.5" Foreground="#B2DCE5F4"
+                                               TextTrimming="CharacterEllipsis" MaxLines="1" Visibility="Collapsed"/>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- 常态极细玻璃卡边 -->
+                            <Border x:Name="CardGlassBorder" CornerRadius="14" BorderThickness="1" IsHitTestVisible="False">
+                                <Border.BorderBrush>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                        <GradientStop Offset="0" Color="#3CFFFFFF"/>
+                                        <GradientStop Offset="1" Color="#12FFFFFF"/>
+                                    </LinearGradientBrush>
+                                </Border.BorderBrush>
+                            </Border>
+
+                            <!-- 选中态柔和发光焦点框（双层内柔外锐，呼应设置主页高亮质感） -->
+                            <Grid x:Name="SelectedBorder" Visibility="Collapsed" IsHitTestVisible="False">
+                                <Border x:Name="SelectedOuterBorder" CornerRadius="14" BorderThickness="2.2" BorderBrush="{StaticResource LauncherPageAccent}"/>
+                                <Border x:Name="SelectedInnerBorder" Margin="2" CornerRadius="12" BorderThickness="1" BorderBrush="#66FFFFFF"/>
+                            </Grid>
+                        </Grid>
+                    </DataTemplate>
+                </GridView.ItemTemplate>
+            </GridView>
+
+            <!-- 空状态引导卡片 -->
+            <Border x:Name="EmptyState" Grid.Row="1" MaxWidth="320" Padding="24,22" CornerRadius="12"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"
+                    Background="{StaticResource LauncherPageCard}"
+                    BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
+                <StackPanel Spacing="10" HorizontalAlignment="Center">
+                    <Border Width="52" Height="52" CornerRadius="14" HorizontalAlignment="Center"
+                            Background="{StaticResource LauncherPageAccentTint}"
+                            BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1">
+                        <FontIcon x:Name="EmptyIcon" Glyph="&#xE7FC;" FontSize="24" Foreground="{StaticResource LauncherPageAccent}"/>
+                    </Border>
+                    <TextBlock x:Name="EmptyTitle" Text="卡包还是空的" FontSize="16" FontWeight="SemiBold"
+                               TextAlignment="Center" Foreground="{StaticResource LauncherPageInk}"/>
+                    <TextBlock x:Name="EmptyText" FontSize="12" TextWrapping="Wrap" TextAlignment="Center"
+                               Foreground="{StaticResource LauncherPageMutedInk}"/>
+                    <Button x:Name="AddButton" HorizontalAlignment="Center" Margin="0,4,0,0" Padding="18,9"
+                            CornerRadius="8" Click="AddClicked" AutomationProperties.AcceleratorKey="X"
+                            Background="{StaticResource LauncherPageAccent}" Foreground="{StaticResource LauncherPageOnAccent}"
+                            BorderThickness="0">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE710;" FontSize="13"/>
+                            <TextBlock Text="添加游戏" FontSize="13" FontWeight="SemiBold"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Border>
+
+            <!-- 3. 底部居中悬浮彩色按键提示条（跟随软件主题配色、圆角与字体：A 启动 · Y 详情 · X 添加 · B 返回） -->
+            <Border x:Name="LibraryHintBar" Grid.Row="1" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+                    Height="32" Margin="0,0,0,12" Padding="14,0" CornerRadius="12" BorderThickness="1"
+                    Background="{StaticResource LauncherPopupBackground}" BorderBrush="{StaticResource LauncherPageBorder}" IsHitTestVisible="False"
+                    AutomationProperties.Name="主页手柄操作提示">
+                <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                        <Border x:Name="HomeHintKeyA" Width="17" Height="17" CornerRadius="8.5" Background="#FF22C55E" VerticalAlignment="Center">
+                            <TextBlock x:Name="HomeHintKeyTextA" Text="A" FontSize="10" FontWeight="Bold" Foreground="White"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock x:Name="HomeHintLabelA" Text="启动" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                        <Border x:Name="HomeHintKeyY" Width="17" Height="17" CornerRadius="8.5" Background="#FFEAB308" VerticalAlignment="Center">
+                            <TextBlock x:Name="HomeHintKeyTextY" Text="Y" FontSize="10" FontWeight="Bold" Foreground="#FF181A20"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock x:Name="HomeHintLabelY" Text="详情" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                        <Border x:Name="HomeHintKeyX" Width="17" Height="17" CornerRadius="8.5" Background="#FF3B82F6" VerticalAlignment="Center">
+                            <TextBlock x:Name="HomeHintKeyTextX" Text="X" FontSize="10" FontWeight="Bold" Foreground="White"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock x:Name="HomeHintLabelX" Text="添加" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                        <Border x:Name="HomeHintKeyB" Width="17" Height="17" CornerRadius="8.5" Background="#FFEF4444" VerticalAlignment="Center">
+                            <TextBlock x:Name="HomeHintKeyTextB" Text="B" FontSize="10" FontWeight="Bold" Foreground="White"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock x:Name="HomeHintLabelB" Text="返回" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- 游戏详情视图：顶部全出血无边框长背景壁纸融入页面 + 底部扇形抽屉导航 -->
+        <Grid x:Name="GameView" Grid.RowSpan="3" RowDefinitions="Auto,*" RowSpacing="0"
+              Visibility="Collapsed">
+            <Border x:Name="DetailStatusBanner" Grid.Row="0" Margin="16,12,16,4" CornerRadius="8" Padding="10,7" Visibility="Collapsed"
+                    Background="{StaticResource LauncherPageSurface}"
+                    BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1">
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <FontIcon Glyph="&#xE946;" FontSize="13" Foreground="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="DetailStatus" Grid.Column="1" FontSize="12" TextWrapping="Wrap"
+                               AutomationProperties.LiveSetting="Polite" Foreground="{StaticResource LauncherPageInk}"/>
+                </Grid>
+            </Border>
+
+            <Grid x:Name="DetailPages" Grid.Row="1"/>
+
+            <!-- 底部栏：左右 LT / RT 固定不动（跟随软件主题），中间仅在扇形卡片与 A/B 操作提示条之间平滑切换 -->
+            <Grid x:Name="DetailNavigationBar" Grid.RowSpan="2" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4"
+                  MaxWidth="560" VerticalAlignment="Bottom" Margin="8,0,8,4"
+                  AutomationProperties.Name="游戏详情分页">
+                <Button x:Name="PreviousDetailCard" Content="LT" Style="{StaticResource LibraryTriggerStyle}"
+                        BorderThickness="1" VerticalAlignment="Bottom" Margin="0,0,0,7" Click="PreviousCardClicked"
+                        AutomationProperties.Name="上一张卡片" AutomationProperties.AcceleratorKey="LT"/>
+
+                <Grid x:Name="DetailCenterDock" Grid.Column="1" Height="50" MaxWidth="490"
+                      Background="Transparent" ManipulationMode="TranslateX">
+                    <!-- 中间操作提示条：只保留 A / B 提示，跟随软件主题配色、圆角与字体 -->
+                    <Border x:Name="DetailActionHintBar" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+                            Height="30" Margin="0,0,0,7" Padding="12,0,12,0"
+                            CornerRadius="8" BorderThickness="1"
+                            Background="{StaticResource LauncherPopupBackground}" BorderBrush="{StaticResource LauncherPageBorder}"
+                            AutomationProperties.Name="当前页面操作提示">
+                        <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Border x:Name="DetailHintKeyA" Width="17" Height="17" CornerRadius="8.5" Background="#FF22C55E" VerticalAlignment="Center">
+                                    <TextBlock x:Name="DetailHintKeyTextA" Text="A" FontSize="10" FontWeight="Bold" Foreground="White"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock x:Name="DetailHintPrimaryAction" Text="打开" FontSize="11.5" FontWeight="SemiBold"
+                                           Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Border x:Name="DetailHintKeyB" Width="17" Height="17" CornerRadius="8.5" Background="#FFEF4444" VerticalAlignment="Center">
+                                    <TextBlock x:Name="DetailHintKeyTextB" Text="B" FontSize="10" FontWeight="Bold" Foreground="White"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock x:Name="DetailHintLabelB" Text="返回" FontSize="11.5" FontWeight="SemiBold"
+                                           Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 中间扇形卡片导航：按 LT/RT 时滑入弹出，页内操作时平滑缩回下方 -->
+                    <Canvas x:Name="DetailNavigation" Height="50" IsHitTestVisible="False"/>
+                </Grid>
+
+                <Button x:Name="NextDetailCard" Grid.Column="2" Content="RT" Style="{StaticResource LibraryTriggerStyle}"
+                        BorderThickness="1" VerticalAlignment="Bottom" Margin="0,0,0,7" Click="NextCardClicked"
+                        AutomationProperties.Name="下一张卡片" AutomationProperties.AcceleratorKey="RT"/>
+            </Grid>
+        </Grid>
+
+        <!-- 主页底部状态提示胶囊（避开居中悬浮按键提示条） -->
+        <Border x:Name="StatusBanner" Grid.Row="2" Margin="16,0,16,48" CornerRadius="8" Padding="10,7" Visibility="Collapsed"
+                Background="{StaticResource LauncherPageSurface}"
+                BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1">
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <FontIcon Glyph="&#xE946;" FontSize="13" Foreground="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                <TextBlock x:Name="StatusText" Grid.Column="1" FontSize="12" TextWrapping="Wrap"
+                           AutomationProperties.LiveSetting="Polite" Foreground="{StaticResource LauncherPageInk}"/>
+            </Grid>
+        </Border>
+    </Grid>
+</Page>

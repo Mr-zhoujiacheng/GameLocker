@@ -326,6 +326,8 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         // 监控条大小：按钮步进（手柄可聚焦、A 键可触发；Slider 手柄调不动，已换成 −/+）
         MonSizeMinus.Click += (_, _) => SetMonSizePercent(_monSizePercent - 10);
         MonSizePlus.Click += (_, _) => SetMonSizePercent(_monSizePercent + 10);
+        MonAlwaysOnToggle.Toggled += (_, _) => UpdateMonAlwaysOnVisual();
+        UpdateMonAlwaysOnVisual();
         _gamepadMapDiagram = new(GamepadMapCanvas);
         _gamepadMapDiagram.SourceSelected += SelectGamepadMapSource;
         GamepadMapFields.SizeChanged += (_, args) =>
@@ -595,24 +597,20 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         }
         // 修改器小组件：打开已下载修改器目录按钮
         if (TrainerRow.Visibility == vis) list.Add(OpenTrainerFolderButton);
-        // 性能监控：悬浮条位置（六选一）/ 大小 / 配色（组合色）
+        // 性能监控：悬浮条样式 / 大小 / 配色（组合色）
         if (MonitorRow.Visibility == vis)
         {
+            list.Add(MonLayoutHorizontal);
+            list.Add(MonLayoutVertical);
             list.Add(MonSizeMinus);
             list.Add(MonSizePlus);
             list.Add(MonColorDefault);
             list.Add(MonColorNeon);
             list.Add(MonColorIce);
             list.Add(MonColorSunset);
-            list.Add(MonColorMono);
             list.Add(MonColorAurora);
+            list.Add(MonColorMono);
             list.Add(MonAlwaysOnToggle);
-            list.Add(MonPosTopLeft);
-            list.Add(MonPosTopCenter);
-            list.Add(MonPosTopRight);
-            list.Add(MonPosBottomLeft);
-            list.Add(MonPosBottomCenter);
-            list.Add(MonPosBottomRight);
             list.AddRange(_monOptBoxes);
         }
         // 屏幕键盘：输入方式 + 字母排列 + 贴左 / 贴右 + 接管系统键盘
@@ -1333,9 +1331,10 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             {
                 if (string.IsNullOrWhiteSpace(NameBox.Text)) NameBox.Text = "性能监控";
                 NameBox.Visibility = w;
-                CheckMonitorSettings(item.MonitorPos, item.MonitorScale);
+                CheckMonitorSettings(item.MonitorScale, item.MonitorLayout);
                 CheckMonitorColor(item.MonitorColor);
                 MonAlwaysOnToggle.IsOn = item.MonitorAlwaysOn;
+                UpdateMonAlwaysOnVisual();
                 CheckMonitorMetrics(item.MonitorMetrics);
             }
             // 下载模式：名称固定为「下载模式」，不参与编辑（时长与完成动作在磁贴 A 进入时选择）
@@ -1898,19 +1897,34 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         LargeSizeRadio.IsChecked = size == TileSize.Large;
     }
 
-    /// <summary>按配置回填监控悬浮条的位置 / 大小（旧配置无这些字段时走默认值）</summary>
-    private void CheckMonitorSettings(MonitorPosition pos, double scale)
+    /// <summary>同步“监控条常开”卡片的开关高亮、状态徽章与说明文字</summary>
+    private void UpdateMonAlwaysOnVisual()
     {
-        MonPosTopLeft.IsChecked = pos == MonitorPosition.TopLeft;
-        MonPosTopCenter.IsChecked = pos == MonitorPosition.TopCenter;
-        MonPosTopRight.IsChecked = pos == MonitorPosition.TopRight;
-        MonPosBottomLeft.IsChecked = pos == MonitorPosition.BottomLeft;
-        MonPosBottomCenter.IsChecked = pos == MonitorPosition.BottomCenter;
-        MonPosBottomRight.IsChecked = pos == MonitorPosition.BottomRight;
+        if (MonAlwaysOnCard is null || MonAlwaysOnToggle is null) return;
+        var on = MonAlwaysOnToggle.IsOn;
+        MonAlwaysOnCard.Background = on ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface;
+        MonAlwaysOnCard.BorderBrush = on ? LauncherPageTheme.Accent : LauncherPageTheme.Border;
+        MonAlwaysOnBadge.Background = on ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface;
+        MonAlwaysOnBadge.BorderBrush = on ? LauncherPageTheme.Accent : LauncherPageTheme.Border;
+        MonAlwaysOnDot.Fill = on ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
+        MonAlwaysOnBadgeText.Text = on ? "已开启" : "已关闭";
+        MonAlwaysOnBadgeText.Foreground = on ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
+        MonAlwaysOnDescText.Text = on ? "切出仍置顶常驻" : "仅前台/游戏显示";
+        MonAlwaysOnDescText.Foreground = on ? LauncherPageTheme.Ink : LauncherPageTheme.MutedInk;
+    }
+
+    /// <summary>按配置回填监控悬浮条的样式 / 大小（旧配置无这些字段时走默认值）</summary>
+    private void CheckMonitorSettings(double scale, MonitorLayout layout = MonitorLayout.Horizontal)
+    {
+        MonLayoutHorizontal.IsChecked = layout != MonitorLayout.Vertical;
+        MonLayoutVertical.IsChecked = layout == MonitorLayout.Vertical;
 
         // 大小按百分比回填，按 10% 取整（旧配置的 0.75 / 1.0 / 1.3 会落到 80% / 100% / 130%）
         SetMonSizePercent((int)(Math.Round(scale * 10) * 10));
     }
+
+    private MonitorLayout SelectedMonitorLayout() =>
+        MonLayoutVertical.IsChecked == true ? MonitorLayout.Vertical : MonitorLayout.Horizontal;
 
     /// <summary>按配置回填监控条配色（组合色；旧配置无该字段时默认青彩）</summary>
     private void CheckMonitorColor(MonitorColorTheme color)
@@ -1946,16 +1960,6 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         for (var i = 0; i < _monOptBoxes.Length; i++)
             if (_monOptBoxes[i].IsChecked == true) mask |= MonOptMetrics[i];
         return mask;
-    }
-
-    private MonitorPosition SelectedMonitorPos()
-    {
-        if (MonPosTopLeft.IsChecked == true) return MonitorPosition.TopLeft;
-        if (MonPosTopRight.IsChecked == true) return MonitorPosition.TopRight;
-        if (MonPosBottomLeft.IsChecked == true) return MonitorPosition.BottomLeft;
-        if (MonPosBottomCenter.IsChecked == true) return MonitorPosition.BottomCenter;
-        if (MonPosBottomRight.IsChecked == true) return MonitorPosition.BottomRight;
-        return MonitorPosition.TopCenter;
     }
 
     private double SelectedMonitorScale() => _monSizePercent / 100.0;
@@ -2622,10 +2626,10 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
                 }
                 else if (it.WidgetKind == WidgetKind.Monitor)
                 {
-                    // 性能监控：改名称、大小、颜色，以及悬浮条位置 / 大小 / 配色
+                    // 性能监控：改名称、大小、颜色，以及悬浮条样式 / 大小 / 配色（位置通过长按悬浮条拖动保存）
                     it.Size = SelectedSize();
                     it.TileColor = SelectedColor();
-                    it.MonitorPos = SelectedMonitorPos();
+                    it.MonitorLayout = SelectedMonitorLayout();
                     it.MonitorScale = SelectedMonitorScale();
                     it.MonitorColor = SelectedMonitorColor();
                     it.MonitorAlwaysOn = MonAlwaysOnToggle.IsOn;

@@ -464,7 +464,7 @@ public sealed partial class GameLibraryPage
         var panelHeader = new Grid();
         panelHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         panelHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        panelHeader.Children.Add(CreateSectionHeader("Opti 菜单控制"));
+        panelHeader.Children.Add(CreateSectionHeader("Opti 菜单控制", "\uE9E9"));
         Grid.SetColumn(syncBadge, 1);
         panelHeader.Children.Add(syncBadge);
         card.Children.Add(panelHeader);
@@ -1631,7 +1631,7 @@ public sealed partial class GameLibraryPage
         var state = _currentOptiState;
         var cfg = state?.Config ?? GameLibraryOptiService.LoadConfig(game.Id);
 
-        host.Children.Add(CreateSectionHeader("OptiScaler 卡片设置"));
+        host.Children.Add(CreateSectionHeader("OptiScaler 卡片设置", "\uE713"));
 
         // 1. 目标游戏主程序 (.exe)
         var exeCardStack = new StackPanel { Spacing = 8 };
@@ -1908,31 +1908,41 @@ public sealed partial class GameLibraryPage
 
         if (!state.HasExecutable)
         {
-            var res = await ShowDialogAsync(
+            var res = await ShowConfirmDialogAsync(
                 "未定位游戏主程序",
-                Body("未能自动找到该游戏的可执行文件（.exe）。请打开设置页手动选择游戏主程序后再注入。"),
-                "去设置");
+                "未能自动找到该游戏的可执行文件（.exe），需要手动指定后才能注入 OptiScaler。",
+                "去设置",
+                subtitle: game.DisplayName,
+                glyph: "\uE7BA",
+                tone: DialogTone.Warning,
+                detailNote: "前往设置页选择游戏安装目录下的主程序文件（如 *-Win64-Shipping.exe）。");
             if (res == ContentDialogResult.Primary) OpenOptiSettings();
             return;
         }
 
         if (state.IsInjected)
         {
-            var confirm = await ShowDialogAsync(
-                "已注入 OptiScaler",
-                Body($"「{game.DisplayName}」已注入 OptiScaler（{state.ActiveProxyDll}）。\n\n是否按当前设置重新注入或更新组件文件？"),
-                "重新注入");
+            var confirm = await ShowConfirmDialogAsync(
+                "重新注入 OptiScaler",
+                $"「{game.DisplayName}」当前已注入 OptiScaler，是否按最新配置覆盖更新组件文件？",
+                "重新注入",
+                subtitle: $"当前代理：{state.ActiveProxyDll}",
+                glyph: "\uE8C8",
+                tone: DialogTone.Accent,
+                badgeText: "已注入状态");
             if (confirm != ContentDialogResult.Primary) return;
         }
         else if (state.Inspection?.Status == "❌")
         {
-            var noteLine = !string.IsNullOrWhiteSpace(state.Inspection.Note)
-                ? $"\n\nWiki 备注：{state.Inspection.Note}"
-                : "";
-            var warn = await ShowDialogAsync(
+            var warn = await ShowConfirmDialogAsync(
                 "不建议注入 OptiScaler",
-                Body($"OptiScaler Wiki 标记「{game.DisplayName}」不支持适配，强行注入可能导致游戏闪退、无法启动或触发反作弊拦截。{noteLine}\n\n是否仍要继续注入？"),
-                "仍要注入");
+                $"OptiScaler Wiki 标记「{game.DisplayName}」暂不支持适配，强行注入可能导致闪退、无法启动或触发反作弊拦截。",
+                "仍要注入",
+                subtitle: "兼容性风险提示",
+                glyph: "\uE7BA",
+                tone: DialogTone.Danger,
+                badgeText: "Wiki 标记不支持",
+                detailNote: !string.IsNullOrWhiteSpace(state.Inspection.Note) ? $"Wiki 备注：{state.Inspection.Note}" : null);
             if (warn != ContentDialogResult.Primary) return;
         }
 
@@ -1977,10 +1987,14 @@ public sealed partial class GameLibraryPage
         var state = _currentOptiState;
         if (state is null || !state.HasBackup) return;
 
-        var confirm = await ShowDialogAsync(
+        var confirm = await ShowConfirmDialogAsync(
             "还原 OptiScaler 注入",
-            Body($"将删除「{game.DisplayName}」目录中注入的 OptiScaler 文件，并恢复注入前备份的原文件。\n\n确定立即还原？"),
-            "还原");
+            $"确定移除「{game.DisplayName}」目录中注入的 OptiScaler 组件文件？",
+            "还原",
+            subtitle: "恢复游戏原始目录状态",
+            glyph: "\uE777",
+            tone: DialogTone.Warning,
+            detailNote: "将自动恢复注入前备份的原版 DLL 文件，不会影响游戏存档与本体数据。");
         if (confirm != ContentDialogResult.Primary) return;
 
         _optiBusy = true;
@@ -2013,10 +2027,14 @@ public sealed partial class GameLibraryPage
     private async Task HandleOptiRestartGameAsync(GameLibraryEntry game, GameOptiState state)
     {
         if (_optiBusy) return;
-        var confirm = await ShowDialogAsync(
-            "重启游戏应用 OptiScaler 配置",
-            Body($"OptiScaler 仅在游戏启动时加载部分 INI 参数（如超分引擎、帧生成管道、浮层位置/模式、缩放倍率）。\n\n是否立即关闭并重新启动「{game.DisplayName}」？"),
-            "重启游戏");
+        var confirm = await ShowConfirmDialogAsync(
+            "重启游戏应用配置",
+            $"是否立即关闭并重新启动「{game.DisplayName}」，以加载最新的 OptiScaler.ini 参数？",
+            "重启游戏",
+            subtitle: "部分核心参数需重启生效",
+            glyph: "\uE72C",
+            tone: DialogTone.Accent,
+            detailNote: "超分引擎、帧生成管道、浮层位置/模式与缩放倍率仅在游戏启动初始化阶段读取。");
         if (confirm != ContentDialogResult.Primary) return;
 
         _optiBusy = true;
@@ -2243,17 +2261,35 @@ public sealed partial class GameLibraryPage
     private static StackPanel BuildOptiCardTitle(string title, string glyph) => new()
     {
         Orientation = Orientation.Horizontal,
-        Spacing = 7,
+        Spacing = 8,
         VerticalAlignment = VerticalAlignment.Center,
         Children =
         {
-            new FontIcon { Glyph = glyph, FontSize = 13, Foreground = LauncherPageTheme.Accent },
+            new Border
+            {
+                Width = 22,
+                Height = 22,
+                CornerRadius = new CornerRadius(6),
+                Background = LauncherPageTheme.AccentTint,
+                BorderBrush = LauncherPageTheme.AccentBorder,
+                BorderThickness = new Thickness(1),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new FontIcon
+                {
+                    Glyph = glyph,
+                    FontSize = 11.5,
+                    Foreground = LauncherPageTheme.Accent,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            },
             new TextBlock
             {
                 Text = title,
-                FontSize = 13,
+                FontSize = 13.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = LauncherPageTheme.Ink
+                Foreground = LauncherPageTheme.Ink,
+                VerticalAlignment = VerticalAlignment.Center
             }
         }
     };

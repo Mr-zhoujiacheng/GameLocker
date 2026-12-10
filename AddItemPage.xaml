@@ -399,7 +399,7 @@
                             <Border x:Name="Fill" Width="40" Height="20" CornerRadius="10" Background="{StaticResource LauncherPageAccent}"
                                     Opacity="0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             <Ellipse x:Name="Knob" Width="14" Height="14" Fill="{StaticResource LauncherPageInk}"
-                                     HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,0,0">
+                                     HorizontalAlignment="Left" VerticalAlignment="Center" Margin="5,0,0,0">
                                 <Ellipse.RenderTransform>
                                     <CompositeTransform/>
                                 </Ellipse.RenderTransform>
@@ -1167,74 +1167,40 @@
                                                 </StackPanel>
                                             </Border>
                                         </StackPanel>
-                                        <!-- 性能监控小组件：悬浮条位置（小图示六选一）/ 大小 / 常开 / 配色 / 显示项目（仅监控编辑时显示） -->
+                                        <!-- 性能监控小组件：悬浮条样式 / 大小 / 常开 / 配色 / 显示项目（位置改为长按悬浮条自由拖动） -->
                                         <Grid x:Name="MonitorRow" RowSpacing="12" ColumnSpacing="12" Visibility="Collapsed">
                                             <Border Style="{StaticResource SectionCardStyle}">
                                                 <StackPanel Spacing="10">
                                                     <StackPanel Spacing="6">
-                                                        <TextBlock Text="监控条位置" Style="{StaticResource EditFieldLabelStyle}"/>
-                                                        <Grid x:Name="MonitorPositionGrid" Margin="0,2,0,0"
-                                                              ColumnSpacing="8" RowSpacing="8">
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="*"/>
-                                                                <ColumnDefinition Width="*"/>
-                                                                <ColumnDefinition Width="*"/>
-                                                            </Grid.ColumnDefinitions>
-                                                            <Grid.RowDefinitions>
-                                                                <RowDefinition Height="Auto"/>
-                                                                <RowDefinition Height="Auto"/>
-                                                            </Grid.RowDefinitions>
-
-                                                            <RadioButton x:Name="MonPosTopLeft" Grid.Row="0" Grid.Column="0" GroupName="MonitorPos"
-                                                                         Padding="4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" AutomationProperties.Name="左上">
-                                                                <Border Width="52" Height="34" CornerRadius="5" Background="{StaticResource LauncherPageSurface}"
-                                                                        BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
-                                                                    <Border Width="20" Height="5" CornerRadius="2.5" Background="{StaticResource LauncherPageAccent}"
-                                                                            HorizontalAlignment="Left" VerticalAlignment="Top" Margin="3"/>
-                                                                </Border>
+                                                        <TextBlock Text="监控条样式" Style="{StaticResource EditFieldLabelStyle}"/>
+                                                        <Grid x:Name="MonitorLayoutGrid" ColumnDefinitions="*,*" ColumnSpacing="8" Margin="0,2,0,0">
+                                                            <RadioButton x:Name="MonLayoutHorizontal" Grid.Column="0" GroupName="MonitorLayout"
+                                                                         Padding="10,7" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                                                         IsChecked="True" AutomationProperties.Name="横向条">
+                                                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                                    <Border Width="38" Height="26" CornerRadius="4" Background="{StaticResource LauncherPageSurface}"
+                                                                            BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
+                                                                        <Border Width="22" Height="5" CornerRadius="2.5" Background="{StaticResource LauncherPageAccent}"
+                                                                                HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,3,0,0"/>
+                                                                    </Border>
+                                                                    <TextBlock Text="横向条" FontSize="14" VerticalAlignment="Center"/>
+                                                                </StackPanel>
                                                             </RadioButton>
-                                                            <RadioButton x:Name="MonPosTopCenter" Grid.Row="0" Grid.Column="1" GroupName="MonitorPos"
-                                                                         Padding="4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" AutomationProperties.Name="上居中">
-                                                                <Border Width="52" Height="34" CornerRadius="5" Background="{StaticResource LauncherPageSurface}"
-                                                                        BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
-                                                                    <Border Width="20" Height="5" CornerRadius="2.5" Background="{StaticResource LauncherPageAccent}"
-                                                                            HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,3,0,0"/>
-                                                                </Border>
-                                                            </RadioButton>
-                                                            <RadioButton x:Name="MonPosTopRight" Grid.Row="0" Grid.Column="2" GroupName="MonitorPos"
-                                                                         Padding="4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" AutomationProperties.Name="右上">
-                                                                <Border Width="52" Height="34" CornerRadius="5" Background="{StaticResource LauncherPageSurface}"
-                                                                        BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
-                                                                    <Border Width="20" Height="5" CornerRadius="2.5" Background="{StaticResource LauncherPageAccent}"
-                                                                            HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,3,3,0"/>
-                                                                </Border>
-                                                            </RadioButton>
-
-                                                            <RadioButton x:Name="MonPosBottomLeft" Grid.Row="1" Grid.Column="0" GroupName="MonitorPos"
-                                                                         Padding="4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" AutomationProperties.Name="左下">
-                                                                <Border Width="52" Height="34" CornerRadius="5" Background="{StaticResource LauncherPageSurface}"
-                                                                        BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
-                                                                    <Border Width="20" Height="5" CornerRadius="2.5" Background="{StaticResource LauncherPageAccent}"
-                                                                            HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="3,0,0,3"/>
-                                                                </Border>
-                                                            </RadioButton>
-                                                            <RadioButton x:Name="MonPosBottomCenter" Grid.Row="1" Grid.Column="1" GroupName="MonitorPos"
-                                                                         Padding="4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" AutomationProperties.Name="下居中">
-                                                                <Border Width="52" Height="34" CornerRadius="5" Background="{StaticResource LauncherPageSurface}"
-                                                                        BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
-                                                                    <Border Width="20" Height="5" CornerRadius="2.5" Background="{StaticResource LauncherPageAccent}"
-                                                                            HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,3"/>
-                                                                </Border>
-                                                            </RadioButton>
-                                                            <RadioButton x:Name="MonPosBottomRight" Grid.Row="1" Grid.Column="2" GroupName="MonitorPos"
-                                                                         Padding="4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" AutomationProperties.Name="右下">
-                                                                <Border Width="52" Height="34" CornerRadius="5" Background="{StaticResource LauncherPageSurface}"
-                                                                        BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
-                                                                    <Border Width="20" Height="5" CornerRadius="2.5" Background="{StaticResource LauncherPageAccent}"
-                                                                            HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,3,3"/>
-                                                                </Border>
+                                                            <RadioButton x:Name="MonLayoutVertical" Grid.Column="1" GroupName="MonitorLayout"
+                                                                         Padding="10,7" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                                                         AutomationProperties.Name="竖向栏">
+                                                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                                    <Border Width="38" Height="26" CornerRadius="4" Background="{StaticResource LauncherPageSurface}"
+                                                                            BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
+                                                                        <Border Width="9" Height="17" CornerRadius="2.5" Background="{StaticResource LauncherPageAccent}"
+                                                                                HorizontalAlignment="Left" VerticalAlignment="Top" Margin="3,3,0,0"/>
+                                                                    </Border>
+                                                                    <TextBlock Text="竖向栏" FontSize="14" VerticalAlignment="Center"/>
+                                                                </StackPanel>
                                                             </RadioButton>
                                                         </Grid>
+                                                        <TextBlock Text="长按悬浮条进入拖动状态，5 秒无操作或点击别处自动保存位置"
+                                                                   FontSize="12" Opacity="0.72" TextWrapping="Wrap" Margin="0,2,0,0"/>
                                                     </StackPanel>
                                                     <Grid ColumnSpacing="8" ColumnDefinitions="*,*">
                                                         <Border Style="{StaticResource MonitorControlCardStyle}">
@@ -1253,12 +1219,30 @@
                                                             </StackPanel>
                                                         </Border>
                                                         <Border x:Name="MonAlwaysOnCard" Grid.Column="1"
-                                                                Style="{StaticResource MonitorControlCardStyle}" Tapped="OnWidgetToggleCardTapped">
+                                                                Style="{StaticResource MonitorControlCardStyle}" Padding="11,9,11,8"
+                                                                Tapped="OnWidgetToggleCardTapped">
                                                             <StackPanel Spacing="6">
-                                                                <TextBlock Text="监控条常开" Style="{StaticResource EditFieldLabelStyle}"/>
-                                                                <ToggleSwitch x:Name="MonAlwaysOnToggle" MinHeight="36" HorizontalAlignment="Center"
-                                                                              Style="{StaticResource PerfSeparateToggleStyle}" IsHitTestVisible="False"
-                                                                              AutomationProperties.Name="监控条常开"/>
+                                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                                    <TextBlock Text="监控条常开" Style="{StaticResource EditFieldLabelStyle}" VerticalAlignment="Center"/>
+                                                                    <Border x:Name="MonAlwaysOnBadge" Grid.Column="1" CornerRadius="9" Padding="6,1.5"
+                                                                            Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                                                            VerticalAlignment="Center">
+                                                                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                                            <Ellipse x:Name="MonAlwaysOnDot" Width="5.5" Height="5.5" Fill="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center"/>
+                                                                            <TextBlock x:Name="MonAlwaysOnBadgeText" Text="已关闭" FontSize="11" FontWeight="SemiBold"
+                                                                                       Foreground="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center"/>
+                                                                        </StackPanel>
+                                                                    </Border>
+                                                                </Grid>
+                                                                <Grid MinHeight="36" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                                    <TextBlock x:Name="MonAlwaysOnDescText" Text="仅前台/游戏显示" FontSize="12.5"
+                                                                               Foreground="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center"
+                                                                               TextTrimming="CharacterEllipsis"/>
+                                                                    <ToggleSwitch x:Name="MonAlwaysOnToggle" Grid.Column="1" MinWidth="0" MinHeight="28"
+                                                                                  HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                                                  Style="{StaticResource PerfSeparateToggleStyle}" IsHitTestVisible="False"
+                                                                                  AutomationProperties.Name="监控条常开"/>
+                                                                </Grid>
                                                             </StackPanel>
                                                         </Border>
                                                     </Grid>
@@ -1266,7 +1250,7 @@
                                             </Border>
                                             <Border Style="{StaticResource SectionCardStyle}">
                                                 <StackPanel Spacing="10">
-                                                    <TextBlock Text="监控条颜色" Style="{StaticResource SectionTitleStyle}"/>
+                                                    <TextBlock Text="监控条主题" Style="{StaticResource SectionTitleStyle}"/>
                                                     <Grid x:Name="MonitorColorsGrid" ColumnSpacing="8" RowSpacing="8" Margin="0,2,0,0">
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="*"/>
@@ -1277,82 +1261,150 @@
                                                             <RowDefinition Height="Auto"/>
                                                             <RowDefinition Height="Auto"/>
                                                         </Grid.RowDefinitions>
+
+                                                        <!-- 1. 暗玻旗舰（深色磨砂玻璃胶囊） -->
                                                         <RadioButton x:Name="MonColorDefault" Grid.Row="0" Grid.Column="0"
-                                                                     GroupName="MonitorColor" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="10,7" IsChecked="True">
-                                                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                                                <StackPanel Orientation="Horizontal" Spacing="3">
-                                                                    <Ellipse Width="10" Height="10" Fill="#6FE3A0"/>
-                                                                    <Ellipse Width="10" Height="10" Fill="#6BB6FF"/>
-                                                                    <Ellipse Width="10" Height="10" Fill="#A99BFF"/>
-                                                                    <Ellipse Width="10" Height="10" Fill="#FFC46B"/>
-                                                                    <Ellipse Width="10" Height="10" Fill="#6FE0D8"/>
+                                                                     GroupName="MonitorColor" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="9,7" IsChecked="True"
+                                                                     AutomationProperties.Name="暗玻旗舰">
+                                                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                                <Border Width="36" Height="24" CornerRadius="7" Background="#161D2A" BorderBrush="#4CFFFFFF" BorderThickness="1" Padding="3">
+                                                                    <Grid ColumnDefinitions="*,*" ColumnSpacing="2">
+                                                                        <Border Grid.Column="0" CornerRadius="3" Background="#2868E69E" BorderBrush="#68E69E" BorderThickness="0.8"/>
+                                                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                                            <Border Height="3" CornerRadius="1.5" Background="#6BB8FF"/>
+                                                                            <Border Height="3" CornerRadius="1.5" Background="#B099FF"/>
+                                                                            <Border Height="2" CornerRadius="1" Background="#FFC062"/>
+                                                                        </StackPanel>
+                                                                    </Grid>
+                                                                </Border>
+                                                                <StackPanel Spacing="1" VerticalAlignment="Center">
+                                                                    <TextBlock Text="暗玻旗舰" FontSize="13.5" FontWeight="SemiBold"/>
+                                                                    <TextBlock Text="深色磨砂" FontSize="11" Opacity="0.68"/>
                                                                 </StackPanel>
-                                                                <TextBlock Text="默认" FontSize="14" VerticalAlignment="Center"/>
                                                             </StackPanel>
                                                         </RadioButton>
+
+                                                        <!-- 2. 赛博机甲（切角霓虹 + LED 分段） -->
                                                         <RadioButton x:Name="MonColorNeon" Grid.Row="0" Grid.Column="1"
-                                                                     GroupName="MonitorColor" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="12,8">
-                                                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                                                <StackPanel Orientation="Horizontal" Spacing="3">
-                                                                    <Ellipse Width="10" Height="10" Fill="#FF5C8A"/>
-                                                                    <Ellipse Width="10" Height="10" Fill="#4CFFD5"/>
-                                                                    <Ellipse Width="10" Height="10" Fill="#B983FF"/>
-                                                                    <Ellipse Width="10" Height="10" Fill="#FF8C42"/>
-                                                                    <Ellipse Width="10" Height="10" Fill="#4CC2FF"/>
+                                                                     GroupName="MonitorColor" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="9,7"
+                                                                     AutomationProperties.Name="赛博机甲">
+                                                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                                <Border Width="36" Height="24" CornerRadius="2" Background="#0D061D" BorderBrush="#00F5D4" BorderThickness="1.2" Padding="3">
+                                                                    <Grid RowDefinitions="*,Auto" RowSpacing="2">
+                                                                        <Grid ColumnDefinitions="*,*" ColumnSpacing="2">
+                                                                            <Border Grid.Column="0" Background="#40FF2E88" BorderBrush="#FF2E88" BorderThickness="0.8"/>
+                                                                            <Border Grid.Column="1" Background="#3000F5D4" BorderBrush="#C77DFF" BorderThickness="0.8"/>
+                                                                        </Grid>
+                                                                        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="2">
+                                                                            <Border Width="5" Height="2.5" Background="#FF2E88"/>
+                                                                            <Border Width="5" Height="2.5" Background="#00F5D4"/>
+                                                                            <Border Width="5" Height="2.5" Background="#FFE600"/>
+                                                                            <Border Width="5" Height="2.5" Background="#C77DFF"/>
+                                                                        </StackPanel>
+                                                                    </Grid>
+                                                                </Border>
+                                                                <StackPanel Spacing="1" VerticalAlignment="Center">
+                                                                    <TextBlock Text="赛博机甲" FontSize="13.5" FontWeight="SemiBold"/>
+                                                                    <TextBlock Text="切角霓虹" FontSize="11" Opacity="0.68"/>
                                                                 </StackPanel>
-                                                                <TextBlock Text="霓虹" FontSize="14" VerticalAlignment="Center"/>
                                                             </StackPanel>
                                                         </RadioButton>
+
+                                                        <!-- 3. 白瓷浅雾（浅色亮面瓷白） -->
                                                         <RadioButton x:Name="MonColorIce" Grid.Row="0" Grid.Column="2"
-                                                                     GroupName="MonitorColor" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="12,8">
-                                                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                                                <StackPanel Orientation="Horizontal" Spacing="3">
-                                                                    <Ellipse Width="10" Height="10" Fill="#7FE7FF"/>
-                                                                    <Ellipse Width="10" Height="10" Fill="#6BB6FF"/>
-                                                                    <Ellipse Width="10" Height="10" Fill="#8FB3FF"/>
-                                                                    <Ellipse Width="10" Height="10" Fill="#9BE0FF"/>
-                                                                    <Ellipse Width="10" Height="10" Fill="#6FE0D8"/>
+                                                                     GroupName="MonitorColor" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="9,7"
+                                                                     AutomationProperties.Name="白瓷浅雾">
+                                                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                                <Border Width="36" Height="24" CornerRadius="7" Background="#EEF4FC" BorderBrush="#CBD8E8" BorderThickness="1" Padding="3">
+                                                                    <Grid ColumnDefinitions="*,*" ColumnSpacing="2">
+                                                                        <Border Grid.Column="0" CornerRadius="3" Background="#FFFFFF" BorderBrush="#33059669" BorderThickness="0.8">
+                                                                            <Border Width="3" Height="10" CornerRadius="1.5" Background="#059669" HorizontalAlignment="Left" Margin="2,0,0,0"/>
+                                                                        </Border>
+                                                                        <Border Grid.Column="1" CornerRadius="3" Background="#FFFFFF" Padding="2">
+                                                                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                                                                <Border Height="2.5" CornerRadius="1" Background="#2563EB"/>
+                                                                                <Border Height="2.5" CornerRadius="1" Background="#0F172A"/>
+                                                                            </StackPanel>
+                                                                        </Border>
+                                                                    </Grid>
+                                                                </Border>
+                                                                <StackPanel Spacing="1" VerticalAlignment="Center">
+                                                                    <TextBlock Text="白瓷浅雾" FontSize="13.5" FontWeight="SemiBold"/>
+                                                                    <TextBlock Text="浅色亮面" FontSize="11" Opacity="0.68"/>
                                                                 </StackPanel>
-                                                                <TextBlock Text="冰蓝" FontSize="14" VerticalAlignment="Center"/>
                                                             </StackPanel>
                                                         </RadioButton>
+
+                                                        <!-- 4. 极速仪表（碳纤竞速 + 红金转速条） -->
                                                         <RadioButton x:Name="MonColorSunset" Grid.Row="1" Grid.Column="0"
-                                                                     GroupName="MonitorColor" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="12,8">
-                                                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                                                <StackPanel Orientation="Horizontal" Spacing="3">
-                                                                    <Ellipse Width="10" Height="10" Fill="#FFD166"/>
-                                                                    <Ellipse Width="10" Height="10" Fill="#FFB86B"/>
-                                                                    <Ellipse Width="10" Height="10" Fill="#FF8C42"/>
-                                                                    <Ellipse Width="10" Height="10" Fill="#FFE0A3"/>
-                                                                    <Ellipse Width="10" Height="10" Fill="#FFA07A"/>
+                                                                     GroupName="MonitorColor" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="9,7"
+                                                                     AutomationProperties.Name="极速仪表">
+                                                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                                <Border Width="36" Height="24" CornerRadius="3" Background="#171413" BorderBrush="#FF6B2B" BorderThickness="1" Padding="0">
+                                                                    <Grid RowDefinitions="3,*,4">
+                                                                        <Border Grid.Row="0" Background="#FF453A"/>
+                                                                        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center" HorizontalAlignment="Center">
+                                                                            <Border Width="8" Height="7" CornerRadius="1" Background="#FFD60A"/>
+                                                                            <Border Width="14" Height="4" CornerRadius="1" Background="#FF9F0A" VerticalAlignment="Center"/>
+                                                                        </StackPanel>
+                                                                        <Grid Grid.Row="2" ColumnDefinitions="*,*,*" Margin="3,0,3,2" ColumnSpacing="1">
+                                                                            <Border Grid.Column="0" Background="#34C759"/>
+                                                                            <Border Grid.Column="1" Background="#FFD60A"/>
+                                                                            <Border Grid.Column="2" Background="#FF453A"/>
+                                                                        </Grid>
+                                                                    </Grid>
+                                                                </Border>
+                                                                <StackPanel Spacing="1" VerticalAlignment="Center">
+                                                                    <TextBlock Text="极速仪表" FontSize="13.5" FontWeight="SemiBold"/>
+                                                                    <TextBlock Text="碳纤竞速" FontSize="11" Opacity="0.68"/>
                                                                 </StackPanel>
-                                                                <TextBlock Text="暖阳" FontSize="14" VerticalAlignment="Center"/>
                                                             </StackPanel>
                                                         </RadioButton>
-                                                        <RadioButton x:Name="MonColorMono" Grid.Row="1" Grid.Column="1"
-                                                                     GroupName="MonitorColor" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="12,8">
-                                                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                                                <StackPanel Orientation="Horizontal" Spacing="3">
-                                                                    <Ellipse Width="10" Height="10" Fill="#FFFFFF"/>
-                                                                    <Ellipse Width="10" Height="10" Fill="#E6E6E6"/>
-                                                                    <Ellipse Width="10" Height="10" Fill="#FFFFFF"/>
-                                                                    <Ellipse Width="10" Height="10" Fill="#E6E6E6"/>
-                                                                    <Ellipse Width="10" Height="10" Fill="#FFFFFF"/>
+
+                                                        <!-- 5. 复古终端（绿屏 CRT + 等宽像素） -->
+                                                        <RadioButton x:Name="MonColorAurora" Grid.Row="1" Grid.Column="1"
+                                                                     GroupName="MonitorColor" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="9,7"
+                                                                     AutomationProperties.Name="复古终端">
+                                                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                                <Border Width="36" Height="24" CornerRadius="1" Background="#031107" BorderBrush="#3CFF78" BorderThickness="1.2" Padding="2">
+                                                                    <Border BorderBrush="#663CFF78" BorderThickness="0.7" Padding="2">
+                                                                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                                                                            <TextBlock Text="&gt;_60" FontFamily="Consolas" FontSize="8.5" FontWeight="Bold" Foreground="#3CFF78" LineHeight="9"/>
+                                                                            <StackPanel Orientation="Horizontal" Spacing="1.5">
+                                                                                <Border Width="4" Height="2.5" Background="#3CFF78"/>
+                                                                                <Border Width="4" Height="2.5" Background="#3CFF78"/>
+                                                                                <Border Width="4" Height="2.5" Background="#80FF44"/>
+                                                                                <Border Width="4" Height="2.5" Background="#333CFF78"/>
+                                                                            </StackPanel>
+                                                                        </StackPanel>
+                                                                    </Border>
+                                                                </Border>
+                                                                <StackPanel Spacing="1" VerticalAlignment="Center">
+                                                                    <TextBlock Text="复古终端" FontSize="13.5" FontWeight="SemiBold"/>
+                                                                    <TextBlock Text="绿屏像素" FontSize="11" Opacity="0.68"/>
                                                                 </StackPanel>
-                                                                <TextBlock Text="单色" FontSize="14" VerticalAlignment="Center"/>
                                                             </StackPanel>
                                                         </RadioButton>
-                                                        <RadioButton x:Name="MonColorAurora" Grid.Row="1" Grid.Column="2"
-                                                                     GroupName="MonitorColor" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="12,8">
-                                                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                                                <StackPanel Orientation="Horizontal" Spacing="3">
-                                                                    <Ellipse Width="10" Height="10" Fill="#7CF2C6"/>
-                                                                    <Ellipse Width="10" Height="10" Fill="#6FA8FF"/>
-                                                                    <Ellipse Width="10" Height="10" Fill="#A48CFF"/>
-                                                                    <Ellipse Width="10" Height="10" Fill="#FF8AD4"/>
-                                                                    <Ellipse Width="10" Height="10" Fill="#8FE9FF"/>
+
+                                                        <!-- 6. 隐形极简（高透无框电竞 HUD） -->
+                                                        <RadioButton x:Name="MonColorMono" Grid.Row="1" Grid.Column="2"
+                                                                     GroupName="MonitorColor" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="9,7"
+                                                                     AutomationProperties.Name="隐形极简">
+                                                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                                <Border Width="36" Height="24" CornerRadius="6" Background="#5510141C" BorderBrush="#38FFFFFF" BorderThickness="0.8" Padding="3">
+                                                                    <StackPanel Spacing="3" VerticalAlignment="Center">
+                                                                        <StackPanel Orientation="Horizontal" Spacing="3" HorizontalAlignment="Center">
+                                                                            <Border Width="9" Height="4" CornerRadius="1" Background="#F5FFFFFF"/>
+                                                                            <Border Width="1" Height="6" Background="#55FFFFFF"/>
+                                                                            <Border Width="11" Height="4" CornerRadius="1" Background="#CCFFFFFF"/>
+                                                                        </StackPanel>
+                                                                        <Border Height="1.5" Background="#88FFFFFF" Margin="2,0"/>
+                                                                    </StackPanel>
+                                                                </Border>
+                                                                <StackPanel Spacing="1" VerticalAlignment="Center">
+                                                                    <TextBlock Text="隐形极简" FontSize="13.5" FontWeight="SemiBold"/>
+                                                                    <TextBlock Text="半透无框" FontSize="11" Opacity="0.68"/>
                                                                 </StackPanel>
-                                                                <TextBlock Text="极光" FontSize="14" VerticalAlignment="Center"/>
                                                             </StackPanel>
                                                         </RadioButton>
                                                     </Grid>

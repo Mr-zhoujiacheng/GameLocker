@@ -54,6 +54,12 @@ public sealed partial class GameLibraryPage : Page
     private CancellationTokenSource? _mediaCts;
     private bool _hasPendingSummon;
     private nint _pendingSummonForeground;
+    private string _statusMessage = "";
+    private bool _statusToastActive;
+    private bool _statusIsWarning;
+    private bool _statusIsSuccess;
+    private bool _restoreDetailNavAfterToast;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _statusToastTimer;
 
     public GameLibraryPage()
     {
@@ -100,10 +106,7 @@ public sealed partial class GameLibraryPage : Page
         GameLibrarySessions.SaveBackupsChanged -= OnGameSaveBackupsChanged;
         GameLibrarySessions.SaveBackupsChanged += OnGameSaveBackupsChanged;
         Reload();
-        GameLibraryScraper.Enqueue(_games, () => DispatcherQueue.TryEnqueue(() =>
-        {
-            if (App.Main?.IsCurrentPage(this) == true) Reload();
-        }));
+        GameLibraryScraper.Enqueue(_games, () => DispatcherQueue.TryEnqueue(OnScrapeUpdated));
         ApplyThemeVisuals(SettingsService.Current.TileTheme);
         if (_hasPendingSummon)
         {
@@ -137,6 +140,10 @@ public sealed partial class GameLibraryPage : Page
         _activeSaveSettingsControl?.CancelPendingOperations();
         _activePerformanceControl?.SetActive(false);
         StopDetailRunStateMonitor();
+        _statusToastTimer?.Stop();
+        _statusToastActive = false;
+        _statusMessage = "";
+        _restoreDetailNavAfterToast = false;
     }
 
     private void OnGameSaveBackupsChanged(Guid gameId)
@@ -157,6 +164,29 @@ public sealed partial class GameLibraryPage : Page
             Reload();
             if (_game?.Id == gameId && _dialog is null && !_saveSettingsOpen && CurrentDetailCardId == GameLibraryCardIds.Overview) RefreshDetailContent();
         });
+    }
+
+    private void OnScrapeUpdated()
+    {
+        if (App.Main?.IsCurrentPage(this) != true) return;
+        var previousDisplayName = _game?.DisplayName;
+        var previousCover = _game?.CoverPath;
+        var previousHero = _game?.HeroPath;
+        var previousDesc = _game?.Metadata?.Description;
+        Reload();
+        if (_game is { } current
+            && _dialog is null
+            && !_saveSettingsOpen
+            && !_optiSettingsOpen
+            && !_gamepadMapEditorOpen
+            && CurrentDetailCardId == GameLibraryCardIds.Overview
+            && (!string.Equals(previousDisplayName, current.DisplayName, StringComparison.Ordinal)
+                || !string.Equals(previousCover, current.CoverPath, StringComparison.Ordinal)
+                || !string.Equals(previousHero, current.HeroPath, StringComparison.Ordinal)
+                || !string.Equals(previousDesc, current.Metadata?.Description, StringComparison.Ordinal)))
+        {
+            RefreshDetailContent();
+        }
     }
 
     private void Reload()
@@ -200,8 +230,7 @@ public sealed partial class GameLibraryPage : Page
         }
         finally { _refreshingLibrary = false; }
 
-        LibraryHintBar.Visibility = visible.Count > 0 && !SettingsService.Current.TabletMode
-            ? Visibility.Visible : Visibility.Collapsed;
+        LibraryHintBar.Visibility = _game is null ? Visibility.Visible : Visibility.Collapsed;
         EmptyState.Visibility = visible.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (_game is null)
         {
@@ -307,6 +336,9 @@ public sealed partial class GameLibraryPage : Page
     private void SyncCoverVisuals(Grid cover)
     {
         if (cover.DataContext is not GameLibraryEntry game) return;
+        AutomationProperties.SetName(cover, game.DisplayName);
+        if (cover.FindName("CardTitleText") is TextBlock cardTitle)
+            cardTitle.Text = game.DisplayName;
         if (cover.FindName("PosterImage") is Image poster)
         {
             var bmp = GameLibraryMediaCache.GetOrCreateBitmap(game.CoverPath, decodePixelWidth: 360);
@@ -402,6 +434,7 @@ public sealed partial class GameLibraryPage : Page
     private void OpenGame(GameLibraryEntry game, bool animate = true)
     {
         StopSpotlightVideo();
+        _restoreDetailNavAfterToast = false;
         _selectedId = game.Id;
         GameGrid.SelectedItem = game;
         _game = game;
@@ -425,6 +458,7 @@ public sealed partial class GameLibraryPage : Page
         }
         EnsureHeroWallpaper(game);
         EnsureMetadataDetails(game);
+        UpdateLibraryStatusVisibility();
     }
 
     private void EnsureHeroWallpaper(GameLibraryEntry game)
@@ -1182,7 +1216,7 @@ public sealed partial class GameLibraryPage : Page
         TextBlock? heroAchievementText)
     {
         var section = new StackPanel { Spacing = 8 };
-        section.Children.Add(CreateSectionHeader("游戏成就"));
+        section.Children.Add(CreateSectionHeader("游戏成就", "\uE734"));
 
         var achievementsHost = new StackPanel { Spacing = 8 };
         section.Children.Add(achievementsHost);
@@ -1734,7 +1768,7 @@ public sealed partial class GameLibraryPage : Page
 
         var dialog = new ContentDialog
         {
-            Title = $"{game.DisplayName} · 成就 ({summary.UnlockedCount}/{summary.TotalCount})",
+            Title = CreateDialogHeader(game.DisplayName, $"已解锁 {summary.UnlockedCount} / {summary.TotalCount} 个平台成就", "\uE735"),
             Content = root,
             CloseButtonText = "关闭"
         };
@@ -1767,7 +1801,7 @@ public sealed partial class GameLibraryPage : Page
     private void BuildNewsSection(StackPanel parent, GameLibraryEntry game)
     {
         var section = new StackPanel { Spacing = 8 };
-        section.Children.Add(CreateSectionHeader("游戏新闻"));
+        section.Children.Add(CreateSectionHeader("游戏新闻", "\uE789"));
 
         var newsHost = new StackPanel { Spacing = 8 };
         section.Children.Add(newsHost);
@@ -1782,9 +1816,11 @@ public sealed partial class GameLibraryPage : Page
     private async Task LoadNewsAsync(GameLibraryEntry game, StackPanel host, bool forceRefresh)
     {
         CancelNewsFetch();
-        var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        _newsCts = cts;
-        var token = cts.Token;
+        var cancelCts = new CancellationTokenSource();
+        _newsCts = cancelCts;
+        var cancelToken = cancelCts.Token;
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancelToken);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(22));
 
         host.Children.Clear();
         host.Children.Add(CreateDetailCard(new StackPanel
@@ -1800,14 +1836,14 @@ public sealed partial class GameLibraryPage : Page
 
         try
         {
-            var items = await GameLibraryNewsService.FetchAsync(game, token, forceRefresh);
-            if (token.IsCancellationRequested || _game?.Id != game.Id) return;
+            var items = await GameLibraryNewsService.FetchAsync(game, timeoutCts.Token, forceRefresh);
+            if (cancelToken.IsCancellationRequested || _game?.Id != game.Id) return;
             RenderNewsList(host, game, items);
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (cancelToken.IsCancellationRequested) { }
         catch (Exception error)
         {
-            if (_game?.Id != game.Id) return;
+            if (cancelToken.IsCancellationRequested || _game?.Id != game.Id) return;
             DebugLog.Write($"[游戏新闻] 加载失败：{error.Message}");
             RenderNewsList(host, game, []);
         }
@@ -2058,7 +2094,7 @@ public sealed partial class GameLibraryPage : Page
 
         var dialog = new ContentDialog
         {
-            Title = item.Title,
+            Title = CreateDialogHeader(item.Title, item.Source, "\uE946"),
             Content = root,
             CloseButtonText = "关闭"
         };
@@ -2115,7 +2151,7 @@ public sealed partial class GameLibraryPage : Page
         var titleRow = new Grid { ColumnSpacing = 8 };
         titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        titleRow.Children.Add(CreateSectionHeader("关于这款游戏"));
+        titleRow.Children.Add(CreateSectionHeader("关于这款游戏", "\uE946"));
 
         var previewHint = new TextBlock
         {
@@ -2251,7 +2287,7 @@ public sealed partial class GameLibraryPage : Page
 
         await ShowDialogAsync(new ContentDialog
         {
-            Title = $"关于 {game.DisplayName}",
+            Title = CreateDialogHeader(game.DisplayName, "游戏详情与本地统计", "\uE7FC"),
             Content = root,
             CloseButtonText = "关闭"
         });
@@ -2313,7 +2349,7 @@ public sealed partial class GameLibraryPage : Page
     {
         var section = new StackPanel { Spacing = 8 };
         var header = new Grid();
-        header.Children.Add(CreateSectionHeader("游戏截图"));
+        header.Children.Add(CreateSectionHeader("游戏截图", "\uEB9F"));
 
         var openFolderBtn = new Button
         {
@@ -2604,7 +2640,7 @@ public sealed partial class GameLibraryPage : Page
 
         await ShowDialogAsync(new ContentDialog
         {
-            Title = $"{game.DisplayName} · 截图预览",
+            Title = CreateDialogHeader(game.DisplayName, $"截图预览 · 共 {imageItems.Count} 张", "\uEB9F"),
             Content = root,
             CloseButtonText = "关闭"
         });
@@ -2625,25 +2661,45 @@ public sealed partial class GameLibraryPage : Page
     {
         if (_dialog is not null || XamlRoot is null) return;
 
+        var theme = SettingsService.Current.TileTheme;
+        var cardRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 10));
+        var pillRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 6));
         Func<Task>? nextAction = null;
-        var stack = new StackPanel { Spacing = 10, MinWidth = 300 };
+        var stack = new StackPanel { Spacing = 10, MinWidth = DialogContentWidth };
 
-        // 启动入口状态与路径
-        var targetTop = new Grid();
-        targetTop.Children.Add(new TextBlock
+        // 启动入口状态与路径卡
+        var targetTop = new Grid { ColumnSpacing = 8 };
+        targetTop.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        targetTop.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        targetTop.Children.Add(new StackPanel
         {
-            Text = "启动入口",
-            FontSize = 11.5,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = LauncherPageTheme.MutedInk,
-            VerticalAlignment = VerticalAlignment.Center
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new FontIcon
+                {
+                    Glyph = "\uE71B",
+                    FontSize = 12,
+                    Foreground = game.IsAvailable ? LauncherPageTheme.Accent : LauncherPageTheme.Warning,
+                    VerticalAlignment = VerticalAlignment.Center
+                },
+                new TextBlock
+                {
+                    Text = "启动入口",
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = LauncherPageTheme.Ink,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            }
         });
-        targetTop.Children.Add(new Border
+        var availBadge = new Border
         {
-            HorizontalAlignment = HorizontalAlignment.Right,
-            CornerRadius = new CornerRadius(5),
-            Padding = new Thickness(7, 1.5, 7, 1.5),
-            Background = LauncherPageTheme.Surface,
+            CornerRadius = pillRadius,
+            Padding = new Thickness(8, 2, 8, 2),
+            Background = LauncherPageTheme.Card,
             BorderThickness = new Thickness(1),
             BorderBrush = game.IsAvailable ? LauncherPageTheme.Success : LauncherPageTheme.Warning,
             Child = new TextBlock
@@ -2653,43 +2709,61 @@ public sealed partial class GameLibraryPage : Page
                 FontWeight = FontWeights.SemiBold,
                 Foreground = game.IsAvailable ? LauncherPageTheme.Success : LauncherPageTheme.Warning
             }
-        });
-        stack.Children.Add(new Border
+        };
+        Grid.SetColumn(availBadge, 1);
+        targetTop.Children.Add(availBadge);
+
+        var targetCardBody = new StackPanel
         {
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(11, 8, 11, 8),
-            Background = LauncherPageTheme.Surface,
-            BorderBrush = LauncherPageTheme.Border,
-            BorderThickness = new Thickness(1),
-            Child = new StackPanel
+            Spacing = 6,
+            Children =
             {
-                Spacing = 4,
-                Children =
+                targetTop,
+                new Border
                 {
-                    targetTop,
-                    new TextBlock
+                    CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 7)),
+                    Padding = new Thickness(9, 6, 9, 6),
+                    Background = LauncherPageTheme.Card,
+                    BorderBrush = LauncherPageTheme.Border,
+                    BorderThickness = new Thickness(1),
+                    Child = new TextBlock
                     {
                         Text = game.Target,
                         FontSize = 11.5,
                         TextWrapping = TextWrapping.Wrap,
                         IsTextSelectionEnabled = true,
-                        Foreground = LauncherPageTheme.Ink
+                        Foreground = LauncherPageTheme.MutedInk
                     }
                 }
             }
+        };
+        if (!string.IsNullOrWhiteSpace(game.Arguments) || !string.IsNullOrWhiteSpace(game.WorkingDirectory))
+        {
+            var extraRow = new GameLibraryWrapPanel();
+            if (!string.IsNullOrWhiteSpace(game.Arguments))
+                extraRow.Children.Add(CreateQuickInfoChip("\uE756", $"参数：{game.Arguments}"));
+            if (!string.IsNullOrWhiteSpace(game.WorkingDirectory))
+                extraRow.Children.Add(CreateQuickInfoChip("\uE8B7", $"目录：{Path.GetFileName(Path.TrimEndingDirectorySeparator(game.WorkingDirectory))}"));
+            targetCardBody.Children.Add(extraRow);
+        }
+        stack.Children.Add(new Border
+        {
+            CornerRadius = cardRadius,
+            Padding = new Thickness(12, 10, 12, 10),
+            Background = LauncherPageTheme.Surface,
+            BorderBrush = LauncherPageTheme.Border,
+            BorderThickness = new Thickness(1),
+            Child = targetCardBody
         });
 
         ContentDialog? dialog = null;
-        Button DialogAction(string label, string glyph, Func<Task> action)
-        {
-            var btn = SecondaryIconButton(label, glyph, () =>
+        Button DialogAction(string label, string subtitle, string glyph, Func<Task> action, bool danger = false) =>
+            CreateDialogActionTile(label, subtitle, glyph, () =>
             {
                 nextAction = action;
                 dialog?.Hide();
                 return Task.CompletedTask;
-            });
-            return btn;
-        }
+            }, danger: danger);
 
         var actionsGrid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
         actionsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -2698,17 +2772,17 @@ public sealed partial class GameLibraryPage : Page
         actionsGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         actionsGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        var items = new (string Label, string Glyph, Func<Task> Action)[]
+        var items = new (string Label, string Subtitle, string Glyph, Func<Task> Action)[]
         {
-            ("编辑游戏资料", "\uE70F", () => EditGameAsync(game)),
-            ("匹配资料壁纸", "\uE721", () => ScrapeManuallyAsync(game)),
-            ("选择背景壁纸", "\uE91B", () => PickHeroAsync(game)),
-            ("选择本地封面", "\uEB9F", () => PickCoverAsync(game)),
-            ("重新选择入口", "\uE8DA", () => RepairAsync(game))
+            ("编辑游戏资料", "名称、简介与启动项", "\uE70F", () => EditGameAsync(_games.Find(g => g.Id == game.Id) ?? game)),
+            ("匹配资料壁纸", "在线搜索海报与简介", "\uE721", () => ScrapeManuallyAsync(_games.Find(g => g.Id == game.Id) ?? game)),
+            ("选择背景壁纸", "自定义详情宽屏底图", "\uE91B", () => PickHeroAsync(_games.Find(g => g.Id == game.Id) ?? game)),
+            ("选择本地封面", "自定义卡片海报图", "\uEB9F", () => PickCoverAsync(_games.Find(g => g.Id == game.Id) ?? game)),
+            ("重新选择入口", "修复失效路径或更换启动程序", "\uE8DA", () => RepairAsync(_games.Find(g => g.Id == game.Id) ?? game))
         };
         for (var i = 0; i < items.Length; i++)
         {
-            var btn = DialogAction(items[i].Label, items[i].Glyph, items[i].Action);
+            var btn = DialogAction(items[i].Label, items[i].Subtitle, items[i].Glyph, items[i].Action);
             Grid.SetRow(btn, i / 2);
             Grid.SetColumn(btn, i % 2);
             if (i == items.Length - 1 && items.Length % 2 == 1) Grid.SetColumnSpan(btn, 2);
@@ -2716,18 +2790,15 @@ public sealed partial class GameLibraryPage : Page
         }
         stack.Children.Add(actionsGrid);
 
-        stack.Children.Add(new Border { Height = 1, Background = LauncherPageTheme.Border, Opacity = 0.35 });
-        stack.Children.Add(DangerActionButton("从仓库移除", "\uE74D", () =>
-        {
-            nextAction = () => RemoveAsync(game);
-            dialog?.Hide();
-            return Task.CompletedTask;
-        }));
+        stack.Children.Add(new Border { Height = 1, Background = LauncherPageTheme.Border, Opacity = 0.28, Margin = new Thickness(0, 2, 0, 2) });
+        stack.Children.Add(DialogAction("从仓库移除", "仅移除记录，保留本地游戏与存档", "\uE74D",
+            () => RemoveAsync(_games.Find(g => g.Id == game.Id) ?? game), danger: true));
 
+        var sourceTag = string.IsNullOrWhiteSpace(game.Platform) ? "本地游戏" : ShortPlatformLabel(game.Platform);
         dialog = new ContentDialog
         {
-            Title = "安装与管理",
-            Content = new ScrollViewer { Content = stack, MaxHeight = Math.Clamp(XamlRoot.Size.Height - 160, 180, 460) },
+            Title = CreateDialogHeader("安装与管理", $"{game.DisplayName} · {sourceTag}", "\uE713"),
+            Content = new ScrollViewer { Content = stack, MaxHeight = DialogMaxScrollHeight(168) },
             CloseButtonText = "关闭"
         };
 
@@ -2745,16 +2816,56 @@ public sealed partial class GameLibraryPage : Page
         Child = child
     };
 
-    private static StackPanel CreateSectionHeader(string title) => new()
+    private static StackPanel CreateSectionHeader(string title, string? glyph = null)
     {
-        Orientation = Orientation.Horizontal,
-        Spacing = 8,
-        Children =
+        var panel = new StackPanel
         {
-            new Border { Width = 3, Height = 14, CornerRadius = new CornerRadius(1.5), Background = LauncherPageTheme.Accent, VerticalAlignment = VerticalAlignment.Center },
-            new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = LauncherPageTheme.Ink, VerticalAlignment = VerticalAlignment.Center }
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        if (!string.IsNullOrWhiteSpace(glyph))
+        {
+            panel.Children.Add(new Border
+            {
+                Width = 22,
+                Height = 22,
+                CornerRadius = new CornerRadius(6),
+                Background = LauncherPageTheme.AccentTint,
+                BorderBrush = LauncherPageTheme.AccentBorder,
+                BorderThickness = new Thickness(1),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new FontIcon
+                {
+                    Glyph = glyph,
+                    FontSize = 11.5,
+                    Foreground = LauncherPageTheme.Accent,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            });
         }
-    };
+        else
+        {
+            panel.Children.Add(new Border
+            {
+                Width = 3,
+                Height = 14,
+                CornerRadius = new CornerRadius(1.5),
+                Background = LauncherPageTheme.Accent,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+        }
+        panel.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 13.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Ink,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        return panel;
+    }
 
     private static Grid CreateCardIconHeader(string title, string subtitle, string glyph)
     {
@@ -3010,6 +3121,58 @@ public sealed partial class GameLibraryPage : Page
         }
     }
 
+    internal bool IsInDetailView => _game is not null;
+
+    private uint? _hintPressPointerId;
+    private Point _hintPressOrigin;
+
+    private void OnDetailHintBarPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        var point = e.GetCurrentPoint(DetailActionHintBar);
+        if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse
+            && !point.Properties.IsLeftButtonPressed)
+            return;
+
+        _hintPressPointerId = e.Pointer.PointerId;
+        _hintPressOrigin = point.Position;
+        DetailHintContent.Opacity = 0.72;
+        DetailActionHintBar.CapturePointer(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void OnDetailHintBarPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (_hintPressPointerId != e.Pointer.PointerId) return;
+        _hintPressPointerId = null;
+        DetailHintContent.Opacity = 1.0;
+        DetailActionHintBar.ReleasePointerCapture(e.Pointer);
+        e.Handled = true;
+
+        var pos = e.GetCurrentPoint(DetailActionHintBar).Position;
+        var dx = pos.X - _hintPressOrigin.X;
+        var dy = pos.Y - _hintPressOrigin.Y;
+        var inside = pos.X >= -14 && pos.X <= DetailActionHintBar.ActualWidth + 14
+            && pos.Y >= -14 && pos.Y <= DetailActionHintBar.ActualHeight + 14;
+        if (!inside || (dx * dx + dy * dy) > 24 * 24) return;
+
+        if (_detailNavSwipedAt != long.MinValue && Environment.TickCount64 - _detailNavSwipedAt < 280) return;
+        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Back);
+        if (_game is not null)
+        {
+            if (_saveSettingsOpen) CloseSaveSettings();
+            if (_optiSettingsOpen) CloseOptiSettings();
+            if (_gamepadMapEditorOpen) CloseGamepadMapEditor();
+        }
+        GoBack();
+    }
+
+    private void OnHintBarPointerCanceled(object sender, PointerRoutedEventArgs e)
+    {
+        if (_hintPressPointerId != e.Pointer.PointerId) return;
+        _hintPressPointerId = null;
+        if (DetailHintContent is not null) DetailHintContent.Opacity = 1.0;
+    }
+
     internal void GoBack()
     {
         if (TryCloseOpenComboBox()) return;
@@ -3168,17 +3331,6 @@ public sealed partial class GameLibraryPage : Page
 
     private void ClearSearchClicked(object sender, RoutedEventArgs e) => CloseSearch();
 
-    private void SearchShortcutInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
-    {
-        if (IsCapturing || _game is not null || _dialog is not null)
-        {
-            args.Handled = false;
-            return;
-        }
-        args.Handled = true;
-        OpenSearch();
-    }
-
     private void OpenSearch()
     {
         if (_game is not null || _dialog is not null) return;
@@ -3261,30 +3413,74 @@ public sealed partial class GameLibraryPage : Page
 
     private async Task EditGameAsync(GameLibraryEntry game)
     {
-        var fields = new StackPanel { Spacing = 8 };
-        var name = new TextBox { Header = "游戏名称", Text = game.DisplayName };
-        var description = new TextBox { Header = "简介", Text = game.Description ?? "", TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, MinHeight = 70 };
-        fields.Children.Add(name);
-        fields.Children.Add(description);
-        var arguments = new TextBox { Header = "启动参数", Text = game.Arguments ?? "" };
-        var directory = new TextBox { Header = "工作目录", Text = game.WorkingDirectory ?? "" };
-        if (Path.GetExtension(game.Target).Equals(".exe", StringComparison.OrdinalIgnoreCase))
+        var isExe = Path.GetExtension(game.Target).Equals(".exe", StringComparison.OrdinalIgnoreCase);
+        var name = CreateDialogTextBox(game.DisplayName, "输入游戏显示名称…");
+        var description = CreateDialogTextBox(game.Description ?? "", "输入游戏简介或个人备注…", multiline: true, minHeight: 78);
+        var arguments = CreateDialogTextBox(game.Arguments ?? "", "例如：-fullscreen -dx11");
+        var directory = CreateDialogTextBox(game.WorkingDirectory ?? "", "留空则默认使用程序所在目录");
+
+        var basicStack = new StackPanel
         {
-            fields.Children.Add(arguments);
-            fields.Children.Add(directory);
+            Spacing = 10,
+            Children =
+            {
+                CreateDialogLabeledField("游戏名称", name, "留空恢复默认名"),
+                CreateDialogLabeledField("游戏简介", description, "选填")
+            }
+        };
+
+        var root = new StackPanel
+        {
+            Spacing = 10,
+            MinWidth = DialogContentWidth,
+            Children =
+            {
+                CreateDialogSectionCard("基础资料", "自定义展示名称与详情页简介", "\uE8A1", basicStack)
+            }
+        };
+
+        if (isExe)
+        {
+            var launchStack = new StackPanel
+            {
+                Spacing = 10,
+                Children =
+                {
+                    CreateDialogLabeledField("启动参数", arguments, "选填"),
+                    CreateDialogLabeledField("工作目录", directory, "选填")
+                }
+            };
+            root.Children.Add(CreateDialogSectionCard("启动选项", "仅对本地 .exe 启动入口生效", "\uE756", launchStack));
         }
-        if (await ShowDialogAsync("编辑游戏资料", fields, "保存") != ContentDialogResult.Primary) return;
+
+        var sourceTag = string.IsNullOrWhiteSpace(game.Platform) ? "本地游戏" : ShortPlatformLabel(game.Platform);
+        var dialog = new ContentDialog
+        {
+            Title = CreateDialogHeader("编辑游戏资料", $"{game.DisplayName} · {sourceTag}", "\uE70F"),
+            Content = new ScrollViewer { Content = root, MaxHeight = DialogMaxScrollHeight(168) },
+            PrimaryButtonText = "保存",
+            CloseButtonText = "取消"
+        };
+        if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary) return;
         await ChangeGame(game, current => current with
         {
             CustomName = name.Text.Trim() == current.DisplayName ? current.CustomName : Optional(name.Text),
             CustomDescription = description.Text == (current.Description ?? "") ? current.CustomDescription : description.Text,
-            Arguments = Optional(arguments.Text), WorkingDirectory = Optional(directory.Text)
+            Arguments = isExe ? Optional(arguments.Text) : current.Arguments,
+            WorkingDirectory = isExe ? Optional(directory.Text) : current.WorkingDirectory
         });
     }
 
     private async Task RemoveAsync(GameLibraryEntry game)
     {
-        if (await ShowDialogAsync("从仓库移除", Body($"移除「{game.DisplayName}」的仓库记录。游戏文件与存档会保留。"), "移除") != ContentDialogResult.Primary)
+        if (await ShowConfirmDialogAsync(
+                "从仓库移除",
+                $"确定移除「{game.DisplayName}」的游戏库记录？",
+                "移除",
+                subtitle: "不会影响硬盘中的游戏本体与存档",
+                glyph: "\uE74D",
+                tone: DialogTone.Danger,
+                detailNote: "仅移除 GameLocker 仓库条目，本地游戏文件与存档备份均会完整保留，可随时重新导入。") != ContentDialogResult.Primary)
             return;
         try { GameLibraryStore.Remove(game.Id); GoBack(); Reload(); GameLibrarySessions.Update(_games); FocusLibrary(); }
         catch (Exception error) { SetStatus(error.Message); }
@@ -3369,7 +3565,59 @@ public sealed partial class GameLibraryPage : Page
 
     private void SetStatus(string? value)
     {
-        StatusText.Text = value ?? "";
+        _statusToastTimer?.Stop();
+        var text = string.IsNullOrWhiteSpace(value) ? "" : value.Trim();
+        if (text.Length == 0)
+        {
+            ClearStatusToast();
+            return;
+        }
+
+        _statusMessage = text;
+        _statusToastActive = true;
+        _statusIsWarning = text.Contains("失败", StringComparison.Ordinal)
+            || text.Contains("无法", StringComparison.Ordinal)
+            || text.Contains("失效", StringComparison.Ordinal)
+            || text.Contains("超时", StringComparison.Ordinal)
+            || text.Contains("未找到", StringComparison.Ordinal)
+            || text.Contains("移除", StringComparison.Ordinal)
+            || text.Contains("变更", StringComparison.Ordinal)
+            || text.Contains("异常", StringComparison.Ordinal)
+            || text.Contains("未能", StringComparison.Ordinal);
+        _statusIsSuccess = !_statusIsWarning && (text.Contains("已添加", StringComparison.Ordinal)
+            || text.Contains("已更新", StringComparison.Ordinal)
+            || text.Contains("已完成", StringComparison.Ordinal)
+            || text.Contains("成功", StringComparison.Ordinal));
+
+        if (_game is not null && _detailNavExpanded)
+        {
+            _restoreDetailNavAfterToast = true;
+            SetDetailNavExpanded(false, animate: true);
+        }
+
         UpdateLibraryStatusVisibility();
+
+        if (_statusToastTimer is null)
+        {
+            _statusToastTimer = DispatcherQueue.CreateTimer();
+            _statusToastTimer.Interval = TimeSpan.FromSeconds(2);
+            _statusToastTimer.IsRepeating = false;
+            _statusToastTimer.Tick += (_, _) => ClearStatusToast();
+        }
+        _statusToastTimer.Start();
+    }
+
+    private void ClearStatusToast()
+    {
+        _statusToastTimer?.Stop();
+        var restoreNav = _restoreDetailNavAfterToast;
+        _restoreDetailNavAfterToast = false;
+        _statusMessage = "";
+        _statusToastActive = false;
+        _statusIsWarning = false;
+        _statusIsSuccess = false;
+        UpdateLibraryStatusVisibility();
+        if (restoreNav && _game is not null && !_detailNavExpanded)
+            SetDetailNavExpanded(true, animate: true, autoRetract: false);
     }
 }

@@ -1,9 +1,13 @@
 using GameLocker.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Navigation;
+using Windows.Storage.Pickers;
+using Windows.System;
+using WinRT.Interop;
 
 namespace GameLocker;
 
@@ -17,11 +21,14 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
     private int _index;
     private bool _ready;
 
-    /// <summary>可导航卡片：检查更新 / 启动检查 / 日志 / GitHub / QQ / 打赏</summary>
+    /// <summary>可导航卡片：检查与更新 / 导入导出数据 / 日志 / GitHub / QQ / 打赏</summary>
     private Button[] _cards = [];
 
-    /// <summary>点在卡片内的「导出」按钮上时，抑制卡片本身的一次点击</summary>
+    /// <summary>点在卡片内嵌按钮/开关上时，抑制卡片本身的一次点击</summary>
     private bool _suppressCardClick;
+
+    /// <summary>正在导入或导出全量数据，防止重复触发</summary>
+    private bool _dataBusy;
 
     private static readonly SolidColorBrush CursorBrush = LauncherPageTheme.Accent;
     private static readonly SolidColorBrush ClearBrush =
@@ -70,15 +77,8 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
 
         _cards =
         [
-            UpdateCard, AutoCheckCard, LogCard, GithubCard, QqCard, DonateCard
+            UpdateCard, DataBackupCard, LogCard, GithubCard, QqCard, DonateCard
         ];
-
-        // 「导出」按钮宽度跟右侧开关一致（还原），高度比开关低一点，视觉上更紧凑
-        LogToggle.SizeChanged += (_, _) =>
-        {
-            ExportButton.Width = LogToggle.ActualWidth;
-            ExportButton.Height = Math.Max(22, LogToggle.ActualHeight - 6);
-        };
 
         // 卡片网格：宽窗口两列并整块居中，侧边栏窄窗口回成一列
         ContentScroll.SizeChanged += (_, _) => { LayoutCards(); CenterSlogan(); };
@@ -154,7 +154,6 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         FocusIndex(0);
 
         ShowKnownUpdate();
-        // 页面可能被重建：下载中则恢复进度显示，而不是回到"下载并安装"
         RestoreDownloadState();
         // 启动自动检查关闭或尚未完成时，进入关于页补一次静默检查
         if (_update is null && !UpdateService.AutoChecked && SettingsService.Current.AutoCheckUpdates)
@@ -168,9 +167,22 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         _downloadWatch?.Stop();
     }
 
+    public bool ConsumedBack { get; private set; }
+
     public void HandleGamepad(GamepadButtons buttons)
     {
         if (!_ready) return;
+        ConsumedBack = false;
+
+        if (RedeemOverlay.Visibility == Visibility.Visible)
+        {
+            if (buttons.HasFlag(GamepadButtons.B) || buttons.HasFlag(GamepadButtons.View))
+            {
+                CloseRedeemOverlay();
+                ConsumedBack = true;
+            }
+            return;
+        }
 
         if (buttons.HasFlag(GamepadButtons.DPadUp)) MoveBy(0, -1);
         else if (buttons.HasFlag(GamepadButtons.DPadDown)) MoveBy(0, 1);
@@ -259,8 +271,8 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
             case "update":
                 _ = CheckOrInstallAsync();
                 break;
-            case "autocheck":
-                ToggleAutoCheck();
+            case "databackup":
+                _ = ShowDataBackupChoiceAsync();
                 break;
             case "log":
                 ToggleLog();
@@ -292,7 +304,7 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         _busy = true;
         if (!silent)
         {
-            UpdateTitle.Text = "检查更新";
+            UpdateTitle.Text = "检查与更新";
             UpdateSub.Text = "正在检查…";
             UpdateProgress.Value = 0;
             UpdateProgress.IsIndeterminate = true;
@@ -304,7 +316,7 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
             if (info is null)
             {
                 _update = null;
-                UpdateTitle.Text = "检查更新";
+                UpdateTitle.Text = "检查与更新";
                 UpdateSub.Text = $"已是最新版本 v{FormatVersion(UpdateService.CurrentVersion)}";
             }
             else
@@ -329,7 +341,7 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         _update = info;
         UpdateTitle.Text = $"下载并安装 v{FormatVersion(info.Version)}";
         UpdateSub.Text = FirstLine(info.Notes)
-                         ?? $"发现新版本（当前 v{FormatVersion(UpdateService.CurrentVersion)}），点按下载并安装";
+                         ?? $"发现新版本（当前 v{FormatVersion(UpdateService.CurrentVersion)}），点击下载安装";
     }
 
     /// <summary>
@@ -419,6 +431,95 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         UpdateSub.Text = "更新失败：" + error;
     }
 
+    /// <summary>点击顶部 GameLocker 标识卡右侧「兑换礼品」按钮：打开原生主题融合的神秘礼品兑换浮层</summary>
+    private void OnRedeemClick(object sender, RoutedEventArgs e)
+    {
+        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
+        OpenRedeemOverlay();
+    }
+
+    private void OpenRedeemOverlay()
+    {
+        LauncherPageTheme.ApplyPopup(RedeemOverlay);
+        // 强制兑换面板背景 100% 不透明，保留当前主题渐变配色，避免玻璃模式下透出底层文字
+        var opaqueBg = new LinearGradientBrush
+        {
+            StartPoint = LauncherPageTheme.Popup.StartPoint,
+            EndPoint = LauncherPageTheme.Popup.EndPoint
+        };
+        foreach (var stop in LauncherPageTheme.Popup.GradientStops)
+        {
+            opaqueBg.GradientStops.Add(new GradientStop
+            {
+                Offset = stop.Offset,
+                Color = Windows.UI.Color.FromArgb(255, stop.Color.R, stop.Color.G, stop.Color.B)
+            });
+        }
+        RedeemDialogCard.Background = opaqueBg;
+        RedeemCodeInput.Text = "";
+        RedeemFeedbackBanner.Visibility = Visibility.Collapsed;
+        RedeemOverlay.Visibility = Visibility.Visible;
+        DispatcherQueue.TryEnqueue(() => RedeemCodeInput.Focus(FocusState.Programmatic));
+    }
+
+    private void CloseRedeemOverlay()
+    {
+        RedeemOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void OnRedeemBackdropTapped(object sender, TappedRoutedEventArgs e) => CloseRedeemOverlay();
+
+    private void OnRedeemCardTapped(object sender, TappedRoutedEventArgs e) => e.Handled = true;
+
+    private void OnRedeemCloseClick(object sender, RoutedEventArgs e) => CloseRedeemOverlay();
+
+    private void OnRedeemInputKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter)
+        {
+            e.Handled = true;
+            SubmitRedeemCode();
+        }
+        else if (e.Key == VirtualKey.Escape)
+        {
+            e.Handled = true;
+            CloseRedeemOverlay();
+        }
+    }
+
+    private void OnRedeemSubmitClick(object sender, RoutedEventArgs e) => SubmitRedeemCode();
+
+    private void SubmitRedeemCode()
+    {
+        var result = RedeemGiftService.TryRedeem(RedeemCodeInput.Text);
+        RedeemFeedbackTitle.Text = result.Title;
+        RedeemFeedbackDetail.Text = result.Message;
+        RedeemFeedbackIcon.Glyph = result.Success ? "\uE73E" : "\uE783";
+        RedeemFeedbackIcon.Foreground = result.Success ? LauncherPageTheme.Accent : LauncherPageTheme.Danger;
+        RedeemFeedbackTitle.Foreground = result.Success ? LauncherPageTheme.Ink : LauncherPageTheme.Danger;
+        RedeemFeedbackBanner.Background = result.Success ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface;
+        RedeemFeedbackBanner.BorderBrush = result.Success ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Danger;
+        RedeemFeedbackBanner.Visibility = Visibility.Visible;
+
+        if (result.Success)
+        {
+            RedeemCodeInput.Text = "";
+            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
+        }
+        else if (SettingsService.Current.UiSoundEnabled)
+        {
+            UiSound.Play(UiSoundKind.Error);
+        }
+    }
+
+    /// <summary>点击融合更新卡内的“启动检查”开关：只切换自动检查，不触发手动检查更新</summary>
+    private void OnAutoCheckToggleClick(object sender, RoutedEventArgs e)
+    {
+        _suppressCardClick = true;
+        DispatcherQueue.TryEnqueue(() => _suppressCardClick = false);
+        ToggleAutoCheck();
+    }
+
     /// <summary>切换“启动时检查更新”并立即保存</summary>
     private void ToggleAutoCheck()
     {
@@ -427,6 +528,153 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         SettingsService.Update(s => s.AutoCheckUpdates = on);
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
         if (on && !UpdateService.AutoChecked) _ = CheckAsync(silent: true);
+    }
+
+    /// <summary>点击卡片内的「导出」按钮：导出全部数据为可跨设备迁移的 zip 压缩包</summary>
+    private void OnExportDataClick(object sender, RoutedEventArgs e)
+    {
+        _suppressCardClick = true;
+        DispatcherQueue.TryEnqueue(() => _suppressCardClick = false);
+        _ = ExportAllDataAsync();
+    }
+
+    /// <summary>点击卡片内的「导入」按钮：从备份 zip 恢复全部数据</summary>
+    private void OnImportDataClick(object sender, RoutedEventArgs e)
+    {
+        _suppressCardClick = true;
+        DispatcherQueue.TryEnqueue(() => _suppressCardClick = false);
+        _ = ImportAllDataAsync();
+    }
+
+    /// <summary>点击卡片主体或手柄按 A 时提供导出/导入二选一弹窗</summary>
+    private async Task ShowDataBackupChoiceAsync()
+    {
+        if (_dataBusy || XamlRoot is null) return;
+        var dlg = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "导入导出数据",
+            Content = "可将当前所有设置、主页磁贴、底栏、游戏库、图标与壁纸打包导出，换设备后直接一键导入还原。",
+            PrimaryButtonText = "导出全部数据",
+            SecondaryButtonText = "导入备份数据",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary
+        };
+        var res = await dlg.ShowAsync();
+        if (res == ContentDialogResult.Primary) await ExportAllDataAsync();
+        else if (res == ContentDialogResult.Secondary) await ImportAllDataAsync();
+    }
+
+    private async Task ExportAllDataAsync()
+    {
+        if (_dataBusy) return;
+        _dataBusy = true;
+        try
+        {
+            var picker = new FileSavePicker
+            {
+                SuggestedStartLocation = PickerLocationId.Desktop,
+                SuggestedFileName = $"GameLocker-数据备份-{DateTime.Now:yyyyMMdd-HHmm}"
+            };
+            picker.FileTypeChoices.Add("GameLocker 备份包 (.zip)", [".zip"]);
+            if (App.Main is not null)
+                InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Main));
+
+            var file = await picker.PickSaveFileAsync();
+            if (file is null) return;
+
+            DataBackupSub.Text = "正在打包导出全部数据…";
+            var result = await AppDataTransferService.ExportAsync(file.Path);
+            DataBackupSub.Text = $"已导出 {result.FileCount} 个文件（{AppDataTransferService.FormatSize(result.TotalBytes)}）：{file.Name}";
+            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
+        }
+        catch (Exception ex)
+        {
+            DataBackupSub.Text = "导出失败：" + ex.Message;
+            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
+        }
+        finally
+        {
+            _dataBusy = false;
+        }
+    }
+
+    private async Task ImportAllDataAsync()
+    {
+        if (_dataBusy) return;
+        _dataBusy = true;
+        try
+        {
+            var picker = new FileOpenPicker
+            {
+                SuggestedStartLocation = PickerLocationId.Desktop
+            };
+            picker.FileTypeFilter.Add(".zip");
+            if (App.Main is not null)
+                InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Main));
+
+            var file = await picker.PickSingleFileAsync();
+            if (file is null) return;
+
+            var manifest = AppDataTransferService.InspectBackup(file.Path);
+            if (manifest is null)
+            {
+                DataBackupSub.Text = "导入失败：所选文件不是有效的 GameLocker 备份包";
+                if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
+                return;
+            }
+
+            if (XamlRoot is not null)
+            {
+                var localTime = manifest.ExportedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+                var sections = manifest.Sections.Length > 0 ? string.Join("、", manifest.Sections) : "全部配置";
+                var confirm = new ContentDialog
+                {
+                    XamlRoot = XamlRoot,
+                    Title = "确认导入备份数据",
+                    Content = $"备份时间：{localTime}\n来源设备：{manifest.SourceMachine}（v{manifest.AppVersion}）\n包含内容：{sections}\n文件数量：{manifest.FileCount} 个（{AppDataTransferService.FormatSize(manifest.TotalBytes)}）\n\n导入将覆盖本机现有配置与磁贴（导入前会自动保留一份本地回滚副本）。是否继续？",
+                    PrimaryButtonText = "确认导入",
+                    CloseButtonText = "取消",
+                    DefaultButton = ContentDialogButton.Primary
+                };
+                if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+            }
+
+            DataBackupSub.Text = "正在导入并恢复数据…";
+            var result = await AppDataTransferService.ImportAsync(file.Path);
+
+            // 同步当前页与主题状态
+            AutoCheckToggle.IsOn = SettingsService.Current.AutoCheckUpdates;
+            LogToggle.IsOn = SettingsService.Current.DiagnosticLog;
+            App.Main?.ApplyBackground();
+
+            DataBackupSub.Text = $"已导入 {result.FileCount} 个文件（{AppDataTransferService.FormatSize(result.TotalBytes)}），建议重启软件生效";
+            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
+
+            if (XamlRoot is not null)
+            {
+                var restartDlg = new ContentDialog
+                {
+                    XamlRoot = XamlRoot,
+                    Title = "数据导入完成",
+                    Content = $"已成功恢复 {result.FileCount} 个数据文件（含主页磁贴、设置、底栏、游戏库与封面壁纸）。\n立即重启软件即可让全部页面与磁贴完整生效。",
+                    PrimaryButtonText = "立即重启",
+                    CloseButtonText = "稍后重启",
+                    DefaultButton = ContentDialogButton.Primary
+                };
+                if (await restartDlg.ShowAsync() == ContentDialogResult.Primary)
+                    AppDataTransferService.RestartApplication();
+            }
+        }
+        catch (Exception ex)
+        {
+            DataBackupSub.Text = "导入失败：" + ex.Message;
+            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
+        }
+        finally
+        {
+            _dataBusy = false;
+        }
     }
 
     /// <summary>

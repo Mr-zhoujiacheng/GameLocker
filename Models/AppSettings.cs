@@ -189,6 +189,12 @@ public class AppSettings
     /// <summary>游戏库每个游戏保留的存档份数（默认 5，可选 3 / 5 / 10）</summary>
     public int GameLibraryBackupKeep { get; set; } = 5;
 
+    /// <summary>性能监控悬浮条上次拖动保存的屏幕 X 坐标（null = 使用默认位置）</summary>
+    public int? MonitorOverlayX { get; set; }
+
+    /// <summary>性能监控悬浮条上次拖动保存的屏幕 Y 坐标（null = 使用默认位置）</summary>
+    public int? MonitorOverlayY { get; set; }
+
     /// <summary>侧边栏宽度占屏幕比例（0.38~0.5，最小为允许的最窄观感，最大为屏幕一半；默认 40%）</summary>
     public double SidebarWidthPercent { get; set; } = 0.40;
 
@@ -210,6 +216,27 @@ public class AppSettings
 
     /// <summary>磁贴显示标题（名称）</summary>
     public bool ShowTileName { get; set; } = true;
+
+    /// <summary>主页显示坐姿看板猫娘（默认开启）</summary>
+    public bool ShowMascot { get; set; } = true;
+
+    /// <summary>猫娘当前服装 ID（内置 maid / sailor / cyber / kimono / pajama / lolita，或 custom:&lt;文件名&gt;）</summary>
+    public string MascotOutfit { get; set; } = "maid";
+
+    /// <summary>猫娘发色与耳尾色预设 ID（default / silver / sakura / honey / sky / mint / midnight）</summary>
+    public string MascotHairColor { get; set; } = "default";
+
+    /// <summary>猫娘额外头饰/氛围特效 ID（none / halo / stars / sakura / hearts / cyber_ring）</summary>
+    public string MascotAccessory { get; set; } = "none";
+
+    /// <summary>猫娘缩放比例（0.85~1.25，默认 1.0）</summary>
+    public double MascotScale { get; set; } = 1.0;
+
+    /// <summary>已通过兑换码解锁的猫娘服装 ID 列表（cyber / kimono / brand_auto）</summary>
+    public List<string> UnlockedMascotOutfits { get; set; } = [];
+
+    /// <summary>已兑换的神秘礼品 ID 列表（通用扩展，不限于服装，后续可支持主题/特效/权益等）</summary>
+    public List<string> RedeemedGifts { get; set; } = [];
 
     /// <summary>启动时自动检查 GitHub 最新版本（关于页可关闭）</summary>
     public bool AutoCheckUpdates { get; set; } = true;

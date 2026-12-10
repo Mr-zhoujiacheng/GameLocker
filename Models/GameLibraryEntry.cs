@@ -93,6 +93,7 @@ internal sealed record GameLibraryProfile
     public PowerProfile? CustomPerformance { get; init; }
     public bool ShowMonitor { get; init; }
     public MonitorPosition MonitorPosition { get; init; } = MonitorPosition.TopCenter;
+    public MonitorLayout MonitorLayout { get; init; } = MonitorLayout.Horizontal;
     public MonitorMetric MonitorMetrics { get; init; } = MonitorMetric.All;
     public bool AutoApplyPerformance { get; init; }
     public GamepadMapping[] Mappings { get; init; } = [];

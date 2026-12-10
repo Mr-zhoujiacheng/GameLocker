@@ -13,7 +13,7 @@
     <EnableMsixTooling>false</EnableMsixTooling>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>GameLocker</AssemblyName>
-    <Version>3.7.0</Version>
+    <Version>3.7.2</Version>
     <ApplicationIcon>Assets\GameLocker.ico</ApplicationIcon>
     <NoWarn>$(NoWarn);CA1416</NoWarn>
     <!-- dotnet CLI 构建时指向 VS BuildTools 的 AppxPackage 任务目录（生成 PRI 所需） -->
@@ -54,8 +54,9 @@
     <!-- 像素街机主题字体（Fusion Pixel，OFL 授权，许可文本随字体一起分发） -->
     <Content Include="Assets\Fonts\*.ttf" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\Fonts\OFL-fusion-pixel.txt" CopyToOutputDirectory="PreserveNewest" />
-    <!-- 主页看板娘：粉紫像素猫娘的 48 帧小图（96×60） -->
+    <!-- 主页看板娘：粉紫像素猫娘旧帧与高清坐姿换装立绘（320×320） -->
     <Content Include="Assets\Mascot\catmaid-*.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Mascot\sitting-*.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- PawnIO：静默安装器（驱动缺失时由提权助手执行一次）与再分发许可文本，放到程序根目录便于查找 -->
     <Content Include="Resources\PawnIO_setup.exe" Link="PawnIO_setup.exe" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Resources\COPYING-PawnIO.txt" Link="COPYING-PawnIO.txt" CopyToOutputDirectory="PreserveNewest" />

@@ -313,11 +313,22 @@ public static class SaveManifest
 
     // ---- 查询 ----
 
+    private static readonly HashSet<string> GenericInstallDirNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "bin", "binaries", "win64", "win32", "win_x64", "win_x86", "x64", "x86", "x86_64",
+        "game", "games", "client", "app", "application", "release", "shipping", "retail",
+        "data", "launcher", "downloads", "desktop", "program files", "program files (x86)", "steam", "common"
+    };
+
     /// <summary>
-    /// 查清单：优先 appid 精确命中 → 再安装目录名相等（忽略大小写）→ 再游戏名归一化相等/互相包含。
+    /// 查清单：优先 appid 精确命中 → 再安装目录名相等（忽略通用技术目录与大小写）→ 再所有候选名精确归一化匹配 → 最后长名称模糊包含。
     /// 索引不可用（未加载/加载失败）时返回 null，由上层走启发式兜底。
     /// </summary>
-    public static SaveManifestEntry? TryFind(string? gameName, IEnumerable<string>? installDirs, long? appId)
+    public static SaveManifestEntry? TryFind(string? gameName, IEnumerable<string>? installDirs, long? appId) =>
+        TryFind([gameName], installDirs, appId);
+
+    /// <summary>按多候选名称查清单，保证所有候选名的精确匹配优先于任意模糊包含匹配。</summary>
+    public static SaveManifestEntry? TryFind(IEnumerable<string?> gameNames, IEnumerable<string>? installDirs, long? appId)
     {
         var idx = _index;
         if (idx is null || idx.Games.Count == 0) return null;
@@ -330,7 +341,11 @@ public static class SaveManifest
 
         if (installDirs is not null)
         {
-            var dirs = installDirs.Where(d => !string.IsNullOrWhiteSpace(d)).ToList();
+            var dirs = installDirs
+                .Select(d => d?.Trim())
+                .Where(d => !string.IsNullOrWhiteSpace(d) && !GenericInstallDirNames.Contains(d!))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
             if (dirs.Count > 0)
             {
                 foreach (var kv in idx.Games)
@@ -339,19 +354,41 @@ public static class SaveManifest
             }
         }
 
-        var norm = Normalize(gameName);
-        if (norm.Length > 0)
+        var norms = gameNames
+            .Select(Normalize)
+            .Where(n => n.Length > 0)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (norms.Count == 0) return null;
+
+        // 1) 所有候选名先做精确匹配
+        foreach (var norm in norms)
         {
             foreach (var kv in idx.Games)
                 if (Normalize(kv.Key) == norm) return kv.Value;
+        }
+
+        // 2) 模糊包含匹配要求双方长度均 >= 4，避免 "GH"、"b1"、"RE4" 等短缩写误命中无关游戏
+        SaveManifestEntry? bestFuzzy = null;
+        var bestDiff = int.MaxValue;
+        foreach (var norm in norms)
+        {
+            if (norm.Length < 4) continue;
             foreach (var kv in idx.Games)
             {
                 var k = Normalize(kv.Key);
-                if (k.Length >= 4 && (k.Contains(norm, StringComparison.Ordinal) || norm.Contains(k, StringComparison.Ordinal)))
-                    return kv.Value;
+                if (k.Length < 4) continue;
+                if (!k.Contains(norm, StringComparison.Ordinal) && !norm.Contains(k, StringComparison.Ordinal))
+                    continue;
+                var diff = Math.Abs(k.Length - norm.Length);
+                if (diff < bestDiff)
+                {
+                    bestDiff = diff;
+                    bestFuzzy = kv.Value;
+                }
             }
         }
-        return null;
+        return bestFuzzy;
     }
 
     /// <summary>归一化：仅保留字母数字并转小写（用于游戏名模糊比对）</summary>

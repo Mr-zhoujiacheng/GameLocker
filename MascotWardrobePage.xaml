@@ -1,0 +1,195 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="GameLocker.MascotWardrobePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ctl="using:GameLocker.Controls">
+
+    <Page.Resources>
+        <Style x:Key="WardrobeCardStyle" TargetType="Border">
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="Padding" Value="14,12"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageCard}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+        </Style>
+
+        <Style x:Key="ActionChipButtonStyle" TargetType="Button">
+            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="MinHeight" Value="0"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="IsTabStop" Value="False"/>
+        </Style>
+    </Page.Resources>
+
+    <Grid Background="{StaticResource LauncherPageBackground}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <ctl:SettingsHeader Grid.Row="0" Title="猫娘衣橱" Subtitle="MASCOT WARDROBE" Hints="长按主页猫娘 2 秒可快速进入|B:返回"/>
+
+        <ScrollViewer x:Name="ContentScroll" Grid.Row="1" Padding="20,8,20,18" VerticalScrollBarVisibility="Hidden">
+            <Grid x:Name="RootLayout" ColumnSpacing="14" RowSpacing="12" VerticalAlignment="Top">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="StageColumn" Width="280"/>
+                    <ColumnDefinition x:Name="ControlsColumn" Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <!-- ========== 左侧（或窄屏顶部）：实时坐姿预览舞台 ========== -->
+                <StackPanel x:Name="StagePanel" Grid.Row="0" Grid.Column="0" Spacing="10">
+                    <Border Style="{StaticResource WardrobeCardStyle}" Padding="14">
+                        <StackPanel Spacing="12">
+                            <!-- 舞台背景框 + 模拟主题磁贴边缘 -->
+                            <Border CornerRadius="12" Height="236"
+                                    Background="{StaticResource LauncherPageSurface}"
+                                    BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1">
+                                <Grid>
+                                    <Border CornerRadius="11" Height="110" VerticalAlignment="Top"
+                                            Background="{StaticResource LauncherPageAccentTint}" Opacity="0.55"/>
+
+                                    <!-- 模拟主页磁贴上沿（让猫娘双腿自然垂落在卡片前） -->
+                                    <Border Height="60" VerticalAlignment="Bottom" Margin="26,0,26,0"
+                                            CornerRadius="12,12,4,4"
+                                            Background="{StaticResource LauncherPageWorkSurface}"
+                                            BorderBrush="{StaticResource LauncherPageAccentBorder}"
+                                            BorderThickness="1,1.5,1,0">
+                                        <TextBlock Text="主页磁贴坐姿预览" FontSize="11"
+                                                   Foreground="{StaticResource LauncherPageMutedInk}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                                                   Margin="0,0,0,8"/>
+                                    </Border>
+
+                                    <ctl:PixelMascot x:Name="PreviewMascot" Width="196" Height="196"
+                                                     HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                                                     Margin="0,0,0,10"/>
+                                </Grid>
+                            </Border>
+
+                            <!-- 动作与过渡试看条 -->
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="动作与过渡试看" FontSize="11.5" FontWeight="SemiBold"
+                                           Foreground="{StaticResource LauncherPageMutedInk}"/>
+                                <Grid ColumnSpacing="6" RowSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <Button Grid.Row="0" Grid.Column="0" HorizontalAlignment="Stretch"
+                                            Style="{StaticResource ActionChipButtonStyle}" Content="开心" Click="OnPreviewHappy"/>
+                                    <Button Grid.Row="0" Grid.Column="1" HorizontalAlignment="Stretch"
+                                            Style="{StaticResource ActionChipButtonStyle}" Content="歪头" Click="OnPreviewTilt"/>
+                                    <Button Grid.Row="0" Grid.Column="2" HorizontalAlignment="Stretch"
+                                            Style="{StaticResource ActionChipButtonStyle}" Content="踢腿" Click="OnPreviewKick"/>
+                                    <Button x:Name="SleepPreviewBtn" Grid.Row="1" Grid.Column="0" HorizontalAlignment="Stretch"
+                                            Style="{StaticResource ActionChipButtonStyle}" Content="入睡过渡" Click="OnPreviewSleep"/>
+                                    <Button x:Name="HeadphonePreviewBtn" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2"
+                                            HorizontalAlignment="Stretch"
+                                            Style="{StaticResource ActionChipButtonStyle}" Content="试戴耳机过渡" Click="OnPreviewHeadphones"/>
+                                </Grid>
+                            </StackPanel>
+
+                            <!-- 当前搭配摘要 -->
+                            <Border CornerRadius="8" Padding="10,7"
+                                    Background="{StaticResource LauncherPageAccentTint}"
+                                    BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1">
+                                <TextBlock x:Name="SummaryText" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{StaticResource LauncherPageInk}"
+                                           HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center"/>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
+                    <Button HorizontalAlignment="Stretch" Padding="12,8" CornerRadius="10"
+                            Background="{StaticResource LauncherPageSurface}"
+                            BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                            Foreground="{StaticResource LauncherPageMutedInk}" FontSize="12.5"
+                            Content="恢复默认装扮" Click="OnResetDefaultClick" IsTabStop="False"/>
+                </StackPanel>
+
+                <!-- ========== 右侧（或窄屏下方）：自定义装扮卡片组 ========== -->
+                <StackPanel x:Name="ControlsPanel" Grid.Row="0" Grid.Column="1" Spacing="12">
+
+                    <!-- 1. 服装款式（3 套已解锁含品牌自动变换装 + 后 3 套锁定） -->
+                    <Border Style="{StaticResource WardrobeCardStyle}">
+                        <StackPanel Spacing="10">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Border Width="26" Height="26" CornerRadius="7"
+                                        Background="{StaticResource LauncherPageAccentTint}"
+                                        BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1">
+                                    <FontIcon Glyph="&#xE771;" FontSize="13" Foreground="{StaticResource LauncherPageAccent}"/>
+                                </Border>
+                                <StackPanel Spacing="0">
+                                    <TextBlock Text="服装款式" FontSize="14.5" FontWeight="SemiBold"
+                                               Foreground="{StaticResource LauncherPageInk}"/>
+                                    <TextBlock Text="点击即时换装 · 品牌限定随设备自动变换" FontSize="11"
+                                               Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </StackPanel>
+
+                            <Grid x:Name="OutfitGrid" ColumnSpacing="8" RowSpacing="8"/>
+                            <TextBlock x:Name="OutfitHintText" FontSize="11.5" Visibility="Collapsed"
+                                       Foreground="{StaticResource LauncherPageAccent}" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 2. 发色与耳尾色 -->
+                    <Border Style="{StaticResource WardrobeCardStyle}">
+                        <StackPanel Spacing="10">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Border Width="26" Height="26" CornerRadius="7"
+                                        Background="{StaticResource LauncherPageAccentTint}"
+                                        BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1">
+                                    <FontIcon Glyph="&#xE790;" FontSize="13" Foreground="{StaticResource LauncherPageAccent}"/>
+                                </Border>
+                                <StackPanel Spacing="0">
+                                    <TextBlock Text="发色与耳尾色" FontSize="14.5" FontWeight="SemiBold"
+                                               Foreground="{StaticResource LauncherPageInk}"/>
+                                    <TextBlock Text="实时染色，不影响肤色、瞳色与服装配色" FontSize="11"
+                                               Foreground="{StaticResource LauncherPageMutedInk}"/>
+                                </StackPanel>
+                            </StackPanel>
+                            <Grid x:Name="HairGrid" ColumnSpacing="8" RowSpacing="8"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 3. 头饰与氛围特效 -->
+                    <Border Style="{StaticResource WardrobeCardStyle}">
+                        <StackPanel Spacing="10">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Border Width="26" Height="26" CornerRadius="7"
+                                        Background="{StaticResource LauncherPageAccentTint}"
+                                        BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1">
+                                    <FontIcon Glyph="&#xE734;" FontSize="13" Foreground="{StaticResource LauncherPageAccent}"/>
+                                </Border>
+                                <StackPanel Spacing="0">
+                                    <TextBlock Text="头饰与氛围特效" FontSize="14.5" FontWeight="SemiBold"
+                                               Foreground="{StaticResource LauncherPageInk}"/>
+                                    <TextBlock Text="叠加动态光环、星光、落樱或霓虹特效" FontSize="11"
+                                               Foreground="{StaticResource LauncherPageMutedInk}"/>
+                                </StackPanel>
+                            </StackPanel>
+                            <Grid x:Name="AccessoryGrid" ColumnSpacing="8" RowSpacing="8"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+    </Grid>
+</Page>

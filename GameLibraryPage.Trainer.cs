@@ -376,7 +376,7 @@ public sealed partial class GameLibraryPage
         var optionsHeader = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 2, 0, 0) };
         optionsHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         optionsHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        optionsHeader.Children.Add(CreateSectionHeader(record.Options.Count > 0 ? $"功能与热键（{record.Options.Count}）" : "功能与热键"));
+        optionsHeader.Children.Add(CreateSectionHeader(record.Options.Count > 0 ? $"功能与热键（{record.Options.Count}）" : "功能与热键", "\uE765"));
         var tipText = new TextBlock
         {
             Text = _trainerRunning ? "按 A 直接触发" : "请先启动修改器",
@@ -816,35 +816,38 @@ public sealed partial class GameLibraryPage
 
     private async Task<TrainerCandidate?> ShowTrainerCandidatePickerAsync(GameLibraryEntry game, IReadOnlyList<TrainerCandidate> candidates)
     {
+        var theme = SettingsService.Current.TileTheme;
         var list = new ListView
         {
             SelectionMode = ListViewSelectionMode.Single,
-            MaxHeight = Math.Clamp(XamlRoot.Size.Height - 200, 160, 340)
+            MaxHeight = DialogMaxScrollHeight(196),
+            Padding = new Thickness(4)
         };
         foreach (var cand in candidates)
         {
-            var row = new Grid { ColumnSpacing = 10, Padding = new Thickness(2, 4, 2, 4) };
+            var row = new Grid { ColumnSpacing = 10, Padding = new Thickness(4, 5, 4, 5) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.Children.Add(new TextBlock
             {
                 Text = cand.Name,
                 FontSize = 13,
+                FontWeight = FontWeights.Medium,
                 Foreground = LauncherPageTheme.Ink,
                 TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center
             });
             var badge = new Border
             {
-                CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 6)),
-                Padding = new Thickness(7, 2, 7, 2),
+                CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 6)),
+                Padding = new Thickness(8, 2.5, 8, 2.5),
                 Background = LauncherPageTheme.AccentTint,
                 BorderBrush = LauncherPageTheme.AccentBorder,
                 BorderThickness = new Thickness(1),
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = new TextBlock
                 {
-                    Text = $"{cand.Percent}%",
+                    Text = $"匹配 {cand.Percent}%",
                     FontSize = 10.5,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = LauncherPageTheme.Accent
@@ -856,10 +859,19 @@ public sealed partial class GameLibraryPage
         }
         list.SelectedIndex = 0;
 
+        var pickerHost = new Border
+        {
+            MinWidth = DialogContentWidth,
+            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 10)),
+            Background = LauncherPageTheme.Surface,
+            BorderBrush = LauncherPageTheme.Border,
+            BorderThickness = new Thickness(1),
+            Child = list
+        };
         var dialog = new ContentDialog
         {
-            Title = $"选择修改器 · {game.DisplayName}",
-            Content = list,
+            Title = CreateDialogHeader("选择风灵月影版本", $"{game.DisplayName} · 共找到 {candidates.Count} 个候选版本", "\uE896"),
+            Content = pickerHost,
             PrimaryButtonText = "下载",
             CloseButtonText = "取消"
         };
@@ -870,12 +882,28 @@ public sealed partial class GameLibraryPage
 
     private async Task<TrainerCandidate?> PromptManualTrainerSearchAsync(GameLibraryEntry game, CancellationToken token)
     {
-        var box = new TextBox
+        var box = CreateDialogTextBox(game.Metadata?.OriginalName ?? game.DisplayName, "输入英文原名，例如 Elden Ring…");
+        var searchBody = new StackPanel
         {
-            Header = "输入英文游戏名搜索风灵月影",
-            Text = game.Metadata?.OriginalName ?? game.DisplayName
+            Spacing = 10,
+            MinWidth = DialogContentWidth,
+            Children =
+            {
+                CreateDialogSectionCard(
+                    "风灵月影索引搜索",
+                    "英文原名或 Steam 商店标题命中率最高",
+                    "\uE721",
+                    CreateDialogLabeledField("游戏名称", box, "推荐英文名"))
+            }
         };
-        if (await ShowDialogAsync("手动搜索修改器", box, "搜索") != ContentDialogResult.Primary
+        var searchDialog = new ContentDialog
+        {
+            Title = CreateDialogHeader("手动搜索修改器", game.DisplayName, "\uE721"),
+            Content = searchBody,
+            PrimaryButtonText = "搜索",
+            CloseButtonText = "取消"
+        };
+        if (await ShowDialogAsync(searchDialog) != ContentDialogResult.Primary
             || string.IsNullOrWhiteSpace(box.Text))
             return null;
 
@@ -949,31 +977,87 @@ public sealed partial class GameLibraryPage
     private async Task OpenTrainerManageDialogAsync(GameLibraryEntry game)
     {
         if (_dialog is not null || XamlRoot is null) return;
+        var theme = SettingsService.Current.TileTheme;
         Func<Task>? nextAction = null;
         ContentDialog? dialog = null;
 
-        Button DialogItem(string label, string glyph, Func<Task> action) =>
-            SecondaryIconButton(label, glyph, () =>
+        Button DialogItem(string label, string subtitle, string glyph, Func<Task> action, bool danger = false) =>
+            CreateDialogActionTile(label, subtitle, glyph, () =>
             {
                 nextAction = action;
                 dialog?.Hide();
                 return Task.CompletedTask;
-            });
+            }, danger: danger);
 
-        var stack = new StackPanel { Spacing = 8, MinWidth = 280 };
+        var stack = new StackPanel { Spacing = 8, MinWidth = DialogContentWidth };
         if (_currentTrainerRecord is { } rec)
         {
-            stack.Children.Add(new TextBlock
+            var exists = File.Exists(rec.ExePath);
+            var pathTop = new Grid { ColumnSpacing = 8 };
+            pathTop.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            pathTop.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            pathTop.Children.Add(new TextBlock
             {
-                Text = rec.ExePath,
-                FontSize = 11,
-                Foreground = LauncherPageTheme.MutedInk,
-                TextWrapping = TextWrapping.Wrap
+                Text = "当前绑定程序",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = LauncherPageTheme.Ink,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            var statusPill = new Border
+            {
+                CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 6)),
+                Padding = new Thickness(7, 2, 7, 2),
+                Background = LauncherPageTheme.Card,
+                BorderBrush = exists ? LauncherPageTheme.Success : LauncherPageTheme.Warning,
+                BorderThickness = new Thickness(1),
+                Child = new TextBlock
+                {
+                    Text = exists ? "文件有效" : "文件缺失",
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = exists ? LauncherPageTheme.Success : LauncherPageTheme.Warning
+                }
+            };
+            Grid.SetColumn(statusPill, 1);
+            pathTop.Children.Add(statusPill);
+
+            stack.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 10)),
+                Padding = new Thickness(12, 10, 12, 10),
+                Background = LauncherPageTheme.Surface,
+                BorderBrush = LauncherPageTheme.Border,
+                BorderThickness = new Thickness(1),
+                Child = new StackPanel
+                {
+                    Spacing = 6,
+                    Children =
+                    {
+                        pathTop,
+                        new Border
+                        {
+                            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 7)),
+                            Padding = new Thickness(9, 6, 9, 6),
+                            Background = LauncherPageTheme.Card,
+                            BorderBrush = LauncherPageTheme.Border,
+                            BorderThickness = new Thickness(1),
+                            Child = new TextBlock
+                            {
+                                Text = rec.ExePath,
+                                FontSize = 11,
+                                Foreground = LauncherPageTheme.MutedInk,
+                                TextWrapping = TextWrapping.Wrap,
+                                IsTextSelectionEnabled = true
+                            }
+                        }
+                    }
+                }
             });
         }
 
-        stack.Children.Add(DialogItem("重新匹配并下载风灵月影版本", "\uE896", () => AutoFetchTrainerAsync(game, forcePicker: true)));
-        stack.Children.Add(DialogItem("手动输入英文名搜索修改器", "\uE721", async () =>
+        stack.Children.Add(DialogItem("重新匹配风灵月影版本", "重新拉取候选列表并下载", "\uE896", () => AutoFetchTrainerAsync(game, forcePicker: true)));
+        stack.Children.Add(DialogItem("手动输入英文名搜索", "自定义关键词精确检索修改器", "\uE721", async () =>
         {
             CancelTrainerOperations();
             var cts = new CancellationTokenSource();
@@ -998,8 +1082,8 @@ public sealed partial class GameLibraryPage
             catch (Exception ex) { SetTrainerBanner($"操作失败：{ex.Message}", isError: true); }
             finally { _trainerBusy = false; }
         }));
-        stack.Children.Add(DialogItem("选择本地修改器 (.exe)", "\uE8DA", () => PickLocalTrainerAsync(game)));
-        stack.Children.Add(DialogItem("打开修改器下载目录", "\uE8B7", () =>
+        stack.Children.Add(DialogItem("选择本地修改器 (.exe)", "手动绑定硬盘中已有的修改器程序", "\uE8DA", () => PickLocalTrainerAsync(game)));
+        stack.Children.Add(DialogItem("打开修改器下载目录", "在资源管理器中查看已下载文件", "\uE8B7", () =>
         {
             TrainerService.OpenTrainersFolder();
             return Task.CompletedTask;
@@ -1007,24 +1091,19 @@ public sealed partial class GameLibraryPage
 
         if (_currentTrainerRecord is not null)
         {
-            stack.Children.Add(new Border { Height = 1, Background = LauncherPageTheme.Border, Opacity = 0.35 });
-            stack.Children.Add(DangerActionButton("解除修改器绑定", "\uE74D", () =>
+            stack.Children.Add(new Border { Height = 1, Background = LauncherPageTheme.Border, Opacity = 0.28, Margin = new Thickness(0, 2, 0, 2) });
+            stack.Children.Add(DialogItem("解除修改器绑定", "仅解除关联，不删除本地程序文件", "\uE74D", () =>
             {
-                nextAction = () =>
-                {
-                    GameLibraryTrainerService.RemoveForGame(game.Id);
-                    RebuildTrainerSectionOnly(focusContent: true);
-                    return Task.CompletedTask;
-                };
-                dialog?.Hide();
+                GameLibraryTrainerService.RemoveForGame(game.Id);
+                RebuildTrainerSectionOnly(focusContent: true);
                 return Task.CompletedTask;
-            }));
+            }, danger: true));
         }
 
         dialog = new ContentDialog
         {
-            Title = "修改器管理",
-            Content = stack,
+            Title = CreateDialogHeader("修改器管理", game.DisplayName, "\uE713"),
+            Content = new ScrollViewer { Content = stack, MaxHeight = DialogMaxScrollHeight(168) },
             CloseButtonText = "关闭"
         };
         await ShowDialogAsync(dialog);

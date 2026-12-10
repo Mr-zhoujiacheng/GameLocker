@@ -133,16 +133,31 @@ public static class SaveBackupService
         }
 
         await SaveManifest.EnsureLoadedAsync(onProgress);
-        var exeName = string.IsNullOrWhiteSpace(game.Executable) ? null : Path.GetFileNameWithoutExtension(game.Executable);
+        var exePath = game.Executable;
+        if (string.IsNullOrWhiteSpace(exePath) && !string.IsNullOrWhiteSpace(game.Target))
+        {
+            var ext = Path.GetExtension(game.Target);
+            if (ext.Equals(".exe", StringComparison.OrdinalIgnoreCase))
+                exePath = game.Target;
+            else if (ext.Equals(".lnk", StringComparison.OrdinalIgnoreCase))
+                exePath = DropImportService.ResolveShortcutTarget(game.Target);
+        }
+        var exeName = string.IsNullOrWhiteSpace(exePath) ? null : Path.GetFileNameWithoutExtension(exePath);
         long? steamAppId = string.Equals(game.Platform, "Steam", StringComparison.OrdinalIgnoreCase)
-            && long.TryParse(game.PlatformId, out var parsedId) ? parsedId : null;
+            && long.TryParse(game.PlatformId, out var parsedId) ? parsedId
+            : (string.Equals(game.Metadata?.Source, "Steam", StringComparison.OrdinalIgnoreCase)
+                && long.TryParse(game.Metadata?.ExternalId, out var metaId) ? metaId
+                : (long.TryParse(GameLibraryImport.TryFindNearbySteamAppId(exePath ?? game.Target), out var nearbyId)
+                    ? nearbyId : null));
+        var alternateNames = new List<string?> { game.Metadata?.OriginalName, game.DisplayName, game.Metadata?.Name };
+        alternateNames.AddRange(GameLibraryImport.CollectSearchCandidates(game));
         return await Task.Run(() => SavePathResolver.Resolve(
-            game.Executable,
+            exePath,
             game.Name,
             exeName,
             game.InstallDirectory,
             steamAppId,
-            [game.Metadata?.OriginalName, game.DisplayName]));
+            alternateNames));
     }
 
     internal static IReadOnlyList<LibrarySaveRecord> ListLibraryLocalBackups(GameLibraryEntry game)

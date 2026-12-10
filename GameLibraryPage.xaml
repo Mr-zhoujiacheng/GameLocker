@@ -5,9 +5,6 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:primitives="using:Microsoft.UI.Xaml.Controls.Primitives"
     Background="{StaticResource LauncherPageBackground}">
-    <Page.KeyboardAccelerators>
-        <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="SearchShortcutInvoked"/>
-    </Page.KeyboardAccelerators>
     <Page.Resources>
         <Style x:Key="LibraryTriggerStyle" TargetType="Button" BasedOn="{StaticResource LauncherPageTriggerStyle}">
             <Setter Property="BorderThickness" Value="0"/>
@@ -206,8 +203,8 @@
                             </Button>
 
                             <Button x:Name="SearchButton" Style="{StaticResource LibraryToolbarIconStyle}"
-                                    AutomationProperties.Name="搜索游戏" AutomationProperties.AcceleratorKey="Ctrl+F"
-                                    ToolTipService.ToolTip="搜索游戏 (Ctrl+F)" Click="SearchClicked">
+                                    AutomationProperties.Name="搜索游戏"
+                                    ToolTipService.ToolTip="搜索游戏" Click="SearchClicked">
                                 <FontIcon x:Name="SearchToolbarIcon" Glyph="&#xE721;" FontSize="13" Foreground="#F2FFFFFF"/>
                             </Button>
                         </StackPanel>
@@ -430,65 +427,60 @@
                 </StackPanel>
             </Border>
 
-            <!-- 3. 底部居中悬浮彩色按键提示条（跟随软件主题配色、圆角与字体：A 启动 · Y 详情 · X 添加 · B 返回） -->
+            <!-- 3. 底部居中悬浮彩色按键提示条（跟随软件主题配色、圆角与字体） -->
             <Border x:Name="LibraryHintBar" Grid.Row="1" VerticalAlignment="Bottom" HorizontalAlignment="Center"
-                    Height="32" Margin="0,0,0,12" Padding="14,0" CornerRadius="12" BorderThickness="1"
-                    Background="{StaticResource LauncherPopupBackground}" BorderBrush="{StaticResource LauncherPageBorder}" IsHitTestVisible="False"
-                    AutomationProperties.Name="主页手柄操作提示">
-                <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                        <Border x:Name="HomeHintKeyA" Width="17" Height="17" CornerRadius="8.5" Background="#FF22C55E" VerticalAlignment="Center">
-                            <TextBlock x:Name="HomeHintKeyTextA" Text="A" FontSize="10" FontWeight="Bold" Foreground="White"
-                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <TextBlock x:Name="HomeHintLabelA" Text="启动" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                    Height="32" Margin="14,0,14,12" Padding="14,0" CornerRadius="12" BorderThickness="1"
+                    Background="{StaticResource LauncherPopupBackground}" BorderBrush="{StaticResource LauncherPageBorder}"
+                    IsHitTestVisible="False">
+                <Grid>
+                    <StackPanel x:Name="LibraryHintKeysPanel" Orientation="Horizontal" Spacing="13" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <Border x:Name="HomeHintKeyA" Width="17" Height="17" CornerRadius="8.5" Background="#FF22C55E" VerticalAlignment="Center">
+                                <TextBlock x:Name="HomeHintKeyTextA" Text="A" FontSize="10" FontWeight="Bold" Foreground="White"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <TextBlock x:Name="HomeHintLabelA" Text="启动" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <Border x:Name="HomeHintKeyY" Width="17" Height="17" CornerRadius="8.5" Background="#FFEAB308" VerticalAlignment="Center">
+                                <TextBlock x:Name="HomeHintKeyTextY" Text="Y" FontSize="10" FontWeight="Bold" Foreground="#FF181A20"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <TextBlock x:Name="HomeHintLabelY" Text="详情" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <Border x:Name="HomeHintKeyX" Width="17" Height="17" CornerRadius="8.5" Background="#FF3B82F6" VerticalAlignment="Center">
+                                <TextBlock x:Name="HomeHintKeyTextX" Text="X" FontSize="10" FontWeight="Bold" Foreground="White"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <TextBlock x:Name="HomeHintLabelX" Text="添加" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <Border x:Name="HomeHintKeyB" Width="17" Height="17" CornerRadius="8.5" Background="#FFEF4444" VerticalAlignment="Center">
+                                <TextBlock x:Name="HomeHintKeyTextB" Text="B" FontSize="10" FontWeight="Bold" Foreground="White"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <TextBlock x:Name="HomeHintLabelB" Text="返回" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                        <Border x:Name="HomeHintKeyY" Width="17" Height="17" CornerRadius="8.5" Background="#FFEAB308" VerticalAlignment="Center">
-                            <TextBlock x:Name="HomeHintKeyTextY" Text="Y" FontSize="10" FontWeight="Bold" Foreground="#FF181A20"
-                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <TextBlock x:Name="HomeHintLabelY" Text="详情" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+
+                    <StackPanel x:Name="LibraryHintToastPanel" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center" Visibility="Collapsed">
+                        <FontIcon x:Name="LibraryHintToastIcon" Glyph="&#xE946;" FontSize="12" Foreground="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="LibraryHintToastText" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"
+                                   TextTrimming="CharacterEllipsis" MaxLines="1" MaxWidth="360" VerticalAlignment="Center"
+                                   AutomationProperties.LiveSetting="Polite"/>
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                        <Border x:Name="HomeHintKeyX" Width="17" Height="17" CornerRadius="8.5" Background="#FF3B82F6" VerticalAlignment="Center">
-                            <TextBlock x:Name="HomeHintKeyTextX" Text="X" FontSize="10" FontWeight="Bold" Foreground="White"
-                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <TextBlock x:Name="HomeHintLabelX" Text="添加" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
-                    </StackPanel>
-                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                        <Border x:Name="HomeHintKeyB" Width="17" Height="17" CornerRadius="8.5" Background="#FFEF4444" VerticalAlignment="Center">
-                            <TextBlock x:Name="HomeHintKeyTextB" Text="B" FontSize="10" FontWeight="Bold" Foreground="White"
-                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <TextBlock x:Name="HomeHintLabelB" Text="返回" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
-                    </StackPanel>
-                </StackPanel>
+                </Grid>
             </Border>
         </Grid>
 
         <!-- 游戏详情视图：顶部全出血无边框长背景壁纸融入页面 + 底部扇形抽屉导航 -->
-        <Grid x:Name="GameView" Grid.RowSpan="3" RowDefinitions="Auto,*" RowSpacing="0"
+        <Grid x:Name="GameView" Grid.RowSpan="3"
               Visibility="Collapsed">
-            <Border x:Name="DetailStatusBanner" Grid.Row="0" Margin="16,12,16,4" CornerRadius="8" Padding="10,7" Visibility="Collapsed"
-                    Background="{StaticResource LauncherPageSurface}"
-                    BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1">
-                <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-                    <FontIcon Glyph="&#xE946;" FontSize="13" Foreground="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="DetailStatus" Grid.Column="1" FontSize="12" TextWrapping="Wrap"
-                               AutomationProperties.LiveSetting="Polite" Foreground="{StaticResource LauncherPageInk}"/>
-                </Grid>
-            </Border>
+            <Grid x:Name="DetailPages"/>
 
-            <Grid x:Name="DetailPages" Grid.Row="1"/>
-
-            <!-- 底部栏：左右 LT / RT 固定不动（跟随软件主题），中间仅在扇形卡片与 A/B 操作提示条之间平滑切换 -->
-            <Grid x:Name="DetailNavigationBar" Grid.RowSpan="2" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4"
+            <!-- 底部栏：左右 LT / RT 固定不动（跟随软件主题），中间仅在扇形卡片与 A/B 操作提示条（含 2 秒通知变换）之间平滑切换 -->
+            <Grid x:Name="DetailNavigationBar" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4"
                   MaxWidth="560" VerticalAlignment="Bottom" Margin="8,0,8,4"
                   AutomationProperties.Name="游戏详情分页">
                 <Button x:Name="PreviousDetailCard" Content="LT" Style="{StaticResource LibraryTriggerStyle}"
@@ -497,30 +489,52 @@
 
                 <Grid x:Name="DetailCenterDock" Grid.Column="1" Height="50" MaxWidth="490"
                       Background="Transparent" ManipulationMode="TranslateX">
-                    <!-- 中间操作提示条：只保留 A / B 提示，跟随软件主题配色、圆角与字体 -->
+                    <!-- 中间操作提示条：常态显示 A / B 与 🏠Home（触屏点按返回主页），有状态通知时临时变换为 2 秒状态提示 -->
                     <Border x:Name="DetailActionHintBar" VerticalAlignment="Bottom" HorizontalAlignment="Center"
-                            Height="30" Margin="0,0,0,7" Padding="12,0,12,0"
+                            Height="30" Margin="4,0,4,7" Padding="12,0,12,0"
                             CornerRadius="8" BorderThickness="1"
                             Background="{StaticResource LauncherPopupBackground}" BorderBrush="{StaticResource LauncherPageBorder}"
-                            AutomationProperties.Name="当前页面操作提示">
-                        <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                <Border x:Name="DetailHintKeyA" Width="17" Height="17" CornerRadius="8.5" Background="#FF22C55E" VerticalAlignment="Center">
-                                    <TextBlock x:Name="DetailHintKeyTextA" Text="A" FontSize="10" FontWeight="Bold" Foreground="White"
-                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                </Border>
-                                <TextBlock x:Name="DetailHintPrimaryAction" Text="打开" FontSize="11.5" FontWeight="SemiBold"
-                                           Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                            ManipulationMode="None"
+                            PointerPressed="OnDetailHintBarPointerPressed"
+                            PointerReleased="OnDetailHintBarPointerReleased"
+                            PointerCanceled="OnHintBarPointerCanceled"
+                            PointerCaptureLost="OnHintBarPointerCanceled"
+                            AutomationProperties.Name="当前页面操作提示，点击可返回主页">
+                        <Grid x:Name="DetailHintContent">
+                            <StackPanel x:Name="DetailHintKeysPanel" Orientation="Horizontal" Spacing="13" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <Border x:Name="DetailHintKeyA" Width="17" Height="17" CornerRadius="8.5" Background="#FF22C55E" VerticalAlignment="Center">
+                                        <TextBlock x:Name="DetailHintKeyTextA" Text="A" FontSize="10" FontWeight="Bold" Foreground="White"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <TextBlock x:Name="DetailHintPrimaryAction" Text="打开" FontSize="11.5" FontWeight="SemiBold"
+                                               Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <Border x:Name="DetailHintKeyB" Width="17" Height="17" CornerRadius="8.5" Background="#FFEF4444" VerticalAlignment="Center">
+                                        <TextBlock x:Name="DetailHintKeyTextB" Text="B" FontSize="10" FontWeight="Bold" Foreground="White"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <TextBlock x:Name="DetailHintLabelB" Text="返回" FontSize="11.5" FontWeight="SemiBold"
+                                               Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <Border x:Name="DetailHintKeyHome" Width="17" Height="17" CornerRadius="8.5" Background="#FF8B5CF6" VerticalAlignment="Center">
+                                        <FontIcon x:Name="DetailHintHouseIcon" Glyph="&#xE80F;" FontSize="9.5" Foreground="White"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <TextBlock x:Name="DetailHintLabelHome" Text="Home" FontSize="11.5" FontWeight="SemiBold"
+                                               Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                                </StackPanel>
                             </StackPanel>
-                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                <Border x:Name="DetailHintKeyB" Width="17" Height="17" CornerRadius="8.5" Background="#FFEF4444" VerticalAlignment="Center">
-                                    <TextBlock x:Name="DetailHintKeyTextB" Text="B" FontSize="10" FontWeight="Bold" Foreground="White"
-                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                </Border>
-                                <TextBlock x:Name="DetailHintLabelB" Text="返回" FontSize="11.5" FontWeight="SemiBold"
-                                           Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+
+                            <StackPanel x:Name="DetailHintToastPanel" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Visibility="Collapsed">
+                                <FontIcon x:Name="DetailHintToastIcon" Glyph="&#xE946;" FontSize="11.5" Foreground="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="DetailHintToastText" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"
+                                           TextTrimming="CharacterEllipsis" MaxLines="1" MaxWidth="320" VerticalAlignment="Center"
+                                           AutomationProperties.LiveSetting="Polite"/>
                             </StackPanel>
-                        </StackPanel>
+                        </Grid>
                     </Border>
 
                     <!-- 中间扇形卡片导航：按 LT/RT 时滑入弹出，页内操作时平滑缩回下方 -->
@@ -532,20 +546,5 @@
                         AutomationProperties.Name="下一张卡片" AutomationProperties.AcceleratorKey="RT"/>
             </Grid>
         </Grid>
-
-        <!-- 主页底部状态提示胶囊（避开居中悬浮按键提示条） -->
-        <Border x:Name="StatusBanner" Grid.Row="2" Margin="16,0,16,48" CornerRadius="8" Padding="10,7" Visibility="Collapsed"
-                Background="{StaticResource LauncherPageSurface}"
-                BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1">
-            <Grid ColumnSpacing="8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
-                <FontIcon Glyph="&#xE946;" FontSize="13" Foreground="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
-                <TextBlock x:Name="StatusText" Grid.Column="1" FontSize="12" TextWrapping="Wrap"
-                           AutomationProperties.LiveSetting="Polite" Foreground="{StaticResource LauncherPageInk}"/>
-            </Grid>
-        </Border>
     </Grid>
 </Page>

@@ -180,7 +180,7 @@ internal static class GameLibrarySessions
                 }
                 if (profile.ShowMonitor && !MonitorService.IsRunning)
                 {
-                    _monitorSettings = new LaunchItem { MonitorPos = profile.MonitorPosition, MonitorMetrics = profile.MonitorMetrics };
+                    _monitorSettings = new LaunchItem { MonitorPos = profile.MonitorPosition, MonitorLayout = profile.MonitorLayout, MonitorMetrics = profile.MonitorMetrics };
                     MonitorService.Start(_monitorSettings);
                 }
             }

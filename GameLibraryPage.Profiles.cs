@@ -248,7 +248,7 @@ public sealed partial class GameLibraryPage
             Spacing = 8,
             Margin = new Thickness(0, 2, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { CreateSectionHeader("全部存档"), countPill }
+            Children = { CreateSectionHeader("全部存档", "\uE74E"), countPill }
         });
 
         var recordsHost = new StackPanel { Spacing = 8 };
@@ -441,9 +441,11 @@ public sealed partial class GameLibraryPage
         }
         catch (Exception error)
         {
+            DebugLog.Write($"[游戏库] 一键存档失败({game.DisplayName})：{error.GetType().Name}: {error.Message}");
             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
             if (_oneClickSaveButton is not null) ToolTipService.SetToolTip(_oneClickSaveButton, error.Message);
             SetOneClickButtonState("存档失败", error.Message, "\uE7BA", resetAfterMs: 3600);
+            SetStatus($"存档失败：{error.Message}");
         }
         finally
         {
@@ -773,8 +775,15 @@ public sealed partial class GameLibraryPage
     {
         if (_saveOperationBusy) return;
 
-        var info = Body($"确认还原 {record.Created:yyyy-MM-dd HH:mm:ss}（{record.SourceLabel}，{SaveBackupService.FormatSize(record.Size)}）？\n\n请先退出游戏，还原前会自动保留当前本地快照。");
-        if (await ShowDialogAsync("还原存档", info, "还原") != ContentDialogResult.Primary) return;
+        if (await ShowConfirmDialogAsync(
+                "还原存档",
+                $"确定将「{game.DisplayName}」还原到此备份快照？",
+                "还原",
+                subtitle: $"{record.Created:yyyy-MM-dd HH:mm:ss} · {record.SourceLabel}",
+                glyph: "\uE777",
+                tone: DialogTone.Accent,
+                badgeText: $"备份大小 {SaveBackupService.FormatSize(record.Size)}",
+                detailNote: "请先退出游戏再还原。操作前会自动备份一份当前本地存档作为保护快照。") != ContentDialogResult.Primary) return;
 
         _saveOperationBusy = true;
         button.IsEnabled = false;
@@ -808,8 +817,15 @@ public sealed partial class GameLibraryPage
     {
         if (_saveOperationBusy) return;
 
-        var info = Body($"确定删除 {record.Created:yyyy-MM-dd HH:mm:ss}（{record.SourceLabel}）？删除后无法恢复。");
-        if (await ShowDialogAsync("删除存档", info, "删除") != ContentDialogResult.Primary) return;
+        if (await ShowConfirmDialogAsync(
+                "删除存档",
+                $"确定永久删除 {record.Created:yyyy-MM-dd HH:mm:ss} 的存档备份？",
+                "删除",
+                subtitle: $"{game.DisplayName} · {record.SourceLabel}",
+                glyph: "\uE74D",
+                tone: DialogTone.Danger,
+                badgeText: $"备份大小 {SaveBackupService.FormatSize(record.Size)}",
+                detailNote: "删除后无法恢复，不会影响游戏当前正在使用的本地存档文件。") != ContentDialogResult.Primary) return;
 
         _saveOperationBusy = true;
         button.IsEnabled = false;

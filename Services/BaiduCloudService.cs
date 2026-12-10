@@ -62,17 +62,20 @@ public static class BaiduCloudService
         {
             if (part is "." or "..") throw new IOException("云端目录路径不能包含 . 或 ..。");
             var listing = await ReadDirAsync(account, current);
-            var exists = listing.Folders.Any(f => f.Name == part);
+            var exists = listing.Folders.Any(f => f.Name.Equals(part, StringComparison.OrdinalIgnoreCase));
             var next = current.TrimEnd('/') + "/" + part;
             if (!exists)
             {
                 var token = (await SessionInfoAsync(account)).Token;
-                await PostFormAsync(account, Pan + "/api/create?a=commit&" + Common + "&bdstoken=" + Uri.EscapeDataString(token),
+                var created = await PostFormRawAsync(account, Pan + "/api/create?a=commit&" + Common + "&bdstoken=" + Uri.EscapeDataString(token),
                     new Dictionary<string, string>
                     {
-                        ["path"] = next, ["isdir"] = "1", ["block_list"] = "[]", ["async"] = "0"
+                        ["path"] = next, ["isdir"] = "1", ["size"] = "0", ["block_list"] = "[]", ["rtype"] = "0"
                     }, "创建百度网盘目录");
-                if (!(await ReadDirAsync(account, current)).Folders.Any(f => f.Name == part))
+                // errno=-8 表示目录已存在（并发创建或大小写同名），视为成功并继续校验
+                if (First(created, "errno", "error_code") != "-8")
+                    EnsureOk(created, "创建百度网盘目录");
+                if (!(await ReadDirAsync(account, current)).Folders.Any(f => f.Name.Equals(part, StringComparison.OrdinalIgnoreCase)))
                     throw new IOException("创建目录后未能确认目录存在。");
             }
             current = next;
@@ -99,61 +102,159 @@ public static class BaiduCloudService
         {
             var length = (int)Math.Min(SliceSize, input.Length - input.Position);
             await input.ReadExactlyAsync(buffer.AsMemory(0, length));
-            blocks.Add(Convert.ToHexString(MD5.HashData(buffer.AsSpan(0, length))));
+            // 百度网盘 precreate / superfile2 / create 均要求小写 32 位 MD5
+            blocks.Add(Convert.ToHexString(MD5.HashData(buffer.AsSpan(0, length))).ToLowerInvariant());
         }
         var blockList = "[\"" + string.Join("\",\"", blocks) + "\"]";
 
         var pre = await PostFormAsync(account,
-            Pan + "/api/precreate?channel=chunlei&app_id=250528&web=1&bdstoken=" + Uri.EscapeDataString(token),
+            Pan + "/api/precreate?" + Common + "&bdstoken=" + Uri.EscapeDataString(token),
             new Dictionary<string, string>
             {
                 ["path"] = remote, ["size"] = Number(input.Length), ["isdir"] = "0",
-                ["autoinit"] = "1", ["block_list"] = blockList, ["rtype"] = "1"
+                ["autoinit"] = "1", ["block_list"] = blockList, ["rtype"] = "3"
             }, "初始化百度网盘上传");
         var uploadId = First(pre, "uploadid");
         var rapid = First(pre, "return_type") == "2";
 
         if (!rapid)
         {
+            var neededParts = ParseNeededPartIndices(pre, (int)partCount);
+            var uploadHosts = await LocateUploadHostsAsync(account, remote, uploadId);
+            var uploadedBlocks = blocks.ToArray();
             input.Position = 0;
             for (var part = 0; part < partCount; part++)
             {
                 var length = (int)Math.Min(SliceSize, input.Length - input.Position);
                 await input.ReadExactlyAsync(buffer.AsMemory(0, length));
-                await UploadPartAsync(account, token, remote, uploadId, buffer, length, part, fileName, blocks[part]);
+                if (!neededParts.Contains(part)) continue;
+                uploadedBlocks[part] = await UploadPartAsync(account, token, uploadHosts, remote, uploadId, buffer, length, part, blocks[part]);
             }
+
+            var finalBlockList = "[\"" + string.Join("\",\"", uploadedBlocks) + "\"]";
+            await PostFormAsync(account,
+                Pan + "/api/create?a=commit&" + Common + "&bdstoken=" + Uri.EscapeDataString(token),
+                new Dictionary<string, string>
+                {
+                    ["path"] = remote, ["size"] = Number(input.Length), ["isdir"] = "0",
+                    ["block_list"] = finalBlockList, ["uploadid"] = uploadId, ["rtype"] = "3"
+                }, "提交百度网盘上传");
         }
 
-        await PostFormAsync(account,
-            Pan + "/api/create?channel=chunlei&app_id=250528&web=1&bdstoken=" + Uri.EscapeDataString(token),
-            new Dictionary<string, string>
-            {
-                ["path"] = remote, ["size"] = Number(input.Length), ["isdir"] = "0",
-                ["block_list"] = blockList, ["uploadid"] = uploadId, ["target_path"] = dir, ["rtype"] = "1"
-            }, "提交百度网盘上传");
-
         var uploaded = await ListAsync(account, dir);
-        if (!uploaded.Any(f => f.Name == fileName && f.Size == input.Length))
+        if (!uploaded.Any(f => f.Name.Equals(fileName, StringComparison.OrdinalIgnoreCase) && f.Size == input.Length))
             throw new IOException("上传已提交，但云端列表尚未确认备份文件，请检查百度网盘后重试。");
     }
 
-    private static async Task UploadPartAsync(BaiduAccount account, string token, string remote, string uploadId,
-        byte[] buffer, int length, int part, string fileName, string expectedMd5)
+    private static HashSet<int> ParseNeededPartIndices(JsonElement precreatePayload, int partCount)
+    {
+        var set = new HashSet<int>();
+        if (precreatePayload.TryGetProperty("block_list", out var list) && list.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in list.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out var idx) && idx >= 0 && idx < partCount)
+                    set.Add(idx);
+                else if (item.ValueKind == JsonValueKind.String && int.TryParse(item.GetString(), out var strIdx) && strIdx >= 0 && strIdx < partCount)
+                    set.Add(strIdx);
+            }
+            return set;
+        }
+        for (var i = 0; i < partCount; i++) set.Add(i);
+        return set;
+    }
+
+    private static async Task<IReadOnlyList<string>> LocateUploadHostsAsync(BaiduAccount account, string remote, string uploadId)
+    {
+        var hosts = new List<string>();
+        void AddHost(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return;
+            var text = raw.Trim().TrimEnd('/');
+            if (!text.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                && !text.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+                text = "https://" + text;
+            if (!Uri.TryCreate(text, UriKind.Absolute, out var uri)) return;
+            if (uri.Scheme != Uri.UriSchemeHttps) return;
+            if (!uri.Host.EndsWith(".baidu.com", StringComparison.OrdinalIgnoreCase)
+                && !uri.Host.EndsWith(".baidupcs.com", StringComparison.OrdinalIgnoreCase))
+                return;
+            var origin = uri.GetLeftPart(UriPartial.Authority);
+            if (!hosts.Contains(origin, StringComparer.OrdinalIgnoreCase))
+                hosts.Add(origin);
+        }
+
+        if (uploadId.Length > 0)
+        {
+            try
+            {
+                var url = "https://d.pcs.baidu.com/rest/2.0/pcs/file?method=locateupload&appid=250528&upload_version=2.0&uploadid=" +
+                    Uri.EscapeDataString(uploadId) + "&path=" + Uri.EscapeDataString(remote);
+                using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                Prepare(req, account);
+                var payload = await SendJsonAsync(req, "获取百度网盘上传节点");
+                if (payload.TryGetProperty("servers", out var servers) && servers.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var s in servers.EnumerateArray())
+                        AddHost(First(s, "server"));
+                }
+                if (payload.TryGetProperty("server", out var serverArr) && serverArr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var s in serverArr.EnumerateArray())
+                        if (s.ValueKind == JsonValueKind.String) AddHost(s.GetString());
+                }
+                AddHost(First(payload, "host"));
+            }
+            catch (Exception ex)
+            {
+                DebugLog.Write($"[百度网盘] locateupload 获取节点失败，将使用默认上传节点：{ex.Message}");
+            }
+        }
+
+        AddHost("https://c3.pcs.baidu.com");
+        AddHost("https://d.pcs.baidu.com");
+        return hosts;
+    }
+
+    private static async Task<string> UploadPartAsync(BaiduAccount account, string token, IReadOnlyList<string> uploadHosts,
+        string remote, string uploadId, byte[] buffer, int length, int part, string expectedMd5)
     {
         if (uploadId.Length == 0) throw new IOException("百度预上传未返回上传任务编号。");
-        using var content = new MultipartFormDataContent();
-        var file = new ByteArrayContent(buffer, 0, length);
-        file.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
-        content.Add(file, "file", fileName);
-        using var request = new HttpRequestMessage(HttpMethod.Post,
-            "https://d.pcs.baidu.com/rest/2.0/pcs/superfile2?method=upload&type=tmpfile&app_id=250528&channel=chunlei&clienttype=0&web=1&bdstoken=" +
-            Uri.EscapeDataString(token) + "&path=" + Uri.EscapeDataString(remote) +
-            "&uploadid=" + Uri.EscapeDataString(uploadId) + "&partseq=" + Number(part)) { Content = content };
-        Prepare(request, account);
-        var payload = await SendJsonAsync(request, "上传百度网盘分片");
-        EnsureOk(payload, "上传百度网盘分片");
-        if (!First(payload, "md5").Equals(expectedMd5, StringComparison.OrdinalIgnoreCase))
-            throw new IOException("百度网盘分片上传未返回匹配的校验值。");
+        IOException? lastError = null;
+        foreach (var host in uploadHosts)
+        {
+            try
+            {
+                using var content = new MultipartFormDataContent();
+                var file = new ByteArrayContent(buffer, 0, length);
+                file.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+                // 使用纯 ASCII 且带双引号的标准字段名，避免中文文件名触发 RFC 2047 编码导致 PCS 拒收
+                file.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data")
+                {
+                    Name = "\"file\"",
+                    FileName = "\"blob\""
+                };
+                content.Add(file);
+
+                var url = host + "/rest/2.0/pcs/superfile2?method=upload&type=tmpfile&app_id=250528&channel=chunlei&clienttype=0&web=1&bdstoken=" +
+                    Uri.EscapeDataString(token) + "&path=" + Uri.EscapeDataString(remote) +
+                    "&uploadid=" + Uri.EscapeDataString(uploadId) + "&partseq=" + Number(part);
+                using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = content };
+                Prepare(request, account);
+                var payload = await SendJsonAsync(request, "上传百度网盘分片", useTransferClient: true);
+                EnsureOk(payload, "上传百度网盘分片");
+                var actualMd5 = First(payload, "md5").ToLowerInvariant();
+                if (!actualMd5.Equals(expectedMd5, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("百度网盘分片上传未返回匹配的校验值。");
+                return actualMd5;
+            }
+            catch (IOException ex)
+            {
+                lastError = ex;
+                DebugLog.Write($"[百度网盘] 分片 {part} 经由 {host} 上传失败：{ex.Message}");
+            }
+        }
+        throw lastError ?? new IOException("上传百度网盘分片失败。");
     }
 
     public static async Task DownloadAsync(BaiduAccount account, string href, string localPath)
@@ -304,6 +405,8 @@ public static class BaiduCloudService
         request.Headers.Add("Cookie", CookieHeader(account));
         request.Headers.UserAgent.ParseAdd(UserAgent);
         request.Headers.Referrer = new Uri(Pan + "/disk/home");
+        if (request.Method == HttpMethod.Post)
+            request.Headers.TryAddWithoutValidation("Origin", Pan);
         request.Headers.Accept.ParseAdd("application/json, text/plain, */*");
     }
 
@@ -316,25 +419,57 @@ public static class BaiduCloudService
     private static async Task<JsonElement> PostFormAsync(BaiduAccount account, string url,
         Dictionary<string, string> form, string action)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, url)
-        { Content = new FormUrlEncodedContent(form) };
-        Prepare(request, account);
-        var payload = await SendJsonAsync(request, action);
+        var payload = await PostFormRawAsync(account, url, form, action);
         EnsureOk(payload, action);
         return payload;
     }
 
-    private static async Task<JsonElement> SendJsonAsync(HttpRequestMessage request, string action)
+    private static async Task<JsonElement> PostFormRawAsync(BaiduAccount account, string url,
+        Dictionary<string, string> form, string action)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, url)
+        { Content = new FormUrlEncodedContent(form) };
+        Prepare(request, account);
+        return await SendJsonAsync(request, action);
+    }
+
+    private static async Task<JsonElement> SendJsonAsync(HttpRequestMessage request, string action, bool useTransferClient = false)
     {
         try
         {
-            using var response = await Api.SendAsync(request);
-            EnsureHttp(response, action);
-            using var document = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync());
+            var client = useTransferClient ? Transfer : Api;
+            using var timeout = useTransferClient ? new CancellationTokenSource(TimeSpan.FromMinutes(10)) : null;
+            using var response = timeout is null
+                ? await client.SendAsync(request)
+                : await client.SendAsync(request, timeout.Token);
+            var bytes = await response.Content.ReadAsByteArrayAsync();
+            if (!response.IsSuccessStatusCode)
+            {
+                // PCS 分片上传失败常返回 HTTP 400/403 且响应体带有详细 JSON error_code / error_msg
+                try
+                {
+                    using var errDoc = JsonDocument.Parse(bytes);
+                    if (errDoc.RootElement.ValueKind == JsonValueKind.Object)
+                    {
+                        var errClone = errDoc.RootElement.Clone();
+                        if (First(errClone, "errno", "error_code").Length > 0)
+                            EnsureOk(errClone, action);
+                    }
+                }
+                catch (JsonException) { }
+                var preview = Encoding.UTF8.GetString(bytes, 0, Math.Min(bytes.Length, 240));
+                DebugLog.Write($"[百度网盘] {action} HTTP {(int)response.StatusCode}：{preview}");
+                EnsureHttp(response, action);
+            }
+            using var document = JsonDocument.Parse(bytes);
             if (document.RootElement.ValueKind != JsonValueKind.Object) throw new IOException(action + "返回格式异常。");
             return document.RootElement.Clone();
         }
-        catch (HttpRequestException) { throw new IOException(action + "网络请求失败，请检查网络连接。"); }
+        catch (HttpRequestException ex)
+        {
+            DebugLog.Write($"[百度网盘] {action}网络异常：{ex.Message}");
+            throw new IOException(action + "网络请求失败，请检查网络连接。");
+        }
         catch (OperationCanceledException) { throw new IOException(action + "请求超时，请稍后重试。"); }
         catch (JsonException) { throw new IOException(action + "返回非 JSON 数据，登录可能已失效。"); }
     }
@@ -352,11 +487,18 @@ public static class BaiduCloudService
     {
         var errno = First(payload, "errno", "error_code");
         if (errno.Length == 0 || errno == "0") return;
+        var detail = First(payload, "errmsg", "error_msg", "show_msg");
+        if (errno != "-9")
+            DebugLog.Write($"[百度网盘] {action}失败：errno={errno}" + (detail.Length > 0 ? $" msg={detail}" : ""));
         throw new IOException(action + (errno switch
         {
-            "-6" or "-9" => "失败：登录已失效，请重新登录。",
-            "-8" => "失败：百度网盘空间不足。",
-            _ => "失败：网盘拒绝了请求（errno=" + errno + "），请检查登录状态、权限或剩余空间。"
+            "-6" => "失败：登录已失效，请重新登录。",
+            "-9" => "失败：云端目录或文件不存在（errno=-9）。",
+            "-8" => "失败：云端文件或目录已存在（errno=-8）。",
+            "-7" => "失败：文件名或目录名不合法（errno=-7）。",
+            "-10" => "失败：百度网盘空间不足（errno=-10）。",
+            "111" => "失败：百度网盘会话已过期（errno=111），请重新登录。",
+            _ => $"失败：网盘拒绝了请求（errno={errno}" + (detail.Length > 0 ? $"，{detail}" : "") + "）。"
         }));
     }
 

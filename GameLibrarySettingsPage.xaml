@@ -97,10 +97,10 @@
             </Setter>
         </Style>
 
-        <!-- 右侧简约竖版卡片按钮（无外框直接展示） -->
+        <!-- 展示区竖版卡片按钮 -->
         <Style x:Key="PoolCardButtonStyle" TargetType="Button">
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="CornerRadius" Value="12"/>
             <Setter Property="MinHeight" Value="0"/>
             <Setter Property="MinWidth" Value="0"/>
             <Setter Property="Padding" Value="0"/>
@@ -141,6 +141,54 @@
                                 </VisualStateGroup>
                             </VisualStateManager.VisualStateGroups>
                         </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 展示区左右轻切换箭头按钮 -->
+        <Style x:Key="ShowcaseNavButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="30"/>
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="MinHeight" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="CornerRadius" Value="15"/>
+            <Setter Property="Background" Value="#7A141925"/>
+            <Setter Property="BorderBrush" Value="#38FFFFFF"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Foreground" Value="#EEF2F7FF"/>
+            <Setter Property="IsTabStop" Value="False"/>
+            <Setter Property="AllowFocusOnInteraction" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{TemplateBinding CornerRadius}">
+                            <ContentPresenter Content="{TemplateBinding Content}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"/>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal"/>
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="Root.Background" Value="{StaticResource LauncherPageAccentTint}"/>
+                                            <Setter Target="Root.BorderBrush" Value="{StaticResource LauncherPageAccentBorder}"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="Root.Background" Value="{StaticResource LauncherPageAccentTint}"/>
+                                            <Setter Target="Root.BorderBrush" Value="{StaticResource LauncherPageAccent}"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Border>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -398,99 +446,314 @@
                     </Border>
                 </Grid>
 
-                <StackPanel Spacing="10" Margin="0,6,0,11">
-                    <TextBlock Text="卡片装配" FontSize="14" FontWeight="SemiBold"
-                               Foreground="{StaticResource LauncherPageInk}"/>
+                <StackPanel Spacing="10" Margin="0,6,0,12">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                            <Border Width="3" Height="14" CornerRadius="1.5" Background="{StaticResource LauncherPageAccent}"/>
+                            <TextBlock Text="卡片装配" FontSize="14" FontWeight="SemiBold"
+                                       Foreground="{StaticResource LauncherPageInk}"/>
+                        </StackPanel>
+                        <TextBlock x:Name="AssemblySectionHint" Grid.Column="1" Text="拖动调序或拖出 · 展台点按或拖入" FontSize="11"
+                                   Foreground="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"/>
+                    </Grid>
 
-                    <Grid x:Name="CardAssemblyGrid" RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,*" ColumnSpacing="12">
-                        <Grid x:Name="PackContainer" Height="212" Width="200"
-                              VerticalAlignment="Center" HorizontalAlignment="Center">
-                            <!-- 1. 卡包内槽背壁（柔和深色景深，衬托探出卡片） -->
-                            <Border x:Name="PackBackShell" Margin="8,42,8,4" CornerRadius="13"
-                                    BorderThickness="1" BorderBrush="#2EFFFFFF" IsHitTestVisible="False">
-                                <Border.Background>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                        <GradientStop Color="#D8141820" Offset="0"/>
-                                        <GradientStop Color="#EE1F2430" Offset="1"/>
-                                    </LinearGradientBrush>
-                                </Border.Background>
-                            </Border>
+                    <!-- 大窗口（开始菜单/居中/全屏）左右结构；侧边栏等模式上下结构 -->
+                    <Grid x:Name="CardAssemblyGrid" ColumnSpacing="12" RowSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition x:Name="AssemblyLeftCol" Width="*"/>
+                            <ColumnDefinition x:Name="AssemblyRightCol" Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
 
-                            <!-- 2. 卡包内扇形探出卡片层 -->
-                            <Canvas x:Name="PackFanCanvas" Height="156" VerticalAlignment="Top" Margin="4,0,4,0"/>
+                        <!-- 卡包陈列舞台卡片 -->
+                        <Border x:Name="PackStageCard" Grid.Row="0" Grid.Column="0" CornerRadius="14"
+                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
+                                VerticalAlignment="Stretch">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                                    <GradientStop Color="#EA1C2230" Offset="0"/>
+                                    <GradientStop Color="#F2141924" Offset="0.55"/>
+                                    <GradientStop Color="#F710141E" Offset="1"/>
+                                </LinearGradientBrush>
+                            </Border.Background>
 
-                            <!-- 3. 磨砂卡包前景袋身（U 形指槽高光口沿 + 细腻内框 + 居中徽章） -->
-                            <Grid x:Name="PackPocketFront" Height="107" VerticalAlignment="Bottom"
-                                  Margin="2,0,2,0" IsHitTestVisible="False">
-                                <Path x:Name="PackPocketShape" StrokeThickness="1.2" Stroke="#42FFFFFF">
-                                    <Path.Fill>
-                                        <LinearGradientBrush StartPoint="0.1,0" EndPoint="0.9,1">
-                                            <GradientStop Color="#F6313744" Offset="0"/>
-                                            <GradientStop Color="#F8232833" Offset="0.55"/>
-                                            <GradientStop Color="#FA1B202A" Offset="1"/>
-                                        </LinearGradientBrush>
-                                    </Path.Fill>
-                                </Path>
-                                <!-- 底部柔和氛围微光（呼应设置主页卡片的底部色晕） -->
-                                <Path x:Name="PackPocketTint" IsHitTestVisible="False" Opacity="0.32"/>
-                                <!-- 细微内框线 + U 形口沿高光 -->
-                                <Path x:Name="PackPocketInnerFrame" StrokeThickness="1" Fill="Transparent" Stroke="#1CFFFFFF"/>
-                                <Path x:Name="PackPocketInnerLip" StrokeThickness="1.2" Fill="Transparent" Stroke="#48FFFFFF"/>
+                            <Grid>
+                                <!-- 背后柔和氛围聚光（拖拽拖入/拖出时随状态响应） -->
+                                <Border x:Name="PackStageGlow" CornerRadius="13" IsHitTestVisible="False" Opacity="0.92"/>
 
-                                <!-- 正面居中徽标与信息 -->
-                                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="5" Margin="0,8,0,13">
-                                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                        <Border x:Name="PackBadgeIcon" Width="26" Height="26" CornerRadius="6"
-                                                Background="#1EFFFFFF" BorderBrush="#34FFFFFF" BorderThickness="1">
-                                            <FontIcon x:Name="PackLogo" Glyph="&#xE82D;" FontSize="13.5" Foreground="#FFF2F5FA"
-                                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Border>
-                                        <StackPanel Spacing="1" VerticalAlignment="Center">
-                                            <TextBlock x:Name="PackTitleText" Text="游戏卡包" FontSize="13" FontWeight="SemiBold"
-                                                       Foreground="#FFF4F6FA"/>
-                                            <TextBlock x:Name="PackCountText" Text="已装 3 张" FontSize="10.5"
-                                                       Foreground="#B8E4EBF5"/>
-                                        </StackPanel>
-                                    </StackPanel>
-                                </StackPanel>
-
-                                <Border VerticalAlignment="Bottom" Height="20" CornerRadius="0,0,12,12"
-                                        Background="#22000000" BorderBrush="#18FFFFFF" BorderThickness="0,1,0,0">
-                                    <TextBlock x:Name="PackFooterHint" Text="拖动调序 · 拖出移出" FontSize="9"
-                                               Foreground="#A8E4EBF5" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                               TextTrimming="CharacterEllipsis"/>
-                                </Border>
-                            </Grid>
-                        </Grid>
-
-                        <Grid x:Name="PoolGallery" Grid.Column="1" VerticalAlignment="Center">
-                            <Grid x:Name="PoolStage" Height="152" Background="Transparent" AutomationProperties.Name="卡片列表">
-                                <Canvas x:Name="PoolCardsPanel" IsHitTestVisible="False"/>
-                                <Border x:Name="PoolPointerSurface" Background="Transparent" ManipulationMode="None"/>
-                                <TextBlock x:Name="PoolEmptyTitle" Text="卡片已全部装入" FontSize="11"
-                                           Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"
-                                           VerticalAlignment="Center" HorizontalAlignment="Center"
-                                           TextAlignment="Center" IsHitTestVisible="False" Visibility="Collapsed"/>
-                            </Grid>
-
-                            <!-- 托槽贴住卡片底沿，滑动时停留在卡片轨道下方。 -->
-                            <Grid x:Name="PoolCardTray" VerticalAlignment="Bottom" Height="12" IsHitTestVisible="False">
-                                <Grid.RenderTransform>
-                                    <TranslateTransform Y="9"/>
-                                </Grid.RenderTransform>
-                                <Border CornerRadius="3,3,6,6" BorderThickness="1" BorderBrush="#526E7E95">
+                                <!-- 顶部细微玻璃高光沿 -->
+                                <Border Height="1" VerticalAlignment="Top" Margin="20,0,20,0" IsHitTestVisible="False">
                                     <Border.Background>
-                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                            <GradientStop Color="#E1394456" Offset="0"/>
-                                            <GradientStop Color="#F22A3342" Offset="0.28"/>
-                                            <GradientStop Color="#F5161C26" Offset="1"/>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                            <GradientStop Color="#00FFFFFF" Offset="0"/>
+                                            <GradientStop Color="#44FFFFFF" Offset="0.5"/>
+                                            <GradientStop Color="#00FFFFFF" Offset="1"/>
                                         </LinearGradientBrush>
                                     </Border.Background>
                                 </Border>
-                                <Border Height="1" VerticalAlignment="Top" Margin="6,2,6,0" CornerRadius="0.5"
-                                        Background="#7798ACC5"/>
+
+                                <Grid RowDefinitions="Auto,*" Padding="12,10,12,12" RowSpacing="4">
+                                    <!-- 卡包舞台顶栏：标题、已装计数胶囊与交互状态提示 -->
+                                    <Grid Grid.Row="0" ColumnSpacing="6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                            <Border x:Name="PackStageAccentBar" Width="3" Height="12" CornerRadius="1.5"
+                                                    Background="{StaticResource LauncherPageAccent}"/>
+                                            <TextBlock Text="我的卡包" FontSize="12.5" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                                            <Border x:Name="PackStageCountPill" Padding="6,1.5" CornerRadius="6"
+                                                    Background="{StaticResource LauncherPageAccentTint}"
+                                                    BorderBrush="{StaticResource LauncherPageAccentBorder}"
+                                                    BorderThickness="1" VerticalAlignment="Center">
+                                                <TextBlock x:Name="PackStageCountBadge" Text="6 / 6" FontSize="10" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource LauncherPageInk}"/>
+                                            </Border>
+                                        </StackPanel>
+
+                                        <Border x:Name="PackStageHintPill" Grid.Column="1" HorizontalAlignment="Right"
+                                                Padding="7,2" CornerRadius="6"
+                                                Background="#14FFFFFF" BorderBrush="#20FFFFFF" BorderThickness="1"
+                                                VerticalAlignment="Center">
+                                            <TextBlock x:Name="PackStageHintText" Text="拖动调序 · 拖出移出" FontSize="10"
+                                                       Foreground="{StaticResource LauncherPageMutedInk}"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                        </Border>
+                                    </Grid>
+
+                                    <!-- 居中实体卡包主体（顶部留足上抽余量，避免悬停/排序卡头顶到标题栏） -->
+                                    <Grid Grid.Row="1" HorizontalAlignment="Stretch" VerticalAlignment="Center" Padding="0,12,0,4">
+                                        <!-- 底座柔光台面反光条 -->
+                                        <Border x:Name="PackStageFloorLine" Height="1.5" MaxWidth="290" VerticalAlignment="Bottom"
+                                                Margin="24,0,24,2" CornerRadius="1" IsHitTestVisible="False"/>
+
+                                        <!-- 底部柔和投影，增强卡包立体悬浮感 -->
+                                        <Ellipse x:Name="PackDropShadow" Width="220" Height="16" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+                                                 Margin="0,0,0,-4" IsHitTestVisible="False">
+                                            <Ellipse.Fill>
+                                                <RadialGradientBrush Center="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
+                                                    <GradientStop Color="#7C000000" Offset="0"/>
+                                                    <GradientStop Color="#2C000000" Offset="0.58"/>
+                                                    <GradientStop Color="#00000000" Offset="1"/>
+                                                </RadialGradientBrush>
+                                            </Ellipse.Fill>
+                                        </Ellipse>
+
+                                        <Grid x:Name="PackContainer" Height="202" Width="244"
+                                              VerticalAlignment="Center" HorizontalAlignment="Center">
+                                            <!-- 1. 卡包内槽背壁（深景深内衬 + 顶部槽口阴影） -->
+                                            <Border x:Name="PackBackShell" Margin="10,38,10,5" CornerRadius="14"
+                                                    BorderThickness="1" BorderBrush="#36FFFFFF" IsHitTestVisible="False">
+                                                <Border.Background>
+                                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                        <GradientStop Color="#EE11151E" Offset="0"/>
+                                                        <GradientStop Color="#F61A202C" Offset="0.55"/>
+                                                        <GradientStop Color="#FA151A25" Offset="1"/>
+                                                    </LinearGradientBrush>
+                                                </Border.Background>
+                                                <!-- 内槽顶部柔和阴影，衬托探出的实体卡片 -->
+                                                <Border Height="22" VerticalAlignment="Top" CornerRadius="13,13,0,0" IsHitTestVisible="False">
+                                                    <Border.Background>
+                                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                            <GradientStop Color="#64000000" Offset="0"/>
+                                                            <GradientStop Color="#00000000" Offset="1"/>
+                                                        </LinearGradientBrush>
+                                                    </Border.Background>
+                                                </Border>
+                                            </Border>
+
+                                            <!-- 2. 卡包内扇形探出卡片层 -->
+                                            <Canvas x:Name="PackFanCanvas" Height="146" VerticalAlignment="Top" Margin="4,0,4,0"/>
+
+                                            <!-- 3. 磨砂卡包前景袋身（U 形指槽高光口沿 + 细腻内框 + 居中徽章与彩点指示） -->
+                                            <Grid x:Name="PackPocketFront" Height="104" VerticalAlignment="Bottom"
+                                                  Margin="2,0,2,0" IsHitTestVisible="False">
+                                                <Path x:Name="PackPocketShape" StrokeThickness="1.25" Stroke="#4CFFFFFF">
+                                                    <Path.Fill>
+                                                        <LinearGradientBrush StartPoint="0.08,0" EndPoint="0.92,1">
+                                                            <GradientStop Color="#F8343C4D" Offset="0"/>
+                                                            <GradientStop Color="#FA242A37" Offset="0.52"/>
+                                                            <GradientStop Color="#FC191E29" Offset="1"/>
+                                                        </LinearGradientBrush>
+                                                    </Path.Fill>
+                                                </Path>
+                                                <!-- 底部柔和氛围微光 -->
+                                                <Path x:Name="PackPocketTint" IsHitTestVisible="False" Opacity="0.38"/>
+                                                <!-- 细腻斜向光泽层 -->
+                                                <Path x:Name="PackPocketSheen" IsHitTestVisible="False" Opacity="0.22"/>
+                                                <!-- 细微内框缝线 + U 形口沿高光 -->
+                                                <Path x:Name="PackPocketInnerFrame" StrokeThickness="1" Fill="Transparent" Stroke="#20FFFFFF"/>
+                                                <Path x:Name="PackPocketInnerLip" StrokeThickness="1.35" Fill="Transparent" Stroke="#60FFFFFF"/>
+
+                                                <!-- 正面居中徽标、卡包名称与卡片色点槽位 -->
+                                                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="5" Margin="0,11,0,15">
+                                                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                        <Border x:Name="PackBadgeIcon" Width="26" Height="26" CornerRadius="7"
+                                                                Background="#22FFFFFF" BorderBrush="#42FFFFFF" BorderThickness="1">
+                                                            <FontIcon x:Name="PackLogo" Glyph="&#xE82D;" FontSize="13.5" Foreground="#FFF4F7FD"
+                                                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                        </Border>
+                                                        <StackPanel Spacing="1" VerticalAlignment="Center">
+                                                            <TextBlock x:Name="PackTitleText" Text="游戏卡包" FontSize="13" FontWeight="SemiBold"
+                                                                       Foreground="#FFF5F7FC"/>
+                                                            <TextBlock x:Name="PackCountText" Text="已装 6 张" FontSize="10.5"
+                                                                       Foreground="#C4E4EBF5"/>
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                    <!-- 装入卡片对应的迷你色点指示条 -->
+                                                    <StackPanel x:Name="PackSlotPips" Orientation="Horizontal" Spacing="5"
+                                                                HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </StackPanel>
+
+                                                <!-- 袋底内嵌提示槽（留足左右内边距，绝不戳出 U 袋圆角轮廓） -->
+                                                <Border x:Name="PackFooterPill" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+                                                        Margin="12,0,12,6" Padding="9,1.5" CornerRadius="6"
+                                                        Background="#360A0D14" BorderBrush="#1CFFFFFF" BorderThickness="1">
+                                                    <TextBlock x:Name="PackFooterHint" Text="拖动调序 · 拖出移出" FontSize="9.2"
+                                                               Foreground="#B8E4EBF5" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                               TextTrimming="CharacterEllipsis"/>
+                                                </Border>
+                                            </Grid>
+                                        </Grid>
+                                    </Grid>
+                                </Grid>
                             </Grid>
-                        </Grid>
+                        </Border>
+
+                        <!-- 陈列展台式卡片区（可循环左右滑选卡） -->
+                        <Border x:Name="PoolShowcaseCard" Grid.Row="0" Grid.Column="1" CornerRadius="14"
+                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
+                                VerticalAlignment="Stretch">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                                    <GradientStop Color="#EB1B202C" Offset="0"/>
+                                    <GradientStop Color="#F2141823" Offset="0.58"/>
+                                    <GradientStop Color="#F70F131C" Offset="1"/>
+                                </LinearGradientBrush>
+                            </Border.Background>
+
+                            <Grid x:Name="PoolGallery">
+                                <!-- 顶部展台氛围聚光（随当前居中展示卡的主题色切换） -->
+                                <Border x:Name="PoolSpotlightGlow" CornerRadius="13" IsHitTestVisible="False" Opacity="0.90"/>
+
+                                <!-- 顶部微光细沿 -->
+                                <Border Height="1" VerticalAlignment="Top" Margin="20,0,20,0" IsHitTestVisible="False">
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                            <GradientStop Color="#00FFFFFF" Offset="0"/>
+                                            <GradientStop Color="#40FFFFFF" Offset="0.5"/>
+                                            <GradientStop Color="#00FFFFFF" Offset="1"/>
+                                        </LinearGradientBrush>
+                                    </Border.Background>
+                                </Border>
+
+                                <Grid RowDefinitions="Auto,*" Padding="12,10,12,12">
+                                    <!-- 展台顶栏：标题、可装张数胶囊、页点指示与滑动提示 -->
+                                    <Grid Grid.Row="0" ColumnSpacing="6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                            <Border x:Name="ShowcaseAccentBar" Width="3" Height="12" CornerRadius="1.5"
+                                                    Background="{StaticResource LauncherPageAccent}"/>
+                                            <TextBlock Text="卡片展示台" FontSize="12.5" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                                            <Border x:Name="PoolCountPill" Padding="6,1.5" CornerRadius="6" Background="#1AFFFFFF"
+                                                    BorderBrush="#24FFFFFF" BorderThickness="1" VerticalAlignment="Center">
+                                                <TextBlock x:Name="PoolCountBadge" Text="全部已装入" FontSize="10" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource LauncherPageMutedInk}"/>
+                                            </Border>
+                                        </StackPanel>
+
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"
+                                                    HorizontalAlignment="Right" VerticalAlignment="Center">
+                                            <StackPanel x:Name="PoolDotsPanel" Orientation="Horizontal" Spacing="5"
+                                                        VerticalAlignment="Center"/>
+                                            <TextBlock x:Name="PoolSwipeHint" Text="◀ 滑选 · 拖入" FontSize="10"
+                                                       Foreground="{StaticResource LauncherPageMutedInk}" Opacity="0.86"
+                                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <!-- 展台主舞台 -->
+                                    <Grid x:Name="PoolStage" Grid.Row="1" Height="198" Margin="0,8,0,0"
+                                          VerticalAlignment="Center"
+                                          Background="Transparent" AutomationProperties.Name="卡片展示列表">
+                                        <!-- 展台底座托槽（居中聚光高光沿） -->
+                                        <Grid x:Name="PoolCardTray" VerticalAlignment="Bottom" Height="16"
+                                              Margin="8,0,8,0" IsHitTestVisible="False">
+                                            <Border x:Name="PoolTrayBody" CornerRadius="5,5,9,9" BorderThickness="1" BorderBrush="#486E829C">
+                                                <Border.Background>
+                                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                        <GradientStop Color="#D4354154" Offset="0"/>
+                                                        <GradientStop Color="#EC202838" Offset="0.42"/>
+                                                        <GradientStop Color="#F5121722" Offset="1"/>
+                                                    </LinearGradientBrush>
+                                                </Border.Background>
+                                            </Border>
+                                            <Border x:Name="PoolTrayHighlight" Height="2" VerticalAlignment="Top"
+                                                    Margin="24,1,24,0" CornerRadius="1"/>
+                                        </Grid>
+
+                                        <!-- 循环展示卡片层 -->
+                                        <Canvas x:Name="PoolCardsPanel" IsHitTestVisible="False"/>
+
+                                        <!-- 统一滑动 / 点击 / 拖拽交互捕获层 -->
+                                        <Border x:Name="PoolPointerSurface" Background="Transparent" ManipulationMode="None"/>
+
+                                        <!-- 左右轻切换按钮（鼠标点击也可无缝循环选卡） -->
+                                        <Button x:Name="GalleryPrevButton" Style="{StaticResource ShowcaseNavButtonStyle}"
+                                                HorizontalAlignment="Left" VerticalAlignment="Center" Margin="2,0,0,8"
+                                                Click="OnGalleryPrevClick" AutomationProperties.Name="上一张展示卡片"
+                                                Visibility="Collapsed">
+                                            <FontIcon Glyph="&#xE76B;" FontSize="11"/>
+                                        </Button>
+                                        <Button x:Name="GalleryNextButton" Style="{StaticResource ShowcaseNavButtonStyle}"
+                                                HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,2,8"
+                                                Click="OnGalleryNextClick" AutomationProperties.Name="下一张展示卡片"
+                                                Visibility="Collapsed">
+                                            <FontIcon Glyph="&#xE76C;" FontSize="11"/>
+                                        </Button>
+
+                                        <!-- 空态展示（居中并支持拖出放回高亮反馈） -->
+                                        <Border x:Name="PoolEmptyDropZone" MaxWidth="320" Padding="18,14" CornerRadius="12"
+                                                HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                Background="#14FFFFFF" BorderBrush="#26FFFFFF" BorderThickness="1"
+                                                IsHitTestVisible="False" Visibility="Collapsed">
+                                            <StackPanel x:Name="PoolEmptyPanel" Spacing="5"
+                                                        HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Border x:Name="PoolEmptyIconBadge" Width="34" Height="34" CornerRadius="10" HorizontalAlignment="Center"
+                                                        Background="{StaticResource LauncherPageAccentTint}"
+                                                        BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1">
+                                                    <FontIcon x:Name="PoolEmptyIcon" Glyph="&#xE73E;" FontSize="15"
+                                                              Foreground="{StaticResource LauncherPageAccent}"
+                                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Border>
+                                                <TextBlock x:Name="PoolEmptyTitle" Text="卡片已全部装入" FontSize="12.5" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource LauncherPageInk}"
+                                                           HorizontalAlignment="Center" TextAlignment="Center"/>
+                                                <TextBlock x:Name="PoolEmptySubtitle" Text="从左侧卡包拖出卡片即可放回展示台" FontSize="10.5"
+                                                           Foreground="{StaticResource LauncherPageMutedInk}" Opacity="0.82"
+                                                           HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </Grid>
+                                </Grid>
+                            </Grid>
+                        </Border>
                     </Grid>
                 </StackPanel>
 

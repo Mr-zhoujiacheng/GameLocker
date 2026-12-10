@@ -339,12 +339,25 @@ internal static partial class GameLibraryScraper
             return metaId.ToString(CultureInfo.InvariantCulture);
         if (entry.Platform == "Steam" && uint.TryParse(entry.PlatformId, out var platId))
             return platId.ToString(CultureInfo.InvariantCulture);
+        if (GameLibraryImport.TryFindNearbySteamAppId(entry.Executable ?? entry.Target) is { } localSteamId)
+            return localSteamId;
 
-        var query = entry.Metadata?.OriginalName ?? entry.DisplayName;
-        var results = await SearchSteamAsync(query, token).ConfigureAwait(false);
-        var exact = results.FirstOrDefault(candidate =>
-            SameTitle(candidate.Name, query) || SameTitle(candidate.Name, entry.Name));
-        return (exact ?? results.FirstOrDefault())?.Id;
+        string? fallbackId = null;
+        foreach (var query in BuildAutoSearchQueries(entry))
+        {
+            var exact = await FindExactSteamCandidateAsync(query, token).ConfigureAwait(false);
+            if (exact is not null) return exact.Id;
+            if (fallbackId is null)
+            {
+                try
+                {
+                    var results = await SearchSteamAsync(query, token).ConfigureAwait(false);
+                    fallbackId = results.FirstOrDefault()?.Id;
+                }
+                catch (Exception error) when (error is HttpRequestException or JsonException or OperationCanceledException && !token.IsCancellationRequested) { }
+            }
+        }
+        return fallbackId;
     }
 
     private static async Task ProcessQueueAsync(GameLibraryEntry[] entries, Action notify)
@@ -359,22 +372,35 @@ internal static partial class GameLibraryScraper
                 {
                     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
                     var token = timeout.Token;
-                    Candidate? match;
+                    Candidate? match = null;
                     var steamId = entry.Platform == "Steam" && uint.TryParse(entry.PlatformId, out var platId)
                         ? platId.ToString(CultureInfo.InvariantCulture)
                         : (entry.Metadata?.Source == "Steam" && uint.TryParse(entry.Metadata.ExternalId, out var metaId)
                             ? metaId.ToString(CultureInfo.InvariantCulture)
-                            : null);
+                            : GameLibraryImport.TryFindNearbySteamAppId(entry.Executable ?? entry.Target));
                     if (steamId is not null)
                     {
                         match = await SteamDetailsAsync(steamId, token).ConfigureAwait(false);
                     }
                     else
                     {
-                        var candidates = await SearchAsync(entry.Name, token, automatic: true).ConfigureAwait(false);
-                        var exact = candidates.Where(candidate => SameTitle(candidate.Name, entry.Name) ||
-                            (candidate.OriginalName is { } original && SameTitle(original, entry.Name))).Take(2).ToArray();
-                        match = exact.Length == 1 ? exact[0] : null;
+                        foreach (var query in BuildAutoSearchQueries(entry))
+                        {
+                            match = await FindExactSteamCandidateAsync(query, token).ConfigureAwait(false);
+                            if (match is not null) break;
+                            try
+                            {
+                                var wikidata = await SearchWikidataAsync(query, token).ConfigureAwait(false);
+                                var exactWiki = wikidata.Where(candidate => SameTitle(candidate.Name, query) ||
+                                    (candidate.OriginalName is { } original && SameTitle(original, query))).Take(2).ToArray();
+                                if (exactWiki.Length == 1)
+                                {
+                                    match = exactWiki[0];
+                                    break;
+                                }
+                            }
+                            catch (Exception error) when (error is HttpRequestException or JsonException or OperationCanceledException && !token.IsCancellationRequested) { }
+                        }
                     }
                     if (match is not null) saved = await SaveAsync(entry, match, token, automatic: true).ConfigureAwait(false);
                 }
@@ -403,6 +429,56 @@ internal static partial class GameLibraryScraper
         finally { AutomaticWorker.Release(); }
     }
 
+    private static IReadOnlyList<string> BuildAutoSearchQueries(GameLibraryEntry entry)
+    {
+        var queries = new List<string>(3);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void Add(string? raw)
+        {
+            if (queries.Count >= 3 || string.IsNullOrWhiteSpace(raw)) return;
+            var cleaned = raw.Trim();
+            if (cleaned.Length < 2 || !seen.Add(cleaned)) return;
+            queries.Add(cleaned);
+        }
+
+        foreach (var candidate in GameLibraryImport.CollectSearchCandidates(entry))
+            Add(candidate);
+        Add(entry.Name);
+        return queries;
+    }
+
+    private static async Task<Candidate?> FindExactSteamCandidateAsync(string query, CancellationToken token)
+    {
+        try
+        {
+            var localized = await SearchSteamAsync(query, token).ConfigureAwait(false);
+            var exactLocalized = localized.Where(candidate => SameTitle(candidate.Name, query)).Take(2).ToArray();
+            if (exactLocalized.Length == 1) return exactLocalized[0];
+        }
+        catch (Exception error) when (error is HttpRequestException or JsonException or OperationCanceledException && !token.IsCancellationRequested) { }
+
+        // 中文系统下 Steam 搜索返回中文名，英文查询名需再以英文语言校验精确匹配，命中后 SaveAsync 会自动拉取官方中文名与资料
+        if (CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" && HasAsciiLetters(query))
+        {
+            try
+            {
+                var english = await SearchSteamAsync(query, token, forceEnglish: true).ConfigureAwait(false);
+                var exactEnglish = english.Where(candidate => SameTitle(candidate.Name, query)).Take(2).ToArray();
+                if (exactEnglish.Length == 1) return exactEnglish[0];
+            }
+            catch (Exception error) when (error is HttpRequestException or JsonException or OperationCanceledException && !token.IsCancellationRequested) { }
+        }
+        return null;
+    }
+
+    private static bool HasAsciiLetters(string text)
+    {
+        foreach (var ch in text)
+            if (char.IsAsciiLetter(ch)) return true;
+        return false;
+    }
+
     internal static async Task<IReadOnlyList<Candidate>> SearchAsync(string name, CancellationToken token, bool automatic = false)
     {
         IReadOnlyList<Candidate> steam;
@@ -422,11 +498,11 @@ internal static partial class GameLibraryScraper
         }
     }
 
-    private static async Task<IReadOnlyList<Candidate>> SearchSteamAsync(string name, CancellationToken token)
+    private static async Task<IReadOnlyList<Candidate>> SearchSteamAsync(string name, CancellationToken token, bool forceEnglish = false)
     {
         if (string.IsNullOrWhiteSpace(name)) return [];
         var term = Uri.EscapeDataString(name.Length > 120 ? name[..120] : name);
-        var locale = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? "schinese" : "english";
+        var locale = forceEnglish ? "english" : (CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? "schinese" : "english");
         using var search = await GetJsonAsync($"https://store.steampowered.com/api/storesearch/?term={term}&l={locale}&cc=US", token).ConfigureAwait(false);
         if (!search.RootElement.TryGetProperty("items", out var results) || results.ValueKind != JsonValueKind.Array) return [];
         var games = new List<Candidate>();
@@ -540,6 +616,8 @@ internal static partial class GameLibraryScraper
                 result.ControllerSupport ?? existing?.ControllerSupport,
                 existing?.TrailerUrl) };
         });
+        if (stored)
+            GameLibraryNewsService.Invalidate(entry.Id);
         return stored;
     }
 

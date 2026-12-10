@@ -848,17 +848,30 @@ public sealed partial class GameLibraryPage
         NextDetailCard.FontFamily = hintFont;
 
         DetailActionHintBar.Background = barFill;
-        DetailActionHintBar.BorderBrush = barBorder;
+        DetailActionHintBar.BorderBrush = _statusToastActive
+            ? (_statusIsWarning ? LauncherPageTheme.Warning : LauncherPageTheme.AccentBorder)
+            : barBorder;
         DetailActionHintBar.CornerRadius = barRadius;
 
         DetailHintKeyA.CornerRadius = keycapRadius;
         DetailHintKeyB.CornerRadius = keycapRadius;
+        if (DetailHintKeyHome is not null) DetailHintKeyHome.CornerRadius = keycapRadius;
         DetailHintKeyTextA.FontFamily = hintFont;
         DetailHintKeyTextB.FontFamily = hintFont;
         DetailHintPrimaryAction.Foreground = LauncherPageTheme.Ink;
         DetailHintPrimaryAction.FontFamily = hintFont;
         DetailHintLabelB.Foreground = LauncherPageTheme.Ink;
         DetailHintLabelB.FontFamily = hintFont;
+        if (DetailHintLabelHome is not null)
+        {
+            DetailHintLabelHome.Foreground = LauncherPageTheme.Ink;
+            DetailHintLabelHome.FontFamily = hintFont;
+        }
+        if (DetailHintToastText is not null)
+        {
+            DetailHintToastText.Foreground = LauncherPageTheme.Ink;
+            DetailHintToastText.FontFamily = hintFont;
+        }
     }
 
     private void ShowDetailNavigationTemporarily()
@@ -873,6 +886,7 @@ public sealed partial class GameLibraryPage
     /// </summary>
     private void SetDetailNavExpanded(bool expanded, bool animate = true, bool autoRetract = false)
     {
+        if (expanded) _restoreDetailNavAfterToast = false;
         _detailNavRetractTimer?.Stop();
         if (expanded && autoRetract && !_detailCursorOnNavBar)
             _detailNavRetractTimer?.Start();
@@ -1007,11 +1021,48 @@ public sealed partial class GameLibraryPage
 
     private void UpdateLibraryStatusVisibility()
     {
-        var hasStatus = StatusText.Text.Length > 0;
+        var active = _statusToastActive && _statusMessage.Length > 0;
         var showingDetails = _game is not null;
-        StatusBanner.Visibility = !showingDetails && hasStatus ? Visibility.Visible : Visibility.Collapsed;
-        DetailStatus.Text = StatusText.Text;
-        DetailStatusBanner.Visibility = showingDetails && hasStatus ? Visibility.Visible : Visibility.Collapsed;
+        var glyph = _statusIsWarning ? "\uE7BA" : (_statusIsSuccess ? "\uE73E" : "\uE946");
+        var iconBrush = _statusIsWarning ? LauncherPageTheme.Warning : LauncherPageTheme.Accent;
+        var theme = SettingsService.Current.TileTheme;
+        var normalBorder = theme is Models.TileTheme.Cyberpunk or Models.TileTheme.BlackGold
+            ? LauncherPageTheme.AccentBorder
+            : LauncherPageTheme.Border;
+        var toastBorder = _statusIsWarning ? LauncherPageTheme.Warning : LauncherPageTheme.AccentBorder;
+
+        var showHomeToast = active && !showingDetails;
+        if (LibraryHintKeysPanel is not null && LibraryHintToastPanel is not null)
+        {
+            LibraryHintKeysPanel.Visibility = showHomeToast ? Visibility.Collapsed : Visibility.Visible;
+            LibraryHintToastPanel.Visibility = showHomeToast ? Visibility.Visible : Visibility.Collapsed;
+            if (showHomeToast)
+            {
+                LibraryHintToastIcon.Glyph = glyph;
+                LibraryHintToastIcon.Foreground = iconBrush;
+                LibraryHintToastText.Text = _statusMessage;
+            }
+            if (LibraryHintBar is not null)
+            {
+                LibraryHintBar.BorderBrush = showHomeToast ? toastBorder : normalBorder;
+                LibraryHintBar.Visibility = !showingDetails ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+
+        var showDetailToast = active && showingDetails;
+        if (DetailHintKeysPanel is not null && DetailHintToastPanel is not null)
+        {
+            DetailHintKeysPanel.Visibility = showDetailToast ? Visibility.Collapsed : Visibility.Visible;
+            DetailHintToastPanel.Visibility = showDetailToast ? Visibility.Visible : Visibility.Collapsed;
+            if (showDetailToast)
+            {
+                DetailHintToastIcon.Glyph = glyph;
+                DetailHintToastIcon.Foreground = iconBrush;
+                DetailHintToastText.Text = _statusMessage;
+            }
+            if (DetailActionHintBar is not null)
+                DetailActionHintBar.BorderBrush = showDetailToast ? toastBorder : normalBorder;
+        }
     }
 
     private void FocusDetailContent()
@@ -1651,6 +1702,7 @@ public sealed partial class GameLibraryPage
         _detailNavigationMotion?.Stop();
         _detailNavigationMotion = null;
         _detailNavRetractTimer?.Stop();
+        _restoreDetailNavAfterToast = false;
     }
 
     private void FinalizeClearDetailContent()

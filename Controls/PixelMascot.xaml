@@ -6,11 +6,51 @@
     <UserControl.RenderTransform>
         <TranslateTransform x:Name="DragOffset"/>
     </UserControl.RenderTransform>
-    <Grid Width="96" Height="60">
-        <Image x:Name="FrameImage" Stretch="Uniform" IsHitTestVisible="False"/>
-        <!-- Only the upper body is interactive; the tile below the fingers remains clickable. -->
-        <Border x:Name="MascotHitSurface" Width="56" Height="49" Margin="19,1,0,0"
-                HorizontalAlignment="Left" VerticalAlignment="Top" Background="Transparent"
+    <Grid x:Name="RootGrid">
+        <!-- 整体跳跃/拖拽位移层（坐姿日常摇晃不旋转此层，保证双腿稳坐磁贴边缘） -->
+        <Grid x:Name="WholeHost" RenderTransformOrigin="0.47,0.745" IsHitTestVisible="False">
+            <Grid.RenderTransform>
+                <CompositeTransform x:Name="WholeTransform"/>
+            </Grid.RenderTransform>
+
+            <!-- 1. 尾巴图层（围绕尾根独立摆动） -->
+            <Image x:Name="TailImage" Stretch="Uniform" RenderTransformOrigin="0.62,0.675" IsHitTestVisible="False">
+                <Image.RenderTransform>
+                    <CompositeTransform x:Name="TailTransform"/>
+                </Image.RenderTransform>
+            </Image>
+
+            <!-- 2. 左/右垂落小腿图层（围绕膝盖独立轻踢，上半身晃动时不跟着左右乱甩） -->
+            <Image x:Name="LeftLegImage" Stretch="Uniform" RenderTransformOrigin="0.415,0.745" IsHitTestVisible="False">
+                <Image.RenderTransform>
+                    <CompositeTransform x:Name="LeftLegTransform"/>
+                </Image.RenderTransform>
+            </Image>
+            <Image x:Name="RightLegImage" Stretch="Uniform" RenderTransformOrigin="0.53,0.745" IsHitTestVisible="False">
+                <Image.RenderTransform>
+                    <CompositeTransform x:Name="RightLegTransform"/>
+                </Image.RenderTransform>
+            </Image>
+
+            <!-- 3. 坐姿臀裙底座（稳稳贴合磁贴上沿） -->
+            <Image x:Name="SeatBaseImage" Stretch="Uniform" IsHitTestVisible="False"/>
+
+            <!-- 4. 上半身 + 头部 + 实时表情/耳机/头饰（围绕腰部支点摇晃、呼吸、点头入睡） -->
+            <Grid x:Name="UpperBodyHost" RenderTransformOrigin="0.472,0.665" IsHitTestVisible="False">
+                <Grid.RenderTransform>
+                    <CompositeTransform x:Name="UpperBodyTransform"/>
+                </Grid.RenderTransform>
+                <Image x:Name="UpperBodyImage" Stretch="Uniform" IsHitTestVisible="False"/>
+                <Image x:Name="OverlayImage" Stretch="Uniform" IsHitTestVisible="False"/>
+            </Grid>
+        </Grid>
+
+        <!-- 长按 2 秒进度环层（固定居中，不随身体晃动） -->
+        <Image x:Name="HudOverlayImage" Stretch="Uniform" IsHitTestVisible="False"/>
+
+        <!-- 交互热区只覆盖坐姿上半身与裙摆，下方垂落小腿后的磁贴仍可直接点击；无右键菜单，长按 2 秒进装扮页 -->
+        <Border x:Name="MascotHitSurface" HorizontalAlignment="Stretch" VerticalAlignment="Top"
+                Background="Transparent"
                 PointerPressed="OnMascotPressed" PointerMoved="OnMascotMoved"
                 PointerReleased="OnMascotReleased" PointerCanceled="OnMascotCaptureLost"
                 PointerCaptureLost="OnMascotCaptureLost"/>

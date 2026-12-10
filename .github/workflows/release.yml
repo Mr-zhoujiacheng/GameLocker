@@ -9,7 +9,7 @@ on:
       release_tag:
         description: Release tag to publish
         required: true
-        default: v3.7.0
+        default: v3.7.2
         type: string
 
 permissions:
@@ -105,14 +105,15 @@ jobs:
           $api = "https://api.github.com/repos/$env:GITHUB_REPOSITORY"
 
           function Invoke-GitHubJson {
-            param([ValidateSet('GET', 'POST', 'DELETE')][string] $Method, [string] $Uri, [object] $Body)
+            param([ValidateSet('GET', 'POST', 'PATCH', 'DELETE')][string] $Method, [string] $Uri, [object] $Body)
             for ($attempt = 1; $attempt -le 5; $attempt++) {
               try {
                 if ($null -eq $Body) {
                   return Invoke-RestMethod -Method $Method -Uri $Uri -Headers $headers
                 }
                 $json = $Body | ConvertTo-Json -Depth 5
-                return Invoke-RestMethod -Method $Method -Uri $Uri -Headers $headers -ContentType 'application/json' -Body $json
+                $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
+                return Invoke-RestMethod -Method $Method -Uri $Uri -Headers $headers -ContentType 'application/json; charset=utf-8' -Body $bytes
               } catch {
                 if ($attempt -eq 5) { throw }
                 Start-Sleep -Seconds ([Math]::Min(30, 2 * $attempt))
@@ -120,16 +121,40 @@ jobs:
             }
           }
 
+          $notesPath = Join-Path $env:GITHUB_WORKSPACE "docs\release-notes-$tag.md"
+          $releaseBody = if (Test-Path -LiteralPath $notesPath) {
+            (Get-Content -LiteralPath $notesPath -Raw -Encoding utf8).Trim()
+          } else {
+            $null
+          }
+
           try {
             $release = Invoke-GitHubJson GET "$api/releases/tags/$tag" $null
-          } catch {
-            $release = Invoke-GitHubJson POST "$api/releases" @{
-              tag_name = $tag
-              name = "Game Locker $tag"
-              generate_release_notes = $true
-              draft = $false
-              prerelease = $false
+            if ($releaseBody) {
+              $release = Invoke-GitHubJson PATCH "$api/releases/$($release.id)" @{
+                name = "Game Locker $tag"
+                body = $releaseBody
+              }
             }
+          } catch {
+            $payload = if ($releaseBody) {
+              @{
+                tag_name = $tag
+                name = "Game Locker $tag"
+                body = $releaseBody
+                draft = $false
+                prerelease = $false
+              }
+            } else {
+              @{
+                tag_name = $tag
+                name = "Game Locker $tag"
+                generate_release_notes = $true
+                draft = $false
+                prerelease = $false
+              }
+            }
+            $release = Invoke-GitHubJson POST "$api/releases" $payload
           }
 
           $assetName = [IO.Path]::GetFileName($assetPath)

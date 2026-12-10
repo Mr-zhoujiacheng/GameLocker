@@ -484,8 +484,7 @@ public sealed partial class AddItemPage
             LayoutWidgetCards(MonitorRow, split, contentHeight, 2,
                 [(0, 0, 1, 1), (0, 1, 1, 1), (1, 0, 1, 2)]);
 
-            LayoutOptionGrid(MonitorPositionGrid, cardWidth >= 425 ? 6 : 3);
-            LayoutOptionGrid(MonitorColorsGrid, cardWidth >= 392 ? 3 : 2);
+            LayoutOptionGrid(MonitorColorsGrid, cardWidth >= 436 ? 3 : 2);
             var metricsWidth = contentWidth - 34;
             LayoutOptionGrid(MonitorMetricsGrid, Math.Clamp((int)(metricsWidth / 150), 2, 6));
         }

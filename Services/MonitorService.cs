@@ -67,6 +67,10 @@ public sealed class MonitorSnapshot
     public bool OnAc;
     /// <summary>物理内存占用率（%）</summary>
     public double MemPercent = double.NaN;
+    /// <summary>已用物理内存（GiB，NaN=不可用）</summary>
+    public double MemUsedGb = double.NaN;
+    /// <summary>总物理内存（GiB，NaN=不可用）</summary>
+    public double MemTotalGb = double.NaN;
 }
 
 /// <summary>
@@ -116,10 +120,14 @@ public static class MonitorService
     private static double _gpuUsage = double.NaN;
     private static double _gpuVram = double.NaN;
     private static double _cpuTemp = double.NaN;
-    /// <summary>提权助手通过 PawnIO 读到的 CPU 封装温度（NaN=不可用）</summary>
+    /// <summary>提权助手通过 PawnIO 读到的 CPU 封装温度 / 功耗（NaN=不可用）</summary>
     private static double _helperCpuTemp = double.NaN;
+    private static double _helperCpuPower = double.NaN;
     private static double _helperGpuTemp = double.NaN;
     private static string? _gpuAdapterKey;
+    private static uint _gpuVendorId;
+    private static ulong _gpuDedicatedBytes;
+    private static uint _gpuLuidLow, _gpuLuidHigh;
     private static bool _gpuSensorsAligned;
     private static double _cpuPower = double.NaN;
     private static double _cpuMhzFallback;
@@ -172,16 +180,19 @@ public static class MonitorService
             {
                 PawnIoMsr.EnsureReady();
                 s.CpuTemp = PawnIoMsr.ReadTemperature();
+                var msrPower = PawnIoMsr.ReadPackagePower();
+                if (double.IsFinite(msrPower)) s.CpuPower = msrPower;
             }
             else
             {
-                // 和性能监控同源：未提权时用提权助手回传的 MSR 温度；首次进面板时补拉起助手
+                // 和性能监控同源：未提权时用提权助手回传的硬件温度/功耗；首次进面板时补拉起助手
                 EnsureStatusHelper();
                 var shared = _shared;
                 shared?.SetPanelDemandUntil(Environment.TickCount64 + 6500);
                 if (shared is not null && TryReadHelperTemps(shared))
                 {
                     s.CpuTemp = _helperCpuTemp;
+                    if (double.IsFinite(_helperCpuPower)) s.CpuPower = _helperCpuPower;
                     if (IsRunning) s.CpuTemp = Current.CpuTemp;
                 }
                 else if (IsRunning)
@@ -299,7 +310,7 @@ public static class MonitorService
             {
                 if (!IsRunning) shared.SetTargetPid(pid);
                 shared.SetPanelDemandUntil(Environment.TickCount64 + 6500);
-                if (shared.TryRead(out var sharedFps, out var sharedFrameMs, out var sharedHistory, out _, out _, out _, out _))
+                if (shared.TryRead(out var sharedFps, out var sharedFrameMs, out var sharedHistory, out _, out _, out _, out _, out _))
                 {
                     _helperAlive = true;
                     frameSourceAvailable = true;
@@ -434,17 +445,18 @@ public static class MonitorService
         StartHelper();
     }
 
-    /// <summary>更新助手回传的 CPU/GPU 温度，返回是否读到有效通道数据</summary>
+    /// <summary>更新助手回传的 CPU/GPU 温度与 CPU 功耗，返回是否读到有效通道数据</summary>
     private static bool TryReadHelperTemps(MonitorShared shared)
     {
-        if (!shared.TryRead(out _, out _, out _, out var helperTemp, out var helperGpuTemp, out _, out _))
+        if (!shared.TryRead(out _, out _, out _, out var helperTemp, out var helperGpuTemp, out _, out _, out var helperCpuPower))
         {
             _helperAlive = false;
-            _helperCpuTemp = _helperGpuTemp = double.NaN;
+            _helperCpuTemp = _helperCpuPower = _helperGpuTemp = double.NaN;
             return false;
         }
         _helperAlive = true;
         _helperCpuTemp = helperTemp is > 0 and < 130 ? helperTemp : double.NaN;
+        _helperCpuPower = helperCpuPower is > 0 and < 500 ? helperCpuPower : double.NaN;
         _helperGpuTemp = helperGpuTemp is > 0 and < 130 ? helperGpuTemp : double.NaN;
         return double.IsFinite(_helperCpuTemp);
     }
@@ -500,9 +512,12 @@ public static class MonitorService
         _lastIdle = _lastKernel = _lastUser = 0;
         LastError = "";
         _gpuUsage = _gpuVram = _cpuTemp = _cpuPower = _cpuMhzFallback = double.NaN;
-        _helperCpuTemp = _helperGpuTemp = double.NaN;
+        _helperCpuTemp = _helperCpuPower = _helperGpuTemp = double.NaN;
         _helperAlive = false;
         _gpuAdapterKey = null;
+        _gpuVendorId = 0;
+        _gpuDedicatedBytes = 0;
+        _gpuLuidLow = _gpuLuidHigh = 0;
         _gpuSensorsAligned = false;
         _batteryRate = (double.NaN, double.NaN);
         _backgroundTick = 0;
@@ -511,17 +526,22 @@ public static class MonitorService
 
         var item = sessionSettings ?? FindMonitorItem();
         _metrics = NormalizeMetrics(item?.MonitorMetrics);
-        // CPU 温度也需要初始化 MSR 或提权助手，不显示帧率时不启动本地 ETW。
-        if (NeedsFrameStats() || Want(MonitorMetric.CpuTemp | MonitorMetric.GpuTemp)) StartFrameSource();
+        // CPU 温度/功耗也需要初始化 PawnIO（Intel MSR / AMD RyzenSMU）或提权助手，不显示帧率时不启动本地 ETW。
+        if (NeedsFrameStats() || Want(MonitorMetric.CpuTemp | MonitorMetric.CpuPower | MonitorMetric.GpuTemp)) StartFrameSource();
 
         try
         {
+            var savedSettings = SettingsService.Current;
             _overlay = new MonitorOverlayWindow(
                 item?.MonitorPos ?? MonitorPosition.TopCenter,
                 item?.MonitorScale ?? 1.0,
                 _metrics,
                 item?.MonitorColor ?? MonitorColorTheme.Default,
-                item?.MonitorAlwaysOn ?? false);
+                item?.MonitorAlwaysOn ?? false,
+                item?.MonitorLayout ?? MonitorLayout.Horizontal,
+                savedSettings.MonitorOverlayX,
+                savedSettings.MonitorOverlayY,
+                SaveOverlayPosition);
             if (!_overlay.Create())
             {
                 _overlay.Dispose();
@@ -554,7 +574,7 @@ public static class MonitorService
     private static void StartFrameSource()
     {
         var elevated = IsElevated();
-        if (elevated && Want(MonitorMetric.CpuTemp) && _localSensorStartup is null)
+        if (elevated && Want(MonitorMetric.CpuTemp | MonitorMetric.CpuPower) && _localSensorStartup is null)
         {
             _localSensorCancellation = new CancellationTokenSource();
             var token = _localSensorCancellation.Token;
@@ -691,14 +711,33 @@ public static class MonitorService
 
 
 
-    /// <summary>把监控磁贴里保存的悬浮条设置（位置 / 大小 / 配色 / 常开）实时应用；未开启时忽略</summary>
+    /// <summary>立即持久化用户拖动后的悬浮条屏幕坐标，下次启动直接恢复到该位置</summary>
+    internal static void SaveOverlayPosition(int x, int y)
+    {
+        try
+        {
+            var current = SettingsService.Current;
+            if (current.MonitorOverlayX == x && current.MonitorOverlayY == y) return;
+            SettingsService.Update(s =>
+            {
+                s.MonitorOverlayX = x;
+                s.MonitorOverlayY = y;
+            });
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write("[监控] 保存悬浮条位置失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>把监控磁贴里保存的悬浮条设置（样式 / 大小 / 配色 / 常开）实时应用；未开启时忽略</summary>
     public static void ApplySettings()
     {
         if (!IsRunning) return;
         var item = _sessionSettings ?? FindMonitorItem();
         _metrics = NormalizeMetrics(item?.MonitorMetrics);
-        // 运行中才勾上帧率指标：按需补开 ETW；全部取消则关掉本地 ETW（助手仍保留温度采集）
-        if (NeedsFrameStats() || Want(MonitorMetric.CpuTemp | MonitorMetric.GpuTemp)) StartFrameSource();
+        // 运行中才勾上帧率/硬件温度功耗指标：按需补开 ETW 或 PawnIO/助手
+        if (NeedsFrameStats() || Want(MonitorMetric.CpuTemp | MonitorMetric.CpuPower | MonitorMetric.GpuTemp)) StartFrameSource();
         if (!NeedsFrameStats())
         {
             _etw?.Dispose();
@@ -709,7 +748,8 @@ public static class MonitorService
             item?.MonitorScale ?? 1.0,
             _metrics,
             item?.MonitorColor ?? MonitorColorTheme.Default,
-            item?.MonitorAlwaysOn ?? false);
+            item?.MonitorAlwaysOn ?? false,
+            item?.MonitorLayout ?? MonitorLayout.Horizontal);
     }
 
     /// <summary>从配置里找性能监控磁贴（可能被放进抽屉，故连同抽屉一起找）</summary>
@@ -794,6 +834,7 @@ public static class MonitorService
         {
             if (NeedsFrameStats()) options |= MonitorShared.Sampling.Frames;
             if (Want(MonitorMetric.CpuTemp)) options |= MonitorShared.Sampling.CpuTemperature;
+            if (Want(MonitorMetric.CpuPower)) options |= MonitorShared.Sampling.CpuPower;
             if (Want(MonitorMetric.GpuTemp)) options |= MonitorShared.Sampling.GpuTemperature;
             if (background) options |= MonitorShared.Sampling.Background;
         }
@@ -838,7 +879,8 @@ public static class MonitorService
                 Interlocked.Exchange(ref _lastCpuSettingsRefresh, Environment.TickCount64);
                 _ = PerformanceService.RefreshCpuCacheAsync();
             }
-            if (fullscreen || (alwaysOn && !appFg)) _overlay?.ReassertTopmost();
+            // 每秒无激活重申置顶，确保悬浮条在任务栏（Shell_TrayWnd）与全屏游戏上方均不被压住
+            _overlay?.ReassertTopmost();
         }
         catch { }
         finally
@@ -865,12 +907,12 @@ public static class MonitorService
         var frameTargetChanged = _frameTargetPid != targetPid;
         _frameTargetPid = targetPid;
         _losslessOutput?.SetTargets(targetPid, outputPid);
-        // 助手温度必须先读取，失效时不能继续使用上次的温度。
+        // 助手温度/功耗必须先读取，失效时不能继续使用上次的读数。
         if (_shared is not null)
         {
             _shared.SetTargetPid(targetPid);
             _shared.SetOutputTargetPid(outputPid);
-            if (_shared.TryRead(out var fps, out var frameMs, out var history, out var helperTemp, out var helperGpuTemp, out var originalFps, out var frameGenerationDetected))
+            if (_shared.TryRead(out var fps, out var frameMs, out var history, out var helperTemp, out var helperGpuTemp, out var originalFps, out var frameGenerationDetected, out var helperCpuPower))
             {
                 _helperAlive = true;
                 s.Fps = fps;
@@ -880,12 +922,13 @@ public static class MonitorService
                 s.FrameGenerationDetected |= frameGenerationDetected;
                 _helperGpuTemp = helperGpuTemp is > 0 and < 130 ? helperGpuTemp : double.NaN;
                 _helperCpuTemp = helperTemp is > 0 and < 130 ? helperTemp : double.NaN;
+                _helperCpuPower = helperCpuPower is > 0 and < 500 ? helperCpuPower : double.NaN;
                 if (double.IsNaN(_helperCpuTemp)) _cpuTemp = double.NaN;
             }
             else
             {
                 _helperAlive = false;
-                _helperCpuTemp = _helperGpuTemp = _cpuTemp = double.NaN;
+                _helperCpuTemp = _helperCpuPower = _helperGpuTemp = _cpuTemp = double.NaN;
             }
         }
 
@@ -900,20 +943,26 @@ public static class MonitorService
         var wantCpuUsage = Want(MonitorMetric.CpuUsage);
         s.CpuUsage = wantCpuUsage ? ReadCpuUsage() : double.NaN;
         s.CpuMhz = Want(MonitorMetric.CpuFreq) ? ReadCpuMhz() : double.NaN;
-        s.MemPercent = Want(MonitorMetric.Memory) ? ReadMemoryPercent() : double.NaN;
+        if (Want(MonitorMetric.Memory))
+            (s.MemPercent, s.MemUsedGb, s.MemTotalGb) = ReadMemoryUsage();
         s.GpuMhz = Want(MonitorMetric.GpuFreq) ? ReadGpuClock() : double.NaN;
         s.GpuPower = Want(MonitorMetric.GpuPower) ? ReadGpuPower() : double.NaN;
         s.GpuTemp = Want(MonitorMetric.GpuTemp) ? ReadGpuTemp() : double.NaN;
 
-        if (n == 1 || n % 5 == 0)
+        // CPU 温度与功耗每 2 秒刷新（启动热身阶段若仍为 NaN 则每秒即时补采，避免开屏等 5 秒才出数）
+        if (n == 1 || n % 2 == 0 || (Want(MonitorMetric.CpuTemp) && double.IsNaN(_cpuTemp))
+            || (Want(MonitorMetric.CpuPower) && double.IsNaN(_cpuPower)))
         {
             if (Want(MonitorMetric.CpuTemp))
             {
-                // 优先用 PawnIO/MSR 的真实封装温度：本进程已提权直接读，否则用提权助手回传的值
-                var msrTemp = IsElevated() ? PawnIoMsr.ReadTemperature() : _helperCpuTemp;
-                _cpuTemp = msrTemp is > 0 and < 130 ? Math.Round(msrTemp * 10) / 10 : double.NaN;
+                // 硬件级真实封装温度：Intel 走 MSR，AMD 走 RyzenSMU SMN（提权直接读，否则由提权助手回传）
+                var hwTemp = IsElevated() ? PawnIoMsr.ReadTemperature() : _helperCpuTemp;
+                _cpuTemp = hwTemp is > 0 and < 130 ? Math.Round(hwTemp * 10) / 10 : double.NaN;
             }
             if (Want(MonitorMetric.CpuPower)) _cpuPower = ReadCpuPower();
+        }
+        if (n == 1 || n % 5 == 0)
+        {
             if (Want(MonitorMetric.CpuFreq)) _cpuMhzFallback = ReadCpuMhzWmi();
         }
         s.GpuUsage = _gpuUsage;
@@ -1095,7 +1144,7 @@ public static class MonitorService
         return Math.Clamp((1.0 - (double)di / total) * 100.0, 0, 100);
     }
 
-    // ---- CPU 频率 ----
+    // ---- CPU 频率（PDH 实时睿频 % Processor Performance × 基准主频，回退 CallNtPowerInformation → WMI） ----
 
     [StructLayout(LayoutKind.Sequential)]
     private struct PROCESSOR_POWER_INFORMATION
@@ -1108,12 +1157,119 @@ public static class MonitorService
         public uint CurrentIdleState;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PDH_FMT_COUNTERVALUE
+    {
+        public uint CStatus;
+        public double DoubleValue;
+    }
+
     [DllImport("powrprof.dll")]
     private static extern uint CallNtPowerInformation(int informationLevel, IntPtr inputBuffer,
         uint inputBufferSize, IntPtr outputBuffer, uint outputBufferSize);
 
+    [DllImport("pdh.dll")]
+    private static extern int PdhOpenQueryW(IntPtr dataSource, IntPtr userData, out IntPtr query);
+
+    [DllImport("pdh.dll", CharSet = CharSet.Unicode)]
+    private static extern int PdhAddEnglishCounterW(IntPtr query, string fullCounterPath, IntPtr userData, out IntPtr counter);
+
+    [DllImport("pdh.dll")]
+    private static extern int PdhCollectQueryData(IntPtr query);
+
+    [DllImport("pdh.dll")]
+    private static extern int PdhGetFormattedCounterValue(IntPtr counter, uint format, out uint type, out PDH_FMT_COUNTERVALUE value);
+
+    private static readonly object CpuPdhGate = new();
+    private static bool _cpuPdhTried;
+    private static bool _cpuPdhReady;
+    private static IntPtr _cpuPdhQuery;
+    private static IntPtr _cpuPdhPerfCounter;
+    private static IntPtr _cpuPdhFreqCounter;
+    private static double _cpuBaseMhz;
+
+    private static double ReadCpuMhzPdh()
+    {
+        lock (CpuPdhGate)
+        {
+            if (!_cpuPdhTried)
+            {
+                _cpuPdhTried = true;
+                try
+                {
+                    if (PdhOpenQueryW(IntPtr.Zero, IntPtr.Zero, out _cpuPdhQuery) == 0 && _cpuPdhQuery != IntPtr.Zero)
+                    {
+                        var r1 = PdhAddEnglishCounterW(_cpuPdhQuery, @"\Processor Information(_Total)\% Processor Performance", IntPtr.Zero, out _cpuPdhPerfCounter);
+                        PdhAddEnglishCounterW(_cpuPdhQuery, @"\Processor Information(_Total)\Processor Frequency", IntPtr.Zero, out _cpuPdhFreqCounter);
+                        if (r1 == 0 && _cpuPdhPerfCounter != IntPtr.Zero)
+                        {
+                            _cpuPdhReady = true;
+                            PdhCollectQueryData(_cpuPdhQuery); // 首帧基线
+                        }
+                    }
+                }
+                catch { _cpuPdhReady = false; }
+            }
+            if (!_cpuPdhReady) return double.NaN;
+            try
+            {
+                if (PdhCollectQueryData(_cpuPdhQuery) != 0) return double.NaN;
+                const uint PdhFmtDouble = 0x00000200;
+                if (PdhGetFormattedCounterValue(_cpuPdhPerfCounter, PdhFmtDouble, out _, out var perfVal) != 0
+                    || perfVal.CStatus > 1 || !double.IsFinite(perfVal.DoubleValue) || perfVal.DoubleValue <= 0)
+                    return double.NaN;
+
+                var baseMhz = _cpuBaseMhz;
+                if (_cpuPdhFreqCounter != IntPtr.Zero
+                    && PdhGetFormattedCounterValue(_cpuPdhFreqCounter, PdhFmtDouble, out _, out var freqVal) == 0
+                    && freqVal.CStatus <= 1 && double.IsFinite(freqVal.DoubleValue) && freqVal.DoubleValue is >= 400 and <= 8000)
+                {
+                    baseMhz = freqVal.DoubleValue;
+                    _cpuBaseMhz = baseMhz;
+                }
+                if (baseMhz <= 0)
+                {
+                    baseMhz = ReadCpuNominalMaxMhz();
+                    if (baseMhz > 0) _cpuBaseMhz = baseMhz;
+                }
+                if (baseMhz <= 0) return double.NaN;
+
+                // 与 Windows 任务管理器相同算法：基准频率 × (% Processor Performance / 100)，
+                // 解决 Intel 12~15 代 / Core Ultra (HWP) 与 AMD Ryzen (CPPC) 下 CallNtPowerInformation 锁死基准频的问题
+                var effective = baseMhz * (perfVal.DoubleValue / 100.0);
+                return effective is >= 200 and <= 10000 ? effective : double.NaN;
+            }
+            catch { return double.NaN; }
+        }
+    }
+
+    private static double ReadCpuNominalMaxMhz()
+    {
+        try
+        {
+            var count = Math.Max(1, Environment.ProcessorCount);
+            var size = Marshal.SizeOf<PROCESSOR_POWER_INFORMATION>();
+            var ptr = Marshal.AllocHGlobal(size * count);
+            try
+            {
+                if (CallNtPowerInformation(11, IntPtr.Zero, 0, ptr, (uint)(size * count)) != 0) return 0;
+                uint maxMhz = 0;
+                for (var i = 0; i < count; i++)
+                {
+                    var m = Marshal.PtrToStructure<PROCESSOR_POWER_INFORMATION>(ptr + i * size).MaxMhz;
+                    if (m > maxMhz) maxMhz = m;
+                }
+                return maxMhz;
+            }
+            finally { Marshal.FreeHGlobal(ptr); }
+        }
+        catch { return 0; }
+    }
+
     private static double ReadCpuMhz()
     {
+        var pdh = ReadCpuMhzPdh();
+        if (double.IsFinite(pdh) && pdh > 0) return pdh;
         try
         {
             var count = Math.Max(1, Environment.ProcessorCount);
@@ -1173,15 +1329,19 @@ public static class MonitorService
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX status);
 
-    private static double ReadMemoryPercent()
+    private static (double Percent, double UsedGb, double TotalGb) ReadMemoryUsage()
     {
         try
         {
             var mem = new MEMORYSTATUSEX { Length = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
-            if (!GlobalMemoryStatusEx(ref mem)) return double.NaN;
-            return mem.MemoryLoad;
+            if (!GlobalMemoryStatusEx(ref mem)) return (double.NaN, double.NaN, double.NaN);
+            const double gib = 1024d * 1024d * 1024d;
+            var total = mem.TotalPhys > 0 ? mem.TotalPhys / gib : double.NaN;
+            var used = mem.TotalPhys >= mem.AvailPhys && mem.TotalPhys > 0
+                ? (mem.TotalPhys - mem.AvailPhys) / gib : double.NaN;
+            return (mem.MemoryLoad, used, total);
         }
-        catch { return double.NaN; }
+        catch { return (double.NaN, double.NaN, double.NaN); }
     }
 
     // ---- 电池 ----
@@ -1236,7 +1396,11 @@ public static class MonitorService
         catch { return (double.NaN, double.NaN); }
     }
 
-    // ---- GPU 占用 ----
+    // ---- GPU 占用与多显卡拓扑识别（全面支持单卡 / 双卡 Optimus / 核显+独显混插） ----
+
+    private readonly record struct HardwareGpu(
+        string AdapterKey, uint VendorId, uint DeviceId, string Description,
+        ulong DedicatedBytes, uint LuidLow, uint LuidHigh);
 
     private static string _gpuEngineStatus = "未采样";
     private static string _gpuMemoryIdentityStatus = "未采样";
@@ -1244,6 +1408,8 @@ public static class MonitorService
     private static string _gpuDxgiCandidates = "未枚举";
     private static string _gpuAlignmentStatus = "未对齐";
     private static string _gpuNvmlFallbackStatus = "未尝试";
+    private static List<HardwareGpu> _dxgiHardware = [];
+    private static long _dxgiHardwareTick;
     private const int DxgiErrorNotFound = unchecked((int)0x887A0002);
 
     private static string? GpuAdapterKey(string name)
@@ -1261,11 +1427,86 @@ public static class MonitorService
         return FormattableString.Invariant($"luid_0x{high:x8}_0x{low:x8}_phys_{phys}");
     }
 
-    /// <summary>同物理引擎跨进程求和，适配器取最忙引擎，再选择最忙适配器。</summary>
+    private static List<HardwareGpu> GetDxgiHardwareAdapters(bool forceRefresh = false)
+    {
+        var now = Environment.TickCount64;
+        if (!forceRefresh && _dxgiHardware.Count > 0 && now - _dxgiHardwareTick < 15_000)
+            return _dxgiHardware;
+
+        var candidates = new List<string>();
+        var list = new List<HardwareGpu>();
+        IntPtr factory = IntPtr.Zero;
+        try
+        {
+            var iid = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
+            var result = CreateDXGIFactory1(ref iid, out factory);
+            if (result < 0)
+            {
+                _gpuAlignmentStatus = $"创建 DXGI 工厂失败 0x{result:X8}";
+                return _dxgiHardware;
+            }
+            var enumerate = Marshal.GetDelegateForFunctionPointer<EnumAdaptersDelegate>(
+                Marshal.ReadIntPtr(Marshal.ReadIntPtr(factory), 12 * IntPtr.Size));
+            for (uint i = 0; ; i++)
+            {
+                result = enumerate(factory, i, out var adapter);
+                if (result == DxgiErrorNotFound) break;
+                if (result < 0) break;
+                try
+                {
+                    var getDesc = Marshal.GetDelegateForFunctionPointer<GetAdapterDescDelegate>(
+                        Marshal.ReadIntPtr(Marshal.ReadIntPtr(adapter), 8 * IntPtr.Size));
+                    if (getDesc(adapter, out var desc) < 0) continue;
+                    var key = FormattableString.Invariant($"luid_0x{desc.LuidHigh:x8}_0x{desc.LuidLow:x8}_phys_0");
+                    var dedMb = desc.DedicatedVideoMemory.ToUInt64() / (1024UL * 1024UL);
+                    candidates.Add(FormattableString.Invariant($"{desc.Description} vendor=0x{desc.VendorId:x4} vram={dedMb}MB {key}"));
+                    // 仅保留三大硬件显卡（跳过 0x1414 Microsoft Basic Render Driver）
+                    if (desc.VendorId is 0x8086 or 0x1002 or 0x10de)
+                    {
+                        if (!list.Any(g => string.Equals(g.AdapterKey, key, StringComparison.OrdinalIgnoreCase)))
+                            list.Add(new(key, desc.VendorId, desc.DeviceId, desc.Description ?? "",
+                                desc.DedicatedVideoMemory.ToUInt64(), desc.LuidLow, desc.LuidHigh));
+                    }
+                }
+                finally { Marshal.Release(adapter); }
+            }
+            if (list.Count > 0)
+            {
+                _dxgiHardware = list;
+                _dxgiHardwareTick = now;
+            }
+        }
+        catch (Exception ex) { _gpuAlignmentStatus = $"DXGI 异常 0x{ex.HResult:X8}: {ex.Message}"; }
+        finally
+        {
+            _gpuDxgiCandidates = candidates.Count == 0 ? "无" : string.Join("；", candidates);
+            if (factory != IntPtr.Zero) Marshal.Release(factory);
+        }
+        return _dxgiHardware;
+    }
+
+    private static void SetSelectedHardwareGpu(HardwareGpu gpu, string reason)
+    {
+        _gpuAdapterKey = gpu.AdapterKey;
+        _gpuVendorId = gpu.VendorId;
+        _gpuDedicatedBytes = gpu.DedicatedBytes;
+        _gpuLuidLow = gpu.LuidLow;
+        _gpuLuidHigh = gpu.LuidHigh;
+        _gpuSensorsAligned = true;
+        _gpuAlignmentStatus = $"{reason} → {gpu.Description} (vendor=0x{gpu.VendorId:x4}, {gpu.AdapterKey})";
+    }
+
+    /// <summary>
+    /// 识别当前最活跃显卡并读取 GPU 占用率：
+    /// 1. 优先 WMI GPUEngine 跨进程求和，支持单卡及双卡（Optimus / 核显+独显）；
+    /// 2. WMI 故障或无数据时自动回退 NVML（NVIDIA）或 ADL2 PMLog（AMD），避免全项变“—”。
+    /// </summary>
     private static double ReadGpuUsage()
     {
-        _gpuAdapterKey = null;
-        _gpuSensorsAligned = false;
+        var hardware = GetDxgiHardwareAdapters();
+        var hwMap = new Dictionary<string, HardwareGpu>(StringComparer.OrdinalIgnoreCase);
+        foreach (var g in hardware) hwMap[g.AdapterKey] = g;
+
         var engines = new Dictionary<(string Adapter, string Engine), double>();
         var adapters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
@@ -1295,21 +1536,102 @@ public static class MonitorService
             _gpuEngineStatus = $"错误 0x{ex.HResult:X8}: {ex.Message}";
         }
 
-        var memoryAdapters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        try
+        // 计算每块硬件卡在 WMI 中的最高引擎占用率（排除软件渲染器）
+        var usageByAdapter = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in engines)
         {
-            using var memory = new ManagementObjectSearcher(@"root\CIMV2",
-                "SELECT Name FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory");
-            foreach (var o in memory.Get())
-                if (GpuAdapterKey(o["Name"] as string ?? "") is { } adapter) memoryAdapters.Add(adapter);
-            _gpuMemoryIdentityStatus = $"成功，适配器={memoryAdapters.Count}";
+            if (hwMap.Count > 0 && !hwMap.ContainsKey(entry.Key.Adapter)) continue;
+            var clamped = Math.Clamp(entry.Value, 0, 100);
+            if (!usageByAdapter.TryGetValue(entry.Key.Adapter, out var cur) || clamped > cur)
+                usageByAdapter[entry.Key.Adapter] = clamped;
         }
-        catch (Exception ex)
-        {
-            _gpuMemoryIdentityStatus = $"错误 0x{ex.HResult:X8}: {ex.Message}";
-        }
-        adapters.UnionWith(memoryAdapters);
 
+        // 选卡策略：
+        // 1) 有明确活动负载（>1%）的卡里选最忙的（若同分优先独显/显存更大的卡）
+        HardwareGpu? picked = null;
+        var pickedUsage = double.NaN;
+        if (hardware.Count > 0)
+        {
+            foreach (var g in hardware)
+            {
+                if (!usageByAdapter.TryGetValue(g.AdapterKey, out var u) || u <= 1.0) continue;
+                if (picked is null || u > pickedUsage + 0.5
+                    || (Math.Abs(u - pickedUsage) <= 0.5 && g.DedicatedBytes > picked.Value.DedicatedBytes))
+                {
+                    picked = g;
+                    pickedUsage = u;
+                }
+            }
+        }
+
+        // 2) 若 WMI 全为 0 或异常：检查厂商驱动自身利用率（如游戏在独显跑但 WMI 计数器损坏）
+        if (picked is null && hardware.Count > 0)
+        {
+            foreach (var g in hardware)
+            {
+                if (g.VendorId != 0x10de) continue;
+                var dev = SelectNvmlDeviceForKey(g.AdapterKey, g.LuidHigh, g.LuidLow);
+                if (dev == IntPtr.Zero) continue;
+                var nvUsage = ReadNvmlUtilization(dev);
+                if (double.IsFinite(nvUsage) && nvUsage >= 2.0)
+                {
+                    picked = g;
+                    pickedUsage = nvUsage;
+                    break;
+                }
+            }
+        }
+        if (picked is null && hardware.Count > 0)
+        {
+            var amdSnap = ReadAdlSnapshot();
+            if (double.IsFinite(amdSnap.Usage) && amdSnap.Usage >= 2.0)
+            {
+                var amdGpu = hardware.Where(g => g.VendorId == 0x1002)
+                    .OrderByDescending(g => g.DedicatedBytes).FirstOrDefault();
+                if (amdGpu.VendorId == 0x1002)
+                {
+                    picked = amdGpu;
+                    pickedUsage = amdSnap.Usage;
+                }
+            }
+        }
+
+        // 3) 桌面完全空闲时：单卡直接选该卡；双卡优先保留上次选中的有效硬件卡，其次选最大显存/独显
+        if (picked is null && hardware.Count > 0)
+        {
+            if (_gpuAdapterKey is not null && hwMap.TryGetValue(_gpuAdapterKey, out var prev))
+                picked = prev;
+            else if (hardware.Count == 1)
+                picked = hardware[0];
+            else
+                picked = hardware.OrderByDescending(g => g.DedicatedBytes).First();
+
+            if (usageByAdapter.TryGetValue(picked.Value.AdapterKey, out var idleU))
+                pickedUsage = idleU;
+        }
+
+        if (picked is { } chosen)
+        {
+            SetSelectedHardwareGpu(chosen, hardware.Count > 1 ? $"多卡({hardware.Count})自动对齐" : "单卡精准对齐");
+            if (double.IsNaN(pickedUsage))
+            {
+                if (chosen.VendorId == 0x10de)
+                {
+                    var dev = SelectNvmlDeviceForKey(chosen.AdapterKey, chosen.LuidHigh, chosen.LuidLow);
+                    if (dev != IntPtr.Zero) pickedUsage = ReadNvmlUtilization(dev);
+                }
+                else if (chosen.VendorId == 0x1002)
+                {
+                    pickedUsage = ReadAdlSnapshot().Usage;
+                }
+            }
+            _gpuMemoryIdentityStatus = $"DXGI 硬件卡={hardware.Count}，已选={chosen.AdapterKey}";
+            return double.IsFinite(pickedUsage) ? Math.Clamp(pickedUsage, 0, 100) : double.NaN;
+        }
+
+        // 极端情况：DXGI 枚举异常时回退旧 WMI 键
+        _gpuSensorsAligned = false;
+        _gpuVendorId = 0;
         var busiest = double.NaN;
         foreach (var entry in engines)
         {
@@ -1317,95 +1639,10 @@ public static class MonitorService
             busiest = entry.Value;
             _gpuAdapterKey = entry.Key.Adapter;
         }
-        if (_gpuAdapterKey is null && adapters.Count == 1) _gpuAdapterKey = adapters.First();
-        // 厂商传感器身份由完整 DXGI 硬件拓扑确认，不依赖 WMI 是否可用。
-        AlignSingleGpuSensors(engines, adapters);
-        _gpuEngineStatus += $"；选中引擎匹配={engines.Keys.Any(k => k.Adapter == _gpuAdapterKey)}";
-        _gpuMemoryIdentityStatus += $"；选中身份匹配={(_gpuAdapterKey is not null && memoryAdapters.Contains(_gpuAdapterKey))}";
-        var selectedEngines = engines.Where(e => e.Key.Adapter == _gpuAdapterKey).Select(e => e.Value).ToArray();
-        return selectedEngines.Length == 0 ? double.NaN : Math.Clamp(selectedEngines.Max(), 0, 100);
+        return double.IsFinite(busiest) ? Math.Clamp(busiest, 0, 100) : double.NaN;
     }
 
-    private static void AlignSingleGpuSensors(
-        Dictionary<(string Adapter, string Engine), double> engines, HashSet<string> adapters)
-    {
-        _gpuSensorsAligned = false;
-        _gpuDxgiCandidates = "无";
-        _gpuAlignmentStatus = "未对齐";
-        var candidates = new List<string>();
-        IntPtr factory = IntPtr.Zero;
-        try
-        {
-            var iid = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
-            var result = CreateDXGIFactory1(ref iid, out factory);
-            if (result < 0)
-            {
-                _gpuAlignmentStatus = $"拒绝：创建 DXGI 工厂失败 0x{result:X8}";
-                return;
-            }
-            var enumerate = Marshal.GetDelegateForFunctionPointer<EnumAdaptersDelegate>(
-                Marshal.ReadIntPtr(Marshal.ReadIntPtr(factory), 12 * IntPtr.Size));
-            var hardware = new List<GpuAdapterDesc>();
-            for (uint i = 0; ; i++)
-            {
-                result = enumerate(factory, i, out var adapter);
-                if (result == DxgiErrorNotFound) break;
-                if (result < 0)
-                {
-                    _gpuAlignmentStatus = $"拒绝：DXGI 枚举不完整，index={i} HRESULT=0x{result:X8}";
-                    return;
-                }
-                try
-                {
-                    var getDesc = Marshal.GetDelegateForFunctionPointer<GetAdapterDescDelegate>(
-                        Marshal.ReadIntPtr(Marshal.ReadIntPtr(adapter), 8 * IntPtr.Size));
-                    result = getDesc(adapter, out var desc);
-                    if (result < 0)
-                    {
-                        _gpuAlignmentStatus = $"拒绝：DXGI GetDesc 失败，index={i} HRESULT=0x{result:X8}";
-                        return;
-                    }
-                    candidates.Add(FormattableString.Invariant($"{desc.Description} vendor=0x{desc.VendorId:x4} luid_0x{desc.LuidHigh:x8}_0x{desc.LuidLow:x8}_phys_0"));
-                    if (desc.VendorId is 0x8086 or 0x1002 or 0x10de) hardware.Add(desc);
-                }
-                finally { Marshal.Release(adapter); }
-            }
-            var intelKey = IntelGpuTemp.AdapterKey;
-            if (intelKey is not null && adapters.Contains(intelKey))
-            {
-                var selectedBusy = engines.Any(e => e.Key.Adapter == _gpuAdapterKey && e.Value > 0);
-                if (_gpuAdapterKey == intelKey || !selectedBusy)
-                {
-                    _gpuAdapterKey = intelKey;
-                    _gpuAlignmentStatus = "Intel IGCL LUID 与 WMI 精确匹配；" + IntelGpuTemp.IdentityStatus;
-                    return;
-                }
-            }
-            if (hardware.Count != 1)
-            {
-                _gpuAlignmentStatus = $"拒绝：完整 DXGI 拓扑中受支持硬件数={hardware.Count}，要求单卡";
-                return;
-            }
-            var selected = hardware[0];
-            var key = FormattableString.Invariant($"luid_0x{selected.LuidHigh:x8}_0x{selected.LuidLow:x8}_phys_0");
-            if (_gpuAdapterKey is not null && !string.Equals(_gpuAdapterKey, key, StringComparison.OrdinalIgnoreCase))
-            {
-                _gpuAlignmentStatus = $"拒绝：选中身份 {_gpuAdapterKey} 与 DXGI 单卡 {key} 不符";
-                return;
-            }
-            _gpuAdapterKey = key;
-            _gpuSensorsAligned = selected.VendorId is 0x8086 or 0x1002;
-            _gpuAlignmentStatus = _gpuSensorsAligned ? "单卡身份匹配，允许 ADL/IGCL/KMT" : "单卡身份匹配，NVIDIA 须经 NVML 匹配";
-        }
-        catch (Exception ex) { _gpuAlignmentStatus = $"拒绝：DXGI 异常 0x{ex.HResult:X8}: {ex.Message}"; }
-        finally
-        {
-            _gpuDxgiCandidates = candidates.Count == 0 ? "无" : string.Join("；", candidates);
-            if (factory != IntPtr.Zero) Marshal.Release(factory);
-        }
-    }
-
-    /// <summary>所选适配器显存用量（GB）；Intel 核显统计专用+共享，独显仅专用，0 是有效读数。</summary>
+    /// <summary>所选适配器显存用量（GB）；Intel 核显及 AMD Auto-UMA 核显统计专用+共享，独显仅专用，WMI 异常时 NVIDIA 回退 NVML。</summary>
     private static double ReadGpuVram()
     {
         var key = _gpuAdapterKey;
@@ -1425,31 +1662,86 @@ public static class MonitorService
                 matched = true;
                 if (o["DedicatedUsage"] is not { } d) continue;
                 var bytes = Convert.ToDouble(d);
-                var integrated = key == IntelGpuTemp.AdapterKey && IntelGpuTemp.IsIntegrated;
-                var shared = integrated && o["SharedUsage"] is { } s ? Convert.ToDouble(s) : double.NaN;
+                // Intel 核显，或 AMD APU 处于 Auto-UMA（专用显存 <= 512MB）时，实际显存主要落在 SharedUsage
+                var isIntelIntegrated = _gpuVendorId == 0x8086 && (IntelGpuTemp.IsIntegratedAdapter(key) || _gpuDedicatedBytes <= 512UL * 1024 * 1024);
+                var isAmdAutoUma = _gpuVendorId == 0x1002 && _gpuDedicatedBytes <= 512UL * 1024 * 1024;
+                var includeShared = isIntelIntegrated || isAmdAutoUma;
+                var shared = includeShared && o["SharedUsage"] is { } s ? Convert.ToDouble(s) : double.NaN;
                 var valid = double.IsFinite(bytes) && bytes >= 0;
-                if (integrated)
-                {
-                    valid &= double.IsFinite(shared) && shared >= 0;
+                if (includeShared && double.IsFinite(shared) && shared >= 0)
                     bytes += shared;
-                }
-                _gpuVramStatus = $"匹配 {key}，口径={(integrated ? "DedicatedUsage+SharedUsage（核显）" : "DedicatedUsage")}，有效={valid}，bytes={bytes}";
+                _gpuVramStatus = $"匹配 {key}，口径={(includeShared ? "Dedicated+Shared（核显/Auto-UMA）" : "Dedicated")}，有效={valid}，bytes={bytes:0}";
                 return valid ? bytes / 1024d / 1024d / 1024d : double.NaN;
             }
             _gpuVramStatus = matched ? $"匹配 {key}，缺少 DedicatedUsage" : $"无匹配实例：{key}";
-            return double.NaN;
         }
         catch (Exception ex)
         {
             _gpuVramStatus = $"错误 0x{ex.HResult:X8}: {ex.Message}";
-            return double.NaN;
         }
+
+        // NVIDIA WMI 显存计数器缺失/损坏时，直接回退 NVML 显存已用字节数
+        if (_gpuVendorId == 0x10de)
+        {
+            var dev = SelectNvmlDevice();
+            if (dev != IntPtr.Zero)
+            {
+                var nvVram = ReadNvmlMemoryUsedGb(dev);
+                if (double.IsFinite(nvVram))
+                {
+                    _gpuVramStatus += $"；回退 NVML={nvVram:0.##} GiB";
+                    return nvVram;
+                }
+            }
+        }
+        return double.NaN;
     }
 
-    // ---- GPU 频率 / 功耗（NVML，需 NVIDIA 驱动自带的 nvml.dll）----
+    // ---- NVIDIA GPU（NVML 动态加载：同时兼容 DCH System32 与标准驱动 Program Files\NVIDIA Corporation\NVSMI） ----
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NvmlUtilization
+    {
+        public uint Gpu;
+        public uint Memory;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NvmlMemory
+    {
+        public ulong Total;
+        public ulong Free;
+        public ulong Used;
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int NvmlInitDelegate();
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int NvmlDeviceGetCountDelegate(out uint count);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int NvmlDeviceGetHandleDelegate(uint index, out IntPtr device);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int NvmlDeviceGetLuidDelegate(IntPtr device, [Out, MarshalAs(UnmanagedType.LPArray, SizeConst = 8)] byte[] luid, out uint deviceNodeMask);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int NvmlDeviceGetPowerUsageDelegate(IntPtr device, out uint milliwatts);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int NvmlDeviceGetClockInfoDelegate(IntPtr device, int clockType, out uint mhz);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int NvmlDeviceGetTempDelegate(IntPtr device, int sensorType, out uint celsius);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int NvmlDeviceGetUtilDelegate(IntPtr device, out NvmlUtilization utilization);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int NvmlDeviceGetMemDelegate(IntPtr device, out NvmlMemory memory);
 
     private static bool _nvmlTried;
+    private static IntPtr _nvmlModule;
+    private static string _nvmlPath = "未加载";
     private static readonly List<IntPtr> _nvmlDevices = [];
+    private static NvmlDeviceGetLuidDelegate? _nvmlGetLuid;
+    private static NvmlDeviceGetPowerUsageDelegate? _nvmlGetPower;
+    private static NvmlDeviceGetClockInfoDelegate? _nvmlGetClock;
+    private static NvmlDeviceGetTempDelegate? _nvmlGetTemp;
+    private static NvmlDeviceGetUtilDelegate? _nvmlGetUtil;
+    private static NvmlDeviceGetMemDelegate? _nvmlGetMem;
+
+    private static T? TryGetExport<T>(IntPtr module, string name) where T : Delegate
+    {
+        if (module == IntPtr.Zero) return null;
+        return NativeLibrary.TryGetExport(module, name, out var addr) && addr != IntPtr.Zero
+            ? Marshal.GetDelegateForFunctionPointer<T>(addr)
+            : null;
+    }
 
     private static void EnsureNvml()
     {
@@ -1457,47 +1749,78 @@ public static class MonitorService
         _nvmlTried = true;
         try
         {
-            if (nvmlInit_v2() != 0) return;
-            if (nvmlDeviceGetCount_v2(out var count) != 0) return;
+            string[] candidates =
+            [
+                Path.Combine(Environment.SystemDirectory, "nvml.dll"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NVIDIA Corporation", "NVSMI", "nvml.dll"),
+                "nvml.dll"
+            ];
+            foreach (var path in candidates)
+            {
+                if (NativeLibrary.TryLoad(path, out _nvmlModule))
+                {
+                    _nvmlPath = path;
+                    break;
+                }
+            }
+            if (_nvmlModule == IntPtr.Zero) return;
+
+            var init = TryGetExport<NvmlInitDelegate>(_nvmlModule, "nvmlInit_v2");
+            var getCount = TryGetExport<NvmlDeviceGetCountDelegate>(_nvmlModule, "nvmlDeviceGetCount_v2");
+            var getHandle = TryGetExport<NvmlDeviceGetHandleDelegate>(_nvmlModule, "nvmlDeviceGetHandleByIndex_v2");
+            _nvmlGetLuid = TryGetExport<NvmlDeviceGetLuidDelegate>(_nvmlModule, "nvmlDeviceGetLuid");
+            _nvmlGetPower = TryGetExport<NvmlDeviceGetPowerUsageDelegate>(_nvmlModule, "nvmlDeviceGetPowerUsage");
+            _nvmlGetClock = TryGetExport<NvmlDeviceGetClockInfoDelegate>(_nvmlModule, "nvmlDeviceGetClockInfo");
+            _nvmlGetTemp = TryGetExport<NvmlDeviceGetTempDelegate>(_nvmlModule, "nvmlDeviceGetTemperature");
+            _nvmlGetUtil = TryGetExport<NvmlDeviceGetUtilDelegate>(_nvmlModule, "nvmlDeviceGetUtilizationRates");
+            _nvmlGetMem = TryGetExport<NvmlDeviceGetMemDelegate>(_nvmlModule, "nvmlDeviceGetMemoryInfo");
+
+            if (init is null || getCount is null || getHandle is null) return;
+            if (init() != 0) return;
+            if (getCount(out var count) != 0) return;
             for (uint i = 0; i < count; i++)
             {
-                if (nvmlDeviceGetHandleByIndex_v2(i, out var device) != 0) continue;
+                if (getHandle(i, out var device) != 0) continue;
                 _nvmlDevices.Add(device);
             }
         }
-        catch
-        {
-            // 无 nvml.dll（AMD/Intel 机器）：保持 NaN，界面显示"—"
-        }
+        catch { }
     }
 
     private static IntPtr SelectNvmlDevice()
     {
+        if (_gpuVendorId != 0 && _gpuVendorId != 0x10de) return IntPtr.Zero;
+        return SelectNvmlDeviceForKey(_gpuAdapterKey, _gpuLuidHigh, _gpuLuidLow);
+    }
+
+    private static IntPtr SelectNvmlDeviceForKey(string? key, uint high, uint low)
+    {
         EnsureNvml();
-        var key = _gpuAdapterKey;
-        if (key is null) return IntPtr.Zero;
+        if (key is null || _nvmlDevices.Count == 0) return IntPtr.Zero;
+        uint phys = 0;
         var parts = key.Split('_');
-        if (parts.Length != 5
-            || !uint.TryParse(parts[1].AsSpan(2), System.Globalization.NumberStyles.HexNumber,
-                System.Globalization.CultureInfo.InvariantCulture, out var high)
-            || !uint.TryParse(parts[2].AsSpan(2), System.Globalization.NumberStyles.HexNumber,
-                System.Globalization.CultureInfo.InvariantCulture, out var low)
-            || !uint.TryParse(parts[4], out var phys)) return IntPtr.Zero;
+        if (parts.Length == 5
+            && uint.TryParse(parts[1].AsSpan(2), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var parsedHigh)
+            && uint.TryParse(parts[2].AsSpan(2), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var parsedLow)
+            && uint.TryParse(parts[4], out var parsedPhys))
+        {
+            high = parsedHigh;
+            low = parsedLow;
+            phys = parsedPhys;
+        }
         try
         {
-            foreach (var device in _nvmlDevices)
+            if (_nvmlGetLuid is not null)
             {
                 var luid = new byte[8];
-                if (nvmlDeviceGetLuid(device, luid, out var nodeMask) != 0) continue;
-                // Windows LUID 原始布局为 LowPart 后接 HighPart，均为小端整数。
-                if (BitConverter.ToUInt32(luid, 0) != low || BitConverter.ToUInt32(luid, 4) != high) continue;
-                if (nodeMask != 0 && (phys >= 32 || (nodeMask & (1u << (int)phys)) == 0)) continue;
-                return device;
+                foreach (var device in _nvmlDevices)
+                {
+                    if (_nvmlGetLuid(device, luid, out var nodeMask) != 0) continue;
+                    if (BitConverter.ToUInt32(luid, 0) != low || BitConverter.ToUInt32(luid, 4) != high) continue;
+                    if (nodeMask != 0 && (phys >= 32 || (nodeMask & (1u << (int)phys)) == 0)) continue;
+                    return device;
+                }
             }
-        }
-        catch (EntryPointNotFoundException)
-        {
-            // 旧版驱动没有 LUID 接口，仅在 DXGI 和 NVML 都唯一识别 NVIDIA 时绑定。
             if (_nvmlDevices.Count == 1 && phys == 0 && IsUniqueNvidiaAdapter(high, low))
                 return _nvmlDevices[0];
         }
@@ -1505,58 +1828,37 @@ public static class MonitorService
         return IntPtr.Zero;
     }
 
-    private static bool IsUniqueNvidiaAdapter(uint high, uint low)
+    private static double ReadNvmlUtilization(IntPtr device)
     {
-        IntPtr factory = IntPtr.Zero;
+        if (_nvmlGetUtil is null || device == IntPtr.Zero) return double.NaN;
         try
         {
-            var iid = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
-            var result = CreateDXGIFactory1(ref iid, out factory);
-            if (result < 0)
-            {
-                _gpuNvmlFallbackStatus = $"拒绝：创建 DXGI 工厂失败 0x{result:X8}";
-                return false;
-            }
-            var enumerate = Marshal.GetDelegateForFunctionPointer<EnumAdaptersDelegate>(
-                Marshal.ReadIntPtr(Marshal.ReadIntPtr(factory), 12 * IntPtr.Size));
-            var count = 0;
-            var matched = false;
-            for (uint i = 0; ; i++)
-            {
-                result = enumerate(factory, i, out var adapter);
-                if (result == DxgiErrorNotFound) break;
-                if (result < 0)
-                {
-                    _gpuNvmlFallbackStatus = $"拒绝：DXGI 枚举不完整，index={i} HRESULT=0x{result:X8}";
-                    return false;
-                }
-                try
-                {
-                    var getDesc = Marshal.GetDelegateForFunctionPointer<GetAdapterDescDelegate>(
-                        Marshal.ReadIntPtr(Marshal.ReadIntPtr(adapter), 8 * IntPtr.Size));
-                    result = getDesc(adapter, out var desc);
-                    if (result < 0)
-                    {
-                        _gpuNvmlFallbackStatus = $"拒绝：DXGI GetDesc 失败，index={i} HRESULT=0x{result:X8}";
-                        return false;
-                    }
-                    if (desc.VendorId != 0x10de) continue;
-                    count++;
-                    if (desc.LuidHigh == high && desc.LuidLow == low) matched = true;
-                }
-                finally { Marshal.Release(adapter); }
-            }
-            _gpuNvmlFallbackStatus = count == 1 && matched
-                ? "完整拓扑中唯一 NVIDIA 且 LUID 匹配"
-                : $"拒绝：NVIDIA 数={count}，LUID 匹配={matched}";
-            return count == 1 && matched;
+            return _nvmlGetUtil(device, out var util) == 0 && util.Gpu <= 100 ? util.Gpu : double.NaN;
         }
-        catch (Exception ex)
+        catch { return double.NaN; }
+    }
+
+    private static double ReadNvmlMemoryUsedGb(IntPtr device)
+    {
+        if (_nvmlGetMem is null || device == IntPtr.Zero) return double.NaN;
+        try
         {
-            _gpuNvmlFallbackStatus = $"拒绝：DXGI 异常 0x{ex.HResult:X8}: {ex.Message}";
-            return false;
+            return _nvmlGetMem(device, out var mem) == 0 && mem.Total > 0
+                ? mem.Used / 1024d / 1024d / 1024d
+                : double.NaN;
         }
-        finally { if (factory != IntPtr.Zero) Marshal.Release(factory); }
+        catch { return double.NaN; }
+    }
+
+    private static bool IsUniqueNvidiaAdapter(uint high, uint low)
+    {
+        var hardware = GetDxgiHardwareAdapters();
+        var nvidia = hardware.Where(g => g.VendorId == 0x10de).ToList();
+        var matched = nvidia.Count == 1 && nvidia[0].LuidHigh == high && nvidia[0].LuidLow == low;
+        _gpuNvmlFallbackStatus = matched
+            ? "完整拓扑中唯一 NVIDIA 且 LUID 匹配"
+            : $"拒绝：NVIDIA 数={nvidia.Count}，LUID 匹配={matched}";
+        return matched;
     }
 
     [DllImport("dxgi.dll")]
@@ -1579,205 +1881,239 @@ public static class MonitorService
 
     private static double ReadGpuPower()
     {
-        // 驱动偶发返回异常值（部分 AMD APU 的 ADL 功耗接口会给出 590 W 这类数字），
-        // 统一在这里做合理性过滤，任何来源超过 500 W 都视为不可用
+        // 放宽上限至 800 W 以兼容 RTX 4090 / 5090 瞬时峰值，仍过滤驱动异常大数
         var watts = ReadGpuPowerRaw();
-        if (!double.IsFinite(watts) || watts is < 0 or > 500) return double.NaN;
+        if (!double.IsFinite(watts) || watts is < 0 or > 800) return double.NaN;
         // Intel 核显空闲时可能真的接近 0 W（四舍五入到 0.0），保留 0 而不是当成读取失败
-        var intelIntegrated = _gpuAdapterKey is not null && _gpuAdapterKey == IntelGpuTemp.AdapterKey;
+        var intelIntegrated = _gpuVendorId == 0x8086 && IntelGpuTemp.IsIntegratedAdapter(_gpuAdapterKey);
         if (watts > 0 || intelIntegrated) return watts;
         return double.NaN;
     }
 
     private static double ReadGpuPowerRaw()
     {
-        var device = SelectNvmlDevice();
-        if (device != IntPtr.Zero)
+        if (_gpuVendorId == 0x10de)
+        {
+            var device = SelectNvmlDevice();
+            if (device != IntPtr.Zero && _nvmlGetPower is not null)
+            {
+                try
+                {
+                    if (_nvmlGetPower(device, out var milliwatts) == 0 && milliwatts is > 0 and < 800_000)
+                        return milliwatts / 1000.0;
+                }
+                catch { }
+            }
+            return double.NaN;
+        }
+        if (_gpuVendorId == 0x8086)
+            return IntelGpuTemp.ReadPower(_gpuAdapterKey);
+        if (_gpuVendorId == 0x1002)
+            return ReadAdlPower();
+
+        var fallbackNv = SelectNvmlDevice();
+        if (fallbackNv != IntPtr.Zero && _nvmlGetPower is not null)
         {
             try
             {
-                // 大于 500 W 的读数必然是驱动异常值，直接丢弃
-                if (nvmlDeviceGetPowerUsage(device, out var milliwatts) == 0
-                    && milliwatts is > 0 and < 500_000)
-                    return milliwatts / 1000.0;
+                if (_nvmlGetPower(fallbackNv, out var mw) == 0 && mw is > 0 and < 800_000)
+                    return mw / 1000.0;
             }
             catch { }
-            return double.NaN;
         }
-        if (_gpuAdapterKey is not null && _gpuAdapterKey == IntelGpuTemp.AdapterKey)
-            return IntelGpuTemp.ReadPower();
-        if (!_gpuSensorsAligned) return double.NaN;
-        var adlPower = ReadAdlPower();
-        if (!double.IsNaN(adlPower)) return adlPower;
-        // Intel 核显：IGCL 功率域（多数核显驱动不提供，此时仍为 NaN）
-        var igclPower = IntelGpuTemp.ReadPower();
-        if (!double.IsNaN(igclPower)) return igclPower;
         return double.NaN;
     }
 
     private static double ReadGpuClock()
     {
-        var device = SelectNvmlDevice();
-        if (device != IntPtr.Zero)
+        if (_gpuVendorId == 0x10de)
         {
-            try
+            var device = SelectNvmlDevice();
+            if (device != IntPtr.Zero && _nvmlGetClock is not null)
             {
-                // NVML_CLOCK_GRAPHICS = 0
-                if (nvmlDeviceGetClockInfo(device, 0, out var mhz) == 0 && mhz > 0)
-                    return mhz;
+                try
+                {
+                    if (_nvmlGetClock(device, 0, out var mhz) == 0 && mhz > 0)
+                        return mhz;
+                }
+                catch { }
             }
-            catch { }
-            return double.NaN;
+            return ReadKmtClock();
         }
-        if (_gpuAdapterKey is not null && _gpuAdapterKey == IntelGpuTemp.AdapterKey)
-            return IntelGpuTemp.ReadClock();
-        if (!_gpuSensorsAligned) return double.NaN;
-        var adl = ReadAdlClock();
-        if (!double.IsNaN(adl)) return adl;
-        // Intel 核显：IGCL 频率域（WDDM 的 MaxFrequency 在掌机上常为 0，读不到时钟）
-        var igcl = IntelGpuTemp.ReadClock();
-        if (!double.IsNaN(igcl)) return igcl;
+        if (_gpuVendorId == 0x8086)
+        {
+            var igcl = IntelGpuTemp.ReadClock(_gpuAdapterKey);
+            return !double.IsNaN(igcl) ? igcl : ReadKmtClock();
+        }
+        if (_gpuVendorId == 0x1002)
+        {
+            var adl = ReadAdlClock();
+            return !double.IsNaN(adl) ? adl : ReadKmtClock();
+        }
         return ReadKmtClock();
     }
 
     /// <summary>
-    /// GPU 温度（℃）：匹配适配器的 NVML/ADL/IGCL；Intel 核显回退到 MSI 固件参考温度或 HWiNFO CPU GT。
+    /// GPU 温度（℃）：按所选显卡厂商直接路由 NVML / ADL2(PMLog→ODN→OD5) / IGCL(传感器→PowerTelemetry)；
+    /// Intel 核显驱动无温度时回退 MSI WMI 或 HWiNFO CPU GT。
     /// </summary>
     private static double ReadGpuTemp()
     {
-        var device = SelectNvmlDevice();
-        if (device != IntPtr.Zero)
+        if (_gpuVendorId == 0x10de)
         {
-            try
+            var device = SelectNvmlDevice();
+            if (device != IntPtr.Zero && _nvmlGetTemp is not null)
             {
-                // NVML_TEMPERATURE_GPU = 0
-                if (nvmlDeviceGetTemperature(device, 0, out var celsius) == 0 && celsius > 0)
-                    return celsius;
+                try
+                {
+                    if (_nvmlGetTemp(device, 0, out var celsius) == 0 && celsius is > 0 and < 150)
+                        return celsius;
+                }
+                catch { }
             }
-            catch { }
             return double.NaN;
         }
-        if (_gpuAdapterKey is not null && _gpuAdapterKey == IntelGpuTemp.AdapterKey)
+        if (_gpuVendorId == 0x8086)
         {
-            var temperature = IntelGpuTemp.Read();
+            var temperature = IntelGpuTemp.Read(_gpuAdapterKey);
             if (!double.IsNaN(temperature)) return temperature;
-            if (!IntelGpuTemp.IsIntegrated) return double.NaN;
+            if (!IntelGpuTemp.IsIntegratedAdapter(_gpuAdapterKey)) return double.NaN;
             // 恢复旧版 MSI 固件参考温度；此热区未经确认为独立 GT 核心温度。
             if (_helperGpuTemp is > 0 and < 130) return _helperGpuTemp;
             var vendor = MsiWmiProbe.ReadGpuTemperature();
             return vendor is > 0 and < 130 ? vendor : HwInfoGtTemperature.Read();
         }
-        if (!_gpuSensorsAligned) return double.NaN;
-        var adl = ReadAdlTemp();
-        if (!double.IsNaN(adl)) return adl;
-
-        var igcl = IntelGpuTemp.Read();
-        if (!double.IsNaN(igcl)) return igcl;
+        if (_gpuVendorId == 0x1002)
+            return ReadAdlTemp();
 
         return double.NaN;
     }
 
-    [DllImport("nvml.dll", EntryPoint = "nvmlInit_v2")]
-    private static extern int nvmlInit_v2();
+    // ---- AMD GPU 遥测（ADL2 动态加载：PMLog OD8 优先 → OverdriveN → 旧版 OD5/OD6） ----
 
-    [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetCount_v2")]
-    private static extern int nvmlDeviceGetCount_v2(out uint count);
+    private readonly record struct AdlTelemetry(double ClockMhz, double TempC, double PowerW, double Usage);
 
-    [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetHandleByIndex_v2")]
-    private static extern int nvmlDeviceGetHandleByIndex_v2(uint index, out IntPtr device);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct AdlOdnPerformanceStatus
+    {
+        public int CoreClock;
+        public int MemoryClock;
+        public int DcefClock;
+        public int GfxClock;
+        public int UvdClock;
+        public int VceClock;
+        public int GpuActivityPercent;
+        public int CurrentCorePerfLevel;
+        public int CurrentMemPerfLevel;
+        public int CurrentGfxPerfLevel;
+        public int CurrentDcefPerfLevel;
+        public int CurrentBusSpeed;
+        public int CurrentBusLanes;
+        public int MaxBusLanes;
+        public int Vddc;
+        public int Vddci;
+        public int VddGfx;
+    }
 
-    [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetLuid", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int nvmlDeviceGetLuid(IntPtr device,
-        [Out, MarshalAs(UnmanagedType.LPArray, SizeConst = 8)] byte[] luid, out uint deviceNodeMask);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr AdlAlloc(int size);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int Adl2MainCreateDelegate(AdlAlloc alloc, int enumConnected, out IntPtr context);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int AdlMainCreateDelegate(AdlAlloc alloc, int enumConnected);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int Adl2NumAdaptersDelegate(IntPtr context, out int count);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int Adl2AdapterInfoDelegate(IntPtr context, IntPtr info, int size);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int Adl2PmLogGetDelegate(IntPtr context, int adapterIndex, IntPtr dataOutput);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int Adl2OdnPerfGetDelegate(IntPtr context, int adapterIndex, ref AdlOdnPerformanceStatus status);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int Adl2OdnTempGetDelegate(IntPtr context, int adapterIndex, int tempType, out int temperature);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int AdlOd5ActivityDelegate(int adapterIndex, IntPtr activity);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int AdlOd5TempDelegate(int adapterIndex, int thermalControllerIndex, IntPtr temperature);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int AdlOd6PowerDelegate(int adapterIndex, int powerType, out int power);
 
-    [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetPowerUsage")]
-    private static extern int nvmlDeviceGetPowerUsage(IntPtr device, out uint milliwatts);
-
-    [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetClockInfo")]
-    private static extern int nvmlDeviceGetClockInfo(IntPtr device, int clockType, out uint mhz);
-
-    [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetTemperature")]
-    private static extern int nvmlDeviceGetTemperature(IntPtr device, int sensorType, out uint celsius);
-
-    // ---- GPU 频率 / 功耗（AMD：ADL，atiadlxx.dll 由 AMD 显卡驱动提供）----
-
+    private static readonly object AdlGate = new();
     private static bool _adlTried;
     private static bool _adlReady;
     private static int _adlCreateResult = int.MinValue;
+    private static IntPtr _adlModule;
+    private static IntPtr _adlContext;
     private static int _adlAdapter = -1;
+    private static readonly List<int> _adlAdapters = [];
     private static int _adlActivitySize = 44;
+    private static string _adlMode = "未初始化";
     private static AdlAlloc? _adlAlloc;
+    private static Adl2PmLogGetDelegate? _adl2PmLogGet;
+    private static Adl2OdnPerfGetDelegate? _adl2OdnPerfGet;
+    private static Adl2OdnTempGetDelegate? _adl2OdnTempGet;
+    private static AdlOd5ActivityDelegate? _adlOd5Activity;
+    private static AdlOd5TempDelegate? _adlOd5Temp;
+    private static AdlOd6PowerDelegate? _adlOd6Power;
+    private static AdlTelemetry _adlCache = new(double.NaN, double.NaN, double.NaN, double.NaN);
+    private static long _adlCacheTick;
     private static readonly System.Text.StringBuilder _adlProbeLog = new();
 
-    private delegate IntPtr AdlAlloc(int size);
-
-    // ---- GPU 频率兜底：WDDM 节点性能数据（D3DKMT）
-    //      Intel 核显没有 NVML/ADL，但 WDDM 会通过节点性能数据给出 GPU 引擎时钟 ----
+    // ---- GPU 频率兜底：WDDM 节点性能数据（D3DKMTOpenAdapterFromLuid，按选中显卡精准打开） ----
 
     private static int _kmtTries;
     private static uint _kmtAdapter;
     private static uint _kmtNode;
+    private static uint _kmtLuidLow, _kmtLuidHigh;
     private static string _kmtDiag = "";
 
     private static void EnsureKmt()
     {
+        var wantLow = _gpuLuidLow;
+        var wantHigh = _gpuLuidHigh;
+        if (wantLow == 0 && wantHigh == 0) return;
+
+        // 切换了目标显卡时释放旧句柄并重新按 LUID 打开
+        if (_kmtAdapter != 0 && (_kmtLuidLow != wantLow || _kmtLuidHigh != wantHigh))
+        {
+            try
+            {
+                var close = new KMT_CLOSE_ADAPTER { hAdapter = _kmtAdapter };
+                D3DKMTCloseAdapter(ref close);
+            }
+            catch { }
+            _kmtAdapter = 0;
+            _kmtTries = 0;
+        }
         if (_kmtAdapter != 0 || _kmtTries >= 3) return;
         _kmtTries++;
         try
         {
-            var dd = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
-            for (uint i = 0; EnumDisplayDevices(null, i, ref dd, 0); i++)
+            var open = new KMT_OPEN_FROM_LUID { LuidLow = wantLow, LuidHigh = wantHigh };
+            var st = D3DKMTOpenAdapterFromLuid(ref open);
+            if (st != 0 || open.hAdapter == 0)
             {
-                if (!dd.DeviceString.Contains("Intel", StringComparison.OrdinalIgnoreCase))
-                {
-                    dd = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
-                    continue;
-                }
-                var hdc = CreateDC(null, dd.DeviceName, null, IntPtr.Zero);
-                if (hdc == IntPtr.Zero)
-                {
-                    _kmtDiag += $"CreateDC({dd.DeviceName})=0 ";
-                    dd = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
-                    continue;
-                }
-                var open = new KMT_OPEN_FROM_HDC { hDc = hdc };
-                var st = D3DKMTOpenAdapterFromHdc(ref open);
-                DeleteDC(hdc);
-                if (st != 0)
-                {
-                    _kmtDiag += $"Open={st} ";
-                    dd = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
-                    continue;
-                }
-
-                // 各节点的 Frequency 是同一个 GT 时钟，取 MaxFrequency 最大的节点作为读数来源
-                ulong bestMax = 0;
-                uint bestNode = 0;
-                var foundNode = false;
-                for (uint node = 0; node < 8; node++)
-                {
-                    var (ret, perf) = QueryNodePerf(open.hAdapter, node);
-                    if (ret != 0) continue;
-                    if (!foundNode || perf.MaxFrequency > bestMax)
-                    {
-                        foundNode = true;
-                        bestMax = perf.MaxFrequency;
-                        bestNode = node;
-                    }
-                }
-                if (foundNode)
-                {
-                    _kmtAdapter = open.hAdapter;
-                    _kmtNode = bestNode;
-                    _kmtDiag += $"adapter={open.hAdapter} node={bestNode} max={bestMax / 1_000_000}MHz";
-                }
-                else
-                {
-                    _kmtDiag += "所有节点查询失败 ";
-                }
-                break;
+                _kmtDiag = $"OpenFromLuid(0x{wantHigh:x8}_{wantLow:x8})=0x{st:X8}";
+                return;
             }
-            if (_kmtAdapter == 0 && _kmtDiag.Length == 0) _kmtDiag = "未找到 Intel 显示设备";
+
+            ulong bestMax = 0;
+            uint bestNode = 0;
+            var foundNode = false;
+            for (uint node = 0; node < 16; node++)
+            {
+                var (ret, perf) = QueryNodePerf(open.hAdapter, node);
+                if (ret != 0) continue;
+                if (!foundNode || perf.MaxFrequency > bestMax)
+                {
+                    foundNode = true;
+                    bestMax = perf.MaxFrequency;
+                    bestNode = node;
+                }
+            }
+            if (foundNode)
+            {
+                _kmtAdapter = open.hAdapter;
+                _kmtNode = bestNode;
+                _kmtLuidLow = wantLow;
+                _kmtLuidHigh = wantHigh;
+                _kmtDiag = $"luid=0x{wantHigh:x8}_{wantLow:x8} adapter={open.hAdapter} node={bestNode} max={bestMax / 1_000_000}MHz";
+            }
+            else
+            {
+                var close = new KMT_CLOSE_ADAPTER { hAdapter = open.hAdapter };
+                D3DKMTCloseAdapter(ref close);
+                _kmtDiag = "所有节点查询失败";
+            }
         }
         catch (Exception ex) { _kmtDiag = "异常：" + ex.Message; }
     }
@@ -1797,14 +2133,15 @@ public static class MonitorService
         finally { Marshal.FreeHGlobal(buf); }
     }
 
-    /// <summary>WDDM 节点时钟（Hz→MHz）；接口调用失败返回 NaN，读得到 0 也返回 0（空闲时照实显示 0MHz）</summary>
+    /// <summary>WDDM 节点时钟（Hz→MHz）；接口调用失败返回 NaN</summary>
     private static double ReadKmtClock()
     {
         EnsureKmt();
         if (_kmtAdapter == 0) return double.NaN;
         var (ret, perf) = QueryNodePerf(_kmtAdapter, _kmtNode);
         if (ret != 0) return double.NaN;
-        return perf.Frequency / 1_000_000.0;
+        var mhz = perf.Frequency / 1_000_000.0;
+        return mhz is > 0 and < 6000 ? mhz : double.NaN;
     }
 
     /// <summary>WDDM 适配器性能数据（仅用于诊断输出；Power 单位不是瓦特）</summary>
@@ -1837,24 +2174,18 @@ public static class MonitorService
         public byte PowerStateOverride;
     }
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct DISPLAY_DEVICE
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KMT_OPEN_FROM_LUID
     {
-        public int cb;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceString;
-        public int StateFlags;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceID;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
+        public uint LuidLow;
+        public uint LuidHigh;
+        public uint hAdapter;
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct KMT_OPEN_FROM_HDC
+    private struct KMT_CLOSE_ADAPTER
     {
-        public IntPtr hDc;
         public uint hAdapter;
-        public long AdapterLuid;
-        public uint VidPnSourceId;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -1880,17 +2211,11 @@ public static class MonitorService
         public ulong MaxTransitionLatency;
     }
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern bool EnumDisplayDevices(string? lpDevice, uint iDevNum, ref DISPLAY_DEVICE lpDisplayDevice, uint dwFlags);
-
-    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr CreateDC(string? driver, string device, string? port, IntPtr initData);
+    [DllImport("gdi32.dll")]
+    private static extern int D3DKMTOpenAdapterFromLuid(ref KMT_OPEN_FROM_LUID data);
 
     [DllImport("gdi32.dll")]
-    private static extern bool DeleteDC(IntPtr hdc);
-
-    [DllImport("gdi32.dll")]
-    private static extern int D3DKMTOpenAdapterFromHdc(ref KMT_OPEN_FROM_HDC data);
+    private static extern int D3DKMTCloseAdapter(ref KMT_CLOSE_ADAPTER data);
 
     [DllImport("gdi32.dll")]
     private static extern int D3DKMTQueryAdapterInfo(ref KMT_QUERY_ADAPTER_INFO data);
@@ -1924,10 +2249,11 @@ public static class MonitorService
             }
             catch (Exception ex) { sb.AppendLine("WMI 显卡枚举失败: " + ex.Message); }
             sb.AppendLine("[独立数据源探测：原始读数不代表已匹配浮层所选 GPU]");
-            sb.AppendLine($"ADL: create={_adlCreateResult} ready={_adlReady} adapter={_adlAdapter} activitySize={_adlActivitySize}");
+            sb.AppendLine($"ADL: mode={_adlMode} create={_adlCreateResult} ready={_adlReady} adapter={_adlAdapter} candidates=[{string.Join(",", _adlAdapters)}]");
             sb.AppendLine($"ADL 探测: {_adlProbeLog}");
-            sb.AppendLine($"ADL 读数: clock={ReadAdlClock()} MHz, power={ReadAdlPower()} W");
-            sb.AppendLine($"NVML: devices={_nvmlDevices.Count} adapter={_gpuAdapterKey ?? "无"} matched={(SelectNvmlDevice() != IntPtr.Zero ? "是" : "否")}");
+            var adlSnapDiag = ReadAdlSnapshot(force: true);
+            sb.AppendLine($"ADL 读数: clock={adlSnapDiag.ClockMhz} MHz, temp={adlSnapDiag.TempC} ℃, power={adlSnapDiag.PowerW} W, usage={adlSnapDiag.Usage}%");
+            sb.AppendLine($"NVML: path={_nvmlPath} devices={_nvmlDevices.Count} adapter={_gpuAdapterKey ?? "无"} matched={(SelectNvmlDevice() != IntPtr.Zero ? "是" : "否")}");
             var kmtClock = ReadKmtClock();
             sb.AppendLine($"WDDM(KMT): {(_kmtDiag.Length > 0 ? _kmtDiag : "未尝试")}, node={_kmtNode}, clock={kmtClock} MHz");
             if (_kmtAdapter != 0)
@@ -2049,126 +2375,327 @@ public static class MonitorService
     }
 
     /// <summary>
-    /// 初始化 ADL 并找到能读出核心频率的适配器。
-    /// 不同版本 ADL 的 ADLPMActivity 结构大小不同，这里逐个尺寸试探，避免结构体布局不一致导致失败。
+    /// 初始化 AMD ADL2（优先）/ ADL1（回退）并枚举所有去重后的 AMD 物理显卡：
+    /// 依次支持 PMLog（Overdrive 8 / RDNA 1~4 & 680M/780M/890M/Z1E）、OverdriveN（RX 400/500/Vega）以及旧版 OD5/OD6。
     /// </summary>
     private static void EnsureAdl()
     {
-        if (_adlTried) return;
-        _adlTried = true;
+        lock (AdlGate)
+        {
+            if (_adlTried) return;
+            _adlTried = true;
+            try
+            {
+                if (!NativeLibrary.TryLoad("atiadlxx.dll", out _adlModule)
+                    && !NativeLibrary.TryLoad(Path.Combine(Environment.SystemDirectory, "atiadlxx.dll"), out _adlModule))
+                {
+                    _adlMode = "无 atiadlxx.dll";
+                    return;
+                }
+
+                _adlAlloc = size => Marshal.AllocHGlobal(size);
+                var adl2Create = TryGetExport<Adl2MainCreateDelegate>(_adlModule, "ADL2_Main_Control_Create");
+                var adl2Num = TryGetExport<Adl2NumAdaptersDelegate>(_adlModule, "ADL2_Adapter_NumberOfAdapters_Get");
+                var adl2Info = TryGetExport<Adl2AdapterInfoDelegate>(_adlModule, "ADL2_Adapter_AdapterInfo_Get");
+                _adl2PmLogGet = TryGetExport<Adl2PmLogGetDelegate>(_adlModule, "ADL2_New_QueryPMLogData_Get");
+                _adl2OdnPerfGet = TryGetExport<Adl2OdnPerfGetDelegate>(_adlModule, "ADL2_OverdriveN_PerformanceStatus_Get");
+                _adl2OdnTempGet = TryGetExport<Adl2OdnTempGetDelegate>(_adlModule, "ADL2_OverdriveN_Temperature_Get");
+                _adlOd5Activity = TryGetExport<AdlOd5ActivityDelegate>(_adlModule, "ADL_Overdrive5_CurrentActivity_Get");
+                _adlOd5Temp = TryGetExport<AdlOd5TempDelegate>(_adlModule, "ADL_Overdrive5_Temperature_Get");
+                _adlOd6Power = TryGetExport<AdlOd6PowerDelegate>(_adlModule, "ADL_Overdrive6_CurrentPower_Get");
+
+                // 1. 优先初始化 ADL2（支持 PMLog 与 OverdriveN）
+                if (adl2Create is not null)
+                {
+                    _adlCreateResult = adl2Create(_adlAlloc, 1, out _adlContext);
+                    if (_adlCreateResult == 0 && _adlContext != IntPtr.Zero)
+                    {
+                        DiscoverAdl2Adapters(adl2Num, adl2Info);
+                        if (_adlAdapters.Count == 0)
+                        {
+                            for (var i = 0; i < 8; i++) _adlAdapters.Add(i);
+                        }
+                        foreach (var idx in _adlAdapters)
+                        {
+                            if (_adl2PmLogGet is not null && TryReadAdlPmLog(_adlContext, idx, out _))
+                            {
+                                _adlAdapter = idx;
+                                _adlMode = $"ADL2 PMLog(adapter={idx})";
+                                _adlReady = true;
+                                return;
+                            }
+                        }
+                        foreach (var idx in _adlAdapters)
+                        {
+                            if (_adl2OdnPerfGet is not null)
+                            {
+                                var st = new AdlOdnPerformanceStatus();
+                                if (_adl2OdnPerfGet(_adlContext, idx, ref st) == 0)
+                                {
+                                    _adlAdapter = idx;
+                                    _adlMode = $"ADL2 OverdriveN(adapter={idx})";
+                                    _adlReady = true;
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2. 回退旧版 ADL1 OD5/OD6（老款 GCN 显卡）
+                var adl1Create = TryGetExport<AdlMainCreateDelegate>(_adlModule, "ADL_Main_Control_Create");
+                if (adl1Create is not null && _adlOd5Activity is not null)
+                {
+                    _adlCreateResult = adl1Create(_adlAlloc, 1);
+                    if (_adlCreateResult == 0)
+                    {
+                        var buffer = Marshal.AllocHGlobal(160);
+                        try
+                        {
+                            for (var i = 0; i < 8 && _adlAdapter < 0; i++)
+                            {
+                                foreach (var size in new[] { 44, 40, 48, 64, 68, 80, 160 })
+                                {
+                                    for (var off = 0; off < 160; off += 4) Marshal.WriteInt32(buffer, off, 0);
+                                    Marshal.WriteInt32(buffer, 0, size);
+                                    var ret = _adlOd5Activity(i, buffer);
+                                    if (_adlProbeLog.Length < 600) _adlProbeLog.Append($"[{i}/{size}]={ret} ");
+                                    if (ret != 0) continue;
+                                    _adlAdapter = i;
+                                    _adlActivitySize = size;
+                                    _adlMode = $"ADL1 OD5(adapter={i},size={size})";
+                                    _adlReady = true;
+                                    return;
+                                }
+                            }
+                        }
+                        finally { Marshal.FreeHGlobal(buffer); }
+                    }
+                }
+                _adlMode = $"无可用通道(create={_adlCreateResult})";
+            }
+            catch (Exception ex)
+            {
+                _adlReady = false;
+                _adlMode = "ADL 异常：" + ex.Message;
+            }
+        }
+    }
+
+    private static void DiscoverAdl2Adapters(Adl2NumAdaptersDelegate? getNum, Adl2AdapterInfoDelegate? getInfo)
+    {
+        if (getNum is null || getInfo is null || _adlContext == IntPtr.Zero) return;
+        if (getNum(_adlContext, out var num) != 0 || num <= 0 || num > 128) return;
+        const int AdapterInfoSize = 1572; // adl_structures.h 标准 AdapterInfo 字节长度
+        var totalBytes = num * AdapterInfoSize;
+        var buf = Marshal.AllocHGlobal(totalBytes);
         try
         {
-            _adlAlloc = size => Marshal.AllocHGlobal(size);
-            _adlCreateResult = ADL_Main_Control_Create(_adlAlloc, 1);
-            if (_adlCreateResult != 0) return;
+            for (var off = 0; off < totalBytes; off += 4) Marshal.WriteInt32(buf, off, 0);
+            if (getInfo(_adlContext, buf, totalBytes) != 0) return;
+            var seenBusDev = new HashSet<(int Bus, int Dev)>();
+            for (var i = 0; i < num; i++)
+            {
+                var basePtr = buf + i * AdapterInfoSize;
+                var adapterIdx = Marshal.ReadInt32(basePtr, 4);
+                var bus = Marshal.ReadInt32(basePtr, 264);
+                var dev = Marshal.ReadInt32(basePtr, 268);
+                var vendorId = Marshal.ReadInt32(basePtr, 276);
+                if (vendorId != 0x1002) continue;
+                if (!seenBusDev.Add((bus, dev))) continue;
+                _adlAdapters.Add(adapterIdx);
+                if (_adlProbeLog.Length < 500) _adlProbeLog.Append($"amd#{adapterIdx}(bus{bus}:dev{dev}) ");
+            }
+        }
+        finally { Marshal.FreeHGlobal(buf); }
+    }
 
+    private static bool TryReadAdlPmLog(IntPtr context, int adapterIndex, out AdlTelemetry telemetry)
+    {
+        telemetry = new(double.NaN, double.NaN, double.NaN, double.NaN);
+        if (_adl2PmLogGet is null || context == IntPtr.Zero || adapterIndex < 0) return false;
+        const int BufSize = 4096; // ADLPMLogDataOutput 约 2052 字节，留足余量防新驱动越界
+        var buf = Marshal.AllocHGlobal(BufSize);
+        try
+        {
+            for (var off = 0; off < BufSize; off += 4) Marshal.WriteInt32(buf, off, 0);
+            if (_adl2PmLogGet(context, adapterIndex, buf) != 0) return false;
+
+            (bool Ok, int Val) ReadSensor(int index)
+            {
+                var offset = 4 + index * 8;
+                var sup = Marshal.ReadInt32(buf, offset);
+                var val = Marshal.ReadInt32(buf, offset + 4);
+                return (sup != 0, val);
+            }
+
+            // 1=GFXCLK(MHz), 8=TEMP_EDGE(℃), 9=TEMP_HOTSPOT(℃), 19=ACTIVITY_GFX(%), 23=ASIC_POWER(W), 73=BOARD_POWER(W)
+            var clkS = ReadSensor(1);
+            var edgeS = ReadSensor(8);
+            var hotS = ReadSensor(9);
+            var actS = ReadSensor(19);
+            var asicP = ReadSensor(23);
+            var boardP = ReadSensor(73);
+
+            var clock = clkS.Ok && clkS.Val is > 0 and < 6000 ? (double)clkS.Val : double.NaN;
+            double ParseTemp((bool Ok, int Val) s)
+            {
+                if (!s.Ok || s.Val <= 0) return double.NaN;
+                var c = s.Val > 200 ? s.Val / 1000.0 : s.Val;
+                return c is > 0 and < 150 ? c : double.NaN;
+            }
+            var temp = ParseTemp(edgeS);
+            if (double.IsNaN(temp)) temp = ParseTemp(hotS);
+
+            double ParsePower((bool Ok, int Val) s)
+            {
+                if (!s.Ok || s.Val <= 0) return double.NaN;
+                var w = s.Val > 1000 && s.Val < 800_000 ? s.Val / 1000.0 : s.Val;
+                return w is > 0 and < 800 ? w : double.NaN;
+            }
+            var power = ParsePower(boardP);
+            if (double.IsNaN(power)) power = ParsePower(asicP);
+
+            var usage = actS.Ok && actS.Val is >= 0 and <= 100 ? (double)actS.Val : double.NaN;
+            if (double.IsNaN(clock) && double.IsNaN(temp) && double.IsNaN(power) && double.IsNaN(usage))
+                return false;
+
+            telemetry = new(clock, temp, power, usage);
+            return true;
+        }
+        catch { return false; }
+        finally { Marshal.FreeHGlobal(buf); }
+    }
+
+    private static AdlTelemetry ReadAdlSnapshot(bool force = false)
+    {
+        EnsureAdl();
+        if (!_adlReady || _adlAdapter < 0)
+            return new(double.NaN, double.NaN, double.NaN, double.NaN);
+
+        var now = Environment.TickCount64;
+        if (!force && now - _adlCacheTick < 450)
+            return _adlCache;
+
+        double clock = double.NaN, temp = double.NaN, power = double.NaN, usage = double.NaN;
+
+        // 1. 首选 PMLog（RDNA 1/2/3/3.5/4 & 现代 AMD 核显/掌机 APU）
+        if (_adlContext != IntPtr.Zero && TryReadAdlPmLog(_adlContext, _adlAdapter, out var pm))
+        {
+            clock = pm.ClockMhz;
+            temp = pm.TempC;
+            power = pm.PowerW;
+            usage = pm.Usage;
+        }
+
+        // 2. 缺失项补查 OverdriveN（RX 400/500 / Vega / 早期 APU）
+        if (_adlContext != IntPtr.Zero && (double.IsNaN(clock) || double.IsNaN(usage)) && _adl2OdnPerfGet is not null)
+        {
+            try
+            {
+                var st = new AdlOdnPerformanceStatus();
+                if (_adl2OdnPerfGet(_adlContext, _adlAdapter, ref st) == 0)
+                {
+                    if (double.IsNaN(clock))
+                    {
+                        var c = st.CoreClock > 0 ? st.CoreClock : st.GfxClock;
+                        if (c > 0) clock = c / 100.0;
+                    }
+                    if (double.IsNaN(usage) && st.GpuActivityPercent is >= 0 and <= 100)
+                        usage = st.GpuActivityPercent;
+                }
+            }
+            catch { }
+        }
+        if (_adlContext != IntPtr.Zero && double.IsNaN(temp) && _adl2OdnTempGet is not null)
+        {
+            try
+            {
+                if (_adl2OdnTempGet(_adlContext, _adlAdapter, 1, out var milli) == 0 && milli > 0)
+                {
+                    var c = milli / 1000.0;
+                    if (c is > 0 and < 150) temp = c;
+                }
+            }
+            catch { }
+        }
+
+        // 3. 缺失项回退旧版 OD5/OD6
+        if (double.IsNaN(clock) && _adlOd5Activity is not null)
+        {
             var buffer = Marshal.AllocHGlobal(160);
             try
             {
-                for (var i = 0; i < 8 && _adlAdapter < 0; i++)
+                for (var off = 0; off < 160; off += 4) Marshal.WriteInt32(buffer, off, 0);
+                Marshal.WriteInt32(buffer, 0, _adlActivitySize);
+                if (_adlOd5Activity(_adlAdapter, buffer) == 0)
                 {
-                    foreach (var size in new[] { 44, 40, 48, 64, 68, 80, 160 })
-                    {
-                        for (var off = 0; off < 160; off += 4) Marshal.WriteInt32(buffer, off, 0);
-                        Marshal.WriteInt32(buffer, 0, size);
-                        var ret = ADL_Overdrive5_CurrentActivity_Get(i, buffer);
-                        if (_adlProbeLog.Length < 600) _adlProbeLog.Append($"[{i}/{size}]={ret} ");
-                        if (ret != 0) continue;
-                        _adlAdapter = i;
-                        _adlActivitySize = size;
-                        break;
-                    }
+                    var rawClk = Marshal.ReadInt32(buffer, 4);
+                    if (rawClk > 0) clock = rawClk / 100.0;
                 }
             }
-            finally
+            catch { }
+            finally { Marshal.FreeHGlobal(buffer); }
+        }
+        if (double.IsNaN(temp) && _adlOd5Temp is not null)
+        {
+            var buffer = Marshal.AllocHGlobal(8);
+            try
             {
-                Marshal.FreeHGlobal(buffer);
+                Marshal.WriteInt32(buffer, 0, 8);
+                if (_adlOd5Temp(_adlAdapter, 0, buffer) == 0)
+                {
+                    var milli = Marshal.ReadInt32(buffer, 4);
+                    if (milli > 0 && milli / 1000.0 is > 0 and < 150) temp = milli / 1000.0;
+                }
             }
-
-            _adlReady = _adlAdapter >= 0;
+            catch { }
+            finally { Marshal.FreeHGlobal(buffer); }
         }
-        catch
+        if (double.IsNaN(power) && _adlOd6Power is not null)
         {
-            // 无 atiadlxx.dll（NVIDIA / Intel 机器）：保持不可用
-            _adlReady = false;
+            try
+            {
+                if (_adlOd6Power(_adlAdapter, 0, out var rawPower) == 0)
+                {
+                    var watts = rawPower / 256.0;
+                    if (watts is > 0 and < 800) power = watts;
+                }
+            }
+            catch { }
         }
+
+        _adlCache = new(clock, temp, power, usage);
+        _adlCacheTick = now;
+        return _adlCache;
     }
 
-    /// <summary>AMD 核心频率（ADL 返回单位 10kHz，换算为 MHz）</summary>
-    private static double ReadAdlClock()
-    {
-        EnsureAdl();
-        if (!_adlReady) return double.NaN;
+    /// <summary>AMD 核心频率（MHz）</summary>
+    private static double ReadAdlClock() => ReadAdlSnapshot().ClockMhz;
 
-        var buffer = Marshal.AllocHGlobal(160);
-        try
-        {
-            for (var off = 0; off < 160; off += 4) Marshal.WriteInt32(buffer, off, 0);
-            Marshal.WriteInt32(buffer, 0, _adlActivitySize);
-            if (ADL_Overdrive5_CurrentActivity_Get(_adlAdapter, buffer) != 0) return double.NaN;
-            var clock = Marshal.ReadInt32(buffer, 4); // iEngineClock
-            return clock > 0 ? clock / 100.0 : double.NaN;
-        }
-        catch { return double.NaN; }
-        finally { Marshal.FreeHGlobal(buffer); }
-    }
+    /// <summary>AMD 核心温度（℃）</summary>
+    private static double ReadAdlTemp() => ReadAdlSnapshot().TempC;
 
-    /// <summary>AMD 核心温度（ADL OD5 Temperature，单位 1/1000 ℃；APU 或驱动不支持时返回 NaN）</summary>
-    private static double ReadAdlTemp()
-    {
-        EnsureAdl();
-        if (!_adlReady) return double.NaN;
-
-        var buffer = Marshal.AllocHGlobal(8);
-        try
-        {
-            Marshal.WriteInt32(buffer, 0, 8); // ADLTemperature.iSize
-            if (ADL_Overdrive5_Temperature_Get(_adlAdapter, 0, buffer) != 0) return double.NaN;
-            var milli = Marshal.ReadInt32(buffer, 4); // iTemperature（1/1000 ℃）
-            return milli > 0 ? milli / 1000.0 : double.NaN;
-        }
-        catch { return double.NaN; }
-        finally { Marshal.FreeHGlobal(buffer); }
-    }
-
-    /// <summary>AMD 整卡功耗（ADL OD6，单位 1/256 W；APU 上驱动可能不支持，此时返回 NaN）</summary>
-    private static double ReadAdlPower()
-    {
-        EnsureAdl();
-        if (!_adlReady) return double.NaN;
-        try
-        {
-            // ADL_OD6_POWER_NOW = 0
-            if (ADL_Overdrive6_CurrentPower_Get(_adlAdapter, 0, out var rawPower) != 0) return double.NaN;
-            var watts = rawPower / 256.0;
-            return watts is > 0 and < 500 ? watts : double.NaN;
-        }
-        catch { return double.NaN; }
-    }
-
-    [DllImport("atiadlxx.dll")]
-    private static extern int ADL_Main_Control_Create(AdlAlloc alloc, int enumConnectedAdapters);
-
-    [DllImport("atiadlxx.dll")]
-    private static extern int ADL_Overdrive5_CurrentActivity_Get(int adapterIndex, IntPtr activity);
-
-    [DllImport("atiadlxx.dll")]
-    private static extern int ADL_Overdrive6_CurrentPower_Get(int adapterIndex, int powerType, out int power);
-
-    [DllImport("atiadlxx.dll")]
-    private static extern int ADL_Overdrive5_Temperature_Get(int adapterIndex, int thermalControllerIndex, IntPtr temperature);
+    /// <summary>AMD 整卡/核心功耗（W）</summary>
+    private static double ReadAdlPower() => ReadAdlSnapshot().PowerW;
 
     // ---- CPU 功耗 ----
 
     /// <summary>
-    /// 从 RAPL 性能计数器取 CPU 封装功耗：EnergyMeter 中 RAPL_Package0_PKG 的 Power 字段
-    /// （单位 mW，普通权限可读）。不可用时返回 NaN（界面显示"—"）。
+    /// CPU 封装功耗（W）：
+    /// 1. 优先读取硬件级 PawnIO（Intel RAPL MSR 0x611 / AMD APU RyzenSMU PM Table），已提权直读、未提权由助手回传；
+    /// 2. 不可用时回退 Windows WMI EnergyMeter（RAPL_Package0_PKG / Package0 / _PKG）。
     /// </summary>
     private static double ReadCpuPower()
     {
+        var hwPower = IsElevated() ? PawnIoMsr.ReadPackagePower() : _helperCpuPower;
+        if (double.IsFinite(hwPower) && hwPower is > 0 and < 500)
+            return Math.Round(hwPower, 1);
+
         try
         {
             double pkg = double.NaN;
+            double fallbackPkg = double.NaN;
             using var searcher = new ManagementObjectSearcher(@"root\CIMV2",
                 "SELECT Name, Power FROM Win32_PerfFormattedData_PowerMeterCounter_EnergyMeter");
             foreach (var o in searcher.Get())
@@ -2176,9 +2703,15 @@ public static class MonitorService
                 var name = o["Name"] as string ?? "";
                 if (o["Power"] is not { } v) continue;
                 var mw = Convert.ToDouble(v);
-                if (name.Contains("RAPL_Package0_PKG", StringComparison.OrdinalIgnoreCase)) pkg = mw;
+                if (!double.IsFinite(mw) || mw <= 0) continue;
+                if (name.Contains("RAPL_Package0_PKG", StringComparison.OrdinalIgnoreCase))
+                    pkg = mw;
+                else if (name.Contains("Package0", StringComparison.OrdinalIgnoreCase)
+                         || name.EndsWith("_PKG", StringComparison.OrdinalIgnoreCase))
+                    fallbackPkg = mw;
             }
-            if (pkg > 0) return pkg / 1000.0;
+            var chosen = double.IsFinite(pkg) ? pkg : fallbackPkg;
+            if (chosen > 0 && chosen < 500_000) return Math.Round(chosen / 1000.0, 1);
         }
         catch { }
         return double.NaN;

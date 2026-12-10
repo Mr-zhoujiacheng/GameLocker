@@ -3,6 +3,7 @@ using GameLocker.Models;
 using GameLocker.Services;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -52,7 +53,9 @@ public sealed partial class GameLibraryPage
         if (LibraryHintBar is not null)
         {
             LibraryHintBar.Background = barFill;
-            LibraryHintBar.BorderBrush = barBorder;
+            LibraryHintBar.BorderBrush = _statusToastActive && _game is null
+                ? (_statusIsWarning ? LauncherPageTheme.Warning : LauncherPageTheme.AccentBorder)
+                : barBorder;
             LibraryHintBar.CornerRadius = new CornerRadius(barRadius);
 
             var keyRadius = new CornerRadius(keycapRadius);
@@ -65,15 +68,18 @@ public sealed partial class GameLibraryPage
                 label.Foreground = LauncherPageTheme.Ink;
                 label.FontFamily = hintFont;
             }
+            if (LibraryHintToastText is not null)
+            {
+                LibraryHintToastText.Foreground = LauncherPageTheme.Ink;
+                LibraryHintToastText.FontFamily = hintFont;
+            }
         }
 
         // 2. 主页顶部控件（融入壁纸/视频时使用主题色调深色半透胶囊；空库浅色主题切回浅色表面）
         ApplyHomeChromeThemeVisuals(theme, palette, light, panelRadius, buttonRadius, hintFont, headingFont);
 
-        // 3. 空状态与状态横幅圆角
+        // 3. 空状态圆角
         if (EmptyState is not null) EmptyState.CornerRadius = new CornerRadius(panelRadius);
-        if (StatusBanner is not null) StatusBanner.CornerRadius = new CornerRadius(buttonRadius);
-        if (DetailStatusBanner is not null) DetailStatusBanner.CornerRadius = new CornerRadius(buttonRadius);
         if (AddButton is not null) AddButton.CornerRadius = new CornerRadius(buttonRadius);
 
         // 4. 所有已呈现的正方形游戏卡片
@@ -404,18 +410,52 @@ public sealed partial class GameLibraryPage
         dialog.Resources["ContentDialogPadding"] = new Thickness(20, 18, 20, 0);
         dialog.Resources["ContentDialogSmokeFill"] = new SolidColorBrush(Color.FromArgb(0xB8, 6, 8, 12));
 
+        var viewportWidth = XamlRoot?.Size.Width > 0 ? XamlRoot.Size.Width : 480.0;
+        var minDialogWidth = Math.Clamp(viewportWidth - 40, 300, 380);
+        var maxDialogWidth = Math.Clamp(viewportWidth - 28, 320, 500);
+        dialog.Resources["ContentDialogMinWidth"] = minDialogWidth;
+        dialog.Resources["ContentDialogMaxWidth"] = maxDialogWidth;
+
+        // 统一弹窗内输入框、复选框、列表项的主题态资源，避免 WinUI 默认原生灰白/刺眼底色割裂
+        var inputBg = LauncherPageTheme.Surface;
+        var inputFocusBg = light
+            ? new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF))
+            : new SolidColorBrush(Color.FromArgb(0xFF, 0x16, 0x1B, 0x26));
+        var inputHoverBg = light
+            ? new SolidColorBrush(Color.FromArgb(0xEC, 0xFF, 0xFF, 0xFF))
+            : new SolidColorBrush(Color.FromArgb(0xE8, 0x1C, 0x22, 0x30));
+        dialog.Resources["TextControlBackground"] = inputBg;
+        dialog.Resources["TextControlBackgroundPointerOver"] = inputHoverBg;
+        dialog.Resources["TextControlBackgroundFocused"] = inputFocusBg;
+        dialog.Resources["TextControlBorderBrush"] = LauncherPageTheme.Border;
+        dialog.Resources["TextControlBorderBrushPointerOver"] = LauncherPageTheme.AccentBorder;
+        dialog.Resources["TextControlBorderBrushFocused"] = LauncherPageTheme.Accent;
+        dialog.Resources["TextControlForeground"] = LauncherPageTheme.Ink;
+        dialog.Resources["TextControlForegroundPointerOver"] = LauncherPageTheme.Ink;
+        dialog.Resources["TextControlForegroundFocused"] = LauncherPageTheme.Ink;
+        dialog.Resources["TextControlPlaceholderForeground"] = LauncherPageTheme.MutedInk;
+        dialog.Resources["TextControlPlaceholderForegroundPointerOver"] = LauncherPageTheme.MutedInk;
+        dialog.Resources["TextControlPlaceholderForegroundFocused"] = LauncherPageTheme.MutedInk;
+        dialog.Resources["TextControlHeaderForeground"] = LauncherPageTheme.MutedInk;
+
+        dialog.Resources["CheckBoxCheckBackgroundFillChecked"] = LauncherPageTheme.Accent;
+        dialog.Resources["CheckBoxCheckBackgroundFillCheckedPointerOver"] = LauncherPageTheme.Accent;
+        dialog.Resources["CheckBoxCheckBackgroundFillCheckedPressed"] = LauncherPageTheme.Accent;
+        dialog.Resources["CheckBoxCheckGlyphForegroundChecked"] = LauncherPageTheme.OnAccent;
+        dialog.Resources["CheckBoxCheckGlyphForegroundCheckedPointerOver"] = LauncherPageTheme.OnAccent;
+        dialog.Resources["CheckBoxCheckBackgroundStrokeChecked"] = LauncherPageTheme.Accent;
+        dialog.Resources["CheckBoxCheckBackgroundStrokeUnchecked"] = LauncherPageTheme.Border;
+
+        dialog.Resources["ListViewItemBackgroundPointerOver"] = LauncherPageTheme.Surface;
+        dialog.Resources["ListViewItemBackgroundSelected"] = LauncherPageTheme.AccentTint;
+        dialog.Resources["ListViewItemBackgroundSelectedPointerOver"] = LauncherPageTheme.AccentTint;
+        dialog.Resources["ListViewItemBackgroundSelectedPressed"] = LauncherPageTheme.AccentTint;
+        dialog.Resources["ListViewItemSelectionIndicatorBrush"] = LauncherPageTheme.Accent;
+
         if (dialog.Title is string titleText && !string.IsNullOrWhiteSpace(titleText))
-        {
-            dialog.Title = new TextBlock
-            {
-                Text = titleText,
-                FontSize = 17,
-                FontWeight = FontWeights.SemiBold,
-                FontFamily = headingFont,
-                Foreground = LauncherPageTheme.Ink,
-                TextWrapping = TextWrapping.Wrap
-            };
-        }
+            dialog.Title = CreateDialogHeader(titleText);
+        else if (dialog.Title is UIElement titleElement)
+            GameThemeVisuals.ApplyTypography(titleElement, theme);
 
         var primaryText = dialog.PrimaryButtonText?.Trim() ?? "";
         var closeText = string.IsNullOrWhiteSpace(dialog.CloseButtonText) ? "关闭" : dialog.CloseButtonText.Trim();
@@ -468,7 +508,7 @@ public sealed partial class GameLibraryPage
                     CapsuleChips = true,
                     UseLauncherTheme = true,
                     HorizontalAlignment = HorizontalAlignment.Center,
-                    Margin = new Thickness(0, 8, 0, theme == TileTheme.PixelArcade ? 6 : 0)
+                    Margin = new Thickness(0, 8, 0, theme == TileTheme.PixelArcade ? 6 : 2)
                 };
                 hintBar.HintTapped += key => HandleDialogHintTapped(dialog, key);
 
@@ -478,6 +518,16 @@ public sealed partial class GameLibraryPage
                         ContentDialog.IsPrimaryButtonEnabledProperty,
                         (_, _) => hintBar.Hints = BuildHintSpec());
                 }
+
+                var footerHost = new StackPanel { Spacing = 0, Margin = new Thickness(0, 6, 0, 0) };
+                footerHost.Children.Add(new Border
+                {
+                    Height = 1,
+                    Background = LauncherPageTheme.Border,
+                    Opacity = 0.32,
+                    Margin = new Thickness(-2, 0, -2, 2)
+                });
+                footerHost.Children.Add(hintBar);
 
                 var wrapper = new Grid
                 {
@@ -489,8 +539,8 @@ public sealed partial class GameLibraryPage
                 Grid.SetRow((FrameworkElement)contentElement, 0);
                 wrapper.Children.Add(contentElement);
 
-                Grid.SetRow(hintBar, 1);
-                wrapper.Children.Add(hintBar);
+                Grid.SetRow(footerHost, 1);
+                wrapper.Children.Add(footerHost);
 
                 dialog.Content = wrapper;
                 contentElement = wrapper;
@@ -598,6 +648,13 @@ public sealed partial class GameLibraryPage
             // 兜底隐藏 CommandSpace 与底边距清零，确保贴底胶囊紧贴弹窗下边缘
             if (FindNamedDescendant<FrameworkElement>(bgElement, "CommandSpace") is { } commandSpace)
                 commandSpace.Visibility = Visibility.Collapsed;
+
+            if (FindNamedDescendant<ContentControl>(bgElement, "Title") is { } titleControl)
+            {
+                titleControl.HorizontalAlignment = HorizontalAlignment.Stretch;
+                titleControl.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                titleControl.Margin = new Thickness(0, 0, 0, 10);
+            }
 
             if (FindNamedDescendant<ScrollViewer>(bgElement, "ContentScrollViewer") is { } contentScroll)
             {
@@ -1014,5 +1071,457 @@ public sealed partial class GameLibraryPage
             if (nested is not null) return nested;
         }
         return null;
+    }
+
+    // =========================================================================
+    // 统一现代二级 / 多级弹窗组件库（标题头、分组卡片、输入框、双行操作磁贴、确认/警示卡）
+    // =========================================================================
+
+    private enum DialogTone { Accent, Warning, Danger, Neutral }
+
+    private double DialogContentWidth =>
+        Math.Clamp((XamlRoot?.Size.Width ?? 440.0) - 84.0, 272.0, 416.0);
+
+    private double DialogMaxScrollHeight(double reserve = 176.0) =>
+        Math.Clamp((XamlRoot?.Size.Height ?? 680.0) - reserve, 160.0, 456.0);
+
+    private static (Brush IconFg, Brush BadgeBg, Brush BadgeBorder, Brush CalloutBg, Brush CalloutBorder) ResolveDialogToneBrushes(DialogTone tone)
+    {
+        var light = LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+        return tone switch
+        {
+            DialogTone.Warning => (
+                LauncherPageTheme.Warning,
+                new SolidColorBrush(Color.FromArgb(light ? (byte)0x26 : (byte)0x32, 0xF5, 0x9E, 0x0B)),
+                new SolidColorBrush(Color.FromArgb(0xAA, 0xF5, 0x9E, 0x0B)),
+                new SolidColorBrush(Color.FromArgb(light ? (byte)0x18 : (byte)0x22, 0xF5, 0x9E, 0x0B)),
+                new SolidColorBrush(Color.FromArgb(0x7A, 0xF5, 0x9E, 0x0B))
+            ),
+            DialogTone.Danger => (
+                LauncherPageTheme.Danger,
+                new SolidColorBrush(Color.FromArgb(light ? (byte)0x22 : (byte)0x32, 0xEF, 0x44, 0x44)),
+                new SolidColorBrush(Color.FromArgb(0xB8, 0xEF, 0x44, 0x44)),
+                new SolidColorBrush(Color.FromArgb(light ? (byte)0x16 : (byte)0x22, 0xEF, 0x44, 0x44)),
+                new SolidColorBrush(Color.FromArgb(0x7A, 0xEF, 0x44, 0x44))
+            ),
+            DialogTone.Neutral => (
+                LauncherPageTheme.MutedInk,
+                LauncherPageTheme.Surface,
+                LauncherPageTheme.Border,
+                LauncherPageTheme.Surface,
+                LauncherPageTheme.Border
+            ),
+            _ => (
+                LauncherPageTheme.Accent,
+                LauncherPageTheme.AccentTint,
+                LauncherPageTheme.AccentBorder,
+                LauncherPageTheme.AccentTint,
+                LauncherPageTheme.AccentBorder
+            )
+        };
+    }
+
+    private UIElement CreateDialogHeader(string title, string? subtitle = null, string? glyph = null, DialogTone tone = DialogTone.Accent)
+    {
+        var theme = SettingsService.Current.TileTheme;
+        var headingFont = GameThemeVisuals.HeadingFont(theme);
+        var (iconFg, badgeBg, badgeBorder, _, _) = ResolveDialogToneBrushes(tone);
+        var badgeRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 9));
+
+        var root = new StackPanel { Spacing = 10 };
+        var headerRow = new Grid { ColumnSpacing = 11 };
+        headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        if (!string.IsNullOrWhiteSpace(glyph))
+        {
+            var badge = new Border
+            {
+                Width = 36,
+                Height = 36,
+                CornerRadius = badgeRadius,
+                Background = badgeBg,
+                BorderBrush = badgeBorder,
+                BorderThickness = new Thickness(1),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new FontIcon
+                {
+                    Glyph = glyph,
+                    FontSize = 15,
+                    Foreground = iconFg,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+            headerRow.Children.Add(badge);
+        }
+        else
+        {
+            var bar = new Border
+            {
+                Width = 3.5,
+                Height = string.IsNullOrWhiteSpace(subtitle) ? 18 : 28,
+                CornerRadius = new CornerRadius(2),
+                Background = iconFg,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            headerRow.Children.Add(bar);
+        }
+
+        var textCol = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        textCol.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 16.5,
+            FontWeight = FontWeights.SemiBold,
+            FontFamily = headingFont,
+            Foreground = LauncherPageTheme.Ink,
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 2,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        if (!string.IsNullOrWhiteSpace(subtitle))
+        {
+            textCol.Children.Add(new TextBlock
+            {
+                Text = subtitle,
+                FontSize = 11.5,
+                Foreground = LauncherPageTheme.MutedInk,
+                TextWrapping = TextWrapping.Wrap,
+                MaxLines = 2,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+        }
+        Grid.SetColumn(textCol, 1);
+        headerRow.Children.Add(textCol);
+
+        root.Children.Add(headerRow);
+        root.Children.Add(new Border
+        {
+            Height = 1,
+            Background = LauncherPageTheme.Border,
+            Opacity = 0.28
+        });
+        return root;
+    }
+
+    private static Border CreateDialogSectionCard(string? title, string? subtitle, string? glyph, UIElement content, Thickness? padding = null)
+    {
+        var theme = SettingsService.Current.TileTheme;
+        var cardRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 10));
+        var inner = new StackPanel { Spacing = 9 };
+
+        if (!string.IsNullOrWhiteSpace(title))
+        {
+            var header = new Grid { ColumnSpacing = 8 };
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            if (!string.IsNullOrWhiteSpace(glyph))
+            {
+                header.Children.Add(new FontIcon
+                {
+                    Glyph = glyph,
+                    FontSize = 13,
+                    Foreground = LauncherPageTheme.Accent,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+            else
+            {
+                header.Children.Add(new Border
+                {
+                    Width = 3,
+                    Height = 13,
+                    CornerRadius = new CornerRadius(1.5),
+                    Background = LauncherPageTheme.Accent,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+
+            var labels = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+            labels.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = LauncherPageTheme.Ink
+            });
+            if (!string.IsNullOrWhiteSpace(subtitle))
+            {
+                labels.Children.Add(new TextBlock
+                {
+                    Text = subtitle,
+                    FontSize = 11,
+                    Foreground = LauncherPageTheme.MutedInk,
+                    TextWrapping = TextWrapping.Wrap
+                });
+            }
+            Grid.SetColumn(labels, 1);
+            header.Children.Add(labels);
+            inner.Children.Add(header);
+        }
+
+        inner.Children.Add(content);
+
+        return new Border
+        {
+            CornerRadius = cardRadius,
+            Padding = padding ?? new Thickness(12, 11, 12, 11),
+            Background = LauncherPageTheme.Surface,
+            BorderBrush = LauncherPageTheme.Border,
+            BorderThickness = new Thickness(1),
+            Child = inner
+        };
+    }
+
+    private static StackPanel CreateDialogLabeledField(string label, Control input, string? hint = null)
+    {
+        var stack = new StackPanel { Spacing = 5 };
+        var top = new Grid { ColumnSpacing = 8 };
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        top.Children.Add(new TextBlock
+        {
+            Text = label,
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Ink,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        if (!string.IsNullOrWhiteSpace(hint))
+        {
+            var hintText = new TextBlock
+            {
+                Text = hint,
+                FontSize = 10.5,
+                Foreground = LauncherPageTheme.MutedInk,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(hintText, 1);
+            top.Children.Add(hintText);
+        }
+        stack.Children.Add(top);
+        stack.Children.Add(input);
+        return stack;
+    }
+
+    private static TextBox CreateDialogTextBox(string text, string placeholder, bool multiline = false, double minHeight = 0)
+    {
+        var theme = SettingsService.Current.TileTheme;
+        var radius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8));
+        var box = new TextBox
+        {
+            Text = text,
+            PlaceholderText = placeholder,
+            FontSize = 13,
+            Padding = new Thickness(10, 7, 10, 7),
+            CornerRadius = radius,
+            BorderThickness = new Thickness(1),
+            TextWrapping = multiline ? TextWrapping.Wrap : TextWrapping.NoWrap,
+            AcceptsReturn = multiline
+        };
+        if (minHeight > 0) box.MinHeight = minHeight;
+        return box;
+    }
+
+    private Button CreateDialogActionTile(string title, string? subtitle, string glyph, Func<Task> action, bool danger = false)
+    {
+        var theme = SettingsService.Current.TileTheme;
+        var cardRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 9));
+        var badgeRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 7));
+        var (iconFg, badgeBg, badgeBorder, _, _) = ResolveDialogToneBrushes(danger ? DialogTone.Danger : DialogTone.Accent);
+
+        var row = new Grid { ColumnSpacing = 10 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var badge = new Border
+        {
+            Width = 30,
+            Height = 30,
+            CornerRadius = badgeRadius,
+            Background = badgeBg,
+            BorderBrush = badgeBorder,
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new FontIcon
+            {
+                Glyph = glyph,
+                FontSize = 13,
+                Foreground = iconFg,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+        row.Children.Add(badge);
+
+        var textCol = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        textCol.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = danger ? LauncherPageTheme.Danger : LauncherPageTheme.Ink,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        if (!string.IsNullOrWhiteSpace(subtitle))
+        {
+            textCol.Children.Add(new TextBlock
+            {
+                Text = subtitle,
+                FontSize = 10.5,
+                Foreground = LauncherPageTheme.MutedInk,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+        }
+        Grid.SetColumn(textCol, 1);
+        row.Children.Add(textCol);
+
+        var button = new Button
+        {
+            Content = row,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            MinHeight = string.IsNullOrWhiteSpace(subtitle) ? 42 : 50,
+            Padding = new Thickness(10, 7, 10, 7),
+            CornerRadius = cardRadius,
+            Background = LauncherPageTheme.Surface,
+            BorderBrush = danger ? badgeBorder : LauncherPageTheme.Border,
+            BorderThickness = new Thickness(1)
+        };
+        AutomationProperties.SetName(button, title);
+        BindAsyncAction(button, action);
+        return button;
+    }
+
+    private static Border CreateDialogCalloutCard(
+        string message,
+        string? glyph = null,
+        DialogTone tone = DialogTone.Neutral,
+        string? badgeText = null,
+        string? detailText = null)
+    {
+        var theme = SettingsService.Current.TileTheme;
+        var cardRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 10));
+        var (iconFg, badgeBg, badgeBorder, calloutBg, calloutBorder) = ResolveDialogToneBrushes(tone);
+
+        var bodyStack = new StackPanel { Spacing = 7 };
+
+        if (!string.IsNullOrWhiteSpace(badgeText))
+        {
+            var pill = new Border
+            {
+                HorizontalAlignment = HorizontalAlignment.Left,
+                CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 6)),
+                Padding = new Thickness(7, 2, 7, 2),
+                Background = badgeBg,
+                BorderBrush = badgeBorder,
+                BorderThickness = new Thickness(1),
+                Child = new TextBlock
+                {
+                    Text = badgeText,
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = iconFg
+                }
+            };
+            bodyStack.Children.Add(pill);
+        }
+
+        var row = new Grid { ColumnSpacing = 10 };
+        if (!string.IsNullOrWhiteSpace(glyph))
+        {
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.Children.Add(new FontIcon
+            {
+                Glyph = glyph,
+                FontSize = 15,
+                Foreground = iconFg,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+            var textBlock = new TextBlock
+            {
+                Text = message,
+                FontSize = 13,
+                LineHeight = 20,
+                Foreground = LauncherPageTheme.Ink,
+                TextWrapping = TextWrapping.Wrap
+            };
+            Grid.SetColumn(textBlock, 1);
+            row.Children.Add(textBlock);
+        }
+        else
+        {
+            row.Children.Add(new TextBlock
+            {
+                Text = message,
+                FontSize = 13,
+                LineHeight = 20,
+                Foreground = LauncherPageTheme.Ink,
+                TextWrapping = TextWrapping.Wrap
+            });
+        }
+        bodyStack.Children.Add(row);
+
+        if (!string.IsNullOrWhiteSpace(detailText))
+        {
+            bodyStack.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 7)),
+                Padding = new Thickness(10, 7, 10, 7),
+                Background = LauncherPageTheme.Card,
+                BorderBrush = LauncherPageTheme.Border,
+                BorderThickness = new Thickness(1),
+                Child = new TextBlock
+                {
+                    Text = detailText,
+                    FontSize = 11.5,
+                    LineHeight = 18,
+                    Foreground = LauncherPageTheme.MutedInk,
+                    TextWrapping = TextWrapping.Wrap
+                }
+            });
+        }
+
+        return new Border
+        {
+            CornerRadius = cardRadius,
+            Padding = new Thickness(13, 11, 13, 11),
+            Background = calloutBg,
+            BorderBrush = calloutBorder,
+            BorderThickness = new Thickness(1),
+            Child = bodyStack
+        };
+    }
+
+    private Task<ContentDialogResult> ShowConfirmDialogAsync(
+        string title,
+        string message,
+        string primary,
+        string? subtitle = null,
+        string? glyph = null,
+        DialogTone tone = DialogTone.Accent,
+        string? detailNote = null,
+        string? badgeText = null,
+        string closeText = "取消")
+    {
+        var content = new StackPanel { Spacing = 10, MinWidth = Math.Min(340, DialogContentWidth) };
+        content.Children.Add(CreateDialogCalloutCard(message, glyph: null, tone: tone, badgeText: badgeText, detailText: detailNote));
+        return ShowDialogAsync(new ContentDialog
+        {
+            Title = CreateDialogHeader(title, subtitle, glyph ?? (tone switch
+            {
+                DialogTone.Danger => "\uE74D",
+                DialogTone.Warning => "\uE7BA",
+                _ => "\uE946"
+            }), tone),
+            Content = content,
+            PrimaryButtonText = primary,
+            CloseButtonText = closeText
+        });
     }
 }

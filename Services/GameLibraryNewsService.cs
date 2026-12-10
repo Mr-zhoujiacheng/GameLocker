@@ -28,9 +28,10 @@ internal static partial class GameLibraryNewsService
 {
     private const int MaxItemsPerGame = 6;
     private static readonly TimeSpan GameCacheTtl = TimeSpan.FromHours(24);
-    private static readonly TimeSpan EmptyGameCacheTtl = TimeSpan.FromHours(6);
+    private static readonly TimeSpan EmptyGameCacheTtl = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan MediaFeedTtl = TimeSpan.FromHours(6);
     private static readonly TimeSpan BingTokenTtl = TimeSpan.FromMinutes(9);
+    private static readonly TimeSpan BingCooldown = TimeSpan.FromMinutes(15);
 
     private static string NewsCacheDir => Path.Combine(GameLibraryMediaCache.CacheRoot, "news");
     private static string FullContentCachePath => Path.Combine(NewsCacheDir, "full-content.json");
@@ -90,6 +91,7 @@ internal static partial class GameLibraryNewsService
     private static readonly SemaphoreSlim BingSessionLock = new(1);
     private static BingSession? _bingSession;
     private static int _bingCallSeq;
+    private static long _bingDeadUntilMs;
 
     private static readonly (string Name, string Url)[] ChineseMediaFeeds =
     [
@@ -221,25 +223,27 @@ internal static partial class GameLibraryNewsService
     {
         if (!forceRefresh && TryGetCached(game.Id, out var cached)) return cached;
 
-        // 限制 6 秒拉取窗口，留足翻译时间
+        // 限制 8 秒拉取窗口，且子源超时互不影响，避免单个慢 RSS 源拖垮已成功拉取的新闻
         using var fetchCts = CancellationTokenSource.CreateLinkedTokenSource(token);
-        fetchCts.CancelAfter(TimeSpan.FromSeconds(6));
+        fetchCts.CancelAfter(TimeSpan.FromSeconds(8));
 
         var collected = new List<GameNewsItem>();
         if (game.IsPlatformGame)
         {
             // 平台游戏：仅使用对应平台官方新闻源，不混入第三方媒体
-            collected.AddRange(await FetchPlatformNewsAsync(game, fetchCts.Token).ConfigureAwait(false));
+            collected.AddRange(await FetchPlatformNewsAsync(game, fetchCts.Token, token).ConfigureAwait(false));
         }
         else
         {
-            // 非平台（手动添加）游戏：使用第三方游戏媒体与资讯源
-            var mediaTask = SafeMatchChineseMediaAsync(game, fetchCts.Token);
-            var thirdPartyTask = FetchThirdPartyNewsAsync(game, fetchCts.Token);
+            // 非平台（手动添加）游戏：并行拉取 Steam 社区/媒体资讯与国内中文媒体 RSS，单源超时不影响另一源结果
+            var mediaTask = SafeMatchChineseMediaAsync(game, fetchCts.Token, token);
+            var thirdPartyTask = FetchThirdPartyNewsAsync(game, fetchCts.Token, token);
             await Task.WhenAll(mediaTask, thirdPartyTask).ConfigureAwait(false);
             collected.AddRange(await mediaTask.ConfigureAwait(false));
             collected.AddRange(await thirdPartyTask.ConfigureAwait(false));
         }
+
+        token.ThrowIfCancellationRequested();
 
         // 去重并严格按发布时间倒序排列（最新新闻永远在第一个），同时间再优先官方与中文
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -255,31 +259,36 @@ internal static partial class GameLibraryNewsService
             if (picked.Count >= MaxItemsPerGame) break;
         }
 
-        // 将英文新闻标题与摘要翻译为简体中文
+        // 将英文新闻标题与摘要翻译为简体中文（翻译超时或失败时保留原文，绝不丢弃已拉取的新闻）
         var localized = await TranslateNonChineseAsync(picked, token).ConfigureAwait(false);
 
-        if (localized.Count > 0 || !forceRefresh)
+        if (localized.Count > 0)
         {
             var entry = new CacheEntry(localized, DateTimeOffset.UtcNow);
             Cache[game.Id] = entry;
             SaveDiskNews(game.Id, entry);
         }
+        else if (!forceRefresh)
+        {
+            // 空结果仅短暂内存缓存，不写入磁盘，避免网络抖动或尚未刮削完资料时长期锁死「暂无新闻」
+            Cache[game.Id] = new CacheEntry(localized, DateTimeOffset.UtcNow);
+        }
         return localized;
     }
 
-    private static async Task<IReadOnlyList<GameNewsItem>> FetchPlatformNewsAsync(GameLibraryEntry game, CancellationToken token)
+    private static async Task<IReadOnlyList<GameNewsItem>> FetchPlatformNewsAsync(GameLibraryEntry game, CancellationToken fetchToken, CancellationToken outerToken)
     {
         try
         {
             if (string.Equals(game.Platform, "Steam", StringComparison.OrdinalIgnoreCase))
-                return await FetchSteamPlatformNewsAsync(game, token).ConfigureAwait(false);
+                return await FetchSteamPlatformNewsAsync(game, fetchToken).ConfigureAwait(false);
             if (string.Equals(game.Platform, "Epic", StringComparison.OrdinalIgnoreCase))
-                return await FetchEpicPlatformNewsAsync(game, token).ConfigureAwait(false);
+                return await FetchEpicPlatformNewsAsync(game, fetchToken).ConfigureAwait(false);
             if (string.Equals(game.Platform, "Xbox / Microsoft Store", StringComparison.OrdinalIgnoreCase))
-                return await FetchXboxPlatformNewsAsync(game, token).ConfigureAwait(false);
+                return await FetchXboxPlatformNewsAsync(game, fetchToken).ConfigureAwait(false);
             return [];
         }
-        catch (Exception error) when (!token.IsCancellationRequested)
+        catch (Exception error) when (!outerToken.IsCancellationRequested)
         {
             DebugLog.Write($"[游戏新闻] {game.Platform} 平台新闻拉取失败：{error.GetType().Name}");
             return [];
@@ -389,25 +398,25 @@ internal static partial class GameLibraryNewsService
             .ToList();
     }
 
-    private static async Task<IReadOnlyList<GameNewsItem>> FetchThirdPartyNewsAsync(GameLibraryEntry game, CancellationToken token)
+    private static async Task<IReadOnlyList<GameNewsItem>> FetchThirdPartyNewsAsync(GameLibraryEntry game, CancellationToken fetchToken, CancellationToken outerToken)
     {
         try
         {
-            var appId = await GameLibraryScraper.ResolveSteamAppIdAsync(game, token).ConfigureAwait(false);
+            var appId = await GameLibraryScraper.ResolveSteamAppIdAsync(game, fetchToken).ConfigureAwait(false);
             if (appId is null) return [];
-            return await FetchSteamNewsAsync(appId, officialOnly: false, token).ConfigureAwait(false);
+            return await FetchSteamNewsAsync(appId, officialOnly: false, fetchToken).ConfigureAwait(false);
         }
-        catch (Exception error) when (!token.IsCancellationRequested)
+        catch (Exception error) when (!outerToken.IsCancellationRequested)
         {
             DebugLog.Write($"[游戏新闻] 第三方资讯拉取失败：{error.GetType().Name}");
             return [];
         }
     }
 
-    private static async Task<IReadOnlyList<GameNewsItem>> SafeMatchChineseMediaAsync(GameLibraryEntry game, CancellationToken token)
+    private static async Task<IReadOnlyList<GameNewsItem>> SafeMatchChineseMediaAsync(GameLibraryEntry game, CancellationToken fetchToken, CancellationToken outerToken)
     {
-        try { return await MatchChineseMediaAsync(game, token).ConfigureAwait(false); }
-        catch (Exception error) when (!token.IsCancellationRequested)
+        try { return await MatchChineseMediaAsync(game, fetchToken).ConfigureAwait(false); }
+        catch (Exception error) when (!outerToken.IsCancellationRequested)
         {
             DebugLog.Write($"[游戏新闻] 中文媒体 RSS 匹配失败：{error.GetType().Name}");
             return [];
@@ -440,22 +449,25 @@ internal static partial class GameLibraryNewsService
 
         if (lines.Count == 0) return items;
 
-        // 优先走实测国内直连秒返的 cn.bing.com 翻译（按批分块控制长度），失败再回退 TranslateService
-        var translated = await TranslateViaBingCnAsync(lines, token).ConfigureAwait(false);
-        if (translated is null || translated.All(string.IsNullOrWhiteSpace))
+        using var translateCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        translateCts.CancelAfter(TimeSpan.FromSeconds(8));
+        var translateToken = translateCts.Token;
+
+        string?[]? translated = null;
+        try
         {
-            try
+            // 优先走 cn.bing.com 翻译（故障冷却期内自动跳过），失败立即回退多引擎并发 TranslateService
+            translated = await TranslateViaBingCnAsync(lines, translateToken).ConfigureAwait(false);
+            if (translated is null || translated.All(string.IsNullOrWhiteSpace))
             {
-                using var fallbackCts = CancellationTokenSource.CreateLinkedTokenSource(token);
-                fallbackCts.CancelAfter(TimeSpan.FromSeconds(8));
-                var fallback = await TranslateService.TranslateLinesAsync(lines, "free", null, null, "en", "zh", fallbackCts.Token)
+                var fallback = await TranslateService.TranslateLinesAsync(lines, "free", null, null, "en", "zh", translateToken)
                     .ConfigureAwait(false);
                 translated = fallback.ToArray();
             }
-            catch (Exception error) when (!token.IsCancellationRequested)
-            {
-                DebugLog.Write($"[游戏新闻] 备用翻译跳过：{error.GetType().Name}");
-            }
+        }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            DebugLog.Write($"[游戏新闻] 翻译超时或跳过：{error.GetType().Name}");
         }
 
         if (translated is null) return items;
@@ -476,8 +488,15 @@ internal static partial class GameLibraryNewsService
 
     internal static async Task<string?[]?> TranslateViaBingCnAsync(IReadOnlyList<string> lines, CancellationToken token)
     {
+        if (Environment.TickCount64 < Volatile.Read(ref _bingDeadUntilMs))
+            return null;
+
         var session = await GetBingSessionAsync(forceRefresh: false, token).ConfigureAwait(false);
-        if (session is null) return null;
+        if (session is null)
+        {
+            Volatile.Write(ref _bingDeadUntilMs, Environment.TickCount64 + (long)BingCooldown.TotalMilliseconds);
+            return null;
+        }
 
         var output = new string?[lines.Count];
         // 每批最多 4 行且总长 <= 700 字符，避免超长被拒或换行错位
@@ -495,25 +514,32 @@ internal static partial class GameLibraryNewsService
                 chars += next.Length + 1;
             }
 
-            var translatedBatch = session is not null
-                ? await CallBingTranslateBatchAsync(session, batch, token).ConfigureAwait(false)
-                : null;
+            var translatedBatch = await CallBingTranslateBatchAsync(session, batch, token).ConfigureAwait(false);
             if (translatedBatch is null)
             {
-                // 会话过期时刷新一次令牌重试
+                // 会话过期时仅刷新一次令牌重试；若仍失败则立刻冷却 BingCN 并交由备用翻译引擎，避免连续重试拖垮整页加载
                 session = await GetBingSessionAsync(forceRefresh: true, token).ConfigureAwait(false);
-                if (session is null) break;
+                if (session is null)
+                {
+                    Volatile.Write(ref _bingDeadUntilMs, Environment.TickCount64 + (long)BingCooldown.TotalMilliseconds);
+                    return offset > 0 ? output : null;
+                }
                 translatedBatch = await CallBingTranslateBatchAsync(session, batch, token).ConfigureAwait(false);
+                if (translatedBatch is null)
+                {
+                    Volatile.Write(ref _bingDeadUntilMs, Environment.TickCount64 + (long)BingCooldown.TotalMilliseconds);
+                    return offset > 0 ? output : null;
+                }
             }
 
-            if (translatedBatch is not null && translatedBatch.Length == batch.Count)
+            if (translatedBatch.Length == batch.Count)
             {
                 for (var i = 0; i < batch.Count; i++)
                     output[offset + i] = translatedBatch[i];
             }
-            else if (session is not null)
+            else
             {
-                // 行数不一致时逐行兜底翻译，保证每条都能变成中文
+                // 仅在接口返回有效译文但换行数不一致时才逐行兜底
                 for (var i = 0; i < batch.Count; i++)
                 {
                     var single = await CallBingTranslateBatchAsync(session, [batch[i]], token).ConfigureAwait(false);
@@ -660,6 +686,18 @@ internal static partial class GameLibraryNewsService
 
         var translated = await TranslateViaBingCnAsync(paragraphs, token).ConfigureAwait(false);
         if (translated is null || translated.All(string.IsNullOrWhiteSpace))
+        {
+            try
+            {
+                using var fallbackCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                fallbackCts.CancelAfter(TimeSpan.FromSeconds(10));
+                var fallback = await TranslateService.TranslateLinesAsync(paragraphs, "free", null, null, "en", "zh", fallbackCts.Token)
+                    .ConfigureAwait(false);
+                translated = fallback.ToArray();
+            }
+            catch { }
+        }
+        if (translated is null || translated.All(string.IsNullOrWhiteSpace))
             return string.IsNullOrWhiteSpace(item.Summary) ? raw : item.Summary;
 
         var merged = new List<string>(paragraphs.Count);
@@ -722,6 +760,8 @@ internal static partial class GameLibraryNewsService
         AddKeyword(keywords, game.DisplayName);
         AddKeyword(keywords, game.Metadata?.OriginalName);
         AddKeyword(keywords, game.Name);
+        foreach (var candidate in GameLibraryImport.CollectSearchCandidates(game).Take(4))
+            AddKeyword(keywords, candidate);
         return keywords;
     }
 

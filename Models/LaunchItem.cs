@@ -154,6 +154,13 @@ public enum MonitorPosition
     BottomRight
 }
 
+/// <summary>性能监控悬浮条布局样式（横向条 / 竖向栏）</summary>
+public enum MonitorLayout
+{
+    Horizontal,
+    Vertical
+}
+
 /// <summary>性能监控悬浮条显示哪些数据（可多选，位掩码；编辑页"显示项目"里勾选）</summary>
 [Flags]
 public enum MonitorMetric
@@ -202,20 +209,20 @@ public enum MonitorMetric
         | TdpLimit | CpuBoost
 }
 
-/// <summary>性能监控悬浮条配色（组合色：每组为帧率 / CPU / GPU / 电池 / 内存等指标分配不同颜色）</summary>
+/// <summary>性能监控悬浮条主题（6 款差异化视觉风格；保留旧枚举成员名以兼容已有配置）</summary>
 public enum MonitorColorTheme
 {
-    /// <summary>默认青彩：绿 / 蓝 / 紫 / 橙 / 青</summary>
+    /// <summary>暗玻旗舰：深色磨砂玻璃胶囊 + 多彩高亮指标</summary>
     Default,
-    /// <summary>霓虹：玫红 / 薄荷 / 紫 / 橙红 / 亮蓝</summary>
+    /// <summary>赛博机甲：45° 切角机甲外壳 + 霓虹线框 + LED 分段负载条</summary>
     Neon,
-    /// <summary>冰蓝：整体冷色，蓝 / 青系</summary>
+    /// <summary>白瓷浅雾：浅色亮面磨砂玻璃 + 纯白浮卡 + 深色高对比字迹</summary>
     Ice,
-    /// <summary>暖阳：黄 / 橙 / 珊瑚色系</summary>
+    /// <summary>极速仪表：碳纤纹理赛车底盘 + 红金赛道饰条 + 转速表梯度条</summary>
     Sunset,
-    /// <summary>极光：薄荷 / 冰蓝 / 紫 / 粉 / 青的冷暖混搭</summary>
+    /// <summary>复古终端：绿屏 CRT 扫描线 + 等宽像素字体 + 双线终端边框</summary>
     Aurora,
-    /// <summary>单色：全部白色，最低干扰</summary>
+    /// <summary>隐形极简：高透无框悬浮 HUD + 纯白强阴影读数</summary>
     Mono
 }
 
@@ -376,6 +383,9 @@ public class LaunchItem
     /// <summary>性能监控悬浮条位置（仅 WidgetKind.Monitor 使用）</summary>
     public MonitorPosition MonitorPos { get; set; } = MonitorPosition.TopCenter;
 
+    /// <summary>性能监控悬浮条样式（仅 WidgetKind.Monitor 使用；横向条 / 竖向栏）</summary>
+    public MonitorLayout MonitorLayout { get; set; } = MonitorLayout.Horizontal;
+
     /// <summary>性能监控悬浮条大小倍率（仅 WidgetKind.Monitor 使用；1.0 = 100%，编辑页按百分比调节，0.7~2.0）</summary>
     public double MonitorScale { get; set; } = 1.0;
 
@@ -531,6 +541,7 @@ public class LaunchItem
         OptiVersionTag = OptiVersionTag,
         OptiFsr4VersionTag = OptiFsr4VersionTag,
         MonitorPos = MonitorPos,
+        MonitorLayout = MonitorLayout,
         MonitorScale = MonitorScale,
         MonitorColor = MonitorColor,
         MonitorMetrics = MonitorMetrics,

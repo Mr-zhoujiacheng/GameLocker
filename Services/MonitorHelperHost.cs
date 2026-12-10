@@ -56,8 +56,9 @@ internal static class MonitorHelperHost
 
         var interval = 500u;
         var timer = SetTimer(IntPtr.Zero, UIntPtr.Zero, interval, IntPtr.Zero);
-        // 主进程每秒消费一次，助手 500ms 发布一次已足够；温度再降一半频率并缓存上次读数
+        // 主进程每秒消费一次，助手 500ms 发布一次已足够；温度与功耗 1s 刷新并缓存上次读数
         var cpuTemp = double.NaN;
+        var cpuPower = double.NaN;
         var gpuTemp = double.NaN;
         var tick = 0;
         try
@@ -79,13 +80,14 @@ internal static class MonitorHelperHost
                 var trackFrames = sampling.HasFlag(MonitorShared.Sampling.Frames)
                     || (panelActive && shared.ReadTargetPid() > 0);
                 var readCpu = panelActive || sampling.HasFlag(MonitorShared.Sampling.CpuTemperature);
+                var readCpuPower = sampling.HasFlag(MonitorShared.Sampling.CpuPower);
                 var readGpu = sampling.HasFlag(MonitorShared.Sampling.GpuTemperature);
                 var background = !panelActive && sampling.HasFlag(MonitorShared.Sampling.Background);
-                if (readCpu && cpuInitialization is null)
+                if ((readCpu || readCpuPower) && cpuInitialization is null)
                     cpuInitialization = Task.Run(() =>
                     {
                         var ready = PawnIoMsr.EnsureReady(installIfMissing: true, initializationToken);
-                        Log($"pawnio={(ready ? "ok" : PawnIoMsr.Status)}");
+                        Log($"pawnio={(ready ? "ok：" + PawnIoMsr.Status : PawnIoMsr.Status)}");
                     });
                 if (readGpu && gpuInitialization is null)
                     gpuInitialization = Task.Run(() =>
@@ -128,8 +130,9 @@ internal static class MonitorHelperHost
                 if (now >= nextTemperatureAt || (!background && nextTemperatureAt - now > 1000))
                 {
                     nextTemperatureAt = now + (background ? 5000 : 1000);
-                    cpuTemp = readCpu && cpuInitialization?.IsCompletedSuccessfully == true && PawnIoMsr.Available
-                        ? PawnIoMsr.ReadTemperature() : double.NaN;
+                    var pawnReady = cpuInitialization?.IsCompletedSuccessfully == true && PawnIoMsr.Available;
+                    cpuTemp = readCpu && pawnReady ? PawnIoMsr.ReadTemperature() : double.NaN;
+                    cpuPower = readCpuPower && pawnReady ? PawnIoMsr.ReadPackagePower() : double.NaN;
                     // MSI 固件参考温度，不能当作已确认的独立 GT 温度。
                     gpuTemp = readGpu && gpuInitialization?.IsCompletedSuccessfully == true
                         ? MsiWmiProbe.ReadGpuTemperature() : double.NaN;
@@ -139,7 +142,8 @@ internal static class MonitorHelperHost
                     etw?.GetOriginalFps() ?? double.NaN,
                     (etw?.FrameGenerationDetected ?? false) || (output?.HasGeneratedFrames(targetPid) ?? false),
                     outputPid, output?.GetFps(outputPid) ?? double.NaN,
-                    output?.GetApplicationFps(outputPid) ?? double.NaN);
+                    output?.GetApplicationFps(outputPid) ?? double.NaN,
+                    readCpuPower ? cpuPower : double.NaN);
             }
         }
         finally

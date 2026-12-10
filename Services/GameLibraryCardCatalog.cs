@@ -11,6 +11,7 @@ internal static class GameLibraryCardIds
     public const string Trainer = "trainer";
     public const string OptiScaler = "optiscaler";
     public const string GamepadMap = "gamepad-map";
+    public const string Mod = "mod";
 }
 
 /// <summary>单张游戏详情页导航卡片的元数据定义。</summary>
@@ -20,7 +21,8 @@ internal sealed record GameLibraryCardDefinition(
     string Glyph,
     string Description,
     Color Accent,
-    bool DefaultInPack = true);
+    bool DefaultInPack = true,
+    bool ComingSoon = false);
 
 /// <summary>游戏详情页导航卡片注册表与卡包解析器。</summary>
 internal static class GameLibraryCardCatalog
@@ -68,8 +70,18 @@ internal static class GameLibraryCardCatalog
             "\uE7FC",
             "按游戏设置手柄按键的键盘与鼠标输出",
             Color.FromArgb(0xFF, 0xF4, 0x72, 0xB6),
-            DefaultInPack: true)
+            DefaultInPack: true),
+        new(
+            GameLibraryCardIds.Mod,
+            "MOD",
+            "\uEA86",
+            "近期上线，敬请期待",
+            Color.FromArgb(0xFF, 0xFB, 0x92, 0x3C),
+            DefaultInPack: false,
+            ComingSoon: true)
     ];
+
+    public static int PackableCount { get; } = All.Count(card => !card.ComingSoon);
 
     public static GameLibraryCardDefinition? Find(string? id)
     {
@@ -90,7 +102,7 @@ internal static class GameLibraryCardCatalog
         if (configuredIds is null)
         {
             foreach (var card in All)
-                if (card.DefaultInPack) result.Add(card);
+                if (card.DefaultInPack && !card.ComingSoon) result.Add(card);
         }
         else
         {
@@ -98,13 +110,16 @@ internal static class GameLibraryCardCatalog
             foreach (var raw in configuredIds)
             {
                 var card = Find(raw);
-                if (card is not null && seen.Add(card.Id))
+                if (card is not null && !card.ComingSoon && seen.Add(card.Id))
                     result.Add(card);
             }
         }
 
         if (result.Count == 0 && All.Count > 0)
-            result.Add(All[0]);
+        {
+            var fallback = All.FirstOrDefault(c => !c.ComingSoon) ?? All[0];
+            result.Add(fallback);
+        }
 
         return result;
     }

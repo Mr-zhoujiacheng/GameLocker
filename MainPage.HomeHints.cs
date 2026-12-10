@@ -276,8 +276,8 @@ public sealed partial class MainPage
     }
 
     // ── 猫娘躲提示条 ───────────────────────────────────────────────────────────
-    /// <summary>下缩深度：正好让脸沉到磁贴后面、耳朵尖还露在上面（精灵图里耳朵占顶部约 20 DIP）</summary>
-    private const double MascotDuckDepth = 32;
+    /// <summary>下缩深度：坐姿猫娘身高约 104 DIP，下缩约 52 DIP 让脸部沉到磁贴后、耳朵尖仍露出</summary>
+    private const double MascotDuckDepth = 52;
 
     /// <summary>提示条距标题区底边的距离（三种窗口模式共用，改这一处全模式同步）</summary>
     private const double HomeHintBottom = 18;
@@ -395,12 +395,12 @@ public sealed partial class MainPage
         }
 
         var fullHeight = MascotLayer.Height;
-        // 磁贴上沿每次都现算：窗口缩放/滚动后缓存值可能过期，算不出来就按"精灵图底边 8 行是手指"估
+        // 磁贴上沿每次都现算：窗口缩放/滚动后缓存值可能过期，算不出来就按坐姿基线 74.5% 估算
         var keepAtFull = _firstTileEdgeY - MascotLayer.Margin.Top;
-        if (!double.IsFinite(keepAtFull) || keepAtFull <= 0) keepAtFull = fullHeight - 8;
-        keepAtFull = Math.Clamp(keepAtFull, 16, fullHeight);
+        if (!double.IsFinite(keepAtFull) || keepAtFull <= 0) keepAtFull = fullHeight * Controls.PixelMascot.SeatLineRatio;
+        keepAtFull = Math.Clamp(keepAtFull, 20, fullHeight);
 
-        var keepAtEnd = Math.Max(8, keepAtFull - MascotDuckDepth);        // 缩到底时只留耳朵
+        var keepAtEnd = Math.Max(14, keepAtFull - MascotDuckDepth);        // 缩到底时只留猫耳尖
         var progress = Math.Clamp(offset / MascotDuckDepth, 0, 1);
         var visible = fullHeight + (keepAtEnd - fullHeight) * progress;
         if (visible >= fullHeight - 0.5)

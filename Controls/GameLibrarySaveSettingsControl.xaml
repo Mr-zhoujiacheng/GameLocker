@@ -145,7 +145,13 @@
         <!-- 1. 备份方式与位置 -->
         <Border Style="{StaticResource SectionCardStyle}">
             <StackPanel Spacing="10">
-                <TextBlock Text="备份方式与位置" Style="{StaticResource SectionTitleStyle}"/>
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Border Width="22" Height="22" CornerRadius="6" Background="{StaticResource LauncherPageAccentTint}"
+                            BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE74E;" FontSize="11.5" Foreground="{StaticResource LauncherPageAccent}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock Text="备份方式与位置" Style="{StaticResource SectionTitleStyle}"/>
+                </StackPanel>
                 <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
                     <RadioButton x:Name="BackupLocalRadio" Content="本地" GroupName="LibBackupMode"
                                  Style="{StaticResource OptionCardRadioStyle}"
@@ -200,7 +206,13 @@
         <!-- 2. 云端备份设置（选中云端时显示） -->
         <Border x:Name="BackupCloudPanel" Style="{StaticResource SectionCardStyle}" Visibility="Collapsed">
             <StackPanel Spacing="12">
-                <TextBlock Text="云端备份设置" Style="{StaticResource SectionTitleStyle}"/>
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Border Width="22" Height="22" CornerRadius="6" Background="{StaticResource LauncherPageAccentTint}"
+                            BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE753;" FontSize="11.5" Foreground="{StaticResource LauncherPageAccent}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock Text="云端备份设置" Style="{StaticResource SectionTitleStyle}"/>
+                </StackPanel>
 
                 <StackPanel Spacing="6">
                     <TextBlock Text="备份网盘" Style="{StaticResource EditFieldLabelStyle}"/>
@@ -296,7 +308,13 @@
         <!-- 3. 保留份数 -->
         <Border x:Name="BackupKeepCard" Style="{StaticResource SectionCardStyle}">
             <StackPanel Spacing="10">
-                <TextBlock Text="保留份数" Style="{StaticResource SectionTitleStyle}"/>
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Border Width="22" Height="22" CornerRadius="6" Background="{StaticResource LauncherPageAccentTint}"
+                            BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE81C;" FontSize="11.5" Foreground="{StaticResource LauncherPageAccent}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock Text="保留份数" Style="{StaticResource SectionTitleStyle}"/>
+                </StackPanel>
                 <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
                     <RadioButton x:Name="Keep3Radio" Content="3 份" GroupName="LibBackupKeep"
                                  Style="{StaticResource OptionCardRadioStyle}" Checked="OnBackupKeepChanged"/>
@@ -311,7 +329,13 @@
         <!-- 4. 当前游戏存档路径（可选手动覆盖，默认自动识别） -->
         <Border x:Name="GameSaveDirCard" Style="{StaticResource SectionCardStyle}">
             <StackPanel Spacing="8">
-                <TextBlock Text="本游戏存档目录" Style="{StaticResource SectionTitleStyle}"/>
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Border Width="22" Height="22" CornerRadius="6" Background="{StaticResource LauncherPageAccentTint}"
+                            BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE8B7;" FontSize="11.5" Foreground="{StaticResource LauncherPageAccent}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock Text="本游戏存档目录" Style="{StaticResource SectionTitleStyle}"/>
+                </StackPanel>
                 <Border Background="{StaticResource LauncherPageSurface}"
                         BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
                         CornerRadius="8" Padding="10,8">

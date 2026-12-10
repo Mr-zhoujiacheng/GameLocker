@@ -396,7 +396,7 @@ public sealed partial class GameLibraryPage
         rulesHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         rulesHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         rulesHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        rulesHeader.Children.Add(CreateSectionHeader("映射规则"));
+        rulesHeader.Children.Add(CreateSectionHeader("映射规则", "\uE8AB"));
         Grid.SetColumn(countPill, 1);
         rulesHeader.Children.Add(countPill);
 
@@ -471,15 +471,8 @@ public sealed partial class GameLibraryPage
             VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                stateDot,
-                new TextBlock
-                {
-                    Text = "生效方式",
-                    FontSize = 13.5,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = LauncherPageTheme.Ink,
-                    VerticalAlignment = VerticalAlignment.Center
-                }
+                CreateSectionHeader("生效方式", "\uE7E8"),
+                stateDot
             }
         };
         header.Children.Add(titleRow);
@@ -972,8 +965,14 @@ public sealed partial class GameLibraryPage
 
     private async Task ConfirmClearAllMappingsAsync(GameLibraryEntry game, int count)
     {
-        var body = Body($"确认清空「{game.DisplayName}」已配置的全部 {count} 条手柄映射规则？");
-        if (await ShowDialogAsync("清空手柄映射", body, "清空") != ContentDialogResult.Primary) return;
+        if (await ShowConfirmDialogAsync(
+                "清空手柄映射",
+                $"确定清空「{game.DisplayName}」已配置的全部 {count} 条手柄键鼠映射规则？",
+                "清空",
+                subtitle: "清空后将恢复游戏默认手柄输入",
+                glyph: "\uE74D",
+                tone: DialogTone.Danger,
+                badgeText: $"共 {count} 条映射规则") != ContentDialogResult.Primary) return;
 
         var latest = _games.Find(g => g.Id == game.Id) ?? game;
         if (SaveLibraryMappingState(latest, [], GetLibraryMappingMode(latest)) is not null)

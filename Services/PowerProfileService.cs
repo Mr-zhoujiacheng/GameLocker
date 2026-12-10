@@ -25,9 +25,11 @@ internal static class PowerProfileService
 
     private static bool _lastKnownOnAc = true;
     private static volatile bool _gameOverrideActive;
+    private static volatile int _activeGamePl1Override;
     private static readonly SemaphoreSlim ApplyGate = new(1, 1);
 
     internal static bool IsGameOverrideActive => _gameOverrideActive;
+    internal static int ActiveGamePl1Override => _activeGamePl1Override;
 
     /// <summary>未知状态返回 null，恢复期间不把 ACLineStatus=255 误判为电池。</summary>
     public static bool? ReadOnAc()
@@ -321,7 +323,12 @@ internal static class PowerProfileService
                 if (targets.Length > 0)
                 {
                     var (ok, msg) = ApplyPowerLimitsSync(targets, currentWatts);
+                    if (ok) _activeGamePl1Override = (int)Math.Round(desired[0]);
                     applied.Add(ok ? $"功耗{desired[0]:0}W" : $"功耗失败({msg})");
+                }
+                else
+                {
+                    _activeGamePl1Override = (int)Math.Round(desired[0]);
                 }
             }
         }
@@ -393,6 +400,7 @@ internal static class PowerProfileService
         try
         {
             await Task.Run(() => RestoreGameOverrideCore(snapshot));
+            _activeGamePl1Override = 0;
             _gameOverrideActive = false;
             needReapplySystem = SettingsService.Current.SeparatePowerProfiles && OnAc != snapshot.OnAcWhenApplied;
         }

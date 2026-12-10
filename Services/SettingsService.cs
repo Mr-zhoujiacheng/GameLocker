@@ -28,6 +28,16 @@ public static class SettingsService
 
     public static AppSettings Current { get; private set; } = Load();
 
+    /// <summary>导入全量备份后重新从磁盘读取设置。</summary>
+    internal static void ReloadFromDisk()
+    {
+        lock (Gate)
+        {
+            Volatile.Write(ref _useInMemorySettings, false);
+            Current = Load();
+        }
+    }
+
     private static AppSettings Load()
     {
         string? original;

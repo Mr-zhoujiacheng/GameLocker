@@ -2799,6 +2799,12 @@ public sealed partial class MainWindow : Window
 
     private bool WindowSwipeBlocked => IsHomeEditing || Root.Content is MainPage { IsMascotPointerCaptured: true };
 
+    /// <summary>所有设置子页（顶部已有返回按钮）及游戏库详情各卡片（防止与卡片内滑动冲突）禁用下滑返回。</summary>
+    private bool SwipeDownBackBlocked =>
+        Root.Content is ISettingsGamepad and not SettingsPage
+        || Root.Content is AddItemPage or WidgetPage
+        || Root.Content is GameLibraryPage { IsInDetailView: true };
+
     private bool SuppressWindowSwipe(PointerRoutedEventArgs e)
     {
         if (!WindowSwipeBlocked) return false;
@@ -2900,8 +2906,8 @@ public sealed partial class MainWindow : Window
             Minimize();
         }
         // 向下滑（竖直向下、横向偏移小）→ 返回上一级。全屏停靠时"向下"即呼出方向，不会与上面的反向滑冲突
-        // 起点在已滚动的内容里时不当返回（那是用户在往下翻看列表）
-        else if (_gameSwipeSource == IntPtr.Zero && !_swipeFromScroll && fast && dy > 120 && Math.Abs(dx) < 80
+        // 起点在已滚动的内容里，或处于设置子页/游戏详情卡片时不再触发下滑返回
+        else if (_gameSwipeSource == IntPtr.Zero && !_swipeFromScroll && !SwipeDownBackBlocked && fast && dy > 120 && Math.Abs(dx) < 80
             && Environment.TickCount64 - Math.Max(_backAt, _dismissAt) > 600)
         {
             _swipeDone = true;
@@ -2974,7 +2980,7 @@ public sealed partial class MainWindow : Window
     /// 编辑模式的拖拽由磁贴页处理。</summary>
     private void OnBackGesture()
     {
-        if (WindowSwipeBlocked) return;
+        if (WindowSwipeBlocked || SwipeDownBackBlocked) return;
         if (!Visible || GetForegroundWindow() != _hwnd) return;
         if (Environment.TickCount64 - _drawerTouchAt < 900) return; // 抽屉感应区触摸：让位给窗口指针通道
         if (Environment.TickCount64 - Math.Max(_backAt, _dismissAt) < 600) return; // 与指针通道去重

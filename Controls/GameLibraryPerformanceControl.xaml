@@ -195,9 +195,11 @@
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                        <Border Width="3" Height="14" CornerRadius="1.5" Background="#FF66E08A"/>
-                        <TextBlock Text="游戏状态" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Border Width="22" Height="22" CornerRadius="6" Background="#2466E08A" BorderBrush="#4D66E08A" BorderThickness="1" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE9D9;" FontSize="11.5" Foreground="#FF66E08A" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock Text="游戏状态" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
                         <Border x:Name="GameStatePill" Padding="7,1.5" CornerRadius="6"
                                 Background="{StaticResource LauncherPageSurface}"
                                 BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
@@ -383,9 +385,11 @@
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                        <Border Width="3" Height="14" CornerRadius="1.5" Background="#FFFF9A4D"/>
-                        <TextBlock Text="功耗控制" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Border Width="22" Height="22" CornerRadius="6" Background="#24FF9A4D" BorderBrush="#4DFF9A4D" BorderThickness="1" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE945;" FontSize="11.5" Foreground="#FFFF9A4D" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock Text="功耗控制" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
                     </StackPanel>
 
                     <Button x:Name="PowerAdvancedToggleButton"
@@ -547,9 +551,11 @@
                 <Border x:Name="PowerModeSectionTint" CornerRadius="11" Background="{StaticResource LauncherPageAccentTint}"
                         Opacity="0" IsHitTestVisible="False"/>
                 <StackPanel Margin="13,11" Spacing="9">
-                <StackPanel Orientation="Horizontal" Spacing="7">
-                    <Border Width="3" Height="14" CornerRadius="1.5" Background="#FFFF9A4D"/>
-                    <TextBlock Text="电源模式" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Border Width="22" Height="22" CornerRadius="6" Background="#24FF9A4D" BorderBrush="#4DFF9A4D" BorderThickness="1" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE7E8;" FontSize="11.5" Foreground="#FFFF9A4D" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock Text="电源模式" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
                 </StackPanel>
 
                 <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
@@ -634,9 +640,11 @@
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                        <Border Width="3" Height="14" CornerRadius="1.5" Background="#FF4CC9F0"/>
-                        <TextBlock Text="全局锁帧" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Border Width="22" Height="22" CornerRadius="6" Background="#244CC9F0" BorderBrush="#4D4CC9F0" BorderThickness="1" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE72E;" FontSize="11.5" Foreground="#FF4CC9F0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock Text="全局锁帧" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
                     </StackPanel>
                     <Border x:Name="FrameBrandPill" Grid.Column="1" Padding="7,2" CornerRadius="6"
                             Background="#1AFFFFFF" BorderBrush="{StaticResource LauncherPageBorder}"
@@ -748,9 +756,11 @@
                 <Border x:Name="CpuTuningSectionTint" CornerRadius="11" Background="{StaticResource LauncherPageAccentTint}"
                         Opacity="0" IsHitTestVisible="False"/>
                 <StackPanel Margin="13,11" Spacing="8">
-                <StackPanel Orientation="Horizontal" Spacing="7">
-                    <Border Width="3" Height="14" CornerRadius="1.5" Background="#FFFF9A4D"/>
-                    <TextBlock Text="CPU 调控" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Border Width="22" Height="22" CornerRadius="6" Background="#24FF9A4D" BorderBrush="#4DFF9A4D" BorderThickness="1" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE950;" FontSize="11.5" Foreground="#FFFF9A4D" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock Text="CPU 调控" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
                 </StackPanel>
 
                 <!-- CPU 睿频 -->

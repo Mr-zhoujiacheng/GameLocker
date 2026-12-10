@@ -103,6 +103,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         TileNameToggle.IsOn = s.ShowTileName;
         GroupAnimToggle.IsOn = s.GroupExpandAnimation;
         RandomColorToggle.IsOn = s.RandomTileColor;
+        RefreshMascotWardrobeSummary();
         CheckColor(s.BackgroundColor);
         _opacity = Math.Clamp(s.WindowOpacity, 0.3, 1.0);
         OpacityText.Text = $"{(int)Math.Round(_opacity * 100)}%";
@@ -182,6 +183,8 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
             Place(RandomColorCard, 6, 1);
             Place(TileOpacityCard, 7, 0);
             Place(SpacingCard, 7, 1);
+            Place(MascotSection, 8, 0, 2);
+            Place(MascotWardrobeCard, 9, 0, 2);
         }
         else
         {
@@ -198,7 +201,9 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
             Place(GroupAnimCard, row++, 0, 2);
             Place(RandomColorCard, row++, 0, 2);
             Place(TileOpacityCard, row++, 0, 2);
-            Place(SpacingCard, row, 0, 2);
+            Place(SpacingCard, row++, 0, 2);
+            Place(MascotSection, row++, 0, 2);
+            Place(MascotWardrobeCard, row, 0, 2);
         }
     }
 
@@ -240,7 +245,8 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         if (!_themeExpanded) controls.Add(TileThemeCard);
         if (_themeExpanded) controls.AddRange(_themeRows);
         controls.AddRange([CornerCard, NameCard, GroupAnimCard, RandomColorCard,
-            TileOpacityDownButton, TileOpacityUpButton, SpacingDownButton, SpacingUpButton]);
+            TileOpacityDownButton, TileOpacityUpButton, SpacingDownButton, SpacingUpButton,
+            MascotWardrobeCard]);
         _controls = controls;
         // 这些控件只由手柄路由和自绘光标管理，阻止原生焦点导航用同一 A 键再触发一次。
         foreach (var control in _controls)
@@ -263,6 +269,8 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+        _ready = false;
+        RefreshMascotWardrobeSummary();
         _ready = true;
         _index = 0;
         Focus(FocusState.Programmatic);
@@ -503,7 +511,8 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         if (ReferenceEquals(btn, TileOpacityDownButton)) { ChangeTileOpacity(-0.1); return; }
         if (ReferenceEquals(btn, TileOpacityUpButton)) { ChangeTileOpacity(+0.1); return; }
         if (ReferenceEquals(btn, SpacingDownButton)) { ChangeSpacing(-2); return; }
-        if (ReferenceEquals(btn, SpacingUpButton)) { ChangeSpacing(+2); }
+        if (ReferenceEquals(btn, SpacingUpButton)) { ChangeSpacing(+2); return; }
+        if (ReferenceEquals(btn, MascotWardrobeCard)) { OpenMascotWardrobe(); }
     }
 
     private void FocusIndex(int i)
@@ -610,6 +619,34 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
 
     private void OnRandomColorCardClick(object sender, Microsoft.UI.Xaml.RoutedEventArgs e) =>
         ToggleCard(RandomColorCard, RandomColorToggle);
+
+    private void OnMascotWardrobeClick(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        SelectCard(MascotWardrobeCard);
+        OpenMascotWardrobe();
+    }
+
+    private static void OpenMascotWardrobe()
+    {
+        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
+        App.Main?.NavigateSettings(typeof(MascotWardrobePage));
+    }
+
+    private void RefreshMascotWardrobeSummary()
+    {
+        var s = SettingsService.Current;
+        var outfit = MascotWardrobeService.ResolveOutfit(s.MascotOutfit);
+        var hair = MascotWardrobeService.ResolveHair(s.MascotHairColor);
+        var acc = MascotWardrobeService.ResolveAccessory(s.MascotAccessory);
+        MascotWardrobeDesc.Text = $"当前：{outfit.Name} · {hair.Name} · {acc.Name}（长按主页猫娘 2 秒也可进入）";
+        try
+        {
+            if (System.IO.File.Exists(outfit.FilePath))
+                MascotPreviewThumb.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(outfit.FilePath));
+        }
+        catch { }
+    }
 
     private void ToggleCard(Button card, ToggleSwitch toggle)
     {

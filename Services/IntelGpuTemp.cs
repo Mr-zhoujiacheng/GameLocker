@@ -101,6 +101,43 @@ internal static class IntelGpuTemp
     private static string? _adapterKey;
     private static bool _isIntegrated;
 
+    private sealed class IntelDeviceEntry
+    {
+        public IntPtr Device;
+        public string? AdapterKey;
+        public bool IsIntegrated;
+        public IntPtr TempSensor;
+        public readonly List<IntPtr> FreqDomains = [];
+        public bool HasPowerBaseline;
+        public double LastEnergy;
+        public double LastEnergyTs;
+        public double LastPower = double.NaN;
+    }
+
+    private static readonly Dictionary<string, IntelDeviceEntry> DevicesByKey = new(StringComparer.OrdinalIgnoreCase);
+    private static IntelDeviceEntry? _defaultDevice;
+
+    public static bool HasAdapter(string? adapterKey)
+    {
+        if (string.IsNullOrEmpty(adapterKey)) return false;
+        lock (Gate)
+        {
+            EnsureReady();
+            return DevicesByKey.ContainsKey(adapterKey);
+        }
+    }
+
+    public static bool IsIntegratedAdapter(string? adapterKey)
+    {
+        lock (Gate)
+        {
+            EnsureReady();
+            if (!string.IsNullOrEmpty(adapterKey) && DevicesByKey.TryGetValue(adapterKey, out var entry))
+                return entry.IsIntegrated;
+            return _isIntegrated;
+        }
+    }
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int InitDelegate(ref InitArgs args, out IntPtr apiHandle);
 
@@ -131,16 +168,26 @@ internal static class IntelGpuTemp
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int EnumPowerDelegate(IntPtr device, ref uint count, IntPtr domains);
 
+    private const int UnitsFrequencyMhz = 0;
+    private const int UnitsTemperatureCelsius = 5;
+    private const int UnitsEnergyJoules = 6;
+    private const int UnitsTimeSeconds = 7;
+
     [StructLayout(LayoutKind.Explicit, Size = 24)]
     private struct TelemetryItem
     {
         [FieldOffset(0)] public byte Supported;
         [FieldOffset(4)] public int Units;
         [FieldOffset(8)] public int Type;
-        [FieldOffset(16)] public double Value;
+        [FieldOffset(16)] public int Int32Value;
+        [FieldOffset(16)] public uint UInt32Value;
+        [FieldOffset(16)] public long Int64Value;
+        [FieldOffset(16)] public ulong UInt64Value;
+        [FieldOffset(16)] public float FloatValue;
+        [FieldOffset(16)] public double DoubleValue;
     }
 
-    // Intel igcl_api.h ctl_power_telemetry_t，MSVC x64 默认对齐验证。
+    // Intel igcl_api.h ctl_power_telemetry_t，MSVC x64 默认对齐验证：
     // 保留完整 native 大小，未声明的尾部仍留给驱动写入；Version=0 不请求扩展指标。
     [StructLayout(LayoutKind.Explicit, Size = 1024)]
     private struct PowerTelemetry
@@ -149,6 +196,29 @@ internal static class IntelGpuTemp
         [FieldOffset(4)] public byte Version;
         [FieldOffset(8)] public TelemetryItem Timestamp;
         [FieldOffset(32)] public TelemetryItem GpuEnergy;
+        [FieldOffset(56)] public TelemetryItem GpuVoltage;
+        [FieldOffset(80)] public TelemetryItem GpuCurrentClockFrequency;
+        [FieldOffset(104)] public TelemetryItem GpuCurrentTemperature;
+    }
+
+    private static bool TryReadTelemetryValue(TelemetryItem item, int expectedUnits, out double value)
+    {
+        value = double.NaN;
+        if (item.Supported == 0) return false;
+        if (expectedUnits >= 0 && item.Units != expectedUnits) return false;
+        double v = item.Type switch
+        {
+            4 => item.Int32Value,
+            5 => item.UInt32Value,
+            6 => item.Int64Value,
+            7 => item.UInt64Value,
+            8 => item.FloatValue,
+            9 => item.DoubleValue,
+            _ => double.NaN
+        };
+        if (!double.IsFinite(v)) return false;
+        value = v;
+        return true;
     }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -236,17 +306,8 @@ internal static class IntelGpuTemp
 
     private static readonly object Gate = new();
     private static bool _tried;
-    private static bool _tempReady;
-    private static bool _freqReady;
     private static IntPtr _module;
-    private static IntPtr _sensor;
-    private static IntPtr _freq;
-    private static IntPtr _powerDevice;
     private static IntPtr _frameDevice;
-    private static uint _powerDomainCount;
-    private static bool _hasPowerBaseline;
-    private static double _lastEnergy;
-    private static double _lastEnergyTs;
     private static SensorStateDelegate? _getState;
     private static FrequencyStateDelegate? _getFreqState;
     private static PowerTelemetryDelegate? _getPowerTelemetry;
@@ -266,104 +327,166 @@ internal static class IntelGpuTemp
     /// <summary>Intel 3D 限帧能力探测结果（功能类型/值类型/范围/应用模式），写入诊断文件</summary>
     public static string FrameLimitDetail { get; private set; } = "未探测";
 
-    /// <summary>读取 GPU 温度（℃）；驱动不提供温度传感器时返回 NaN</summary>
-    public static double Read()
+    private static IntelDeviceEntry? ResolveEntryLocked(string? adapterKey)
+    {
+        if (!string.IsNullOrEmpty(adapterKey) && DevicesByKey.TryGetValue(adapterKey, out var matched))
+            return matched;
+        if (!string.IsNullOrEmpty(adapterKey) && DevicesByKey.Count > 0)
+            return null;
+        return _defaultDevice;
+    }
+
+    private static bool TryQueryTelemetryLocked(IntPtr device, out PowerTelemetry telemetry)
+    {
+        telemetry = new PowerTelemetry { Size = (uint)Marshal.SizeOf<PowerTelemetry>(), Version = 0 };
+        if (_getPowerTelemetry is null || device == IntPtr.Zero) return false;
+        try { return _getPowerTelemetry(device, ref telemetry) == 0; }
+        catch { return false; }
+    }
+
+    /// <summary>读取 GPU 温度（℃）：优先 ctlTemperatureGetState，不可用时回退 ctlPowerTelemetryGet.gpuCurrentTemperature</summary>
+    public static double Read(string? adapterKey = null)
     {
         lock (Gate)
         {
             EnsureReady();
-            if (!_tempReady || _getState is null || _sensor == IntPtr.Zero) return double.NaN;
-            try
+            var entry = ResolveEntryLocked(adapterKey);
+            if (entry is null) return double.NaN;
+            if (_getState is not null && entry.TempSensor != IntPtr.Zero)
             {
-                var ret = _getState(_sensor, out var celsius);
-                Status = ret == 0 ? $"最近温度读数={celsius} ℃" : "温度读取失败：" + Describe(ret);
-                return ret == 0 && celsius is > 0 and < 150 ? celsius : double.NaN;
+                try
+                {
+                    var ret = _getState(entry.TempSensor, out var celsius);
+                    Status = ret == 0 ? $"最近温度读数={celsius:0.#} ℃" : "温度读取失败：" + Describe(ret);
+                    if (ret == 0 && celsius is > 0 and < 150) return celsius;
+                }
+                catch (Exception ex) { Status = "温度读取异常：" + ex.Message; }
             }
-            catch (Exception ex) { Status = "温度读取异常：" + ex.Message; return double.NaN; }
+            if (TryQueryTelemetryLocked(entry.Device, out var telemetry)
+                && TryReadTelemetryValue(telemetry.GpuCurrentTemperature, UnitsTemperatureCelsius, out var tVal)
+                && tVal is > 0 and < 150)
+            {
+                Status = $"遥测温度={tVal:0.#} ℃";
+                return tVal;
+            }
+            return double.NaN;
         }
     }
 
-    /// <summary>读取 GPU 核心频率（MHz）；不可用返回 NaN</summary>
-    public static double ReadClock()
+    /// <summary>读取 GPU 核心频率（MHz）：优先 ctlFrequencyGetState（多域取最大有效值），回退 ctlPowerTelemetryGet.gpuCurrentClockFrequency</summary>
+    public static double ReadClock(string? adapterKey = null)
     {
         lock (Gate)
         {
             EnsureReady();
-            if (!_freqReady || _getFreqState is null || _freq == IntPtr.Zero) return double.NaN;
-            try
+            var entry = ResolveEntryLocked(adapterKey);
+            if (entry is null) return double.NaN;
+            if (_getFreqState is not null && entry.FreqDomains.Count > 0)
             {
-                var state = new FreqState
+                try
                 {
-                    Size = (uint)Marshal.SizeOf<FreqState>(),
-                    Version = 0
-                };
-                var ret = _getFreqState(_freq, ref state);
-                ClockStatus = ret == 0 ? $"最近核心频率={state.Actual} MHz" : "频率读取失败：" + Describe(ret);
-                return ret == 0 && state.Actual is > 0 and < 5000 ? Math.Round(state.Actual) : double.NaN;
+                    var best = double.NaN;
+                    var lastRet = 0;
+                    foreach (var domain in entry.FreqDomains)
+                    {
+                        var state = new FreqState
+                        {
+                            Size = (uint)Marshal.SizeOf<FreqState>(),
+                            Version = 0
+                        };
+                        var ret = _getFreqState(domain, ref state);
+                        lastRet = ret;
+                        if (ret != 0 || state.Actual is not (> 0 and < 5000)) continue;
+                        if (double.IsNaN(best) || state.Actual > best) best = state.Actual;
+                    }
+                    if (!double.IsNaN(best))
+                    {
+                        ClockStatus = $"最近核心频率={best:0} MHz";
+                        return Math.Round(best);
+                    }
+                    if (lastRet != 0) ClockStatus = "频率读取失败：" + Describe(lastRet);
+                }
+                catch (Exception ex) { ClockStatus = "频率读取异常：" + ex.Message; }
             }
-            catch (Exception ex) { ClockStatus = "频率读取异常：" + ex.Message; return double.NaN; }
+            if (TryQueryTelemetryLocked(entry.Device, out var telemetry)
+                && TryReadTelemetryValue(telemetry.GpuCurrentClockFrequency, UnitsFrequencyMhz, out var clk)
+                && clk is > 0 and < 5000)
+            {
+                ClockStatus = $"遥测核心频率={clk:0} MHz";
+                return Math.Round(clk);
+            }
+            return double.NaN;
         }
     }
 
     /// <summary>读取 GPU 芯片功耗（W）：gpuEnergyCounter（J）/ timeStamp（s）差分；不可用返回 NaN</summary>
-    public static double ReadPower()
+    public static double ReadPower(string? adapterKey = null)
     {
         lock (Gate)
         {
             EnsureReady();
-            if (_getPowerTelemetry is null || _powerDevice == IntPtr.Zero) return double.NaN;
+            var entry = ResolveEntryLocked(adapterKey);
+            if (_getPowerTelemetry is null || entry is null || entry.Device == IntPtr.Zero) return double.NaN;
             try
             {
                 var telemetry = new PowerTelemetry { Size = (uint)Marshal.SizeOf<PowerTelemetry>(), Version = 0 };
-                var ret = _getPowerTelemetry(_powerDevice, ref telemetry);
+                var ret = _getPowerTelemetry(entry.Device, ref telemetry);
                 if (ret != 0)
                 {
-                    _hasPowerBaseline = false;
+                    entry.HasPowerBaseline = false;
                     PowerDetail = "ctlPowerTelemetryGet 失败：" + Describe(ret);
                     return double.NaN;
                 }
-                return UpdatePower(telemetry);
+                return UpdatePower(entry, telemetry);
             }
             catch (Exception ex)
             {
-                _hasPowerBaseline = false;
+                entry.HasPowerBaseline = false;
                 PowerDetail = "GPU 遥测异常：" + ex.Message;
                 return double.NaN;
             }
         }
     }
 
-    private static double UpdatePower(PowerTelemetry telemetry)
+    private static double UpdatePower(IntelDeviceEntry entry, PowerTelemetry telemetry)
     {
         var energy = telemetry.GpuEnergy;
         var time = telemetry.Timestamp;
-        // ctl_data_value_t 是 union，仅在 DOUBLE(9)、焦耳(6)/秒(7) 时解释为 double。
-        if (energy.Supported == 0 || time.Supported == 0 || energy.Type != 9 || time.Type != 9
-            || energy.Units != 6 || time.Units != 7
-            || !double.IsFinite(energy.Value) || !double.IsFinite(time.Value) || energy.Value < 0 || time.Value < 0)
+        if (!TryReadTelemetryValue(energy, UnitsEnergyJoules, out var energyJ)
+            || !TryReadTelemetryValue(time, UnitsTimeSeconds, out var timeS)
+            || energyJ < 0 || timeS < 0)
         {
-            _hasPowerBaseline = false;
-            PowerDetail = $"GPU 遥测不可用：energy(supported/type/unit)={energy.Supported}/{energy.Type}/{energy.Units}，time={time.Supported}/{time.Type}/{time.Units}，J={energy.Value} s={time.Value}";
+            entry.HasPowerBaseline = false;
+            PowerDetail = $"GPU 遥测不可用：energy(supported/type/unit)={energy.Supported}/{energy.Type}/{energy.Units}，time={time.Supported}/{time.Type}/{time.Units}";
             return double.NaN;
         }
-        var deltaEnergy = energy.Value - _lastEnergy;
-        var deltaTime = time.Value - _lastEnergyTs;
+        var deltaEnergy = energyJ - entry.LastEnergy;
+        var deltaTime = timeS - entry.LastEnergyTs;
         var result = double.NaN;
         var reason = "首帧基线";
-        if (_hasPowerBaseline)
+        if (entry.HasPowerBaseline)
         {
-            if (deltaTime > 0 && deltaEnergy >= 0)
+            if (deltaTime >= 0.15 && deltaEnergy >= 0)
             {
                 result = deltaEnergy / deltaTime;
                 reason = "GPU 能量差分";
+                if (double.IsFinite(result) && result is >= 0 and < 600)
+                    entry.LastPower = Math.Round(result, 1);
             }
-            else reason = "时间戳未前进或计数器回退，重建基线";
+            else if (deltaTime > 0 && deltaTime < 0.15 && !double.IsNaN(entry.LastPower))
+            {
+                return entry.LastPower;
+            }
+            else
+            {
+                reason = "时间戳未前进或计数器回退，重建基线";
+            }
         }
-        _lastEnergy = energy.Value;
-        _lastEnergyTs = time.Value;
-        _hasPowerBaseline = true;
-        PowerDetail = $"{reason}：gpuEnergy(J)={energy.Value} time(s)={time.Value} ΔJ={deltaEnergy} Δs={deltaTime} W={result:0.###}";
-        return double.IsFinite(result) && result is >= 0 and < 500 ? Math.Round(result, 1) : double.NaN;
+        entry.LastEnergy = energyJ;
+        entry.LastEnergyTs = timeS;
+        entry.HasPowerBaseline = true;
+        PowerDetail = $"{reason}：gpuEnergy(J)={energyJ:0.###} time(s)={timeS:0.###} ΔJ={deltaEnergy:0.###} Δs={deltaTime:0.###} W={result:0.###}";
+        return double.IsFinite(result) && result is >= 0 and < 600 ? Math.Round(result, 1) : double.NaN;
     }
 
     internal static FrameLimitService.State ReadFrameLimit()
@@ -551,8 +674,6 @@ internal static class IntelGpuTemp
             var enumFreq = GetProc<EnumFrequencyDelegate>("ctlEnumFrequencyDomains");
             _getFreqState = GetProc<FrequencyStateDelegate>("ctlFrequencyGetState");
             var getFreqProperties = GetProc<FrequencyPropertiesDelegate>("ctlFrequencyGetProperties");
-            var enumPower = GetProc<EnumPowerDelegate>("ctlEnumPowerDomains");
-            var getPowerProperties = GetProc<PowerPropertiesDelegate>("ctlPowerGetProperties");
             _getPowerTelemetry = GetProc<PowerTelemetryDelegate>("ctlPowerTelemetryGet");
             if (init is null || enumDevices is null)
             {
@@ -599,165 +720,147 @@ internal static class IntelGpuTemp
                 Status = ClockStatus = PowerStatus = msg;
                 return;
             }
-            // 没有目标适配器的 LUID 映射时，只能安全使用唯一的 Intel 设备。
-            if (count != 1)
-            {
-                Status = ClockStatus = PowerStatus = $"发现 {count} 个 Intel 设备，无 LUID 映射，拒绝混用遥测";
-                return;
-            }
-
             var devices = Marshal.AllocHGlobal(IntPtr.Size * (int)count);
             try
             {
                 var deviceCount = count;
                 devRet = enumDevices(api, ref deviceCount, devices);
-                if (devRet != 0 || deviceCount != 1)
+                if (devRet != 0 || deviceCount == 0)
                 {
-                    Status = ClockStatus = PowerStatus = $"设备枚举不可用（数量 {deviceCount}，返回码 0x{devRet:X8}），无 LUID 映射";
+                    Status = ClockStatus = PowerStatus = $"设备枚举不可用（数量 {deviceCount}，返回码 0x{devRet:X8}）";
                     return;
                 }
 
-                var device = Marshal.ReadIntPtr(devices, 0);
-                _frameDevice = device;
                 var getDeviceProperties = GetProc<DevicePropertiesDelegate>("ctlGetDeviceProperties");
-                if (getDeviceProperties is not null)
+                var idLogs = new List<string>();
+                var clockLogs = new List<string>();
+                var tempLogs = new List<string>();
+
+                for (var idx = 0; idx < deviceCount; idx++)
                 {
-                    var luid = Marshal.AllocHGlobal(8);
-                    try
+                    var device = Marshal.ReadIntPtr(devices, idx * IntPtr.Size);
+                    if (device == IntPtr.Zero) continue;
+
+                    var entry = new IntelDeviceEntry { Device = device };
+                    if (getDeviceProperties is not null)
                     {
-                        Marshal.WriteInt64(luid, 0);
-                        var properties = new DeviceProperties
-                        {
-                            Size = (uint)Marshal.SizeOf<DeviceProperties>(), Version = 0,
-                            DeviceId = luid, DeviceIdSize = 8
-                        };
-                        var propertyResult = getDeviceProperties(device, ref properties);
-                        var low = unchecked((uint)Marshal.ReadInt32(luid));
-                        var high = unchecked((uint)Marshal.ReadInt32(luid, 4));
-                        if (propertyResult == 0 && properties.VendorId == 0x8086
-                            && properties.DeviceIdSize == 8 && (low != 0 || high != 0))
-                        {
-                            _adapterKey = FormattableString.Invariant($"luid_0x{high:x8}_0x{low:x8}_phys_0");
-                            _isIntegrated = (properties.AdapterFlags & 1) != 0;
-                            IdentityStatus = $"{_adapterKey}，核显={_isIntegrated}";
-                        }
-                        else IdentityStatus = $"设备身份不可用：0x{propertyResult:X8}，vendor=0x{properties.VendorId:X4}，size={properties.DeviceIdSize}";
-                    }
-                    finally { Marshal.FreeHGlobal(luid); }
-                }
-                else IdentityStatus = "缺少 ctlGetDeviceProperties";
-                if (enumFreq is not null && getFreqProperties is not null && _getFreqState is not null)
-                {
-                    uint freqCount = 0;
-                    var freqRet = enumFreq(device, ref freqCount, IntPtr.Zero);
-                    var details = new List<string>();
-                    uint gpuCount = 0;
-                    if (freqRet == 0 && freqCount > 0)
-                    {
-                        var domains = Marshal.AllocHGlobal(checked(IntPtr.Size * (int)freqCount));
+                        var luid = Marshal.AllocHGlobal(8);
                         try
                         {
-                            var n = freqCount;
-                            freqRet = enumFreq(device, ref n, domains);
-                            if (freqRet == 0 && n <= freqCount)
+                            Marshal.WriteInt64(luid, 0);
+                            var properties = new DeviceProperties
                             {
-                                for (var k = 0; k < n; k++)
-                                {
-                                    var domain = Marshal.ReadIntPtr(domains, k * IntPtr.Size);
-                                    var props = new FreqProperties { Size = (uint)Marshal.SizeOf<FreqProperties>(), Version = 0 };
-                                    var propRet = getFreqProperties(domain, ref props);
-                                    details.Add(propRet == 0 ? $"域{k}:type={props.Type}" : $"域{k}属性失败：{Describe(propRet)}");
-                                    if (propRet != 0 || props.Type != FrequencyDomainGpu || domain == IntPtr.Zero) continue;
-                                    gpuCount++;
-                                    _freq = domain;
-                                }
+                                Size = (uint)Marshal.SizeOf<DeviceProperties>(), Version = 0,
+                                DeviceId = luid, DeviceIdSize = 8
+                            };
+                            var propertyResult = getDeviceProperties(device, ref properties);
+                            var low = unchecked((uint)Marshal.ReadInt32(luid));
+                            var high = unchecked((uint)Marshal.ReadInt32(luid, 4));
+                            if (propertyResult == 0 && properties.VendorId == 0x8086
+                                && properties.DeviceIdSize == 8 && (low != 0 || high != 0))
+                            {
+                                entry.AdapterKey = FormattableString.Invariant($"luid_0x{high:x8}_0x{low:x8}_phys_0");
+                                entry.IsIntegrated = (properties.AdapterFlags & 1) != 0;
+                                DevicesByKey[entry.AdapterKey] = entry;
+                                idLogs.Add($"{entry.AdapterKey}(核显={entry.IsIntegrated})");
                             }
-                            else details.Add($"句柄枚举失败：返回数量 {n}，0x{freqRet:X8}");
+                            else idLogs.Add($"dev{idx}:不可用(0x{propertyResult:X8},v=0x{properties.VendorId:X4})");
                         }
-                        finally { Marshal.FreeHGlobal(domains); }
+                        finally { Marshal.FreeHGlobal(luid); }
                     }
-                    _freqReady = gpuCount == 1;
-                    if (!_freqReady) _freq = IntPtr.Zero;
-                    ClockStatus = $"{(_freqReady ? "就绪" : "无唯一可确认的 GPU 频率域")}（域数 {freqCount}，GPU 域数 {gpuCount}，枚举 0x{freqRet:X8}）；{string.Join("；", details)}";
-                }
-                else ClockStatus = "ControlLib.dll 缺少频率接口（含 ctlFrequencyGetProperties）";
+                    else idLogs.Add("缺少 ctlGetDeviceProperties");
 
-                if (enumSensors is not null && getProperties is not null && _getState is not null)
-                {
-                    uint sensorCount = 0;
-                    var tempRet = enumSensors(device, ref sensorCount, IntPtr.Zero);
-                    var details = new List<string>();
-                    var bestRank = int.MaxValue;
-                    var selectedType = -1;
-                    if (tempRet == 0 && sensorCount > 0)
+                    // 频率域：收集所有 GPU 域（支持多 Tile / Arc / Core Ultra 多频率域）
+                    if (enumFreq is not null && getFreqProperties is not null && _getFreqState is not null)
                     {
-                        var sensors = Marshal.AllocHGlobal(checked(IntPtr.Size * (int)sensorCount));
-                        try
+                        uint freqCount = 0;
+                        var freqRet = enumFreq(device, ref freqCount, IntPtr.Zero);
+                        if (freqRet == 0 && freqCount > 0)
                         {
-                            var n = sensorCount;
-                            tempRet = enumSensors(device, ref n, sensors);
-                            if (tempRet == 0 && n <= sensorCount)
+                            var domains = Marshal.AllocHGlobal(checked(IntPtr.Size * (int)freqCount));
+                            try
                             {
-                                for (var k = 0; k < n; k++)
+                                var n = freqCount;
+                                freqRet = enumFreq(device, ref n, domains);
+                                if (freqRet == 0 && n <= freqCount)
                                 {
-                                    var sensor = Marshal.ReadIntPtr(sensors, k * IntPtr.Size);
-                                    var props = new TempProperties { Size = (uint)Marshal.SizeOf<TempProperties>(), Version = 0 };
-                                    var propRet = getProperties(sensor, ref props);
-                                    details.Add(propRet == 0 ? $"传感器{k}:type={props.Type}" : $"传感器{k}属性失败：{Describe(propRet)}");
-                                    if (propRet != 0 || sensor == IntPtr.Zero) continue;
-                                    // 优先 GPU 核心最高温，其次设备全局最高温；不取内存或最低温。
-                                    var rank = props.Type switch { SensorGpu => 0, SensorGlobal => 1, _ => 99 };
-                                    if (rank == 99 || rank >= bestRank) continue;
-                                    bestRank = rank;
-                                    selectedType = props.Type;
-                                    _sensor = sensor;
+                                    for (var k = 0; k < n; k++)
+                                    {
+                                        var domain = Marshal.ReadIntPtr(domains, k * IntPtr.Size);
+                                        var props = new FreqProperties { Size = (uint)Marshal.SizeOf<FreqProperties>(), Version = 0 };
+                                        var propRet = getFreqProperties(domain, ref props);
+                                        if (propRet != 0 || props.Type != FrequencyDomainGpu || domain == IntPtr.Zero) continue;
+                                        entry.FreqDomains.Add(domain);
+                                    }
                                 }
                             }
-                            else details.Add($"句柄枚举失败：返回数量 {n}，0x{tempRet:X8}");
+                            finally { Marshal.FreeHGlobal(domains); }
                         }
-                        finally { Marshal.FreeHGlobal(sensors); }
+                        clockLogs.Add($"dev{idx}:域{entry.FreqDomains.Count}/{freqCount}(0x{freqRet:X8})");
                     }
-                    _tempReady = _sensor != IntPtr.Zero;
-                    Status = $"{(_tempReady ? $"就绪（传感器类型 {selectedType}）" : "无可用 GPU/全局温度传感器")}（传感器数 {sensorCount}，枚举 0x{tempRet:X8}）；{string.Join("；", details)}";
-                }
 
-                if (enumPower is not null && getPowerProperties is not null)
-                {
-                    var powerRet = enumPower(device, ref _powerDomainCount, IntPtr.Zero);
-                    var details = new List<string>();
-                    if (powerRet == 0 && _powerDomainCount > 0)
+                    // 温度传感器：优先 GPU 核心最高温，其次设备全局最高温
+                    if (enumSensors is not null && getProperties is not null && _getState is not null)
                     {
-                        var domains = Marshal.AllocHGlobal(checked(IntPtr.Size * (int)_powerDomainCount));
-                        try
+                        uint sensorCount = 0;
+                        var tempRet = enumSensors(device, ref sensorCount, IntPtr.Zero);
+                        var bestRank = int.MaxValue;
+                        var selectedType = -1;
+                        if (tempRet == 0 && sensorCount > 0)
                         {
-                            var n = _powerDomainCount;
-                            powerRet = enumPower(device, ref n, domains);
-                            if (powerRet == 0 && n <= _powerDomainCount)
+                            var sensors = Marshal.AllocHGlobal(checked(IntPtr.Size * (int)sensorCount));
+                            try
                             {
-                                for (var k = 0; k < n; k++)
+                                var n = sensorCount;
+                                tempRet = enumSensors(device, ref n, sensors);
+                                if (tempRet == 0 && n <= sensorCount)
                                 {
-                                    var props = new PowerProperties { Size = (uint)Marshal.SizeOf<PowerProperties>(), Version = 0 };
-                                    var propRet = getPowerProperties(Marshal.ReadIntPtr(domains, k * IntPtr.Size), ref props);
-                                    details.Add(propRet == 0
-                                        ? $"域{k}:canControl={props.CanControl},default/min/max(mW)={props.DefaultLimit}/{props.MinLimit}/{props.MaxLimit}"
-                                        : $"域{k}属性失败：{Describe(propRet)}");
+                                    for (var k = 0; k < n; k++)
+                                    {
+                                        var sensor = Marshal.ReadIntPtr(sensors, k * IntPtr.Size);
+                                        var props = new TempProperties { Size = (uint)Marshal.SizeOf<TempProperties>(), Version = 0 };
+                                        var propRet = getProperties(sensor, ref props);
+                                        if (propRet != 0 || sensor == IntPtr.Zero) continue;
+                                        var rank = props.Type switch { SensorGpu => 0, SensorGlobal => 1, _ => 99 };
+                                        if (rank == 99 || rank >= bestRank) continue;
+                                        bestRank = rank;
+                                        selectedType = props.Type;
+                                        entry.TempSensor = sensor;
+                                    }
                                 }
                             }
-                            else details.Add($"句柄枚举失败：返回数量 {n}，0x{powerRet:X8}");
+                            finally { Marshal.FreeHGlobal(sensors); }
                         }
-                        finally { Marshal.FreeHGlobal(domains); }
+                        tempLogs.Add($"dev{idx}:type={selectedType}/{sensorCount}(0x{tempRet:X8})");
                     }
-                    // ctl_power_properties_t 无域类型，唯一域也不能证明不是 CPU 整包功耗。
-                    PowerStatus = $"功率域不用于 GPU 功耗（域数 {_powerDomainCount}，枚举 0x{powerRet:X8}）：ctl_power_properties_t 无域类型；{string.Join("；", details)}";
-                }
-                else PowerStatus = "ControlLib.dll 缺少功率域接口（含 ctlPowerGetProperties）";
 
-                if (_getPowerTelemetry is not null)
-                {
-                    _powerDevice = device;
-                    PowerStatus = "使用 ctlPowerTelemetryGet.gpuEnergyCounter（J）/timeStamp（s），支持性见 PowerDetail；" + PowerStatus;
+                    if (_defaultDevice is null)
+                        _defaultDevice = entry;
                 }
-                else PowerStatus = "GPU 功耗不可用：缺少 ctlPowerTelemetryGet；" + PowerStatus;
+
+                // 仅在唯一 Intel 设备时保留单设备帧限句柄与默认属性兼容
+                if (deviceCount == 1 && _defaultDevice is not null)
+                {
+                    _frameDevice = _defaultDevice.Device;
+                    _adapterKey = _defaultDevice.AdapterKey;
+                    _isIntegrated = _defaultDevice.IsIntegrated;
+                }
+                else if (_defaultDevice is not null)
+                {
+                    _adapterKey = _defaultDevice.AdapterKey;
+                    _isIntegrated = _defaultDevice.IsIntegrated;
+                }
+
+                IdentityStatus = idLogs.Count == 0 ? "无设备" : string.Join("；", idLogs);
+                ClockStatus = clockLogs.Count == 0
+                    ? "ControlLib.dll 缺少频率接口，将尝试 PowerTelemetry"
+                    : "已枚举：" + string.Join("；", clockLogs) + (_getPowerTelemetry is not null ? "（支持 PowerTelemetry 回退）" : "");
+                Status = tempLogs.Count == 0
+                    ? "ControlLib.dll 缺少温度接口，将尝试 PowerTelemetry"
+                    : "已枚举：" + string.Join("；", tempLogs) + (_getPowerTelemetry is not null ? "（支持 PowerTelemetry 回退）" : "");
+                PowerStatus = _getPowerTelemetry is not null
+                    ? $"使用 ctlPowerTelemetryGet（设备数 {deviceCount}）"
+                    : "GPU 功耗不可用：缺少 ctlPowerTelemetryGet";
             }
             finally { Marshal.FreeHGlobal(devices); }
         }

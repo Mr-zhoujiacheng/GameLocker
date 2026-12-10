@@ -1,5 +1,6 @@
 using GameLocker.Models;
 using GameLocker.Services;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
@@ -31,12 +32,87 @@ public sealed partial class GameLibraryPage
         using var lifetime = new CancellationTokenSource();
         var token = lifetime.Token;
         var loading = false;
+        var theme = SettingsService.Current.TileTheme;
+        var cardRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 10));
+        var btnRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8));
+        var pillRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 6));
+
         var choices = new List<(GameLibraryEntry Game, CheckBox Check)>();
-        var candidates = new StackPanel { Spacing = 2 };
-        var status = new TextBlock { Foreground = LauncherPageTheme.MutedInk, TextWrapping = TextWrapping.Wrap,
-            Visibility = Visibility.Collapsed };
+        var candidates = new StackPanel { Spacing = 6 };
+        var candidateCountText = new TextBlock
+        {
+            Text = "0 款",
+            FontSize = 10.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Accent
+        };
+        var candidatesHeader = new Grid { ColumnSpacing = 8 };
+        candidatesHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        candidatesHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        candidatesHeader.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 7,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new Border { Width = 3, Height = 13, CornerRadius = new CornerRadius(1.5), Background = LauncherPageTheme.Accent, VerticalAlignment = VerticalAlignment.Center },
+                new TextBlock { Text = "待添加游戏", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = LauncherPageTheme.Ink, VerticalAlignment = VerticalAlignment.Center }
+            }
+        });
+        var candidateCountPill = new Border
+        {
+            CornerRadius = pillRadius,
+            Padding = new Thickness(7, 2, 7, 2),
+            Background = LauncherPageTheme.AccentTint,
+            BorderBrush = LauncherPageTheme.AccentBorder,
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = candidateCountText
+        };
+        Grid.SetColumn(candidateCountPill, 1);
+        candidatesHeader.Children.Add(candidateCountPill);
+        var candidatesSection = new StackPanel
+        {
+            Spacing = 7,
+            Visibility = Visibility.Collapsed,
+            Children = { candidatesHeader, candidates }
+        };
+
+        var status = new TextBlock
+        {
+            FontSize = 11.5,
+            Foreground = LauncherPageTheme.Ink,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center
+        };
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
-        var platforms = new Grid { ColumnSpacing = 5, RowSpacing = 5 };
+        var statusBanner = new Border
+        {
+            Visibility = Visibility.Collapsed,
+            CornerRadius = btnRadius,
+            Padding = new Thickness(10, 7, 10, 7),
+            Background = LauncherPageTheme.AccentTint,
+            BorderBrush = LauncherPageTheme.AccentBorder,
+            BorderThickness = new Thickness(1),
+            Child = new Grid
+            {
+                ColumnSpacing = 8,
+                ColumnDefinitions =
+                {
+                    new ColumnDefinition { Width = GridLength.Auto },
+                    new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }
+                },
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE946", FontSize = 12.5, Foreground = LauncherPageTheme.Accent, VerticalAlignment = VerticalAlignment.Center },
+                }
+            }
+        };
+        Grid.SetColumn(status, 1);
+        ((Grid)statusBanner.Child).Children.Add(status);
+
+        var platforms = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
         for (var column = 0; column < 4; column++)
             platforms.ColumnDefinitions.Add(new ColumnDefinition());
         for (var row = 0; row < (GameLibraryPlatformScanner.Platforms.Length + 3) / 4; row++)
@@ -44,60 +120,109 @@ public sealed partial class GameLibraryPage
 
         var browse = new Button
         {
-            Content = "选择文件",
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Background = LauncherPageTheme.Surface,
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE8DA", FontSize = 12.5, Foreground = LauncherPageTheme.Accent, VerticalAlignment = VerticalAlignment.Center },
+                    new TextBlock { Text = "浏览文件", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = LauncherPageTheme.Ink, VerticalAlignment = VerticalAlignment.Center }
+                }
+            },
+            Padding = new Thickness(12, 7, 12, 7),
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = LauncherPageTheme.Card,
             Foreground = LauncherPageTheme.Ink,
-            BorderBrush = LauncherPageTheme.Border,
+            BorderBrush = LauncherPageTheme.AccentBorder,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 8))
+            CornerRadius = btnRadius
         };
+        AutomationProperties.SetName(browse, "浏览本地游戏文件");
+
+        var formatPills = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        foreach (var ext in new[] { ".exe", ".lnk", ".url" })
+        {
+            formatPills.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 5)),
+                Padding = new Thickness(6, 1.5, 6, 1.5),
+                Background = LauncherPageTheme.Card,
+                BorderBrush = LauncherPageTheme.Border,
+                BorderThickness = new Thickness(1),
+                Child = new TextBlock { Text = ext, FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = LauncherPageTheme.MutedInk }
+            });
+        }
+
+        var dropGrid = new Grid { ColumnSpacing = 11 };
+        dropGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        dropGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        dropGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        dropGrid.Children.Add(new Border
+        {
+            Width = 38,
+            Height = 38,
+            CornerRadius = btnRadius,
+            Background = LauncherPageTheme.Card,
+            BorderBrush = LauncherPageTheme.AccentBorder,
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new FontIcon { Glyph = "\uE898", FontSize = 16, Foreground = LauncherPageTheme.Accent, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+        });
+        var dropInfo = new StackPanel
+        {
+            Spacing = 4,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new TextBlock { Text = "拖入游戏程序或快捷方式", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = LauncherPageTheme.Ink, TextWrapping = TextWrapping.Wrap },
+                formatPills
+            }
+        };
+        Grid.SetColumn(dropInfo, 1);
+        dropGrid.Children.Add(dropInfo);
+        Grid.SetColumn(browse, 2);
+        dropGrid.Children.Add(browse);
+
         var dropZone = new Border
         {
             AllowDrop = true,
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(10),
+            CornerRadius = cardRadius,
+            Padding = new Thickness(12, 11, 12, 11),
             Background = LauncherPageTheme.AccentTint,
             BorderBrush = LauncherPageTheme.AccentBorder,
             BorderThickness = new Thickness(1),
-            Child = new StackPanel
-            {
-                Spacing = 5,
-                Children =
-                {
-                    new FontIcon { Glyph = "\uE898", FontSize = 22, Foreground = LauncherPageTheme.Ink },
-                    new TextBlock
-                    {
-                        Text = "将游戏程序或快捷方式拖到这里",
-                        TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap,
-                        Foreground = LauncherPageTheme.Ink
-                    },
-                    new TextBlock
-                    {
-                        Text = ".exe、.lnk、.url", TextAlignment = TextAlignment.Center,
-                        FontSize = 12, Foreground = LauncherPageTheme.MutedInk
-                    },
-                    browse
-                }
-            }
+            Child = dropGrid
         };
-        var body = new StackPanel { Spacing = 10, Children = { Body("选择平台扫描已安装的游戏"), platforms, dropZone, status, candidates } };
+
+        var platformSection = CreateDialogSectionCard("自动扫描平台", "点击平台图标读取已安装游戏", "\uE7FC", platforms);
+        var body = new StackPanel
+        {
+            Spacing = 10,
+            MinWidth = DialogContentWidth,
+            Children = { platformSection, dropZone, statusBanner, candidatesSection }
+        };
         var dialog = new ContentDialog
         {
-            Title = "添加游戏",
-            Content = new ScrollViewer { Content = body, MaxHeight = Math.Clamp(XamlRoot.Size.Height - 152, 120, 440) },
+            Title = CreateDialogHeader("添加游戏", "自动扫描游戏平台或手动导入本地启动项", "\uE710"),
+            Content = new ScrollViewer { Content = body, MaxHeight = DialogMaxScrollHeight(168) },
             PrimaryButtonText = "添加所选",
             CloseButtonText = "关闭",
             IsPrimaryButtonEnabled = false
         };
 
-        void UpdateConfirmation() => dialog.IsPrimaryButtonEnabled =
-            !loading && choices.Any(choice => choice.Check.IsChecked == true);
+        void UpdateConfirmation()
+        {
+            var checkedCount = choices.Count(choice => choice.Check.IsChecked == true);
+            dialog.IsPrimaryButtonEnabled = !loading && checkedCount > 0;
+            candidateCountText.Text = choices.Count > 0 ? $"已选 {checkedCount} / {choices.Count}" : "0 款";
+            candidatesSection.Visibility = choices.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
 
         void ShowStatus(string message)
         {
             status.Text = message;
-            status.Visibility = Visibility.Visible;
+            statusBanner.Visibility = Visibility.Visible;
         }
 
         void AddCandidates(IEnumerable<GameLibraryEntry> games)
@@ -105,16 +230,74 @@ public sealed partial class GameLibraryPage
             foreach (var game in games.OrderBy(game => game.DisplayName, StringComparer.CurrentCultureIgnoreCase))
             {
                 if (choices.Any(choice => GameLibraryStore.SameEntry(choice.Game, game))) continue;
+                var rowContent = new Grid { ColumnSpacing = 8 };
+                rowContent.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                rowContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var titleStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+                titleStack.Children.Add(new TextBlock
+                {
+                    Text = game.DisplayName,
+                    FontSize = 12.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = LauncherPageTheme.Ink,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                if (!string.IsNullOrWhiteSpace(game.Target))
+                {
+                    titleStack.Children.Add(new TextBlock
+                    {
+                        Text = game.Platform is not null ? game.Platform : Path.GetFileName(game.Target),
+                        FontSize = 10.5,
+                        Foreground = LauncherPageTheme.MutedInk,
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    });
+                }
+                rowContent.Children.Add(titleStack);
+
+                var tag = new Border
+                {
+                    CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 5)),
+                    Padding = new Thickness(6, 1.5, 6, 1.5),
+                    Background = game.Platform is not null ? LauncherPageTheme.AccentTint : LauncherPageTheme.Card,
+                    BorderBrush = game.Platform is not null ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border,
+                    BorderThickness = new Thickness(1),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock
+                    {
+                        Text = game.Platform is null ? "本地" : ShortPlatformLabel(game.Platform),
+                        FontSize = 10,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = game.Platform is not null ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk
+                    }
+                };
+                Grid.SetColumn(tag, 1);
+                rowContent.Children.Add(tag);
+
                 var check = new CheckBox
                 {
                     IsChecked = true,
-                    Content = Body(game.Platform is null ? game.DisplayName : $"{game.DisplayName} · {game.Platform}")
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    MinWidth = 0,
+                    Padding = new Thickness(8, 0, 0, 0),
+                    Content = rowContent
                 };
                 check.Checked += (_, _) => UpdateConfirmation();
                 check.Unchecked += (_, _) => UpdateConfirmation();
                 choices.Add((game, check));
-                candidates.Children.Add(check);
+
+                candidates.Children.Add(new Border
+                {
+                    CornerRadius = btnRadius,
+                    Padding = new Thickness(10, 6, 10, 6),
+                    Background = LauncherPageTheme.Surface,
+                    BorderBrush = LauncherPageTheme.Border,
+                    BorderThickness = new Thickness(1),
+                    Child = check
+                });
             }
+            UpdateConfirmation();
         }
 
         async Task LoadCandidatesAsync(Func<Task> load)
@@ -223,34 +406,41 @@ public sealed partial class GameLibraryPage
 
     private static Button CreatePlatformTile(string platform, (string Label, string Icon, uint Background) design)
     {
+        var theme = SettingsService.Current.TileTheme;
         var color = Windows.UI.Color.FromArgb(255, (byte)(design.Background >> 16), (byte)(design.Background >> 8), (byte)design.Background);
         var icon = new Border
         {
-            Width = 32, Height = 32, CornerRadius = new CornerRadius(7), Background = new SolidColorBrush(color),
+            Width = 34, Height = 34,
+            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8)),
+            Background = new SolidColorBrush(color),
+            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(46, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
             Child = new Image
             {
-                Width = 20, Height = 20, IsHitTestVisible = false,
+                Width = 19, Height = 19, IsHitTestVisible = false,
                 Source = new SvgImageSource(new Uri($"ms-appx:///Assets/GameLibraryPlatforms/{design.Icon}.svg"))
             }
         };
         var button = new Button
         {
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center,
-            Padding = new Thickness(3, 5, 3, 4), MinHeight = 61,
-            Background = LauncherPageTheme.Surface,
+            Padding = new Thickness(4, 7, 4, 6), MinHeight = 64,
+            Background = LauncherPageTheme.Card,
             Foreground = LauncherPageTheme.Ink,
             BorderBrush = LauncherPageTheme.Border,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 8)),
+            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8)),
             Content = new StackPanel
             {
-                Spacing = 2,
+                Spacing = 4,
+                HorizontalAlignment = HorizontalAlignment.Center,
                 Children =
                 {
                     icon,
                     new TextBlock
                     {
-                        Text = design.Label, FontSize = 11, TextAlignment = TextAlignment.Center,
+                        Text = design.Label, FontSize = 11, FontWeight = FontWeights.Medium,
+                        TextAlignment = TextAlignment.Center,
                         Foreground = LauncherPageTheme.Ink,
                         TextTrimming = TextTrimming.CharacterEllipsis
                     }
@@ -296,10 +486,7 @@ public sealed partial class GameLibraryPage
     private void QueueScrape(IEnumerable<Models.GameLibraryEntry> games)
     {
         var batch = games.ToArray();
-        void Refresh() => DispatcherQueue.TryEnqueue(() =>
-        {
-            if (App.Main?.IsCurrentPage(this) == true) Reload();
-        });
+        void Refresh() => DispatcherQueue.TryEnqueue(OnScrapeUpdated);
         GameLibraryScraper.Enqueue(batch, Refresh);
         _ = PrimeLocalIconsAsync(batch, Refresh);
     }
@@ -316,25 +503,135 @@ public sealed partial class GameLibraryPage
 
     private async Task ScrapeManuallyAsync(Models.GameLibraryEntry game)
     {
-        var query = new TextBox { Header = "游戏名", Text = game.DisplayName };
-        if (await ShowDialogAsync("匹配资料与封面", query, "搜索") != ContentDialogResult.Primary || string.IsNullOrWhiteSpace(query.Text)) return;
+        var theme = SettingsService.Current.TileTheme;
+        var query = CreateDialogTextBox(game.DisplayName, "输入中文或英文游戏名…");
+        var searchBody = new StackPanel
+        {
+            Spacing = 10,
+            MinWidth = DialogContentWidth,
+            Children =
+            {
+                CreateDialogSectionCard(
+                    "搜索关键词",
+                    "将同时查询 Steam 商店与 Wikidata 资料库",
+                    "\uE721",
+                    CreateDialogLabeledField("游戏名称", query, "英文原名通常更精准"))
+            }
+        };
+        var searchDialog = new ContentDialog
+        {
+            Title = CreateDialogHeader("匹配资料与封面", game.DisplayName, "\uE721"),
+            Content = searchBody,
+            PrimaryButtonText = "搜索",
+            CloseButtonText = "取消"
+        };
+        if (await ShowDialogAsync(searchDialog) != ContentDialogResult.Primary || string.IsNullOrWhiteSpace(query.Text)) return;
         SetStatus("正在查询资料和封面…");
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             var entries = await GameLibraryScraper.SearchAsync(query.Text.Trim(), timeout.Token);
             if (entries.Count == 0) { SetStatus("未找到匹配的游戏。可以换一个游戏名，或从本地选择封面。"); return; }
-            var list = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 360 };
+
+            var thumbRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 6));
+            var pillRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 5));
+            var list = new ListView
+            {
+                SelectionMode = ListViewSelectionMode.Single,
+                MaxHeight = DialogMaxScrollHeight(196),
+                Padding = new Thickness(4)
+            };
             foreach (var entry in entries)
             {
-                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                var row = new Grid { ColumnSpacing = 10, Padding = new Thickness(2, 4, 2, 4) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                var thumbBox = new Grid { Width = 88, Height = 42, Background = LauncherPageTheme.Card };
+                thumbBox.Children.Add(new FontIcon
+                {
+                    Glyph = "\uE7FC",
+                    FontSize = 15,
+                    Foreground = LauncherPageTheme.MutedInk,
+                    Opacity = 0.65,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
                 if (entry.Image is not null)
-                    row.Children.Add(new Image { Source = new BitmapImage(entry.Image), Width = 96, Height = 45 });
-                row.Children.Add(Body($"{entry.Name}{(entry.Year is null ? "" : $" · {entry.Year}")} · {entry.Source}"));
+                    thumbBox.Children.Add(new Image { Source = new BitmapImage(entry.Image), Stretch = Stretch.UniformToFill });
+                row.Children.Add(new Border
+                {
+                    CornerRadius = thumbRadius,
+                    BorderBrush = LauncherPageTheme.Border,
+                    BorderThickness = new Thickness(1),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = thumbBox
+                });
+
+                var metaPills = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+                metaPills.Children.Add(new Border
+                {
+                    CornerRadius = pillRadius,
+                    Padding = new Thickness(6, 1.5, 6, 1.5),
+                    Background = entry.Source == "Steam" ? LauncherPageTheme.AccentTint : LauncherPageTheme.Card,
+                    BorderBrush = entry.Source == "Steam" ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border,
+                    BorderThickness = new Thickness(1),
+                    Child = new TextBlock
+                    {
+                        Text = entry.Source,
+                        FontSize = 10,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = entry.Source == "Steam" ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk
+                    }
+                });
+                if (!string.IsNullOrWhiteSpace(entry.Year))
+                {
+                    metaPills.Children.Add(new Border
+                    {
+                        CornerRadius = pillRadius,
+                        Padding = new Thickness(6, 1.5, 6, 1.5),
+                        Background = LauncherPageTheme.Card,
+                        BorderBrush = LauncherPageTheme.Border,
+                        BorderThickness = new Thickness(1),
+                        Child = new TextBlock { Text = entry.Year, FontSize = 10, Foreground = LauncherPageTheme.MutedInk }
+                    });
+                }
+
+                var infoCol = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+                infoCol.Children.Add(new TextBlock
+                {
+                    Text = entry.Name,
+                    FontSize = 13,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = LauncherPageTheme.Ink,
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxLines = 2,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                infoCol.Children.Add(metaPills);
+                Grid.SetColumn(infoCol, 1);
+                row.Children.Add(infoCol);
                 list.Items.Add(row);
             }
             list.SelectedIndex = 0;
-            if (await ShowDialogAsync("选择匹配结果", list, "应用") != ContentDialogResult.Primary || list.SelectedIndex < 0)
+
+            var pickerHost = new Border
+            {
+                MinWidth = DialogContentWidth,
+                CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 10)),
+                Background = LauncherPageTheme.Surface,
+                BorderBrush = LauncherPageTheme.Border,
+                BorderThickness = new Thickness(1),
+                Child = list
+            };
+            var pickerDialog = new ContentDialog
+            {
+                Title = CreateDialogHeader("选择匹配结果", $"找到 {entries.Count} 条候选资料 · 应用后更新封面、壁纸与简介", "\uE8FD"),
+                Content = pickerHost,
+                PrimaryButtonText = "应用",
+                CloseButtonText = "取消"
+            };
+            if (await ShowDialogAsync(pickerDialog) != ContentDialogResult.Primary || list.SelectedIndex < 0)
             { SetStatus(null); return; }
             using var applyTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             var matched = await GameLibraryScraper.SaveAsync(game, entries[list.SelectedIndex], applyTimeout.Token);

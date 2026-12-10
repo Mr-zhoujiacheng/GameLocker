@@ -142,6 +142,9 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
                 <!-- ========== 窗口 ========== -->
@@ -538,6 +541,37 @@
                         </Grid>
                     </StackPanel>
                 </Border>
+
+                <!-- ========== 主页猫娘 ========== -->
+                <StackPanel x:Name="MascotSection" Orientation="Horizontal" Spacing="10" Margin="0,6,0,0">
+                    <Border Width="28" Height="28" CornerRadius="8" Background="{StaticResource LauncherPageAccentTint}"
+                            BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE771;" FontSize="14" Foreground="{StaticResource LauncherPageAccent}"/>
+                    </Border>
+                    <TextBlock Text="主页猫娘" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                </StackPanel>
+
+                <!-- 猫娘衣橱（换装自定义） -->
+                <Button x:Name="MascotWardrobeCard" Style="{StaticResource SettingRowStyle}" Click="OnMascotWardrobeClick" Background="{StaticResource LauncherPageCard}">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Border Width="40" Height="40" CornerRadius="10" Background="{StaticResource LauncherPageAccentTint}" BorderThickness="1"
+                                BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center" Padding="2">
+                            <Image x:Name="MascotPreviewThumb" Stretch="Uniform"/>
+                        </Border>
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Text="猫娘衣橱 · 装扮与品牌限定" FontSize="15" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="MascotWardrobeDesc" Text="长按主页猫娘 2 秒也可直接进入换装" FontSize="11.5"
+                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                        <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="13" VerticalAlignment="Center"
+                                  Foreground="{StaticResource LauncherPageMutedInk}"/>
+                    </Grid>
+                </Button>
             </Grid>
         </ScrollViewer>
 

@@ -34,10 +34,11 @@ internal sealed class MonitorShared : IDisposable
     private const int OffOutputOriginalFps = 1536;
     private const int OffSampling = 1544;
     private const int OffPanelDemandUntil = 1552;
-    private const int Magic = 0x4D4F4E34; // "MON4"
+    private const int OffCpuPower = 1560; // double 助手读到的 CPU 封装功耗（Intel RAPL / AMD SMU，NaN=不可用）
+    private const int Magic = 0x4D4F4E35; // "MON5"
 
     [Flags]
-    internal enum Sampling { Frames = 1, CpuTemperature = 2, GpuTemperature = 4, Background = 8 }
+    internal enum Sampling { Frames = 1, CpuTemperature = 2, GpuTemperature = 4, Background = 8, CpuPower = 16 }
 
     private const long FreshMs = 3000;
 
@@ -65,6 +66,7 @@ internal sealed class MonitorShared : IDisposable
             view.Write(OffSampling, 0);
             view.Write(OffPanelDemandUntil, 0L);
             view.Write(OffOriginalFps, double.NaN);
+            view.Write(OffCpuPower, double.NaN);
             return shared;
         }
         catch
@@ -131,7 +133,7 @@ internal sealed class MonitorShared : IDisposable
     }
 
     /// <summary>助手：发布一帧统计数据（含心跳时间，主进程据此判断助手是否存活）</summary>
-    public void Publish(double fps, double frameMs, double[] history, double cpuTemp, double gpuTemp, int targetPid, double originalFps, bool frameGenerationDetected, int outputPid = 0, double outputFps = double.NaN, double outputOriginalFps = double.NaN)
+    public void Publish(double fps, double frameMs, double[] history, double cpuTemp, double gpuTemp, int targetPid, double originalFps, bool frameGenerationDetected, int outputPid = 0, double outputFps = double.NaN, double outputOriginalFps = double.NaN, double cpuPower = double.NaN)
     {
         try
         {
@@ -147,6 +149,7 @@ internal sealed class MonitorShared : IDisposable
             _view.Write(OffFrameMs, frameMs);
             _view.Write(OffCpuTemp, cpuTemp);
             _view.Write(OffGpuTemp, gpuTemp);
+            _view.Write(OffCpuPower, cpuPower);
             var count = Math.Min(history.Length, HistoryCapacity);
             _view.Write(OffCount, count);
             for (var i = 0; i < count; i++)
@@ -158,7 +161,7 @@ internal sealed class MonitorShared : IDisposable
     }
 
     /// <summary>主进程：读一帧统计数据；助手未运行/无数据/正在写入时返回 false</summary>
-    public bool TryRead(out double fps, out double frameMs, out double[] history, out double cpuTemp, out double gpuTemp, out double originalFps, out bool frameGenerationDetected)
+    public bool TryRead(out double fps, out double frameMs, out double[] history, out double cpuTemp, out double gpuTemp, out double originalFps, out bool frameGenerationDetected, out double cpuPower)
     {
         fps = 0;
         originalFps = double.NaN;
@@ -166,6 +169,7 @@ internal sealed class MonitorShared : IDisposable
         frameMs = 0;
         cpuTemp = double.NaN;
         gpuTemp = double.NaN;
+        cpuPower = double.NaN;
         history = [];
         try
         {
@@ -183,6 +187,7 @@ internal sealed class MonitorShared : IDisposable
             var ms = _view.ReadDouble(OffFrameMs);
             var temp = _view.ReadDouble(OffCpuTemp);
             var gtemp = _view.ReadDouble(OffGpuTemp);
+            var cpwr = _view.ReadDouble(OffCpuPower);
             if (_view.ReadInt32(OffSeq) != seq1) return false; // 读取期间被写入，丢弃
             var sameTarget = samplePid == ReadTargetPid();
             frameGenerationDetected = sameTarget && generated;
@@ -191,6 +196,7 @@ internal sealed class MonitorShared : IDisposable
             frameMs = sameTarget ? ms : 0;
             cpuTemp = temp;
             gpuTemp = gtemp;
+            cpuPower = cpwr;
             history = sameTarget ? values : [];
             return true;
         }

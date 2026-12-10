@@ -148,8 +148,13 @@ public sealed partial class MainPage : Page
         // 即使拿到焦点也不能再画系统焦点框，否则会同时出现两个框
         FocusRing.Attach(this);
         MascotTrack.SizeChanged += (_, _) => PositionMascot();
+        Mascot.WardrobeRequested += OnMascotWardrobeRequested;
 
-        Unloaded += (_, _) => { if (ReferenceEquals(Current, this)) Current = null; };
+        Unloaded += (_, _) =>
+        {
+            MascotWardrobeService.AppearanceChanged -= OnMascotAppearanceChanged;
+            if (ReferenceEquals(Current, this)) Current = null;
+        };
         HookStatusBubbles(); // 顶栏状态图标：单击快捷动作，长按进系统设置
         // 已读时间持久化：重启后仍能提示"上次打开通知中心之后到达"的通知；
         // 从未打开过时按"最近一天"起算，避免历史旧通知也亮绿点
@@ -158,6 +163,8 @@ public sealed partial class MainPage : Page
 
         Loaded += async (_, _) =>
         {
+            MascotWardrobeService.AppearanceChanged -= OnMascotAppearanceChanged;
+            MascotWardrobeService.AppearanceChanged += OnMascotAppearanceChanged;
             UpdateHomeHintLayout();
             ApplyDrawerWidth(); // 全屏/居中模式下抽屉按窗口宽度比例收窄并居中（须在首次重排之前生效）
             LayoutTiles();
@@ -957,7 +964,9 @@ public sealed partial class MainPage : Page
         SystemMediaService.StateChanged += OnMusicStateChanged;
         SyncMediaConsumers();
         RefreshMusicState();
+        Mascot.SyncFromSettings();
         Mascot.SetPageActive(!_moving);
+        PositionMascot();
         UpdateClock();
         _clockTimer.Start();
         // 图片组小组件：定时轮播当前图片，换图时只刷新磁贴内容不重建
@@ -2041,6 +2050,20 @@ public sealed partial class MainPage : Page
         PositionHomeMascot();
     }
 
+    private void OnMascotWardrobeRequested()
+    {
+        App.Main?.NavigateSettings(typeof(MascotWardrobePage));
+    }
+
+    private void OnMascotAppearanceChanged()
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            PositionMascot();
+            UpdateHomeHintLayout();
+        });
+    }
+
     private void PositionHomeMascot()
     {
         if (_placedTiles.Count == 0 || _pageAnimating)
@@ -2062,13 +2085,23 @@ public sealed partial class MainPage : Page
             MascotLayer.Visibility = Visibility.Collapsed;
             return;
         }
-        // In the sprite, row 52 meets the tile edge, with only the fingers below it.
-        const double gripLine = 52;
+
+        const double size = Controls.PixelMascot.BaseDipSize;
+        if (Math.Abs(MascotLayer.Width - size) > 0.5)
+        {
+            MascotLayer.Width = size;
+            MascotLayer.Height = size;
+            Mascot.Width = size;
+            Mascot.Height = size;
+        }
+
+        // 坐姿基线（约 74.5% 高度）紧贴第一块磁贴上沿，双腿自然垂落在磁贴前方
+        double seatLine = size * Controls.PixelMascot.SeatLineRatio;
         var anchor = TileHost.TransformToVisual(MascotTrack)
             .TransformPoint(new Windows.Foundation.Point(Canvas.GetLeft(tile), Canvas.GetTop(tile)));
         if (!double.IsFinite(anchor.X) || !double.IsFinite(anchor.Y)) return;
-        double left = anchor.X + (Math.Min(tile.Width, 104) - MascotLayer.Width) / 2;
-        double top = anchor.Y - gripLine;
+        double left = anchor.X + (Math.Min(tile.Width, 108) - MascotLayer.Width) / 2;
+        double top = anchor.Y - seatLine;
         MascotLayer.Margin = new Thickness(Math.Max(0, Math.Round(left)), Math.Round(top), 0, 0);
         _firstTileEdgeY = anchor.Y;
         Mascot.SetDragBounds(MascotLayer.Margin.Left, MascotTrack.ActualWidth);

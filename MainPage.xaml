@@ -255,17 +255,17 @@
             </Border>
         </Grid>
 
-        <!-- The overlay spans both rows so the mascot's hands can cross the tile edge. -->
+        <!-- The overlay spans both rows so the sitting mascot's legs can dangle over the tile edge. -->
         <Grid x:Name="MascotSpacer" Grid.Row="0" Height="84" IsHitTestVisible="False"/>
         <Grid x:Name="MascotTrack" Grid.Row="0" Grid.RowSpan="2">
-            <Grid x:Name="MascotLayer" Width="96" Height="60"
+            <Grid x:Name="MascotLayer" Width="104" Height="104"
                   HorizontalAlignment="Left" VerticalAlignment="Top"
                   Visibility="Collapsed">
                 <Grid.RenderTransform>
                     <!-- 被提示条挡住时整只往下缩，只留耳朵尖；遮挡消失再冒出来（见 UpdateMascotDuck） -->
                     <TranslateTransform x:Name="MascotDuckSlide"/>
                 </Grid.RenderTransform>
-                <ctl:PixelMascot x:Name="Mascot" Width="96" Height="60" HorizontalAlignment="Left" VerticalAlignment="Bottom"/>
+                <ctl:PixelMascot x:Name="Mascot" Width="104" Height="104" HorizontalAlignment="Left" VerticalAlignment="Bottom"/>
             </Grid>
         </Grid>
 

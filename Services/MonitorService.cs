@@ -1954,7 +1954,8 @@ public static class MonitorService
     }
 
     /// <summary>
-    /// GPU 温度（℃）：按所选显卡厂商直接路由 NVML / ADL2(PMLog→ODN→OD5) / IGCL(传感器→PowerTelemetry)；
+    /// GPU 温度（℃）：按所选显卡厂商路由 NVML / ADL / IGCL。
+    /// AMD 缺少可匹配的 ADL 温度时，按所选显卡 LUID 回退 WDDM。
     /// Intel 核显驱动无温度时回退 MSI WMI 或 HWiNFO CPU GT。
     /// </summary>
     private static double ReadGpuTemp()
@@ -1984,7 +1985,20 @@ public static class MonitorService
             return vendor is > 0 and < 130 ? vendor : HwInfoGtTemperature.Read();
         }
         if (_gpuVendorId == 0x1002)
-            return ReadAdlTemp();
+        {
+            var adapterKey = _gpuAdapterKey;
+            var hardware = _dxgiHardware;
+            var adapter = hardware.Find(gpu => gpu.AdapterKey == adapterKey);
+            if (adapter.VendorId != 0x1002) return double.NaN;
+
+            // ADL 遥测使用首个可读索引，只有单块 AMD 卡时才能确定归属。
+            if (hardware.Count(gpu => gpu.VendorId == 0x1002) == 1)
+            {
+                var temperature = ReadAdlSnapshot().TempC;
+                if (!double.IsNaN(temperature)) return temperature;
+            }
+            return ReadKmtTemp(adapter);
+        }
 
         return double.NaN;
     }
@@ -2144,7 +2158,29 @@ public static class MonitorService
         return mhz is > 0 and < 6000 ? mhz : double.NaN;
     }
 
-    /// <summary>WDDM 适配器性能数据（仅用于诊断输出；Power 单位不是瓦特）</summary>
+    /// <summary>按所选适配器 LUID 读取 WDDM 主传感器温度（0.1℃ → ℃）。</summary>
+    private static double ReadKmtTemp(HardwareGpu adapter)
+    {
+        if (adapter.LuidLow == 0 && adapter.LuidHigh == 0) return double.NaN;
+        try
+        {
+            var open = new KMT_OPEN_FROM_LUID { LuidLow = adapter.LuidLow, LuidHigh = adapter.LuidHigh };
+            if (D3DKMTOpenAdapterFromLuid(ref open) != 0 || open.hAdapter == 0) return double.NaN;
+            try
+            {
+                var (ret, perf) = QueryAdapterPerf(open.hAdapter);
+                return ret == 0 && perf.Temperature is > 0 and < 1500 ? perf.Temperature / 10.0 : double.NaN;
+            }
+            finally
+            {
+                var close = new KMT_CLOSE_ADAPTER { hAdapter = open.hAdapter };
+                D3DKMTCloseAdapter(ref close);
+            }
+        }
+        catch { return double.NaN; }
+    }
+
+    /// <summary>WDDM 适配器性能数据。Power 以 0.1% 为单位。</summary>
     private static (int ret, KMT_ADAPTER_PERF perf) QueryAdapterPerf(uint adapter)
     {
         var size = Marshal.SizeOf<KMT_ADAPTER_PERF>();
@@ -2529,10 +2565,11 @@ public static class MonitorService
                 return (sup != 0, val);
             }
 
-            // 1=GFXCLK(MHz), 8=TEMP_EDGE(℃), 9=TEMP_HOTSPOT(℃), 19=ACTIVITY_GFX(%), 23=ASIC_POWER(W), 73=BOARD_POWER(W)
+            // ADL_PMLOG_SENSORS：8=TEMP_EDGE，27=TEMP_HOTSPOT，28=TEMP_GFX。
             var clkS = ReadSensor(1);
             var edgeS = ReadSensor(8);
-            var hotS = ReadSensor(9);
+            var gfxS = ReadSensor(28);
+            var hotS = ReadSensor(27);
             var actS = ReadSensor(19);
             var asicP = ReadSensor(23);
             var boardP = ReadSensor(73);
@@ -2545,6 +2582,7 @@ public static class MonitorService
                 return c is > 0 and < 150 ? c : double.NaN;
             }
             var temp = ParseTemp(edgeS);
+            if (double.IsNaN(temp)) temp = ParseTemp(gfxS);
             if (double.IsNaN(temp)) temp = ParseTemp(hotS);
 
             double ParsePower((bool Ok, int Val) s)
@@ -2672,9 +2710,6 @@ public static class MonitorService
 
     /// <summary>AMD 核心频率（MHz）</summary>
     private static double ReadAdlClock() => ReadAdlSnapshot().ClockMhz;
-
-    /// <summary>AMD 核心温度（℃）</summary>
-    private static double ReadAdlTemp() => ReadAdlSnapshot().TempC;
 
     /// <summary>AMD 整卡/核心功耗（W）</summary>
     private static double ReadAdlPower() => ReadAdlSnapshot().PowerW;

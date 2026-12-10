@@ -193,7 +193,7 @@ public sealed partial class GameLibraryPage
         if (SearchBarHost is not null)
         {
             SearchBarHost.CornerRadius = new CornerRadius(panelRadius);
-            SearchBarHost.Background = BuildOpaqueThemedPopupBrush(SettingsService.Current);
+            SearchBarHost.Background = LauncherPageTheme.CreateOpaquePopupBrush(SettingsService.Current);
             SearchBarHost.BorderBrush = LauncherPageTheme.AccentBorder;
             SearchBox.Foreground = LauncherPageTheme.Ink;
             SearchBox.FontFamily = hintFont;
@@ -345,34 +345,6 @@ public sealed partial class GameLibraryPage
         };
     }
 
-    private static LinearGradientBrush BuildOpaqueThemedPopupBrush(AppSettings settings)
-    {
-        var palette = LauncherAppearance.HomeHints(settings);
-        var light = LauncherAppearance.UsesLightPages(settings.TileTheme);
-        var backdrop = settings.GlassEffect || settings.TileTheme == TileTheme.NeonCyber
-            ? LauncherAppearance.GlassTint(settings)
-            : LauncherAppearance.BackgroundColor(settings);
-        var topBase = palette.Top.A < 255
-            ? LauncherAppearance.CompositeLayer(palette.Top, backdrop)
-            : palette.Top;
-        var bottomBase = palette.Bottom.A < 255
-            ? LauncherAppearance.CompositeLayer(palette.Bottom, backdrop)
-            : palette.Bottom;
-        var modalBottom = light
-            ? LauncherAppearance.CompositeLayer(Color.FromArgb(0x82, topBase.R, topBase.G, topBase.B), bottomBase)
-            : bottomBase;
-        return new LinearGradientBrush
-        {
-            StartPoint = new Point(0, 0),
-            EndPoint = settings.TileTheme == TileTheme.NeonCyber ? new Point(0.65, 1) : new Point(0, 1),
-            GradientStops =
-            {
-                new GradientStop { Offset = 0, Color = Color.FromArgb(255, topBase.R, topBase.G, topBase.B) },
-                new GradientStop { Offset = 1, Color = Color.FromArgb(255, modalBottom.R, modalBottom.G, modalBottom.B) }
-            }
-        };
-    }
-
     /// <summary>
     /// 统一为游戏卡包内的所有 ContentDialog 弹窗应用当前软件主题：
     /// 100% 实体不透明底板（玻璃模式下也完全不透底）、主题外框装饰、圆角/字体/按钮样式、
@@ -383,32 +355,8 @@ public sealed partial class GameLibraryPage
         var settings = SettingsService.Current;
         var theme = settings.TileTheme;
         var light = LauncherAppearance.UsesLightPages(theme);
-        var popupRadius = LauncherPageTheme.PopupRadius(theme);
-        var buttonRadius = GameThemeVisuals.PanelCornerRadius(theme, 8);
-        var headingFont = GameThemeVisuals.HeadingFont(theme);
-        var hintFont = GameThemeVisuals.HintFont(theme);
-        var opaqueBg = BuildOpaqueThemedPopupBrush(settings);
-        var borderBrush = theme is TileTheme.Cyberpunk or TileTheme.BlackGold
-            ? LauncherPageTheme.AccentBorder
-            : LauncherPageTheme.Border;
-
-        dialog.RequestedTheme = light ? ElementTheme.Light : ElementTheme.Dark;
-        dialog.Background = opaqueBg;
-        dialog.Foreground = LauncherPageTheme.Ink;
-        dialog.BorderBrush = borderBrush;
-        dialog.BorderThickness = new Thickness(1);
-        dialog.CornerRadius = new CornerRadius(popupRadius);
-
-        dialog.Resources["ContentDialogBackground"] = opaqueBg;
-        dialog.Resources["ContentDialogTopOverlay"] = ClearBrush;
-        dialog.Resources["ContentDialogBorderBrush"] = borderBrush;
-        dialog.Resources["ContentDialogSeparatorBorderBrush"] = ClearBrush;
-        dialog.Resources["ContentDialogSeparatorThickness"] = new Thickness(0);
-        dialog.Resources["ContentDialogForeground"] = LauncherPageTheme.Ink;
-        dialog.Resources["OverlayCornerRadius"] = new CornerRadius(popupRadius);
-        dialog.Resources["ControlCornerRadius"] = new CornerRadius(buttonRadius);
+        LauncherPageTheme.ApplyContentDialogChrome(dialog, settings);
         dialog.Resources["ContentDialogPadding"] = new Thickness(20, 18, 20, 0);
-        dialog.Resources["ContentDialogSmokeFill"] = new SolidColorBrush(Color.FromArgb(0xB8, 6, 8, 12));
 
         var viewportWidth = XamlRoot?.Size.Width > 0 ? XamlRoot.Size.Width : 480.0;
         var minDialogWidth = Math.Clamp(viewportWidth - 40, 300, 380);
@@ -636,7 +584,7 @@ public sealed partial class GameLibraryPage
         {
             var settings = SettingsService.Current;
             var theme = settings.TileTheme;
-            var opaqueBg = BuildOpaqueThemedPopupBrush(settings);
+            var opaqueBg = LauncherPageTheme.CreateOpaquePopupBrush(settings);
 
             var bgElement = FindDialogBackgroundElement(sender);
             if (bgElement is null) return;

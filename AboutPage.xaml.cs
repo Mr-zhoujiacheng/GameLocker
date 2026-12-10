@@ -1,5 +1,7 @@
+using GameLocker.Controls;
 using GameLocker.Services;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -29,6 +31,9 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
 
     /// <summary>正在导入或导出全量数据，防止重复触发</summary>
     private bool _dataBusy;
+    private ContentDialog? _dataDialog;
+    private ContentDialogResult? _dataDialogOverrideResult;
+    internal bool IsDataDialogOpen => _dataDialog is not null;
 
     private static readonly SolidColorBrush CursorBrush = LauncherPageTheme.Accent;
     private static readonly SolidColorBrush ClearBrush =
@@ -164,6 +169,7 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
     {
         base.OnNavigatedFrom(e);
         _ready = false;
+        _dataDialog?.Hide();
         _downloadWatch?.Stop();
     }
 
@@ -173,6 +179,13 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
     {
         if (!_ready) return;
         ConsumedBack = false;
+
+        if (_dataDialog is { } dataDialog)
+        {
+            ConsumedBack = true;
+            HandleDataDialogGamepad(dataDialog, buttons);
+            return;
+        }
 
         if (RedeemOverlay.Visibility == Visibility.Visible)
         {
@@ -431,7 +444,7 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         UpdateSub.Text = "更新失败：" + error;
     }
 
-    /// <summary>点击顶部 GameLocker 标识卡右侧「兑换礼品」按钮：打开原生主题融合的神秘礼品兑换浮层</summary>
+    /// <summary>打开神秘礼品兑换浮层。</summary>
     private void OnRedeemClick(object sender, RoutedEventArgs e)
     {
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
@@ -549,20 +562,165 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
     /// <summary>点击卡片主体或手柄按 A 时提供导出/导入二选一弹窗</summary>
     private async Task ShowDataBackupChoiceAsync()
     {
-        if (_dataBusy || XamlRoot is null) return;
+        if (_dataBusy || IsDataDialogOpen || XamlRoot is null) return;
+        var hints = new GamepadHintBar
+        {
+            TouchMode = true,
+            CapsuleChips = true,
+            UseLauncherTheme = true,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Hints = "A:导入|X:导出|B:关闭"
+        };
+        hints.ApplyPanelStyle(SettingsService.Current.TileTheme, popup: true);
         var dlg = new ContentDialog
         {
             XamlRoot = XamlRoot,
             Title = "导入导出数据",
-            Content = "可将当前所有设置、主页磁贴、底栏、游戏库、图标与壁纸打包导出，换设备后直接一键导入还原。",
-            PrimaryButtonText = "导出全部数据",
-            SecondaryButtonText = "导入备份数据",
-            CloseButtonText = "取消",
-            DefaultButton = ContentDialogButton.Primary
+            Content = hints
         };
-        var res = await dlg.ShowAsync();
-        if (res == ContentDialogResult.Primary) await ExportAllDataAsync();
-        else if (res == ContentDialogResult.Secondary) await ImportAllDataAsync();
+        dlg.Resources["ContentDialogMinHeight"] = 0d;
+        dlg.Resources["ContentDialogMinWidth"] = 280d;
+        dlg.Resources["ContentDialogMaxWidth"] = 320d;
+        hints.HintTapped += key => HandleDataDialogGamepad(dlg, GamepadHintBar.ToGamepadButtons(key));
+        dlg.PreviewKeyDown += OnDataChoiceKeyDown;
+        var res = await ShowDataDialogAsync(dlg);
+        if (res == ContentDialogResult.Primary) await ImportAllDataAsync();
+        else if (res == ContentDialogResult.Secondary) await ExportAllDataAsync();
+    }
+
+    private void OnDataChoiceKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (sender is not ContentDialog dialog) return;
+        var buttons = e.Key switch
+        {
+            VirtualKey.Enter or VirtualKey.A => GamepadButtons.A,
+            VirtualKey.X => GamepadButtons.X,
+            VirtualKey.Escape or VirtualKey.B => GamepadButtons.B,
+            _ => GamepadButtons.None
+        };
+        if (buttons == GamepadButtons.None) return;
+        e.Handled = true;
+        HandleDataDialogGamepad(dialog, buttons);
+    }
+
+    private async Task<ContentDialogResult> ShowDataDialogAsync(ContentDialog dialog)
+    {
+        var settings = SettingsService.Current;
+        var theme = settings.TileTheme;
+        LauncherPageTheme.ApplyContentDialogChrome(dialog, settings);
+        dialog.Title = new TextBlock
+        {
+            Text = (string)dialog.Title,
+            FontFamily = GameThemeVisuals.HeadingFont(theme),
+            FontSize = 20,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Ink,
+            TextWrapping = TextWrapping.Wrap
+        };
+        if (dialog.Content is string text)
+        {
+            dialog.Content = new TextBlock
+            {
+                Text = text,
+                FontFamily = GameThemeVisuals.HintFont(theme),
+                Foreground = LauncherPageTheme.Ink,
+                TextWrapping = TextWrapping.Wrap
+            };
+            dialog.Opened += OnDataDialogOpened;
+        }
+
+        var resources = dialog.Resources;
+        resources["ContentDialogPadding"] = new Thickness(16, 16, 16, 16);
+        resources["ButtonBackground"] = LauncherPageTheme.Surface;
+        resources["ButtonBackgroundPointerOver"] = LauncherPageTheme.AccentTint;
+        resources["ButtonBackgroundPressed"] = LauncherPageTheme.AccentTint;
+        resources["ButtonForeground"] = LauncherPageTheme.Ink;
+        resources["ButtonForegroundPointerOver"] = LauncherPageTheme.Ink;
+        resources["ButtonForegroundPressed"] = LauncherPageTheme.Ink;
+        resources["ButtonBorderBrush"] = LauncherPageTheme.Border;
+        resources["ButtonBorderBrushPointerOver"] = LauncherPageTheme.AccentBorder;
+        resources["ButtonBorderBrushPressed"] = LauncherPageTheme.Accent;
+        resources["AccentButtonBackground"] = LauncherPageTheme.Accent;
+        resources["AccentButtonBackgroundPointerOver"] = AccentState(Windows.UI.Color.FromArgb(0x18, 255, 255, 255));
+        resources["AccentButtonBackgroundPressed"] = AccentState(Windows.UI.Color.FromArgb(0x20, 0, 0, 0));
+        resources["AccentButtonForeground"] = LauncherPageTheme.OnAccent;
+        resources["AccentButtonForegroundPointerOver"] = LauncherPageTheme.OnAccent;
+        resources["AccentButtonForegroundPressed"] = LauncherPageTheme.OnAccent;
+        _dataDialog = dialog;
+        _dataDialogOverrideResult = null;
+        _glow?.Hide();
+        try
+        {
+            var result = await dialog.ShowAsync();
+            return _ready ? _dataDialogOverrideResult ?? result : ContentDialogResult.None;
+        }
+        finally
+        {
+            dialog.Opened -= OnDataDialogOpened;
+            dialog.PreviewKeyDown -= OnDataChoiceKeyDown;
+            _dataDialog = null;
+            _dataDialogOverrideResult = null;
+            if (_ready) UpdateCursor(_index);
+        }
+
+        static SolidColorBrush AccentState(Windows.UI.Color overlay)
+        {
+            var color = LauncherAppearance.CompositeLayer(overlay, LauncherPageTheme.Accent.Color);
+            return new SolidColorBrush(LauncherAppearance.EnsureTextContrast(color, LauncherPageTheme.OnAccent.Color));
+        }
+    }
+
+    private static void OnDataDialogOpened(ContentDialog dialog, ContentDialogOpenedEventArgs args)
+    {
+        foreach (var button in FindDataDialogButtons(dialog))
+        {
+            var (key, label) = button.Name switch
+            {
+                "PrimaryButton" => ("A", dialog.PrimaryButtonText),
+                "SecondaryButton" => ("X", dialog.SecondaryButtonText),
+                "CloseButton" => ("B", dialog.CloseButtonText),
+                _ => ("", "")
+            };
+            if (string.IsNullOrEmpty(label)) continue;
+
+            var badge = new GamepadHintBar { TouchMode = true, UseLauncherTheme = true, Hints = key };
+            badge.ApplyPanelStyle(SettingsService.Current.TileTheme, popup: true);
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, IsHitTestVisible = false };
+            row.Children.Add(badge);
+            row.Children.Add(new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+            button.Padding = new Thickness(6, 4, 6, 4);
+            button.Content = row;
+            AutomationProperties.SetName(button, label);
+            AutomationProperties.SetAcceleratorKey(button, key);
+        }
+    }
+
+    private static IEnumerable<Button> FindDataDialogButtons(DependencyObject root)
+    {
+        if (root is Button button)
+        {
+            yield return button;
+            yield break;
+        }
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            foreach (var child in FindDataDialogButtons(VisualTreeHelper.GetChild(root, i)))
+                yield return child;
+        }
+    }
+
+    private void HandleDataDialogGamepad(ContentDialog dialog, GamepadButtons buttons)
+    {
+        if (!ReferenceEquals(_dataDialog, dialog) || _dataDialogOverrideResult is not null) return;
+        var choice = dialog.Content is GamepadHintBar;
+        if (buttons.HasFlag(GamepadButtons.B) || buttons.HasFlag(GamepadButtons.View))
+            _dataDialogOverrideResult = ContentDialogResult.None;
+        else if (buttons.HasFlag(GamepadButtons.A) && dialog.IsPrimaryButtonEnabled && (choice || !string.IsNullOrEmpty(dialog.PrimaryButtonText)))
+            _dataDialogOverrideResult = ContentDialogResult.Primary;
+        else if (buttons.HasFlag(GamepadButtons.X) && dialog.IsSecondaryButtonEnabled && (choice || !string.IsNullOrEmpty(dialog.SecondaryButtonText)))
+            _dataDialogOverrideResult = ContentDialogResult.Secondary;
+        else return;
+        dialog.Hide();
     }
 
     private async Task ExportAllDataAsync()
@@ -637,7 +795,7 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
                     CloseButtonText = "取消",
                     DefaultButton = ContentDialogButton.Primary
                 };
-                if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+                if (await ShowDataDialogAsync(confirm) != ContentDialogResult.Primary) return;
             }
 
             DataBackupSub.Text = "正在导入并恢复数据…";
@@ -662,7 +820,7 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
                     CloseButtonText = "稍后重启",
                     DefaultButton = ContentDialogButton.Primary
                 };
-                if (await restartDlg.ShowAsync() == ContentDialogResult.Primary)
+                if (await ShowDataDialogAsync(restartDlg) == ContentDialogResult.Primary)
                     AppDataTransferService.RestartApplication();
             }
         }

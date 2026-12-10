@@ -157,6 +157,54 @@ internal static class LauncherPageTheme
         GameThemeVisuals.ApplyPopupFrame(panel, settings.TileTheme);
     }
 
+    internal static void ApplyContentDialogChrome(ContentDialog dialog, AppSettings settings)
+    {
+        var theme = settings.TileTheme;
+        var background = CreateOpaquePopupBrush(settings);
+        var border = theme is TileTheme.Cyberpunk or TileTheme.BlackGold ? AccentBorder : Border;
+        var radius = new CornerRadius(PopupRadius(theme));
+        var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+
+        dialog.RequestedTheme = PageElementTheme(settings);
+        dialog.Background = background;
+        dialog.Foreground = Ink;
+        dialog.BorderBrush = border;
+        dialog.BorderThickness = new Thickness(1);
+        dialog.CornerRadius = radius;
+        dialog.Resources["ContentDialogBackground"] = background;
+        dialog.Resources["ContentDialogTopOverlay"] = clear;
+        dialog.Resources["ContentDialogBorderBrush"] = border;
+        dialog.Resources["ContentDialogSeparatorBorderBrush"] = clear;
+        dialog.Resources["ContentDialogSeparatorThickness"] = new Thickness(0);
+        dialog.Resources["ContentDialogForeground"] = Ink;
+        dialog.Resources["OverlayCornerRadius"] = radius;
+        dialog.Resources["ControlCornerRadius"] = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8));
+        dialog.Resources["ContentDialogSmokeFill"] = new SolidColorBrush(Color.FromArgb(0xB8, 6, 8, 12));
+    }
+
+    internal static LinearGradientBrush CreateOpaquePopupBrush(AppSettings settings)
+    {
+        var palette = LauncherAppearance.HomeHints(settings);
+        var backdrop = settings.GlassEffect || settings.TileTheme == TileTheme.NeonCyber
+            ? LauncherAppearance.GlassTint(settings)
+            : LauncherAppearance.BackgroundColor(settings);
+        var top = LauncherAppearance.CompositeLayer(palette.Top, backdrop);
+        var bottom = LauncherAppearance.CompositeLayer(palette.Bottom, backdrop);
+        if (LauncherAppearance.UsesLightPages(settings.TileTheme))
+            bottom = LauncherAppearance.CompositeLayer(WithAlpha(top, 0x82), bottom);
+
+        return new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = settings.TileTheme == TileTheme.NeonCyber ? new Point(0.65, 1) : new Point(0, 1),
+            GradientStops =
+            {
+                new GradientStop { Offset = 0, Color = WithAlpha(top, 255) },
+                new GradientStop { Offset = 1, Color = WithAlpha(bottom, 255) }
+            }
+        };
+    }
+
     internal static void ApplyPopupWindow(Window window, Grid root, Microsoft.UI.Xaml.Controls.Border? panel,
         ref AlwaysActiveAcrylicBackdrop? acrylic)
     {

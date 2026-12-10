@@ -20,7 +20,7 @@
             <Setter Property="IsTabStop" Value="False"/>
         </Style>
 
-        <!-- 顶部 GameLocker 标识卡右侧精致「兑换礼品」胶囊按钮（自定义模板避免系统灰底） -->
+        <!-- 顶部 GameLocker 标识卡右侧的兑换按钮 -->
         <Style x:Key="HeroRedeemPillStyle" TargetType="Button">
             <Setter Property="Height" Value="34"/>
             <Setter Property="Padding" Value="14,0"/>
@@ -263,7 +263,7 @@
         <ScrollViewer x:Name="ContentScroll" Grid.Row="1" Padding="20,8,20,10" VerticalScrollBarVisibility="Hidden">
             <StackPanel x:Name="ContentStack" Spacing="10">
 
-                <!-- 软件标识卡：左侧品牌信息 + 右侧轻盈精致的「兑换礼品」胶囊 -->
+                <!-- 软件标识卡：左侧品牌信息，右侧兑换按钮 -->
                 <Border CornerRadius="14" BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
                         Padding="16,14" Background="{StaticResource LauncherPageCard}">
                     <Grid ColumnSpacing="14">
@@ -286,7 +286,7 @@
                         </StackPanel>
 
                         <Button x:Name="RedeemButton" Grid.Column="2" Style="{StaticResource HeroRedeemPillStyle}"
-                                Click="OnRedeemClick" ToolTipService.ToolTip="输入兑换码领取神秘礼品">
+                                Click="OnRedeemClick" AutomationProperties.Name="兑换" ToolTipService.ToolTip="输入兑换码领取神秘礼品">
                             <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
                                 <!-- 清晰矢量礼盒图标 -->
                                 <Viewbox Width="14" Height="14" VerticalAlignment="Center">
@@ -296,7 +296,7 @@
                                               Data="M4,11 H20 V20 A2,2 0 0,1 18,22 H6 A2,2 0 0,1 4,20 Z M3,7 H21 V11 H3 Z M12,7 V22 M12,7 C12,4.2 9.8,2.5 8,3.2 C6.6,3.8 6.8,6.2 9.2,7 M12,7 C12,4.2 14.2,2.5 16,3.2 C17.4,3.8 17.2,6.2 14.8,7"/>
                                     </Canvas>
                                 </Viewbox>
-                                <TextBlock Text="兑换礼品" FontSize="12.5" FontWeight="SemiBold"
+                                <TextBlock Text="兑换" FontSize="12.5" FontWeight="SemiBold"
                                            Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>

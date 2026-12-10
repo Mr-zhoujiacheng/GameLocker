@@ -3121,8 +3121,6 @@ public sealed partial class GameLibraryPage : Page
         }
     }
 
-    internal bool IsInDetailView => _game is not null;
-
     private uint? _hintPressPointerId;
     private Point _hintPressOrigin;
 
@@ -3173,7 +3171,7 @@ public sealed partial class GameLibraryPage : Page
         if (DetailHintContent is not null) DetailHintContent.Opacity = 1.0;
     }
 
-    internal void GoBack()
+    private void GoBack()
     {
         if (TryCloseOpenComboBox()) return;
         if (_dialog is not null) { _dialog.Hide(); return; }

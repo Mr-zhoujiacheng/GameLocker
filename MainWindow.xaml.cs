@@ -1409,14 +1409,16 @@ public sealed partial class MainWindow : Window
             : new Windows.Graphics.PointInt32(target.X - size.Width, target.Y);
     }
 
-    /// <summary>显示窗口前调用：目标位取停靠位 _homePos，把窗口移到其屏外起点，等待 Activated 滑入；
-    /// 呼出仓库或动画开关关闭时直接摆到目标位</summary>
-    private void PrepareSummon()
+    private bool CanAnimateSummon => SettingsService.Current.SummonAnimation
+        && (!_inGameLibrary || new Windows.UI.ViewManagement.UISettings().AnimationsEnabled);
+
+    /// <summary>显示窗口前先摆到滑入起点；打断卡包滑出时，从窗口当前位置滑回。</summary>
+    private void PrepareSummon(Windows.Graphics.PointInt32? resumeFrom)
     {
         StopMoveAnimation();
         var size = AppWindow.Size;
         _summonTarget = _homePos;
-        if (_inGameLibrary || !SettingsService.Current.SummonAnimation)
+        if (!CanAnimateSummon)
         {
             MoveWindowTo(_summonTarget);
             _summonPending = false;
@@ -1424,7 +1426,7 @@ public sealed partial class MainWindow : Window
         }
         // 动画期间也保持软件置顶，避免下沿与任务栏交换层级。
         SetAlwaysOnTop(true);
-        _summonStart = OffscreenPos(_summonTarget, size);
+        _summonStart = resumeFrom ?? OffscreenPos(_summonTarget, size);
         MoveWindowTo(_summonStart);
         _summonPending = true;
     }
@@ -1573,11 +1575,18 @@ public sealed partial class MainWindow : Window
 
     private void ShowFromTrayCore()
     {
-        if (_shown && LosslessScalingService.ActiveOptiSession is not null
+        if (!_inGameLibrary && _shown && LosslessScalingService.ActiveOptiSession is not null
             && IsWindowVisibleForLaunch(_hwnd) && !IsIconic(_hwnd))
         {
             if (!_animating && !_summonPending) BringToForeground();
             return;
+        }
+        Windows.Graphics.PointInt32? resumeFrom = null;
+        if (_inGameLibrary)
+        {
+            if (_animating && IsWindowVisibleForLaunch(_hwnd)) resumeFrom = AppWindow.Position;
+            _dismissingGameLibrary = false;
+            GameLibraryFrame.IsHitTestVisible = true;
         }
         // 开始菜单模式：底栏此时已创建，重新按底栏上沿收一次高度（启动时底栏还没建）
         GamePresence.Refresh();
@@ -1596,7 +1605,7 @@ public sealed partial class MainWindow : Window
         (Root.Content as MainPage)?.CancelPendingLaunch();
         (Root.Content as MainPage)?.SetBackground(false);
         _edgeGesture?.SetStripVisible(false);
-        PrepareSummon();
+        PrepareSummon(resumeFrom);
         Activate();
         // ShowWindow/抢前台可能让系统用旧位置（停靠位）先合成一帧，造成"先闪一下再滑入"。
         // 这里在同一轮 UI 线程里把窗口复位到屏外起点，保证第一帧就在屏幕外。
@@ -1962,6 +1971,8 @@ public sealed partial class MainWindow : Window
     internal void HideToTray(bool animate)
     {
         if (_exiting) return;
+        // 卡包正在滑出时，重复收起继续使用原来的动画和完成回调。
+        if (_inGameLibrary && !_shown && _animating && animate) return;
         // 开始菜单模式：底栏跟启动器绑定，启动器收起时底栏一起自动隐藏
         DockHost.CollapseWithLauncher();
         // 立刻停手柄路由：一旦决定隐藏，滑出动画期间就不该再响应手柄
@@ -1975,28 +1986,29 @@ public sealed partial class MainWindow : Window
         StopMoveAnimation();
         (Root.Content as MainPage)?.SetBackground(true);
         SetGamepadRouting(false);
-        if (!animate || !SettingsService.Current.SummonAnimation || wasAnimating)
+        if (!animate || !CanAnimateSummon || (wasAnimating && !_inGameLibrary))
         {
-            AppWindow.Hide();
-            _captureOrder.Detach(_hwnd);
-            PowerModeService.SetEfficiencyMode(true); // 完全隐藏后进入效率模式，降低常驻功耗
-            ReleaseTaskbar();
-            _edgeGesture?.SetStripVisible(true); // 窗口隐藏后恢复边缘条，任意前台都能触摸呼出
+            CompleteHideToTray();
             return;
         }
         var target = AppWindow.Position;
         var size = AppWindow.Size;
-        var off = OffscreenPos(target, size);
+        var off = OffscreenPos(_inGameLibrary ? _homePos : target, size);
         // 滑出期间同样保持层级，完全隐藏后停止维护。
         AnimateMove(target, off, 260, easeOut: false, () =>
         {
-            if (_shown) return;
-            AppWindow.Hide();
-            _captureOrder.Detach(_hwnd);
-            PowerModeService.SetEfficiencyMode(true); // 完全隐藏后进入效率模式，降低常驻功耗
-            ReleaseTaskbar();
-            _edgeGesture?.SetStripVisible(true);
+            if (!_shown) CompleteHideToTray();
         });
+    }
+
+    private void CompleteHideToTray()
+    {
+        AppWindow.Hide();
+        _captureOrder.Detach(_hwnd);
+        PowerModeService.SetEfficiencyMode(true);
+        ReleaseTaskbar();
+        if (_dismissingGameLibrary) SetGameLibraryActive(false);
+        _edgeGesture?.SetStripVisible(true);
     }
 
     /// <summary>底栏窗口的物理上沿；底栏不可见时返回 0（调用方回退到工作区边缘）。</summary>
@@ -2188,6 +2200,7 @@ public sealed partial class MainWindow : Window
         var s = SettingsService.Current;
         var useGlass = LauncherPageTheme.ApplyWindowGlass(this, s, ref _acrylic);
         LauncherPageTheme.Apply(LauncherFrame, s, useGlass);
+        OnScreenKeyboard.ApplyTheme(s);
         GameLibraryFrame.RequestedTheme = LauncherFrame.RequestedTheme;
         GameThemeVisuals.ApplyFrame(GameLibraryFrame, s);
         foreach (var overlay in new[] { TrainerChoiceOverlay, OptiOverlay, OptiManualOverlay, SaveRestoreOverlay })
@@ -2480,7 +2493,8 @@ public sealed partial class MainWindow : Window
         // 入队后输入归属可能已变化，执行前再确认一次。
         if (!OwnsPageGamepadInput) return;
 
-        var overlay = _saveRestoreInput is not null || _trainerChoiceOpen || _optiOpen || _optiManualOpen;
+        var overlay = _saveRestoreInput is not null || _trainerChoiceOpen || _optiOpen || _optiManualOpen
+            || Root.Content is AboutPage { IsDataDialogOpen: true };
         var cue = IsCapturingNow() && !overlay ? null : DefaultCue(buttons);
         // 开关由实际切换结果反馈；其余主页 A、移动/返回仍立即发声。
         if (!overlay && buttons.HasFlag(GamepadButtons.A) && Root.Content is MainPage home && home.IsToggleSelected)
@@ -2799,11 +2813,10 @@ public sealed partial class MainWindow : Window
 
     private bool WindowSwipeBlocked => IsHomeEditing || Root.Content is MainPage { IsMascotPointerCaptured: true };
 
-    /// <summary>所有设置子页（顶部已有返回按钮）及游戏库详情各卡片（防止与卡片内滑动冲突）禁用下滑返回。</summary>
+    /// <summary>设置子页和游戏卡包禁用下滑返回，让竖向滑动留给页面滚动。</summary>
     private bool SwipeDownBackBlocked =>
         Root.Content is ISettingsGamepad and not SettingsPage
-        || Root.Content is AddItemPage or WidgetPage
-        || Root.Content is GameLibraryPage { IsInDetailView: true };
+        || Root.Content is AddItemPage or WidgetPage or GameLibraryPage;
 
     private bool SuppressWindowSwipe(PointerRoutedEventArgs e)
     {
@@ -2906,7 +2919,7 @@ public sealed partial class MainWindow : Window
             Minimize();
         }
         // 向下滑（竖直向下、横向偏移小）→ 返回上一级。全屏停靠时"向下"即呼出方向，不会与上面的反向滑冲突
-        // 起点在已滚动的内容里，或处于设置子页/游戏详情卡片时不再触发下滑返回
+        // 已滚动的内容、设置子页和游戏卡包保留页面手势。
         else if (_gameSwipeSource == IntPtr.Zero && !_swipeFromScroll && !SwipeDownBackBlocked && fast && dy > 120 && Math.Abs(dx) < 80
             && Environment.TickCount64 - Math.Max(_backAt, _dismissAt) > 600)
         {
@@ -2960,7 +2973,6 @@ public sealed partial class MainWindow : Window
     private void BackOneLevel()
     {
         if (Root.Content is MainPage) HideToTray();
-        else if (Root.Content is GameLibraryPage library) library.GoBack();
         else if (Root.CanGoBack) Root.GoBack();
     }
 

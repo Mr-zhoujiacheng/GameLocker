@@ -10,6 +10,7 @@ namespace GameLocker;
 public sealed partial class MainWindow
 {
     private bool _gameLibrarySideConflict;
+    private bool _dismissingGameLibrary;
     private Frame Root => _inGameLibrary ? GameLibraryFrame : LauncherFrame;
 
     private DockSide LauncherDockSideForLibrary => SettingsService.Current.StartMenuMode
@@ -69,8 +70,8 @@ public sealed partial class MainWindow
     internal void SummonGameLibrary()
     {
         if (_exiting || !SettingsService.Current.GameLibraryEnabled || IsCapturingNow()) return;
+        if (_inGameLibrary && _shown && IsLauncherForeground) return;
         var foregroundBeforeSummon = LaunchService.Foreground;
-        var freshSummon = !_inGameLibrary || !_shown || !IsLauncherForeground;
         if (!_inGameLibrary)
         {
             if (!GameLibraryFrame.NavigateToType(typeof(GameLibraryPage), null, new FrameNavigationOptions
@@ -80,16 +81,17 @@ public sealed partial class MainWindow
             })) return;
             SetGameLibraryActive(true);
         }
-        if (freshSummon && GameLibraryFrame.Content is GameLibraryPage page)
+        if (GameLibraryFrame.Content is GameLibraryPage page)
             page.PrepareForSummon(foregroundBeforeSummon);
         ShowFromTray();
     }
 
     internal void DismissGameLibrary(GameLibraryPage page)
     {
-        if (_exiting || !IsCurrentPage(page)) return;
-        HideToTray(animate: false);
-        SetGameLibraryActive(false);
+        if (_exiting || !_shown || !IsCurrentPage(page)) return;
+        _dismissingGameLibrary = true;
+        GameLibraryFrame.IsHitTestVisible = false;
+        HideToTray();
     }
 
     private void SetGameLibraryActive(bool active)
@@ -97,7 +99,9 @@ public sealed partial class MainWindow
         if (_inGameLibrary == active) return;
         StopMoveAnimation();
         _summonPending = false;
+        _dismissingGameLibrary = false;
         _inGameLibrary = active;
+        GameLibraryFrame.IsHitTestVisible = true;
         LauncherFrame.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
         GameLibraryFrame.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         ResetPageInput();
@@ -106,8 +110,13 @@ public sealed partial class MainWindow
         {
             (LauncherFrame.Content as MainPage)?.SetBackground(true);
             _restoreFullscreenAfterGameLibrary = _fullscreen;
-            if (_fullscreen) ToggleFullscreen();
-            else ApplySidebarLayout();
+            _preparingSummon = CanAnimateSummon;
+            try
+            {
+                if (_fullscreen) ToggleFullscreen();
+                else ApplySidebarLayout();
+            }
+            finally { _preparingSummon = false; }
         }
         else
         {

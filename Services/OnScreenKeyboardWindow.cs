@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using GameLocker.Models;
+using Windows.UI;
 
 namespace GameLocker.Services;
 
@@ -16,7 +18,7 @@ internal enum KeyboardMode
 /// 因为窗口带 WS_EX_NOACTIVATE，点按键不会夺走前台应用的焦点，
 /// 字符通过 SendInput(KEYEVENTF_UNICODE) 直接落到当前前台应用里。
 /// </summary>
-internal sealed class OnScreenKeyboardWindow : IDisposable
+internal sealed partial class OnScreenKeyboardWindow : IDisposable
 {
     private const string ClassName = "GameLockerOnScreenKeyboard";
     private const int WS_POPUP = unchecked((int)0x80000000);
@@ -33,8 +35,11 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
     private const int WM_LBUTTONDOWN = 0x0201;
     private const int WM_LBUTTONUP = 0x0202;
     private const int WM_MOUSEMOVE = 0x0200;
+    private const int WM_MOUSELEAVE = 0x02A3;
     private const int WM_MOUSEWHEEL = 0x020A;
     private const int WM_RBUTTONUP = 0x0205;
+    private const int WM_CAPTURECHANGED = 0x0215;
+    private const int WM_CANCELMODE = 0x001F;
     private const int WM_DPICHANGED = 0x02E0;
     private const int WM_DESTROY = 0x0002;
     private const int LWA_ALPHA = 0x00000002;
@@ -43,9 +48,16 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOACTIVATE = 0x0010;
     private const int DT_CENTER = 0x0001;
+    private const int DT_RIGHT = 0x0002;
     private const int DT_VCENTER = 0x0004;
     private const int DT_SINGLELINE = 0x0020;
+    private const int DT_NOPREFIX = 0x0800;
+    private const int DT_END_ELLIPSIS = 0x8000;
     private const int TRANSPARENT = 1;
+    private const int NULL_BRUSH = 5;
+    private const int NULL_PEN = 8;
+    private const int SYSTEM_FONT = 13;
+    private const int RGN_AND = 1;
     private const uint GRADIENT_FILL_RECT_V = 0;
     private const int MONITOR_DEFAULTTONEAREST = 2;
     private const int TopmostTimerId = 1;
@@ -95,21 +107,19 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
     private IntPtr _memDc;
     private IntPtr _memBitmap;
     private IntPtr _oldBitmap;
-    private IntPtr _fontKey;
-    private IntPtr _fontSmall;
-    private IntPtr _bgBrush;
-    private IntPtr _colBrush;
-    private IntPtr _shadowBrush;    // 键帽投影
-    private IntPtr _keySideBrush;   // 键帽侧壁（深色基座）
-    private IntPtr _highlightPen;   // 键帽顶部受光的高光细线
-    private IntPtr _iconPen;
-
     private readonly List<KeyDef> _keys = [];
+    private readonly List<(string Label, int Top)> _keyGroups = [];
+    private readonly KeyDef _closeKey = new() { Action = KeyAction.Close };
     private int _scrollY;        // 整体滚动偏移（内容放不下时才生效）
     private int _contentH;       // 全部按键内容高度
     private int _viewH;          // 可用高度
 
     private KeyDef? _pressed;
+    private KeyDef? _hovered;
+    private int _pressedCandidate = -1;
+    private int _hoveredCandidate = -1;
+    private bool _pointerDown;
+    private bool _trackingLeave;
     private bool _dragging;
     private POINT _dragStart;
     private int _dragLastY;
@@ -138,7 +148,15 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
     private long _nineTapAt;
     private List<string> _candidates = [];        // 当前候选
     private readonly List<(RECT Rect, string Text)> _candHits = []; // 候选按钮命中区
-    private int _headerH;                         // 表头高度（含候选行）
+    private int _keysTop;
+
+    private int Pad => Px(13);
+    private int HeaderHeight => Px(39);
+    private int CompositionHeight => Px(23);
+    private int CandidateTop => Pad + HeaderHeight + CompositionHeight;
+    private int CandidateHeight => Px(37);
+    private int GroupTitleHeight => Px(21);
+    private int Px(double value) => (int)Math.Round(value * _scale);
 
     public bool IsVisible => _visible;
 
@@ -234,6 +252,7 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
     public void Show()
     {
         if (_hwnd == IntPtr.Zero) return;
+        ApplyTheme(SettingsService.Current);
         Reposition();
         ShowWindow(_hwnd, SW_SHOWNOACTIVATE);
         SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -247,6 +266,8 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
     public void Hide()
     {
         if (_hwnd == IntPtr.Zero) return;
+        CancelPointer();
+        _trackingLeave = false;
         KillTimer(_hwnd, TopmostTimerId);
         ShowWindow(_hwnd, SW_HIDE);
         _visible = false;
@@ -255,6 +276,7 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
     public void Dispose()
     {
         DestroyResources();
+        DestroyBackBuffer();
         KeyboardClickSound.Close();
         if (_hwnd != IntPtr.Zero)
         {
@@ -270,14 +292,18 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
     /// <summary>按当前显示器与 DPI 重算窗口位置与列/键布局：整屏高，可盖住任务栏</summary>
     private void Reposition()
     {
+        CancelPointer();
         // 键盘要盖住任务栏（含自动隐藏的任务栏），因此按显示器整屏定位，不再让出任务栏那一条；
         // 顶置顺序由 Show 里的定时器持续压回最前
         var mon = GetMonitorRect();
 
+        var previousScale = _scale;
         _scale = Math.Max(1.0, GetDpiForWindow(_hwnd) / 96.0);
+        if (previousScale != _scale) DestroyResources();
         var s = _scale;
 
-        _width = (int)Math.Round(Math.Clamp((mon.Right - mon.Left) * 0.23, 330 * s, 430 * s));
+        var monitorWidth = Math.Max(1, mon.Right - mon.Left);
+        _width = Math.Min(monitorWidth, (int)Math.Round(Math.Clamp(monitorWidth * 0.23, 330 * s, 430 * s)));
         _height = Math.Max(1, mon.Bottom - mon.Top);
         var x = _dockRight ? mon.Right - _width : mon.Left;
         x = Math.Clamp(x, mon.Left, mon.Right - _width);
@@ -299,45 +325,43 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
         return GetWorkArea();
     }
 
-    /// <summary>
-    /// 生成按键：字母每行 5 键（a–y 共 5 行，末行 z + 中/Aa/⌫/✕）→ 数字与标点 4×4 → 功能键一行 4 个。
-    /// 行高按可用高度自适应（30~62），内容放不下时整体上下滚动。
-    /// </summary>
+    /// <summary>输入状态栏固定在顶部，键区按行适配可用高度，紧凑屏幕允许滚动。</summary>
     private void LayoutKeys()
     {
-        var s = _scale;
-        var pad = (int)Math.Round(10 * s);
-        var hintH = HintHeight();
-        // 候选行高度始终预留：切换中英文时按键位置和整体高度都保持不变
-        _headerH = hintH + CandBarHeight() + (int)Math.Round(6 * s);
-        var rowGap = (int)Math.Round(6 * s);
-        var blockGap = (int)Math.Round(10 * s);
-        var colGap = (int)Math.Round(5 * s);
+        var pad = Pad;
+        var rowGap = Px(5);
+        var blockGap = Px(8);
+        var colGap = Px(6);
+        _keysTop = CandidateTop + CandidateHeight + Px(9);
+        _viewH = Math.Max(0, _height - _keysTop - Px(16));
+        _closeKey.Rect = Box(_width - pad - Px(33), pad + Px(3), Px(33), Px(33));
 
-        const int letterCols = 5;   // 字母每行 5 键
-        const int letterRows = 6;   // a–y 占 5 行，末行是 z + 4 个功能键
-        const int digitRows = 4;    // 数字标点 4 行 × 4 列
-        const int funcRows = 1;     // 功能键一行 4 个
-        var rows = letterRows + digitRows + funcRows;
-
-        var top = pad + _headerH;
-        _viewH = _height - pad - top;
-        if (_mode == KeyboardMode.NineKey)
-        {
-            LayoutNineKey(pad, top, rowGap, blockGap, colGap);
-            return;
-        }
-
-        var keyH = Math.Clamp((_viewH - (rows - 1) * rowGap - 2 * blockGap) / rows,
-            (int)Math.Round(30 * s), (int)Math.Round(62 * s));
-
-        _contentH = rows * keyH + (rows - 1) * rowGap + 2 * blockGap;
+        var nineKey = _mode == KeyboardMode.NineKey;
+        var rows = nineKey ? 5 : 11;
+        const int groupCount = 3;
+        var spacing = (rows - groupCount) * rowGap + groupCount * GroupTitleHeight + (groupCount - 1) * blockGap;
+        var keyH = Math.Clamp((_viewH - spacing) / rows, Px(nineKey ? 43 : 29), Px(nineKey ? 112 : 64));
+        _contentH = rows * keyH + spacing;
         _scrollY = Math.Clamp(_scrollY, 0, Math.Max(0, _contentH - _viewH));
-
         _keys.Clear();
-        var y = top - _scrollY;
+        _keyGroups.Clear();
+        _hovered = null;
+        _hoveredCandidate = -1;
+        var y = _keysTop - _scrollY;
+
+        if (nineKey) LayoutNineKey(pad, y, keyH, rowGap, blockGap, colGap);
+        else LayoutFullKeys(pad, y, keyH, rowGap, blockGap, colGap);
+        BuildCandidateRects(pad, colGap);
+    }
+
+    private void LayoutFullKeys(int pad, int y, int keyH, int rowGap, int blockGap, int colGap)
+    {
+        const int letterCols = 5;   // 字母每行 5 键
+        const int letterRows = 6;
+        const int digitRows = 4;    // 数字标点 4 行 × 4 列
 
         // ---- 字母：前 5 行 a–y（或 QWERTY 顺序的前 25 个），每行 5 键 ----
+        BeginKeyGroup("字母", ref y);
         var letters = _qwerty ? "qwertyuiopasdfghjklzxcvbnm" : "abcdefghijklmnopqrstuvwxyz";
         var letterW = (_width - pad * 2 - (letterCols - 1) * colGap) / letterCols;
         for (var row = 0; row < letterRows - 1; row++)
@@ -351,21 +375,20 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
             y += keyH + rowGap;
         }
 
-        // ---- 末行：第 26 个字母后面接 中 / Aa / 退格 / 关闭（正好 5 键） ----
+        // ---- 末行：第 26 个字母、输入切换和加宽的退格键 ----
         var lastRow = new[]
         {
             new KeyDef { Label = letters[25].ToString(), Character = letters[25], Action = KeyAction.Insert },
             new KeyDef { Label = "中", Action = KeyAction.Chinese },
-            new KeyDef { Label = "Aa", Action = KeyAction.Caps },
-            new KeyDef { Label = "←", Action = KeyAction.Backspace },
-            new KeyDef { Label = "×", Action = KeyAction.Close }
+            new KeyDef { Label = "Aa", Action = KeyAction.Caps }
         };
-        var lastX = pad + (letterCols - lastRow.Length) * (letterW + colGap) / 2;
         for (var i = 0; i < lastRow.Length; i++)
-            AddKey(lastRow[i], lastX + i * (letterW + colGap), y, letterW, keyH);
-        y += keyH + rowGap + blockGap;
+            AddKey(lastRow[i], pad + i * (letterW + colGap), y, letterW, keyH);
+        AddKey(new KeyDef { Action = KeyAction.Backspace }, pad + 3 * (letterW + colGap), y, 2 * letterW + colGap, keyH);
+        y += keyH + blockGap;
 
         // ---- 数字与标点：4 列 × 4 行；右下角是 Fn 切换键，可换成 Ins/Home/方向等功能键 ----
+        BeginKeyGroup(_fnPad ? "扩展功能键" : "数字与符号", ref y);
         var digitW = (_width - pad * 2 - 3 * colGap) / 4;
         for (var i = 0; i < 4 * digitRows; i++)
         {
@@ -389,41 +412,16 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
             }
             AddKey(key, pad + col * (digitW + colGap), y + row * (keyH + rowGap), digitW, keyH);
         }
-        y += digitRows * (keyH + rowGap) + blockGap;
-
-        // ---- 功能键：一行 4 个（关闭已移到字母末行） ----
-        var funcCols = 4;
-        var funcW = (_width - pad * 2 - (funcCols - 1) * colGap) / funcCols;
-        var funcs = new[]
-        {
-            new KeyDef { Label = "空格", Action = KeyAction.Space },
-            new KeyDef { Label = "回车", Action = KeyAction.Enter },
-            new KeyDef { Label = "Tab", Action = KeyAction.Tab },
-            new KeyDef { Label = "Esc", Action = KeyAction.Escape }
-        };
-        for (var i = 0; i < funcs.Length; i++)
-            AddKey(funcs[i], pad + i * (funcW + colGap), y, funcW, keyH);
-
-        BuildCandidateRects(pad, colGap);
+        y += digitRows * keyH + (digitRows - 1) * rowGap + blockGap;
+        LayoutEditingKeys(pad, y, keyH, colGap);
     }
 
     /// <summary>
-    /// 九键布局：3×3 数字字母键（2 abc … 9 wxyz）+ 中/Aa/退格/关闭 + 功能键一行。
-    /// 只去掉字母键区，数字键本身就是 3×3，不再重复铺数字标点块。
+    /// 九键布局：3×3 数字字母键、输入控制和编辑键。
     /// </summary>
-    private void LayoutNineKey(int pad, int top, int rowGap, int blockGap, int colGap)
+    private void LayoutNineKey(int pad, int y, int keyH, int rowGap, int blockGap, int colGap)
     {
-        var s = _scale;
-        const int gridRows = 3;
-        var rows = gridRows + 2;   // 九键 + 控制行 + 功能行
-        var keyH = Math.Clamp((_viewH - (rows - 1) * rowGap - blockGap) / rows,
-            (int)Math.Round(56 * s), (int)Math.Round(120 * s));
-
-        _contentH = rows * keyH + (rows - 1) * rowGap + blockGap;
-        _scrollY = Math.Clamp(_scrollY, 0, Math.Max(0, _contentH - _viewH));
-
-        _keys.Clear();
-        var y = top - _scrollY;
+        BeginKeyGroup("数字键盘", ref y);
         var w = _width - pad * 2;
         var keyW = (w - 2 * colGap) / 3;
 
@@ -451,22 +449,20 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
                 Action = letters.Length > 0 ? KeyAction.NineDigit : KeyAction.Insert
             }, pad + i % 3 * (keyW + colGap), y + i / 3 * (keyH + rowGap), keyW, keyH);
         }
-        y += gridRows * (keyH + rowGap) + blockGap;
+        y += 3 * keyH + 2 * rowGap + blockGap;
 
-        // 控制行：中 / Aa / 退格 / 关闭（九键没有字母键，z 那格换成这排）
-        var ctrl = new[]
-        {
-            new KeyDef { Label = "中", Action = KeyAction.Chinese },
-            new KeyDef { Label = "Aa", Action = KeyAction.Caps },
-            new KeyDef { Label = "←", Action = KeyAction.Backspace },
-            new KeyDef { Label = "×", Action = KeyAction.Close }
-        };
+        BeginKeyGroup("输入控制", ref y);
         var ctrlW = (w - 3 * colGap) / 4;
-        for (var i = 0; i < ctrl.Length; i++)
-            AddKey(ctrl[i], pad + i * (ctrlW + colGap), y, ctrlW, keyH);
-        y += keyH + rowGap + blockGap;
+        AddKey(new KeyDef { Label = "中", Action = KeyAction.Chinese }, pad, y, ctrlW, keyH);
+        AddKey(new KeyDef { Label = "Aa", Action = KeyAction.Caps }, pad + ctrlW + colGap, y, ctrlW, keyH);
+        AddKey(new KeyDef { Action = KeyAction.Backspace }, pad + 2 * (ctrlW + colGap), y, 2 * ctrlW + colGap, keyH);
+        y += keyH + blockGap;
+        LayoutEditingKeys(pad, y, keyH, colGap);
+    }
 
-        // 功能行：空格 / 回车 / Tab / Esc
+    private void LayoutEditingKeys(int pad, int y, int keyH, int colGap)
+    {
+        BeginKeyGroup("编辑键", ref y);
         var funcs = new[]
         {
             new KeyDef { Label = "空格", Action = KeyAction.Space },
@@ -474,24 +470,23 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
             new KeyDef { Label = "Tab", Action = KeyAction.Tab },
             new KeyDef { Label = "Esc", Action = KeyAction.Escape }
         };
-        var funcW = (w - 3 * colGap) / 4;
+        var funcW = (_width - 2 * pad - 3 * colGap) / 4;
         for (var i = 0; i < funcs.Length; i++)
             AddKey(funcs[i], pad + i * (funcW + colGap), y, funcW, keyH);
 
-        BuildCandidateRects(pad, colGap);
+    }
+
+    private void BeginKeyGroup(string label, ref int y)
+    {
+        _keyGroups.Add((label, y));
+        y += GroupTitleHeight;
     }
 
     private void AddKey(KeyDef key, int left, int top, int width, int height)
     {
-        key.Rect = new RECT { Left = left, Top = top, Right = left + width, Bottom = top + height };
+        key.Rect = Box(left, top, width, height);
         _keys.Add(key);
     }
-
-    /// <summary>顶部提示行高度</summary>
-    private int HintHeight() => (int)Math.Round(24 * _scale);
-
-    /// <summary>候选行高度（矮一些，候选字横排点按）</summary>
-    private int CandBarHeight() => (int)Math.Round(32 * _scale);
 
     /// <summary>按当前候选数把一行候选均分到窗口宽度，生成可点击命中区</summary>
     private void BuildCandidateRects(int pad, int gap)
@@ -500,306 +495,63 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
         if (!_chinese || _candidates.Count == 0) return;
 
         // 候选行紧贴在提示行下方，尽量靠近按键
-        var top = pad + HintHeight();
-        var height = CandBarHeight();
+        pad += Px(4);
+        var top = CandidateTop + Px(4);
+        var height = CandidateHeight - Px(8);
         // 窄条时最多显示几个候选：每个候选（最多两个字）按 46 像素起算，保证点得准
-        var maxFit = Math.Max(3, (_width - pad * 2 + gap) / ((int)Math.Round(46 * _scale) + gap));
+        var maxFit = Math.Max(1, (_width - pad * 2 + gap) / (Px(46) + gap));
         var n = Math.Min(_candidates.Count, maxFit);
         var itemW = (_width - pad * 2 - (n - 1) * gap) / n;
         for (var i = 0; i < n; i++)
         {
             var left = pad + i * (itemW + gap);
-            _candHits.Add((new RECT { Left = left, Top = top, Right = left + itemW, Bottom = top + height },
-                _candidates[i]));
+            _candHits.Add((Box(left, top, itemW, height), _candidates[i]));
         }
-    }
-
-    // ---- 绘制 ----
-
-    private void RecreateBackBuffer()
-    {
-        if (_memDc != IntPtr.Zero)
-        {
-            if (_oldBitmap != IntPtr.Zero) SelectObject(_memDc, _oldBitmap);
-            if (_memBitmap != IntPtr.Zero) DeleteObject(_memBitmap);
-            DeleteDC(_memDc);
-            _memDc = IntPtr.Zero;
-            _memBitmap = IntPtr.Zero;
-            _oldBitmap = IntPtr.Zero;
-        }
-        var screen = GetDC(IntPtr.Zero);
-        _memDc = CreateCompatibleDC(screen);
-        _memBitmap = CreateCompatibleBitmap(screen, _width, _height);
-        _oldBitmap = SelectObject(_memDc, _memBitmap);
-        ReleaseDC(IntPtr.Zero, screen);
-    }
-
-    private void EnsureResources()
-    {
-        if (_fontKey != IntPtr.Zero) return;
-        var s = _scale;
-        _fontKey = CreateFontW(-(int)Math.Round(20 * s), 0, 0, 0, 500, 0, 0, 0,
-            (uint)FontCharSet.Unicode, 0, 0, 0, 0, "Microsoft YaHei UI");
-        _fontSmall = CreateFontW(-(int)Math.Round(12 * s), 0, 0, 0, 400, 0, 0, 0,
-            (uint)FontCharSet.Unicode, 0, 0, 0, 0, "Microsoft YaHei UI");
-
-        _bgBrush = CreateSolidBrush(Rgb(22, 22, 26));
-        _colBrush = CreateSolidBrush(Rgb(38, 38, 44));
-        _shadowBrush = CreateSolidBrush(Rgb(0, 0, 0));
-        _keySideBrush = CreateSolidBrush(Rgb(16, 16, 20));
-        _highlightPen = CreatePen(0, 1, Rgb(132, 132, 150));
-        // 退格箭头 / 关闭叉号直接用线条画，任何 DPI 下都清楚
-        _iconPen = CreatePen(0, Math.Max(2, (int)Math.Round(2 * s)), Rgb(236, 236, 240));
-    }
-
-    private void DestroyResources()
-    {
-        foreach (var h in new[] { _fontKey, _fontSmall, _bgBrush, _colBrush, _shadowBrush, _keySideBrush, _highlightPen, _iconPen })
-            if (h != IntPtr.Zero) DeleteObject(h);
-        _fontKey = _fontSmall = IntPtr.Zero;
-        _bgBrush = _colBrush = _shadowBrush = _keySideBrush = _highlightPen = _iconPen = IntPtr.Zero;
-    }
-
-    private void Render()
-    {
-        if (_hwnd == IntPtr.Zero || _memDc == IntPtr.Zero) return;
-        EnsureResources();
-        var s = _scale;
-        var pad = (int)Math.Round(10 * s);
-        var header = _headerH;
-        var hintH = HintHeight();
-
-        var full = new RECT { Left = 0, Top = 0, Right = _width, Bottom = _height };
-        FillRect(_memDc, ref full, _bgBrush);
-
-        // 顶部提示 + 关闭提示
-        SelectObject(_memDc, _fontSmall);
-        SetBkMode(_memDc, TRANSPARENT);
-        SetTextColor(_memDc, Rgb(150, 150, 160));
-        var tip = new RECT { Left = pad, Top = pad, Right = _width - pad, Bottom = pad + hintH };
-        var tipText = !_chinese
-            ? "点目标应用后直接打字"
-            : _pinyin.Length > 0
-                ? _pinyin.ToString()
-                : _mode switch
-                {
-                    KeyboardMode.Wubi => "五笔输入",
-                    KeyboardMode.NineKey => "九键拼音",
-                    _ => "拼音输入"
-                };
-        DrawTextW(_memDc, tipText, -1, ref tip, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-
-        // 中文模式：一行候选字，点一下就把该字注入前台应用
-        for (var i = 0; i < _candHits.Count; i++)
-        {
-            var (rect, text) = _candHits[i];
-            var face = DrawKeycap(rect, false, false);
-            SelectObject(_memDc, _fontKey);
-            SetTextColor(_memDc, Rgb(236, 236, 240));
-            DrawTextW(_memDc, text, -1, ref face, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        }
-
-        // 按键：统一绘制（滚动偏移已在布局阶段扣掉），裁到按键区
-        var clip = new RECT
-        {
-            Left = pad,
-            Top = pad + header,
-            Right = _width - pad,
-            Bottom = _height - pad
-        };
-        var saved = SaveDC(_memDc);
-        IntersectClipRect(_memDc, clip.Left, clip.Top, clip.Right, clip.Bottom);
-
-        foreach (var k in _keys)
-        {
-            if (k.Rect.Bottom < clip.Top || k.Rect.Top > clip.Bottom) continue;
-            var pressed = ReferenceEquals(k, _pressed);
-            var active = pressed
-                || (k.Action == KeyAction.Chinese && _chinese)
-                || (k.Action == KeyAction.TogglePad && _fnPad);
-            var face = DrawKeycap(k.Rect, pressed, active);
-
-            if (k.Action is KeyAction.Backspace or KeyAction.Close)
-            {
-                DrawGlyphIcon(k, face);
-                continue;
-            }
-
-            var text = k.Action == KeyAction.Insert && _caps && char.IsLetter(k.Character)
-                ? char.ToUpperInvariant(k.Character).ToString()
-                : k.Label;
-            SelectObject(_memDc, _fontKey);
-            SetTextColor(_memDc, active ? Rgb(255, 255, 255) : Rgb(236, 236, 240));
-            DrawTextW(_memDc, text, -1, ref face, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        }
-        RestoreDC(_memDc, saved);
-
-        // 内容超出可用高度时，底部提示还能上下滑
-        if (_contentH > _viewH)
-        {
-            SelectObject(_memDc, _fontSmall);
-            SetTextColor(_memDc, Rgb(120, 120, 130));
-            var tipRect = new RECT
-            {
-                Left = pad,
-                Top = _height - pad - (int)Math.Round(16 * s),
-                Right = _width - pad,
-                Bottom = _height - pad
-            };
-            DrawTextW(_memDc, _scrollY + _viewH < _contentH ? "▼" : "▲", -1, ref tipRect,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        }
-
-        var hdc = GetDC(_hwnd);
-        BitBlt(hdc, 0, 0, _width, _height, _memDc, 0, 0, 0x00CC0020);
-        ReleaseDC(_hwnd, hdc);
-    }
-
-    /// <summary>
-    /// 画一颗机械键帽：底面投影 + 深色侧壁 + 垂直渐变顶面；按下时顶面下沉、侧壁变薄。
-    /// 返回顶面矩形，文字与图标都画在顶面上，视觉上才像嵌在键帽里。
-    /// </summary>
-    private RECT DrawKeycap(RECT cell, bool pressed, bool accent)
-    {
-        var s = _scale;
-        var radius = (int)Math.Round(8 * s);
-        var inset = (int)Math.Round(2 * s);
-        var depth = Math.Max(3, (int)Math.Round(5 * s));   // 侧壁可见高度
-
-        // 键帽不描边，靠投影和侧壁区分边界
-        SelectObject(_memDc, GetStockObject(8));
-
-        if (!pressed)
-        {
-            // 投影稍向右下偏移，让键帽有浮起感
-            var off = Math.Max(2, (int)Math.Round(4 * s));
-            var shadow = new RECT
-            {
-                Left = cell.Left + off / 2,
-                Top = cell.Top + off,
-                Right = cell.Right + off,
-                Bottom = cell.Bottom + off
-            };
-            SelectObject(_memDc, _shadowBrush);
-            RoundRect(_memDc, shadow.Left, shadow.Top, shadow.Right, shadow.Bottom, radius, radius);
-        }
-
-        // 侧壁（键帽基座）：整格先铺深色，顶面再盖上去露出下沿
-        SelectObject(_memDc, _keySideBrush);
-        RoundRect(_memDc, cell.Left, cell.Top, cell.Right, cell.Bottom, radius, radius);
-
-        var sink = pressed ? depth : 0;   // 按下时顶面下沉，侧壁只剩一点点
-        var face = new RECT
-        {
-            Left = cell.Left + inset,
-            Top = cell.Top + inset + sink,
-            Right = cell.Right - inset,
-            Bottom = cell.Bottom - inset - depth + sink
-        };
-
-        int topColor, bottomColor;
-        if (accent)
-        {
-            topColor = pressed ? Rgb(100, 150, 242) : Rgb(124, 174, 255);
-            bottomColor = pressed ? Rgb(52, 86, 170) : Rgb(66, 104, 198);
-        }
-        else
-        {
-            topColor = pressed ? Rgb(66, 66, 78) : Rgb(96, 96, 112);
-            bottomColor = pressed ? Rgb(40, 40, 48) : Rgb(52, 52, 62);
-        }
-        FillVerticalGradient(face, topColor, bottomColor, Math.Max(2, radius - inset));
-
-        // 顶面靠上的一条细高光，模拟键帽倒角受光；按下时不画，才有沉下去的感觉
-        if (!pressed)
-        {
-            var rx = Math.Min(radius * 2, (face.Right - face.Left) / 2);
-            SelectObject(_memDc, _highlightPen);
-            MoveToEx(_memDc, face.Left + rx, face.Top + 1, IntPtr.Zero);
-            LineTo(_memDc, face.Right - rx, face.Top + 1);
-            SelectObject(_memDc, GetStockObject(8));
-        }
-        return face;
-    }
-
-    /// <summary>圆角区域内做垂直渐变（GDI GradientFill + 圆角剪裁区域）</summary>
-    private void FillVerticalGradient(RECT rect, int topColor, int bottomColor, int radius)
-    {
-        var rgn = CreateRoundRectRgn(rect.Left, rect.Top, rect.Right + 1, rect.Bottom + 1, radius * 2, radius * 2);
-        var saved = SaveDC(_memDc);
-        SelectClipRgn(_memDc, rgn);
-
-        var vertex = new TRIVERTEX[2];
-        vertex[0].X = rect.Left;
-        vertex[0].Y = rect.Top;
-        vertex[0].Red = (ushort)((topColor & 0xFF) << 8);
-        vertex[0].Green = (ushort)(((topColor >> 8) & 0xFF) << 8);
-        vertex[0].Blue = (ushort)(((topColor >> 16) & 0xFF) << 8);
-        vertex[0].Alpha = 0xFFFF;
-        vertex[1].X = rect.Right;
-        vertex[1].Y = rect.Bottom;
-        vertex[1].Red = (ushort)((bottomColor & 0xFF) << 8);
-        vertex[1].Green = (ushort)(((bottomColor >> 8) & 0xFF) << 8);
-        vertex[1].Blue = (ushort)(((bottomColor >> 16) & 0xFF) << 8);
-        vertex[1].Alpha = 0xFFFF;
-
-        var mesh = new[] { new GRADIENT_RECT { UpperLeft = 0, LowerRight = 1 } };
-        GradientFill(_memDc, vertex, 2, mesh, 1, GRADIENT_FILL_RECT_V);
-
-        RestoreDC(_memDc, saved);
-        DeleteObject(rgn);
-    }
-
-    /// <summary>退格画左箭头、关闭画叉号：线条绘制，不依赖字体里有没有这些字形</summary>
-    private void DrawGlyphIcon(KeyDef key, RECT face)
-    {
-        var s = _scale;
-        var cx = (face.Left + face.Right) / 2;
-        var cy = (face.Top + face.Bottom) / 2;
-        SelectObject(_memDc, _iconPen);
-        if (key.Action == KeyAction.Backspace)
-        {
-            var half = (int)Math.Round(12 * s);
-            var head = (int)Math.Round(5 * s);
-            MoveToEx(_memDc, cx - half, cy, IntPtr.Zero);
-            LineTo(_memDc, cx + half, cy);
-            MoveToEx(_memDc, cx - half, cy, IntPtr.Zero);
-            LineTo(_memDc, cx - half + head, cy - head);
-            MoveToEx(_memDc, cx - half, cy, IntPtr.Zero);
-            LineTo(_memDc, cx - half + head, cy + head);
-        }
-        else
-        {
-            var half = (int)Math.Round(9 * s);
-            MoveToEx(_memDc, cx - half, cy - half, IntPtr.Zero);
-            LineTo(_memDc, cx + half, cy + half);
-            MoveToEx(_memDc, cx - half, cy + half, IntPtr.Zero);
-            LineTo(_memDc, cx + half, cy - half);
-        }
-        // 画完图标把画笔换回空画笔，否则后面的键帽会被粗白线描边
-        SelectObject(_memDc, GetStockObject(8));
-    }
-
-    private void Invalidate()
-    {
-        if (_hwnd == IntPtr.Zero) return;
-        InvalidateRect(_hwnd, IntPtr.Zero, false);
     }
 
     // ---- 命中与交互 ----
 
+    private void Invalidate()
+    {
+        if (_hwnd != IntPtr.Zero) InvalidateRect(_hwnd, IntPtr.Zero, false);
+    }
+
     /// <summary>找出客户区坐标下的按键</summary>
     private KeyDef? HitTest(int x, int y)
     {
-        var pad = (int)Math.Round(10 * s);
-        if (y < pad || y > _height - pad) return null;
+        if (Contains(_closeKey.Rect, x, y)) return _closeKey;
+        if (y < _keysTop || y >= _keysTop + _viewH) return null;
         foreach (var k in _keys)
-            if (x >= k.Rect.Left && x < k.Rect.Right && y >= k.Rect.Top && y < k.Rect.Bottom)
-                return k;
+            if (Contains(k.Rect, x, y)) return k;
         return null;
     }
 
-    private double s => _scale;
+    private int HitCandidate(int x, int y) => _candHits.FindIndex(candidate => Contains(candidate.Rect, x, y));
+
+    private static bool Contains(RECT rect, int x, int y) =>
+        x >= rect.Left && x < rect.Right && y >= rect.Top && y < rect.Bottom;
+
+    private void UpdateHover(int x, int y)
+    {
+        var hovered = HitTest(x, y);
+        var candidate = HitCandidate(x, y);
+        if (ReferenceEquals(hovered, _hovered) && candidate == _hoveredCandidate) return;
+        _hovered = hovered;
+        _hoveredCandidate = candidate;
+        Invalidate();
+    }
+
+    private void CancelPointer(bool releaseCapture = true)
+    {
+        var wasDown = _pointerDown;
+        _pointerDown = _dragging = false;
+        _pressed = null;
+        _pressedCandidate = -1;
+        _hovered = null;
+        _hoveredCandidate = -1;
+        if (wasDown && releaseCapture) ReleaseCapture();
+        if (wasDown) Invalidate();
+    }
 
     /// <summary>整体滚动（内容高于可用高度时才有效果）</summary>
     private void ScrollContent(int delta)
@@ -1057,9 +809,15 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
         {
             case WM_PAINT:
             {
-                PAINTSTRUCT ps;
-                BeginPaint(hWnd, out ps);
-                try { Render(); }
+                var dc = BeginPaint(hWnd, out var ps);
+                try
+                {
+                    if (_memDc != IntPtr.Zero)
+                    {
+                        RenderFrame();
+                        BitBlt(dc, 0, 0, _width, _height, _memDc, 0, 0, 0x00CC0020);
+                    }
+                }
                 finally { EndPaint(hWnd, ref ps); }
                 return IntPtr.Zero;
             }
@@ -1074,58 +832,75 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
             {
                 var x = (short)((long)lParam & 0xFFFF);
                 var y = (short)(((long)lParam >> 16) & 0xFFFF);
-                foreach (var (rect, text) in _candHits)
-                {
-                    if (x >= rect.Left && x < rect.Right && y >= rect.Top && y < rect.Bottom)
-                    {
-                        KeyboardClickSound.Play();
-                        CommitCandidate(text);
-                        return IntPtr.Zero;
-                    }
-                }
                 var key = HitTest(x, y);
-                if (key is not null)
-                {
-                    KeyboardClickSound.Play();
-                    _pressed = key;
-                    _dragging = false;
-                    _dragStart = new POINT { X = x, Y = y };
-                    _dragLastY = y;
-                    SetCapture(hWnd);
-                    Invalidate();
-                }
+                var candidate = HitCandidate(x, y);
+                if (key is null && candidate < 0 && (y < _keysTop || y >= _keysTop + _viewH)) return IntPtr.Zero;
+                _pressed = key;
+                _pressedCandidate = candidate;
+                _pointerDown = true;
+                _dragging = false;
+                _dragStart = new POINT { X = x, Y = y };
+                _dragLastY = y;
+                if (key is not null || candidate >= 0) KeyboardClickSound.Play();
+                SetCapture(hWnd);
+                Invalidate();
                 return IntPtr.Zero;
             }
             case WM_MOUSEMOVE:
             {
-                if (_pressed is null) return IntPtr.Zero;
                 var x = (short)((long)lParam & 0xFFFF);
                 var y = (short)(((long)lParam >> 16) & 0xFFFF);
-                var dy = y - _dragStart.Y;
-                if (!_dragging && Math.Abs(dy) * 2 > Math.Round(18 * _scale))
+                if (!_trackingLeave)
                 {
-                    _dragging = true;
-                    _pressed = null;
+                    var tracking = new TRACKMOUSEEVENT
+                    {
+                        Size = (uint)Marshal.SizeOf<TRACKMOUSEEVENT>(), Flags = 2, Window = hWnd
+                    };
+                    _trackingLeave = TrackMouseEvent(ref tracking);
                 }
-                if (_dragging)
+                if (_pointerDown && _dragStart.Y >= _keysTop)
                 {
-                    var step = y - _dragLastY;
-                    ScrollContent(-step);
-                    _dragLastY = y;
+                    if (!_dragging && Math.Abs(y - _dragStart.Y) >= Px(9))
+                    {
+                        _dragging = true;
+                        _pressed = null;
+                        Invalidate();
+                    }
+                    if (_dragging)
+                    {
+                        ScrollContent(_dragLastY - y);
+                        _dragLastY = y;
+                        return IntPtr.Zero;
+                    }
                 }
+                UpdateHover(x, y);
                 return IntPtr.Zero;
             }
+            case WM_MOUSELEAVE:
+                _trackingLeave = false;
+                UpdateHover(-1, -1);
+                return IntPtr.Zero;
             case WM_LBUTTONUP:
             {
-                var key = _pressed;
-                var wasDragging = _dragging;
-                _pressed = null;
-                _dragging = false;
-                ReleaseCapture();
-                Invalidate();
-                if (key is not null && !wasDragging) Execute(key);
+                if (!_pointerDown) return IntPtr.Zero;
+                var x = (short)((long)lParam & 0xFFFF);
+                var y = (short)(((long)lParam >> 16) & 0xFFFF);
+                var key = _dragging ? null : HitTest(x, y);
+                var candidate = _dragging ? -1 : HitCandidate(x, y);
+                var tappedKey = ReferenceEquals(key, _pressed) ? key : null;
+                var tappedCandidate = candidate >= 0 && candidate == _pressedCandidate ? _candHits[candidate].Text : null;
+                CancelPointer();
+                if (tappedKey is not null) Execute(tappedKey);
+                else if (tappedCandidate is not null) CommitCandidate(tappedCandidate);
+                if (_visible) UpdateHover(x, y);
                 return IntPtr.Zero;
             }
+            case WM_CAPTURECHANGED:
+                CancelPointer(releaseCapture: false);
+                return IntPtr.Zero;
+            case WM_CANCELMODE:
+                CancelPointer();
+                return IntPtr.Zero;
             case WM_MOUSEWHEEL:
             {
                 var delta = ((short)(((long)wParam >> 16) & 0xFFFF)) / 120;
@@ -1138,7 +913,6 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
             case WM_DPICHANGED:
                 if (_visible)
                 {
-                    DestroyResources(); // 字号随 DPI 重建
                     Reposition();
                 }
                 return IntPtr.Zero;
@@ -1157,7 +931,7 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
         return r;
     }
 
-    private static int Rgb(int r, int g, int b) => r | (g << 8) | (b << 16);
+    private static int ToColorRef(Color color) => color.R | (color.G << 8) | (color.B << 16);
 
     private enum FontCharSet : uint { Ansi = 0, Unicode = 1 }
 
@@ -1168,6 +942,9 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
 
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT { public int X, Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TRACKMOUSEEVENT { public uint Size, Flags; public IntPtr Window; public uint HoverTime; }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct PAINTSTRUCT
@@ -1282,6 +1059,10 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
     private static extern IntPtr SetCapture(IntPtr hWnd);
 
     [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool TrackMouseEvent(ref TRACKMOUSEEVENT info);
+
+    [DllImport("user32.dll")]
     private static extern bool ReleaseCapture();
 
     [DllImport("user32.dll")]
@@ -1332,9 +1113,6 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
     private static extern IntPtr GetStockObject(int obj);
 
     [DllImport("gdi32.dll")]
-    private static extern bool RoundRect(IntPtr hdc, int left, int top, int right, int bottom, int width, int height);
-
-    [DllImport("gdi32.dll")]
     private static extern bool MoveToEx(IntPtr hdc, int x, int y, IntPtr oldPoint);
 
     [DllImport("gdi32.dll")]
@@ -1358,7 +1136,7 @@ internal sealed class OnScreenKeyboardWindow : IDisposable
     private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
 
     [DllImport("gdi32.dll")]
-    private static extern int SelectClipRgn(IntPtr hdc, IntPtr rgn);
+    private static extern int ExtSelectClipRgn(IntPtr hdc, IntPtr rgn, int mode);
 
     [DllImport("msimg32.dll")]
     private static extern bool GradientFill(IntPtr hdc, [In] TRIVERTEX[] vertex, uint vertexCount,
@@ -1423,6 +1201,8 @@ internal static class OnScreenKeyboard
 
     /// <summary>键盘是否正在显示</summary>
     public static bool IsVisible => _window is { IsVisible: true };
+
+    internal static void ApplyTheme(AppSettings settings) => _window?.ApplyTheme(settings);
 
     /// <summary>最近一次失败原因（诊断用）</summary>
     public static string LastError { get; private set; } = "";

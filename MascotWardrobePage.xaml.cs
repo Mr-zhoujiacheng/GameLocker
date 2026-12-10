@@ -5,10 +5,14 @@ using GameLocker.Services;
 using Microsoft.UI;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Navigation;
+using Windows.Foundation;
 using Windows.UI;
 
 namespace GameLocker;
@@ -25,8 +29,14 @@ public sealed partial class MascotWardrobePage : Page, ISettingsGamepad
 
     private bool _previewMusic;
     private bool _previewSleeping;
+    private readonly SelectionGlow? _glow;
+    private readonly Button[] _previewButtons;
+    private readonly List<Button> _navigationButtons = [];
+    private Button? _selectedButton;
+    private bool _twoColumns;
+    private bool _ready;
 
-    private readonly List<(string Id, Border Frame, bool IsLocked)> _outfitFrames = [];
+    private readonly List<(string Id, Button Button, Border Frame, bool IsLocked)> _outfitFrames = [];
     private readonly List<(string Id, Border Frame, Border Ring)> _hairFrames = [];
     private readonly List<(string Id, Border Frame)> _accFrames = [];
 
@@ -34,21 +44,37 @@ public sealed partial class MascotWardrobePage : Page, ISettingsGamepad
     {
         InitializeComponent();
         FocusRing.Attach(this);
+        if (Content is Panel root)
+            _glow = SelectionGlow.Attach(root, SelectionGlow.GlowProfile.Compact,
+                themeBrush: LauncherPageTheme.Accent, adjustTargetBorder: false);
+        _previewButtons = [HappyPreviewBtn, TiltPreviewBtn, KickPreviewBtn, SleepPreviewBtn, HeadphonePreviewBtn, ResetOutfitBtn];
+        foreach (var button in _previewButtons)
+            button.Click += (_, _) => SelectButton(button);
 
         PreviewMascot.IsPreviewMode = true;
         ContentScroll.SizeChanged += (_, _) => UpdateResponsiveLayout();
-        Loaded += (_, _) => UpdateResponsiveLayout();
+        Loaded += (_, _) =>
+        {
+            UpdateResponsiveLayout();
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (_selectedButton is { } button) SelectButton(button, scroll: true);
+            });
+        };
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+        _ready = true;
         _previewMusic = false;
         _previewSleeping = false;
         HeadphonePreviewBtn.Content = "试戴耳机过渡";
         SleepPreviewBtn.Content = "入睡过渡";
         OutfitHintText.Visibility = Visibility.Collapsed;
 
+        _navigationButtons.Clear();
+        _navigationButtons.AddRange(_previewButtons);
         BuildOutfitCards();
         BuildHairCards();
         BuildAccessoryCards();
@@ -57,21 +83,111 @@ public sealed partial class MascotWardrobePage : Page, ISettingsGamepad
         PreviewMascot.SetMusicPlaying(false);
         PreviewMascot.SetPageActive(true);
         UpdateResponsiveLayout();
+        var outfit = MascotWardrobeService.ResolveOutfit(SettingsService.Current.MascotOutfit);
+        var selected = _outfitFrames.FirstOrDefault(item => item.Id == outfit.Id).Button;
+        SelectButton(selected ?? _previewButtons[0], scroll: IsLoaded);
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        _ready = false;
+        _glow?.Hide();
+        _selectedButton = null;
         PreviewMascot.SetPageActive(false);
     }
 
     public bool IsCapturing => false;
 
-    public void HandleGamepad(GamepadButtons buttons) { }
+    public void HandleGamepad(GamepadButtons buttons)
+    {
+        if (!_ready || _selectedButton is not { } selected
+            || buttons.HasFlag(GamepadButtons.B) || buttons.HasFlag(GamepadButtons.View)) return;
+
+        var (dx, dy) = (buttons & GamepadService.DirectionMask) switch
+        {
+            GamepadButtons.DPadLeft => (-1, 0),
+            GamepadButtons.DPadRight => (1, 0),
+            GamepadButtons.DPadUp => (0, -1),
+            GamepadButtons.DPadDown => (0, 1),
+            _ => (0, 0)
+        };
+        if (dx != 0 || dy != 0)
+            MoveSelection(selected, dx, dy);
+        else if (buttons.HasFlag(GamepadButtons.A) && selected.IsEnabled
+            && FrameworkElementAutomationPeer.CreatePeerForElement(selected)?.GetPattern(PatternInterface.Invoke) is IInvokeProvider invoke)
+            invoke.Invoke();
+    }
 
     public void CaptureButtons(GamepadButtons pressed) { }
 
     public void NotifyAllReleased() { }
+
+    private void RegisterButton(Button button, string name)
+    {
+        AutomationProperties.SetName(button, name);
+        _navigationButtons.Add(button);
+        button.Click += (_, _) => SelectButton(button);
+    }
+
+    private void SelectButton(Button button, bool scroll = false)
+    {
+        if (!_ready) return;
+        _selectedButton = button;
+        var target = button.Content as Border ?? (FrameworkElement)button;
+        FocusRing.HideCurrent(XamlRoot);
+        _glow?.Show(target);
+        if (scroll) SelectionGlow.ScrollIntoView(ContentScroll, target);
+    }
+
+    private void MoveSelection(Button current, int dx, int dy)
+    {
+        if (current.ActualWidth <= 0 || current.ActualHeight <= 0) return;
+        var origin = GetButtonBounds(current);
+        var currentInPreview = _previewButtons.Contains(current);
+        Button? best = null;
+        var bestScore = double.PositiveInfinity;
+
+        foreach (var button in _navigationButtons)
+        {
+            if (ReferenceEquals(button, current) || !button.IsEnabled || button.Visibility != Visibility.Visible
+                || button.ActualWidth <= 0 || button.ActualHeight <= 0) continue;
+
+            var acrossPanels = currentInPreview != _previewButtons.Contains(button);
+            if (acrossPanels && (_twoColumns ? dx == 0 : dy == 0)) continue;
+            var bounds = GetButtonBounds(button);
+            var score = DirectionScore(origin, bounds, dx, dy, acrossPanels);
+            if (score >= bestScore) continue;
+            best = button;
+            bestScore = score;
+        }
+
+        if (best is not null) SelectButton(best, scroll: true);
+    }
+
+    private Rect GetButtonBounds(Button button) => button.TransformToVisual(RootLayout)
+        .TransformBounds(new Rect(0, 0, button.ActualWidth, button.ActualHeight));
+
+    private static double DirectionScore(Rect origin, Rect target, int dx, int dy, bool acrossPanels)
+    {
+        var x = (target.Left + target.Right - origin.Left - origin.Right) / 2;
+        var y = (target.Top + target.Bottom - origin.Top - origin.Bottom) / 2;
+        var forward = dx * x + dy * y;
+        if (forward <= 1) return double.PositiveInfinity;
+
+        if (dx != 0 && !acrossPanels && Math.Min(origin.Bottom, target.Bottom) <= Math.Max(origin.Top, target.Top))
+            return double.PositiveInfinity;
+
+        var sideways = Math.Abs(dx * y + dy * x);
+        var gap = dx switch
+        {
+            -1 => origin.Left - target.Right,
+            1 => target.Left - origin.Right,
+            _ when dy < 0 => origin.Top - target.Bottom,
+            _ => target.Top - origin.Bottom
+        };
+        return Math.Max(0, gap) + forward * 0.25 + sideways * 0.55;
+    }
 
     private void UpdateResponsiveLayout()
     {
@@ -79,8 +195,10 @@ public sealed partial class MascotWardrobePage : Page, ISettingsGamepad
         double w = ContentScroll.ViewportWidth;
         if (w <= 0) return;
 
-        bool wide = w >= TwoColumnMinWidth;
-        if (wide)
+        var wide = w >= TwoColumnMinWidth;
+        var changedColumns = wide != _twoColumns;
+        _twoColumns = wide;
+        if (_twoColumns)
         {
             StageColumn.Width = new GridLength(Math.Clamp(w * 0.36, 250, 300));
             ControlsColumn.Width = new GridLength(1, GridUnitType.Star);
@@ -102,6 +220,11 @@ public sealed partial class MascotWardrobePage : Page, ISettingsGamepad
             Grid.SetColumn(ControlsPanel, 0);
             Grid.SetColumnSpan(ControlsPanel, 2);
         }
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (changedColumns && _selectedButton is { } selected) SelectButton(selected, scroll: true);
+            else _glow?.Refresh();
+        });
     }
 
     private void BuildOutfitCards()
@@ -241,6 +364,11 @@ public sealed partial class MascotWardrobePage : Page, ISettingsGamepad
                 {
                     OutfitHintText.Text = "群友专属套装，加群获取套装兑换码";
                     OutfitHintText.Visibility = Visibility.Visible;
+                    DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                    {
+                        if (_ready && OutfitHintText.Visibility == Visibility.Visible)
+                            SelectionGlow.ScrollIntoView(ContentScroll, OutfitHintText);
+                    });
                     if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
                     return;
                 }
@@ -256,7 +384,8 @@ public sealed partial class MascotWardrobePage : Page, ISettingsGamepad
             Grid.SetRow(btn, i / cols);
             Grid.SetColumn(btn, i % cols);
             OutfitGrid.Children.Add(btn);
-            _outfitFrames.Add((o.Id, frame, o.IsLocked));
+            _outfitFrames.Add((o.Id, btn, frame, o.IsLocked));
+            RegisterButton(btn, o.Name);
         }
     }
 
@@ -330,6 +459,7 @@ public sealed partial class MascotWardrobePage : Page, ISettingsGamepad
             Grid.SetColumn(btn, i % cols);
             HairGrid.Children.Add(btn);
             _hairFrames.Add((hair.Id, frame, ring));
+            RegisterButton(btn, hair.Name);
         }
     }
 
@@ -397,6 +527,7 @@ public sealed partial class MascotWardrobePage : Page, ISettingsGamepad
             Grid.SetColumn(btn, i % cols);
             AccessoryGrid.Children.Add(btn);
             _accFrames.Add((acc.Id, frame));
+            RegisterButton(btn, acc.Name);
         }
     }
 
@@ -410,13 +541,14 @@ public sealed partial class MascotWardrobePage : Page, ISettingsGamepad
         PreviewMascot.ApplyCustomAppearance(outfit.Id, hair.Id, acc.Id);
         SummaryText.Text = $"{outfit.Name} · {hair.Name} · {acc.Name}";
 
-        foreach (var (id, frame, isLocked) in _outfitFrames)
+        foreach (var (id, button, frame, isLocked) in _outfitFrames)
         {
             bool active = !isLocked && string.Equals(id, outfit.Id, StringComparison.OrdinalIgnoreCase);
             frame.Background = active ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface;
             frame.BorderBrush = active ? LauncherPageTheme.Accent : LauncherPageTheme.Border;
             frame.BorderThickness = new Thickness(active ? 1.8 : 1);
             frame.Opacity = isLocked ? 0.72 : 1.0;
+            AutomationProperties.SetItemStatus(button, isLocked ? "未解锁" : active ? "已穿戴" : "");
         }
 
         foreach (var (id, frame, ring) in _hairFrames)

@@ -34,7 +34,7 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <ctl:SettingsHeader Grid.Row="0" Title="猫娘衣橱" Subtitle="MASCOT WARDROBE" Hints="长按主页猫娘 2 秒可快速进入|B:返回"/>
+        <ctl:SettingsHeader Grid.Row="0" Title="猫娘衣橱" Subtitle="MASCOT WARDROBE" Hints="DPAD:选择|A:应用/试看|B:返回"/>
 
         <ScrollViewer x:Name="ContentScroll" Grid.Row="1" Padding="20,8,20,18" VerticalScrollBarVisibility="Hidden">
             <Grid x:Name="RootLayout" ColumnSpacing="14" RowSpacing="12" VerticalAlignment="Top">
@@ -86,16 +86,17 @@
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto"/>
                                         <RowDefinition Height="Auto"/>
                                     </Grid.RowDefinitions>
-                                    <Button Grid.Row="0" Grid.Column="0" HorizontalAlignment="Stretch"
+                                    <Button x:Name="HappyPreviewBtn" Grid.Row="0" Grid.Column="0" HorizontalAlignment="Stretch"
                                             Style="{StaticResource ActionChipButtonStyle}" Content="开心" Click="OnPreviewHappy"/>
-                                    <Button Grid.Row="0" Grid.Column="1" HorizontalAlignment="Stretch"
+                                    <Button x:Name="TiltPreviewBtn" Grid.Row="0" Grid.Column="1" HorizontalAlignment="Stretch"
                                             Style="{StaticResource ActionChipButtonStyle}" Content="歪头" Click="OnPreviewTilt"/>
-                                    <Button Grid.Row="0" Grid.Column="2" HorizontalAlignment="Stretch"
+                                    <Button x:Name="KickPreviewBtn" Grid.Row="0" Grid.Column="2" HorizontalAlignment="Stretch"
                                             Style="{StaticResource ActionChipButtonStyle}" Content="踢腿" Click="OnPreviewKick"/>
                                     <Button x:Name="SleepPreviewBtn" Grid.Row="1" Grid.Column="0" HorizontalAlignment="Stretch"
                                             Style="{StaticResource ActionChipButtonStyle}" Content="入睡过渡" Click="OnPreviewSleep"/>
@@ -116,7 +117,7 @@
                         </StackPanel>
                     </Border>
 
-                    <Button HorizontalAlignment="Stretch" Padding="12,8" CornerRadius="10"
+                    <Button x:Name="ResetOutfitBtn" HorizontalAlignment="Stretch" Padding="12,8" CornerRadius="10"
                             Background="{StaticResource LauncherPageSurface}"
                             BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
                             Foreground="{StaticResource LauncherPageMutedInk}" FontSize="12.5"

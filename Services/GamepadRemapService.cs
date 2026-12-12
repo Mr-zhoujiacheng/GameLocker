@@ -120,6 +120,7 @@ public static class GamepadRemapService
     }
 
     private static bool IsLauncherBlockingExternalInjection() =>
+        ForegroundWatcherService.AutomaticPause is not null ||
         App.Main is { } main && (main.IsLauncherForeground || main.IsShown || main.OwnsPageGamepadInput);
 
     private static bool IsStrictSubset(GamepadButtons candidateSub, GamepadButtons candidateSup) =>

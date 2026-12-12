@@ -299,54 +299,88 @@
                       VerticalScrollMode="Enabled" VerticalScrollBarVisibility="Hidden">
             <StackPanel x:Name="ContentStack" Spacing="10" VerticalAlignment="Top">
 
-                <!-- 顶部总控栏：启用卡包 + 打开卡包 -->
-                <Border x:Name="MasterCard" Style="{StaticResource SectionCardStyle}" Padding="5">
-                    <Grid ColumnSpacing="8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
+                <!-- 两组设置使用相同的双列布局，各卡片独立绘制边框与背景。 -->
+                <Grid x:Name="MasterGrid" ColumnSpacing="10" RowSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
 
-                        <Button x:Name="EnabledRow" Grid.Column="0" Style="{StaticResource InlineRowButtonStyle}"
-                                Click="OnEnabledRowClick" AutomationProperties.Name="启用卡包">
-                            <Grid ColumnSpacing="10">
+                    <Border x:Name="MasterCard" Grid.Row="0" Grid.Column="0" Style="{StaticResource SectionCardStyle}" Padding="8,7">
+                        <Grid ColumnSpacing="4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="EnabledRow" Style="{StaticResource InlineRowButtonStyle}" MinHeight="38"
+                                    Click="OnEnabledRowClick" AutomationProperties.Name="游戏卡包">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="26" Height="26" CornerRadius="6" Background="{StaticResource LauncherPageAccentTint}"
+                                            BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE8F1;" FontSize="13"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="游戏卡包" FontSize="13.5" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="EnabledDesc" Text="管理游戏与快捷卡片" FontSize="11"
+                                                   Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="EnabledToggle" Grid.Column="2" Style="{StaticResource CleanToggleStyle}" Width="44" MinWidth="0"
+                                                  IsHitTestVisible="False" IsTabStop="False" VerticalAlignment="Center"
+                                                  OnContent="" OffContent="" Toggled="EnabledChanged"/>
+                                </Grid>
+                            </Button>
+                            <Button x:Name="OpenButton" Grid.Column="1" Style="{StaticResource CompactAccentButtonStyle}"
+                                    Margin="0,0,4,0" Click="OpenLibraryClicked" AutomationProperties.Name="打开卡包"
+                                    ToolTipService.ToolTip="打开卡包">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE8A7;" FontSize="12.5"/>
+                                    <TextBlock x:Name="OpenButtonText" Text="打开卡包" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </Border>
+
+                    <Border x:Name="PauseCard" Grid.Row="0" Grid.Column="1" Style="{StaticResource SectionCardStyle}" Padding="8,7">
+                        <Button x:Name="PauseRow" Style="{StaticResource InlineRowButtonStyle}" MinHeight="38"
+                                Click="OnPauseRowClick" AutomationProperties.Name="游戏暂停"
+                                ToolTipService.ToolTip="呼出主页或卡包时暂停游戏，收起后恢复。仅建议离线单机使用。">
+                            <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <Border Width="3" Height="28" CornerRadius="1.5" Background="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
-                                <Border Grid.Column="1" Width="28" Height="28" CornerRadius="6" Background="{StaticResource LauncherPageAccentTint}"
+                                <Border Width="26" Height="26" CornerRadius="6" Background="{StaticResource LauncherPageAccentTint}"
                                         BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
-                                    <FontIcon Glyph="&#xE8F1;" FontSize="14"/>
+                                    <FontIcon Glyph="&#xE769;" FontSize="13"/>
                                 </Border>
-                                <StackPanel Grid.Column="2" Spacing="1" VerticalAlignment="Center">
-                                    <TextBlock Text="启用卡包" FontSize="14" FontWeight="SemiBold"/>
-                                    <TextBlock x:Name="EnabledDesc" Text="开启侧边游戏卡包，集中管理启动与快捷卡片" FontSize="11"
+                                <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                    <TextBlock Text="游戏暂停" FontSize="13.5" FontWeight="SemiBold"/>
+                                    <TextBlock Text="呼出暂停，收起恢复" FontSize="11"
                                                Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
                                 </StackPanel>
-                                <ToggleSwitch x:Name="EnabledToggle" Grid.Column="3" Style="{StaticResource CleanToggleStyle}"
+                                <ToggleSwitch x:Name="PauseToggle" Grid.Column="2" Style="{StaticResource CleanToggleStyle}" Width="44" MinWidth="0"
                                               IsHitTestVisible="False" IsTabStop="False" VerticalAlignment="Center"
-                                              OnContent="" OffContent="" Toggled="EnabledChanged"/>
+                                              OnContent="" OffContent=""/>
                             </Grid>
                         </Button>
+                    </Border>
+                </Grid>
 
-                        <Button x:Name="OpenButton" Grid.Column="1" Style="{StaticResource CompactAccentButtonStyle}"
-                                MinHeight="34" Margin="0,0,4,0" Click="OpenLibraryClicked" AutomationProperties.Name="打开卡包">
-                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE8A7;" FontSize="12.5"/>
-                                <TextBlock x:Name="OpenButtonText" Text="打开卡包" VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Button>
-                    </Grid>
-                </Border>
-
-                <!-- 呼出与停靠：左右双卡并排，给下方卡包留足空间（窄屏自动折为上下） -->
+                <!-- 呼出与停靠 -->
                 <Grid x:Name="SummonGrid" ColumnSpacing="10" RowSpacing="8">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition x:Name="SummonLeftCol" Width="*"/>
-                        <ColumnDefinition x:Name="SummonRightCol" Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
@@ -421,7 +455,7 @@
                                     <FontIcon Glyph="&#xE7FC;" FontSize="13"/>
                                 </Border>
                                 <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                                    <TextBlock Text="手柄呼出组合键" FontSize="13.5" FontWeight="SemiBold"/>
+                                    <TextBlock Text="手柄呼出" FontSize="13.5" FontWeight="SemiBold"/>
                                     <TextBlock x:Name="GamepadHintText" Text="长按 1 秒直接呼出或切到仓库" FontSize="11"
                                                Foreground="{StaticResource LauncherPageMutedInk}"
                                                TextTrimming="CharacterEllipsis"/>
@@ -432,6 +466,7 @@
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <Button x:Name="RecordPadButton" Grid.Column="0" Style="{StaticResource CompactAccentButtonStyle}"
                                         HorizontalAlignment="Stretch"
@@ -441,6 +476,24 @@
                                 </Button>
                                 <Button x:Name="ClearPadButton" Grid.Column="1" Style="{StaticResource CompactSubtleButtonStyle}"
                                         Content="清除" AutomationProperties.Name="清除手柄组合键" Click="ClearGamepadClicked"/>
+                                <Border x:Name="DeviceKeyBadge" Background="{StaticResource LauncherPageAccentTint}"
+                                        Visibility="Collapsed" CornerRadius="7" MinHeight="32" Padding="4,2">
+                                    <TextBlock Text="Claw 键" FontSize="12.5" FontWeight="SemiBold"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Foreground="{StaticResource LauncherPageAccent}"/>
+                                </Border>
+                                <Button x:Name="ClawAuthorize" Grid.Column="1" Style="{StaticResource CompactSubtleButtonStyle}"
+                                        Visibility="Collapsed" Content="授权" Click="OnClawAuthorizeClick"
+                                        AutomationProperties.Name="授权助手监听 Claw 键"/>
+                                <Button x:Name="DeviceKeyRow" Grid.Column="2" Style="{StaticResource InlineRowButtonStyle}"
+                                        Padding="4,0" MinHeight="32" Click="OnDeviceKeyClick" AutomationProperties.Name="设备专用按键">
+                                    <StackPanel Orientation="Horizontal" Spacing="5">
+                                        <TextBlock Text="设备专用按键" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                        <ToggleSwitch x:Name="DeviceKeyToggle" Style="{StaticResource CleanToggleStyle}" Width="44"
+                                                      MinWidth="0" IsHitTestVisible="False" IsTabStop="False"
+                                                      VerticalAlignment="Center" OnContent="" OffContent=""/>
+                                    </StackPanel>
+                                </Button>
                             </Grid>
                         </Grid>
                     </Border>

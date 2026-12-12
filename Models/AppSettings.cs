@@ -173,6 +173,14 @@ public class AppSettings
     public bool GameLibraryEdgeSummon { get; set; } = true;
     public GameLibrarySide GameLibraryDockSide { get; set; } = GameLibrarySide.Automatic;
     public GamepadButtons GameLibrarySummonCombo { get; set; }
+    // 与旧版仅收起弹窗的开关分开，升级后需重新确认接管原厂组件。
+    public bool GameLibraryClawTakeover { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool DeviceButtonActive => GameLibraryClawTakeover && GameLocker.Services.MsiClawButton.Supported;
+
+    /// <summary>呼出主页或卡包时暂停前台游戏。全局生效，需用户确认风险后开启。</summary>
+    public bool PauseGameOnSummon { get; set; }
 
     /// <summary>游戏页卡包配置：按顺序保存已加入卡包的导航卡片 ID；null 表示使用默认卡包，仅卡包内的卡片会在游戏页显示</summary>
     public List<string>? GameLibraryCardPack { get; set; }

@@ -128,6 +128,7 @@ internal sealed class PresentEtwListener : IDisposable
     private long _lastOriginalTimestamp;
     private long _lastOriginalCallbackTick;
     private long _lastGeneratedCallbackTick;
+    internal event Action<int, long, int>? FrameRecorded;
 
     public bool FrameGenerationDetected
     {
@@ -179,7 +180,7 @@ internal sealed class PresentEtwListener : IDisposable
     }
 
     /// <summary>ETW 会话是否成功启动；false 表示无权/不可用，调用方应显示"—"</summary>
-    public bool Available { get; private set; }
+    public bool Available => _running && _traceThread is { IsAlive: true };
 
     /// <summary>最近一次启动失败的错误码（Win32/HRESULT），用于界面提示与排障</summary>
     public int StartError { get; private set; }
@@ -274,14 +275,13 @@ internal sealed class PresentEtwListener : IDisposable
                 Name = "GameLocker.Monitor.ETW"
             };
             _traceThread.Start();
-            Available = true;
             return true;
         }
         catch (Exception ex)
         {
             StartDiagnostic = "异常：" + ex.Message;
             StopSession();
-            Available = false;
+            _running = false;
             return false;
         }
     }
@@ -384,6 +384,7 @@ internal sealed class PresentEtwListener : IDisposable
                     _timestamps[_head] = eventTimestamp;
                     _head = (_head + 1) % FrameWindow;
                     if (_count < FrameWindow) _count++;
+                    FrameRecorded?.Invoke(pid, eventTimestamp, (int)delta);
                 }
             }
             _lastTimestamp = eventTimestamp;
@@ -479,7 +480,6 @@ internal sealed class PresentEtwListener : IDisposable
     public void Dispose()
     {
         _running = false;
-        Available = false;
         if (_traceHandle != 0)
         {
             try { CloseTrace(_traceHandle); } catch { }

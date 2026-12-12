@@ -518,7 +518,7 @@
                                     <TextBlock x:Name="DetailHintLabelB" Text="返回" FontSize="11.5" FontWeight="SemiBold"
                                                Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
                                 </StackPanel>
-                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <StackPanel x:Name="DetailHintHomeGroup" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                     <Border x:Name="DetailHintKeyHome" Width="17" Height="17" CornerRadius="8.5" Background="#FF8B5CF6" VerticalAlignment="Center">
                                         <FontIcon x:Name="DetailHintHouseIcon" Glyph="&#xE80F;" FontSize="9.5" Foreground="White"
                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>

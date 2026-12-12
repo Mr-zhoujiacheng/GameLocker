@@ -63,7 +63,7 @@ public sealed class GamepadService : IDisposable
     private System.Timers.Timer? _timer;
     private bool _disposed;
     private GamepadButtons _last;
-    private GamepadButtons _current;
+    private volatile GamepadButtons _current;
     private bool _hasGamepad;
     private readonly bool[] _slotConnected = new bool[MaxUsers];
     private readonly long[] _slotLastProbeMs = new long[MaxUsers];

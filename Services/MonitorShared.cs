@@ -10,11 +10,14 @@ namespace GameLocker.Services;
 /// </summary>
 internal sealed class MonitorShared : IDisposable
 {
-    public const string MapName = @"Local\GameLockerMonitorShared";
+    public const string MapName = @"Local\GameLockerMonitorShared6";
     public const string StopEventName = @"Local\GameLockerMonitorStop";
     public const int HistoryCapacity = 180;
 
-    private const int Size = 4096;
+    private const int FrameCapacity = 4096;
+    private const int FrameStride = 24;
+    private const int OffFrames = 4096;
+    private const int Size = OffFrames + FrameCapacity * FrameStride;
     private const int OffSeq = 0;       // int  写入序列（奇数=正在写）
     private const int OffTargetPid = 4; // int  主进程写入要监控的前台进程
     private const int OffTick = 8;      // long 助手心跳（Environment.TickCount64）
@@ -35,12 +38,16 @@ internal sealed class MonitorShared : IDisposable
     private const int OffSampling = 1544;
     private const int OffPanelDemandUntil = 1552;
     private const int OffCpuPower = 1560; // double 助手读到的 CPU 封装功耗（Intel RAPL / AMD SMU，NaN=不可用）
-    private const int Magic = 0x4D4F4E35; // "MON5"
+    private const int OffGamePid = 1568;
+    private const int OffFrameNumber = 1576;
+    private const int Magic = 0x4D4F4E36; // "MON6"
+    private long _lastFrameRead;
+    private readonly object _frameReadGate = new();
 
     [Flags]
     internal enum Sampling { Frames = 1, CpuTemperature = 2, GpuTemperature = 4, Background = 8, CpuPower = 16 }
 
-    private const long FreshMs = 3000;
+    private const long FreshMs = 4500;
 
     private readonly MemoryMappedFile _mmf;
     private readonly MemoryMappedViewAccessor _view;
@@ -52,11 +59,11 @@ internal sealed class MonitorShared : IDisposable
     }
 
     /// <summary>主进程：创建（或复用）共享内存并写入协议标记</summary>
-    public static MonitorShared? CreateWriter()
+    public static MonitorShared? CreateWriter(string name = MapName)
     {
         try
         {
-            var mmf = MemoryMappedFile.CreateOrOpen(MapName, Size);
+            var mmf = MemoryMappedFile.CreateOrOpen(name, Size);
             var view = mmf.CreateViewAccessor();
             var shared = new MonitorShared(mmf, view);
             view.Write(OffMagic, Magic);
@@ -65,6 +72,8 @@ internal sealed class MonitorShared : IDisposable
             view.Write(OffOutputTargetPid, 0);
             view.Write(OffSampling, 0);
             view.Write(OffPanelDemandUntil, 0L);
+            view.Write(OffGamePid, 0);
+            view.Write(OffFrameNumber, 0L);
             view.Write(OffOriginalFps, double.NaN);
             view.Write(OffCpuPower, double.NaN);
             return shared;
@@ -76,11 +85,11 @@ internal sealed class MonitorShared : IDisposable
     }
 
     /// <summary>助手进程：打开主进程创建好的共享内存</summary>
-    public static MonitorShared? Open()
+    public static MonitorShared? Open(string name = MapName)
     {
         try
         {
-            var mmf = MemoryMappedFile.OpenExisting(MapName);
+            var mmf = MemoryMappedFile.OpenExisting(name);
             var view = mmf.CreateViewAccessor();
             if (view.ReadInt32(OffMagic) != Magic)
             {
@@ -110,6 +119,53 @@ internal sealed class MonitorShared : IDisposable
         catch (ObjectDisposedException) { }
     }
     internal bool HasPanelDemand => _view.ReadInt64(OffPanelDemandUntil) > Environment.TickCount64;
+
+    internal int GamePid
+    {
+        get => _view.ReadInt32(OffGamePid);
+        set { try { _view.Write(OffGamePid, value); } catch (ObjectDisposedException) { } }
+    }
+
+    // 帧事件单独传输。悬浮条每次发布的最近 180 帧会重叠，不能直接累加到历史统计。
+    internal void PublishFrame(int pid, long end, int duration)
+    {
+        if (GamePid != pid) return;
+        var number = _view.ReadInt64(OffFrameNumber) + 1;
+        var offset = OffFrames + number % FrameCapacity * FrameStride;
+        _view.Write(offset, 0L);
+        Thread.MemoryBarrier();
+        _view.Write(offset + 8, end);
+        _view.Write(offset + 16, duration);
+        _view.Write(offset + 20, pid);
+        Thread.MemoryBarrier();
+        _view.Write(offset, number);
+        _view.Write(OffFrameNumber, number);
+    }
+
+    internal void DrainFrames(GameFrameHistory history)
+    {
+        lock (_frameReadGate)
+        {
+            try
+            {
+                var latest = _view.ReadInt64(OffFrameNumber);
+                _lastFrameRead = Math.Max(_lastFrameRead, latest - FrameCapacity);
+                while (_lastFrameRead < latest)
+                {
+                    var number = ++_lastFrameRead;
+                    var offset = OffFrames + number % FrameCapacity * FrameStride;
+                    if (_view.ReadInt64(offset) != number) continue;
+                    Thread.MemoryBarrier();
+                    var end = _view.ReadInt64(offset + 8);
+                    var duration = _view.ReadInt32(offset + 16);
+                    var pid = _view.ReadInt32(offset + 20);
+                    Thread.MemoryBarrier();
+                    if (_view.ReadInt64(offset) == number) history.Record(pid, end, duration);
+                }
+            }
+            catch (ObjectDisposedException) { }
+        }
+    }
 
     public void SetOutputTargetPid(int pid) => _view.Write(OffOutputTargetPid, pid);
     public int ReadOutputTargetPid() => _view.ReadInt32(OffOutputTargetPid);

@@ -874,11 +874,17 @@ public sealed partial class GameLibraryPage
         return created.ToString("MM-dd");
     }
 
+    internal void RefreshVisibleGameStatus()
+    {
+        if (_game is not null && CurrentDetailCardId == GameLibraryCardIds.Performance)
+            _activePerformanceControl?.RefreshGameStatus();
+    }
+
     private Control BuildPerformanceCard(StackPanel card, GameLibraryEntry game, GameLibraryProfile profile)
     {
         _activePerformanceControl?.SetActive(false);
         var control = new GameLibraryPerformanceControl();
-        control.Bind(game, async (useCustom, customProfile) =>
+        control.Bind(game, () => _heroGameRunning, async (useCustom, customProfile) =>
         {
             if (GameLibraryStore.Update(game.Id, current => current with
             {

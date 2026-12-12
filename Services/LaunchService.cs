@@ -554,6 +554,51 @@ public static class LaunchService
     internal static GameLibraryEntry? MatchUniqueLibraryGame(IReadOnlyList<GameLibraryEntry> games, nint window)
     {
         if (ReadLibraryWindowIdentity(window) is not { } actual) return null;
+        return MatchUniqueLibraryGame(games, window, actual);
+    }
+
+    internal sealed record PauseTarget(Guid? GameId, nint Window, int Pid, long Started);
+
+    internal static GameFrameHistory.Target? FindPerformanceTarget(IReadOnlyList<GameLibraryEntry> games, nint window)
+    {
+        if (ReadLibraryWindowIdentity(window) is not { } actual ||
+            MatchUniqueLibraryGame(games, window, actual) is not { } game) return null;
+        return new(game.Id, actual.Pid, actual.Started, window);
+    }
+
+    internal static PauseTarget? FindDetailPauseTarget(IReadOnlyList<GameLibraryEntry> games, Guid gameId)
+    {
+        foreach (var window in AppWindows.Enumerate(allowUntitled: true))
+            if (FindPauseTarget(games, window.Handle, gameId) is { } target) return target;
+        return null;
+    }
+
+    internal static PauseTarget? FindPauseTarget(IReadOnlyList<GameLibraryEntry> games, nint window, Guid? selectedGame = null)
+    {
+        // 手动暂停时详情页在前台，必须校验游戏归属。自动暂停仍须两次校验前台窗口。
+        if (window == 0 || (selectedGame is null && window != Foreground)
+            || ReadLibraryWindowIdentity(window) is not { } actual || IsIgnoredAuxiliaryProcess(actual.Path))
+            return null;
+        var exe = Path.GetFileNameWithoutExtension(actual.Path);
+        var cls = GameWindowDetector.WindowClass(window);
+        if (exe.Length == 0 || cls.Length == 0 || !TrainerService.IsGameLikeProcess(window, exe)
+            || GameWindowDetector.IsDesktopApp(exe, cls)
+            || actual.Path.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows)
+                + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            || ForegroundWatcherService.IsProtected(new(actual.Pid, exe, actual.Path, ""))) return null;
+        // 未入库的游戏也按前台窗口识别，不因普通程序全屏或启动器曾启动过它就挂起。
+        var game = MatchUniqueLibraryGame(games, window, actual);
+        if (selectedGame.HasValue && game?.Id != selectedGame) return null;
+        if (!string.Equals(actual.Path, game?.Executable, StringComparison.OrdinalIgnoreCase)
+            && !GameWindowDetector.IsGameForSystemBars(window, (uint)actual.Pid)
+            && !(GameWindowDetector.IsGameWindowClass(cls) && GameWindowDetector.CoversOwnMonitor(window)))
+            return null;
+        return selectedGame.HasValue || window == Foreground ? new(game?.Id, window, actual.Pid, actual.Started) : null;
+    }
+
+    private static GameLibraryEntry? MatchUniqueLibraryGame(IReadOnlyList<GameLibraryEntry> games, nint window,
+        ProcessIdentity actual)
+    {
         foreach (var trackedOnly in new[] { true, false })
         {
             GameLibraryEntry? match = null;

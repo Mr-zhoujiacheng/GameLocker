@@ -26,12 +26,22 @@
                 <Setter Property="MinHeight" Value="64"/>
                 <Setter Property="Padding" Value="6"/>
             </Style>
+            <Style x:Key="FooterButtonStyle" TargetType="Button">
+                <Setter Property="MinHeight" Value="30"/>
+                <Setter Property="Padding" Value="6,4"/>
+                <Setter Property="CornerRadius" Value="8"/>
+                <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
+                <Setter Property="BorderThickness" Value="0"/>
+                <Setter Property="HorizontalAlignment" Value="Stretch"/>
+                <Setter Property="HorizontalContentAlignment" Value="Center"/>
+                <Setter Property="VerticalContentAlignment" Value="Center"/>
+            </Style>
         </Grid.Resources>
 
         <Border x:Name="PanelPlate" CornerRadius="16" Background="{StaticResource LauncherPopupBackground}"
                 BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"/>
 
-        <Grid Padding="16,14,16,14" RowSpacing="12">
+        <Grid x:Name="Overview" Padding="16,14,16,14" RowSpacing="12">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
@@ -69,6 +79,7 @@
                 </Grid.RowDefinitions>
 
                 <Button x:Name="WifiTile" Grid.Row="0" Grid.Column="0" Style="{StaticResource TileStyle}"
+                        AutomationProperties.HelpText="点按开关，长按查看可用网络"
                         Tag="wifi" CanDrag="True" AllowDrop="True"
                         DragStarting="OnTileDragStarting" DragOver="OnTileDragOver" Drop="OnTileDrop"
                         Click="OnWifiClick">
@@ -79,13 +90,18 @@
                         </LinearGradientBrush>
                     </Button.Background>
                     <StackPanel Spacing="3">
-                        <FontIcon Glyph="&#xE701;" FontSize="18" HorizontalAlignment="Left"/>
+                        <Grid>
+                            <FontIcon Glyph="&#xE701;" FontSize="18" HorizontalAlignment="Left"/>
+                            <FontIcon Glyph="&#xE76C;" FontSize="10" HorizontalAlignment="Right"
+                                      Foreground="{StaticResource LauncherPageMutedInk}"/>
+                        </Grid>
                         <TextBlock Text="Wi-Fi" FontSize="12.5" FontWeight="SemiBold"/>
                         <TextBlock x:Name="WifiState" Text="—" FontSize="10" Foreground="{StaticResource LauncherPageMutedInk}"/>
                     </StackPanel>
                 </Button>
 
                 <Button x:Name="BluetoothTile" Grid.Row="0" Grid.Column="1" Style="{StaticResource TileStyle}"
+                        AutomationProperties.HelpText="点按开关，长按查找蓝牙设备"
                         Tag="bluetooth" CanDrag="True" AllowDrop="True"
                         DragStarting="OnTileDragStarting" DragOver="OnTileDragOver" Drop="OnTileDrop"
                         Click="OnBluetoothClick">
@@ -96,7 +112,11 @@
                         </LinearGradientBrush>
                     </Button.Background>
                     <StackPanel Spacing="3">
-                        <FontIcon Glyph="&#xE702;" FontSize="18" HorizontalAlignment="Left"/>
+                        <Grid>
+                            <FontIcon Glyph="&#xE702;" FontSize="18" HorizontalAlignment="Left"/>
+                            <FontIcon Glyph="&#xE76C;" FontSize="10" HorizontalAlignment="Right"
+                                      Foreground="{StaticResource LauncherPageMutedInk}"/>
+                        </Grid>
                         <TextBlock Text="蓝牙" FontSize="12.5" FontWeight="SemiBold"/>
                         <TextBlock x:Name="BluetoothState" Text="—" FontSize="10" Foreground="{StaticResource LauncherPageMutedInk}"/>
                     </StackPanel>
@@ -114,7 +134,7 @@
                     </Button.Background>
                     <StackPanel Spacing="3">
                         <FontIcon Glyph="&#xE708;" FontSize="18" HorizontalAlignment="Left"/>
-                        <TextBlock Text="夜间模式" FontSize="12.5" FontWeight="SemiBold"/>
+                        <TextBlock Text="夜间" FontSize="12.5" FontWeight="SemiBold"/>
                         <TextBlock x:Name="NightState" Text="—" FontSize="10" Foreground="{StaticResource LauncherPageMutedInk}"/>
                     </StackPanel>
                 </Button>
@@ -295,20 +315,78 @@
             </Grid>
 
             <!-- 底部入口 -->
-            <Grid Grid.Row="6" ColumnSpacing="8">
+            <Grid Grid.Row="6" ColumnSpacing="8" XYFocusKeyboardNavigation="Enabled">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <Button Grid.Column="0" Content="系统设置" FontSize="11.5" MinHeight="30"
-                        CornerRadius="8" Background="{StaticResource LauncherPageSurface}" BorderThickness="0"
-                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                        Click="OnSystemSettingsClick" IsTabStop="False"/>
-                <Button Grid.Column="1" Content="我的电脑" FontSize="11.5" MinHeight="30"
-                        CornerRadius="8" Background="{StaticResource LauncherPageSurface}" BorderThickness="0"
-                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                        Click="OnThisPcClick" IsTabStop="False"/>
+                <Button Grid.Column="0" Style="{StaticResource FooterButtonStyle}"
+                        AutomationProperties.Name="系统设置" Click="OnSystemSettingsClick">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE713;" FontSize="14" VerticalAlignment="Center"/>
+                        <TextBlock Text="系统设置" FontSize="11.5" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Button Grid.Column="1" Style="{StaticResource FooterButtonStyle}"
+                        AutomationProperties.Name="我的电脑" Click="OnThisPcClick">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE7F8;" FontSize="14" VerticalAlignment="Center"/>
+                        <TextBlock Text="我的电脑" FontSize="11.5" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Button Grid.Column="2" Style="{StaticResource FooterButtonStyle}"
+                        AutomationProperties.Name="返回桌面" Click="OnShowDesktopClick">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE80F;" FontSize="14" VerticalAlignment="Center"/>
+                        <TextBlock Text="返回桌面" FontSize="11.5" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
             </Grid>
+        </Grid>
+
+        <Grid x:Name="RadioPage" Visibility="Collapsed" Padding="16,12" RowSpacing="10"
+              XYFocusKeyboardNavigation="Enabled" KeyDown="OnRadioKeyDown">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="3"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Button x:Name="RadioBack" Width="32" Style="{StaticResource FooterButtonStyle}"
+                        AutomationProperties.Name="返回控制中心" Click="OnRadioBack">
+                    <FontIcon Glyph="&#xE72B;" FontSize="14"/>
+                </Button>
+                <TextBlock x:Name="RadioTitle" Grid.Column="1" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <Button x:Name="RadioRefresh" Grid.Column="2" Width="32" Style="{StaticResource FooterButtonStyle}"
+                        AutomationProperties.Name="刷新列表" Click="OnRadioRefresh">
+                    <FontIcon Glyph="&#xE72C;" FontSize="14"/>
+                </Button>
+                <ToggleSwitch x:Name="RadioToggle" Grid.Column="3" MinWidth="0" OffContent="" OnContent=""
+                              VerticalAlignment="Center" Toggled="OnRadioToggled"/>
+            </Grid>
+            <ProgressBar x:Name="RadioProgress" Grid.Row="1" Height="3" Foreground="{StaticResource LauncherPageAccent}"/>
+            <ScrollViewer x:Name="RadioScroll" Grid.Row="2" HorizontalScrollMode="Disabled"
+                          HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="RadioRows" Spacing="5" Margin="0,0,5,0"/>
+            </ScrollViewer>
+            <TextBlock x:Name="RadioStatus" Grid.Row="3" FontSize="12" TextWrapping="Wrap"
+                       AutomationProperties.LiveSetting="Polite" Foreground="{StaticResource LauncherPageMutedInk}"/>
+            <Button x:Name="RadioSettings" Grid.Row="4" Style="{StaticResource FooterButtonStyle}"
+                    Click="OnRadioSettings">
+                <StackPanel Orientation="Horizontal" Spacing="7">
+                    <FontIcon Glyph="&#xE713;" FontSize="14"/>
+                    <TextBlock x:Name="RadioSettingsText" FontSize="12" VerticalAlignment="Center"/>
+                </StackPanel>
+            </Button>
         </Grid>
     </Grid>
 </Window>

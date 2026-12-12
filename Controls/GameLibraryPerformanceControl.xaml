@@ -177,7 +177,7 @@
             </Button>
         </Grid>
 
-        <!-- 2. 游戏状态（可选中卡片，按 A / 点击立即刷新状态：环形 FPS 仪 + 平均帧/1% Low 进度条 + 帧波动分段条 + 实时帧波动波形） -->
+        <!-- 2. 当前游戏与有效运行统计 -->
         <Button x:Name="GameStatusCardButton"
                 HorizontalAlignment="Stretch"
                 HorizontalContentAlignment="Stretch"
@@ -188,7 +188,7 @@
                 BorderBrush="{StaticResource LauncherPageBorder}"
                 BorderThickness="1"
                 Click="OnGameStatusRefreshClick"
-                AutomationProperties.Name="刷新游戏状态">
+                AutomationProperties.Name="刷新游戏状态统计">
             <StackPanel Spacing="10">
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
@@ -207,7 +207,7 @@
                             <StackPanel Orientation="Horizontal" Spacing="5">
                                 <Ellipse x:Name="GameStateDot" Width="6" Height="6"
                                          Fill="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="GameStateText" Text="未运行" FontSize="10" FontWeight="SemiBold"
+                                <TextBlock x:Name="GameStateText" Text="暂无记录" FontSize="10" FontWeight="SemiBold"
                                            Foreground="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Border>
@@ -253,7 +253,6 @@
                     </StackPanel>
                 </Grid>
 
-                <!-- 上半区：左侧环形 FPS 仪表盘 + 右侧 平均帧 / 1% Low / 帧波动 图形进度条 -->
                 <Grid ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
@@ -270,7 +269,7 @@
                                 <TextBlock x:Name="FpsHeroText" Text="--" FontSize="24" FontWeight="Bold"
                                            FontFamily="Consolas" HorizontalAlignment="Center"
                                            Foreground="{StaticResource LauncherPageMutedInk}"/>
-                                <TextBlock Text="FPS" FontSize="9.5" FontWeight="SemiBold" CharacterSpacing="120"
+                                <TextBlock x:Name="FpsHeroLabel" Text="当前 FPS" FontSize="9.5" FontWeight="SemiBold" CharacterSpacing="60"
                                            HorizontalAlignment="Center" Foreground="{StaticResource LauncherPageMutedInk}"
                                            Margin="0,-3,0,2"/>
                                 <Border Padding="6,1" CornerRadius="5" Background="#1AFFFFFF" HorizontalAlignment="Center">
@@ -283,19 +282,19 @@
 
                     <!-- 右侧三大帧率图形指标条 -->
                     <StackPanel Grid.Column="1" Spacing="8" VerticalAlignment="Center">
-                        <!-- 平均帧 -->
+                        <!-- 有效时长 -->
                         <Border Style="{StaticResource PerfSubSurfaceStyle}" Padding="9,6">
                             <StackPanel Spacing="5">
                                 <Grid>
                                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                                         <Ellipse Width="6" Height="6" Fill="#FF4CC9F0" VerticalAlignment="Center"/>
-                                        <TextBlock Text="平均帧" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageMutedInk}"/>
+                                        <TextBlock Text="有效时长" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageMutedInk}"/>
                                     </StackPanel>
-                                    <TextBlock x:Name="AvgFpsText" Text="--" FontSize="12" FontWeight="Bold" FontFamily="Consolas"
+                                    <TextBlock x:Name="DurationText" Text="00:00" FontSize="12" FontWeight="Bold" FontFamily="Consolas"
                                                HorizontalAlignment="Right" Foreground="{StaticResource LauncherPageInk}"/>
                                 </Grid>
-                                <Grid x:Name="AvgBarTrack" Height="6" CornerRadius="3" Background="#20FFFFFF">
-                                    <Border x:Name="AvgBarFill" Width="0" Height="6" CornerRadius="3" HorizontalAlignment="Left">
+                                <Grid x:Name="DurationBarTrack" Height="6" CornerRadius="3" Background="#20FFFFFF">
+                                    <Border x:Name="DurationBarFill" Width="0" Height="6" CornerRadius="3" HorizontalAlignment="Left">
                                         <Border.Background>
                                             <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
                                                 <GradientStop Color="#FF4CC9F0" Offset="0"/>
@@ -354,18 +353,18 @@
                     </StackPanel>
                 </Grid>
 
-                <!-- 下半区：实时帧波动波形曲线图 -->
+                <!-- 下半区：历史帧时间 -->
                 <Border Style="{StaticResource PerfSubSurfaceStyle}" Padding="10,7,10,6">
                     <StackPanel Spacing="4">
                         <Grid>
-                            <TextBlock Text="帧波动曲线" FontSize="10.5" FontWeight="SemiBold"
+                            <TextBlock Text="帧时间趋势" FontSize="10.5" FontWeight="SemiBold"
                                        Foreground="{StaticResource LauncherPageMutedInk}"/>
-                            <TextBlock x:Name="WaveMetaText" Text="等待游戏画面" FontSize="10" FontFamily="Consolas"
+                            <TextBlock x:Name="WaveMetaText" FontSize="10" FontFamily="Consolas"
                                        HorizontalAlignment="Right" Foreground="{StaticResource LauncherPageMutedInk}"/>
                         </Grid>
                         <Grid Height="54">
                             <Canvas x:Name="FrameWaveCanvas" IsHitTestVisible="False"/>
-                            <TextBlock x:Name="WaveStandbyText" Text="启动游戏后实时绘制帧率与波动曲线"
+                            <TextBlock x:Name="WaveStandbyText" Text="暂无记录，游戏在前台运行时开始统计"
                                        FontSize="10.5" Foreground="{StaticResource LauncherPageMutedInk}" Opacity="0.7"
                                        HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
                         </Grid>

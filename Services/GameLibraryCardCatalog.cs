@@ -47,7 +47,7 @@ internal static class GameLibraryCardCatalog
             GameLibraryCardIds.Performance,
             "性能",
             "\uE9D9",
-            "功耗档位与实时监控",
+            "功耗档位与游戏状态统计",
             Color.FromArgb(0xFF, 0xFF, 0xB3, 0x47),
             DefaultInPack: true),
         new(

@@ -24,6 +24,7 @@ public partial class App : Application
         {
             if (!_ownsMainInstance) return;
             try { SystemKeyboardWatcher.Apply(false); } catch { }
+            try { ForegroundWatcherService.ResumeAutomaticPause(); } catch { }
             try { TaskbarControl.Shutdown(); } catch { }
             try { TopTaskbarMode.ForceRestore(); } catch { }
             try { StatusBarHost.Shutdown(); } catch { }
@@ -79,6 +80,11 @@ public partial class App : Application
         // 提权监控助手模式（--monitor-helper <父进程PID>）：只跑 ETW 帧率采集并写共享内存，
         // 不创建主窗口，父进程退出或发出停止事件后自行结束。
         var argv = Environment.GetCommandLineArgs();
+        if (argv.Length > 1 && argv[1] == MsiClawSession.Argument)
+        {
+            Environment.Exit(Task.Run(() => MsiClawSession.RunHelper(argv)).GetAwaiter().GetResult());
+            return;
+        }
 
         // 主实例未运行时，允许显式恢复上次异常退出留下的顶部任务栏状态。
         if (Array.IndexOf(argv, "--restore-taskbar") >= 0)

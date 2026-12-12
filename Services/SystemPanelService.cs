@@ -625,6 +625,8 @@ public static class SystemPanelService
     /// <summary>null = 尚未读到（回退用连接状态判断）</summary>
     private static bool? _wifiOn;
     private static bool? _btOn;
+    internal static bool? RadioEnabled(SystemPanel panel) =>
+        panel == SystemPanel.Wifi ? _wifiOn : _btOn;
 
     /// <summary>射频对象缓存：只枚举一次，之后直接读 State / SetStateAsync（避免每次读状态都重新枚举设备）</summary>
     private static Windows.Devices.Radios.Radio? _wifiRadio;
@@ -650,7 +652,11 @@ public static class SystemPanelService
                 var target = radio.State == Windows.Devices.Radios.RadioState.On
                     ? Windows.Devices.Radios.RadioState.Off
                     : Windows.Devices.Radios.RadioState.On;
-                await radio.SetStateAsync(target);
+                if (await radio.SetStateAsync(target) != Windows.Devices.Radios.RadioAccessStatus.Allowed)
+                {
+                    Open($"ms-settings:{settingsUri}");
+                    return $"系统不允许直接开关{name}，已打开设置页";
+                }
                 if (kind == Windows.Devices.Radios.RadioKind.WiFi) _wifiOn = target == Windows.Devices.Radios.RadioState.On;
                 else _btOn = target == Windows.Devices.Radios.RadioState.On;
                 return target == Windows.Devices.Radios.RadioState.On ? $"{name} 已开启" : $"{name} 已关闭";

@@ -21,6 +21,31 @@ namespace GameLocker.Services;
 /// </summary>
 public sealed class KeyboardHookService : IDisposable
 {
+    internal MsiCenterGuard CenterGuard { get; } = new(IsCenterMainWindow, MinimizeCenter);
+
+    private static bool IsCenterMainWindow(nint hwnd)
+    {
+        if (!IsWindowVisible(hwnd) || IsIconic(hwnd) || GetAncestor(hwnd, 2) != hwnd
+            || GetWindow(hwnd, 4) != 0 || GetClassNameString(hwnd) == "#32770") return false;
+        GetWindowThreadProcessId(hwnd, out var pid);
+        if (pid <= 4 || pid == Environment.ProcessId) return false;
+        var exe = ProcessImageName(pid);
+        return MsiCenterGuard.IsCenterProcess(exe) && MsiCenterGuard.IsMainTitle(WindowText(hwnd));
+    }
+
+    private static bool MinimizeCenter(nint hwnd)
+    {
+        // SW_SHOWMINNOACTIVE，不结束原厂程序，保留手动打开它的能力。
+        var sent = ShowWindowAsync(hwnd, 7);
+        DebugLog.Write($"[Claw 键] 收起 MSI Center M hwnd={hwnd} 已发送={sent}");
+        return sent;
+    }
+
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hwnd, uint command);
+    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr hwnd, int command);
+
     /// <summary>监听的键盘虚拟键码（0=不监听）</summary>
     public int Key { get; set; } = 0x76; // F7
 
@@ -419,6 +444,9 @@ public sealed class KeyboardHookService : IDisposable
         uint eventThread, uint eventTime)
     {
         if (!_running || _suspended) return;
+        if (idObject == OBJID_WINDOW && idChild == 0 && hwnd != 0 && eventId != EVENT_OBJECT_CREATE
+            && MsiClawButton.Supported && SettingsService.Current.DeviceButtonActive)
+            CenterGuard.Observe(hwnd, eventId == EVENT_SYSTEM_FOREGROUND, Environment.TickCount64);
         if (eventId == EVENT_SYSTEM_FOREGROUND) ReassertCoverTop();
         if (!_startMenuMode) return;
         if (idObject != OBJID_WINDOW || idChild != 0 || hwnd == IntPtr.Zero) return;

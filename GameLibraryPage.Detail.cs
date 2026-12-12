@@ -989,6 +989,8 @@ public sealed partial class GameLibraryPage
                 && name.Contains("关闭修改器", StringComparison.Ordinal) => "关闭",
             Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
                 && name.Contains("关闭游戏", StringComparison.Ordinal) => "关闭",
+            Button button when AutomationProperties.GetName(button) == "暂停游戏" => "暂停",
+            Button button when AutomationProperties.GetName(button) == "恢复游戏" => "恢复",
             Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
                 && name.Contains("开始游戏", StringComparison.Ordinal) => "启动",
             Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
@@ -1009,6 +1011,25 @@ public sealed partial class GameLibraryPage
             _ => "打开"
         };
         DetailHintPrimaryAction.Text = label;
+        UpdateDetailBackHint();
+    }
+
+    private bool IsDetailInSubView =>
+        _game is not null && (
+            (CurrentDetailCardId == GameLibraryCardIds.Save && _saveSettingsOpen)
+            || (CurrentDetailCardId == GameLibraryCardIds.OptiScaler && _optiSettingsOpen)
+            || (CurrentDetailCardId == GameLibraryCardIds.GamepadMap && _gamepadMapEditorOpen));
+
+    private void UpdateDetailBackHint()
+    {
+        var dismissDirect = _game is not null && _heroGameRunning;
+        if (DetailHintLabelB is not null)
+            DetailHintLabelB.Text = dismissDirect && !IsDetailInSubView ? "隐藏" : "返回";
+        if (DetailHintHomeGroup is not null)
+            DetailHintHomeGroup.Visibility = dismissDirect ? Visibility.Collapsed : Visibility.Visible;
+        if (DetailActionHintBar is not null)
+            AutomationProperties.SetName(DetailActionHintBar,
+                dismissDirect ? "当前页面操作提示，点击可隐藏卡包" : "当前页面操作提示，点击可返回主页");
     }
 
     private static LinearGradientBrush NavigationCardFill(Windows.UI.Color accent, bool transparent)
@@ -1691,6 +1712,8 @@ public sealed partial class GameLibraryPage
         _heroStatusDot = null;
         _heroStatusText = null;
         _heroActionButton = null;
+        _heroCloseButton = null;
+        _heroCloseColumn = null;
         _heroActionGlyph = null;
         _heroActionLabel = null;
         _heroGameRunning = false;

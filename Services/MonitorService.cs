@@ -7,9 +7,8 @@ using GameLocker.Models;
 namespace GameLocker.Services;
 
 public sealed record GameFrameTelemetry(
-    bool IsRunning,
     bool HasFrameData,
-    double Fps,
+    double EffectiveSeconds,
     double AvgFps,
     double OnePercentLowFps,
     double FrameMs,
@@ -20,7 +19,11 @@ public sealed record GameFrameTelemetry(
     int TargetHz,
     bool OnAc,
     double BatteryPercent,
-    string StatusHint);
+    string StatusHint,
+    double CurrentFps,
+    long LastFrame,
+    bool Paused,
+    string StandbyHint);
 
 /// <summary>一次采样得到的监控数据（NaN / 0 表示该项不可用，界面显示"—"）</summary>
 public sealed class MonitorSnapshot
@@ -133,7 +136,11 @@ public static class MonitorService
     private static double _cpuMhzFallback;
     private static double _acpiCpuTemp = double.NaN;
     private static long _acpiCpuTempTick;
-    private static bool _statusHelperTried;
+    /// <summary>面板拉起提权助手的下一次允许时间（助手退出/监控关闭后可自动重拉，避免一次失败后永久不采集）</summary>
+    private static long _statusHelperRetryAt;
+    /// <summary>用户取消过 UAC：之后只在用户主动刷新时再请求授权，不反复弹窗</summary>
+    private static volatile bool _helperUacDeclined;
+    private static int _historyPid;
 
     private static (double Discharge, double Charge) _batteryRate = (double.NaN, double.NaN);
 
@@ -213,237 +220,208 @@ public static class MonitorService
 
     private static readonly object GameFrameGate = new();
     private static PresentEtwListener? _panelEtw;
-    private static Guid _frameSessionGameId;
-    private static int _frameSessionPid;
-    private static readonly Queue<double> _frameSessionFps = new();
-    private static readonly Queue<double> _frameSessionMsPool = new();
+    private static int _historyStarting;
+    private static long _historyRetryAt;
+    private static nint _historyWindow;
+    private static volatile GameFrameHistory.Target? _historyTarget;
+    private static nint _lastGameWindow;
+    private static long _historyCheckedAt;
 
-    /// <summary>释放仓库性能页临时建立的帧率采样通道。</summary>
-    internal static void StopGameFrameTelemetry()
+    // 前台事件和定时兜底都在主窗口线程执行，独立于性能卡片的创建和卸载。
+    internal static void ObserveGameForeground(nint window)
     {
+        if (_exiting) return;
+        var now = Environment.TickCount64;
+        // 卡包取得焦点后仍跟踪原游戏。即使挂起，监听器也要收完暂停前尚未送达的批次。
+        GetWindowThreadProcessId(window, out var owner);
+        if (owner == Environment.ProcessId || (window == 0 && now - _historyCheckedAt < 3000))
+            window = ForegroundWatcherService.AutomaticPause?.Window ?? _lastGameWindow;
+        if (window != 0 && !GameWindowDetector.IsUsableWindow(window)) window = 0;
+        if (window != _historyWindow || now - _historyCheckedAt >= 3000)
+        {
+            _historyWindow = window;
+            _historyCheckedAt = now;
+            GameFrameHistory.Target? next = null;
+            try { next = GameLibrarySessions.FindPerformanceGame(window); }
+            catch (Exception ex) { DebugLog.Write("[游戏状态] 识别游戏失败：" + ex.Message); }
+            _historyTarget = next;
+            if (next is not null) _lastGameWindow = next.Window;
+            else if (owner != Environment.ProcessId && owner > 0) _lastGameWindow = 0;
+        }
+
+        var target = _historyTarget;
+        var pid = target is not null && GetWindowThreadProcessId(window, out var rawPid) != 0
+            && rawPid == target.Pid ? target.Pid : 0;
+        var frozen = pid > 0 && ForegroundWatcherService.IsProcessFrozen(pid);
+        GameFrameHistory.Shared.Observe(target?.Game ?? Guid.Empty, frozen ? 0 : pid,
+            DateTime.UtcNow.ToFileTimeUtc(), target?.Started ?? 0);
+        Volatile.Write(ref _historyPid, pid);
+        if (_shared is { } shared)
+        {
+            shared.GamePid = pid;
+            shared.DrainFrames(GameFrameHistory.Shared);
+        }
+        if (pid == 0 && _panelEtw is null) return;
+        if (pid > 0 && ((_panelEtw is { Available: true } panel && panel.TargetPid == pid) || _etw is { Available: true } ||
+            (_shared is not null && IsHelperRunning()))) return;
+        if (IsStopping || Interlocked.Exchange(ref _historyStarting, 1) != 0) return;
+        _ = Task.Run(() =>
+        {
+            try { SyncGameFrameSource(); }
+            catch (Exception ex) { DebugLog.Write("[游戏状态] 采集失败：" + ex.Message); }
+            finally { Volatile.Write(ref _historyStarting, 0); }
+        });
+    }
+
+    private static void SyncGameFrameSource()
+    {
+        if (_exiting || IsStopping) return;
+        if (!IsElevated())
+        {
+            if (Volatile.Read(ref _historyPid) > 0) EnsureStatusHelper();
+            if (_shared is { } shared) shared.GamePid = Volatile.Read(ref _historyPid);
+            return;
+        }
+
+        lock (GameFrameGate)
+        {
+            if (_exiting || IsStopping) return;
+            var pid = Volatile.Read(ref _historyPid);
+            if (pid == 0 || _etw is { Available: true })
+            {
+                _panelEtw?.Dispose();
+                _panelEtw = null;
+                return;
+            }
+            if (_panelEtw is { Available: false } stopped)
+            {
+                DebugLog.Write($"[游戏状态] ETW 采集中断 err={stopped.ProcessTraceError}");
+                stopped.Dispose();
+                _panelEtw = null;
+            }
+            if (_etw is { Available: false } overlay)
+            {
+                overlay.Dispose();
+                _etw = null;
+            }
+            if (_panelEtw is null)
+            {
+                if (Environment.TickCount64 < _historyRetryAt) return;
+                _historyRetryAt = Environment.TickCount64 + 10000;
+                var candidate = new PresentEtwListener();
+                candidate.FrameRecorded += GameFrameHistory.Shared.Record;
+                if (!candidate.Start())
+                {
+                    DebugLog.Write($"[游戏状态] ETW 启动失败 err={candidate.StartError} {candidate.StartDiagnostic}");
+                    candidate.Dispose();
+                    return;
+                }
+                candidate.TargetPid = pid;
+                if (IsRunning && NeedsFrameStats()) _etw = candidate;
+                else _panelEtw = candidate;
+                _historyRetryAt = 0;
+                return;
+            }
+            _panelEtw.TargetPid = pid;
+        }
+    }
+
+    private static void StopGameFrameTelemetry()
+    {
+        Volatile.Write(ref _historyPid, 0);
         lock (GameFrameGate)
         {
             _panelEtw?.Dispose();
             _panelEtw = null;
-            _frameSessionGameId = Guid.Empty;
-            _frameSessionPid = 0;
-            _frameSessionFps.Clear();
-            _frameSessionMsPool.Clear();
         }
-        var shared = _shared;
-        if (shared is not null && !IsRunning)
-            shared.SetPanelDemandUntil(0);
+        if (_shared is { } shared) shared.GamePid = 0;
+    }
+
+    internal static GameFrameTelemetry ReadGameFrameTelemetry(GameLibraryEntry game, bool running, bool userRequested = false)
+    {
+        var power = new MonitorSnapshot();
+        try { ReadBattery(power); } catch { }
+        var hz = FrameLimitService.ReadDisplayHz();
+        if (hz <= 0) hz = 60;
+        var target = _historyTarget;
+        var pid = target?.Game == game.Id && target.Pid == Volatile.Read(ref _historyPid) ? target.Pid : 0;
+        var pause = ForegroundWatcherService.AutomaticPause;
+        if (pause?.GameId == game.Id) pid = pause.Pid;
+        var paused = pid > 0 && ForegroundWatcherService.IsProcessFrozen(pid);
+        if (pid > 0 && userRequested) EnsureStatusHelper(userRequested: true);
+        var history = GameFrameHistory.Shared;
+        _shared?.DrainFrames(history);
+        var now = DateTime.UtcNow.ToFileTimeUtc();
+        var (fps, end) = history.ReadCurrent(game.Id, pid, now, paused);
+        var stats = history.Read(game.Id, now);
+        var state = paused ? "已暂停" : pid == 0 ? (running ? "后台运行" : "未运行")
+            : fps > 0 ? "运行中" : "等待采集";
+        var hint = paused ? "暂停前尚无有效帧数据" : pid == 0
+            ? (running ? "切回游戏后开始采集" : "启动游戏后开始采集")
+            : fps > 0 ? "" : !IsElevated() && !IsHelperRunning() ? HelperStatusHint() : "等待游戏画面更新";
+        if (stats is null)
+            return new(false, 0, 0, 0, 0, 0, 0, 0, [], hz, power.OnAc, power.BatteryPercent, state, 0, 0, paused, hint);
+
+        var stability = Math.Clamp(100 - stats.JitterMs / Math.Max(4, stats.MeanMs) * 165, 8, 100);
+        return new(true, stats.Seconds, stats.AverageFps, stats.LowFps, stats.MeanMs,
+            stats.JitterMs, stats.MaxMs, stability, stats.Wave, hz, power.OnAc, power.BatteryPercent, state,
+            fps, end, paused, hint);
     }
 
     /// <summary>
-    /// 面向仓库「游戏状态」的实时帧率监控：返回 FPS、平均帧、1% Low 帧、帧波动与帧时间波形序列。
-    /// 复用 ETW / 提权助手共享内存通道，仅在目标游戏运行时采集帧率。
+    /// 性能面板需要帧率/真实温度时，若未提权且助手未运行，拉起提权助手（与监控同一通道）。
+    /// 助手退出、监控关闭后会自动重拉；用户取消过 UAC 时只在主动刷新时重试。
     /// </summary>
-    internal static GameFrameTelemetry ReadGameFrameTelemetry(GameLibraryEntry game)
+    private static void EnsureStatusHelper(bool userRequested = false)
     {
-        var powerSnap = new MonitorSnapshot();
-        try { ReadBattery(powerSnap); } catch { }
-        var targetHz = FrameLimitService.ReadDisplayHz();
-        if (targetHz <= 0) targetHz = 60;
-
-        if (_exiting || IsStopping)
-            return IdleGameTelemetry(targetHz, powerSnap.OnAc, powerSnap.BatteryPercent, "未运行");
-
-        var pid = ResolveRunningGamePid(game);
-        if (pid <= 0)
+        if (_exiting || IsStopping || IsElevated()) return;
+        lock (HelperGate)
         {
-            lock (GameFrameGate)
-            {
-                if (_frameSessionGameId == game.Id)
-                {
-                    _frameSessionPid = 0;
-                    _frameSessionFps.Clear();
-                    _frameSessionMsPool.Clear();
-                }
-            }
-            return IdleGameTelemetry(targetHz, powerSnap.OnAc, powerSnap.BatteryPercent, "未运行");
+            ReapExitedStatusHelper();
+            if (_helper is not null || _shared is not null) return;
+            var now = Environment.TickCount64;
+            if (!userRequested && (_helperUacDeclined || now < Interlocked.Read(ref _statusHelperRetryAt))) return;
+            Interlocked.Exchange(ref _statusHelperRetryAt, now + 10000);
+            if (_exiting || IsStopping) return;
+            DebugLog.Write($"[监控] 为游戏状态拉起提权助手 userRequested={userRequested}");
+            StartHelperCore();
         }
-
-        double fps = 0, frameMs = 0;
-        double[] history = [];
-        var frameSourceAvailable = false;
-
-        if (IsRunning && _frameTargetPid == pid)
-        {
-            var cur = Current;
-            fps = double.IsFinite(cur.OutputFps) && cur.OutputFps > 0 ? cur.OutputFps : cur.Fps;
-            frameMs = cur.FrameMs;
-            history = cur.FrameHistory;
-            frameSourceAvailable = FpsAvailable;
-        }
-        else if (IsElevated())
-        {
-            lock (GameFrameGate)
-            {
-                if (_etw is { Available: true } activeEtw && IsRunning)
-                {
-                    // 悬浮条正在运行且针对其他进程时，不干扰其目标
-                    frameSourceAvailable = true;
-                }
-                else
-                {
-                    if (_panelEtw is null)
-                    {
-                        var candidate = new PresentEtwListener();
-                        if (candidate.Start()) _panelEtw = candidate;
-                        else candidate.Dispose();
-                    }
-                    if (_panelEtw is { Available: true } etw)
-                    {
-                        etw.TargetPid = pid;
-                        (fps, frameMs, history) = etw.GetStats();
-                        frameSourceAvailable = true;
-                    }
-                }
-            }
-        }
-        else
-        {
-            EnsureStatusHelper();
-            var shared = _shared;
-            if (shared is not null)
-            {
-                if (!IsRunning) shared.SetTargetPid(pid);
-                shared.SetPanelDemandUntil(Environment.TickCount64 + 6500);
-                if (shared.TryRead(out var sharedFps, out var sharedFrameMs, out var sharedHistory, out _, out _, out _, out _, out _))
-                {
-                    _helperAlive = true;
-                    frameSourceAvailable = true;
-                    if (!IsRunning || _frameTargetPid == pid)
-                    {
-                        fps = sharedFps;
-                        frameMs = sharedFrameMs;
-                        history = sharedHistory;
-                    }
-                }
-            }
-        }
-
-        if (fps <= 0 && frameMs > 0) fps = 1000.0 / frameMs;
-        if (frameMs <= 0 && fps > 0) frameMs = 1000.0 / fps;
-
-        var validHistory = history.Where(ms => double.IsFinite(ms) && ms is >= 0.4 and <= 1000).ToArray();
-        double avgFps = 0, onePercentLow = 0, jitterMs = 0, maxFrameMs = 0, stability = 100;
-
-        lock (GameFrameGate)
-        {
-            if (_frameSessionGameId != game.Id || _frameSessionPid != pid)
-            {
-                _frameSessionGameId = game.Id;
-                _frameSessionPid = pid;
-                _frameSessionFps.Clear();
-                _frameSessionMsPool.Clear();
-            }
-
-            if (fps > 0 && double.IsFinite(fps))
-            {
-                _frameSessionFps.Enqueue(fps);
-                while (_frameSessionFps.Count > 120) _frameSessionFps.Dequeue();
-            }
-
-            if (validHistory.Length > 0)
-            {
-                // 取最近一秒内的增量帧（最多 60 帧）并入滚动池，用于稳定计算 1% Low 帧
-                var take = Math.Min(validHistory.Length, 60);
-                for (var i = validHistory.Length - take; i < validHistory.Length; i++)
-                {
-                    _frameSessionMsPool.Enqueue(validHistory[i]);
-                    while (_frameSessionMsPool.Count > 600) _frameSessionMsPool.Dequeue();
-                }
-            }
-
-            if (_frameSessionFps.Count > 0)
-                avgFps = _frameSessionFps.Average();
-            else if (validHistory.Length > 0)
-                avgFps = 1000.0 / validHistory.Average();
-
-            if (_frameSessionMsPool.Count >= 5)
-            {
-                var sorted = _frameSessionMsPool.ToArray();
-                Array.Sort(sorted); // 升序，最慢的帧在末尾
-                var worstCount = Math.Max(1, (int)Math.Ceiling(sorted.Length * 0.01));
-                double worstSum = 0;
-                for (var i = sorted.Length - worstCount; i < sorted.Length; i++)
-                    worstSum += sorted[i];
-                var worstAvgMs = worstSum / worstCount;
-                onePercentLow = worstAvgMs > 0 ? 1000.0 / worstAvgMs : 0;
-                if (avgFps > 0 && onePercentLow > avgFps) onePercentLow = avgFps;
-            }
-            else if (fps > 0)
-            {
-                onePercentLow = fps;
-            }
-        }
-
-        if (validHistory.Length > 0)
-        {
-            var mean = validHistory.Average();
-            double variance = 0;
-            foreach (var ms in validHistory)
-            {
-                var diff = ms - mean;
-                variance += diff * diff;
-                if (ms > maxFrameMs) maxFrameMs = ms;
-            }
-            jitterMs = Math.Sqrt(variance / validHistory.Length);
-            var denom = Math.Max(4.0, mean);
-            stability = Math.Clamp(100.0 - (jitterMs / denom) * 165.0, 8.0, 100.0);
-        }
-
-        var wave = validHistory.Length > 72 ? validHistory[^72..] : validHistory;
-        var hasData = fps > 0 || validHistory.Length > 0;
-        var hint = hasData
-            ? (stability >= 82 && fps >= 50 ? "流畅稳定" : stability >= 60 && fps >= 35 ? "轻微波动" : "帧率波动")
-            : frameSourceAvailable ? "正在采样帧率…" : "需要管理员权限采集帧率";
-
-        return new GameFrameTelemetry(
-            IsRunning: true,
-            HasFrameData: hasData,
-            Fps: fps,
-            AvgFps: avgFps,
-            OnePercentLowFps: onePercentLow,
-            FrameMs: frameMs,
-            JitterMs: jitterMs,
-            MaxFrameMs: maxFrameMs,
-            StabilityPercent: stability,
-            FrameHistoryMs: wave,
-            TargetHz: targetHz,
-            OnAc: powerSnap.OnAc,
-            BatteryPercent: powerSnap.BatteryPercent,
-            StatusHint: hint);
     }
 
-    private static GameFrameTelemetry IdleGameTelemetry(int targetHz, bool onAc, double batteryPercent, string hint) =>
-        new(false, false, 0, 0, 0, 0, 0, 0, 0, [], targetHz, onAc, batteryPercent, hint);
-
-    private static int ResolveRunningGamePid(GameLibraryEntry game)
+    /// <summary>监控未开启时，清理已退出的助手及其共享内存，允许重新拉起（调用方持有 HelperGate）</summary>
+    private static void ReapExitedStatusHelper(bool force = false)
     {
-        try
-        {
-            foreach (var w in AppWindows.Enumerate())
-            {
-                if (LaunchService.MatchesLibraryGame(game, w.Handle) && w.WindowPid > 0)
-                    return w.WindowPid;
-            }
-            var pids = LaunchService.FindRunningLibraryGamePids(game);
-            return pids.Count > 0 ? pids.First() : 0;
-        }
-        catch { return 0; }
+        if (IsRunning && !force) return;
+        var helper = _helper;
+        bool exited;
+        try { exited = helper is not null && helper.HasExited; }
+        catch { exited = true; }
+        if (!exited) return;
+        DebugLog.Write("[监控] 提权助手已退出，释放通道以便重新拉起");
+        try { helper?.Dispose(); } catch { }
+        _helper = null;
+        _helperAlive = false;
+        try { _stopEvent?.Dispose(); } catch { }
+        _stopEvent = null;
+        _shared?.Dispose();
+        _shared = null;
     }
 
-    /// <summary>性能面板首次需要真实温度时，若未提权且助手未运行，拉起一次提权助手（与监控同一通道）</summary>
-    private static void EnsureStatusHelper()
+    /// <summary>未提权且暂无助手数据时，给游戏状态面板的具体提示</summary>
+    private static string HelperStatusHint()
     {
-        if (_statusHelperTried) return;
-        _statusHelperTried = true;
-        if (IsElevated() || _helper is not null || _shared is not null) return;
-        StartHelper();
+        if (_helperUacDeclined) return "已取消管理员授权 · 按刷新重试";
+        if (IsHelperRunning()) return "正在启动帧率采集…";
+        return LastError.Length > 0 ? LastError + " · 按刷新重试" : "正在启动帧率采集…";
     }
+
+    private static bool IsHelperRunning()
+    {
+        var helper = _helper;
+        try { return helper is not null && !helper.HasExited; }
+        catch { return false; }
+    }
+
 
     /// <summary>更新助手回传的 CPU/GPU 温度与 CPU 功耗，返回是否读到有效通道数据</summary>
     private static bool TryReadHelperTemps(MonitorShared shared)
@@ -505,7 +483,8 @@ public static class MonitorService
         _sessionSettings = sessionSettings;
         IsRunning = true;
         _tickCount = 0;
-        _frameTargetPid = _lastOutputPid = 0;
+        _frameTargetPid = Volatile.Read(ref _historyPid);
+        _lastOutputPid = 0;
         _lastOutputFps = double.NaN;
         _lastOriginalFps = double.NaN;
         _lastOutputGenerated = false;
@@ -513,7 +492,8 @@ public static class MonitorService
         LastError = "";
         _gpuUsage = _gpuVram = _cpuTemp = _cpuPower = _cpuMhzFallback = double.NaN;
         _helperCpuTemp = _helperCpuPower = _helperGpuTemp = double.NaN;
-        _helperAlive = false;
+        // 若游戏状态/性能面板此前已拉起提权助手，直接沿用其存活状态，避免悬浮条首帧闪烁“需管理员”
+        _helperAlive = _shared is not null && IsHelperRunning();
         _gpuAdapterKey = null;
         _gpuVendorId = 0;
         _gpuDedicatedBytes = 0;
@@ -528,6 +508,7 @@ public static class MonitorService
         _metrics = NormalizeMetrics(item?.MonitorMetrics);
         // CPU 温度/功耗也需要初始化 PawnIO（Intel MSR / AMD RyzenSMU）或提权助手，不显示帧率时不启动本地 ETW。
         if (NeedsFrameStats() || Want(MonitorMetric.CpuTemp | MonitorMetric.CpuPower | MonitorMetric.GpuTemp)) StartFrameSource();
+        UpdateHelperSampling(_shared, background: false);
 
         try
         {
@@ -580,30 +561,45 @@ public static class MonitorService
             var token = _localSensorCancellation.Token;
             _localSensorStartup = Task.Run(() => PawnIoMsr.EnsureReady(installIfMissing: true, token));
         }
+        if (!elevated)
+        {
+            // 上一个（面板拉起的）助手已退出时先释放旧通道，否则下面的判空会让监控永远拿不到帧率
+            lock (HelperGate) ReapExitedStatusHelper(force: true);
+        }
         if (_etw is not null || _shared is not null || _helper is not null) return;
         if (elevated)
         {
             if (!NeedsFrameStats()) return;
-            try
+            // 悬浮条和历史采集共用同名会话，优先沿用正在采集的实例。
+            lock (GameFrameGate)
             {
-                _etw = new PresentEtwListener();
-                if (!_etw.Start())
+                if (_panelEtw is not null)
                 {
-                    LastError = $"帧率会话启动失败（{_etw.StartError}）";
-                    _etw.Dispose();
-                    _etw = null;
+                    _etw = _panelEtw;
+                    _panelEtw = null;
+                    return;
                 }
-            }
-            catch (Exception ex)
-            {
-                LastError = "帧率初始化失败：" + ex.Message;
-                _etw = null;
+                StartOverlayEtw();
             }
         }
         else
         {
             StartHelper();
         }
+    }
+
+    private static void StartOverlayEtw()
+    {
+        try
+        {
+            _etw = new PresentEtwListener();
+            _etw.FrameRecorded += GameFrameHistory.Shared.Record;
+            if (_etw.Start()) return;
+            LastError = $"帧率会话启动失败（{_etw.StartError}）";
+        }
+        catch (Exception ex) { LastError = "帧率初始化失败：" + ex.Message; }
+        _etw?.Dispose();
+        _etw = null;
     }
 
     private sealed record StopWork(PresentEtwListener? Etw, LosslessOutputListener? Output,
@@ -614,31 +610,50 @@ public static class MonitorService
     {
         _exiting = true;
         StopGameFrameTelemetry();
-        return StopAsync();
+        var pending = _stopWork;
+        return _stopWork = ShutdownCoreAsync(pending);
     }
 
-    /// <summary>调用方在 UI 线程发起停止，采集资源在后台释放。</summary>
+    private static async Task ShutdownCoreAsync(Task pending)
+    {
+        try { await pending; } catch { }
+        await StopOnUiAsync(tearDownHelper: true);
+    }
+
+    /// <summary>调用方在 UI 线程发起停止悬浮条；提权助手保留在后台空闲待命，避免与游戏状态冲突或重复弹 UAC。</summary>
     public static Task StopAsync()
     {
         _sessionSettings = null;
-        return IsStopping ? _stopWork : _stopWork = StopOnUiAsync();
+        return IsStopping ? _stopWork : _stopWork = StopOnUiAsync(tearDownHelper: false);
     }
 
     internal static Task StopSessionAsync(LaunchItem sessionSettings) =>
         ReferenceEquals(sessionSettings, _sessionSettings) ? StopAsync() : Task.CompletedTask;
 
-    private static async Task StopOnUiAsync()
+    private static async Task StopOnUiAsync(bool tearDownHelper)
     {
-        // 若性能面板正在等待 UAC，先等其交还进程句柄。
-        await Task.Run(() => { lock (HelperGate) { } });
-        if (!IsRunning && _helper is null && _shared is null && _localSensorStartup is null) return;
+        if (tearDownHelper)
+        {
+            // 若性能面板正在等待 UAC，先等其交还进程句柄。
+            await Task.Run(() => { lock (HelperGate) { } });
+        }
+        if (!IsRunning && (!tearDownHelper || (_helper is null && _shared is null)) && _localSensorStartup is null) return;
         IsRunning = false;
         var timer = _timer;
         _timer = null;
-        try { _stopEvent?.Set(); } catch { }
+        if (tearDownHelper)
+        {
+            try { _stopEvent?.Set(); } catch { }
+        }
+        else
+        {
+            // 仅关闭悬浮条采样与显示帧采集，保持提权助手存活供游戏状态复用；无面板需求时助手会自动卸载 ETW 进入低功耗空闲
+            try { _shared?.SetOutputTargetPid(0); } catch { }
+            UpdateHelperSampling(_shared, background: false);
+        }
         _localSensorCancellation?.Cancel();
         if (timer is not null) await timer.DisposeAsync();
-        await FinishStopAsync(BeginStop());
+        await FinishStopAsync(BeginStop(tearDownHelper));
     }
 
     private static async Task FinishStopAsync(StopWork work)
@@ -651,20 +666,29 @@ public static class MonitorService
         finally { work.StopEvent?.Dispose(); }
     }
 
-    private static StopWork BeginStop()
+    private static StopWork BeginStop(bool tearDownHelper)
     {
-        var work = new StopWork(_etw, _losslessOutput, _stopEvent, _shared, _helper,
-            _localSensorCancellation, _localSensorStartup);
+        var work = new StopWork(
+            _etw,
+            _losslessOutput,
+            tearDownHelper ? _stopEvent : null,
+            tearDownHelper ? _shared : null,
+            tearDownHelper ? _helper : null,
+            _localSensorCancellation,
+            _localSensorStartup);
         _localSensorCancellation = null;
         _localSensorStartup = null;
         var overlay = _overlay;
         _etw = null;
         _losslessOutput = null;
-        _stopEvent = null;
-        _shared = null;
         _overlay = null;
-        _helper = null;
-        _helperAlive = false;
+        if (tearDownHelper)
+        {
+            _stopEvent = null;
+            _shared = null;
+            _helper = null;
+            _helperAlive = false;
+        }
         _frameTargetPid = _lastOutputPid = 0;
         _lastOutputFps = double.NaN;
         _lastOriginalFps = double.NaN;
@@ -742,7 +766,9 @@ public static class MonitorService
         {
             _etw?.Dispose();
             _etw = null;
+            try { _shared?.SetOutputTargetPid(0); } catch { }
         }
+        UpdateHelperSampling(_shared, background: false);
         _overlay?.ApplySettings(
             item?.MonitorPos ?? MonitorPosition.TopCenter,
             item?.MonitorScale ?? 1.0,
@@ -775,18 +801,43 @@ public static class MonitorService
 
     private static void StartHelperCore()
     {
-        _shared = MonitorShared.CreateWriter();
-        if (_shared is null)
+        var shared = MonitorShared.CreateWriter();
+        _shared = shared;
+        if (shared is null)
         {
-            LastError = "帧率需要管理员权限";
+            LastError = "帧率通道创建失败";
+            DebugLog.Write("[监控] 共享内存创建失败，无法拉起提权助手");
             return;
         }
+        var started = false;
+        try
+        {
+            started = LaunchHelperProcess(shared);
+        }
+        finally
+        {
+            if (!started)
+            {
+                // 失败/取消 UAC 时必须释放通道，否则 _shared 非空会让后续永远不再尝试拉起助手
+                try { _stopEvent?.Dispose(); } catch { }
+                _stopEvent = null;
+                _shared?.Dispose();
+                _shared = null;
+                _helper = null;
+                _helperAlive = false;
+                DebugLog.Write("[监控] 提权助手未启动：" + LastError);
+            }
+        }
+    }
 
-        UpdateHelperSampling(_shared, background: false);
-        if (!IsRunning) _shared.SetPanelDemandUntil(Environment.TickCount64 + 6500);
+    private static bool LaunchHelperProcess(MonitorShared shared)
+    {
+        UpdateHelperSampling(shared, background: false);
+        shared.GamePid = Volatile.Read(ref _historyPid);
         try
         {
             _stopEvent = new EventWaitHandle(false, EventResetMode.ManualReset, MonitorShared.StopEventName);
+            _stopEvent.Reset();
         }
         catch { _stopEvent = null; }
 
@@ -795,8 +846,8 @@ public static class MonitorService
             var exe = Environment.ProcessPath;
             if (string.IsNullOrEmpty(exe))
             {
-                LastError = "帧率需要管理员权限";
-                return;
+                LastError = "找不到程序路径，监控助手无法启动";
+                return false;
             }
             var psi = new ProcessStartInfo(exe)
             {
@@ -808,21 +859,30 @@ public static class MonitorService
             };
             _helper = Process.Start(psi);
             _helperAlive = _helper is not null;
-            if (!_helperAlive) LastError = "帧率需要管理员权限";
+            if (!_helperAlive)
+            {
+                LastError = "监控助手启动失败";
+                return false;
+            }
+            _helperUacDeclined = false;
+            return true;
         }
         catch (Win32Exception ex)
         {
             _helper = null;
             _helperAlive = false;
-            LastError = ex.NativeErrorCode == 1223
+            _helperUacDeclined = ex.NativeErrorCode == 1223;
+            LastError = _helperUacDeclined
                 ? "已取消管理员授权，帧率不可用"
                 : "监控助手启动失败：" + ex.Message;
+            return false;
         }
         catch (Exception ex)
         {
             _helper = null;
             _helperAlive = false;
             LastError = "监控助手启动失败：" + ex.Message;
+            return false;
         }
     }
 
@@ -854,7 +914,7 @@ public static class MonitorService
             var alwaysOn = _overlay?.AlwaysOn == true;
             _overlay?.SetForeground(appFg, fullscreen);
 
-            var background = !appFg && !fullscreen && !alwaysOn;
+            var background = !appFg && !fullscreen && !alwaysOn && Volatile.Read(ref _historyPid) <= 0;
             UpdateHelperSampling(_shared, background);
             if (background)
             {
@@ -894,10 +954,32 @@ public static class MonitorService
         var n = ++_tickCount;
         var s = new MonitorSnapshot();
         var needsFrames = NeedsFrameStats();
+        var historyPid = Volatile.Read(ref _historyPid);
         var opti = needsFrames ? LosslessScalingService.ReadOptiScalerTelemetry() : null;
-        var targetPid = opti?.GamePid ?? (needsFrames ? ForegroundPid() : 0);
+        int targetPid;
+        if (opti?.GamePid is > 0)
+        {
+            targetPid = opti.GamePid;
+        }
+        else if (needsFrames || historyPid > 0)
+        {
+            var (fgPid, isSelf) = ReadForegroundProcess();
+            if (fgPid > 0 && needsFrames)
+                targetPid = fgPid;
+            else if (historyPid > 0)
+                targetPid = historyPid;
+            else if (needsFrames && isSelf && _frameTargetPid > 0 && IsProcessAlive(_frameTargetPid))
+                // 游戏中呼出/关闭仓库卡包期间前台是启动器自身：保持原游戏目标，不清空悬浮条帧率与曲线
+                targetPid = _frameTargetPid;
+            else
+                targetPid = 0;
+        }
+        else
+        {
+            targetPid = 0;
+        }
         var duckPid = needsFrames ? LosslessScalingService.ActiveOutputPid() : 0;
-        var outputPid = opti?.HostPid ?? (duckPid > 0 ? duckPid : targetPid);
+        var outputPid = opti?.HostPid ?? (duckPid > 0 ? duckPid : needsFrames ? targetPid : 0);
         s.FrameGenerationDetected = opti?.Confirmed ?? duckPid > 0;
         if (outputPid > 0 && IsElevated() && _losslessOutput is null)
         {
@@ -1052,19 +1134,30 @@ public static class MonitorService
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 
-    private static int ForegroundPid()
+    private static (int Pid, bool IsSelf) ReadForegroundProcess()
     {
         try
         {
             var hwnd = GetForegroundWindow();
-            if (hwnd == IntPtr.Zero) return 0;
+            if (hwnd == IntPtr.Zero) return (0, false);
             GetWindowThreadProcessId(hwnd, out var pid);
             var v = (int)pid;
-            // 启动器自身/桌面不算游戏
-            if (v <= 4 || v == Environment.ProcessId) return 0;
-            return v;
+            if (v == Environment.ProcessId) return (0, true);
+            if (v <= 4) return (0, false);
+            return (v, false);
         }
-        catch { return 0; }
+        catch { return (0, false); }
+    }
+
+    private static bool IsProcessAlive(int pid)
+    {
+        if (pid <= 4) return false;
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch { return false; }
     }
 
     // ---- 当前进程是否已提权 ----

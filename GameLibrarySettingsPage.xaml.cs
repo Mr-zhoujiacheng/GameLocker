@@ -21,7 +21,6 @@ namespace GameLocker;
 public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
 {
     private const double SummonTwoColMinWidth = 560;
-    private const double CompactOpenLabelWidth = 420;
     private const double DragStartThreshold = 7.0;
     private static readonly SolidColorBrush ClearBrush = new(Microsoft.UI.Colors.Transparent);
     private static readonly SolidColorBrush PocketRestStroke = new(Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF));
@@ -144,6 +143,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         if (Content is Panel root) _glow = SelectionGlow.Attach(root, themeBrush: LauncherPageTheme.Accent);
 
         RegisterStaticNavItem(EnabledRow, NavItemKind.InlineRow, () => ToggleSwitch(EnabledToggle));
+        RegisterStaticNavItem(PauseRow, NavItemKind.InlineRow, ToggleGamePause);
         RegisterStaticNavItem(OpenButton, NavItemKind.AccentButton, OpenLibrary);
         RegisterStaticNavItem(EdgeRow, NavItemKind.InlineRow, () => ToggleSwitch(EdgeToggle));
         RegisterStaticNavItem(AutoSide, NavItemKind.SegmentRadio, () => SaveSide(GameLibrarySide.Automatic));
@@ -151,8 +151,19 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         RegisterStaticNavItem(RightSide, NavItemKind.SegmentRadio, () => SaveSide(GameLibrarySide.Right));
         RegisterStaticNavItem(RecordPadButton, NavItemKind.RecordButton, BeginCapture);
         RegisterStaticNavItem(ClearPadButton, NavItemKind.SubtleButton, ClearGamepadCombo);
+        RegisterStaticNavItem(ClawAuthorize, NavItemKind.SubtleButton, AuthorizeClaw);
+        RegisterStaticNavItem(DeviceKeyRow, NavItemKind.InlineRow, ToggleDeviceKey);
+        ToolTipService.SetToolTip(DeviceKeyRow, MsiClawButton.Supported
+            ? "接管左侧 Claw 键，暂时停止 MSI Center M 后台。关闭后恢复原厂功能和已录制的组合键。"
+            : "当前设备暂不支持专用按键");
 
         _captureTimer.Tick += (_, _) => EndCapture("录制超时，原组合键已保留。");
+        MasterCard.SizeChanged += (_, args) =>
+        {
+            // 按卡片自身宽度收起快捷按钮文字，保留标题和开关。
+            OpenButtonText.Text = args.NewSize.Width >= 330 ? "打开卡包" : "打开";
+            OpenButtonText.Visibility = args.NewSize.Width >= 290 ? Visibility.Visible : Visibility.Collapsed;
+        };
         ContentScroll.SizeChanged += (_, _) => LayoutCards();
         PackFanCanvas.SizeChanged += (_, _) => LayoutPackFanCards();
         PackPocketFront.SizeChanged += (_, _) => UpdatePackPocketGeometry();
@@ -193,6 +204,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
+        CancelPauseDialog();
         EndCapture();
         _reorderingCardId = null;
         ConsumedBack = false;
@@ -466,6 +478,15 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         return geo;
     }
 
+    private static void LayoutCardPair(Grid grid, Border left, Border right, bool twoColumns)
+    {
+        grid.RowSpacing = twoColumns ? 0 : 8;
+        Grid.SetColumnSpan(left, twoColumns ? 1 : 2);
+        Grid.SetRow(right, twoColumns ? 0 : 1);
+        Grid.SetColumn(right, twoColumns ? 1 : 0);
+        Grid.SetColumnSpan(right, twoColumns ? 1 : 2);
+    }
+
     /// <summary>按可用宽度调整设置列数和展台卡片大小。</summary>
     private void LayoutCards()
     {
@@ -473,20 +494,9 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         var avail = ContentScroll.ViewportWidth;
         if (avail <= 0) return;
 
-        OpenButtonText.Text = avail >= CompactOpenLabelWidth ? "打开卡包" : "打开";
-
-        // 呼出与停靠：宽屏左右两栏并排，窄屏上下折叠
         var summonTwo = avail >= SummonTwoColMinWidth;
-        SummonLeftCol.Width = new GridLength(1, GridUnitType.Star);
-        SummonRightCol.Width = summonTwo ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-
-        Grid.SetRow(EdgeCard, 0);
-        Grid.SetColumn(EdgeCard, 0);
-        Grid.SetColumnSpan(EdgeCard, summonTwo ? 1 : 2);
-
-        Grid.SetRow(GamepadCard, summonTwo ? 0 : 1);
-        Grid.SetColumn(GamepadCard, summonTwo ? 1 : 0);
-        Grid.SetColumnSpan(GamepadCard, summonTwo ? 1 : 2);
+        LayoutCardPair(MasterGrid, MasterCard, PauseCard, summonTwo);
+        LayoutCardPair(SummonGrid, EdgeCard, GamepadCard, summonTwo);
 
         var usable = Math.Max(1, ContentScroll.ActualWidth - ContentScroll.Padding.Left - ContentScroll.Padding.Right);
         // 大窗口（Win 开始菜单模式 / 居中模式 / 全屏）采用左右结构，侧边栏等其他模式采用上下结构
@@ -604,6 +614,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         {
             var cardBorder = LauncherPageTheme.MaterialCardEdge ?? LauncherPageTheme.Border;
             MasterCard.BorderBrush = cardBorder;
+            PauseCard.BorderBrush = cardBorder;
             EdgeCard.BorderBrush = cardBorder;
             GamepadCard.BorderBrush = cardBorder;
             PackStageCard.BorderBrush = cardBorder;
@@ -615,21 +626,17 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
             var side = GameLibrarySummonSettings.SideName(position.Side);
 
             EnabledToggle.IsOn = settings.GameLibraryEnabled;
-            EnabledDesc.Text = settings.GameLibraryEnabled
-                ? $"已开启 · 停靠在{side}，可用手柄或边缘呼出"
-                : "开启侧边游戏卡包，集中管理启动与快捷卡片";
+            EnabledDesc.Text = settings.GameLibraryEnabled ? $"停靠在{side}" : "管理游戏与快捷卡片";
             OpenButton.Visibility = settings.GameLibraryEnabled ? Visibility.Visible : Visibility.Collapsed;
 
             EdgeToggle.IsOn = settings.GameLibraryEdgeSummon;
+            PauseToggle.IsOn = settings.PauseGameOnSummon;
             AutoSide.IsChecked = settings.GameLibraryDockSide == GameLibrarySide.Automatic;
             LeftSide.IsChecked = settings.GameLibraryDockSide == GameLibrarySide.Left;
             RightSide.IsChecked = settings.GameLibraryDockSide == GameLibrarySide.Right;
             UpdateSideVisuals();
 
-            var hasCombo = settings.GameLibrarySummonCombo != GamepadButtons.None;
-            ClearPadButton.Visibility = !IsCapturing && hasCombo ? Visibility.Visible : Visibility.Collapsed;
-            ClearPadButton.IsEnabled = !IsCapturing && hasCombo;
-            if (!IsCapturing) UpdateGamepadSummary(settings);
+            UpdateClawButton();
 
             EdgeText.Text = position.Conflict
                 ? $"边缘冲突，请改为{side}或自动"
@@ -2038,6 +2045,172 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         ToggleSwitch(EdgeToggle);
     }
 
+    internal void UpdateClawButton()
+    {
+        var settings = SettingsService.Current;
+        var device = settings.DeviceButtonActive;
+        DeviceKeyRow.IsEnabled = MsiClawButton.Supported;
+        DeviceKeyToggle.IsOn = device;
+        DeviceKeyBadge.Visibility = device ? Visibility.Visible : Visibility.Collapsed;
+        RecordPadButton.Visibility = device ? Visibility.Collapsed : Visibility.Visible;
+        var canClear = !device && !IsCapturing && settings.GameLibrarySummonCombo != GamepadButtons.None;
+        ClearPadButton.Visibility = canClear ? Visibility.Visible : Visibility.Collapsed;
+        ClearPadButton.IsEnabled = canClear;
+        var enabled = device && settings.GameLibraryEnabled;
+        var state = App.Main?.ClawButtonStatus ?? MsiClawButton.State.Off;
+        var denied = enabled && state is MsiClawButton.State.Denied or MsiClawButton.State.Failed or MsiClawButton.State.Missing;
+        ClawAuthorize.Content = state == MsiClawButton.State.Denied ? "授权" : "重试";
+        ClawAuthorize.Visibility = denied ? Visibility.Visible : Visibility.Collapsed;
+        ClawAuthorize.IsEnabled = denied && !_busy;
+        if (state is MsiClawButton.State.RestoreFailed or MsiClawButton.State.Restoring)
+        {
+            GamepadHintText.Text = state == MsiClawButton.State.Restoring ? "正在恢复原厂功能…" : "原厂功能未恢复，请重启设备";
+            GamepadHintText.Foreground = LauncherPageTheme.Warning;
+            return;
+        }
+        if (!device)
+        {
+            if (!IsCapturing) UpdateGamepadSummary(settings);
+            return;
+        }
+        _gamepadConflict = false;
+        GamepadHintText.Text = !enabled ? "开启游戏卡包后生效" : state switch
+            {
+                MsiClawButton.State.Listening => "已接管左侧 Claw 键，按一次呼出或收起",
+                MsiClawButton.State.Denied => "需要管理员授权才能接管 Claw 键",
+                MsiClawButton.State.Failed => "接管失败，请检查 MSI Center M 后重试",
+                MsiClawButton.State.Missing => "未找到 MSI_Event，请检查微星驱动",
+                MsiClawButton.State.Interrupted => "按键监听中断，正在重试",
+                _ => "正在连接微星按键…"
+            };
+        GamepadHintText.Foreground = denied
+            ? LauncherPageTheme.Warning : LauncherPageTheme.MutedInk;
+        if (!denied && _ready && _index < _items.Count && _index >= 0 && _items[_index].Control == ClawAuthorize)
+            SelectControl(DeviceKeyRow);
+    }
+
+    private void OnDeviceKeyClick(object sender, RoutedEventArgs e)
+    {
+        if (IsCapturing) EndCapture();
+        SelectControl(DeviceKeyRow);
+        ToggleDeviceKey();
+    }
+
+    private async void ToggleDeviceKey()
+    {
+        if (!_ready || _busy || IsCapturing || XamlRoot is null || !MsiClawButton.Supported) return;
+        var enable = !SettingsService.Current.GameLibraryClawTakeover;
+        if (enable)
+        {
+            var dialog = GameLibraryPage.CreateWarningDialog(XamlRoot,
+                title: "接管左侧 Claw 键？",
+                subtitle: "用设备专用按键呼出或收起游戏卡包",
+                message: "开启后需要管理员授权。GameLocker 会暂时停止 MSI Center M 的按键后台，右侧快捷设置和原厂性能模式切换也可能暂时不可用。",
+                detailNote: "关闭此开关、关闭游戏卡包功能或退出 GameLocker 时，会尝试恢复原来运行的组件。若恢复失败，请重启设备。下次启动可能再次请求管理员授权。",
+                badgeText: "可能影响原厂快捷设置",
+                primary: "确认接管",
+                onChoice: HandlePauseChoice);
+            if (!await ConfirmWarningAsync(dialog)) return;
+        }
+        if (!SaveSettings(s => s.GameLibraryClawTakeover = enable)) return;
+        App.Main?.SyncGameLibraryGamepad();
+        PlaySelectSound();
+    }
+
+    private void OnClawAuthorizeClick(object sender, RoutedEventArgs e) => AuthorizeClaw();
+
+    private void AuthorizeClaw()
+    {
+        if (_busy || IsCapturing || !ClawAuthorize.IsEnabled || App.Main is not { } main) return;
+        main.SyncClawButton(retry: true);
+    }
+
+    private ContentDialog? _pauseDialog;
+    private ContentDialogResult? _pauseChoice;
+    internal bool IsPauseDialogOpen => _pauseDialog is not null;
+
+    internal void CancelPauseDialog()
+    {
+        if (_pauseDialog is null) return;
+        _pauseChoice = ContentDialogResult.None;
+        _pauseDialog.Hide();
+    }
+
+    private void HandlePauseChoice(GamepadButtons buttons)
+    {
+        if (_pauseDialog is not { } dialog || _pauseChoice is not null) return;
+        if ((buttons & (GamepadButtons.B | GamepadButtons.View)) != 0) CancelPauseDialog();
+        else if (buttons == GamepadButtons.A)
+        {
+            _pauseChoice = ContentDialogResult.Primary;
+            dialog.Hide();
+        }
+    }
+
+    private void OnPauseDialogKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Handled || !ReferenceEquals(sender, _pauseDialog)) return;
+        var choice = e.Key switch
+        {
+            VirtualKey.A => GamepadButtons.A,
+            VirtualKey.B or VirtualKey.Escape => GamepadButtons.B,
+            _ => GamepadButtons.None
+        };
+        if (choice == GamepadButtons.None) return;
+        e.Handled = true;
+        HandlePauseChoice(choice);
+    }
+
+    private void OnPauseRowClick(object sender, RoutedEventArgs e)
+    {
+        SelectControl(PauseRow);
+        ToggleGamePause();
+    }
+
+    private async void ToggleGamePause()
+    {
+        if (!_ready || _busy || IsCapturing || XamlRoot is null) return;
+        var enable = !SettingsService.Current.PauseGameOnSummon;
+        if (enable)
+        {
+            var dialog = GameLibraryPage.CreateWarningDialog(XamlRoot,
+                title: "开启游戏暂停？",
+                subtitle: "适用于所有识别到的游戏，包括未入库的游戏",
+                message: "呼出主页或卡包时，游戏进程会暂时挂起。收起面板或切换窗口后，游戏会自动恢复。",
+                detailNote: "请先保存进度。软件无法区分单机和联网模式。玩联网或带反作弊的游戏前，请关闭此功能，以免游戏无响应、断线或触发反作弊限制。",
+                badgeText: "仅建议离线单机使用",
+                primary: "确认开启",
+                onChoice: HandlePauseChoice);
+            if (!await ConfirmWarningAsync(dialog)) return;
+        }
+        if (!SaveSettings(settings => settings.PauseGameOnSummon = enable)) return;
+        if (!enable && ForegroundWatcherService.AutomaticPause is { FromDetail: false }) App.Main?.ReleasePanelPause();
+        PlaySelectSound();
+    }
+
+    private async Task<bool> ConfirmWarningAsync(ContentDialog dialog)
+    {
+        dialog.PreviewKeyDown += OnPauseDialogKeyDown;
+        _busy = true;
+        _pauseChoice = null;
+        _pauseDialog = dialog;
+        _glow?.Hide();
+        try
+        {
+            var result = await dialog.ShowAsync();
+            return _ready && App.Main?.IsCurrentPage(this) == true &&
+                (_pauseChoice ?? result) == ContentDialogResult.Primary;
+        }
+        catch (Exception error) { SetNotice($"无法显示风险提示。{error.Message}"); return false; }
+        finally
+        {
+            dialog.PreviewKeyDown -= OnPauseDialogKeyDown;
+            _pauseDialog = null;
+            _busy = false;
+            if (_ready) FocusCurrent();
+        }
+    }
+
     private void ToggleSwitch(ToggleSwitch toggle)
     {
         if (_busy || IsCapturing) return;
@@ -2134,7 +2307,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
 
     private void BeginCapture()
     {
-        if (_busy) return;
+        if (_busy || SettingsService.Current.DeviceButtonActive) return;
         if (IsCapturing) { EndCapture(); return; }
         _reorderingCardId = null;
         IsCapturing = true;
@@ -2245,11 +2418,11 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         if (_busy || IsCapturing) { Refresh(); return false; }
         var settings = SettingsService.Current;
         var previousPack = settings.GameLibraryCardPack is null ? null : new List<string>(settings.GameLibraryCardPack);
-        var previous = (settings.GameLibraryDockSide, settings.GameLibrarySummonCombo, previousPack);
+        var previous = (settings.GameLibraryDockSide, settings.GameLibrarySummonCombo, previousPack, settings.PauseGameOnSummon, settings.GameLibraryClawTakeover);
         try { SettingsService.Update(edit); SetNotice(null); return true; }
         catch (Exception error)
         {
-            (settings.GameLibraryDockSide, settings.GameLibrarySummonCombo, settings.GameLibraryCardPack) = previous;
+            (settings.GameLibraryDockSide, settings.GameLibrarySummonCombo, settings.GameLibraryCardPack, settings.PauseGameOnSummon, settings.GameLibraryClawTakeover) = previous;
             SetNotice($"保存失败。{error.Message}");
             return false;
         }
@@ -2282,6 +2455,12 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
     public void HandleGamepad(GamepadButtons buttons)
     {
         ConsumedBack = false;
+        if (_pauseDialog is not null)
+        {
+            ConsumedBack = true;
+            HandlePauseChoice(buttons);
+            return;
+        }
         if (!_ready || _busy || IsCapturing || XamlRoot is null) return;
         EnsureValidCursor();
 

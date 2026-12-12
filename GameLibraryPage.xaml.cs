@@ -45,10 +45,15 @@ public sealed partial class GameLibraryPage : Page
     private Microsoft.UI.Xaml.Shapes.Ellipse? _heroStatusDot;
     private TextBlock? _heroStatusText;
     private Button? _heroActionButton;
+    private Button? _heroCloseButton;
+    private ColumnDefinition? _heroCloseColumn;
+    private bool _checkingPause;
+    private static bool _manualPauseConfirmed;
     private FontIcon? _heroActionGlyph;
     private TextBlock? _heroActionLabel;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _detailRunStateTimer;
     private ContentDialog? _dialog;
+    internal bool HasOpenDialog => _dialog is not null;
     private CancellationTokenSource? _newsCts;
     private CancellationTokenSource? _achievementsCts;
     private CancellationTokenSource? _mediaCts;
@@ -87,15 +92,20 @@ public sealed partial class GameLibraryPage : Page
 
     private bool TryOpenRunningGameForSummon(nint foregroundWindow)
     {
-        var running = LaunchService.FindRunningLibraryGame(_games, foregroundWindow);
+        var running = ForegroundWatcherService.AutomaticPause?.GameId is { } pausedId
+            ? _games.Find(game => game.Id == pausedId)
+            : LaunchService.FindRunningLibraryGame(_games, foregroundWindow);
         if (running is null) return false;
         if (_game?.Id == running.Id)
         {
+            ApplyHeroRunningState(running, running: true);
             StartDetailRunStateMonitor(running);
+            if (CurrentDetailCardId == GameLibraryCardIds.Performance)
+                _activePerformanceControl?.SetActive(true);
             if (_detailCursor is null && !_detailCursorOnNavBar) FocusDetailContent();
             return true;
         }
-        OpenGame(running, animate: false);
+        OpenGame(running, animate: false, assumedRunning: true);
         return true;
     }
 
@@ -431,7 +441,7 @@ public sealed partial class GameLibraryPage : Page
         panel.MaximumRowsOrColumns = columns;
     }
 
-    private void OpenGame(GameLibraryEntry game, bool animate = true)
+    private void OpenGame(GameLibraryEntry game, bool animate = true, bool assumedRunning = false)
     {
         StopSpotlightVideo();
         _restoreDetailNavAfterToast = false;
@@ -445,6 +455,8 @@ public sealed partial class GameLibraryPage : Page
         SyncDetailSections();
         _detailSection = 0;
         RefreshDetailContent();
+        if (assumedRunning) ApplyHeroRunningState(game, running: true);
+        else UpdateDetailBackHint();
         if (animate)
         {
             SetDetailNavExpanded(false, animate: false);
@@ -937,7 +949,7 @@ public sealed partial class GameLibraryPage : Page
             game.IsAvailable ? "\uE768" : "\uE8DA",
             async () =>
             {
-                if (_heroGameRunning) await StopGameAsync(game);
+                if (_heroGameRunning) await ToggleDetailPauseAsync(game);
                 else if (game.IsAvailable) await LaunchAsync(game);
                 else await RepairAsync(game);
             },
@@ -948,7 +960,21 @@ public sealed partial class GameLibraryPage : Page
         _heroActionGlyph = playGlyph;
         _heroActionLabel = playLabel;
         _heroGameRunning = false;
-        actionBar.Children.Add(playButton);
+        var actions = new Grid();
+        actions.ColumnDefinitions.Add(new ColumnDefinition());
+        _heroCloseColumn = new ColumnDefinition { Width = new GridLength(0) };
+        actions.ColumnDefinitions.Add(_heroCloseColumn);
+        actions.Children.Add(playButton);
+        var close = HeroLaunchButton("关闭游戏", "\uE711", () => StopGameAsync(game), out _, out _);
+        close.Visibility = Visibility.Collapsed;
+        close.Margin = new Thickness(4, 0, 0, 0);
+        close.Background = CreateHeroLaunchBrush(warning: false, running: true);
+        close.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
+        close.BorderBrush = new SolidColorBrush(Color.FromArgb(110, 255, 168, 174));
+        _heroCloseButton = close;
+        Grid.SetColumn(close, 1);
+        actions.Children.Add(close);
+        actionBar.Children.Add(actions);
 
         var favoriteBtn = HeroGlassIconButton(
             game.Favorite ? "\uEB52" : "\uEB51",
@@ -993,7 +1019,7 @@ public sealed partial class GameLibraryPage : Page
             Content = content,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             MinHeight = 40,
-            Padding = new Thickness(16, 7, 16, 7),
+            Padding = new Thickness(6, 7, 6, 7),
             CornerRadius = new CornerRadius(10),
             Background = CreateHeroLaunchBrush(warning: warning, running: false),
             Foreground = warning ? LauncherPageTheme.Warning : LauncherPageTheme.OnAccent,
@@ -1057,13 +1083,22 @@ public sealed partial class GameLibraryPage : Page
 
     private void StopDetailRunStateMonitor() => _detailRunStateTimer?.Stop();
 
+    /// <summary>当前卡片的游戏是否正在运行：优先用运行态轮询结果，未命中时再即时确认一次。</summary>
+    private bool IsDetailGameRunning(GameLibraryEntry game)
+    {
+        if (_heroGameRunning) return true;
+        try { return LaunchService.IsLibraryGameRunning(game); }
+        catch { return false; }
+    }
+
     private async Task RefreshHeroRunningStateAsync(GameLibraryEntry game)
     {
         if (_runStateCheckBusy || _game?.Id != game.Id) return;
         _runStateCheckBusy = true;
         try
         {
-            var running = await Task.Run(() => LaunchService.IsLibraryGameRunning(game));
+            var running = ForegroundWatcherService.AutomaticPause?.GameId == game.Id
+                || await Task.Run(() => LaunchService.IsLibraryGameRunning(game));
             if (_game?.Id != game.Id) return;
             if (running) _launchGraceUntilMs = 0;
             var wasRunning = _heroGameRunning;
@@ -1080,14 +1115,22 @@ public sealed partial class GameLibraryPage : Page
         finally { _runStateCheckBusy = false; }
     }
 
+    internal void RefreshPauseState()
+    {
+        if (_game is { } game) ApplyHeroRunningState(game, _heroGameRunning);
+    }
+
     private void ApplyHeroRunningState(GameLibraryEntry game, bool running)
     {
+        var paused = ForegroundWatcherService.AutomaticPause?.GameId == game.Id;
+        running |= paused;
         _heroGameRunning = running;
+        UpdateDetailBackHint();
         var launching = !running && (_launching || Environment.TickCount64 < _launchGraceUntilMs);
 
         if (_heroStatusDot is { } dot)
         {
-            dot.Fill = running
+            dot.Fill = paused ? LauncherPageTheme.Warning : running
                 ? new SolidColorBrush(Color.FromArgb(255, 34, 197, 94))
                 : launching ? LauncherPageTheme.Accent
                 : (game.IsAvailable ? LauncherPageTheme.Success : LauncherPageTheme.Warning);
@@ -1095,6 +1138,7 @@ public sealed partial class GameLibraryPage : Page
         if (_heroStatusText is { } statusText)
         {
             statusText.Text = _closingGame ? "关闭中"
+                : paused ? "已暂停"
                 : running ? "已运行"
                 : launching ? "启动中"
                 : (game.IsAvailable ? "可启动" : "入口失效");
@@ -1102,18 +1146,22 @@ public sealed partial class GameLibraryPage : Page
         if (_heroActionButton is { } btn && _heroActionGlyph is { } glyph && _heroActionLabel is { } label)
         {
             var warning = !running && !launching && !game.IsAvailable;
-            glyph.Glyph = running ? "\uE711" : (game.IsAvailable ? "\uE768" : "\uE8DA");
-            label.Text = _closingGame ? "正在关闭…"
-                : running ? "关闭游戏"
+            if (_heroCloseButton is { } close && _heroCloseColumn is { } column)
+            {
+                if (!running && ReferenceEquals(_detailCursor, close)) SetDetailCursor(btn, scrollIntoView: false);
+                column.Width = running ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+                btn.Margin = running ? new Thickness(0, 0, 4, 0) : new Thickness(0);
+                close.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+                close.IsEnabled = btn.IsEnabled = !_closingGame;
+            }
+            glyph.Glyph = running ? (paused ? "\uE768" : "\uE769") : (game.IsAvailable ? "\uE768" : "\uE8DA");
+            label.Text = paused ? "恢复游戏"
+                : running ? "暂停游戏"
                 : launching ? "正在启动…"
                 : (game.IsAvailable ? "开始游戏" : "定位启动入口");
-            btn.Background = CreateHeroLaunchBrush(warning: warning, running: running);
-            btn.Foreground = running
-                ? new SolidColorBrush(Microsoft.UI.Colors.White)
-                : (warning ? LauncherPageTheme.Warning : LauncherPageTheme.OnAccent);
-            var restBorder = running
-                ? new SolidColorBrush(Color.FromArgb(110, 255, 168, 174))
-                : (warning ? LauncherPageTheme.Warning : new SolidColorBrush(Color.FromArgb(84, 255, 255, 255)));
+            btn.Background = CreateHeroLaunchBrush(warning, running: false);
+            btn.Foreground = warning ? LauncherPageTheme.Warning : LauncherPageTheme.OnAccent;
+            var restBorder = warning ? LauncherPageTheme.Warning : new SolidColorBrush(Color.FromArgb(84, 255, 255, 255));
             RestControlBorders.Remove(btn);
             RestControlBorders.Add(btn, new RestBorder(restBorder, new Thickness(1)));
             btn.BorderBrush = ReferenceEquals(_detailCursor, btn) ? LauncherPageTheme.Accent : restBorder;
@@ -1123,15 +1171,45 @@ public sealed partial class GameLibraryPage : Page
         }
     }
 
+    private async Task ToggleDetailPauseAsync(GameLibraryEntry game)
+    {
+        if (_closingGame || _checkingPause || App.Main is not { } main) return;
+        if (ForegroundWatcherService.AutomaticPause is { } pause)
+        {
+            if (pause.GameId == game.Id) main.ResumePausedGame(pause);
+            else SetStatus("请先恢复已暂停的游戏。");
+            return;
+        }
+        _checkingPause = true;
+        try
+        {
+            if (!_manualPauseConfirmed && !SettingsService.Current.PauseGameOnSummon)
+            {
+                if (await ShowConfirmDialogAsync("暂停游戏？", "暂停会挂起游戏进程。请先保存进度，避免在联网对战、反作弊或读写存档时使用。",
+                    "暂停游戏", tone: DialogTone.Warning, badgeText: "仅建议离线单机使用") != ContentDialogResult.Primary) return;
+                _manualPauseConfirmed = true;
+            }
+            var games = _games.ToArray();
+            var target = await Task.Run(() => LaunchService.FindDetailPauseTarget(games, game.Id));
+            if (_closingGame || _game?.Id != game.Id || !main.IsCurrentPage(this) || !main.IsLauncherForeground) return;
+            if (target is null) SetStatus("没有找到可暂停的游戏窗口，请先将游戏切回前台再呼出卡包。");
+            else if (!main.PauseFromDetail(target)) SetStatus("未能暂停游戏，请检查游戏窗口和运行权限。");
+        }
+        finally { _checkingPause = false; }
+    }
+
     private async Task StopGameAsync(GameLibraryEntry game)
     {
-        if (_closingGame) return;
+        if (_closingGame || _checkingPause || !_heroGameRunning) return;
         _closingGame = true;
         _launchGraceUntilMs = 0;
         SetStatus(null);
         ApplyHeroRunningState(game, running: true);
         try
         {
+            // 先让游戏线程恢复，才能处理正常关闭请求并保存进度。
+            if (ForegroundWatcherService.AutomaticPause?.GameId == game.Id)
+                App.Main?.ReleasePanelPause();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             var stopped = await Task.Run(() => LaunchService.StopLibraryGameAsync(game, timeout.Token));
             if (_game?.Id != game.Id) return;
@@ -3171,7 +3249,13 @@ public sealed partial class GameLibraryPage : Page
         if (DetailHintContent is not null) DetailHintContent.Opacity = 1.0;
     }
 
-    private void GoBack()
+    private void GoBack() => GoBack(dismissWhileGameRunning: true);
+
+    /// <param name="dismissWhileGameRunning">
+    /// 卡片对应的库内游戏正在运行（游戏中呼出卡片）时，返回键直接隐藏仓库回到游戏，
+    /// 不再退回仓库主页；桌面上没有运行该游戏时照常返回仓库主页。
+    /// </param>
+    private void GoBack(bool dismissWhileGameRunning)
     {
         if (TryCloseOpenComboBox()) return;
         if (_dialog is not null) { _dialog.Hide(); return; }
@@ -3202,6 +3286,11 @@ public sealed partial class GameLibraryPage : Page
                 CloseSearch();
             }
             else App.Main?.DismissGameLibrary(this);
+            return;
+        }
+        if (dismissWhileGameRunning && IsDetailGameRunning(_game))
+        {
+            App.Main?.DismissGameLibrary(this);
             return;
         }
         _game = null;
@@ -3480,7 +3569,7 @@ public sealed partial class GameLibraryPage : Page
                 tone: DialogTone.Danger,
                 detailNote: "仅移除 GameLocker 仓库条目，本地游戏文件与存档备份均会完整保留，可随时重新导入。") != ContentDialogResult.Primary)
             return;
-        try { GameLibraryStore.Remove(game.Id); GoBack(); Reload(); GameLibrarySessions.Update(_games); FocusLibrary(); }
+        try { GameLibraryStore.Remove(game.Id); GoBack(dismissWhileGameRunning: false); Reload(); GameLibrarySessions.Update(_games); FocusLibrary(); }
         catch (Exception error) { SetStatus(error.Message); }
     }
 

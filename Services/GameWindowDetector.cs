@@ -256,7 +256,7 @@ internal static class GameWindowDetector
     private static bool IsCloaked(IntPtr hwnd) =>
         DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out var cloaked, sizeof(int)) == 0 && cloaked != 0;
 
-    private static string WindowClass(IntPtr hwnd)
+    internal static string WindowClass(IntPtr hwnd)
     {
         var sb = new StringBuilder(256);
         return GetClassName(hwnd, sb, sb.Capacity) > 0 ? sb.ToString() : "";

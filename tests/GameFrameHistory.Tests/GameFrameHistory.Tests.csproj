@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Services/GameFrameHistory.cs" Link="GameFrameHistory.cs" />
+    <Compile Include="../../Services/MonitorShared.cs" Link="MonitorShared.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,223 @@
+using GameLocker.Services;
+using System.Management;
+using System.Diagnostics;
+using System.IO.MemoryMappedFiles;
+
+static void Check(bool ok, string description)
+{
+    if (!ok) throw new Exception(description);
+    Console.WriteLine("PASS " + description);
+}
+
+static async Task Until(Func<bool> predicate)
+{
+    var timeout = Environment.TickCount64 + 3000;
+    while (!predicate() && Environment.TickCount64 < timeout) await Task.Delay(10);
+    if (!predicate()) throw new TimeoutException();
+}
+
+const string msi = "Micro-Star International Co., Ltd.";
+const string cpu = "Intel(R) Core(TM) Ultra 7 258V";
+Check(MsiClawButton.MatchesDevice(msi, "Claw 8 AI+ A2VM", "", cpu), "Claw 8 AI+");
+Check(MsiClawButton.MatchesDevice("MSI", "Claw7AI+A2VM", "", cpu), "Claw 7 AI+");
+Check(MsiClawButton.MatchesDevice(msi, "", "MS-1T52", cpu), "board identity fallback");
+Check(!MsiClawButton.MatchesDevice(msi, "Claw 8 AI+ A2VM", "MS-1T52", "155H"), "other CPUs ignored");
+Check(!MsiClawButton.MatchesDevice("ASUSTeK COMPUTER INC.", "ROG Flow", "", cpu), "unrelated PCs ignored");
+Check(!MsiClawButton.MatchesDevice(msi, "Prestige", "", cpu), "MSI laptops ignored");
+var filter = new MsiClawButton.PressFilter();
+Check(!filter.Accept(0x58, 0) && !filter.Accept(0x2a, 1), "quick settings ignored");
+Check(filter.Accept(0x00220029, 2) && !filter.Accept(0x29, 82) && filter.Accept(0x29, 500), "low byte and debounce");
+
+var presses = 0;
+using var listener = new MsiClawButton(() => Interlocked.Increment(ref presses));
+listener.SetEnabled(true);
+listener.SetEnabled(true);
+await Until(() => listener.Status == MsiClawButton.State.Listening);
+var source = ManagementEventWatcher.Last!;
+Check(source.Scope.EndsWith(@"root\WMI") && source.Query == "SELECT * FROM MSI_Event" && ManagementEventWatcher.Starts == 1,
+    "single subscription to firmware events");
+source.Emit(0x58);
+source.Emit(0x00220029);
+source.Emit(0x29);
+Check(presses == 1, "one left button event delivered");
+listener.SetEnabled(false);
+source.Emit(0x29);
+await Until(() => source.Disposed);
+Check(presses == 1 && listener.Status == MsiClawButton.State.Off, "disable detaches and ignores late events");
+ManagementEventWatcher.Failure = new ManagementException(ManagementStatus.InvalidClass);
+listener.SetEnabled(true);
+await Until(() => listener.Status == MsiClawButton.State.Missing);
+Check(presses == 1, "missing provider handled");
+listener.SetEnabled(false);
+ManagementEventWatcher.Failure = new UnauthorizedAccessException();
+listener.SetEnabled(true);
+await Until(() => listener.Status == MsiClawButton.State.Denied);
+listener.ReceiveFromHelper(true);
+MsiClawButton.NotifyParent(Environment.ProcessId);
+await Until(() => presses == 2);
+Check(presses == 2, "helper transmits a button press through the named event");
+listener.Dispose();
+Check(listener.Status == MsiClawButton.State.Off, "shutdown clears helper and listener");
+
+Check(MsiCenterGuard.IsCenterProcess("MSI Center M.exe") && MsiCenterGuard.IsMainTitle("MSI Center M") &&
+    MsiCenterGuard.IsCenterProcess("MSI_Center_M.exe") && MsiCenterGuard.IsCenterProcess("MSICenterM.exe"),
+    "recognize Center M main processes");
+Check(!MsiCenterGuard.IsCenterProcess("MSI_Center_M_Server.exe")
+    && !MsiCenterGuard.IsCenterProcess("MCMOSDInfo.exe") && !MsiCenterGuard.IsMainTitle("MSI Quick Settings")
+    && !MsiCenterGuard.IsCenterProcess("other.exe"), "ignore background services, quick settings and unrelated windows");
+var minimized = new List<nint>();
+const nint center = 100, game = 200, unrelated = 300;
+var guard = new MsiCenterGuard(hwnd => hwnd == center, hwnd => { minimized.Add(hwnd); return true; });
+guard.Observe(game, true, 1000);
+guard.Observe(center, true, 1500);
+Check(minimized.Count == 0, "no interaction without a Claw press");
+Check(guard.Begin(center, 1540) == game && guard.TrySuppress(center, 1540),
+    "Center M opening first returns the original game");
+guard.Observe(center, false, 1545);
+guard.Observe(unrelated, true, 1550);
+Check(minimized.SequenceEqual([center]), "duplicate events are suppressed once and other windows stay untouched");
+guard.Cancel();
+guard.Observe(center, true, 1800);
+Check(minimized.Count == 1, "switch off cancels the pending window guard");
+guard.Begin(center, 4000);
+guard.Observe(center, false, 4030);
+Check(minimized.Count == 1, "an already open MSI window is preserved");
+guard.Observe(game, true, 6700);
+guard.Begin(game, 7000);
+guard.Observe(center, false, 7210);
+Check(minimized.Count == 2, "late OEM window is minimized on show");
+guard.Observe(center, true, 9600);
+Check(minimized.Count == 2, "later manual opens are unaffected");
+
+var changes = new List<string>();
+var server = new FakeComponent("task", changes, true);
+var foundation = new FakeComponent("service", changes, false);
+var control = new MsiCenterTakeover(server, foundation);
+try { control.Acquire(() => false); throw new Exception("did not abort"); }
+catch (OperationCanceledException) { }
+Check(changes.Count == 0 && control.Restore(), "no changes before WMI listener is ready");
+control.Acquire(() => true);
+Check(changes.SequenceEqual(["stop task"]), "only running components stopped");
+server.Running = true;
+control.Acquire(() => true);
+Check(changes.SequenceEqual(["stop task", "stop task"]), "OEM restart blocked while active");
+Check(control.Restore() && server.Running && !foundation.Running, "preserve original inactive service");
+Check(control.Restore() && changes.Count == 3, "shutdown is idempotent");
+changes.Clear();
+foundation.Running = true;
+foundation.FailStop = true;
+try { control.Acquire(() => true); throw new Exception("did not fail"); }
+catch (IOException) { }
+Check(control.Restore() && changes.SequenceEqual(["stop task", "stop service", "start service", "start task"]),
+    "partial takeover rolls back in reverse order even after stop timeout");
+changes.Clear();
+foundation.FailStop = false;
+server.FailStart = true;
+control.Acquire(() => true);
+Check(!control.Restore() && foundation.Running && !server.Running, "report partial restore failure");
+server.FailStart = false;
+Check(control.Restore() && server.Running && changes.Count(s => s == "start service") == 1, "retry only outstanding restores");
+changes.Clear();
+try { control.Acquire(() => changes.Count == 0); throw new Exception("did not cancel"); }
+catch (OperationCanceledException) { }
+Check(control.Restore() && changes.SequenceEqual(["stop task", "start task"]), "listener loss during takeover restores original state");
+
+using var parent = Process.GetCurrentProcess();
+using var shared = MemoryMappedFile.CreateNew(null, MsiClawSession.Size);
+using var view = shared.CreateViewAccessor();
+MsiCenterComponents.Simulation = control;
+changes.Clear();
+view.Write(MsiClawSession.Command, -1);
+Check(MsiClawSession.Run(parent, view) == MsiClawButton.State.Off && changes.Count == 0,
+    "cancelled request during UAC never takes over");
+view.Write(MsiClawSession.Command, 1);
+Check(MsiClawSession.Run(parent, view) == MsiClawButton.State.Denied && changes.Count == 0,
+    "WMI failure leaves all original components running");
+ManagementEventWatcher.Failure = null;
+using var receiver = new MsiClawButton(() => Interlocked.Increment(ref presses));
+receiver.ReceiveFromHelper(true);
+var run = Task.Run(() => MsiClawSession.Run(parent, view));
+bool Ready() => view.ReadInt32(MsiClawSession.Status) == (int)MsiClawButton.State.Listening;
+await Until(Ready);
+Check(!server.Running && !foundation.Running, "status becomes ready after both components stop");
+var last = ManagementEventWatcher.Last!;
+last.Emit(0x58);
+last.Emit(0x29);
+await Until(() => presses == 3);
+Check(presses == 3, "session forwards only the Claw button");
+view.Write(MsiClawSession.Resume, 1);
+await Until(() => ManagementEventWatcher.Last != last && Ready());
+Check(!server.Running && !foundation.Running, "reconnect after resume");
+ManagementEventWatcher.Last!.Dispose();
+await Until(() => view.ReadInt32(MsiClawSession.Status) == (int)MsiClawButton.State.Interrupted);
+Check(server.Running && foundation.Running, "WMI interruption automatically restores OEM components");
+view.Write(MsiClawSession.Command, -1);
+Check(await run.WaitAsync(TimeSpan.FromSeconds(3)) == MsiClawButton.State.Off, "orderly helper shutdown");
+view.Write(MsiClawSession.Command, 1);
+run = Task.Run(() => MsiClawSession.Run(parent, view));
+await Until(Ready);
+view.Write(MsiClawSession.Command, -1);
+Check(await run.WaitAsync(TimeSpan.FromSeconds(3)) == MsiClawButton.State.Off && server.Running && foundation.Running,
+    "turning off active takeover restores OEM components");
+
+internal sealed class FakeComponent(string name, List<string> changes, bool active) : ICenterComponent
+{
+    public bool Running { get; set; } = active;
+    internal bool FailStart, FailStop;
+    public void Stop()
+    {
+        changes.Add("stop " + name);
+        Running = false;
+        if (FailStop) throw new IOException();
+    }
+    public void Start()
+    {
+        changes.Add("start " + name);
+        if (FailStart) throw new IOException();
+        Running = true;
+    }
+}
+
+namespace GameLocker.Services
+{
+    internal static class MsiCenterComponents
+    {
+        internal static MsiCenterTakeover Simulation = null!;
+        internal static MsiCenterTakeover Open() => Simulation;
+    }
+    internal static class DebugLog { public static void Write(string message) { } }
+}
+
+// 用测试事件代替微星硬件，按键识别、订阅生命周期和跨进程信号均使用正式实现。
+namespace System.Management
+{
+    internal enum ManagementStatus { AccessDenied, InvalidClass, InvalidNamespace, InvalidQuery }
+    internal sealed class ManagementException(ManagementStatus status) : Exception
+    {
+        public ManagementStatus ErrorCode => status;
+    }
+    internal sealed record Sample(Dictionary<string, object> NewEvent);
+    internal sealed class ManagementEventWatcher(string scope, string query) : IDisposable
+    {
+        internal static ManagementEventWatcher? Last;
+        internal static Exception? Failure;
+        internal static int Starts;
+        internal string Scope => scope;
+        internal string Query => query;
+        internal volatile bool Disposed;
+        internal event Action<object, Sample>? EventArrived;
+        internal event EventHandler? Stopped;
+        internal void Start()
+        {
+            if (Failure is not null) throw Failure;
+            Last = this;
+            Interlocked.Increment(ref Starts);
+        }
+        internal void Emit(uint code) => EventArrived?.Invoke(this, new(new() { ["MSIEvt"] = code }));
+        public void Dispose()
+        {
+            Stopped?.Invoke(this, EventArgs.Empty);
+            Disposed = true;
+        }
+    }
+}

@@ -11,6 +11,9 @@ public sealed partial class MainWindow
 {
     private bool _gameLibrarySideConflict;
     private bool _dismissingGameLibrary;
+    private MsiClawButton? _clawButton;
+    private readonly MsiClawSession _clawSession = new();
+    internal MsiClawButton.State ClawButtonStatus { get; private set; }
     private Frame Root => _inGameLibrary ? GameLibraryFrame : LauncherFrame;
 
     private DockSide LauncherDockSideForLibrary => SettingsService.Current.StartMenuMode
@@ -48,8 +51,83 @@ public sealed partial class MainWindow
 
     internal void SyncGameLibraryGamepad()
     {
+        SyncClawButton();
+        ApplyCardCombo();
+    }
+
+    private void ApplyCardCombo()
+    {
         var settings = SettingsService.Current;
-        Gamepad.SetGameLibrarySummonCombo(settings.GameLibraryEnabled ? settings.GameLibrarySummonCombo : GamepadButtons.None);
+        Gamepad.SetGameLibrarySummonCombo(settings.GameLibraryEnabled && ClawButtonStatus != MsiClawButton.State.Listening
+            ? settings.GameLibrarySummonCombo : GamepadButtons.None);
+    }
+
+    internal void SyncClawButton(bool retry = false)
+    {
+        if (!MsiClawButton.Supported || _exiting) return;
+        var settings = SettingsService.Current;
+        if (_clawButton is null)
+        {
+            _clawButton = new MsiClawButton(() => DispatcherQueue.TryEnqueue(OnClawButton));
+            PowerResumeWatcher.Resumed += ReconnectClawButton;
+        }
+        var enabled = settings.GameLibraryEnabled && settings.DeviceButtonActive;
+        try { _clawButton.ReceiveFromHelper(enabled); }
+        catch (Exception ex)
+        {
+            DebugLog.Write("[Claw 键] 无法建立按键信号 " + ex.Message);
+            _clawSession.SetEnabled(false);
+            ClawButtonStatus = MsiClawButton.State.Failed;
+            if (Root.Content is GameLibrarySettingsPage page) page.UpdateClawButton();
+            return;
+        }
+        _clawSession.SetEnabled(enabled, retry);
+        if (!enabled) KeyboardHook.CenterGuard.Cancel();
+        RefreshClawButtonStatus();
+    }
+
+    private void ReconnectClawButton() => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (_exiting) return;
+        _clawSession.Reconnect();
+    });
+
+    private void RefreshClawButtonStatus()
+    {
+        if (_clawButton is null) return;
+        var state = _clawSession.Current;
+        if (ClawButtonStatus == state) return;
+        ClawButtonStatus = state;
+        ApplyCardCombo();
+        if (Root.Content is GameLibrarySettingsPage page) page.UpdateClawButton();
+    }
+
+    private void OnClawButton()
+    {
+        var settings = SettingsService.Current;
+        if (_exiting || !settings.GameLibraryEnabled || !settings.DeviceButtonActive
+            || _clawSession.Current != MsiClawButton.State.Listening) return;
+        var foreground = GetForegroundWindow();
+        var now = Environment.TickCount64;
+        var prior = KeyboardHook.CenterGuard.Begin(foreground, now);
+        var conflict = KeyboardHook.CenterGuard.TrySuppress(foreground, now);
+        if (conflict && prior != 0 && !_shown && IsWindowVisibleForLaunch(prior) && !IsIconic(prior))
+            SetForegroundWindow(prior);
+        if (IsCapturingNow()) return;
+        if (_inGameLibrary && _shown && (IsLauncherForeground || conflict) && Root.Content is GameLibraryPage library)
+        {
+            if (!library.HasOpenDialog) DismissGameLibrary(library);
+            return;
+        }
+        SummonGameLibrary();
+    }
+
+    private bool RestoreCardAfterCenter(nint foreground)
+    {
+        if (!_shown || !_inGameLibrary || _clawButton is null ||
+            !KeyboardHook.CenterGuard.TrySuppress(foreground, Environment.TickCount64)) return false;
+        if (GetForegroundWindow() == foreground) SetForegroundWindow(_hwnd);
+        return true;
     }
 
     internal async Task SetGameLibraryEnabledAsync(bool enabled)
@@ -71,19 +149,23 @@ public sealed partial class MainWindow
     {
         if (_exiting || !SettingsService.Current.GameLibraryEnabled || IsCapturingNow()) return;
         if (_inGameLibrary && _shown && IsLauncherForeground) return;
-        var foregroundBeforeSummon = LaunchService.Foreground;
+        ShowFromTray(SummonPage.Library);
+    }
+
+    private bool PrepareGameLibraryForSummon(nint foregroundBeforeSummon)
+    {
         if (!_inGameLibrary)
         {
             if (!GameLibraryFrame.NavigateToType(typeof(GameLibraryPage), null, new FrameNavigationOptions
             {
                 IsNavigationStackEnabled = false,
                 TransitionInfoOverride = new SuppressNavigationTransitionInfo()
-            })) return;
+            })) return false;
             SetGameLibraryActive(true);
         }
         if (GameLibraryFrame.Content is GameLibraryPage page)
             page.PrepareForSummon(foregroundBeforeSummon);
-        ShowFromTray();
+        return true;
     }
 
     internal void DismissGameLibrary(GameLibraryPage page)
@@ -128,10 +210,5 @@ public sealed partial class MainWindow
         }
     }
 
-    internal void ShowLauncherFromTray()
-    {
-        if (_exiting) return;
-        if (_inGameLibrary) ShowMainPage();
-        ShowFromTray();
-    }
+    internal void ShowLauncherFromTray() => ShowFromTray(SummonPage.Launcher);
 }

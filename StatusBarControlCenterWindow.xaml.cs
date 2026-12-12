@@ -54,6 +54,8 @@ public sealed partial class StatusBarControlCenterWindow : Window
     private Button? _dragSource;
     private Windows.Foundation.Point _dragStart;
     private bool _dragging;
+    private uint _tilePointer;
+    private readonly DispatcherTimer _tileHold = new() { Interval = TimeSpan.FromMilliseconds(600) };
     private bool _invokingAction;
     private CompositeTransform? _dragTransform;
 
@@ -65,6 +67,15 @@ public sealed partial class StatusBarControlCenterWindow : Window
         LoadLayout();
         RelayoutTiles();
         AttachTilePointerHandlers();
+        _tileHold.Tick += (_, _) =>
+        {
+            _tileHold.Stop();
+            if (!_visible || _dragging || _dragSource?.Tag is not ("wifi" or "bluetooth")) return;
+            var wifi = _dragSource == WifiTile;
+            ResetTilePress();
+            OpenRadioPage(wifi ? SystemPanel.Wifi : SystemPanel.Bluetooth);
+        };
+        Closed += (_, _) => { ResetTilePress(); StopRadioScan(); };
         LauncherPageTheme.ApplyPopupWindow(this, Root, PanelPlate, ref _acrylic);
 
         var accent = LauncherPageTheme.Accent;
@@ -95,8 +106,9 @@ public sealed partial class StatusBarControlCenterWindow : Window
 
         Activated += (_, e) =>
         {
-            if (!_autoHide) return;
             if (e.WindowActivationState != WindowActivationState.Deactivated) return;
+            ResetTilePress();
+            if (!_autoHide) return;
             // 刚显示时可能因前台限制立刻失焦一次，300ms 内不收起，避免闪一下就没了
             if (DateTime.Now - _shownAt < TimeSpan.FromMilliseconds(300)) return;
             HidePanel();
@@ -118,6 +130,7 @@ public sealed partial class StatusBarControlCenterWindow : Window
 
     private void ShowAt(int right, int barTop, int barBottom, bool upward)
     {
+        ShowOverview();
         LauncherPageTheme.ApplyPopupWindow(this, Root, PanelPlate, ref _acrylic);
         _upward = upward;
         var scale = GetDpiForWindow(Hwnd) / 96.0;
@@ -199,6 +212,8 @@ public sealed partial class StatusBarControlCenterWindow : Window
 
     private void HidePanel()
     {
+        ResetTilePress();
+        StopRadioScan();
         if (!_visible)
         {
             if (IsWindowVisible(Hwnd)) ShowWindow(Hwnd, 0);
@@ -422,28 +437,63 @@ public sealed partial class StatusBarControlCenterWindow : Window
                 new PointerEventHandler(OnTilePointerMoved), handledEventsToo: true);
             tile.AddHandler(UIElement.PointerReleasedEvent,
                 new PointerEventHandler(OnTilePointerReleased), handledEventsToo: true);
+            tile.AddHandler(UIElement.PointerCanceledEvent,
+                new PointerEventHandler(OnTilePointerCanceled), handledEventsToo: true);
+            tile.AddHandler(UIElement.PointerCaptureLostEvent,
+                new PointerEventHandler(OnTileCaptureLost), handledEventsToo: true);
         }
     }
 
     private void OnTilePointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (sender is not Button button || button.Tag is not string) return;
+        if (_dragSource is not null || sender is not Button button || button.Tag is not string id) return;
         var point = e.GetCurrentPoint(Root);
         if (!point.Properties.IsLeftButtonPressed) return;
         _dragSource = button;
+        _tilePointer = e.Pointer.PointerId;
         _dragStart = point.Position;
         _dragging = false;
         _dragTransform = new CompositeTransform();
         button.RenderTransform = _dragTransform;
+        if (id is "wifi" or "bluetooth") _tileHold.Start();
+    }
+
+    private void ResetTilePress()
+    {
+        _tileHold.Stop();
+        if (_dragSource is { } source)
+        {
+            source.Opacity = 1;
+            Canvas.SetZIndex(source, 0);
+            source.RenderTransform = new CompositeTransform();
+        }
+        _dragSource = null;
+        _dragging = false;
+        _dragTransform = null;
+    }
+
+    private void OnTilePointerCanceled(object sender, PointerRoutedEventArgs e)
+    {
+        if (ReferenceEquals(sender, _dragSource) && _tilePointer == e.Pointer.PointerId) ResetTilePress();
+    }
+
+    private void OnTileCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        if (!ReferenceEquals(sender, _dragSource) || _tilePointer != e.Pointer.PointerId) return;
+        _tileHold.Stop();
+        // Button 在处理抬起时也会释放捕获，先让同一次 PointerReleased 完成。
+        var transform = _dragTransform;
+        DispatcherQueue.TryEnqueue(() => { if (_dragTransform == transform) ResetTilePress(); });
     }
 
     private void OnTilePointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        if (_dragSource is null || _dragTransform is null) return;
+        if (_dragSource is null || _dragTransform is null || _tilePointer != e.Pointer.PointerId) return;
         var position = e.GetCurrentPoint(Root).Position;
         if (!_dragging)
         {
             if (Math.Abs(position.X - _dragStart.X) < 8 && Math.Abs(position.Y - _dragStart.Y) < 8) return;
+            _tileHold.Stop();
             _dragging = true;
             _dragSource.Opacity = 0.86;
             _dragTransform.ScaleX = 1.06;
@@ -457,18 +507,13 @@ public sealed partial class StatusBarControlCenterWindow : Window
 
     private void OnTilePointerReleased(object sender, PointerRoutedEventArgs e)
     {
-        if (_dragSource is not { } source) return;
+        if (_dragSource is not { } source || _tilePointer != e.Pointer.PointerId) return;
         var wasDragging = _dragging;
         var sourceId = source.Tag as string;
         var position = e.GetCurrentPoint(Root).Position;
         var moved = Math.Abs(position.X - _dragStart.X) > 8 || Math.Abs(position.Y - _dragStart.Y) > 8;
 
-        _dragSource = null;
-        _dragging = false;
-        _dragTransform = null;
-        source.Opacity = 1;
-        Canvas.SetZIndex(source, 0);
-        source.RenderTransform = new CompositeTransform();
+        ResetTilePress();
 
         if (!wasDragging && !moved)
         {
@@ -618,9 +663,11 @@ public sealed partial class StatusBarControlCenterWindow : Window
         if (_expanded) _ = RefreshExtrasAsync();
     }
 
-    /// <summary>截图前立即收起：不播收起动画，避免半透明的控制中心被截进画面。</summary>
-    private void HideForScreenshot()
+    /// <summary>截图或返回桌面前立即收起，跳过退场动画。</summary>
+    private void HideImmediately()
     {
+        ResetTilePress();
+        StopRadioScan();
         _storyboard?.Stop();
         _storyboard = null;
         _visible = false;
@@ -634,7 +681,7 @@ public sealed partial class StatusBarControlCenterWindow : Window
         if (SuppressTileClick()) return;
         // 先把控制中心收起来再截图：等一小会儿让 DWM 把这一层从画面撤掉，
         // 否则截出来的图里会带着控制中心自己
-        HideForScreenshot();
+        HideImmediately();
         await Task.Delay(180);
         var ok = ScreenshotService.CaptureToClipboard();
         FloatingToastService.Show(ok ? "已截取当前屏幕并复制到剪贴板" : "截图失败", warning: !ok);
@@ -683,6 +730,24 @@ public sealed partial class StatusBarControlCenterWindow : Window
     }
 
     private void OnCloseClick(object sender, RoutedEventArgs e) => HidePanel();
+
+    private void OnShowDesktopClick(object sender, RoutedEventArgs e)
+    {
+        HideImmediately();
+        if (App.Main is { IsShown: true } main) main.HideToTray(animate: false);
+        try
+        {
+            // 单向最小化，已在桌面时再次点击也不会还原之前的窗口。
+            var type = Type.GetTypeFromProgID("Shell.Application", throwOnError: true)!;
+            var shell = Activator.CreateInstance(type)!;
+            type.InvokeMember("MinimizeAll", System.Reflection.BindingFlags.InvokeMethod, null, shell, null);
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write("[控制中心] 返回桌面失败：" + ex.Message);
+            FloatingToastService.Show("无法返回桌面，请检查 Windows 资源管理器", warning: true);
+        }
+    }
 
     private void OnThisPcClick(object sender, RoutedEventArgs e)
     {

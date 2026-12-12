@@ -652,7 +652,7 @@ public sealed partial class GameLibraryPage
         var s = SettingsService.Current;
         foreach (var m in mappings)
         {
-            if (s.GameLibraryEnabled && s.GameLibrarySummonCombo != GamepadButtons.None && m.Source == s.GameLibrarySummonCombo)
+            if (s.GameLibraryEnabled && App.Main?.ClawButtonStatus != MsiClawButton.State.Listening && s.GameLibrarySummonCombo != GamepadButtons.None && m.Source == s.GameLibrarySummonCombo)
                 return $"「{GamepadService.Describe(m.Source)}」与卡包呼出键相同，长按 1 秒会呼出游戏卡包";
             if (s.SummonCombo != GamepadButtons.None && m.Source == s.SummonCombo)
                 return $"「{GamepadService.Describe(m.Source)}」与启动器呼出键相同，长按 1 秒会呼出主窗口";

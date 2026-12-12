@@ -111,6 +111,40 @@ namespace GameLocker.Services;
     // 持有原始进程句柄，退出恢复时不会误操作复用 PID 的新进程。
     private static readonly Dictionary<int, SafeProcessHandle> _frozen = [];
     private static bool _stopping;
+    private static volatile AutomaticGamePause? _automaticPause;
+    internal static AutomaticGamePause? AutomaticPause => _automaticPause;
+
+    internal static bool TryPauseGame(LaunchService.PauseTarget target, bool fromDetail = false)
+    {
+        lock (_frozen)
+        {
+            if (_stopping || _automaticPause is not null) return false;
+            // 已由小组件手动冻结的进程继续归小组件管理。
+            if (_frozen.TryGetValue(target.Pid, out var manual) && IsAlive(manual)) return !fromDetail;
+            GetWindowThreadProcessId(target.Window, out var pid);
+            if (pid != target.Pid) return false;
+            _automaticPause = AutomaticGamePause.TryStart(target.GameId, target.Pid, target.Started, target.Window, fromDetail);
+            if (_automaticPause is null) return false;
+            GameFrameHistory.Shared.Pause(target.Pid, DateTime.UtcNow.ToFileTimeUtc());
+        }
+        StateChanged?.Invoke();
+        return true;
+    }
+
+    internal static void ResumeAutomaticPause()
+    {
+        lock (_frozen)
+        {
+            if (_automaticPause is not { } pause) return;
+            if (!pause.TryResume())
+            {
+                DebugLog.Write($"[自动暂停] 恢复进程 {pause.Pid} 失败，将重试");
+                return;
+            }
+            _automaticPause = null;
+        }
+        StateChanged?.Invoke();
+    }
 
     /// <summary>当前前台应用是否已被本小组件冻结</summary>
     public static bool IsFrozen
@@ -118,9 +152,14 @@ namespace GameLocker.Services;
         get
         {
             var app = Current;
-            if (app is null) return false;
-            lock (_frozen) return _frozen.TryGetValue(app.ProcessId, out var handle) && IsAlive(handle);
+            return app is not null && IsProcessFrozen(app.ProcessId);
         }
+    }
+
+    internal static bool IsProcessFrozen(int pid)
+    {
+        lock (_frozen) return (_automaticPause?.Pid == pid && _automaticPause.IsAlive)
+            || (_frozen.TryGetValue(pid, out var handle) && IsAlive(handle));
     }
 
     /// <summary>前台应用或冻结状态变化（在后台轮询线程触发；Kill/ToggleFreeze 则由调用线程触发）</summary>
@@ -164,6 +203,8 @@ namespace GameLocker.Services;
         lock (_frozen)
         {
             _stopping = true;
+            _automaticPause?.TryResume();
+            _automaticPause = null;
             foreach (var (pid, handle) in _frozen)
             {
                 using (handle)
@@ -195,7 +236,13 @@ namespace GameLocker.Services;
         lock (_frozen)
         {
             if (_stopping) return (false, false);
-            if (_frozen.TryGetValue(app.ProcessId, out var previous) && IsAlive(previous))
+            if (_automaticPause?.Pid == app.ProcessId && _automaticPause.IsAlive)
+            {
+                if (!_automaticPause.TryResume()) return (false, true);
+                _automaticPause = null;
+                frozen = false;
+            }
+            else if (_frozen.TryGetValue(app.ProcessId, out var previous) && IsAlive(previous))
             {
                 if (NtResumeProcess(previous) != 0) return (false, true);
                 _frozen.Remove(app.ProcessId);
@@ -212,6 +259,7 @@ namespace GameLocker.Services;
                     return (false, false);
                 }
                 _frozen.Add(app.ProcessId, handle);
+                GameFrameHistory.Shared.Pause(app.ProcessId, DateTime.UtcNow.ToFileTimeUtc());
                 frozen = true;
             }
         }

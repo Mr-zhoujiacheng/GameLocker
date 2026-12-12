@@ -40,7 +40,7 @@ internal static class MonitorHelperHost
         Task? gpuInitialization = null;
         LosslessOutputListener? output = null;
         PresentEtwListener? etw = null;
-        var framesRequested = false;
+        long retryFramesAt = 0;
         long nextTemperatureAt = 0;
 
         // 先创建线程消息队列，否则看门狗的 PostThreadMessage 可能失败
@@ -71,14 +71,14 @@ internal static class MonitorHelperHost
                 tick++;
                 var sampling = shared.ReadSampling();
                 var panelActive = shared.HasPanelDemand;
-                var requestedInterval = sampling == 0 && !panelActive ? 2500u : 500u;
+                var gamePid = shared.GamePid;
+                var requestedInterval = sampling == 0 && !panelActive && gamePid <= 0 ? 2000u : 500u;
                 if (interval != requestedInterval)
                 {
                     if (SetTimer(IntPtr.Zero, timer, requestedInterval, IntPtr.Zero) != UIntPtr.Zero)
                         interval = requestedInterval;
                 }
-                var trackFrames = sampling.HasFlag(MonitorShared.Sampling.Frames)
-                    || (panelActive && shared.ReadTargetPid() > 0);
+                var trackFrames = sampling.HasFlag(MonitorShared.Sampling.Frames) || gamePid > 0;
                 var readCpu = panelActive || sampling.HasFlag(MonitorShared.Sampling.CpuTemperature);
                 var readCpuPower = sampling.HasFlag(MonitorShared.Sampling.CpuPower);
                 var readGpu = sampling.HasFlag(MonitorShared.Sampling.GpuTemperature);
@@ -97,23 +97,29 @@ internal static class MonitorHelperHost
                         Log($"msi-wmi={(ready ? "ok：" + MsiWmiProbe.MethodList : MsiWmiProbe.Status)}");
                         WriteVendorStatus(ready);
                     });
-                if (framesRequested != trackFrames)
+                if (!trackFrames)
                 {
-                    framesRequested = trackFrames;
-                    if (trackFrames) etw = StartEtw();
-                    else
-                    {
-                        etw?.Dispose();
-                        output?.Dispose();
-                        etw = null;
-                        output = null;
-                    }
+                    etw?.Dispose();
+                    etw = null;
+                    retryFramesAt = 0;
+                }
+                else if (etw is not { Available: true } && Environment.TickCount64 >= retryFramesAt)
+                {
+                    if (etw is not null) Log($"ETW 采集已中断 err={etw.ProcessTraceError}，重新启动");
+                    etw?.Dispose();
+                    retryFramesAt = Environment.TickCount64 + 5000;
+                    etw = StartEtw(shared);
                 }
                 double fps = 0, frameMs = 0;
                 double[] history = [];
-                var targetPid = trackFrames ? shared.ReadTargetPid() : 0;
+                var targetPid = gamePid > 0 ? gamePid : trackFrames ? shared.ReadTargetPid() : 0;
                 var outputPid = trackFrames ? shared.ReadOutputTargetPid() : 0;
-                if (outputPid > 0 && output is null)
+                if (outputPid <= 0 && output is not null)
+                {
+                    output.Dispose();
+                    output = null;
+                }
+                else if (outputPid > 0 && output is null)
                 {
                     output = new LosslessOutputListener();
                     if (!output.Start()) Log("显示帧采集失败：" + output.LastError);
@@ -163,9 +169,10 @@ internal static class MonitorHelperHost
         }
     }
 
-    private static PresentEtwListener? StartEtw()
+    private static PresentEtwListener? StartEtw(MonitorShared shared)
     {
         var etw = new PresentEtwListener();
+        etw.FrameRecorded += shared.PublishFrame;
         try
         {
             if (etw.Start()) return etw;

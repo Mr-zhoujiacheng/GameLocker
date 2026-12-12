@@ -29,6 +29,18 @@ internal static class GameLibrarySessions
     internal static event Action<Guid>? PlaytimeUpdated;
     internal static event Action<Guid>? SaveBackupsChanged;
 
+    internal static LaunchService.PauseTarget? FindPauseTarget(nint window) =>
+        LaunchService.FindPauseTarget(_allGames, window);
+
+    internal static GameFrameHistory.Target? FindPerformanceGame(nint window)
+    {
+        var settings = SettingsService.Current;
+        if (window == 0 || _allGames.Length == 0 || !settings.GameLibraryEnabled ||
+            (settings.GameLibraryCardPack is { } pack &&
+             !pack.Contains(GameLibraryCardIds.Performance, StringComparer.OrdinalIgnoreCase))) return null;
+        return LaunchService.FindPerformanceTarget(_allGames, window);
+    }
+
     internal static void Load()
     {
         try { Update(GameLibraryStore.Load()); }

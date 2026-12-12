@@ -352,13 +352,23 @@ public sealed partial class GameLibraryPage
     /// </summary>
     private void ApplyThemeToDialog(ContentDialog dialog)
     {
+        (_dialogHasPrimaryAction, _dialogIsPureConfirm, _dialogPrimaryEnabledCallbackToken) =
+            ApplyDialogVisuals(dialog, key => HandleDialogHintTapped(dialog, key));
+        dialog.PreviewKeyDown += OnDialogPreviewKeyDown;
+        dialog.Opened += OnThemedDialogOpened;
+    }
+
+    // 卡包和设置页复用同一套主题与底部键帽，输入状态由各自的页面维护。
+    private static (bool HasPrimary, bool PureConfirm, long CallbackToken) ApplyDialogVisuals(
+        ContentDialog dialog, Action<string> onHintTapped)
+    {
         var settings = SettingsService.Current;
         var theme = settings.TileTheme;
         var light = LauncherAppearance.UsesLightPages(theme);
         LauncherPageTheme.ApplyContentDialogChrome(dialog, settings);
         dialog.Resources["ContentDialogPadding"] = new Thickness(20, 18, 20, 0);
 
-        var viewportWidth = XamlRoot?.Size.Width > 0 ? XamlRoot.Size.Width : 480.0;
+        var viewportWidth = dialog.XamlRoot?.Size.Width > 0 ? dialog.XamlRoot.Size.Width : 480.0;
         var minDialogWidth = Math.Clamp(viewportWidth - 40, 300, 380);
         var maxDialogWidth = Math.Clamp(viewportWidth - 28, 320, 500);
         dialog.Resources["ContentDialogMinWidth"] = minDialogWidth;
@@ -407,14 +417,15 @@ public sealed partial class GameLibraryPage
 
         var primaryText = dialog.PrimaryButtonText?.Trim() ?? "";
         var closeText = string.IsNullOrWhiteSpace(dialog.CloseButtonText) ? "关闭" : dialog.CloseButtonText.Trim();
-        _dialogHasPrimaryAction = primaryText.Length > 0;
+        var hasPrimary = primaryText.Length > 0;
+        var pureConfirm = false;
+        long callbackToken = 0;
 
         // 清空原生按钮文本，让 WinUI 3 ContentDialog 进入 NoneVisible 视觉状态彻底隐藏 CommandSpace，
         // 避免残留“关闭/取消”按钮栏和分隔线
         dialog.PrimaryButtonText = "";
         dialog.SecondaryButtonText = "";
         dialog.CloseButtonText = "";
-        dialog.PreviewKeyDown += OnDialogPreviewKeyDown;
 
         // 将确认/关闭操作与手柄提示条融为一体：采用与本体弹窗一致的贴底可点按触屏胶囊（TouchMode + CapsuleChips），
         // 隐藏 WinUI 原生笨重按钮栏，触屏点击胶囊与手柄按键执行完全一致的动作。
@@ -426,13 +437,13 @@ public sealed partial class GameLibraryPage
                 var hasList = innerControls.Any(c => c is ListView);
                 var hasCheck = innerControls.Any(c => c is CheckBox);
                 var hasText = innerControls.Any(c => c is TextBox);
-                _dialogIsPureConfirm = _dialogHasPrimaryAction && innerControls.Count == 0;
+                pureConfirm = hasPrimary && innerControls.Count == 0;
 
                 string BuildHintSpec()
                 {
-                    if (_dialogHasPrimaryAction)
+                    if (hasPrimary)
                     {
-                        if (_dialogIsPureConfirm)
+                        if (pureConfirm)
                             return $"A:{primaryText}|B:{closeText}";
                         if (hasList)
                             return $"UD:选择|A:{primaryText}|B:{closeText}";
@@ -458,11 +469,11 @@ public sealed partial class GameLibraryPage
                     HorizontalAlignment = HorizontalAlignment.Center,
                     Margin = new Thickness(0, 8, 0, theme == TileTheme.PixelArcade ? 6 : 2)
                 };
-                hintBar.HintTapped += key => HandleDialogHintTapped(dialog, key);
+                hintBar.HintTapped += onHintTapped;
 
-                if (_dialogHasPrimaryAction && !_dialogIsPureConfirm)
+                if (hasPrimary && !pureConfirm)
                 {
-                    _dialogPrimaryEnabledCallbackToken = dialog.RegisterPropertyChangedCallback(
+                    callbackToken = dialog.RegisterPropertyChangedCallback(
                         ContentDialog.IsPrimaryButtonEnabledProperty,
                         (_, _) => hintBar.Hints = BuildHintSpec());
                 }
@@ -498,7 +509,7 @@ public sealed partial class GameLibraryPage
             GameThemeVisuals.ApplyPanelDetailsTo(contentElement, theme, popup: true);
         }
 
-        dialog.Opened += OnThemedDialogOpened;
+        return (hasPrimary, pureConfirm, callbackToken);
     }
 
     private void OnDialogPreviewKeyDown(object sender, KeyRoutedEventArgs e)
@@ -563,12 +574,12 @@ public sealed partial class GameLibraryPage
         }
     }
 
-    private Border? FindDialogBackgroundElement(ContentDialog dialog)
+    private static Border? FindDialogBackgroundElement(ContentDialog dialog)
     {
         if (FindNamedDescendant<Border>(dialog, "BackgroundElement") is { } direct)
             return direct;
-        if (XamlRoot is null) return null;
-        foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot))
+        if (dialog.XamlRoot is null) return null;
+        foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(dialog.XamlRoot))
         {
             if (popup.Child is DependencyObject root
                 && FindNamedDescendant<Border>(root, "BackgroundElement") is { } found)
@@ -577,9 +588,8 @@ public sealed partial class GameLibraryPage
         return null;
     }
 
-    private void OnThemedDialogOpened(ContentDialog sender, ContentDialogOpenedEventArgs args)
+    private static Border? ApplyDialogFrame(ContentDialog sender)
     {
-        sender.Opened -= OnThemedDialogOpened;
         try
         {
             var settings = SettingsService.Current;
@@ -587,9 +597,8 @@ public sealed partial class GameLibraryPage
             var opaqueBg = LauncherPageTheme.CreateOpaquePopupBrush(settings);
 
             var bgElement = FindDialogBackgroundElement(sender);
-            if (bgElement is null) return;
+            if (bgElement is null) return null;
 
-            _dialogBackgroundHost = bgElement;
             bgElement.Background = opaqueBg;
             bgElement.BorderThickness = new Thickness(1);
 
@@ -628,11 +637,29 @@ public sealed partial class GameLibraryPage
                     Canvas.SetZIndex(frame, 50);
                     dialogSpace.Children.Add(frame);
                 }
+            }
+            return bgElement;
+        }
+        catch (Exception error)
+        {
+            DebugLog.Write("[卡包] 弹窗外观应用失败：" + error.Message);
+            return null;
+        }
+    }
 
+    private void OnThemedDialogOpened(ContentDialog sender, ContentDialogOpenedEventArgs args)
+    {
+        sender.Opened -= OnThemedDialogOpened;
+        try
+        {
+            _dialogBackgroundHost = ApplyDialogFrame(sender);
+            if (_dialogBackgroundHost is null) return;
+            if (_dialogBackgroundHost.Child is Grid dialogSpace)
+            {
                 _dialogGlow?.Hide();
                 _dialogGlow = SelectionGlow.Attach(dialogSpace, SelectionGlow.GlowProfile.Compact,
                     themeBrush: LauncherPageTheme.Accent, adjustTargetBorder: false);
-                _dialogGlow?.SetPageStyle(theme);
+                _dialogGlow?.SetPageStyle(SettingsService.Current.TileTheme);
             }
 
             // 弹窗打开后自动把手柄选中光标落到首个可用内容控件
@@ -1027,8 +1054,10 @@ public sealed partial class GameLibraryPage
 
     private enum DialogTone { Accent, Warning, Danger, Neutral }
 
-    private double DialogContentWidth =>
-        Math.Clamp((XamlRoot?.Size.Width ?? 440.0) - 84.0, 272.0, 416.0);
+    private double DialogContentWidth => GetDialogContentWidth(XamlRoot);
+
+    private static double GetDialogContentWidth(XamlRoot? root) =>
+        Math.Clamp((root?.Size.Width ?? 440.0) - 84.0, 272.0, 416.0);
 
     private double DialogMaxScrollHeight(double reserve = 176.0) =>
         Math.Clamp((XamlRoot?.Size.Height ?? 680.0) - reserve, 160.0, 456.0);
@@ -1069,7 +1098,7 @@ public sealed partial class GameLibraryPage
         };
     }
 
-    private UIElement CreateDialogHeader(string title, string? subtitle = null, string? glyph = null, DialogTone tone = DialogTone.Accent)
+    private static UIElement CreateDialogHeader(string title, string? subtitle = null, string? glyph = null, DialogTone tone = DialogTone.Accent)
     {
         var theme = SettingsService.Current.TileTheme;
         var headingFont = GameThemeVisuals.HeadingFont(theme);
@@ -1457,9 +1486,27 @@ public sealed partial class GameLibraryPage
         string? badgeText = null,
         string closeText = "取消")
     {
-        var content = new StackPanel { Spacing = 10, MinWidth = Math.Min(340, DialogContentWidth) };
+        return ShowDialogAsync(CreateConfirmDialog(XamlRoot, title, message, primary, subtitle, glyph, tone,
+            detailNote, badgeText, closeText));
+    }
+
+    internal static ContentDialog CreateWarningDialog(XamlRoot root, string title, string subtitle,
+        string message, string detailNote, string badgeText, string primary, Action<GamepadButtons> onChoice)
+    {
+        var dialog = CreateConfirmDialog(root, title, message, primary, subtitle, null, DialogTone.Warning,
+            detailNote, badgeText, "取消");
+        dialog.XamlRoot = root;
+        ApplyDialogVisuals(dialog, key => onChoice(GamepadHintBar.ToGamepadButtons(key)));
+        dialog.Opened += static (sender, _) => ApplyDialogFrame(sender);
+        return dialog;
+    }
+
+    private static ContentDialog CreateConfirmDialog(XamlRoot? root, string title, string message, string primary,
+        string? subtitle, string? glyph, DialogTone tone, string? detailNote, string? badgeText, string closeText)
+    {
+        var content = new StackPanel { Spacing = 10, MinWidth = Math.Min(340, GetDialogContentWidth(root)) };
         content.Children.Add(CreateDialogCalloutCard(message, glyph: null, tone: tone, badgeText: badgeText, detailText: detailNote));
-        return ShowDialogAsync(new ContentDialog
+        return new ContentDialog
         {
             Title = CreateDialogHeader(title, subtitle, glyph ?? (tone switch
             {
@@ -1470,6 +1517,6 @@ public sealed partial class GameLibraryPage
             Content = content,
             PrimaryButtonText = primary,
             CloseButtonText = closeText
-        });
+        };
     }
 }

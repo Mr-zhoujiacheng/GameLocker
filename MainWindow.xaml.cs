@@ -40,7 +40,7 @@ public sealed partial class MainWindow : Window
     private nint _lastForegroundDetailsWindow;
     private bool _foregroundRefreshQueued;
 
-    /// <summary>手柄是否派发到页面（与 Gamepad.RoutingEnabled 同步；仅窗口已呼出显示时为 true）</summary>
+    /// <summary>页面手柄路由仅在面板显示并获得前台时开启。</summary>
     private volatile bool _routing;
     private volatile bool _summoning;
 
@@ -60,9 +60,7 @@ public sealed partial class MainWindow : Window
     private long _lastStartMenuToggle;
 
     /// <summary>窗口是否已呼出显示：由 ShowFromTray / HideToTray 维护。
-    /// 不用 Window.Visible——AppWindow.Hide() 后它不一定同步翻转；
-    /// 更不能用 GetForegroundWindow()——本进程在托盘期间拿不到前台权限，呼出后可能始终不是前台，
-    /// 那样门控会永久卡在关闭状态（表现为"呼出后手柄完全失效"）。</summary>
+    /// AppWindow.Hide() 后 Window.Visible 不一定同步翻转，显示状态和手柄焦点分开维护。</summary>
     private volatile bool _shown;
 
     /// <summary>启动器当前是否处于呼出显示状态（供屏幕翻译的覆盖层避让）</summary>
@@ -492,10 +490,16 @@ public sealed partial class MainWindow : Window
             else ToggleFullscreen();
         });
         // 右摇杆持续上推 1 秒才呼出抽屉（防误触）；收起仍由页面按键/触屏立即处理
-        Gamepad.DrawerSummonHeld += () => DispatcherQueue.TryEnqueue(() =>
+        Gamepad.DrawerSummonHeld += () =>
         {
-            if (Root.Content is MainPage page) page.SetDrawerSummoned(true);
-        });
+            var version = Volatile.Read(ref _pageInputVersion);
+            if (!CanDispatchPageInput) return;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (version == _pageInputVersion && CanDispatchPageInput && Root.Content is MainPage page)
+                    page.SetDrawerSummoned(true);
+            });
+        };
         GamepadRemapService.Init(); // 订阅原始手柄事件，托盘状态也生效
         DispatcherQueue.TryEnqueue(GameLibrarySessions.Load);
         Gamepad.Start();
@@ -651,17 +655,19 @@ public sealed partial class MainWindow : Window
                 _startMenuAutoHide.Stop();
                 // 本窗口成为前台：隐藏边缘条（否则会吞掉本窗口边缘的触摸）
                 _edgeGesture?.SetStripVisible(false);
-                // 可见时重申手柄路由；失去前台（Deactivated）不动门控——
-                // 否则游戏抢回焦点时会把仍然显示在屏幕上的启动器手柄一并关掉
                 if (_shown)
                 {
-                    SetGamepadRouting(true);
+                    if (!_summoning) SyncPanelInput();
                     // 重新获得前台时恢复置顶（启动其他程序时曾临时取消以免盖住对方）
                     if (SettingsService.Current.StartMenuMode) SetAlwaysOnTop(true);
                 }
             }
             else
             {
+                SetGamepadRouting(false);
+                if (_shown && ForegroundWatcherService.AutomaticPause is { FromDetail: false }
+                    && !IsPauseOverlayForeground && !RestoreCardAfterCenter(GetForegroundWindow()))
+                    ReleasePanelPause();
                 MonitorService.SetAppForeground(false);
                 ForegroundWatcherService.SetForeground(false);
                 _taskbarWatch.Interval = TimeSpan.FromMilliseconds(5000);
@@ -692,6 +698,11 @@ public sealed partial class MainWindow : Window
     {
         if (_exiting) return;
         var foreground = GetForegroundWindow();
+        if (RestoreCardAfterCenter(foreground)) return;
+        if (!_summoning) SyncPanelInput();
+        MonitorService.ObserveGameForeground(foreground);
+        if (!fromEvent) RefreshClawButtonStatus();
+        if (!fromEvent && _shown && Root.Content is GameLibraryPage page) page.RefreshVisibleGameStatus();
         if (foreground != IntPtr.Zero && foreground != _hwnd && foreground != _gameSwipeSource)
             _gameSwipeSource = IntPtr.Zero;
         GamePresence.Refresh();
@@ -1538,37 +1549,42 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 手柄路由门控：只有窗口处于"已呼出显示"状态时才把按键派发给页面。
-    /// 隐藏到托盘后一律不派发——GamepadService 仍在轮询（呼出组合键、连接状态依赖轮询），
-    /// 但不派发按键/方向/摇杆事件，避免刚启动游戏后误触按键把 Y（关闭程序）、X（添加）、
-    /// B（隐藏）打到已经看不见的界面上。开关只跟着显示状态走，不受前台焦点影响。
+    /// 切换手柄焦点时取消已排队的按键、延迟 B 和方向连发。全局呼出组合键继续轮询。
     /// </summary>
     private void SetGamepadRouting(bool on)
     {
-        _routing = on;
+        if (_routing == on) return;
+        _routing = false;
+        ResetPageInput();
         Gamepad.RoutingEnabled = on;
-        // 首次导航期间如果已松开呼出键，轮询可能还没开启 AllReleased 派发。
         if (on && Gamepad.Current == GamepadButtons.None) _pageInputBlockedUntilRelease = false;
+        _routing = on;
     }
 
     /// <summary>托盘/热键唤起</summary>
-    public void ShowFromTray()
+    public void ShowFromTray() => ShowFromTray(SummonPage.Current);
+
+    private void ShowFromTray(SummonPage page)
     {
         if (_exiting || _summoning) return;
         // 页面和底栏都可能在呼出期间收到输入，先为启动器保留控制权。
         _summoning = true;
         try
         {
+            if (!PreparePanelInput(page)) return;
             DockGamepad.ClearFocusMode();
             DockHost.ClearGamepadSelection();
             DockPopupWindow.HideCurrent();
             ShowFromTrayCore();
+            SyncPanelInput();
+            if (!_routing) ScheduleForegroundRetries();
         }
         catch (Exception ex)
         {
             // DispatcherQueue/钩子线程里的异常会变成 stowed exception 直接崩进程（0xc000027b），
             // 这里兜住并记录完整堆栈，避免"一呼出就闪退"且无线索。
             DebugLog.Write("[唤出] 异常：" + ex);
+            ReleasePanelPause();
         }
         finally { _summoning = false; }
     }
@@ -1624,15 +1640,12 @@ public sealed partial class MainWindow : Window
         else if (SettingsService.Current.StartMenuMode) BringToForeground(); // 无动画时没有完成回调，直接抢前台
         if (Root.Content is GameLibraryPage library) library.FocusLibrary();
         else (Root.Content as MainPage)?.FocusGrid();
-        // 已呼出显示：恢复手柄对启动器的操作。只跟显示状态走，不依赖抢前台是否成功
-        // （抢前台失败时窗口照样显示，若不在这里打开门控，手柄就会永久失效）
-        SetGamepadRouting(true);
-        ScheduleForegroundRetries();
     }
 
     /// <summary>呼出后再补抢几次前台：系统第一次常以"后台进程"为由拒绝，重试能显著提高命中率</summary>
     private void ScheduleForegroundRetries()
     {
+        var version = _summonVersion;
         foreach (var delayMs in new[] { 260, 700, 1500 })
         {
             var timer = DispatcherQueue.CreateTimer();
@@ -1641,9 +1654,15 @@ public sealed partial class MainWindow : Window
             timer.Tick += (_, _) =>
             {
                 timer.Stop();
-                if (_exiting || !_shown) return;
-                if (GetForegroundWindow() == _hwnd) return;
-                BringToForeground();
+                if (_exiting || !_shown || version != _summonVersion) return;
+                if (!IsLauncherForeground) BringToForeground();
+                SyncPanelInput();
+                if (!_routing && delayMs == 1500)
+                {
+                    _awaitingPanelFocus = false;
+                    _pauseTarget = null;
+                    FloatingToastService.Show("面板未获得焦点，请点按面板后再用手柄操作", warning: true);
+                }
             };
             timer.Start();
         }
@@ -1654,7 +1673,8 @@ public sealed partial class MainWindow : Window
     {
         if (!_shown) return;
         if (SettingsService.Current.StartMenuMode) SetAlwaysOnTop(true);
-        BringToForeground();
+        // 已经获得过焦点后用户主动切走，不再由动画结束回调抢回。
+        if (_awaitingPanelFocus) BringToForeground();
     }
 
     /// <summary>外部应用启动前暂时降级层级，避免开始菜单模式的启动器盖住目标窗口。</summary>
@@ -1884,6 +1904,8 @@ public sealed partial class MainWindow : Window
         }
 
         _exiting = true;
+        ReleasePanelPause();
+        _pauseOverlay?.Close();
         var app = (App)Microsoft.UI.Xaml.Application.Current;
         app.BeginShutdown();
         DownloadModeService.BeginShutdown();
@@ -1897,6 +1919,10 @@ public sealed partial class MainWindow : Window
             _startMenuAutoHide.Stop();
             _taskbarWatch.Stop();
             _foregroundFallback.Stop();
+            PowerResumeWatcher.Resumed -= ReconnectClawButton;
+            KeyboardHook.CenterGuard.Cancel();
+            _clawButton?.Dispose();
+            var clawRestore = RunExitStepAsync("恢复微星按键", _clawSession.ShutdownAsync);
             ForegroundWatcherService.ForegroundWindowChanged -= QueueForegroundRefresh;
             RunExitStep("关闭前台事件", ForegroundWatcherService.StopForegroundEvents);
             _bTimer?.Stop();
@@ -1922,7 +1948,7 @@ public sealed partial class MainWindow : Window
             var monitor = RunExitStepAsync("停止监控", MonitorService.ShutdownAsync);
             await RunExitStepAsync("停止供电监听", app.StopBackgroundWorkAsync);
             await RunExitStepAsync("恢复下载模式", () => Task.Run(DownloadModeService.Exit));
-            await Task.WhenAll(proxy, capture, monitor,
+            await Task.WhenAll(proxy, capture, monitor, clawRestore,
                 RunExitStepAsync("关闭功耗助手", CpuPowerService.ShutdownAsync),
                 RunExitStepAsync("恢复游戏 CPU 核心设置", () => Task.Run(GameCpuService.Shutdown)),
                 RunExitStepAsync("恢复冻结进程", () => Task.Run(ForegroundWatcherService.ResumeFrozenOnExit)));
@@ -1978,6 +2004,9 @@ public sealed partial class MainWindow : Window
         // 立刻停手柄路由：一旦决定隐藏，滑出动画期间就不该再响应手柄
         // （否则刚启动游戏后晃动/误触按键会把启动器上的操作（如 Y 关闭程序）打到已经看不见的界面上）
         _shown = false;
+        (Root.Content as GameLibrarySettingsPage)?.CancelPauseDialog();
+        SetGamepadRouting(false);
+        ReturnPanelInput();
         DockGamepad.ClearFocusMode();
         _gameSwipeSource = IntPtr.Zero;
         _summonPending = false;
@@ -1985,7 +2014,6 @@ public sealed partial class MainWindow : Window
         var wasAnimating = _animating;
         StopMoveAnimation();
         (Root.Content as MainPage)?.SetBackground(true);
-        SetGamepadRouting(false);
         if (!animate || !CanAnimateSummon || (wasAnimating && !_inGameLibrary))
         {
             CompleteHideToTray();
@@ -2172,9 +2200,10 @@ public sealed partial class MainWindow : Window
     /// 会残留一条系统默认白色的标题条，只能移除 WS_CAPTION 等样式并重算非客户区。
     /// 同时置 WS_EX_TOOLWINDOW：启动器不出现在任务栏与 Alt+Tab（常驻入口只保留托盘图标）。
     /// </summary>
-    private void RemoveTitleBarStyle()
+    private void RemoveTitleBarStyle() => RemoveTitleBarStyle(_hwnd);
+
+    private static void RemoveTitleBarStyle(nint hwnd)
     {
-        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         if (hwnd == IntPtr.Zero) return;
 
         var style = GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64();
@@ -2349,15 +2378,18 @@ public sealed partial class MainWindow : Window
     {
         get
         {
-            if (_summoning) return true;
-            if (!_shown || !_routing || DockGamepad.FocusMode || _hwnd == IntPtr.Zero
+            if (_summoning || IsPauseOverlayForeground) return true;
+            if (!_shown || DockGamepad.FocusMode || _hwnd == IntPtr.Zero
                 || !IsWindowVisibleForLaunch(_hwnd) || IsIconic(_hwnd)) return false;
-            // 可见的启动器可以在 Windows 尚未把前台交给它时接收手柄输入。
+            // 面板等待前台时仍为其保留手柄，避免底栏抢走按键；派发页面还需检查实际焦点。
             if (!DockPopupWindow.IsOpen) return true;
             var foreground = GetForegroundWindow();
             return foreground == _hwnd || foreground == IntPtr.Zero;
         }
     }
+
+    private bool CanDispatchPageInput => !_summoning && _routing && !_pageInputBlockedUntilRelease
+        && IsLauncherForeground && OwnsPageGamepadInput;
 
     /// <summary>外部（手柄映射服务）把目标手柄键派发到当前页面（手柄输出仅在本启动器内生效）</summary>
     public void DispatchGamepad(GamepadButtons buttons) => OnGamepadButton(buttons);
@@ -2379,13 +2411,17 @@ public sealed partial class MainWindow : Window
 
     private volatile bool _pageInputBlockedUntilRelease;
 
-    private void OnGamepadAllReleased() =>
+    private void OnGamepadAllReleased()
+    {
+        var version = Volatile.Read(ref _pageInputVersion);
         DispatcherQueue.TryEnqueue(() =>
         {
+            if (version != _pageInputVersion || !_routing) return;
             _pageInputBlockedUntilRelease = false;
             if (Root.Content is ISettingsGamepad page) page.NotifyAllReleased();
             else if (Root.Content is GameLibraryPage library) library.NotifyAllReleased();
         });
+    }
 
     private int _pageInputVersion;
     private const long DirectionInputMaxAgeMs = 150;
@@ -2394,7 +2430,7 @@ public sealed partial class MainWindow : Window
     {
         // 切页前入队的输入不能落到切页后的新光标上。
         var version = Volatile.Read(ref _pageInputVersion);
-        if (!_routing || _pageInputBlockedUntilRelease || !OwnsPageGamepadInput) return;
+        if (!CanDispatchPageInput) return;
         var queuedAt = Environment.TickCount64;
         DispatcherQueue.TryEnqueue(() =>
         {
@@ -2491,10 +2527,10 @@ public sealed partial class MainWindow : Window
     private void DispatchButtons(GamepadButtons buttons, bool allowDeferB = true)
     {
         // 入队后输入归属可能已变化，执行前再确认一次。
-        if (!OwnsPageGamepadInput) return;
+        if (!CanDispatchPageInput) return;
 
         var overlay = _saveRestoreInput is not null || _trainerChoiceOpen || _optiOpen || _optiManualOpen
-            || Root.Content is AboutPage { IsDataDialogOpen: true };
+            || Root.Content is AboutPage { IsDataDialogOpen: true } or GameLibrarySettingsPage { IsPauseDialogOpen: true };
         var cue = IsCapturingNow() && !overlay ? null : DefaultCue(buttons);
         // 开关由实际切换结果反馈；其余主页 A、移动/返回仍立即发声。
         if (!overlay && buttons.HasFlag(GamepadButtons.A) && Root.Content is MainPage home && home.IsToggleSelected)
@@ -2642,6 +2678,7 @@ public sealed partial class MainWindow : Window
 
     /// <summary>当前页是否在"捕获按键"（此时 B 是待捕获的原始输入，不能延迟/劫持）</summary>
     private bool IsCapturingNow() =>
+        Root.Content is GameLibrarySettingsPage { IsPauseDialogOpen: true } ||
         (Root.Content as ISettingsGamepad)?.IsCapturing == true ||
         (Root.Content is AddItemPage a && a.IsCapturing) ||
         (Root.Content is GameLibraryPage g && g.IsCapturing);

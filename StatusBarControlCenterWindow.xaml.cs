@@ -128,8 +128,11 @@ public sealed partial class StatusBarControlCenterWindow : Window
         _current?.HidePanel();
     }
 
+    private (nint Window, uint Pid) _desktopTarget;
+
     private void ShowAt(int right, int barTop, int barBottom, bool upward)
     {
+        _desktopTarget = GamePresence.CaptureDesktopTarget();
         ShowOverview();
         LauncherPageTheme.ApplyPopupWindow(this, Root, PanelPlate, ref _acrylic);
         _upward = upward;
@@ -731,16 +734,18 @@ public sealed partial class StatusBarControlCenterWindow : Window
 
     private void OnCloseClick(object sender, RoutedEventArgs e) => HidePanel();
 
-    private void OnShowDesktopClick(object sender, RoutedEventArgs e)
+    private async void OnShowDesktopClick(object sender, RoutedEventArgs e)
     {
+        var game = _desktopTarget.Window != 0 ? _desktopTarget : GamePresence.CaptureDesktopTarget();
+        if (ForegroundWatcherService.AutomaticPause is { } pause)
+            game = (pause.Window, (uint)pause.Pid);
         HideImmediately();
         if (App.Main is { IsShown: true } main) main.HideToTray(animate: false);
         try
         {
-            // 单向最小化，已在桌面时再次点击也不会还原之前的窗口。
-            var type = Type.GetTypeFromProgID("Shell.Application", throwOnError: true)!;
-            var shell = Activator.CreateInstance(type)!;
-            type.InvokeMember("MinimizeAll", System.Reflection.BindingFlags.InvokeMethod, null, shell, null);
+            if (!await DesktopReturn.ShowAsync(game.Window, game.Pid))
+                FloatingToastService.Show("游戏窗口未能最小化，请切换到窗口模式后重试", warning: true);
+            GamePresence.Refresh();
         }
         catch (Exception ex)
         {

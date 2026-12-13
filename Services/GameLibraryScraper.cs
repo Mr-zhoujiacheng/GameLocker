@@ -91,7 +91,7 @@ internal static partial class GameLibraryScraper
                                 return current with { Metadata = meta with { Hero = hero } };
                             return current with
                             {
-                                Metadata = new("Steam", appId, current.DisplayName, null, null, null, null, null, null, hero)
+                                Metadata = new("Steam", appId, current.Name, null, null, null, null, null, null, hero)
                             };
                         });
                     }
@@ -156,7 +156,7 @@ internal static partial class GameLibraryScraper
                             }
                             return current with
                             {
-                                Metadata = new("Steam", appId, current.DisplayName, details.OriginalName,
+                                Metadata = new("Steam", appId, current.Name, details.OriginalName,
                                     details.Description, details.Year, details.Genre, null, null, null,
                                     details.Developer, details.ControllerSupport)
                             };
@@ -272,7 +272,7 @@ internal static partial class GameLibraryScraper
                             return current with { Metadata = meta with { TrailerUrl = found.Url } };
                         return current with
                         {
-                            Metadata = new("Steam", appId, current.DisplayName, null, null, null, null, null, null, null, null, null, found.Url)
+                            Metadata = new("Steam", appId, current.Name, null, null, null, null, null, null, null, null, null, found.Url)
                         };
                     });
                 }

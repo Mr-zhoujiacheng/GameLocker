@@ -276,7 +276,7 @@ internal static class GameLibraryOptiService
                 var iniDir = Path.GetDirectoryName(injectedIni);
                 if (!string.IsNullOrEmpty(iniDir))
                 {
-                    var exeInIniDir = PickBestExeInDirectory(iniDir, game.DisplayName, recursive: false);
+                    var exeInIniDir = PickBestExeInDirectory(iniDir, game.MatchName, recursive: false);
                     if (exeInIniDir is not null) return exeInIniDir;
                 }
             }
@@ -304,7 +304,7 @@ internal static class GameLibraryOptiService
         {
             var shipping = FindUnrealShippingExe(installDir);
             if (shipping is not null) return shipping;
-            return PickBestExeInDirectory(installDir, game.DisplayName, recursive: true);
+            return PickBestExeInDirectory(installDir, game.MatchName, recursive: true);
         }
 
         return null;
@@ -328,7 +328,7 @@ internal static class GameLibraryOptiService
         OptiScalerInspection? insp = null;
         try
         {
-            insp = await OptiScalerService.InspectAsync(exePath, game.DisplayName).ConfigureAwait(false);
+            insp = await OptiScalerService.InspectAsync(exePath, game.MatchName).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -428,7 +428,7 @@ internal static class GameLibraryOptiService
                 root, state.GameDir, proxy, item, out var error,
                 fsr4Root: fsr4Root,
                 backupKey: state.ExeName,
-                gameName: game.DisplayName,
+                gameName: game.MatchName,
                 liveUpscaler: state.Config.Channel == "stable");
 
             if (!ok)

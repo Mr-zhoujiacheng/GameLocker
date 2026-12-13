@@ -11,6 +11,29 @@ public sealed partial class MainWindow
 {
     private bool _gameLibrarySideConflict;
     private bool _dismissingGameLibrary;
+    private int _edgeRequest;
+    private int _parkedLibraryVersion;
+
+    // UI 忙时只执行最后一次滑入意图，不积压过期的导航、激活和布局操作。
+    private void QueueEdgeSummon(SummonPage page)
+    {
+        var request = Interlocked.Increment(ref _edgeRequest);
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_exiting || request != Volatile.Read(ref _edgeRequest) || LibraryInputBlocked) return;
+            try
+            {
+                if (page == SummonPage.Library)
+                {
+                    if (GameLibraryEdgeAvailable && (!_inGameLibrary || !_shown || !IsLauncherForeground))
+                        ShowFromTray(SummonPage.Library);
+                }
+                else if (SettingsService.Current.EdgeGestureSummon && (_inGameLibrary || !_shown || !IsLauncherForeground))
+                    ShowLauncherFromTray();
+            }
+            catch (Exception ex) { DebugLog.Write($"[边缘切换] {page} {ex}"); }
+        });
+    }
     private MsiClawButton? _clawButton;
     private readonly MsiClawSession _clawSession = new();
     internal MsiClawButton.State ClawButtonStatus { get; private set; }
@@ -152,7 +175,8 @@ public sealed partial class MainWindow
     {
         if (!_inGameLibrary)
         {
-            if (!GameLibraryFrame.NavigateToType(typeof(GameLibraryPage), null, new FrameNavigationOptions
+            if (GameLibraryFrame.Content is not GameLibraryPage &&
+                !GameLibraryFrame.NavigateToType(typeof(GameLibraryPage), null, new FrameNavigationOptions
             {
                 IsNavigationStackEnabled = false,
                 TransitionInfoOverride = new SuppressNavigationTransitionInfo()
@@ -185,6 +209,7 @@ public sealed partial class MainWindow
         if (_inGameLibrary == active) return;
         StopMoveAnimation();
         _summonPending = false;
+        ++_parkedLibraryVersion;
         _dismissingGameLibrary = false;
         _inGameLibrary = active;
         GameLibraryFrame.IsHitTestVisible = true;
@@ -206,12 +231,22 @@ public sealed partial class MainWindow
         }
         else
         {
-            GameLibraryFrame.Content = null;
+            // 左右连续切换时保留已测量的游戏列表。详情页仍按原流程释放卡片资源。
+            if (_shown && _summoning && GameLibraryFrame.Content is GameLibraryPage page && page.ParkLibraryGrid())
+                _ = ReleaseParkedLibraryAsync(page, _parkedLibraryVersion);
+            else GameLibraryFrame.Content = null;
             var restoreFullscreen = _restoreFullscreenAfterGameLibrary;
             _restoreFullscreenAfterGameLibrary = false;
             if (restoreFullscreen && !SettingsService.Current.StartMenuMode && !_fullscreen) ToggleFullscreen();
             else ApplySidebarLayout();
         }
+    }
+
+    private async Task ReleaseParkedLibraryAsync(GameLibraryPage page, int version)
+    {
+        await Task.Delay(3000);
+        if (_exiting || _inGameLibrary || version != _parkedLibraryVersion) return;
+        if (ReferenceEquals(GameLibraryFrame.Content, page)) GameLibraryFrame.Content = null;
     }
 
     internal void ShowLauncherFromTray() => ShowFromTray(SummonPage.Launcher);

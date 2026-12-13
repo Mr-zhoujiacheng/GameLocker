@@ -54,6 +54,35 @@ longRun.Pause(42, end);
 longRun.Observe(Guid.Empty, 0, end + 5 * TimeSpan.TicksPerMinute);
 Check(longRun.Read(game)!.Seconds == 1860, "five minutes paused preserves the whole session");
 
+static GameFrameHistory.Summary Rate(int count, Func<int, int> frameMs)
+{
+    var session = new GameFrameSession();
+    for (int i = 0; i < count; i++)
+    {
+        session.Add(frameMs(i) * (int)TimeSpan.TicksPerMillisecond);
+        if (i % 47 == 0) session.Read(1, 0);
+    }
+    return session.Read(1, 0)!;
+}
+var spike = Rate(600, i => i == 100 ? 420 : 16);
+Check(spike is { Quality: "流畅", MaxMs: 420, LowFps: < 15, Stability: > 90 },
+    "a single loading spike does not condemn ten seconds of smooth play, but remains in raw stats");
+Check(Rate(1800, i => i < 20 ? 100 : 16).Quality == "流畅",
+    "brief slow startup does not dominate a smooth session");
+Check(Rate(1200, i => i < 800 ? 8 : 16).Quality == "流畅",
+    "steady changes between two fast frame caps stay smooth");
+Check(Rate(300, i => i % 2 == 0 ? 32 : 34).Quality == "较流畅", "stable 30 FPS pacing survives minor jitter");
+Check(Rate(900, i => i % 20 == 0 ? 50 : 16).Quality == "偶有卡顿",
+    "intermittent spikes still affect the rating");
+Check(Rate(900, i => i % 8 == 0 ? 80 : 16).Quality == "明显卡顿",
+    "repeated stalls are severe even with a good average FPS");
+Check(Rate(200, _ => 60).Quality == "明显卡顿", "sustained low FPS remains severe");
+Check((spike with { Pacing = null }).Quality == "流畅"
+    && (spike with { Pacing = null, Wave = [80, 80, 80, 80] }).Quality == "明显卡顿",
+    "legacy reports use the stored time trend instead of the worst 1%");
+Check((spike with { Pacing = null, Wave = [16, 60, 16, 60, 16, 60] }) is { Stability: < 50, Quality: "明显卡顿" },
+    "legacy reports still reflect repeated slowdowns");
+
 var name = @"Local\GameLocker-Test-" + Guid.NewGuid();
 using var reader = MonitorShared.CreateWriter(name)!;
 using var writer = MonitorShared.Open(name)!;
@@ -208,6 +237,8 @@ try
     Check(report is { Quality: "流畅", Count: 300, Seconds: 4.8, AverageFps: 62.5 } && report.LastEnd == at
         && report.Wave.SequenceEqual(archive.Read(game)!.Wave), "report survives restart with time, rating and trend");
     Check(report.PlaySeconds == 41.8, "saved duration includes foreground loading time before first frame");
+    Check(report.Pacing == archive.Read(game)!.Pacing && report.Pacing is { Total: > 0 },
+        "window rating data survives saving and reloading");
     Check(reloaded.ReadSaved(other) is null && reloaded.ReadCurrent(game, 42, at, false) == default,
         "saved data cannot leak across games or become current FPS");
     reloaded.Observe(game, 43, at, started: 101);

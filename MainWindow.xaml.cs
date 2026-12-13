@@ -541,27 +541,9 @@ public sealed partial class MainWindow : Window
         {
             // 先在手势线程启动阻断，再把窗口显示切换交给 UI 线程。
             KeyboardHook.BeginStartUiBlockWatch();
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                try
-                {
-                    if (!SettingsService.Current.EdgeGestureSummon) return;
-                    if (_inGameLibrary || !_shown || GetForegroundWindow() != _hwnd)
-                    {
-                        DebugLog.Write("任务栏联动: 边缘手势呼出");
-                        ShowLauncherFromTray();
-                    }
-                }
-                catch (Exception ex)
-                {
-                    DebugLog.Write("[唤出] 边缘手势异常：" + ex);
-                }
-            });
+            QueueEdgeSummon(SummonPage.Launcher);
         };
-        _edgeGesture.GameLibrarySummonTriggered += () => DispatcherQueue.TryEnqueue(() =>
-        {
-            if (GameLibraryEdgeAvailable) SummonGameLibrary();
-        });
+        _edgeGesture.GameLibrarySummonTriggered += () => QueueEdgeSummon(SummonPage.Library);
         // 收起手势（呼出的反方向）：走原始输入触摸通道，与页面内容无关，任何页面都生效（现为"直接最小化"）
         _edgeGesture.DismissTriggered += () => DispatcherQueue.TryEnqueue(OnDismissGesture);
         // 向下滑：返回上一级（主页则最小化）
@@ -1570,11 +1552,12 @@ public sealed partial class MainWindow : Window
         _summoning = true;
         try
         {
+            var switchingFromLibrary = _inGameLibrary && page == SummonPage.Launcher;
             if (!PreparePanelInput(page)) return;
             DockGamepad.ClearFocusMode();
             DockHost.ClearGamepadSelection();
             DockPopupWindow.HideCurrent();
-            ShowFromTrayCore();
+            ShowFromTrayCore(switchingFromLibrary);
             SyncPanelInput();
             if (!_routing) ScheduleForegroundRetries();
         }
@@ -1588,9 +1571,9 @@ public sealed partial class MainWindow : Window
         finally { _summoning = false; }
     }
 
-    private void ShowFromTrayCore()
+    private void ShowFromTrayCore(bool switchingFromLibrary)
     {
-        if (!_inGameLibrary && _shown && LosslessScalingService.ActiveOptiSession is not null
+        if (!switchingFromLibrary && !_inGameLibrary && _shown && LosslessScalingService.ActiveOptiSession is not null
             && IsWindowVisibleForLaunch(_hwnd) && !IsIconic(_hwnd))
         {
             if (!_animating && !_summonPending) BringToForeground();
@@ -2127,7 +2110,6 @@ public sealed partial class MainWindow : Window
             }
             DebugLog.Write($"[开始菜单] 布局 dockTop={dockTop} y={y} h={height} bottom={y + height}");
 
-            AppWindow.Resize(new Windows.Graphics.SizeInt32(width, height));
         }
         else if (EffectiveSidebarSide == DockSide.Center)
         {
@@ -2140,7 +2122,6 @@ public sealed partial class MainWindow : Window
             // 上边距取屏高的 3%（至少 24px），多出来的空间留给下边距
             var topInset = Math.Max(24, (int)(bounds.Height * 0.03));
             height = bounds.Height - Math.Max(48, (int)(bounds.Height * 0.06)) * 2;
-            AppWindow.Resize(new Windows.Graphics.SizeInt32(width, height));
             x = bounds.X + (bounds.Width - width) / 2;
             y = bounds.Y + topInset;
         }
@@ -2148,7 +2129,6 @@ public sealed partial class MainWindow : Window
         {
             width = Math.Max(360, (int)(bounds.Width * pct));
             height = bounds.Height;
-            AppWindow.Resize(new Windows.Graphics.SizeInt32(width, height));
             x = EffectiveSidebarSide == DockSide.Right
                 ? bounds.X + bounds.Width - width
                 : bounds.X;
@@ -2156,7 +2136,10 @@ public sealed partial class MainWindow : Window
         }
         // 呼出准备期间不落位：窗口随后会被放到屏外起点由动画滑入；此时若摆回停靠位，
         // 窗口会在 Activate 之前就露出来（正是"呼出先闪一下"的来源）。
-        if (!_preparingSummon)
+        var size = AppWindow.Size;
+        if (width != size.Width || height != size.Height)
+            AppWindow.Resize(new Windows.Graphics.SizeInt32(width, height));
+        if (!_preparingSummon && !_summoning)
             AppWindow.Move(new Windows.Graphics.PointInt32(x, y));
         _homePos = new Windows.Graphics.PointInt32(x, y);
 

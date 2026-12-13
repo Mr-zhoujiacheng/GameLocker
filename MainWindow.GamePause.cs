@@ -11,7 +11,7 @@ public sealed partial class MainWindow
 
     private enum SummonPage { Current, Launcher, Library }
 
-    // 只有 B 确认退出卡包时才交还游戏。复用恢复按钮的松键等待、会话校验和焦点恢复。
+    // B、专用键和录制组合键明确退出卡包时，共用恢复按钮的松键等待、会话校验和焦点恢复。
     private bool TryResumeOnLibraryBack()
     {
         if (!_shown || !_inGameLibrary || LibraryInputBlocked ||
@@ -20,12 +20,12 @@ public sealed partial class MainWindow
         return true;
     }
 
-    // 游戏恢复或重新取得焦点时，置顶卡片仍可能可见。重复呼出只收起，不再导航或暂停。
+    // 重复呼出时退出当前卡包，不再导航或再次暂停。
     private bool TryReturnFromLibrary()
     {
         if (_resumingPause is not null || _dismissingGameLibrary) return true;
         if (!_shown || !_inGameLibrary) return false;
-        if (!LibraryInputBlocked) CloseLibraryPanel(animate: true);
+        if (!LibraryInputBlocked && !TryResumeOnLibraryBack()) CloseLibraryPanel(animate: true);
         return true;
     }
 

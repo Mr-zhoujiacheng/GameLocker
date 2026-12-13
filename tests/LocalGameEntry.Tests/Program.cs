@@ -36,6 +36,24 @@ try
     var imported = GameLibraryImport.FromFile(shortcut)! with { Favorite = true, LocalPlaytimeSeconds = 420 };
     GameLibraryStore.Import([imported]);
     var game = GameLibraryStore.Load().Single();
+    var originalKeys = GameLibraryImport.CollectSearchCandidates(game);
+    GameLibraryStore.Update(game.Id, g => g with { CustomName = "My Private Alias" });
+    var renamed = GameLibraryStore.Load().Single();
+    Check(renamed.DisplayName == "My Private Alias" && renamed.Name == game.Name && renamed.MatchName == game.MatchName,
+        "renaming survives reload without replacing the imported match name");
+    Check(GameLibraryImport.CollectSearchCandidates(renamed).SequenceEqual(originalKeys)
+        && renamed.CreateLaunchItem().LaunchIdentity == game.CreateLaunchItem().LaunchIdentity,
+        "custom title does not enter automatic search or change the launch identity");
+    var localized = renamed with
+    {
+        Metadata = new("Steam", "100", "本地化标题", "  Original Game Title  ", null, null, null, null)
+    };
+    Check(localized.MatchName == "Original Game Title" && localized.DisplayName == renamed.CustomName
+        && (localized with { CustomName = null }).DisplayName == "本地化标题",
+        "metadata original title stays independent of custom and localized display names");
+    var legacy = renamed with { Metadata = new("Steam", "100", renamed.DisplayName, " ", null, null, null, null) };
+    Check(legacy.MatchName == game.MatchName && (legacy with { CustomName = "Another Alias" }).MatchName == game.MatchName,
+        "legacy display names copied into metadata cannot replace the detected name");
     Check(game.IsAvailable && game.CreateLaunchItem().Target == shortcut && game.CreateLaunchItem().Arguments == null,
         "original link is used without duplicating arguments");
     File.Move(exe, moved);

@@ -757,7 +757,7 @@ internal static partial class GameLibraryNewsService
     private static List<string> BuildKeywords(GameLibraryEntry game)
     {
         var keywords = new List<string>();
-        AddKeyword(keywords, game.DisplayName);
+        AddKeyword(keywords, game.Metadata?.Name);
         AddKeyword(keywords, game.Metadata?.OriginalName);
         AddKeyword(keywords, game.Name);
         foreach (var candidate in GameLibraryImport.CollectSearchCandidates(game).Take(4))

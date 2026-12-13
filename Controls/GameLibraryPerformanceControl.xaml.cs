@@ -871,8 +871,8 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         {
             if (MonitorService.IsRunning)
                 await MonitorService.StopAsync();
-            else
-                MonitorService.Start();
+            else if (_game is { } game)
+                MonitorService.StartForGame(game, _isGameRunning?.Invoke() == true);
         }
         catch (Exception ex)
         {

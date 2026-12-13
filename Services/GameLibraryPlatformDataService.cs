@@ -367,7 +367,7 @@ internal static partial class GameLibraryPlatformDataService
                     list.Add(part);
             }
         }
-        Add(game.DisplayName);
+        Add(game.Metadata?.Name);
         Add(game.Metadata?.OriginalName);
         Add(game.Name);
         if (!string.IsNullOrWhiteSpace(game.Executable))

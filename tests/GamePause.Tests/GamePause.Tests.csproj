@@ -8,6 +8,7 @@
   <ItemGroup>
     <Compile Include="../../Services/AutomaticGamePause.cs" Link="AutomaticGamePause.cs" />
     <Compile Include="../../Services/GameFrameHistory.cs" Link="GameFrameHistory.cs" />
+    <Compile Include="../../Services/GameOverlayLifetime.cs" Link="GameOverlayLifetime.cs" />
     <Compile Include="../../Services/GameFrameSession.cs" Link="GameFrameSession.cs" />
     <Compile Include="../../Services/ForegroundWatcherService.cs" Link="ForegroundWatcherService.cs" />
     <Compile Include="../../MainWindow.GamePause.cs" Link="MainWindow.GamePause.cs" />

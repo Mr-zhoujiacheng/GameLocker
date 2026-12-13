@@ -99,7 +99,7 @@ public static class SaveBackupService
     }
 
     internal static string LibraryGameSaveKey(GameLibraryEntry game) =>
-        Sanitize(string.IsNullOrWhiteSpace(game.Name) ? game.DisplayName : game.Name);
+        Sanitize(game.Name);
 
     internal static string[] LibraryGameCandidateKeys(GameLibraryEntry game)
     {
@@ -111,7 +111,7 @@ public static class SaveBackupService
             if (!list.Contains(key, StringComparer.OrdinalIgnoreCase)) list.Add(key);
         }
         Add(game.Name);
-        Add(game.DisplayName);
+        Add(game.Metadata?.Name);
         Add(game.Metadata?.OriginalName);
         if (!string.IsNullOrWhiteSpace(game.Executable))
             Add(Path.GetFileNameWithoutExtension(game.Executable));
@@ -149,7 +149,7 @@ public static class SaveBackupService
                 && long.TryParse(game.Metadata?.ExternalId, out var metaId) ? metaId
                 : (long.TryParse(GameLibraryImport.TryFindNearbySteamAppId(exePath ?? game.Target), out var nearbyId)
                     ? nearbyId : null));
-        var alternateNames = new List<string?> { game.Metadata?.OriginalName, game.DisplayName, game.Metadata?.Name };
+        var alternateNames = new List<string?> { game.Metadata?.OriginalName, game.Metadata?.Name };
         alternateNames.AddRange(GameLibraryImport.CollectSearchCandidates(game));
         return await Task.Run(() => SavePathResolver.Resolve(
             exePath,

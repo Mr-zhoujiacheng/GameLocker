@@ -453,7 +453,7 @@ internal static partial class GameLibraryImport
         return null;
     }
 
-    /// <summary>为后台刮削收集多来源候选搜索名（当前名、智能识别名、PE 名、根目录名、缩写展开名），提升自动匹配成功率。</summary>
+    /// <summary>为后台刮削收集资料原名、智能识别名、PE 名、根目录名和缩写展开名。</summary>
     internal static IReadOnlyList<string> CollectSearchCandidates(GameLibraryEntry entry)
     {
         var list = new List<string>();
@@ -469,8 +469,7 @@ internal static partial class GameLibraryImport
             list.Add(cleaned);
         }
 
-        Add(entry.CustomName);
-        Add(entry.Metadata?.OriginalName);
+        Add(entry.MatchName);
         Add(entry.Name);
 
         var file = entry.Executable ?? entry.Target;

@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.IO.MemoryMappedFiles;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Collections.Concurrent;
+using System.Text.Json;
 
 namespace GameLocker.Services;
 
@@ -10,6 +12,61 @@ namespace GameLocker.Services;
 internal static class TrainerWindowHost
 {
     internal const string Argument = "--card-trainer";
+    internal const int MapSize = 65536;
+    private static readonly ConcurrentDictionary<int, MemoryMappedViewAccessor> Editors = new();
+
+    internal static TrainerValueEditor.Field[] Values(int pid, long field = 0, decimal number = 0)
+    {
+        if (!Editors.TryGetValue(pid, out var view))
+            return field == 0 ? TrainerValueEditor.Read(pid) : TrainerValueEditor.Apply(pid, field, number);
+        lock (view)
+        {
+            var seq = view.ReadInt32(8) + 1;
+            view.Write(16, field);
+            view.WriteArray(24, decimal.GetBits(number), 0, 4);
+            Thread.MemoryBarrier();
+            view.Write(8, seq);
+            var deadline = Environment.TickCount64 + 3000;
+            while (view.ReadInt32(12) != seq)
+            {
+                if (Environment.TickCount64 >= deadline) throw new TimeoutException("修改器数值读取超时，请重试");
+                Thread.Sleep(20);
+            }
+            Thread.MemoryBarrier();
+            var length = view.ReadInt32(40);
+            if (length <= 0 || length > MapSize - 44) throw new IOException("修改器未确认数值，请重新读取");
+            var bytes = new byte[length];
+            view.ReadArray(44, bytes, 0, length);
+            return JsonSerializer.Deserialize<TrainerValueEditor.Field[]>(bytes) ?? [];
+        }
+    }
+
+    // 助手仅处理自己创建的子进程。0 表示读取，写入时重新核对数值控件，不能指定其他进程或发送任意消息。
+    internal static void ServeValues(MemoryMappedViewAccessor view, int child)
+    {
+        if (view.Capacity < MapSize) return;
+        var seq = view.ReadInt32(8);
+        if (seq == view.ReadInt32(12)) return;
+        Thread.MemoryBarrier();
+        try
+        {
+            var id = view.ReadInt64(16);
+            var bits = new int[4];
+            view.ReadArray(24, bits, 0, 4);
+            var fields = id == 0 ? TrainerValueEditor.Read(child) : TrainerValueEditor.Apply(child, id, new decimal(bits));
+            var data = JsonSerializer.SerializeToUtf8Bytes(fields);
+            if (data.Length > MapSize - 44) throw new IOException("数值控件过多");
+            view.WriteArray(44, data, 0, data.Length);
+            view.Write(40, data.Length);
+        }
+        catch (Exception error)
+        {
+            view.Write(40, -1);
+            DebugLog.Write("[修改器] 数值操作失败：" + error.Message);
+        }
+        Thread.MemoryBarrier();
+        view.Write(12, seq);
+    }
     private static string MapName(Guid token) => $@"Local\GameLocker.Trainer.{token:N}";
 
     internal static void Run(Guid game, string path, CancellationToken stop, TaskCompletionSource<int> ready)
@@ -41,7 +98,7 @@ internal static class TrainerWindowHost
     {
         using var parent = Process.GetCurrentProcess();
         var token = Guid.NewGuid();
-        using var map = MemoryMappedFile.CreateNew(MapName(token), 8);
+        using var map = MemoryMappedFile.CreateNew(MapName(token), MapSize);
         using var view = map.CreateViewAccessor();
         var start = new ProcessStartInfo(Environment.ProcessPath!)
         {
@@ -50,8 +107,9 @@ internal static class TrainerWindowHost
             Arguments = $"{Argument} {parent.Id} {parent.StartTime.ToUniversalTime().Ticks} {token:N} {game:N} {Hash(path)}"
         };
         using var helper = Process.Start(start) ?? throw new IOException("无法启动修改器助手");
-        // 父进程确认助手 PID 后才允许启动。共享区只传身份、退出信号和状态，不传命令或路径。
+        // 父进程确认助手 PID 后才允许启动。前 8 字节用于握手，其余为数值编辑请求及结果。
         view.Write(0, helper.Id);
+        var editorPid = 0;
         try
         {
             var deadline = Environment.TickCount64 + 15000;
@@ -59,7 +117,12 @@ internal static class TrainerWindowHost
             {
                 if (ready.Task.IsCompleted) continue;
                 var pid = view.ReadInt32(4);
-                if (pid > 0) ready.TrySetResult(pid);
+                if (pid > 0)
+                {
+                    editorPid = pid;
+                    Editors[pid] = view;
+                    ready.TrySetResult(pid);
+                }
                 else if (Environment.TickCount64 >= deadline) throw new TimeoutException("等待修改器启动超时");
             }
             if (!ready.Task.IsCompleted && !stop.IsCancellationRequested)
@@ -67,6 +130,7 @@ internal static class TrainerWindowHost
         }
         finally
         {
+            if (editorPid > 0) Editors.TryRemove(editorPid, out _);
             view.Write(0, -1);
             helper.WaitForExit(2500);
         }
@@ -92,7 +156,7 @@ internal static class TrainerWindowHost
             var path = GameLibraryTrainerService.RegisteredPath(game);
             if (path is null || !Path.IsPathFullyQualified(path) || !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
                 || Hash(path) != args[6] || Stopped()) return 4;
-            RunLocal(path, Stopped, child => view.Write(4, child));
+            RunLocal(path, Stopped, child => view.Write(4, child), child => ServeValues(view, child));
             return 0;
         }
         catch (Exception ex)
@@ -103,7 +167,7 @@ internal static class TrainerWindowHost
     }
 
     // WinEvent 回调在安装它的线程上执行。窗口消息泵与耗时的游戏进程扫描分开。
-    private static void RunLocal(string path, Func<bool> stopped, Action<int> ready)
+    private static void RunLocal(string path, Func<bool> stopped, Action<int> ready, Action<int>? poll = null)
     {
         using var trainer = Process.Start(new ProcessStartInfo(path)
         {
@@ -137,6 +201,7 @@ internal static class TrainerWindowHost
             while (!trainer.HasExited && !stopped())
             {
                 while (PeekMessageW(out var message, 0, 0, 0, 1)) DispatchMessageW(ref message);
+                poll?.Invoke(trainer.Id);
                 var now = Environment.TickCount64;
                 if (now >= nextScan)
                 {

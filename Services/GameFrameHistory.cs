@@ -38,16 +38,13 @@ internal sealed class GameFrameHistory
     private long _nextCleanup;
 
     internal sealed record Summary(double Seconds, double AverageFps, double LowFps,
-        double MeanMs, double MaxMs, double JitterMs, double[] Wave, long LastEnd, int Count, double PlaySeconds = 0)
+        double MeanMs, double MaxMs, double JitterMs, double[] Wave, long LastEnd, int Count, double PlaySeconds = 0,
+        GameFrameSession.Pacing? Pacing = null)
     {
         internal bool Ready => Seconds >= 2 && Count >= 30;
-        internal double Stability => Math.Clamp(100 - JitterMs / Math.Max(4, MeanMs) * 165, 8, 100);
-
-        // 同时看绝对帧率、低帧和相对波动，稳定锁 30 帧不会被当作频繁卡顿。
-        internal string Quality => !Ready ? "采样中"
-            : AverageFps < 24 || LowFps < Math.Min(18, AverageFps * 0.5) || Stability < 20 ? "明显卡顿"
-            : AverageFps < 29 || LowFps < Math.Min(35, AverageFps * 0.70) || Stability < 56 ? "偶有卡顿"
-            : AverageFps >= 55 && Stability >= 72 && LowFps >= 40 ? "流畅" : "较流畅";
+        private GameFrameSession.Pacing Rating => Pacing ?? GameFrameSession.Pacing.FromWave(Wave);
+        internal double Stability => Rating.Stability;
+        internal string Quality => Ready ? Rating.Quality : "采样中";
     }
 
     internal void Observe(Guid game, int pid, long now, long started = 0)
@@ -103,6 +100,7 @@ internal sealed class GameFrameHistory
                 var frame = new Frame(end, duration);
                 if (frames.PeriodStart != period.Start || end - duration - frames.LastEnd > TimeSpan.TicksPerMillisecond * 100)
                 {
+                    frames.Session.EndWindow();
                     frames.Recent.Clear();
                     frames.PeriodStart = period.Start;
                 }

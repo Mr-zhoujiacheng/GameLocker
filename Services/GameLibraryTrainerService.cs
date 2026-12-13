@@ -215,7 +215,18 @@ internal static class GameLibraryTrainerService
                 {
                     var list = JsonSerializer.Deserialize<List<GameLibraryTrainerRecord>>(File.ReadAllText(StorePath));
                     if (list is not null)
+                    {
+                        // 旧版缓存也沿用当前识别规则，无需重新下载修改器。
+                        foreach (var record in list)
+                            for (var i = 0; i < record.Options.Count; i++)
+                            {
+                                var item = record.Options[i];
+                                var edit = item.IsValueEdit ? !TrainerValueEditor.IsFixedAdd(item.RawLabel)
+                                    : TrainerValueEditor.IsEditableLabel(item.RawLabel);
+                                if (item.IsValueEdit != edit) record.Options[i] = item with { IsValueEdit = edit };
+                            }
                         return list.ToDictionary(item => item.GameId);
+                    }
                 }
             }
             catch { }
@@ -240,9 +251,7 @@ internal static class GameLibraryTrainerService
 
     internal static List<string> BuildSearchKeys(GameLibraryEntry game)
     {
-        var keys = new List<string>();
-        if (!string.IsNullOrWhiteSpace(game.Metadata?.OriginalName)) keys.Add(game.Metadata.OriginalName.Trim());
-        if (!string.IsNullOrWhiteSpace(game.DisplayName)) keys.Add(game.DisplayName.Trim());
+        var keys = new List<string> { game.MatchName };
         if (!string.IsNullOrWhiteSpace(game.Name)) keys.Add(game.Name.Trim());
         if (!string.IsNullOrWhiteSpace(game.InstallDirectory))
         {
@@ -461,7 +470,7 @@ internal static class GameLibraryTrainerService
                 label,
                 TryInstantTranslate(label),
                 note,
-                IsNumericOrEditLabel(label)));
+                TrainerValueEditor.IsEditableLabel(label)));
         }
 
         return (summary, options);
@@ -499,7 +508,7 @@ internal static class GameLibraryTrainerService
             var label = m.Groups["label"].Value.Trim();
             if (key.Length == 0 || label.Length == 0) continue;
             if (!seen.Add($"{key}|{label}")) continue;
-            results.Add(new TrainerOptionItem(key, label, TryInstantTranslate(label), null, IsNumericOrEditLabel(label)));
+            results.Add(new TrainerOptionItem(key, label, TryInstantTranslate(label), null, TrainerValueEditor.IsEditableLabel(label)));
         }
         return results;
     }
@@ -551,13 +560,6 @@ internal static class GameLibraryTrainerService
         foreach (var ch in text)
             if (ch is >= '\u4E00' and <= '\u9FFF') return true;
         return false;
-    }
-
-    private static bool IsNumericOrEditLabel(string label)
-    {
-        var lower = label.ToLowerInvariant();
-        return lower.StartsWith("edit ") || lower.StartsWith("set ") || lower.StartsWith("add ")
-            || lower.Contains("multiplier") || lower.Contains("编辑") || lower.Contains("倍率") || lower.Contains("速度");
     }
 
     private static string NormalizeSpaces(string text) =>

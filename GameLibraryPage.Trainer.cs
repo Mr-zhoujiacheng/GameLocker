@@ -354,7 +354,7 @@ public sealed partial class GameLibraryPage
         infoHeader.Children.Add(versionLabel);
         host.Children.Add(CreateDetailCard(infoHeader));
 
-        // 4. 修改器功能与快捷键列表（手柄直接按 A 触发对应热键）
+        // 4. 修改器功能与快捷键列表
         if (record is null)
         {
             var guide = new StackPanel { Spacing = 6 };
@@ -370,7 +370,7 @@ public sealed partial class GameLibraryPage
             });
             guide.Children.Add(new TextBlock
             {
-                Text = "点击上方「自动获取修改器」下载风灵月影后，系统会自动解析该修改器的全部功能与快捷键并生成下方列表。游玩时呼出卡包，用手柄方向键选中项目按 A 即可直接触发小键盘热键。",
+                Text = "点击「自动获取修改器」后，系统会解析修改器功能和快捷键。用方向键选中项目，按 A 触发功能或打开数字键盘编辑数值。",
                 FontSize = 12,
                 LineHeight = 19,
                 Foreground = LauncherPageTheme.MutedInk,
@@ -386,7 +386,7 @@ public sealed partial class GameLibraryPage
         optionsHeader.Children.Add(CreateSectionHeader(record.Options.Count > 0 ? $"功能与热键（{record.Options.Count}）" : "功能与热键", "\uE765"));
         var tipText = new TextBlock
         {
-            Text = _trainerRunning ? "按 A 直接触发" : "请先启动修改器",
+            Text = _trainerRunning ? "按 A 触发或编辑" : "请先启动修改器",
             FontSize = 11,
             Foreground = LauncherPageTheme.MutedInk,
             VerticalAlignment = VerticalAlignment.Center
@@ -544,7 +544,7 @@ public sealed partial class GameLibraryPage
                 statePill.BorderBrush = LauncherPageTheme.Border;
                 stateDot.Fill = LauncherPageTheme.MutedInk;
                 stateLabel.Foreground = LauncherPageTheme.MutedInk;
-                stateLabel.Text = option.IsValueEdit ? "调节" : "触发";
+                stateLabel.Text = option.IsValueEdit ? "编辑" : "触发";
             }
         }
         ApplyRowVisual(isActive);
@@ -562,7 +562,7 @@ public sealed partial class GameLibraryPage
             BorderBrush = LauncherPageTheme.Border,
             BorderThickness = new Thickness(1)
         };
-        AutomationProperties.SetName(rowBtn, $"触发修改器 {option.Hotkey} {option.DisplayLabel}");
+        AutomationProperties.SetName(rowBtn, $"{(option.IsValueEdit ? "编辑数值" : "触发修改器")} {option.Hotkey} {option.DisplayLabel}");
         if (!string.IsNullOrWhiteSpace(option.Note))
             ToolTipService.SetToolTip(rowBtn, option.Note);
 
@@ -662,7 +662,7 @@ public sealed partial class GameLibraryPage
         }
         if (_trainerOptionsTipText is not null)
         {
-            _trainerOptionsTipText.Text = enabled ? "按 A 直接触发" : "请先启动修改器";
+            _trainerOptionsTipText.Text = enabled ? "按 A 触发或编辑" : "请先启动修改器";
             _trainerOptionsTipText.Foreground = enabled ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
         }
     }
@@ -698,17 +698,111 @@ public sealed partial class GameLibraryPage
         SetTrainerBanner("已关闭修改器");
     }
 
+    private async Task<bool> EditTrainerValueAsync(GameLibraryEntry game, GameLibraryTrainerRecord record,
+        TrainerOptionItem option, int pid)
+    {
+        var fields = await Task.Run(() => TrainerWindowHost.Values(pid));
+        if (!IsLoaded || _game?.Id != game.Id || App.Main?.IsCurrentPage(this) != true || !_trainerRunning) return false;
+        if (fields.Length == 0)
+        {
+            var fallback = new ContentDialog
+            {
+                Title = CreateDialogHeader("未找到数值框", option.DisplayLabel, "\uE946"),
+                Content = new TextBlock { Text = "此修改器没有提供可读取的数字输入框。可以仅发送原热键，数值不会被改写。", TextWrapping = TextWrapping.Wrap },
+                PrimaryButtonText = "仅发送热键", CloseButtonText = "取消"
+            };
+            return await ShowDialogAsync(fallback) == ContentDialogResult.Primary;
+        }
+
+        var edits = record.Options.Where(o => o.IsValueEdit).ToList();
+        var selected = TrainerValueEditor.Match(fields, option.Hotkey, option.RawLabel, edits.IndexOf(option), edits.Count);
+        var picker = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            PlaceholderText = "请选择对应的数值框",
+            ItemsSource = fields.Select((f, i) => $"{i + 1} · {(f.Caption.Length == 0 ? "数值框" : f.Caption)}  ({f.Value})").ToArray(),
+            SelectedIndex = selected
+        };
+        var input = CreateDialogTextBox(selected < 0 ? "" : fields[selected].Value, "输入整数或小数");
+        input.MaxLength = 30;
+        var trigger = new CheckBox { Content = $"写入后发送热键  {option.Hotkey}", IsChecked = false };
+        var pad = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
+        for (var i = 0; i < 4; i++) pad.ColumnDefinitions.Add(new ColumnDefinition());
+        for (var i = 0; i < 4; i++) pad.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var replace = true;
+        string[] keys = ["7", "8", "9", "⌫", "4", "5", "6", "清空", "1", "2", "3", "±", "0", "."];
+        for (var i = 0; i < keys.Length; i++)
+        {
+            var key = keys[i];
+            var button = new Button
+            {
+                Content = key, HorizontalAlignment = HorizontalAlignment.Stretch, Height = 36,
+                Padding = new Thickness(3), CornerRadius = new CornerRadius(8)
+            };
+            button.Click += (_, _) =>
+            {
+                var text = input.Text;
+                input.Text = key switch
+                {
+                    "⌫" => text.Length == 0 ? "" : text[..^1],
+                    "清空" => "",
+                    "±" => text.StartsWith('-') ? text[1..] : "-" + text,
+                    "." => replace || text.Length == 0 ? "0." : text.Contains('.') || text.Contains(',') ? text : text + ".",
+                    _ => replace ? key : text + key
+                };
+                replace = false;
+            };
+            Grid.SetRow(button, i / 4);
+            Grid.SetColumn(button, i == 13 ? 3 : i % 4);
+            if (i == 12) Grid.SetColumnSpan(button, 3);
+            pad.Children.Add(button);
+        }
+        var dialog = new ContentDialog
+        {
+            Title = CreateDialogHeader("编辑数值", option.DisplayLabel, "\uE70F"),
+            Content = new StackPanel
+            {
+                Spacing = 8, MinWidth = DialogContentWidth,
+                Children = { picker, input, pad, trigger }
+            },
+            PrimaryButtonText = "写入", CloseButtonText = "取消"
+        };
+        void Validate() => dialog.IsPrimaryButtonEnabled = picker.SelectedIndex >= 0 && TrainerValueEditor.TryNumber(input.Text, out _);
+        input.TextChanged += (_, _) => { if (input.FocusState != FocusState.Unfocused) replace = false; Validate(); };
+        input.GotFocus += (_, _) => input.SelectAll();
+        picker.SelectionChanged += (_, _) =>
+        {
+            input.Text = picker.SelectedIndex < 0 ? "" : fields[picker.SelectedIndex].Value;
+            replace = true;
+            Validate();
+        };
+        Validate();
+        if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary || picker.SelectedIndex < 0
+            || !TrainerValueEditor.TryNumber(input.Text, out var value) || !IsLoaded || _game?.Id != game.Id) return false;
+        var field = fields[picker.SelectedIndex];
+        await Task.Run(() =>
+        {
+            if (!GameLibraryTrainerService.FindRunningTrainerPids(record.ExePath).Contains(pid))
+                throw new InvalidOperationException("修改器已退出，请重新启动");
+            TrainerWindowHost.Values(pid, field.Id, value);
+        });
+        SetTrainerBanner($"{option.DisplayLabel} 已写入 {value}");
+        return trigger.IsChecked == true;
+    }
+
+    private bool _trainerOptionPending;
     private async Task TriggerTrainerOptionAsync(
         GameLibraryEntry game,
         GameLibraryTrainerRecord record,
         TrainerOptionItem option,
         Action<bool, bool> applyVisual)
     {
-        if (!_trainerRunning) return;
+        if (!_trainerRunning || _trainerOptionPending) return;
+        _trainerOptionPending = true;
         try
         {
-            var running = await Task.Run(() => GameLibraryTrainerService.IsTrainerRunning(record.ExePath));
-            if (!running)
+            var pids = await Task.Run(() => GameLibraryTrainerService.FindRunningTrainerPids(record.ExePath));
+            if (pids.Count == 0)
             {
                 _trainerRunning = false;
                 GameLibraryTrainerService.ClearActiveHotkeys(game.Id);
@@ -718,6 +812,12 @@ public sealed partial class GameLibraryPage
                 return;
             }
 
+            if (option.IsValueEdit)
+            {
+                if (pids.Count != 1) throw new InvalidOperationException("检测到多个修改器实例，请只保留一个");
+                if (!await EditTrainerValueAsync(game, record, option, pids.Single())) return;
+            }
+            if (!IsLoaded || _game?.Id != game.Id || App.Main?.IsCurrentPage(this) != true) return;
             var sent = await GameLibraryTrainerService.SendHotkeyAsync(option.Hotkey);
             if (!sent)
             {
@@ -745,8 +845,9 @@ public sealed partial class GameLibraryPage
         catch (Exception ex)
         {
             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
-            SetTrainerBanner($"触发热键失败：{ex.Message}", isError: true);
+            SetTrainerBanner($"修改器操作失败：{ex.Message}", isError: true);
         }
+        finally { _trainerOptionPending = false; }
     }
 
     private async Task AutoFetchTrainerAsync(GameLibraryEntry game, bool forcePicker)
@@ -760,7 +861,7 @@ public sealed partial class GameLibraryPage
 
         try
         {
-            SetTrainerBanner($"正在搜索「{game.DisplayName}」对应的风灵月影修改器…");
+            SetTrainerBanner($"正在搜索「{game.MatchName}」对应的风灵月影修改器…");
             var (bestUrl, bestName, candidates) = await GameLibraryTrainerService.SearchForGameAsync(game, token);
             if (token.IsCancellationRequested || _game?.Id != game.Id) return;
 
@@ -782,7 +883,7 @@ public sealed partial class GameLibraryPage
             }
             else
             {
-                SetTrainerBanner($"未在风灵月影找到「{game.DisplayName}」，可手动搜索或选择本地修改器", isError: true);
+                SetTrainerBanner($"未在风灵月影找到「{game.MatchName}」，可手动搜索或选择本地修改器", isError: true);
                 var manual = await PromptManualTrainerSearchAsync(game, token);
                 if (manual is null || token.IsCancellationRequested || _game?.Id != game.Id) return;
                 targetUrl = manual.Value.Url;
@@ -890,7 +991,7 @@ public sealed partial class GameLibraryPage
 
     private async Task<TrainerCandidate?> PromptManualTrainerSearchAsync(GameLibraryEntry game, CancellationToken token)
     {
-        var box = CreateDialogTextBox(game.Metadata?.OriginalName ?? game.DisplayName, "输入英文原名，例如 Elden Ring…");
+        var box = CreateDialogTextBox(game.MatchName, "输入英文原名，例如 Elden Ring…");
         var searchBody = new StackPanel
         {
             Spacing = 10,

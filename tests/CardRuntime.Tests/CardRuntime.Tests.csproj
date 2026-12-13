@@ -8,6 +8,9 @@
   <ItemGroup>
     <Compile Include="../../Services/CardTrainerSession.cs" Link="CardTrainerSession.cs" />
     <Compile Include="../../Services/TrainerWindowHost.cs" Link="TrainerWindowHost.cs" />
+    <Compile Include="../../Services/TrainerValueEditor.cs" Link="TrainerValueEditor.cs" />
+    <Compile Include="../../Services/EdgeSummonGate.cs" Link="EdgeSummonGate.cs" />
+    <Compile Include="../../Services/DesktopReturn.cs" Link="DesktopReturn.cs" />
     <Compile Include="../../Services/OptiLiveUpscaler.cs" Link="OptiLiveUpscaler.cs" />
     <None Include="../../Resources/OptiScalerLive/OptiScaler.dll" Link="Resources/OptiScalerLive/OptiScaler.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

@@ -13,10 +13,70 @@ internal sealed class GameFrameSession
     private int _count, _peak;
     private double _squares;
     private GameFrameHistory.Summary? _cached;
+    // 每段以自身的帧时间中位数为基准。最短有效帧 0.4ms，一秒最多 2500 帧。
+    private readonly int[] _window = new int[2500];
+    private int _windowCount, _windowTicks;
+    private Pacing _completed;
+
+    internal readonly record struct Pacing(long Total, long Fast, long Low, long VeryLow, long Lost)
+    {
+        internal double Stability => Total <= 0 ? 0 : Math.Clamp(100 - 450.0 * Lost / Total, 8, 100);
+
+        // 持续低帧和反复掉帧分开判断。一次加载的长帧不会凭最低 1% 或标准差拉低整局。
+        internal string Quality => Total <= 0 ? "采样中"
+            : VeryLow >= Total * .35 || Lost >= Total * .20 ? "明显卡顿"
+            : Low >= Total * .20 || Lost >= Total * .045 ? "偶有卡顿"
+            : Fast >= Total * .60 ? "流畅" : "较流畅";
+
+        internal Pacing Include(double typicalMs, int ticks, long lost) => new(
+            Total + ticks,
+            Fast + (typicalMs <= 1000.0 / 55 ? ticks : 0),
+            Low + (typicalMs > 1000.0 / 29 ? ticks : 0),
+            VeryLow + (typicalMs > 1000.0 / 24 ? ticks : 0),
+            Lost + lost);
+
+        // 旧存档只有等时长的趋势点，按各档所占时长估计，不把最慢帧当作持续掉帧。
+        internal static Pacing FromWave(double[] wave)
+        {
+            var result = new Pacing();
+            // 趋势点已是分段均值，只能识别相邻两段之间明显的减速。
+            for (var i = 0; i < wave.Length; i++)
+            {
+                var ms = wave[i];
+                var prior = i == 0 ? ms : wave[i - 1];
+                var lost = ms > Math.Max(22, prior * 1.6) ? (long)(1000 * (ms - prior) / ms) : 0;
+                result = result.Include(ms, 1000, lost);
+            }
+            return result;
+        }
+    }
+
+    private Pacing WithCurrentWindow()
+    {
+        if (_windowCount == 0) return _completed;
+        var frames = _window.AsSpan(0, _windowCount);
+        frames.Sort();
+        var typical = frames[(frames.Length - 1) / 2];
+        var threshold = Math.Max(22 * TimeSpan.TicksPerMillisecond, typical * 1.6);
+        long lost = 0;
+        // 只对超出常规节奏的时间扣分，每次最多 75ms。原始均值、1% Low、波形保留完整帧。
+        foreach (var frame in frames)
+            if (frame > threshold) lost += Math.Min(frame - typical, 75 * TimeSpan.TicksPerMillisecond);
+        return _completed.Include(typical / (double)TimeSpan.TicksPerMillisecond, _windowTicks, lost);
+    }
+
+    internal void EndWindow()
+    {
+        _completed = WithCurrentWindow();
+        _windowCount = _windowTicks = 0;
+    }
 
     internal void Add(int duration)
     {
         _cached = null;
+        _window[_windowCount++] = duration;
+        _windowTicks += duration;
+        if (_windowTicks >= TimeSpan.TicksPerSecond || _windowCount == _window.Length) EndWindow();
         _count++;
         _peak = Math.Max(_peak, duration);
         _squares += (double)duration * duration;
@@ -64,7 +124,7 @@ internal sealed class GameFrameSession
         var mean = (double)_total / _count;
         var jitter = Math.Sqrt(Math.Max(0, _squares / _count - mean * mean));
         return _cached = new(seconds, _count / seconds, TimeSpan.TicksPerSecond * (double)worst / slow,
-            mean / ms, _peak / ms, jitter / ms, Wave(), lastEnd, _count, played);
+            mean / ms, _peak / ms, jitter / ms, Wave(), lastEnd, _count, played, WithCurrentWindow());
     }
 
     private double[] Wave()

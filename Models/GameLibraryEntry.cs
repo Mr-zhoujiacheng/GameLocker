@@ -25,6 +25,10 @@ internal sealed record GameLibraryEntry
     public GameLibraryProfile Profile { get; init; } = new();
 
     public string DisplayName => CustomName ?? Metadata?.Name ?? Name;
+    // Name 是导入时智能识别或平台提供的名称。资料原名可用于跨语言匹配，
+    // 旧版的 Metadata.Name 可能由显示名回填，不能当作程序识别依据。
+    internal string MatchName => !string.IsNullOrWhiteSpace(Metadata?.OriginalName)
+        ? Metadata.OriginalName.Trim() : Name.Trim();
     public string? Description => CustomDescription ?? Metadata?.Description;
     public string? Cover => CustomCover ?? Metadata?.Cover;
     public string? Hero => CustomHero ?? Metadata?.Hero;

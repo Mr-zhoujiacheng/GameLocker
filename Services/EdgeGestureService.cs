@@ -44,7 +44,7 @@ public sealed class EdgeGestureService : IDisposable
     private long _downAt;
     private volatile bool _tracking;
     private bool _downNearEdge;     // 本次按下起点是否在边缘感应带内（决定抬起时判呼出还是收起）
-    private long _lastTrigger;
+    private readonly EdgeSummonGate _summonGate = new();
     private long _lastDismiss;
     private long _lastBack;
     /// <summary>压制"向下滑=返回"截止时间（TickCount64）：窗口侧发现本次下滑起点在已滚动的内容里时设置，
@@ -357,9 +357,8 @@ public sealed class EdgeGestureService : IDisposable
         var across = edge is SummonEdge.Left or SummonEdge.Right ? Math.Abs(dy) : Math.Abs(dx);
         if (inward < Threshold || across >= inward) return false;
         var now = Environment.TickCount64;
-        if (now - _lastTrigger > 600)
+        if (_summonGate.Accept(configuredEdge, now))
         {
-            _lastTrigger = now;
             try { handler(); }
             catch (Exception ex) { Log($"summon invoke EX: {ex.GetType().Name}: {ex.Message}"); }
         }

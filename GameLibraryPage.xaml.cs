@@ -70,11 +70,23 @@ public sealed partial class GameLibraryPage : Page
     {
         InitializeComponent();
         SelectLibraryTab(favoritesOnly: false);
-        GameGrid.Loaded += (_, _) => ApplyGameGridLayout(GameGrid.ActualWidth);
+        GameGrid.Loaded += (_, _) => QueueGameGridLayout();
         Loaded += OnPageLoaded;
         Unloaded += OnPageUnloaded;
         InitializeSpotlight();
         InitializeDetailSections();
+    }
+
+    private int _summonLookup;
+    private bool _gridLayoutQueued;
+
+    internal bool ParkLibraryGrid()
+    {
+        if (_game is not null || _dialog is not null || IsCapturing) return false;
+        ++_summonLookup;
+        _spotlightDebounceTimer?.Stop();
+        StopSpotlightVideo();
+        return true;
     }
 
     internal void PrepareForSummon(nint foregroundWindow)
@@ -92,10 +104,16 @@ public sealed partial class GameLibraryPage : Page
 
     private bool TryOpenRunningGameForSummon(nint foregroundWindow)
     {
+        var version = ++_summonLookup;
         var running = ForegroundWatcherService.AutomaticPause?.GameId is { } pausedId
             ? _games.Find(game => game.Id == pausedId)
-            : LaunchService.FindRunningLibraryGame(_games, foregroundWindow);
-        if (running is null) return false;
+            : LaunchService.MatchUniqueLibraryGame(_games, foregroundWindow);
+        if (running is null)
+        {
+            // 枚举全部窗口和进程不可阻塞侧边栏首帧。
+            if (_game is null) _ = FindBackgroundGameAsync(_games.ToArray(), foregroundWindow, version);
+            return false;
+        }
         if (_game?.Id == running.Id)
         {
             ApplyHeroRunningState(running, running: true);
@@ -107,6 +125,23 @@ public sealed partial class GameLibraryPage : Page
         }
         OpenGame(running, animate: false, assumedRunning: true);
         return true;
+    }
+
+    private async Task FindBackgroundGameAsync(GameLibraryEntry[] games, nint source, int version)
+    {
+        try
+        {
+            var selected = _selectedId;
+            await Task.Delay(75);
+            if (version != _summonLookup || !IsLoaded || App.Main?.IsCurrentPage(this) != true) return;
+            var match = await Task.Run(() => LaunchService.FindRunningLibraryGame(games, source));
+            if (match is null || version != _summonLookup || !IsLoaded || App.Main is not { IsShown: true } main
+                || !main.IsCurrentPage(this) || _game is not null || _dialog is not null || selected != _selectedId
+                || SearchBarHost.Visibility == Visibility.Visible) return;
+            if (_games.Find(g => g.Id == match.Id) is { } current)
+                OpenGame(current, animate: false, assumedRunning: true);
+        }
+        catch (Exception ex) { DebugLog.Write("[卡包] 查找运行中游戏失败：" + ex.Message); }
     }
 
     private void OnPageLoaded(object sender, RoutedEventArgs e)
@@ -132,6 +167,7 @@ public sealed partial class GameLibraryPage : Page
 
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
     {
+        ++_summonLookup;
         if (IsCapturing) _cancelMappingCapture?.Invoke();
         _viewTransitionSeq++;
         _detailTransitionSeq++;
@@ -218,6 +254,8 @@ public sealed partial class GameLibraryPage : Page
         var query = SearchBarHost.Visibility == Visibility.Visible ? SearchBox.Text.Trim() : "";
         var visible = _games.Where(game => (!_favoritesOnly || game.Favorite)
                 && (game.DisplayName.Contains(query, StringComparison.CurrentCultureIgnoreCase)
+                    || game.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase)
+                    || (game.Metadata?.Name?.Contains(query, StringComparison.CurrentCultureIgnoreCase) ?? false)
                     || (game.Metadata?.OriginalName?.Contains(query, StringComparison.CurrentCultureIgnoreCase) ?? false)))
             .OrderBy(game => game.DisplayName, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
@@ -425,7 +463,17 @@ public sealed partial class GameLibraryPage : Page
         e.Handled = true;
     }
 
-    private void GameGridSizeChanged(object sender, SizeChangedEventArgs e) => ApplyGameGridLayout(e.NewSize.Width);
+    private void GameGridSizeChanged(object sender, SizeChangedEventArgs e) => QueueGameGridLayout();
+
+    private void QueueGameGridLayout()
+    {
+        if (_gridLayoutQueued) return;
+        _gridLayoutQueued = DispatcherQueue.TryEnqueue(() =>
+        {
+            _gridLayoutQueued = false;
+            if (IsLoaded && App.Main?.IsCurrentPage(this) == true) ApplyGameGridLayout(GameGrid.ActualWidth);
+        });
+    }
 
     private void ApplyGameGridLayout(double width)
     {
@@ -436,9 +484,9 @@ public sealed partial class GameLibraryPage : Page
         var columns = Math.Clamp((int)(width / minimumColumnWidth), 2, 5);
         var itemWidth = Math.Floor(width / columns);
         var side = Math.Max(1, itemWidth - horizontalCoverMargin);
-        panel.ItemWidth = itemWidth;
-        panel.ItemHeight = side + verticalCoverMargin;
-        panel.MaximumRowsOrColumns = columns;
+        if (panel.ItemWidth != itemWidth) panel.ItemWidth = itemWidth;
+        if (panel.ItemHeight != side + verticalCoverMargin) panel.ItemHeight = side + verticalCoverMargin;
+        if (panel.MaximumRowsOrColumns != columns) panel.MaximumRowsOrColumns = columns;
     }
 
     private void OpenGame(GameLibraryEntry game, bool animate = true, bool assumedRunning = false)
@@ -3311,6 +3359,7 @@ public sealed partial class GameLibraryPage : Page
 
     internal void FocusLibrary()
     {
+        if (!IsLoaded || App.Main?.IsCurrentPage(this) != true) return;
         if (_game is not null)
         {
             if (_detailCursor is null && !_detailCursorOnNavBar) FocusDetailContent();
@@ -3325,8 +3374,8 @@ public sealed partial class GameLibraryPage : Page
         GameGrid.ScrollIntoView(selected);
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            if (_dialog is not null || _game is not null || GameGrid.SelectedItem != selected) return;
-            GameGrid.UpdateLayout();
+            if (!IsLoaded || App.Main?.IsCurrentPage(this) != true || _dialog is not null
+                || _game is not null || GameGrid.SelectedItem != selected) return;
             if (GameGrid.ContainerFromItem(selected) is Control control) control.Focus(FocusState.Programmatic);
             else GameGrid.Focus(FocusState.Programmatic);
         });
@@ -3518,7 +3567,7 @@ public sealed partial class GameLibraryPage : Page
             Spacing = 10,
             Children =
             {
-                CreateDialogLabeledField("游戏名称", name, "留空恢复默认名"),
+                CreateDialogLabeledField("显示名称", name, "仅用于显示，留空恢复默认名"),
                 CreateDialogLabeledField("游戏简介", description, "选填")
             }
         };

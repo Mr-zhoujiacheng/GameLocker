@@ -34,9 +34,24 @@ try
     child.StandardInput.WriteLine("ping");
     Check(await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)) == "pong", "child ready");
     var created = child.StartTime.ToFileTime();
+    var gameTarget = new GameFrameHistory.Target(id, child.Id, created, window);
+    var monitor = new GameOverlayLifetime(id, gameTarget, true, () => throw new Exception("unexpected rescan"));
+    var deferred = new GameOverlayLifetime(id, null, false, () => false);
+    Check(!deferred.ShouldStop(null, 0) && !deferred.ShouldStop(gameTarget with { Game = Guid.NewGuid() }, 6000),
+        "overlay opened before launch waits for the selected game");
+    Check(!deferred.ShouldStop(gameTarget, 6100) && !deferred.ShouldStop(null, 7000),
+        "overlay binds on launch and survives focus loss");
+    Check(new GameOverlayLifetime(id, gameTarget with { Started = created + 1 }, true, () => true).ShouldStop(null, 0),
+        "PID reuse cannot keep old overlay alive");
+    var visible = true;
+    var fallback = new GameOverlayLifetime(id, null, false, () => visible);
+    Check(!fallback.ShouldStop(null, 0), "background game can bind by library scan");
+    visible = false;
+    Check(!fallback.ShouldStop(null, 1000) && fallback.ShouldStop(null, 2000), "two missed scans close a background game overlay");
     Check(AutomaticGamePause.TryStart(id, child.Id, created + 1) is null, "reject reused PID");
     var pause = AutomaticGamePause.TryStart(id, child.Id, created);
     Check(pause is { IsAlive: true }, "pause test child");
+    Check(!monitor.ShouldStop(null, 0), "a paused game retains its overlay");
     child.StandardInput.WriteLine("ping");
     var response = child.StandardOutput.ReadLineAsync();
     await Task.Delay(200);
@@ -140,32 +155,37 @@ try
     Check(!panel.Routing && !afterClick.IsCompleted && ForegroundWatcherService.AutomaticPause == beforeClick,
         "background click and subsequent focus polling keep the process paused");
     panel.PressCardKey();
-    Check(!panel.CardShown && !panel.WaitingForFocus && panel.Overlay == beforeClick,
-        "card key dismisses the unfocused card while keeping its pause");
+    Check(!panel.CardShown && !panel.WaitingForFocus && panel.Overlay is null
+        && await afterClick.WaitAsync(TimeSpan.FromSeconds(3)) == "pong",
+        "dedicated key dismisses an unfocused card and releases the automatically paused game");
     panel.PressCardKey();
     panel.Focus(true);
-    Check(panel.CardShown && panel.Overlay == beforeClick && !afterClick.IsCompleted, "reopening reuses the exact pause without resuming");
+    Check(panel.CardShown && panel.Overlay is { FromDetail: false } && panel.Overlay != beforeClick,
+        "reopening after a dedicated key return starts a fresh pause");
+    child.StandardInput.WriteLine("ping");
+    var afterCombo = child.StandardOutput.ReadLineAsync();
     var resumed = panel.Overlay!;
     panel.LibraryInputBlocked = true;
     panel.PressCardKey();
     Check(panel.CardShown && panel.Overlay == resumed, "open dialog keeps the current card");
     panel.LibraryInputBlocked = false;
     panel.Gamepad.Current = GamepadButtons.B;
-    panel.ResumePausedGame(resumed);
     panel.PressCardKey();
-    Check(panel.CardShown && panel.Overlay == resumed, "card key cannot restart a pending resume");
+    panel.PressCardKey();
+    Check(panel.CardShown && panel.Overlay == resumed && !afterCombo.IsCompleted,
+        "recorded combo waits for release and cannot restart a pending resume");
     panel.Gamepad.Current = GamepadButtons.None;
     await Task.Delay(150);
     Check(!panel.InLibrary && panel.Overlay is null && !panel.Routing && panel.ReturnedFocus == window,
         "resume fully dismisses the library and returns focus");
-    Check(await afterClick.WaitAsync(TimeSpan.FromSeconds(3)) == "pong", "card button releases the original paused process");
+    Check(await afterCombo.WaitAsync(TimeSpan.FromSeconds(3)) == "pong", "recorded combo releases the original paused process");
     panel.Focus(false);
     panel.PressCardKey();
     panel.Focus(true);
     Check(panel.CardShown && panel.Overlay is { FromDetail: false }, "fresh summon pauses only once after explicit resume");
     panel.PressCardKey();
-    Check(!panel.CardShown && !panel.Routing && panel.Overlay is not null, "second card key returns to the pause screen");
-    panel.ResumePausedGame(panel.Overlay!);
+    Check(!panel.CardShown && !panel.Routing && panel.Overlay is null && ForegroundWatcherService.AutomaticPause is null,
+        "second card key returns directly to the game");
     panel.Focus(false);
     panel.Open();
     Check(!panel.Routing && panel.WaitingForFocus && ForegroundWatcherService.AutomaticPause is null, "wait for foreground");
@@ -222,9 +242,9 @@ try
         "reopening card shares manual pause without a second suspend");
     Check(!panel.TryLibraryBack() && panel.Overlay == manual, "controller back never releases a manual pause");
     SettingsService.Current.PauseGameOnSummon = false;
-    panel.Hide();
+    panel.PressCardKey();
     await Task.Delay(150);
-    Check(!pending.IsCompleted && panel.Overlay == manual, "card toggle does not release a manual pause");
+    Check(!panel.CardShown && !pending.IsCompleted && panel.Overlay == manual, "card toggle does not release a manual pause");
     panel.ResumePausedGame(cardPause!);
     Check(panel.Overlay == manual, "stale resume cannot release a later pause");
     panel.Gamepad.Current = GamepadButtons.B;
@@ -249,6 +269,9 @@ try
     ForegroundWatcherService.ResumeFrozenOnExit();
     child.StandardInput.WriteLine("ping");
     Check(await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3)) == "pong", "resume on exit");
+    child.StandardInput.Close();
+    Check(child.WaitForExit(3000) && monitor.ShouldStop(gameTarget, 8000) && deferred.ShouldStop(null, 8000),
+        "process exit closes both direct and pre-launch card overlays even if the last foreground target is stale");
 }
 finally
 {

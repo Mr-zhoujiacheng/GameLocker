@@ -11,6 +11,8 @@ internal static class GamePresence
     private static volatile bool _inGame;
 
     public static bool InGame => _inGame;
+    internal static (nint Window, uint Pid) CaptureDesktopTarget() =>
+        FullscreenDetector.TryGet(out var window, out _, out _) ? (window, WindowPid(window)) : State.Game;
 
     /// <summary>进出游戏（UI 线程回调）。</summary>
     public static event Action<bool>? Changed;

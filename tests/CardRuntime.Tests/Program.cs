@@ -39,6 +39,7 @@ namespace GameLocker.Services
 internal static class Program
 {
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
+    [DllImport("user32.dll")] private static extern bool IsIconic(nint hwnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint FindWindowW(string? cls, string title);
 
     private static void Check(bool ok, string message)
@@ -54,6 +55,40 @@ internal static class Program
             return;
         }
         var exe = Path.GetFullPath(args[0]);
+        foreach (var label in new[] { "Edit Max Health", "Damage Multiplier", "Set Game Speed", "设置金钱", "编辑细胞" })
+            Check(TrainerValueEditor.IsEditableLabel(label), "missing editor for " + label);
+        foreach (var label in new[] { "Add 1000 Gold", "Infinite Health", "Freeze Timer" })
+            Check(!TrainerValueEditor.IsEditableLabel(label), "unexpected editor for " + label);
+        Console.WriteLine("PASS numeric and trigger label classification");
+        foreach (var mode in new[] { "desktop", "paused" })
+        {
+            using var target = Process.Start(new ProcessStartInfo(exe, mode) { UseShellExecute = false })!;
+            try
+            {
+                nint popup = 0;
+                for (int i = 0; i < 100 && !IsWindowVisible(popup); i++)
+                {
+                    await Task.Delay(25);
+                    popup = FindWindowW(null, $"CardFixture-{target.Id}");
+                }
+                Check(IsWindowVisible(popup), "fixture not shown");
+                await DesktopReturn.MinimizeGameAsync(popup, (uint)target.Id + 1);
+                Check(!IsIconic(popup), "minimized another process");
+                var timer = Stopwatch.StartNew();
+                var minimized = await DesktopReturn.MinimizeGameAsync(popup, (uint)target.Id);
+                Console.WriteLine($"{mode} elapsed={timer.ElapsedMilliseconds} iconic={IsIconic(popup)} visible={IsWindowVisible(popup)} exited={target.HasExited}");
+                Check(minimized && !target.HasExited && (IsIconic(popup) || !IsWindowVisible(popup)) && timer.ElapsedMilliseconds < 2500, mode + " minimize");
+                Console.WriteLine("PASS minimize " + mode + " popup with owner verification");
+            }
+            finally { if (!target.HasExited) target.Kill(); await target.WaitForExitAsync(); }
+        }
+        var edges = new EdgeSummonGate();
+        for (int i = 0; i < 1000; i++)
+        {
+            Check(edges.Accept(i % 2, i * 125), "opposite swipe was dropped");
+            Check(!edges.Accept(i % 2, i * 125 + 8), "duplicate HID and mouse gesture");
+        }
+        Console.WriteLine("PASS 1000 alternating swipes with duplicate touch events");
         if (args.Length > 1)
         {
             var live = OptiLiveUpscaler.SelectProxy(args[1]);
@@ -82,6 +117,17 @@ internal static class Program
             Check(CardTrainerSession.RunningPid(exe) == child.Id, "trainer PID mismatch");
             var window = FindWindowW(null, $"CardFixture-{child.Id}");
             Check(window != 0 && !IsWindowVisible(window), "delayed trainer window not hidden");
+            var fields = TrainerWindowHost.Values(child.Id);
+            Check(fields.Length == 2 && fields[0].Value == "120" && fields[1].Value == "1.5", "numeric inputs sorted and filtered");
+            Check(TrainerValueEditor.Match(fields, "Ctrl+Num 3", "Set speed", 0, 2) == 1, "hotkey beats ordinal");
+            Check(TrainerValueEditor.Match(fields, "Num 3", "Health", 1, 2) == 0, "unmodified hotkey");
+            Check(TrainerValueEditor.Match(fields, "Num 9", "Unknown", 0, 3) == -1, "unclear match requires choice");
+            Check(!TrainerValueEditor.TryNumber("not a number", out _), "reject non-number");
+            var changed = TrainerWindowHost.Values(child.Id, fields[1].Id, 2.75m);
+            Check(changed[0].Value == "120" && changed[1].Value == "2.75" && !IsWindowVisible(window), "hidden value edit");
+            try { TrainerWindowHost.Values(child.Id, window.ToInt64(), 55m); throw new Exception("accepted non-edit"); }
+            catch (InvalidOperationException) { }
+            Console.WriteLine("PASS select, write, read back hidden numeric field without disturbing its neighbours");
             Check(OptiLiveUpscaler.ReadCurrent(exe)?.Engine == "xess", "initial game state");
             Check(OptiLiveUpscaler.Send(exe, "invalid", "auto") == null, "invalid engine");
             Check(OptiLiveUpscaler.Send(Path.Combine(Path.GetTempPath(), Path.GetFileName(exe)), "xess", "auto") == null,
@@ -129,7 +175,7 @@ internal static class Program
     {
         using var parent = Process.GetCurrentProcess();
         var token = Guid.NewGuid();
-        using var map = MemoryMappedFile.CreateNew($@"Local\GameLocker.Trainer.{token:N}", 8);
+        using var map = MemoryMappedFile.CreateNew($@"Local\GameLocker.Trainer.{token:N}", TrainerWindowHost.MapSize);
         using var view = map.CreateViewAccessor();
         var hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(exe)));
         var info = new ProcessStartInfo(Environment.ProcessPath!)
@@ -149,6 +195,14 @@ internal static class Program
             await Task.Delay(600);
             var window = FindWindowW(null, $"CardFixture-{pid}");
             Check(window != 0 && !IsWindowVisible(window), "helper failed to hide trainer");
+            var numeric = TrainerValueEditor.Read(pid);
+            view.Write(16, numeric[0].Id);
+            view.WriteArray(24, decimal.GetBits(432m), 0, 4);
+            view.Write(8, 1);
+            for (var n = 0; n < 50 && view.ReadInt32(12) != 1; n++) await Task.Delay(30);
+            Check(view.ReadInt32(12) == 1 && view.ReadInt32(40) > 0 && TrainerValueEditor.Read(pid)[0].Value == "432",
+                "helper edited scoped field");
+            Console.WriteLine("PASS numeric edit through trainer helper");
             view.Write(0, -1);
             using var timeout = new CancellationTokenSource(4000);
             await helper.WaitForExitAsync(timeout.Token);

@@ -46,11 +46,29 @@ struct Config
 #define MARK_ALL_BACKENDS_CHANGED() State::Instance().changeBackend[1] = true
 #include "../../tools/OptiScalerLive/GameLockerUpscaler.h"
 
-int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int)
+int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR args, int)
 {
     const auto title = L"CardFixture-" + std::to_wstring(GetCurrentProcessId());
     auto window = CreateWindowExW(WS_EX_APPWINDOW, L"STATIC", title.c_str(), WS_POPUP,
                                   -10000, -10000, 10, 10, nullptr, nullptr, instance, nullptr);
+    if (lstrcmpA(args, "desktop") == 0 || lstrcmpA(args, "paused") == 0)
+    {
+        ShowWindow(window, SW_SHOWNA);
+        if (lstrcmpA(args, "paused") == 0) Sleep(10000);
+        MSG msg;
+        while (GetMessageW(&msg, nullptr, 0, 0) > 0) DispatchMessageW(&msg);
+        return 0;
+    }
+    auto field = [&](const wchar_t* type, const wchar_t* text, int x, int y, DWORD flags = 0) {
+        return CreateWindowExW(0, type, text, WS_VISIBLE | WS_CHILD | flags, x, y, 90, 20, window, nullptr, instance, nullptr);
+    };
+    field(L"STATIC", L"Ctrl+Num 3", 0, 45);
+    field(L"EDIT", L"1.5", 100, 45);
+    field(L"STATIC", L"Num 3", 0, 15);
+    field(L"EDIT", L"120", 100, 15);
+    field(L"EDIT", L"not a number", 100, 90);
+    field(L"EDIT", L"88", 100, 120, ES_READONLY);
+    field(L"EDIT", L"99", 100, 150, ES_PASSWORD);
     Sleep(120);
     ShowWindow(window, SW_SHOWNA);
     ShowWindow(window, SW_SHOWNA);

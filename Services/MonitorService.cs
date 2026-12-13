@@ -486,11 +486,23 @@ public static class MonitorService
 
     /// <summary>开启监控：创建悬浮条、启动帧率来源和采样计时器。</summary>
     private static LaunchItem? _sessionSettings;
+    private static GameOverlayLifetime? _gameOverlay;
 
-    public static void Start(LaunchItem? sessionSettings = null)
+    internal static void StartForGame(GameLibraryEntry game, bool running)
+    {
+        var owner = new GameOverlayLifetime(game.Id, _historyTarget, running ||
+            ForegroundWatcherService.AutomaticPause?.GameId == game.Id,
+            () => LaunchService.FindRunningLibraryGamePids(game).Any(pid => !CardTrainerSession.OwnsWindow(pid)));
+        StartCore(null, owner);
+    }
+
+    public static void Start(LaunchItem? sessionSettings = null) => StartCore(sessionSettings, null);
+
+    private static void StartCore(LaunchItem? sessionSettings, GameOverlayLifetime? gameOverlay)
     {
         if (_exiting || IsRunning || IsStopping) return;
         _sessionSettings = sessionSettings;
+        _gameOverlay = gameOverlay;
         IsRunning = true;
         _tickCount = 0;
         _frameTargetPid = Volatile.Read(ref _historyPid);
@@ -541,7 +553,7 @@ public static class MonitorService
         }
         catch { _overlay = null; }
 
-        _timer = new Timer(Tick, null, 250, 1000);
+        _timer = new Timer(Tick, gameOverlay, 250, 1000);
         StateChanged?.Invoke();
     }
 
@@ -653,6 +665,7 @@ public static class MonitorService
         }
         if (!IsRunning && (!tearDownHelper || (_helper is null && _shared is null)) && _localSensorStartup is null) return;
         IsRunning = false;
+        _gameOverlay = null;
         var timer = _timer;
         _timer = null;
         if (tearDownHelper)
@@ -918,6 +931,17 @@ public static class MonitorService
         if (Interlocked.Exchange(ref _ticking, 1) == 1) return;
         try
         {
+            if (state is GameOverlayLifetime owner && owner.ShouldStop(_historyTarget, Environment.TickCount64))
+            {
+                App.Main?.DispatcherQueue.TryEnqueue(() =>
+                {
+                    // 退出回调入队后用户可能已手动关闭并从主页重新开启。
+                    if (_exiting || !IsRunning || !ReferenceEquals(_gameOverlay, owner)) return;
+                    DebugLog.Write("[监控] 游戏已退出，关闭性能卡片开启的悬浮条");
+                    _ = StopAsync();
+                });
+                return;
+            }
             // 悬浮条显示策略：主窗口前台时永远显示；主窗口后台时只有全屏游戏才显示（避免白白消耗 GPU）；
             // 用户勾选"常开"时后台也一直显示并保持 1 秒刷新
             var appFg = Volatile.Read(ref _appIsForeground) == 1;

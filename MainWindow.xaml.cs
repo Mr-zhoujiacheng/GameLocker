@@ -2651,7 +2651,7 @@ public sealed partial class MainWindow : Window
             _bPending = false;
             _bTimer?.Stop();
             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Back);
-            HideToTray();
+            if (!TryResumeOnLibraryBack()) HideToTray();
             return true;
         }
         _bPending = true;

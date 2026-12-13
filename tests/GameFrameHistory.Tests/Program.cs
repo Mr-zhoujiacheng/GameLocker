@@ -1,4 +1,5 @@
 using GameLocker.Services;
+using System.Diagnostics;
 using Source = GameLocker.Services.PresentEtwListener.FrameSource;
 
 static void Check(bool ok, string message)
@@ -134,6 +135,63 @@ at += 2 * TimeSpan.TicksPerSecond;
 listener.RecordFrame(84, 2, at, Source.DxgKrnl);
 listener.RecordFrame(84, 2, at + 10 * ms, Source.DxgKrnl);
 Check(listener.GetStats() is { Fps: 100, History.Length: 1 }, "fallback after runtime stalls resets the baseline");
+
+Check(PresentEtwListener.LayoutOk(), "native ETW and provider filter structures match x64 layout");
+var dxgi = new Guid("CA11C036-0102-4A2D-A6AD-F03CFED5D3C9");
+var kernel = new Guid("802EC45A-1E99-4B83-9920-87C98277BA9D");
+Check(PresentEtwListener.Classify(dxgi, 55) == Source.DXGI
+    && PresentEtwListener.Classify(dxgi, 56) == Source.None
+    && PresentEtwListener.Classify(dxgi, 43) == Source.None
+    && PresentEtwListener.Classify(kernel, 171) == Source.PresentHistory
+    && PresentEtwListener.Classify(kernel, 172) == Source.None, "MPO and kernel history count only start events");
+var recovery = new FrameRecovery();
+Check(recovery.Check(42, false, 0, false, 0) == default
+    && recovery.Check(42, false, 0, false, 3000) == (true, false)
+    && recovery.Check(42, false, 0, false, 6000) == (true, true)
+    && recovery.Check(42, false, 0, false, 19000) == (true, false), "silent live session falls back and reconnects with backoff");
+Check(recovery.Check(42, true, 0, false, 70000) == default
+    && recovery.Check(42, false, 0, false, 70500) == default
+    && recovery.Check(42, false, 40, false, 78000) == (true, false)
+    && recovery.Check(42, false, 60, true, 79000) == default
+    && recovery.Check(84, false, 60, false, 99000) == default, "paused, healthy and changed targets do not trigger reconnects");
+reader.PausedPid = 42;
+Check(writer.PausedPid == 42 && writer.GamePid == 42, "pause signal preserves game target");
+reader.PausedPid = 0;
+
+using var csv = new LosslessOutputListener();
+using var backup = new PresentEtwListener { TargetPid = 42 };
+backup.FrameRecorded += writer.PublishFrame;
+var recovered = new GameFrameHistory();
+recovered.Observe(game, 42, DateTime.UtcNow.ToFileTimeUtc());
+csv.SetTargets(42, 0);
+csv.ConsumeLine("Application,ProcessID,SwapChainAddress,FrameType,DisplayedTime,PresentMode,CPUStartQPC");
+var clock = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 100;
+Thread.Sleep(2100);
+for (var i = 0; i <= 102; i++)
+{
+    var qpc = clock + i * Stopwatch.Frequency / 50;
+    csv.ConsumeLine($"game.exe,42,0xAA,Application,NA,Composed: Flip,{qpc}");
+    csv.ConsumeLine($"game.exe,42,0xAA,Intel XeSS-FG,10,Composed: Flip,{qpc + 1}");
+    csv.ConsumeLine($"other.exe,43,0xBB,Application,20,Composed: Flip,{qpc}");
+}
+var batch = csv.DrainStarts(42);
+Check(batch.Times.Length == 103 && csv.DrainStarts(42).Times.Length == 0, "CPU starts without display times, generated frames and other PIDs excluded, drained once");
+backup.AcceptStarts(42, batch.Chain, batch.Times);
+reader.DrainFrames(recovered);
+Check(Math.Abs(backup.GetStats().Fps - 50) < .01 && recovered.Read(game) is { Ready: true, Count: 102, AverageFps: 50 },
+    "fallback reaches overlay and history through the helper ring while display tracking is off");
+var last = batch.Times[^1];
+backup.RecordFrame(42, 1, last - 10 * ms, Source.DXGI);
+backup.RecordFrame(42, 1, last + 10 * ms, Source.DXGI);
+backup.RecordFrame(42, 1, last + 20 * ms, Source.DXGI);
+backup.AcceptStarts(42, batch.Chain, [last + 40 * ms, last + 60 * ms]);
+reader.DrainFrames(recovered);
+Check(backup.GetStats().Fps == 100 && recovered.Read(game)?.Count == 103, "native capture resumes without counting delayed or overlapping samples");
+csv.ConsumeLine($"game.exe,42,0xBB,Application,20,Composed: Flip,{Stopwatch.GetTimestamp()}");
+Check(csv.DrainStarts(42).Times.Length == 0, "ambiguous swap chains are not combined");
+csv.SetTargets(84, 84);
+csv.ConsumeLine($"game.exe,84,0xAA,Application,20,Composed: Flip,{clock}");
+Check(csv.DrainStarts(84).Times.Length == 0, "a new target rejects stale CSV rows");
 
 var folder = Path.Combine(Path.GetTempPath(), "gl-frame-test-" + Guid.NewGuid().ToString("N"));
 var path = Path.Combine(folder, $"{game:N}.json");

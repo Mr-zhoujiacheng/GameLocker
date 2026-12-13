@@ -93,8 +93,7 @@ public static class MonitorService
     private static MonitorSnapshot _snapshot = new();
     private static Timer? _timer;
     private static MonitorOverlayWindow? _overlay;
-    private static PresentEtwListener? _etw;
-    private static LosslessOutputListener? _losslessOutput;
+    private static FrameCapture? _etw;
     private static int _frameTargetPid;
     private static int _lastOutputPid;
     private static double _lastOutputFps = double.NaN;
@@ -225,7 +224,8 @@ public static class MonitorService
     }
 
     private static readonly object GameFrameGate = new();
-    private static PresentEtwListener? _panelEtw;
+    private static FrameCapture? _panelEtw;
+    private static long _lastPanelSample;
     private static int _historyStarting;
     private static long _historyRetryAt;
     private static nint _historyWindow;
@@ -246,7 +246,7 @@ public static class MonitorService
         if (window != _historyWindow || now - _historyCheckedAt >= 3000)
         {
             if (DebugLog.Enabled && (_etw ?? _panelEtw) is { } local)
-                DebugLog.Write($"[游戏状态] {local.Diagnostics} fps={local.GetStats().Fps:0.##}");
+                DebugLog.Write($"[游戏状态] {local.Diagnostics} fps={local.Etw.GetStats().Fps:0.##}");
             _historyWindow = window;
             _historyCheckedAt = now;
             GameFrameHistory.Target? next = null;
@@ -267,13 +267,15 @@ public static class MonitorService
             DebugLog.Write($"[游戏状态] 帧率目标 pid={pid} 暂停={frozen} 助手={IsHelperRunning()}");
         if (_shared is { } shared)
         {
+            shared.PausedPid = frozen ? pid : 0;
             shared.GamePid = pid;
             shared.DrainFrames(GameFrameHistory.Shared);
         }
         if (pid == 0 && _panelEtw is null) return;
-        if (pid > 0 && ((_panelEtw is { Available: true } panel && panel.TargetPid == pid) || _etw is { Available: true } ||
+        if (pid > 0 && ((_panelEtw is { Available: true } panel && panel.Etw.TargetPid == pid && now - _lastPanelSample < 500) || _etw is { Available: true } ||
             (_shared is not null && IsHelperRunning()))) return;
         if (IsStopping || Interlocked.Exchange(ref _historyStarting, 1) != 0) return;
+        _lastPanelSample = now;
         _ = Task.Run(() =>
         {
             try { SyncGameFrameSource(); }
@@ -304,7 +306,7 @@ public static class MonitorService
             }
             if (_panelEtw is { Available: false } stopped)
             {
-                DebugLog.Write($"[游戏状态] ETW 采集中断 err={stopped.ProcessTraceError}");
+                DebugLog.Write($"[游戏状态] ETW 采集中断 err={stopped.Etw.ProcessTraceError}");
                 stopped.Dispose();
                 _panelEtw = null;
             }
@@ -317,21 +319,20 @@ public static class MonitorService
             {
                 if (Environment.TickCount64 < _historyRetryAt) return;
                 _historyRetryAt = Environment.TickCount64 + 10000;
-                var candidate = new PresentEtwListener();
-                candidate.FrameRecorded += GameFrameHistory.Shared.Record;
+                var candidate = new FrameCapture(GameFrameHistory.Shared.Record);
                 if (!candidate.Start())
                 {
-                    DebugLog.Write($"[游戏状态] ETW 启动失败 err={candidate.StartError} {candidate.StartDiagnostic}");
+                    DebugLog.Write($"[游戏状态] ETW 启动失败 err={candidate.Etw.StartError} {candidate.Etw.StartDiagnostic}");
                     candidate.Dispose();
                     return;
                 }
-                candidate.TargetPid = pid;
+                candidate.Update(pid, 0, ForegroundWatcherService.IsProcessFrozen(pid));
                 if (IsRunning && NeedsFrameStats()) _etw = candidate;
                 else _panelEtw = candidate;
                 _historyRetryAt = 0;
                 return;
             }
-            _panelEtw.TargetPid = pid;
+            _panelEtw.Update(pid, 0, ForegroundWatcherService.IsProcessFrozen(pid));
         }
     }
 
@@ -370,7 +371,7 @@ public static class MonitorService
             : fps > 0 ? "" : !IsElevated() && !IsHelperRunning() ? HelperStatusHint() : "等待游戏画面更新";
         if (stats is null)
             return new(false, 0, 0, 0, 0, 0, 0, 0, [], hz, power.OnAc, power.BatteryPercent,
-                "暂无记录", 0, 0, paused, hint, 0);
+                pid == 0 ? "暂无记录" : paused ? "暂停前无样本" : "等待帧数据", 0, 0, paused, hint, 0);
 
         return new(true, stats.Seconds, stats.AverageFps, stats.LowFps, stats.MeanMs,
             stats.JitterMs, stats.MaxMs, stats.Stability, stats.Wave, hz, power.OnAc, power.BatteryPercent,
@@ -601,17 +602,16 @@ public static class MonitorService
     {
         try
         {
-            _etw = new PresentEtwListener();
-            _etw.FrameRecorded += GameFrameHistory.Shared.Record;
+            _etw = new FrameCapture(GameFrameHistory.Shared.Record);
             if (_etw.Start()) return;
-            LastError = $"帧率会话启动失败（{_etw.StartError}）";
+            LastError = $"帧率会话启动失败（{_etw.Etw.StartError}）";
         }
         catch (Exception ex) { LastError = "帧率初始化失败：" + ex.Message; }
         _etw?.Dispose();
         _etw = null;
     }
 
-    private sealed record StopWork(PresentEtwListener? Etw, LosslessOutputListener? Output,
+    private sealed record StopWork(FrameCapture? Etw,
         EventWaitHandle? StopEvent, MonitorShared? Shared, Process? Helper,
         CancellationTokenSource? SensorCancellation, Task? SensorStartup);
 
@@ -684,7 +684,6 @@ public static class MonitorService
     {
         var work = new StopWork(
             _etw,
-            _losslessOutput,
             tearDownHelper ? _stopEvent : null,
             tearDownHelper ? _shared : null,
             tearDownHelper ? _helper : null,
@@ -694,7 +693,6 @@ public static class MonitorService
         _localSensorStartup = null;
         var overlay = _overlay;
         _etw = null;
-        _losslessOutput = null;
         _overlay = null;
         if (tearDownHelper)
         {
@@ -717,7 +715,6 @@ public static class MonitorService
     private static void DisposeStopResources(StopWork work)
     {
         try { work.Etw?.Dispose(); } catch (Exception ex) { DebugLog.Write("[监控] ETW 释放失败：" + ex.Message); }
-        try { work.Output?.Dispose(); } catch (Exception ex) { DebugLog.Write("[监控] PresentMon 释放失败：" + ex.Message); }
         try { work.SensorStartup?.WaitAsync(TimeSpan.FromSeconds(4)).GetAwaiter().GetResult(); }
         catch (OperationCanceledException) { }
         catch (Exception ex) { DebugLog.Write("[监控] 停止传感器初始化：" + ex.Message); }
@@ -996,14 +993,11 @@ public static class MonitorService
         var duckPid = needsFrames ? LosslessScalingService.ActiveOutputPid() : 0;
         var outputPid = opti?.HostPid ?? (duckPid > 0 ? duckPid : needsFrames ? targetPid : 0);
         s.FrameGenerationDetected = opti?.Confirmed ?? duckPid > 0;
-        if (outputPid > 0 && IsElevated() && _losslessOutput is null)
-        {
-            _losslessOutput = new LosslessOutputListener();
-            _losslessOutput.Start();
-        }
         var frameTargetChanged = _frameTargetPid != targetPid;
         _frameTargetPid = targetPid;
-        _losslessOutput?.SetTargets(targetPid, outputPid);
+        var local = _etw;
+        local?.Update(targetPid, outputPid, targetPid > 0 && ForegroundWatcherService.IsProcessFrozen(targetPid));
+        var output = local?.Output;
         // 助手温度/功耗必须先读取，失效时不能继续使用上次的读数。
         if (_shared is not null)
         {
@@ -1072,22 +1066,21 @@ public static class MonitorService
         if (Want(MonitorMetric.Battery) || Want(MonitorMetric.BatteryPercent)) ReadBattery(s);
 
         // 帧率：本地 ETW 优先，否则读提权助手发布的共享内存
-        if (_etw is { Available: true })
+        if (local?.Etw is { Available: true } etw)
         {
-            _etw.TargetPid = targetPid;
-            var (fps, frameMs, history) = _etw.GetStats();
+            var (fps, frameMs, history) = etw.GetStats();
             s.Fps = fps;
             s.FrameMs = frameMs;
             s.FrameHistory = history;
-            s.OriginalFps = _etw.GetOriginalFps();
-            s.FrameGenerationDetected |= _etw.FrameGenerationDetected;
+            s.OriginalFps = etw.GetOriginalFps();
+            s.FrameGenerationDetected |= etw.FrameGenerationDetected;
         }
 
-        s.FrameGenerationDetected |= _losslessOutput?.HasGeneratedFrames(targetPid) ?? false;
+        s.FrameGenerationDetected |= output?.HasGeneratedFrames(targetPid) ?? false;
         if (outputPid > 0 && !frameTargetChanged)
         {
             // 游戏允许合成显示；小黄鸭仍只读取独立显示链，不按提交率或倍率推算。
-            s.OutputFps = _losslessOutput?.GetFps(outputPid)
+            s.OutputFps = output?.GetFps(outputPid)
                 ?? _shared?.ReadOutputFps(outputPid) ?? double.NaN;
         }
         if (frameTargetChanged || _lastOutputPid != outputPid || outputPid <= 0
@@ -1114,7 +1107,7 @@ public static class MonitorService
         if (s.FrameGenerationDetected && targetPid > 0 && outputPid != targetPid)
         {
             // 原始帧只取同一输出显示链内 Application 标记，不使用游戏提交次数或倍率。
-            s.OriginalFps = _losslessOutput?.GetApplicationFps(outputPid)
+            s.OriginalFps = output?.GetApplicationFps(outputPid)
                 ?? _shared?.ReadOutputOriginalFps(outputPid) ?? double.NaN;
         }
         if (s.FrameGenerationDetected && outputPid > 0)

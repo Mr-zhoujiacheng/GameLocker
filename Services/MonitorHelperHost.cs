@@ -38,8 +38,7 @@ internal static class MonitorHelperHost
         var initializationToken = initializationCancellation.Token;
         Task? cpuInitialization = null;
         Task? gpuInitialization = null;
-        LosslessOutputListener? output = null;
-        PresentEtwListener? etw = null;
+        FrameCapture? capture = null;
         long retryFramesAt = 0;
         int lastFramePid = 0;
         long nextTemperatureAt = 0;
@@ -100,40 +99,32 @@ internal static class MonitorHelperHost
                     });
                 if (!trackFrames)
                 {
-                    etw?.Dispose();
-                    etw = null;
+                    capture?.Dispose();
+                    capture = null;
                     retryFramesAt = 0;
                 }
-                else if (etw is not { Available: true } && Environment.TickCount64 >= retryFramesAt)
+                else if (capture is not { Available: true } && Environment.TickCount64 >= retryFramesAt)
                 {
-                    if (etw is not null) Log($"ETW 采集已中断 err={etw.ProcessTraceError}，重新启动");
-                    etw?.Dispose();
+                    if (capture is not null) Log($"[帧率] parent={parentPid} ETW 采集中断 err={capture.Etw.ProcessTraceError} {capture.Diagnostics}");
+                    capture?.Dispose();
                     retryFramesAt = Environment.TickCount64 + 5000;
-                    etw = StartEtw(shared, parentPid);
+                    capture = StartEtw(shared, parentPid);
                 }
                 double fps = 0, frameMs = 0;
                 double[] history = [];
                 var targetPid = gamePid > 0 ? gamePid : trackFrames ? shared.ReadTargetPid() : 0;
                 var outputPid = trackFrames ? shared.ReadOutputTargetPid() : 0;
-                if (outputPid <= 0 && output is not null)
-                {
-                    output.Dispose();
-                    output = null;
-                }
-                else if (outputPid > 0 && output is null)
-                {
-                    output = new LosslessOutputListener();
-                    if (!output.Start()) Log("显示帧采集失败：" + output.LastError);
-                }
-                output?.SetTargets(targetPid, outputPid);
-                if (outputPid > 0 && tick % 10 == 0)
+                var paused = targetPid > 0 && shared.PausedPid == targetPid;
+                capture?.Update(targetPid, outputPid, paused);
+                var etw = capture?.Etw;
+                var output = capture?.Output;
+                if (output is not null && tick % 10 == 0)
                     Log($"[显示帧采集] game={targetPid} output={outputPid} fps={output?.GetFps(outputPid):0.##} {output?.Diagnostics}");
                 if (etw is not null)
                 {
-                    etw.TargetPid = targetPid;
                     (fps, frameMs, history) = etw.GetStats();
                     if (targetPid != lastFramePid || (targetPid > 0 && tick % 10 == 0))
-                        Log($"[帧率] parent={parentPid} {etw.Diagnostics} fps={fps:0.##} game={gamePid} output={outputPid} shown={output?.GetFps(outputPid):0.##}");
+                        Log($"[帧率] parent={parentPid} {capture!.Diagnostics} fps={fps:0.##} game={gamePid} paused={paused} output={outputPid} shown={output?.GetFps(outputPid):0.##}");
                     lastFramePid = targetPid;
                 }
                 var now = Environment.TickCount64;
@@ -159,8 +150,7 @@ internal static class MonitorHelperHost
         finally
         {
             if (timer != UIntPtr.Zero) KillTimer(IntPtr.Zero, timer);
-            etw?.Dispose();
-            output?.Dispose();
+            capture?.Dispose();
             initializationCancellation.Cancel();
             var initialization = Task.WhenAll(cpuInitialization ?? Task.CompletedTask, gpuInitialization ?? Task.CompletedTask);
             try { initialization.WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult(); }
@@ -173,17 +163,16 @@ internal static class MonitorHelperHost
         }
     }
 
-    private static PresentEtwListener? StartEtw(MonitorShared shared, int parentPid)
+    private static FrameCapture? StartEtw(MonitorShared shared, int parentPid)
     {
-        var etw = new PresentEtwListener();
-        etw.FrameRecorded += shared.PublishFrame;
+        var capture = new FrameCapture(shared.PublishFrame);
         try
         {
-            if (etw.Start()) return etw;
-            Log($"[帧率] parent={parentPid} ETW 启动失败 err={etw.StartError} {etw.StartDiagnostic}");
+            if (capture.Start()) return capture;
+            Log($"[帧率] parent={parentPid} ETW 启动失败 err={capture.Etw.StartError} {capture.Etw.StartDiagnostic}");
         }
-        catch (Exception ex) { Log("ETW 异常：" + ex.Message); }
-        etw.Dispose();
+        catch (Exception ex) { Log($"[帧率] parent={parentPid} ETW 异常：" + ex.Message); }
+        capture.Dispose();
         return null;
     }
 

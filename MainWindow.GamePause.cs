@@ -11,6 +11,15 @@ public sealed partial class MainWindow
 
     private enum SummonPage { Current, Launcher, Library }
 
+    // 只有 B 确认退出卡包时才交还游戏。复用恢复按钮的松键等待、会话校验和焦点恢复。
+    private bool TryResumeOnLibraryBack()
+    {
+        if (!_shown || !_inGameLibrary || LibraryInputBlocked ||
+            ForegroundWatcherService.AutomaticPause is not { FromDetail: false } pause) return false;
+        ResumePausedGame(pause);
+        return true;
+    }
+
     // 游戏恢复或重新取得焦点时，置顶卡片仍可能可见。重复呼出只收起，不再导航或暂停。
     private bool TryReturnFromLibrary()
     {
@@ -135,7 +144,7 @@ public sealed partial class MainWindow
         ++_summonVersion;
         _awaitingPanelFocus = false;
         _pauseTarget = null;
-        // 收起面板只交还输入，自动暂停和手动暂停均由「恢复游戏」按钮结束。
+        // 普通收起和失焦保留暂停，手动暂停仍需按「恢复游戏」。
         if (ForegroundWatcherService.AutomaticPause is { } pause &&
             !SyncPauseOverlay(pause, activate: IsLauncherForeground)) ReleasePanelPause();
     }

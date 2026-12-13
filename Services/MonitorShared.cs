@@ -39,6 +39,7 @@ internal sealed class MonitorShared : IDisposable
     private const int OffPanelDemandUntil = 1552;
     private const int OffCpuPower = 1560; // double 助手读到的 CPU 封装功耗（Intel RAPL / AMD SMU，NaN=不可用）
     private const int OffGamePid = 1568;
+    private const int OffPausedPid = 1572;
     private const int OffFrameNumber = 1576;
     private const int Magic = 0x4D4F4E36; // "MON6"
     private long _lastFrameRead;
@@ -73,6 +74,7 @@ internal sealed class MonitorShared : IDisposable
             view.Write(OffSampling, 0);
             view.Write(OffPanelDemandUntil, 0L);
             view.Write(OffGamePid, 0);
+            view.Write(OffPausedPid, 0);
             view.Write(OffFrameNumber, 0L);
             view.Write(OffOriginalFps, double.NaN);
             view.Write(OffCpuPower, double.NaN);
@@ -124,6 +126,12 @@ internal sealed class MonitorShared : IDisposable
     {
         get => _view.ReadInt32(OffGamePid);
         set { try { _view.Write(OffGamePid, value); } catch (ObjectDisposedException) { } }
+    }
+
+    internal int PausedPid
+    {
+        get => _view.ReadInt32(OffPausedPid);
+        set { try { _view.Write(OffPausedPid, value); } catch (ObjectDisposedException) { } }
     }
 
     // 帧事件单独传输。悬浮条每次发布的最近 180 帧会重叠，不能直接累加到历史统计。

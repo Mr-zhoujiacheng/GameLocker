@@ -1086,7 +1086,7 @@ public sealed partial class GameLibraryPage : Page
     /// <summary>当前卡片的游戏是否正在运行：优先用运行态轮询结果，未命中时再即时确认一次。</summary>
     private bool IsDetailGameRunning(GameLibraryEntry game)
     {
-        if (_heroGameRunning) return true;
+        if (_heroGameRunning || ForegroundWatcherService.AutomaticPause?.GameId == game.Id) return true;
         try { return LaunchService.IsLibraryGameRunning(game); }
         catch { return false; }
     }
@@ -3263,7 +3263,7 @@ public sealed partial class GameLibraryPage : Page
     /// 卡片对应的库内游戏正在运行（游戏中呼出卡片）时，返回键直接隐藏仓库回到游戏，
     /// 不再退回仓库主页；桌面上没有运行该游戏时照常返回仓库主页。
     /// </param>
-    private void GoBack(bool dismissWhileGameRunning)
+    private void GoBack(bool dismissWhileGameRunning, bool controllerBack = false)
     {
         if (TryCloseOpenComboBox()) return;
         if (_dialog is not null) { _dialog.Hide(); return; }
@@ -3293,12 +3293,12 @@ public sealed partial class GameLibraryPage : Page
             {
                 CloseSearch();
             }
-            else App.Main?.DismissGameLibrary(this);
+            else App.Main?.DismissGameLibrary(this, controllerBack);
             return;
         }
         if (dismissWhileGameRunning && IsDetailGameRunning(_game))
         {
-            App.Main?.DismissGameLibrary(this);
+            App.Main?.DismissGameLibrary(this, controllerBack);
             return;
         }
         _game = null;
@@ -3341,7 +3341,7 @@ public sealed partial class GameLibraryPage : Page
             HandleOpenComboGamepad(openCombo, buttons, inDialog: _dialog is not null);
             return;
         }
-        if (buttons.HasFlag(GamepadButtons.B)) { GoBack(); return; }
+        if (buttons.HasFlag(GamepadButtons.B)) { GoBack(dismissWhileGameRunning: true, controllerBack: true); return; }
         if (_dialog is { } dialog) { HandleDialogGamepad(dialog, buttons); return; }
         var trigger = buttons & (GamepadButtons.LeftTrigger | GamepadButtons.RightTrigger);
         if (trigger is GamepadButtons.LeftTrigger or GamepadButtons.RightTrigger)

@@ -164,9 +164,10 @@ public sealed partial class MainWindow
         return true;
     }
 
-    internal void DismissGameLibrary(GameLibraryPage page)
+    internal void DismissGameLibrary(GameLibraryPage page, bool controllerBack)
     {
         if (_exiting || !_shown || !IsCurrentPage(page)) return;
+        if (controllerBack && TryResumeOnLibraryBack()) return;
         CloseLibraryPanel(animate: true);
     }
 

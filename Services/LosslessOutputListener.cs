@@ -20,12 +20,30 @@ internal sealed class LosslessOutputListener : IDisposable
     private bool _ownsSession;
     private bool _disposed;
     private int[]? _columns;
+    private int _qpcColumn = -1;
+    private readonly Queue<(ulong Chain, long Qpc)> _starts = new();
+    private long _targetSince, _lastRead, _utcAnchor;
     private string? _lastError;
 
     private int _targetPid;
     private int _outputPid;
     private long _outputRows, _validOutputRows;
     private string _lastOutputRow = "";
+
+    internal bool Running { get { lock (_gate) return _process is { HasExited: false }; } }
+
+    // 导出摘要不能包含进程名、命令行或原始 CSV。
+    internal string Summary
+    {
+        get
+        {
+            lock (_gate)
+            {
+                var state = _process is null ? "missing" : !_process.HasExited ? "running" : $"exit({_process.ExitCode})";
+                return $"pm={state} csv={_columns != null} qpc={_qpcColumn >= 0} starts={_starts.Count} rows={_outputRows}/{_validOutputRows} error={_lastError != null}";
+            }
+        }
+    }
 
     internal string Diagnostics
     {
@@ -44,6 +62,12 @@ internal sealed class LosslessOutputListener : IDisposable
         lock (_gate)
         {
             if (_targetPid == targetPid && _outputPid == outputPid) return;
+            if (_targetPid != targetPid)
+            {
+                _starts.Clear();
+                _lastRead = _targetSince = Stopwatch.GetTimestamp();
+                _utcAnchor = DateTime.UtcNow.ToFileTimeUtc();
+            }
             _targetPid = targetPid;
             _outputPid = outputPid;
             _outputRows = _validOutputRows = 0;
@@ -78,7 +102,7 @@ internal sealed class LosslessOutputListener : IDisposable
             var process = new Process
             {
                 StartInfo = CreateStartInfo(
-                    "--output_stdout", "--no_console_stats", "--v2_metrics", "--track_frame_type", "--exclude_dropped",
+                    "--output_stdout", "--no_console_stats", "--v2_metrics", "--track_frame_type", "--qpc_time",
                     "--no_track_input", "--no_track_gpu", "--session_name", _sessionName,
                     "--stop_existing_session")
             };
@@ -135,7 +159,7 @@ internal sealed class LosslessOutputListener : IDisposable
         }
         finally
         {
-            lock (_gate) _chains.Clear();
+            lock (_gate) { _chains.Clear(); _starts.Clear(); }
         }
     }
 
@@ -169,6 +193,8 @@ internal sealed class LosslessOutputListener : IDisposable
             if (fields == null || fields.Count == 0) return;
             if (fields[0].Equals("Application", StringComparison.OrdinalIgnoreCase))
             {
+                _starts.Clear();
+                _qpcColumn = fields.FindIndex(value => value.Equals("CPUStartQPC", StringComparison.OrdinalIgnoreCase));
                 string[] names = { "Application", "ProcessID", "SwapChainAddress", "FrameType",
                     "DisplayedTime", "PresentMode" };
                 var columns = new int[names.Length];
@@ -196,8 +222,17 @@ internal sealed class LosslessOutputListener : IDisposable
                 _outputRows++;
                 _lastOutputRow = $"app={fields[c[0]]} chain={fields[c[2]]} type={fields[c[3]]} displayed={fields[c[4]]} mode={fields[c[5]]}";
             }
-            if (!TryParseChain(fields[c[2]], out var chain)
-                || !double.TryParse(fields[c[4]], NumberStyles.Float, CultureInfo.InvariantCulture, out var interval)
+            if (!TryParseChain(fields[c[2]], out var chain)) return;
+            // CPUStartQPC 属于应用帧，独立于 DisplayedTime。没有显示时长也可恢复应用时间线。
+            if (pid == _targetPid && _qpcColumn >= 0 && _qpcColumn < fields.Count
+                && fields[c[3]] is "Application" or "Unknown" or "NotSet"
+                && long.TryParse(fields[_qpcColumn], NumberStyles.None, CultureInfo.InvariantCulture, out var qpc)
+                && qpc > _targetSince && qpc <= now && now - qpc <= 3 * Stopwatch.Frequency)
+            {
+                _starts.Enqueue((chain, qpc));
+                if (_starts.Count > MaxSamples) _starts.Dequeue();
+            }
+            if (!double.TryParse(fields[c[4]], NumberStyles.Float, CultureInfo.InvariantCulture, out var interval)
                 || !double.IsFinite(interval) || interval <= 0)
                 return;
             var mode = fields[c[5]];
@@ -223,6 +258,26 @@ internal sealed class LosslessOutputListener : IDisposable
 
     internal double GetFps(int pid) => GetDisplayRates(pid).Actual;
     internal double GetApplicationFps(int pid) => GetDisplayRates(pid).Original;
+
+    // 每批只交付一次。多个交换链无法判定归属时丢弃该批，不按到达时间或屏幕刷新率估算。
+    internal (ulong Chain, long[] Times) DrainStarts(int pid)
+    {
+        lock (_gate)
+        {
+            if (_disposed || pid <= 0 || pid != _targetPid) return (0, []);
+            Prune(Stopwatch.GetTimestamp());
+            if (!_starts.TryPeek(out var first)) return (0, []);
+            var ambiguous = _starts.Any(s => s.Chain != first.Chain);
+            var times = new List<long>();
+            foreach (var (_, qpc) in _starts)
+            {
+                if (qpc <= _lastRead) continue;
+                _lastRead = qpc;
+                if (!ambiguous) times.Add(_utcAnchor + Stopwatch.GetElapsedTime(_targetSince, qpc).Ticks);
+            }
+            return (first.Chain, times.ToArray());
+        }
+    }
 
     private (double Actual, double Original) GetDisplayRates(int pid)
     {
@@ -252,6 +307,8 @@ internal sealed class LosslessOutputListener : IDisposable
 
     private void Prune(long now)
     {
+        while (_starts.TryPeek(out var start) && now - start.Qpc > 3 * Stopwatch.Frequency)
+            _starts.Dequeue();
         List<(int Pid, ulong Chain)>? expired = null;
         foreach (var pair in _chains)
         {

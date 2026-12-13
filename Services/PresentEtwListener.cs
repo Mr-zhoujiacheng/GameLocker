@@ -23,8 +23,17 @@ internal sealed class PresentEtwListener : IDisposable
     private static readonly Guid DxgKrnlProviderId = new("802EC45A-1E99-4B83-9920-87C98277BA9D");
     private const ulong KernelPresentKeyword = 0x08000000;
     private const ushort PresentEventId = 42;
-    internal enum FrameSource { None, DxgKrnl, D3D9, DXGI }
+    internal enum FrameSource { None, PresentMon, PresentHistory, DxgKrnl, D3D9, DXGI }
     private FrameSource _source;
+    private ulong _fallbackChain;
+
+    // 只接收开始事件。合成路径可能只有 PresentHistory_Start，不把 Info/Stop 另算一帧。
+    internal static FrameSource Classify(Guid provider, ushort id) =>
+        provider == DxgiProviderId && id is PresentEventId or 55 ? FrameSource.DXGI
+        : provider == D3D9ProviderId && id == 1 ? FrameSource.D3D9
+        : provider == DxgKrnlProviderId && id == 184 ? FrameSource.DxgKrnl
+        : provider == DxgKrnlProviderId && id == 171 ? FrameSource.PresentHistory
+        : FrameSource.None;
 
     private const string SessionName = "GameLocker-Monitor";
     private const uint EVENT_TRACE_REAL_TIME_MODE = 0x00000100;
@@ -32,7 +41,6 @@ internal sealed class PresentEtwListener : IDisposable
     private const uint WNODE_FLAG_TRACED_GUID = 0x00020000;
     private const byte TRACE_LEVEL_INFORMATION = 4;
     private const uint EVENT_CONTROL_CODE_ENABLE_PROVIDER = 1;
-    private const uint EVENT_CONTROL_CODE_DISABLE_PROVIDER = 0;
     private const uint EVENT_TRACE_CONTROL_STOP = 1;
 
     /// <summary>帧时间环形缓冲：保留最近 600 帧（10 秒@60fps，高帧率下也够 1 秒窗口）</summary>
@@ -117,6 +125,7 @@ internal sealed class PresentEtwListener : IDisposable
     private Thread? _traceThread;
     private EventRecordCallback? _callback;
     private volatile bool _running;
+    private long _callbacks, _rawEvents, _callbackErrors;
 
     private readonly object _gate = new();
     private readonly double[] _intervals = new double[FrameWindow];
@@ -134,6 +143,28 @@ internal sealed class PresentEtwListener : IDisposable
     private long _lastOriginalCallbackTick;
     private long _lastGeneratedCallbackTick;
     internal event Action<int, long, int>? FrameRecorded;
+
+    internal bool HasNativeFrames
+    {
+        get
+        {
+            lock (_gate)
+                return _source > FrameSource.PresentMon && _count > 0
+                    && Stopwatch.GetTimestamp() - _lastCallbackTick < Stopwatch.Frequency * 2;
+        }
+    }
+
+    internal void AcceptStarts(int pid, ulong chain, long[] times)
+    {
+        lock (_gate)
+        {
+            if (pid <= 0 || pid != _targetPid || HasNativeFrames || times.Length == 0) return;
+            if (_source == FrameSource.PresentMon && _fallbackChain != chain) ResetFrameStatsLocked();
+            _fallbackChain = chain;
+            foreach (var time in times)
+                if (time > _lastTimestamp) RecordFrame(pid, _targetVersion, time, FrameSource.PresentMon);
+        }
+    }
 
     public bool FrameGenerationDetected
     {
@@ -195,13 +226,13 @@ internal sealed class PresentEtwListener : IDisposable
     public string StartDiagnostic { get; private set; } = "";
 
     /// <summary>已收到的 Present 原始事件数（排障用：区分“没有事件”与“全是其它进程”）</summary>
-    public long RawEvents { get; private set; }
+    public long RawEvents => Interlocked.Read(ref _rawEvents);
 
     /// <summary>ProcessTrace 返回码（0=正常，非 0 表示消费线程异常）</summary>
     public int ProcessTraceError { get; private set; }
 
     /// <summary>启动实时会话；失败返回 false（不抛异常）</summary>
-    public bool Start()
+    public bool Start(bool compatibility = false)
     {
         // 结构布局与原生不一致时直接放弃（避免封送错位导致进程崩溃），界面显示"—"
         if (!LayoutOk())
@@ -241,14 +272,17 @@ internal sealed class PresentEtwListener : IDisposable
                 return false;
             }
 
-            uint Enable(Guid provider, ulong keywords = 0) =>
+            uint Enable(Guid provider, ulong keywords) =>
                 EnableTraceEx2(_sessionHandle, ref provider, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
                     TRACE_LEVEL_INFORMATION, keywords, 0, 0, IntPtr.Zero);
 
-            var dxgi = Enable(DxgiProviderId);
-            var d3d9 = Enable(D3D9ProviderId);
-            var kernel = Enable(DxgKrnlProviderId, KernelPresentKeyword);
-            StartDiagnostic = $"DXGI={dxgi} D3D9={d3d9} DxgKrnl={kernel}";
+            // 显式指定两个运行时清单中的 Events 关键字，不依赖零掩码的解释。
+            var runtimeMask = compatibility ? ulong.MaxValue : 2UL;
+            var dxgi = Enable(DxgiProviderId, runtimeMask);
+            var d3d9 = Enable(D3D9ProviderId, runtimeMask);
+            var filtered = compatibility && EnableKernelByEventId() == 0;
+            var kernel = filtered ? 0 : Enable(DxgKrnlProviderId, KernelPresentKeyword);
+            StartDiagnostic = $"enable(DXGI={dxgi} D3D9={d3d9} DxgKrnl={kernel}) compat={compatibility} idFilter={filtered}";
             if (dxgi != 0 && d3d9 != 0 && kernel != 0)
             {
                 StartError = (int)dxgi;
@@ -297,11 +331,35 @@ internal sealed class PresentEtwListener : IDisposable
         }
     }
 
+    // 全系统没有匹配事件时再尝试兼容路径。Base 覆盖大量其他事件，必须同时使用
+    // EVENT_FILTER_TYPE_EVENT_ID，避免把全部图形内核事件送进托管回调。
+    private uint EnableKernelByEventId()
+    {
+        var provider = DxgKrnlProviderId;
+        // EVENT_FILTER_EVENT_ID: FilterIn、Reserved、Count、Events[2]
+        var buffer = Marshal.AllocHGlobal(8 + Marshal.SizeOf<EVENT_FILTER_DESCRIPTOR>());
+        try
+        {
+            Marshal.Copy(new short[] { 1, 2, 171, 184 }, 0, buffer, 4);
+            var descriptor = new EVENT_FILTER_DESCRIPTOR { Ptr = buffer, Size = 8, Type = 0x80000200 };
+            Marshal.StructureToPtr(descriptor, buffer + 8, false);
+            var parameters = new ENABLE_TRACE_PARAMETERS
+            {
+                Version = 2, EnableFilterDesc = buffer + 8, FilterDescCount = 1
+            };
+            return EnableTraceEx2(_sessionHandle, ref provider, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+                TRACE_LEVEL_INFORMATION, KernelPresentKeyword | 1UL, 0, 0, ref parameters);
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+
     /// <summary>结构布局自检：与原生 evntrace.h 在 x64 下的字节数一致才允许调用</summary>
-    private static bool LayoutOk() =>
+    internal static bool LayoutOk() =>
         Marshal.SizeOf<EVENT_TRACE_LOGFILE>() == 448
         && Marshal.SizeOf<TRACE_LOGFILE_HEADER>() == 280
         && Marshal.SizeOf<EVENT_TRACE_PROPERTIES>() == 120
+        && Marshal.SizeOf<ENABLE_TRACE_PARAMETERS>() == 48
+        && Marshal.SizeOf<EVENT_FILTER_DESCRIPTOR>() == 16
         && Marshal.SizeOf<EVENT_RECORD>() == 112;
 
     private void TraceThread()
@@ -320,18 +378,16 @@ internal sealed class PresentEtwListener : IDisposable
     private void OnEvent(IntPtr recordPtr)
     {
         if (!_running) return;
+        Interlocked.Increment(ref _callbacks);
         try
         {
             var record = Marshal.PtrToStructure<EVENT_RECORD>(recordPtr);
             var isDxgi = record.EventHeader.ProviderId == DxgiProviderId;
             var isPresentMon = record.EventHeader.ProviderId == PresentMonProviderId;
             var id = record.EventHeader.EventDescriptor.Id;
-            var source = isDxgi && id == PresentEventId ? FrameSource.DXGI
-                : id == 1 && record.EventHeader.ProviderId == D3D9ProviderId ? FrameSource.D3D9
-                : id == 184 && record.EventHeader.ProviderId == DxgKrnlProviderId ? FrameSource.DxgKrnl
-                : FrameSource.None;
+            var source = Classify(record.EventHeader.ProviderId, id);
             if (source == FrameSource.None && !isPresentMon && !isDxgi) return;
-            if (source != FrameSource.None) RawEvents++;
+            if (source != FrameSource.None) Interlocked.Increment(ref _rawEvents);
             int pid;
             long targetVersion;
             lock (_gate)
@@ -366,7 +422,7 @@ internal sealed class PresentEtwListener : IDisposable
             if (isDxgi) DiagCount(record, id);
             if (source != FrameSource.None) RecordFrame(pid, targetVersion, record.EventHeader.TimeStamp, source);
         }
-        catch { }
+        catch { Interlocked.Increment(ref _callbackErrors); }
     }
 
     /// <summary>
@@ -384,6 +440,7 @@ internal sealed class PresentEtwListener : IDisposable
             // 仅在上一个来源停更后降级，切换时重新建立时间基准，不拼接两个来源的帧间隔。
             if (_source != source)
             {
+                if (_source == FrameSource.PresentMon && eventTimestamp <= _lastTimestamp) return;
                 if (source < _source && eventTimestamp - _lastTimestamp < TimeSpan.TicksPerSecond) return;
                 _source = source;
                 ResetFrameStatsLocked();
@@ -459,7 +516,7 @@ internal sealed class PresentEtwListener : IDisposable
         get
         {
             lock (_gate)
-                return $"pid={_targetPid} source={_source} samples={_count} raw={RawEvents} {StartDiagnostic}";
+                return $"pid={_targetPid} source={_source} samples={_count} raw={RawEvents} callbacks={Interlocked.Read(ref _callbacks)} errors={Interlocked.Read(ref _callbackErrors)} {StartDiagnostic}";
         }
     }
 
@@ -556,6 +613,7 @@ internal sealed class PresentEtwListener : IDisposable
                 ClientContext = 1 // QPC
             },
             LogFileMode = EVENT_TRACE_REAL_TIME_MODE,
+            FlushTimer = 1,
             LogFileNameOffset = 0,
             LoggerNameOffset = (uint)Marshal.SizeOf<EVENT_TRACE_PROPERTIES>()
         };
@@ -568,6 +626,22 @@ internal sealed class PresentEtwListener : IDisposable
     // ---- P/Invoke ----
 
     private delegate void EventRecordCallback(IntPtr record);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct EVENT_FILTER_DESCRIPTOR
+    {
+        public IntPtr Ptr;
+        public uint Size, Type;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ENABLE_TRACE_PARAMETERS
+    {
+        public uint Version, EnableProperty, ControlFlags;
+        public Guid SourceId;
+        public IntPtr EnableFilterDesc;
+        public uint FilterDescCount;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct WNODE_HEADER
@@ -760,6 +834,10 @@ internal sealed class PresentEtwListener : IDisposable
 
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern uint CloseTrace(ulong traceHandle);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern uint EnableTraceEx2(ulong traceHandle, ref Guid providerId, uint controlCode,
+        byte level, ulong matchAnyKeyword, ulong matchAllKeyword, uint timeout, ref ENABLE_TRACE_PARAMETERS enableParameters);
 
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern uint EnableTraceEx2(ulong traceHandle, ref Guid providerId, uint controlCode,

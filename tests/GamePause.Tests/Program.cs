@@ -104,6 +104,28 @@ try
     Check(await cardResponse.WaitAsync(TimeSpan.FromSeconds(3)) == "pong", "overlay button resumes the game");
     Check(panel.Overlay is null, "explicit resume removes the overlay");
     panel.Focus(false);
+    panel.Open(library: true);
+    var beforeBack = panel.Overlay;
+    Check(beforeBack is { FromDetail: false } && panel.CardShown, "card automatically pauses before controller back");
+    child.StandardInput.WriteLine("ping");
+    var backResponse = child.StandardOutput.ReadLineAsync();
+    panel.LibraryInputBlocked = true;
+    Check(!panel.TryLibraryBack() && panel.Overlay == beforeBack, "a dialog consumes controller back without resuming");
+    panel.LibraryInputBlocked = false;
+    panel.Gamepad.Current = GamepadButtons.B;
+    Check(panel.TryLibraryBack() && panel.TryLibraryBack(), "controller back and repeated back use the same resume");
+    await Task.Delay(100);
+    Check(!backResponse.IsCompleted && panel.Overlay == beforeBack, "held B is not passed to the game");
+    panel.Gamepad.Current = GamepadButtons.None;
+    Check(await backResponse.WaitAsync(TimeSpan.FromSeconds(3)) == "pong", "controller back releases the suspended game");
+    await Task.Delay(100);
+    Check(!panel.CardShown && !panel.Routing && panel.Overlay is null && panel.ReturnedFocus == window
+        && ForegroundWatcherService.AutomaticPause is null, "back clears automatic pause and returns to the original game");
+    panel.Focus(false);
+    panel.Open(library: true);
+    Check(panel.TryLibraryBack() && !panel.CardShown && panel.Overlay is null,
+        "a deferred single B resumes immediately when already released");
+    panel.Focus(false);
     panel.ActivateDuringNavigation = false;
     panel.Open(library: true);
     Check(!panel.Routing && panel.WaitingForFocus && ForegroundWatcherService.AutomaticPause is null, "card waits for foreground");
@@ -149,6 +171,7 @@ try
     Check(!panel.Routing && panel.WaitingForFocus && ForegroundWatcherService.AutomaticPause is null, "wait for foreground");
     panel.Focus(true);
     Check(panel.Routing && ForegroundWatcherService.AutomaticPause?.Pid == child.Id, "pause on focus");
+    Check(!panel.TryLibraryBack(), "launcher back is independent of card back");
     panel.Gamepad.Current = GamepadButtons.B;
     panel.Hide();
     var launcherPause = panel.Overlay;
@@ -197,6 +220,7 @@ try
     panel.Focus(true);
     Check(panel.Overlay == manual && panel.Routing && !panel.PauseFromDetail(selected),
         "reopening card shares manual pause without a second suspend");
+    Check(!panel.TryLibraryBack() && panel.Overlay == manual, "controller back never releases a manual pause");
     SettingsService.Current.PauseGameOnSummon = false;
     panel.Hide();
     await Task.Delay(150);

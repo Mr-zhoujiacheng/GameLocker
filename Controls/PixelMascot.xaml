@@ -14,29 +14,29 @@
             </Grid.RenderTransform>
 
             <!-- 1. 尾巴图层（围绕尾根独立摆动） -->
-            <Image x:Name="TailImage" Stretch="Uniform" RenderTransformOrigin="0.62,0.675" IsHitTestVisible="False">
+            <Image x:Name="TailImage" Stretch="Uniform" RenderTransformOrigin="0.625,0.680" IsHitTestVisible="False">
                 <Image.RenderTransform>
                     <CompositeTransform x:Name="TailTransform"/>
                 </Image.RenderTransform>
             </Image>
 
-            <!-- 2. 左/右垂落小腿图层（围绕膝盖独立轻踢，上半身晃动时不跟着左右乱甩） -->
-            <Image x:Name="LeftLegImage" Stretch="Uniform" RenderTransformOrigin="0.415,0.745" IsHitTestVisible="False">
+            <!-- 2. 左/右垂落小腿图层（藏于裙摆背后围绕膝盖独立轻踢，上半身晃动时不跟着左右乱甩） -->
+            <Image x:Name="LeftLegImage" Stretch="Uniform" RenderTransformOrigin="0.425,0.745" IsHitTestVisible="False">
                 <Image.RenderTransform>
                     <CompositeTransform x:Name="LeftLegTransform"/>
                 </Image.RenderTransform>
             </Image>
-            <Image x:Name="RightLegImage" Stretch="Uniform" RenderTransformOrigin="0.53,0.745" IsHitTestVisible="False">
+            <Image x:Name="RightLegImage" Stretch="Uniform" RenderTransformOrigin="0.520,0.745" IsHitTestVisible="False">
                 <Image.RenderTransform>
                     <CompositeTransform x:Name="RightLegTransform"/>
                 </Image.RenderTransform>
             </Image>
 
-            <!-- 3. 坐姿臀裙底座（稳稳贴合磁贴上沿） -->
+            <!-- 3. 坐姿底座槽位（现与上半身裙摆无缝一体，避免腰腹/手臂处分层脱离） -->
             <Image x:Name="SeatBaseImage" Stretch="Uniform" IsHitTestVisible="False"/>
 
-            <!-- 4. 上半身 + 头部 + 实时表情/耳机/头饰（围绕腰部支点摇晃、呼吸、点头入睡） -->
-            <Grid x:Name="UpperBodyHost" RenderTransformOrigin="0.472,0.665" IsHitTestVisible="False">
+            <!-- 4. 上半身 + 臀裙 + 头部 + 实时表情/耳机/头饰（围绕坐姿髋部支点摇晃、呼吸、点头入睡） -->
+            <Grid x:Name="UpperBodyHost" RenderTransformOrigin="0.472,0.742" IsHitTestVisible="False">
                 <Grid.RenderTransform>
                     <CompositeTransform x:Name="UpperBodyTransform"/>
                 </Grid.RenderTransform>

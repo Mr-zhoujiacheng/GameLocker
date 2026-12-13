@@ -221,7 +221,7 @@ public sealed partial class PixelMascot
         {
             _returnAt = now;
             _returnFrom = DragOffset.X;
-            _timer.Interval = TimeSpan.FromMilliseconds(16);
+            UpdateTimerInterval();
         }
         else if (_pose == PoseDrag)
         {
@@ -234,7 +234,7 @@ public sealed partial class PixelMascot
     {
         if (!_returnAt.HasValue) return;
         _returnAt = null;
-        _timer.Interval = TimeSpan.FromMilliseconds(28);
+        UpdateTimerInterval();
     }
 
     internal void CancelMovement()

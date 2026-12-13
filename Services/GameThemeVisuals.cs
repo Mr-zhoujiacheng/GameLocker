@@ -14,6 +14,7 @@ namespace GameLocker.Services;
 internal static class GameThemeVisuals
 {
     private const string ChromeName = "LauncherGameThemeChrome";
+    internal const string PanelOptionTag = "PanelOption";
     private static readonly FontFamily ReadingFont = new("Segoe UI, Microsoft YaHei UI");
     private static readonly FontFamily CyberTitleFont = new("Cascadia Mono, Microsoft JhengHei UI, Microsoft YaHei UI, Segoe UI");
     private static readonly FontFamily MechaTitleFont = new("Bahnschrift, SimHei, Microsoft YaHei UI, Segoe UI");
@@ -583,6 +584,10 @@ internal static class GameThemeVisuals
                 break;
             case ScrollViewer { Content: UIElement scrollContent }:
                 ApplyPanelDetails(scrollContent, theme, popup, cardContent, useMechaCardMount);
+                break;
+            // 选项的强调色会随选中态变化，不能用背景色判断是否应用主题圆角。
+            case Control { Tag: PanelOptionTag } option:
+                option.CornerRadius = new CornerRadius(PanelCornerRadius(theme, 8));
                 break;
             case ContentControl control:
                 var card = ReferenceEquals(control.Background, LauncherPageTheme.Card);

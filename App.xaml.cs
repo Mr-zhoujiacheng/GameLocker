@@ -80,6 +80,11 @@ public partial class App : Application
         // 提权监控助手模式（--monitor-helper <父进程PID>）：只跑 ETW 帧率采集并写共享内存，
         // 不创建主窗口，父进程退出或发出停止事件后自行结束。
         var argv = Environment.GetCommandLineArgs();
+        if (argv.Length > 1 && argv[1] == TrainerWindowHost.Argument)
+        {
+            Environment.Exit(Task.Run(() => TrainerWindowHost.RunHelper(argv)).GetAwaiter().GetResult());
+            return;
+        }
         if (argv.Length > 1 && argv[1] == MsiClawSession.Argument)
         {
             Environment.Exit(Task.Run(() => MsiClawSession.RunHelper(argv)).GetAwaiter().GetResult());

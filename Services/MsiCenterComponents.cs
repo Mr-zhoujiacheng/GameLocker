@@ -3,10 +3,22 @@ using System.Management;
 
 namespace GameLocker.Services;
 
-// 只控制 Center M 的启动任务和对应服务。保留任务、服务的启动配置及 Game Bar 扩展。
+// 不改启动配置。接管前确认原厂程序、服务和安装包身份，失败时由会话统一回滚。
 internal static class MsiCenterComponents
 {
-    internal static MsiCenterTakeover Open() => new(new ServerTask(), new FoundationService());
+    internal static MsiCenterTakeover Open()
+    {
+        var server = new ServerTask();
+        var foundation = new FoundationService();
+        var packages = MsiCenterPackages.Discover();
+        if (!server.Installed && !foundation.Installed && packages.Length == 0)
+            throw new IOException("未找到可验证的 MSI Center M 组件");
+        return new MsiCenterTakeover([server, foundation], packages);
+    }
+
+    private static bool IsCenterWorker(string name) =>
+        name.Equals("MCMOSDInfo", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("MSI Center OSD Info", StringComparison.OrdinalIgnoreCase);
 
     private static void WaitUntil(Func<bool> done)
     {
@@ -23,6 +35,7 @@ internal static class MsiCenterComponents
         private const string Server = "MSI_Center_M_Server";
         private readonly dynamic? _task;
         private readonly string? _path;
+        internal bool Installed => _task is not null;
 
         internal ServerTask()
         {
@@ -80,6 +93,36 @@ internal static class MsiCenterComponents
             // 部分版本由服务独立启动同一后台进程。仅结束与任务路径完全一致的实例。
             ForEachServer(p => p.Kill(entireProcessTree: false));
             WaitUntil(() => !Running);
+            StopRemainingWorkers();
+        }
+
+        private void StopRemainingWorkers()
+        {
+            // 停止计划任务后，旧版 SDK 的独立子进程可能继续订阅 MSI_Event。
+            // 仅处理原启动任务目录下的专属后台，恢复时由同一任务重新创建。
+            if (_path is null) return;
+            var directory = Path.GetDirectoryName(_path);
+            using var self = Process.GetCurrentProcess();
+            var session = self.SessionId;
+            var processes = Process.GetProcesses();
+            try
+            {
+                foreach (var process in processes)
+                {
+                    try
+                    {
+                        if (!IsCenterWorker(process.ProcessName) || process.HasExited || process.SessionId != session) continue;
+                        var image = process.MainModule?.FileName;
+                        if (image is null || !string.Equals(Path.GetDirectoryName(image), directory,
+                            StringComparison.OrdinalIgnoreCase)) continue;
+                        if (!IsCenterWorker(Path.GetFileNameWithoutExtension(image))) continue;
+                        process.Kill(entireProcessTree: false);
+                        if (!process.WaitForExit(3000)) throw new TimeoutException("微星按键后台未退出");
+                    }
+                    catch (InvalidOperationException) when (process.HasExited) { }
+                }
+            }
+            finally { foreach (var process in processes) process.Dispose(); }
         }
 
         public void Start()
@@ -93,6 +136,7 @@ internal static class MsiCenterComponents
     private sealed class FoundationService : ICenterComponent
     {
         private readonly string? _servicePath;
+        internal bool Installed => _servicePath is not null;
         internal FoundationService()
         {
             using var query = new ManagementObjectSearcher("SELECT * FROM Win32_Service WHERE " +

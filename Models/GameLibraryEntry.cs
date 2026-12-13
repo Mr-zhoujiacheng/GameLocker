@@ -8,6 +8,7 @@ internal sealed record GameLibraryEntry
     public string? Arguments { get; init; }
     public string? WorkingDirectory { get; init; }
     public string? Executable { get; init; }
+    public GameShortcutOptions? ShortcutOptions { get; init; }
     public string? InstallDirectory { get; init; }
     public string? Platform { get; init; }
     public string? PlatformId { get; init; }
@@ -56,29 +57,69 @@ internal sealed record GameLibraryEntry
         }
     }
 
-    public string SourceLabel => !IsAvailable ? "入口不可用" : Services.GameLibraryScraper.IsPending(Id)
+    internal string UnavailableLabel => IsPlatformGame ? "入口失效" : "未找到程序";
+
+    public string SourceLabel => !IsAvailable ? UnavailableLabel : Services.GameLibraryScraper.IsPending(Id)
         ? $"{Platform ?? "本地"} · 查询中" : Metadata is null ? $"{Platform ?? "本地"} · 资料待匹配" : Platform ?? "本地";
 
-    public bool IsAvailable => InstallDirectory is { Length: > 0 } folder && !Directory.Exists(folder)
-        ? false : LaunchKind == LaunchKind.Url || Target.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase)
-            || File.Exists(Target);
+    internal bool IsLocalShortcut => !IsPlatformGame && Target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase);
+
+    // 快捷方式还在时保留 Shell 的启动行为。删除或移动快捷方式后，只回退到该游戏已记录的程序。
+    internal string LaunchTarget => IsLocalShortcut && !File.Exists(Target)
+        && Executable is { Length: > 0 } exe && Path.IsPathFullyQualified(exe)
+        && exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? exe : Target;
+
+    public bool IsAvailable
+    {
+        get
+        {
+            if (IsPlatformGame && InstallDirectory is { Length: > 0 } folder && !Directory.Exists(folder)) return false;
+            if (IsLocalShortcut && Executable is { Length: > 0 } exe && !File.Exists(exe)) return false;
+            return LaunchKind == LaunchKind.Url || Target.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase)
+                || File.Exists(LaunchTarget);
+        }
+    }
 
     public LaunchKind LaunchKind => Uri.TryCreate(Target, UriKind.Absolute, out var uri) && !uri.IsFile
         && !Target.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase)
         ? LaunchKind.Url : LaunchKind.App;
 
-    public LaunchItem CreateLaunchItem() => new()
+    public LaunchItem CreateLaunchItem()
     {
-        Name = DisplayName,
-        Target = Target,
-        Kind = LaunchKind,
-        Arguments = Arguments,
-        WorkingDirectory = WorkingDirectory,
-        LaunchIdentity = "game-library:" + Id.ToString("N")
-    };
+        var target = LaunchTarget;
+        var options = target != Target ? ShortcutOptions : null;
+        var directory = WorkingDirectory ?? options?.WorkingDirectory;
+        if (!IsPlatformGame && target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+            && !Directory.Exists(directory)) directory = Path.GetDirectoryName(target);
+        return new()
+        {
+            Name = DisplayName,
+            Target = target,
+            Kind = LaunchKind,
+            Arguments = Arguments ?? options?.Arguments,
+            WorkingDirectory = directory,
+            LaunchIdentity = "game-library:" + Id.ToString("N")
+        };
+    }
+
+    internal GameLibraryEntry WithLaunchEntry(GameLibraryEntry replacement)
+    {
+        var keepOptions = !IsPlatformGame && !replacement.IsPlatformGame
+            && Target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+            && replacement.Target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+        return this with
+        {
+            Target = replacement.Target, Executable = replacement.Executable, ShortcutOptions = replacement.ShortcutOptions,
+            Platform = replacement.Platform, PlatformId = replacement.PlatformId, InstallDirectory = replacement.InstallDirectory,
+            Arguments = keepOptions ? Arguments : replacement.Arguments,
+            WorkingDirectory = keepOptions && Directory.Exists(WorkingDirectory) ? WorkingDirectory : replacement.WorkingDirectory
+        };
+    }
 
     public override string ToString() => DisplayName;
 }
+
+internal sealed record GameShortcutOptions(string? Arguments, string? WorkingDirectory);
 
 internal sealed record GameLibraryMetadata(string Source, string ExternalId, string Name, string? OriginalName,
     string? Description, string? Year, string? Genre, string? Cover, string? ImageAttribution = null, string? Hero = null,

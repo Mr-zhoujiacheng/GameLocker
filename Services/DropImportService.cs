@@ -99,6 +99,32 @@ public static class DropImportService
         finally { if (instance is not null) Marshal.FinalReleaseComObject(instance); }
     }
 
+    // 只读取本地游戏快捷方式，不让 Shell 在批量导入时弹出查找目标的窗口。
+    internal static (string Exe, string? Arguments, string? Directory)? ReadGameShortcut(string path)
+    {
+        object? instance = null;
+        try
+        {
+            instance = new ShellLink();
+            ((IPersistFile)instance).Load(path, 0);
+            var link = (IShellLinkW)instance;
+            var buffer = new System.Text.StringBuilder(32768);
+            link.GetPath(buffer, buffer.Capacity, IntPtr.Zero, 0);
+            var exe = Environment.ExpandEnvironmentVariables(buffer.ToString().Trim('"'));
+            if (!Path.IsPathFullyQualified(exe) || !exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                || !File.Exists(exe)) return null;
+            buffer.Clear();
+            link.GetArguments(buffer, buffer.Capacity);
+            var args = buffer.ToString();
+            buffer.Clear();
+            link.GetWorkingDirectory(buffer, buffer.Capacity);
+            var directory = Environment.ExpandEnvironmentVariables(buffer.ToString().Trim('"'));
+            return (exe, args.Length == 0 ? null : args, directory.Length == 0 ? null : directory);
+        }
+        catch { return null; }
+        finally { if (instance is not null) Marshal.FinalReleaseComObject(instance); }
+    }
+
     [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
     private class ShellLink { }
 

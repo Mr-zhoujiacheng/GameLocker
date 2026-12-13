@@ -22,6 +22,8 @@ public static class FileTransferService
     private const int ChunkSize = 64 * 1024;
     private const int PeerTimeoutMs = 12000;
     private const int OfferTimeoutMs = 60000;
+    private const int IdleTimeoutMs = 30000;
+    private const int MaxControlBytes = 16384;
     private const long MaxFileSize = 8L * 1024 * 1024 * 1024; // 单文件 8GB 上限，防异常报文
 
     /// <summary>发现到的对端</summary>
@@ -42,9 +44,8 @@ public static class FileTransferService
     private static CancellationTokenSource? _cts;
     private static System.Threading.Timer? _beacon;
     private static TaskCompletionSource<bool>? _offerDecision;
-    private static TcpClient? _client;         // 主动连接对端时保持的长连接
-    private static NetworkStream? _clientStream;
-    private static Peer? _connectedPeer;       // 当前已连接的设备（发送时优先用它，避免误发到别的设备）
+    // 对端在一次传输完成/拒绝后关闭连接，仅保留选择的设备。
+    private static Peer? _selectedPeer;
 
     private static string _deviceId = Guid.NewGuid().ToString("N");
     private static string _deviceName = Environment.MachineName;
@@ -96,17 +97,26 @@ public static class FileTransferService
     private static string UserProfile =>
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-    /// <summary>启动发现与监听（重复调用只更新目录）</summary>
-    public static void Start(string? sendFolder, string? receiveFolder)
+    /// <summary>初始化传输状态，发现与监听独立启动。</summary>
+    internal static bool BeginSession(string? sendFolder, string? receiveFolder, out CancellationToken token)
     {
+        token = default;
         SendFolder = string.IsNullOrWhiteSpace(sendFolder) ? DefaultReceiveFolder : sendFolder;
         ReceiveFolder = string.IsNullOrWhiteSpace(receiveFolder) ? DefaultReceiveFolder : receiveFolder;
-        RefreshFiles();
+        // 待发送列表来自拖放，打开浮层时无需同步扫描下载目录。
 
-        if (Interlocked.Exchange(ref _running, 1) == 1) return;
+        if (Interlocked.Exchange(ref _running, 1) == 1) return false;
 
         _deviceName = Environment.MachineName;
         _cts = new CancellationTokenSource();
+        token = _cts.Token;
+        return true;
+    }
+
+    /// <summary>启动发现与监听（重复调用只更新目录）</summary>
+    public static void Start(string? sendFolder, string? receiveFolder)
+    {
+        if (!BeginSession(sendFolder, receiveFolder, out var token)) return;
         SetStatus("正在搜索局域网设备…");
 
         try
@@ -121,13 +131,13 @@ public static class FileTransferService
             SetStatus("局域网发现不可用：" + ex.Message);
         }
 
-        if (_udp is not null) _ = DiscoverLoopAsync(_cts.Token);
+        if (_udp is not null) _ = Task.Run(() => DiscoverLoopAsync(token));
 
         try
         {
             _listener = new TcpListener(IPAddress.Any, TcpPort);
             _listener.Start();
-            _ = AcceptLoopAsync(_cts.Token);
+            _ = Task.Run(() => AcceptLoopAsync(token));
         }
         catch (Exception ex)
         {
@@ -161,13 +171,9 @@ public static class FileTransferService
         try { _cts?.Cancel(); } catch { }
         try { _udp?.Close(); } catch { }
         try { _listener?.Stop(); } catch { }
-        try { _clientStream?.Dispose(); } catch { }
-        try { _client?.Close(); } catch { }
         _udp = null;
         _listener = null;
-        _client = null;
-        _clientStream = null;
-        _connectedPeer = null;
+        _selectedPeer = null;
         _cts?.Dispose();
         _cts = null;
         lock (Gate)
@@ -223,14 +229,19 @@ public static class FileTransferService
             if (_busy || !IsRunning || _cts is null) return;
             token = _cts.Token;
             _busy = true;
+            _selectedPeer = peer;
         }
         try
         {
-            var connected = await EnsureConnectedAsync(peer);
-            if (!token.IsCancellationRequested) SetStatus(connected
-                ? $"已连接 {peer.Name}"
-                : $"连接 {peer.Name} 失败，对方可能未打开文件传输");
+            SetStatus($"正在连接 {peer.Name}…", token);
+            await Task.Run(async () =>
+            {
+                using var probe = await OpenConnectionAsync(peer, token);
+            }).ConfigureAwait(false);
+            SetStatus($"已连接 {peer.Name}", token);
         }
+        catch (OperationCanceledException) { SetStatus("连接超时，请重试", token); }
+        catch (Exception ex) { SetStatus("连接失败：" + ex.Message, token); }
         finally { EndTransferOperation(token); }
     }
 
@@ -246,9 +257,13 @@ public static class FileTransferService
             _busy = true;
             _progress = 0;
         }
-        try { await SendCoreAsync(paths, token); }
-        catch (Exception ex) when (!token.IsCancellationRequested) { SetStatus("发送失败：" + ex.Message); }
-        catch (Exception) when (token.IsCancellationRequested) { }
+        try
+        {
+            SetStatus("正在准备文件…", token);
+            await Task.Run(() => SendCoreAsync(paths, token)).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { SetStatus("发送超时，请检查连接后重试", token); }
+        catch (Exception ex) { SetStatus("发送失败：" + ex.Message, token); }
         finally { EndTransferOperation(token); }
     }
 
@@ -265,18 +280,16 @@ public static class FileTransferService
 
     private static async Task SendCoreAsync(IReadOnlyList<string> paths, CancellationToken token)
     {
-        var peer = _connectedPeer ?? DiscoveredPeers.FirstOrDefault();
-        if (peer is null) { SetStatus("没有已连接的设备，请先选择设备按 A 连接"); return; }
-        if (!await EnsureConnectedAsync(peer)) { SetStatus("连接已断开，请重新连接设备"); return; }
-
-        var stream = _clientStream;
-        if (stream is null) return;
+        Peer? peer;
+        lock (Gate) peer = _selectedPeer ?? DiscoveredPeers.FirstOrDefault();
+        if (peer is null) { SetStatus("没有已连接的设备，请先选择设备按 A 连接", token); return; }
 
         // 文件可能来自任意目录（拖入浮层），按传入的绝对路径逐一读取
         var files = new List<FileEntry>();
         var sources = new List<string>();
         foreach (var p in paths)
         {
+            token.ThrowIfCancellationRequested();
             try
             {
                 var fi = new FileInfo(p);
@@ -286,42 +299,59 @@ public static class FileTransferService
             }
             catch { }
         }
-        if (files.Count == 0) { SetStatus("待发送文件已不存在"); return; }
+        if (files.Count == 0) { SetStatus("待发送文件已不存在", token); return; }
 
         var total = files.Sum(f => f.size);
-        token.ThrowIfCancellationRequested();
-        SetStatus($"正在等待 {peer.Name} 确认…");
-        await WriteLineAsync(stream, Serialize(new Msg
-        {
-            t = "offer", files = files, n = files.Count, total = total, name = _deviceName
-        }), token);
+        if (files.Any(f => f.size > MaxFileSize) || total > MaxFileSize * 8)
+            throw new InvalidDataException("单个文件不能超过 8 GB，合计不能超过 64 GB");
+        var offer = Serialize(new Msg { t = "offer", files = files, n = files.Count, total = total, name = _deviceName });
+        if (Encoding.UTF8.GetByteCount(offer) > MaxControlBytes)
+            throw new InvalidDataException("文件清单过长，请分批发送");
 
-        var reply = await ReadLineAsync(stream, token);
-        if (reply is null || Deserialize(reply)?.t != "accept")
+        using var client = await OpenConnectionAsync(peer, token);
+        var stream = client.GetStream();
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var io = idle.Token;
+        idle.CancelAfter(IdleTimeoutMs);
+        SetStatus($"正在等待 {peer.Name} 确认…", token);
+        await WriteLineAsync(stream, offer, io);
+        idle.CancelAfter(OfferTimeoutMs + 5000);
+        var reply = Deserialize(await ReadLineAsync(stream, io) ?? "");
+        if (reply?.t == "reject")
         {
-            SetStatus("对方拒绝了传输");
+            SetStatus("对方拒绝了传输", token);
             return;
         }
+        if (reply?.t != "accept") throw new IOException("未收到对方确认，连接已中断");
 
         long sent = 0;
-        SetStatus($"正在发送 {files.Count} 个文件…");
+        SetStatus($"正在发送 {files.Count} 个文件…", token);
+        var buf = new byte[ChunkSize];
         for (var i = 0; i < files.Count; i++)
         {
             var f = files[i];
-            await WriteLineAsync(stream, Serialize(new Msg { t = "file", name = f.name, total = f.size }), token);
-            await using var fs = File.OpenRead(sources[i]);
-            var buf = new byte[ChunkSize];
-            int read;
-            while ((read = await fs.ReadAsync(buf, token)) > 0)
+            idle.CancelAfter(IdleTimeoutMs);
+            await using var fs = new FileStream(sources[i], FileMode.Open, FileAccess.Read, FileShare.Read,
+                ChunkSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            if (fs.Length != f.size) throw new IOException("文件大小已变化，请重新发送");
+            await WriteLineAsync(stream, Serialize(new Msg { t = "file", name = f.name, total = f.size }), io);
+            long left = f.size;
+            while (left > 0)
             {
-                await stream.WriteAsync(buf.AsMemory(0, read), token);
+                idle.CancelAfter(IdleTimeoutMs);
+                var read = await fs.ReadAsync(buf.AsMemory(0, (int)Math.Min(left, buf.Length)), io);
+                if (read == 0) throw new EndOfStreamException("读取源文件时提前结束");
+                await stream.WriteAsync(buf.AsMemory(0, read), io);
+                left -= read;
                 sent += read;
-                SetProgress(total > 0 ? (double)sent / total : 0);
+                SetProgress((double)sent / total, token);
             }
         }
-        await WriteLineAsync(stream, Serialize(new Msg { t = "end", n = files.Count }), token);
-        var done = await ReadLineAsync(stream, token);
-        SetStatus(Deserialize(done ?? "")?.t == "done" ? $"发送完成（{files.Count} 个文件）" : "发送结束");
+        idle.CancelAfter(IdleTimeoutMs);
+        await WriteLineAsync(stream, Serialize(new Msg { t = "end", n = files.Count }), io);
+        var done = Deserialize(await ReadLineAsync(stream, io) ?? "");
+        if (done?.t != "done" || done.n != files.Count) throw new IOException("未收到完整的接收回执");
+        SetStatus($"发送完成（{files.Count} 个文件）", token);
     }
 
     /// <summary>接受对端的传输请求（界面 A 键调用）</summary>
@@ -416,7 +446,7 @@ public static class FileTransferService
         }
     }
 
-    private static async Task ServeAsync(TcpClient client, CancellationToken ct)
+    internal static async Task ServeAsync(TcpClient client, CancellationToken ct)
     {
         TaskCompletionSource<bool>? currentDecision = null;
         string? partialPath = null;
@@ -427,7 +457,12 @@ public static class FileTransferService
                 client.NoDelay = true;
                 await using var stream = client.GetStream();
 
-                var helloLine = await ReadLineAsync(stream, ct);
+                // 控制行和文件数据共用缓冲读取，防止预读的文件头被丢弃。
+                using var input = new BufferedStream(stream, 8192);
+                using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                var io = idle.Token;
+                idle.CancelAfter(IdleTimeoutMs);
+                var helloLine = await ReadLineAsync(input, io);
                 var hello = Deserialize(helloLine ?? "");
                 if (hello?.t != "hello") return;
                 var peerName = string.IsNullOrWhiteSpace(hello.name) ? "未知设备" : hello.name!;
@@ -435,15 +470,15 @@ public static class FileTransferService
                 // 已有传输在进行：直接告知忙，避免并发写同一目录
                 if (Busy)
                 {
-                    await WriteLineAsync(stream, "{\"t\":\"busy\"}", ct);
+                    await WriteLineAsync(stream, "{\"t\":\"busy\"}", io);
                     return;
                 }
 
-                await WriteLineAsync(stream, Serialize(new Msg { t = "welcome", name = _deviceName }), ct);
+                await WriteLineAsync(stream, Serialize(new Msg { t = "welcome", name = _deviceName }), io);
 
                 while (!ct.IsCancellationRequested)
                 {
-                    var line = await ReadLineAsync(stream, ct);
+                    var line = await ReadLineAsync(input, io);
                     if (line is null) return;
                     var msg = Deserialize(line);
                     if (msg is null) return;
@@ -452,10 +487,12 @@ public static class FileTransferService
                     {
                         var files = msg.files ?? [];
                         var total = msg.total;
-                        if (files.Count == 0 || total < 0 || total > MaxFileSize * 8)
+                        if (files.Count == 0 || total < 0 || total > MaxFileSize * 8
+                            || files.Any(f => f is null || f.size < 0 || f.size > MaxFileSize)
+                            || files.Sum(f => f.size) != total)
                         {
-                            await WriteLineAsync(stream, "{\"t\":\"reject\"}", ct);
-                            continue;
+                            await WriteLineAsync(stream, "{\"t\":\"reject\"}", io);
+                            return;
                         }
 
                         var decision = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -467,9 +504,11 @@ public static class FileTransferService
                             _busy = true;
                             _progress = 0;
                         }
-                        SetStatus($"{peerName} 想发送 {files.Count} 个文件（{FormatSize(total)}），等待接受…");
+                        idle.CancelAfter(Timeout.Infinite);
+                        SetStatus($"{peerName} 想发送 {files.Count} 个文件（{FormatSize(total)}），等待接受…", ct);
 
                         var accepted = await WaitDecisionAsync(decision, ct);
+                        idle.CancelAfter(IdleTimeoutMs);
                         lock (Gate)
                         {
                             if (!ReferenceEquals(_offerDecision, decision) || ct.IsCancellationRequested) return;
@@ -477,14 +516,13 @@ public static class FileTransferService
                         }
                         if (!accepted)
                         {
-                            await WriteLineAsync(stream, "{\"t\":\"reject\"}", ct);
-                            lock (Gate) _busy = false;
-                            SetStatus("已拒绝接收");
+                            await WriteLineAsync(stream, "{\"t\":\"reject\"}", io);
+                            SetStatus("已拒绝接收", ct);
                             return;
                         }
 
-                        await WriteLineAsync(stream, "{\"t\":\"accept\"}", ct);
-                        SetStatus($"正在接收 {peerName} 的文件…");
+                        await WriteLineAsync(stream, "{\"t\":\"accept\"}", io);
+                        SetStatus($"正在接收 {peerName} 的文件…", ct);
 
                         var received = 0;
                         long got = 0;
@@ -493,14 +531,21 @@ public static class FileTransferService
 
                         while (true)
                         {
-                            var fileLine = await ReadLineAsync(stream, ct);
-                            if (fileLine is null) break;
+                            idle.CancelAfter(IdleTimeoutMs);
+                            var fileLine = await ReadLineAsync(input, io);
+                            if (fileLine is null) throw new EndOfStreamException("连接中断");
                             var fm = Deserialize(fileLine);
-                            if (fm?.t == "end") break;
-                            if (fm?.t != "file" || string.IsNullOrWhiteSpace(fm.name)) continue;
+                            if (fm?.t == "end")
+                            {
+                                if (received != files.Count || got != total)
+                                    throw new InvalidDataException("文件接收不完整");
+                                break;
+                            }
+                            if (fm?.t != "file" || string.IsNullOrWhiteSpace(fm.name) || received >= files.Count
+                                || fm.name != files[received].name || fm.total != files[received].size)
+                                throw new InvalidDataException("文件与已确认清单不符");
 
                             var size = fm.total;
-                            if (size < 0 || size > MaxFileSize) throw new InvalidDataException("文件过大");
                             var dest = UniquePath(target, SanitizeName(fm.name!));
 
                             partialPath = dest + "." + Guid.NewGuid().ToString("N") + ".part";
@@ -512,12 +557,13 @@ public static class FileTransferService
                                 while (left > 0)
                                 {
                                     var want = (int)Math.Min(buf.Length, left);
-                                    var read = await stream.ReadAsync(buf.AsMemory(0, want), ct);
+                                    idle.CancelAfter(IdleTimeoutMs);
+                                    var read = await input.ReadAsync(buf.AsMemory(0, want), io);
                                     if (read <= 0) throw new EndOfStreamException("连接中断");
-                                    await fs.WriteAsync(buf.AsMemory(0, read), ct);
+                                    await fs.WriteAsync(buf.AsMemory(0, read), io);
                                     left -= read;
                                     got += read;
-                                    SetProgress(total > 0 ? (double)got / total : 0);
+                                    SetProgress((double)got / total, ct);
                                 }
                             }
                             ct.ThrowIfCancellationRequested();
@@ -526,25 +572,17 @@ public static class FileTransferService
                             received++;
                         }
 
-                        await WriteLineAsync(stream, Serialize(new Msg { t = "done", n = received }), ct);
-                        lock (Gate) { _busy = false; _progress = 0; }
-                        SetStatus($"接收完成（{received} 个文件）→ {target}");
+                        await WriteLineAsync(stream, Serialize(new Msg { t = "done", n = received }), io);
+                        SetStatus($"接收完成（{received} 个文件）→ {target}", ct);
                         return;
                     }
                 }
             }
         }
-        catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            lock (Gate)
-            {
-                if (currentDecision is null || !ReferenceEquals(_offerDecision, currentDecision)) return;
-                _busy = false;
-                _progress = 0;
-                _pendingOffer = null;
-            }
-            SetStatus("接收中断：" + ex.Message);
+            if (currentDecision is not null && !ct.IsCancellationRequested)
+                SetStatus(ex is OperationCanceledException ? "接收超时，请重新传输" : "接收中断：" + ex.Message, ct);
         }
         finally
         {
@@ -553,11 +591,20 @@ public static class FileTransferService
                 try { File.Delete(partialPath); }
                 catch (Exception ex) { DebugLog.Write("删除临时接收文件失败：" + ex.Message); }
             }
-            lock (Gate)
+            if (currentDecision is not null)
             {
-                if (ReferenceEquals(_offerDecision, currentDecision)) _offerDecision = null;
+                lock (Gate)
+                {
+                    if (ReferenceEquals(_offerDecision, currentDecision))
+                    {
+                        _offerDecision = null;
+                        _pendingOffer = null;
+                        _busy = false;
+                        _progress = 0;
+                    }
+                }
+                Raise();
             }
-            Raise();
         }
     }
 
@@ -573,47 +620,28 @@ public static class FileTransferService
 
     // ---------------- 连接 ----------------
 
-    private static async Task<bool> EnsureConnectedAsync(Peer peer)
+    private static async Task<TcpClient> OpenConnectionAsync(Peer peer, CancellationToken lifetime)
     {
-        CancellationToken lifetime;
-        lock (Gate)
-        {
-            if (!IsRunning || _cts is null) return false;
-            if (_client is { Connected: true } && _clientStream is not null && _connectedPeer == peer) return true;
-            lifetime = _cts.Token;
-        }
-
-        TcpClient? client = null;
+        lifetime.ThrowIfCancellationRequested();
+        var client = new TcpClient { NoDelay = true };
         try
         {
-            client = new TcpClient { NoDelay = true };
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
             timeout.CancelAfter(TimeSpan.FromSeconds(6));
             var token = timeout.Token;
             await client.ConnectAsync(IPAddress.Parse(peer.Address), TcpPort, token);
             var stream = client.GetStream();
             await WriteLineAsync(stream, Serialize(new Msg { t = "hello", id = _deviceId, name = _deviceName }), token);
-            var reply = await ReadLineAsync(stream, token);
-            var msg = Deserialize(reply ?? "");
-            if (msg?.t != "welcome")
-            {
-                if (msg?.t == "busy") SetStatus("对方正在传输，请稍后再试");
-                return false;
-            }
-
-            lock (Gate)
-            {
-                if (lifetime.IsCancellationRequested || !IsRunning) return false;
-                _client?.Dispose();
-                _client = client;
-                _clientStream = stream;
-                _connectedPeer = peer;
-                client = null;
-                return true;
-            }
+            var msg = Deserialize(await ReadLineAsync(stream, token) ?? "");
+            if (msg?.t == "busy") throw new IOException("对方正在传输，请稍后再试");
+            if (msg?.t != "welcome") throw new IOException("未收到对方的连接确认");
+            return client;
         }
-        catch { return false; }
-        finally { client?.Dispose(); }
+        catch
+        {
+            client.Dispose();
+            throw;
+        }
     }
 
     // ---------------- 协议工具 ----------------
@@ -657,13 +685,11 @@ public static class FileTransferService
         var one = new byte[1];
         while (true)
         {
-            int n;
-            try { n = await s.ReadAsync(one, ct); }
-            catch { return null; }
-            if (n == 0) return buf.Count == 0 ? null : Encoding.UTF8.GetString(buf.ToArray());
+            var n = await s.ReadAsync(one, ct);
+            if (n == 0) return null;
             if (one[0] == (byte)'\n') return Encoding.UTF8.GetString(buf.ToArray());
             if (one[0] != (byte)'\r') buf.Add(one[0]);
-            if (buf.Count > 16384) return null;
+            if (buf.Count > MaxControlBytes) throw new InvalidDataException("控制消息过长");
         }
     }
 
@@ -698,18 +724,27 @@ public static class FileTransferService
         return folder;
     }
 
-    private static void SetStatus(string text)
+    private static void SetStatus(string text, CancellationToken token = default)
     {
-        lock (Gate) _status = text;
+        lock (Gate)
+        {
+            if (token.IsCancellationRequested) return;
+            _status = text;
+        }
+        DebugLog.Write("[文件传输] " + text.Split('→', 2)[0]);
         Raise();
     }
 
     private static long _lastProgressTick;
 
     /// <summary>更新进度并按 120ms 节流通知界面（传输时每 64KB 一次，不能每次都重绘）</summary>
-    private static void SetProgress(double value)
+    private static void SetProgress(double value, CancellationToken token)
     {
-        lock (Gate) _progress = value;
+        lock (Gate)
+        {
+            if (token.IsCancellationRequested) return;
+            _progress = value;
+        }
         var now = Environment.TickCount64;
         if (now - Interlocked.Read(ref _lastProgressTick) < 120) return;
         Interlocked.Exchange(ref _lastProgressTick, now);

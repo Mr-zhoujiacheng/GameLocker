@@ -13,7 +13,7 @@
     <EnableMsixTooling>false</EnableMsixTooling>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>GameLocker</AssemblyName>
-    <Version>3.7.4</Version>
+    <Version>3.7.5</Version>
     <ApplicationIcon>Assets\GameLocker.ico</ApplicationIcon>
     <NoWarn>$(NoWarn);CA1416</NoWarn>
     <!-- dotnet CLI 构建时指向 VS BuildTools 的 AppxPackage 任务目录（生成 PRI 所需） -->
@@ -76,6 +76,7 @@
     <EmbeddedResource Include="Resources\UiSoundError.wav" />
     <!-- 与固定 OptiScaler ABI 匹配的可选中文件（许可和源信息随包） -->
     <None Update="Resources\OptiScalerZhCN\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Resources\OptiScalerLive\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- 屏幕键盘的中文拼音字典（音节 → 常用字，按频次排序） -->
     <EmbeddedResource Include="Resources\pinyin.tsv" />
     <!-- 屏幕键盘的双字词表（拼音 → 词语，按词频排序），用于提高两字词联想准确度 -->

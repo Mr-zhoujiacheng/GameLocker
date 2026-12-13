@@ -154,7 +154,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         RegisterStaticNavItem(ClawAuthorize, NavItemKind.SubtleButton, AuthorizeClaw);
         RegisterStaticNavItem(DeviceKeyRow, NavItemKind.InlineRow, ToggleDeviceKey);
         ToolTipService.SetToolTip(DeviceKeyRow, MsiClawButton.Supported
-            ? "接管左侧 Claw 键，暂时停止 MSI Center M 后台。关闭后恢复原厂功能和已录制的组合键。"
+            ? "接管左侧 Claw 键时关闭 MSI Center M，暂停微星快捷设置。关闭接管后恢复原厂功能和已录制的组合键。"
             : "当前设备暂不支持专用按键");
 
         _captureTimer.Tick += (_, _) => EndCapture("录制超时，原组合键已保留。");
@@ -2076,7 +2076,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         _gamepadConflict = false;
         GamepadHintText.Text = !enabled ? "开启游戏卡包后生效" : state switch
             {
-                MsiClawButton.State.Listening => "已接管左侧 Claw 键，按一次呼出或收起",
+                MsiClawButton.State.Listening => "已接管左侧 Claw 键，原厂按键后台已停用",
                 MsiClawButton.State.Denied => "需要管理员授权才能接管 Claw 键",
                 MsiClawButton.State.Failed => "接管失败，请检查 MSI Center M 后重试",
                 MsiClawButton.State.Missing => "未找到 MSI_Event，请检查微星驱动",
@@ -2105,8 +2105,8 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
             var dialog = GameLibraryPage.CreateWarningDialog(XamlRoot,
                 title: "接管左侧 Claw 键？",
                 subtitle: "用设备专用按键呼出或收起游戏卡包",
-                message: "开启后需要管理员授权。GameLocker 会暂时停止 MSI Center M 的按键后台，右侧快捷设置和原厂性能模式切换也可能暂时不可用。",
-                detailNote: "关闭此开关、关闭游戏卡包功能或退出 GameLocker 时，会尝试恢复原来运行的组件。若恢复失败，请重启设备。下次启动可能再次请求管理员授权。",
+                message: "需要管理员授权。请先保存微星设置。接管期间将关闭 MSI Center M，暂停原厂按键后台和微星快捷设置扩展，右侧快捷设置和性能模式切换可能不可用。",
+                detailNote: "关闭接管、关闭游戏卡包或退出 GameLocker 后，会解除限制，尝试恢复原先运行的任务和服务。此前打开的微星窗口需手动重开。若恢复失败，请重启设备。",
                 badgeText: "可能影响原厂快捷设置",
                 primary: "确认接管",
                 onChoice: HandlePauseChoice);
@@ -2176,7 +2176,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
             var dialog = GameLibraryPage.CreateWarningDialog(XamlRoot,
                 title: "开启游戏暂停？",
                 subtitle: "适用于所有识别到的游戏，包括未入库的游戏",
-                message: "呼出主页或卡包时，游戏进程会暂时挂起。收起面板或切换窗口后，游戏会自动恢复。",
+                message: "呼出主页或卡包时，游戏会暂停。收起面板或切换窗口仍会保持暂停，点击「恢复游戏」才会继续。",
                 detailNote: "请先保存进度。软件无法区分单机和联网模式。玩联网或带反作弊的游戏前，请关闭此功能，以免游戏无响应、断线或触发反作弊限制。",
                 badgeText: "仅建议离线单机使用",
                 primary: "确认开启",

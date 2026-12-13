@@ -31,6 +31,8 @@ public sealed partial class PixelMascot : UserControl
 
     private const long DrowsyDurationMs = 1850;
     private const long WakeDurationMs = 640;
+    private const long SingleBlinkDurationMs = 240;
+    private const long DoubleBlinkDurationMs = 510;
     private const double HeadphonesTransitionSec = 0.62;
 
     private readonly WriteableBitmap _tailSurface = new(CanvasSize, CanvasSize);
@@ -41,6 +43,8 @@ public sealed partial class PixelMascot : UserControl
     private readonly WriteableBitmap _overlaySurface = new(CanvasSize, CanvasSize);
     private readonly WriteableBitmap _hudSurface = new(CanvasSize, CanvasSize);
 
+    // 复用持久 GDI+ 画布，避免 60fps 眨眼期间每帧分配释放 320×320 Bitmap 导致掉帧卡顿
+    private readonly Bitmap _overlayBitmap = new(CanvasSize, CanvasSize, PixelFormat.Format32bppArgb);
     private readonly byte[] _overlayPremulBuf = new byte[CanvasSize * CanvasSize * 4];
     private readonly byte[] _hudPremulBuf = new byte[CanvasSize * CanvasSize * 4];
     private readonly DispatcherTimer _timer = new();
@@ -316,8 +320,21 @@ public sealed partial class PixelMascot : UserControl
         }
 
         UpdateArticulatedMotion(now, dt);
+        UpdateTimerInterval();
         RenderOverlay(now, force: false);
         RenderLongPressHud(now);
+    }
+
+    private bool NeedsHighFpsOverlay() =>
+        _returnAt.HasValue
+        || Math.Abs(_headphonesProgress - _headphonesTarget) > 0.001
+        || _pose is PoseBlink or PoseWink or PoseDrowsy or PoseWake or PoseHappy or PoseTilt;
+
+    private void UpdateTimerInterval()
+    {
+        var desired = TimeSpan.FromMilliseconds(NeedsHighFpsOverlay() ? 16 : 28);
+        if (_timer.Interval != desired)
+            _timer.Interval = desired;
     }
 
     private void StartIdle(long now)
@@ -335,7 +352,7 @@ public sealed partial class PixelMascot : UserControl
         if (roll < 0.34)
         {
             _doubleBlink = _rng.NextDouble() < 0.35;
-            StartPose(PoseBlink, now, _doubleBlink ? 460 : 220);
+            StartPose(PoseBlink, now, _doubleBlink ? DoubleBlinkDurationMs : SingleBlinkDurationMs);
         }
         else if (roll < 0.54)
         {
@@ -370,8 +387,9 @@ public sealed partial class PixelMascot : UserControl
 
     /// <summary>
     /// 分关节驱动：
-    /// - 坐姿摇晃/呼吸/点头/听歌律动只作用在 UpperBodyHost（围绕腰部支点），臀裙底座稳稳坐住；
-    /// - 猫尾独立摆动；左右小腿仅在惬意踢腿/开心/听歌/被拖拽时围绕膝盖独立轻踢。
+    /// - 坐姿摇晃/呼吸/点头/听歌律动只作用在 UpperBodyHost（围绕坐姿髋部支点旋转与弹性伸缩，不做上下位移脱离）；
+    /// - 猫尾独立摆动；左右小腿藏于裙摆背后，在惬意踢腿/开心/听歌/被拖拽时围绕膝盖独立轻踢；
+    /// - 跳跃/弹跳通过 WholeHost 整体位移，保证上下图层始终严丝合缝。
     /// </summary>
     private void UpdateArticulatedMotion(long now, double dt)
     {
@@ -382,58 +400,57 @@ public sealed partial class PixelMascot : UserControl
         double targetTailRot = 0, targetLeftLeg = 0, targetRightLeg = 0;
         double targetWholeTy = 0, targetWholeRot = 0;
 
-        // 耳机戴上/摘下瞬间的小幅点头迎合
+        // 耳机戴上/摘下瞬间的弹性微压迎合（通过围绕坐姿支点的压缩伸缩表现，避免上下图层位移脱离）
         double hpMid = Math.Sin(Math.Clamp(_headphonesProgress, 0, 1) * Math.PI);
-        double hpFitDip = hpMid * (_headphonesTarget > 0.5 ? 2.2 : -1.2);
+        double hpFitSquash = hpMid * (_headphonesTarget > 0.5 ? -0.026 : 0.018);
         double hpListening = Math.Clamp((_headphonesProgress - 0.55) / 0.45, 0, 1);
 
         if (_pose == PoseDrowsy)
         {
             // 困倦入睡过渡：先缓缓点头下垂 -> 迷糊惊醒抬一下头 -> 彻底歪头合眼入睡
             double p = Math.Clamp(poseT / (DrowsyDurationMs / 1000.0), 0, 1);
+            double droop;
             if (p < 0.42)
             {
                 double k = EaseInOut(p / 0.42);
-                targetBodyRot = 5.2 * k;
-                targetBodyTy = 1.4 * k;
+                targetBodyRot = 4.6 * k;
+                droop = 0.65 * k;
             }
             else if (p < 0.58)
             {
                 double k = EaseOut((p - 0.42) / 0.16);
-                targetBodyRot = 5.2 - 3.4 * k;
-                targetBodyTy = 1.4 - 1.2 * k;
+                targetBodyRot = 4.6 - 3.0 * k;
+                droop = 0.65 - 0.55 * k;
             }
             else
             {
                 double k = EaseInOut((p - 0.58) / 0.42);
-                targetBodyRot = 1.8 + 5.2 * k;
-                targetBodyTy = 0.2 + 2.0 * k;
+                targetBodyRot = 1.6 + 4.4 * k;
+                droop = 0.10 + 0.90 * k;
             }
             double breath = Math.Sin(t * 1.55);
-            targetBodySy = 1.0 + 0.018 * breath;
-            targetBodySx = 1.0 - 0.008 * breath;
+            targetBodySy = 1.0 - 0.026 * droop + 0.018 * breath;
+            targetBodySx = 1.0 + 0.012 * droop - 0.008 * breath;
             targetTailRot = Math.Sin(t * 1.1) * 2.5 * (1.0 - p);
         }
         else if (_pose == PoseSleep)
         {
             // 熟睡态：深呼吸 + 上半身惬意轻歪，尾巴与双腿安静放松
             double breath = Math.Sin(t * 1.35);
-            targetBodyRot = 7.0 + Math.Sin(t * 0.72) * 0.9;
-            targetBodyTy = 2.2 + 0.5 * breath;
-            targetBodySy = 1.0 + 0.024 * breath;
-            targetBodySx = 1.0 - 0.011 * breath;
+            targetBodyRot = 6.0 + Math.Sin(t * 0.72) * 0.8;
+            targetBodySy = 0.974 + 0.024 * breath;
+            targetBodySx = 1.012 - 0.011 * breath;
             targetTailRot = -3.0 + Math.Sin(t * 0.7) * 0.8;
         }
         else if (_pose == PoseWake)
         {
-            // 醒来过渡：轻跳伸懒腰 + 上半身回正 + 尾巴轻翘
+            // 醒来过渡：整体轻跳伸懒腰 + 上半身回正 + 尾巴轻翘
             double p = Math.Clamp(poseT / (WakeDurationMs / 1000.0), 0, 1);
             double pop = Math.Sin(p * Math.PI);
-            targetBodyRot = (1.0 - EaseOut(p)) * 4.0 - Math.Sin(p * Math.PI) * 2.5;
-            targetBodySy = 1.0 + 0.055 * pop;
-            targetBodySx = 1.0 - 0.025 * pop;
-            targetBodyTy = -3.2 * pop;
-            targetWholeTy = -3.0 * pop;
+            targetBodyRot = (1.0 - EaseOut(p)) * 3.5 - Math.Sin(p * Math.PI) * 2.0;
+            targetBodySy = 1.0 + 0.050 * pop;
+            targetBodySx = 1.0 - 0.024 * pop;
+            targetWholeTy = -4.2 * pop;
             targetTailRot = 9.0 * pop;
             targetLeftLeg = -5.5 * pop;
             targetRightLeg = 5.5 * pop;
@@ -441,47 +458,46 @@ public sealed partial class PixelMascot : UserControl
         else if (_pose == PoseDrag)
         {
             // 被拎着横拖时：身体随速度倾斜，双脚惊慌轻晃
-            targetBodyRot = Math.Clamp(_dragTiltAngle * 0.85, -13.0, 13.0) + Math.Sin(t * 20.0) * 1.8;
+            targetBodyRot = Math.Clamp(_dragTiltAngle * 0.72, -10.5, 10.5) + Math.Sin(t * 20.0) * 1.5;
             targetWholeRot = Math.Clamp(_dragTiltAngle * 0.25, -4.5, 4.5);
             targetWholeTy = -2.2 + Math.Sin(t * 16.0) * 1.1;
-            targetBodySy = 1.03;
-            targetBodySx = 0.975;
+            targetBodySy = 1.028;
+            targetBodySx = 0.978;
             targetTailRot = -Math.Clamp(_dragTiltAngle * 1.1, -16, 16) + Math.Sin(t * 18.0) * 5.0;
-            targetLeftLeg = Math.Sin(t * 17.0) * 9.5;
-            targetRightLeg = -Math.Sin(t * 17.0) * 9.5;
+            targetLeftLeg = Math.Sin(t * 17.0) * 9.0;
+            targetRightLeg = -Math.Sin(t * 17.0) * 9.0;
         }
         else if (_pose == PoseHappy)
         {
-            // 开心：上半身轻快摇摆 + 轻弹跳 + 尾巴欢快甩动 + 双腿开心轻踢
+            // 开心：整体轻弹跳 + 轻快摇摆 + 尾巴欢快甩动 + 双腿开心轻踢
             double env = Math.Max(0, 1.0 - poseT / 1.38);
             double bounce = Math.Abs(Math.Sin(poseT * Math.PI * 2.5));
             targetWholeTy = -5.5 * bounce * env;
-            targetBodyTy = -2.0 * bounce * env;
-            targetBodySy = 1.0 + 0.042 * bounce * env;
-            targetBodySx = 1.0 - 0.022 * bounce * env;
-            targetBodyRot = Math.Sin(poseT * Math.PI * 3.0) * 4.5 * env;
-            targetTailRot = Math.Sin(poseT * 15.0) * 13.0 * env;
-            targetLeftLeg = Math.Sin(poseT * 11.0) * 8.5 * env;
-            targetRightLeg = -Math.Sin(poseT * 11.0) * 8.5 * env;
+            targetBodySy = 1.0 + 0.040 * bounce * env;
+            targetBodySx = 1.0 - 0.020 * bounce * env;
+            targetBodyRot = Math.Sin(poseT * Math.PI * 3.0) * 3.8 * env;
+            targetTailRot = Math.Sin(poseT * 15.0) * 12.0 * env;
+            targetLeftLeg = Math.Sin(poseT * 11.0) * 8.0 * env;
+            targetRightLeg = -Math.Sin(poseT * 11.0) * 8.0 * env;
         }
         else if (_pose == PoseAngry)
         {
             // 生气：上半身鼓气微抖 + 尾巴僵硬急甩，坐姿不动
             double env = Math.Max(0, 1.0 - poseT / 1.4);
-            targetBodyRot = Math.Sin(poseT * 34.0) * 3.8 * env;
-            targetBodySy = 1.03;
-            targetBodySx = 1.022;
-            targetTailRot = Math.Sin(poseT * 24.0) * 14.0 * env;
+            targetBodyRot = Math.Sin(poseT * 34.0) * 3.2 * env;
+            targetBodySy = 1.026;
+            targetBodySx = 1.020;
+            targetTailRot = Math.Sin(poseT * 24.0) * 13.0 * env;
         }
         else if (_pose == PoseTilt)
         {
-            // 歪头卖萌：仅上半身歪向一侧停留再回正，腿稳稳坐着
+            // 歪头卖萌：围绕坐姿支点轻歪停留再回正，双腿稳稳垂落
             double p = Math.Clamp(poseT / 1.65, 0, 1);
             double hold = Math.Sin(p * Math.PI);
             double eased = Math.Pow(hold, 0.65);
-            targetBodyRot = _tiltDirection * 6.8 * eased;
-            targetBodyTy = 0.8 * eased;
-            targetBodySy = 1.0 + 0.015 * Math.Sin(t * 2.4);
+            targetBodyRot = _tiltDirection * 5.8 * eased;
+            targetBodySy = 1.0 - 0.012 * eased + 0.015 * Math.Sin(t * 2.4);
+            targetBodySx = 1.0 + 0.006 * eased;
             targetTailRot = Math.Sin(t * 3.2) * 7.0;
         }
         else if (_pose == PoseKick)
@@ -489,33 +505,33 @@ public sealed partial class PixelMascot : UserControl
             // 惬意踢腿：上半身微微轻晃，左右小腿交替自然晃踢，尾巴轻摆
             double p = Math.Clamp(poseT / 1.75, 0, 1);
             double env = Math.Sin(p * Math.PI);
-            targetBodyRot = Math.Sin(t * 2.6) * 2.4;
+            targetBodyRot = Math.Sin(t * 2.6) * 2.0;
             targetBodySy = 1.0 + 0.016 * Math.Sin(t * 2.4);
-            targetTailRot = Math.Sin(t * 4.8) * 9.5;
-            targetLeftLeg = Math.Sin(poseT * 9.2) * 8.5 * env;
-            targetRightLeg = -Math.Sin(poseT * 9.2) * 8.5 * env;
+            targetTailRot = Math.Sin(t * 4.8) * 9.0;
+            targetLeftLeg = Math.Sin(poseT * 9.2) * 8.0 * env;
+            targetRightLeg = -Math.Sin(poseT * 9.2) * 8.0 * env;
         }
         else
         {
-            // 日常待机 / 听歌律动（只晃动上半身，坐姿下盘稳稳贴边）
+            // 日常待机 / 听歌律动（围绕坐姿髋部支点摇摆与弹性踩点伸缩，零上下图层脱离）
             if (hpListening > 0.05)
             {
                 double beat = Math.Sin(t * 6.2);
                 double beatAbs = Math.Abs(beat);
-                targetBodyRot = beat * 4.2 * hpListening + Math.Sin(t * 1.2) * 1.5 * (1.0 - hpListening);
-                targetBodyTy = -1.8 * beatAbs * hpListening;
-                targetBodySy = 1.0 + 0.022 * beatAbs * hpListening + 0.014 * Math.Sin(t * 2.2) * (1.0 - hpListening);
-                targetBodySx = 1.0 - 0.010 * beatAbs * hpListening;
-                targetTailRot = Math.Sin(t * 6.2 + 0.6) * 11.0 * hpListening;
-                targetLeftLeg = Math.Sin(t * 6.2) * 6.2 * hpListening;
-                targetRightLeg = -Math.Sin(t * 6.2) * 6.2 * hpListening;
+                double groove = (beatAbs - 0.35) * hpListening;
+                targetBodyRot = beat * 3.8 * hpListening + Math.Sin(t * 1.2) * 1.3 * (1.0 - hpListening);
+                targetBodySy = 1.0 + 0.032 * groove + 0.014 * Math.Sin(t * 2.2) * (1.0 - hpListening);
+                targetBodySx = 1.0 - 0.016 * groove - 0.006 * Math.Sin(t * 2.2) * (1.0 - hpListening);
+                targetTailRot = Math.Sin(t * 6.2 + 0.6) * 10.5 * hpListening;
+                targetLeftLeg = Math.Sin(t * 6.2) * 6.0 * hpListening;
+                targetRightLeg = -Math.Sin(t * 6.2) * 6.0 * hpListening;
             }
             else
             {
                 double breath = Math.Sin(t * 2.2);
                 targetBodySy = 1.0 + 0.016 * breath;
                 targetBodySx = 1.0 - 0.007 * breath;
-                targetBodyRot = Math.Sin(t * 1.15) * 2.1 + Math.Sin(t * 2.3) * 0.55;
+                targetBodyRot = Math.Sin(t * 1.15) * 1.8 + Math.Sin(t * 2.3) * 0.45;
                 // 尾巴间歇性优雅摆动（每 9 秒摆 6 秒、歇 3 秒，更有活人感）
                 double tailPhase = (t % 9.0) / 9.0;
                 double tailAmp = tailPhase < 0.68 ? Math.Sin(tailPhase / 0.68 * Math.PI) : 0.18;
@@ -523,9 +539,9 @@ public sealed partial class PixelMascot : UserControl
             }
 
             if (_pose == PoseWink)
-                targetBodyRot += -3.5 * Math.Sin(Math.Clamp(poseT / 1.05, 0, 1) * Math.PI);
+                targetBodyRot += -3.0 * Math.Sin(Math.Clamp(poseT / 1.05, 0, 1) * Math.PI);
             else if (_pose == PoseBlush)
-                targetBodyRot += Math.Sin(poseT * 9.0) * 2.0;
+                targetBodyRot += Math.Sin(poseT * 9.0) * 1.8;
         }
 
         // 长按 2 秒蓄力时的轻柔呼吸微抬反馈
@@ -537,7 +553,8 @@ public sealed partial class PixelMascot : UserControl
             targetBodyRot *= (1.0 - 0.65 * holdP);
         }
 
-        targetBodyTy += hpFitDip;
+        targetBodySy += hpFitSquash;
+        targetBodySx -= hpFitSquash * 0.5;
 
         // 指数阻尼插值：所有动作切换丝滑衔接，彻底告别生硬瞬跳
         double kFast = 1.0 - Math.Exp(-dt * 14.0);
@@ -563,7 +580,7 @@ public sealed partial class PixelMascot : UserControl
         UpperBodyTransform.ScaleY = _smoothBodySy;
 
         WholeTransform.TranslateY = _smoothWholeTy;
-        WholeTransform.Rotation = _isArticulated ? _smoothWholeRot : _smoothWholeRot;
+        WholeTransform.Rotation = _smoothWholeRot;
 
         if (_isArticulated)
         {
@@ -599,7 +616,8 @@ public sealed partial class PixelMascot : UserControl
             return;
         }
 
-        if (!force && _lastOverlayStateHash == stateHash && now - _lastOverlayRenderAt < 38)
+        bool highFps = NeedsHighFpsOverlay();
+        if (!force && !highFps && _lastOverlayStateHash == stateHash && now - _lastOverlayRenderAt < 28)
             return;
         _lastOverlayRenderAt = now;
         _lastOverlayStateHash = stateHash;
@@ -607,8 +625,7 @@ public sealed partial class PixelMascot : UserControl
         double t = (now - _startedAt) / 1000.0;
         double poseT = (now - _poseStartedAt) / 1000.0;
 
-        using var bmp = new Bitmap(CanvasSize, CanvasSize, PixelFormat.Format32bppArgb);
-        using (var g = Graphics.FromImage(bmp))
+        using (var g = Graphics.FromImage(_overlayBitmap))
         {
             g.Clear(Color.Transparent);
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -622,14 +639,14 @@ public sealed partial class PixelMascot : UserControl
             if (_headphonesProgress > 0.005)
                 DrawHeadphonesWithTransition(g, t, _headphonesProgress);
 
-            // 3) 像素对齐实时表情（含困倦半闭眼渐变与双眨眼）
+            // 3) 60fps 连续眼睑过渡表情（自然眨眼 / 双眨眼 / 眨眼卖萌 / 困倦半闭眼 / 听歌笑眼）
             DrawCalibratedExpressions(g, t, poseT);
 
             // 4) 情绪粒子（爱心、星光、Zzz、醒来叹号、生气井字、惊慌汗滴）
             DrawReactionParticles(g, t, poseT);
         }
 
-        CopyBitmapToWriteableBitmapPremul(bmp, _overlaySurface, _overlayPremulBuf);
+        CopyBitmapToWriteableBitmapPremul(_overlayBitmap, _overlaySurface, _overlayPremulBuf);
     }
 
     private void RenderLongPressHud(long now)
@@ -682,19 +699,31 @@ public sealed partial class PixelMascot : UserControl
 
     private void DrawCalibratedExpressions(Graphics g, double t, double poseT)
     {
-        var skin = Color.FromArgb(255, 255, 238, 227);
-        var lashColor = Color.FromArgb(255, 76, 46, 72);
-        const float lx = 126f, rx = 175f, ey = 112f;
+        var skin = Color.FromArgb(255, 253, 236, 222);
+        var lashColor = Color.FromArgb(255, 72, 40, 52);
+        const float lx = 126.8f, rx = 175.2f, ey = 112.5f;
 
         if (_pose == PoseBlink)
         {
-            double cycle = _doubleBlink ? (poseT % 0.23) / 0.23 : poseT / 0.22;
-            if (cycle is > 0.14 and < 0.86)
+            float closure;
+            if (_doubleBlink)
             {
-                CoverEyeWithSkin(g, lx, ey, skin);
-                CoverEyeWithSkin(g, rx, ey, skin);
-                DrawClosedLash(g, lx, ey + 2f, lashColor, smiling: false);
-                DrawClosedLash(g, rx, ey + 2f, lashColor, smiling: false);
+                if (poseT <= 0.22)
+                    closure = EvaluateBlinkClosure(poseT / 0.22);
+                else if (poseT < 0.275)
+                    closure = 0f;
+                else
+                    closure = EvaluateBlinkClosure((poseT - 0.275) / 0.235);
+            }
+            else
+            {
+                closure = EvaluateBlinkClosure(poseT / (SingleBlinkDurationMs / 1000.0));
+            }
+
+            if (closure > 0.015f)
+            {
+                DrawAnimatedEye(g, lx, ey, isLeft: true, closure, smiling: false);
+                DrawAnimatedEye(g, rx, ey, isLeft: false, closure, smiling: false);
             }
         }
         else if (_pose == PoseDrowsy)
@@ -706,50 +735,56 @@ public sealed partial class PixelMascot : UserControl
             else if (p < 0.58) droop = (float)(0.62 - 0.36 * EaseOut((p - 0.42) / 0.16));
             else droop = (float)(0.26 + 0.74 * EaseInOut((p - 0.58) / 0.42));
 
-            if (droop >= 0.92f)
+            if (droop > 0.015f)
             {
-                CoverEyeWithSkin(g, lx, ey, skin);
-                CoverEyeWithSkin(g, rx, ey, skin);
-                DrawClosedLash(g, lx, ey + 3f, lashColor, smiling: false);
-                DrawClosedLash(g, rx, ey + 3f, lashColor, smiling: false);
-            }
-            else if (droop > 0.05f)
-            {
-                DrawDroopingEyelid(g, lx, ey, droop, skin, lashColor);
-                DrawDroopingEyelid(g, rx, ey, droop, skin, lashColor);
+                DrawAnimatedEye(g, lx, ey, isLeft: true, droop, smiling: false);
+                DrawAnimatedEye(g, rx, ey, isLeft: false, droop, smiling: false);
             }
         }
         else if (_pose == PoseSleep)
         {
-            CoverEyeWithSkin(g, lx, ey, skin);
-            CoverEyeWithSkin(g, rx, ey, skin);
-            DrawClosedLash(g, lx, ey + 3f, lashColor, smiling: false);
-            DrawClosedLash(g, rx, ey + 3f, lashColor, smiling: false);
+            DrawAnimatedEye(g, lx, ey, isLeft: true, 1.0f, smiling: false);
+            DrawAnimatedEye(g, rx, ey, isLeft: false, 1.0f, smiling: false);
         }
         else if (_pose == PoseWake)
         {
-            // 醒来瞬间眼皮从闭着迅速睁开
+            // 醒来瞬间眼皮从闭着丝滑睁开
             double p = Math.Clamp(poseT / (WakeDurationMs / 1000.0), 0, 1);
-            if (p < 0.25)
+            if (p < 0.30)
             {
-                float droop = (float)(1.0 - p / 0.25);
-                DrawDroopingEyelid(g, lx, ey, droop, skin, lashColor);
-                DrawDroopingEyelid(g, rx, ey, droop, skin, lashColor);
+                float droop = (float)(1.0 - EaseOut(p / 0.30));
+                DrawAnimatedEye(g, lx, ey, isLeft: true, droop, smiling: false);
+                DrawAnimatedEye(g, rx, ey, isLeft: false, droop, smiling: false);
             }
         }
-        else if (_pose == PoseHappy || (_headphonesProgress > 0.72 && _pose is PoseIdle or PoseKick))
+        else if (_pose == PoseHappy)
         {
-            CoverEyeWithSkin(g, lx, ey, skin);
-            CoverEyeWithSkin(g, rx, ey, skin);
-            DrawClosedLash(g, lx, ey + 1f, lashColor, smiling: true);
-            DrawClosedLash(g, rx, ey + 1f, lashColor, smiling: true);
-            DrawBlushBoost(g, 110);
+            double dur = Math.Max(0.4, (_poseEndsAt - _poseStartedAt) / 1000.0);
+            float closure = EvaluateHoldClosure(poseT, dur, closeSec: 0.11, openSec: 0.16);
+            if (closure > 0.015f)
+            {
+                DrawAnimatedEye(g, lx, ey, isLeft: true, closure, smiling: true);
+                DrawAnimatedEye(g, rx, ey, isLeft: false, closure, smiling: true);
+            }
+            DrawBlushBoost(g, (int)Math.Round(110 * Math.Clamp(closure * 1.15f, 0f, 1f)));
+        }
+        else if (_headphonesProgress > 0.60 && _pose is PoseIdle or PoseKick)
+        {
+            float smileP = (float)EaseInOut(Math.Clamp((_headphonesProgress - 0.60) / 0.32, 0, 1));
+            if (smileP > 0.015f)
+            {
+                DrawAnimatedEye(g, lx, ey, isLeft: true, smileP, smiling: true);
+                DrawAnimatedEye(g, rx, ey, isLeft: false, smileP, smiling: true);
+            }
+            DrawBlushBoost(g, (int)Math.Round(105 * smileP));
         }
         else if (_pose == PoseWink)
         {
-            CoverEyeWithSkin(g, lx, ey, skin);
-            DrawClosedLash(g, lx, ey + 1f, lashColor, smiling: true);
-            DrawBlushBoost(g, 75);
+            double dur = Math.Max(0.4, (_poseEndsAt - _poseStartedAt) / 1000.0);
+            float closure = EvaluateHoldClosure(poseT, dur, closeSec: 0.12, openSec: 0.17);
+            if (closure > 0.015f)
+                DrawAnimatedEye(g, lx, ey, isLeft: true, closure, smiling: true);
+            DrawBlushBoost(g, (int)Math.Round(75 * closure));
         }
         else if (_pose == PoseBlush)
         {
@@ -771,28 +806,186 @@ public sealed partial class PixelMascot : UserControl
             DrawChevronEye(g, rx, ey + 1f, lashColor, pointRight: false);
             DrawBlushBoost(g, 130);
         }
-        else if (_pose == PoseTilt && poseT is > 0.55 and < 0.75)
+        else if (_pose == PoseTilt && poseT is > 0.52 and < 0.78)
         {
-            // 歪头中途顺带眨一下眼，更生动
-            CoverEyeWithSkin(g, lx, ey, skin);
-            CoverEyeWithSkin(g, rx, ey, skin);
-            DrawClosedLash(g, lx, ey + 2f, lashColor, smiling: false);
-            DrawClosedLash(g, rx, ey + 2f, lashColor, smiling: false);
+            // 歪头中途顺带丝滑眨一下眼
+            float closure = EvaluateBlinkClosure((poseT - 0.52) / 0.25);
+            if (closure > 0.015f)
+            {
+                DrawAnimatedEye(g, lx, ey, isLeft: true, closure, smiling: false);
+                DrawAnimatedEye(g, rx, ey, isLeft: false, closure, smiling: false);
+            }
         }
     }
 
-    private static void DrawDroopingEyelid(Graphics g, float cx, float cy, float droop, Color skin, Color lashColor)
+    /// <summary>
+    /// 真实非对称眨眼曲线：快合（30%）→ 极短闭眼停顿（14%）→ 柔和缓出睁开（56%）。
+    /// </summary>
+    private static float EvaluateBlinkClosure(double progress)
     {
-        float h = Math.Clamp(droop, 0f, 1f) * 23f;
-        var coverRect = new RectangleF(cx - 16.5f, cy - 11.5f, 33f, h + 3f);
-        using (var brush = new SolidBrush(skin))
-            g.FillRectangle(brush, coverRect);
+        if (progress is <= 0 or >= 1) return 0f;
+        if (progress < 0.30)
+        {
+            double u = progress / 0.30;
+            return (float)Math.Pow(u, 1.45);
+        }
+        if (progress < 0.44)
+            return 1f;
 
-        float lashY = cy - 10.5f + h;
-        using var pen = new Pen(lashColor, 2.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-        using var path = new GraphicsPath();
-        path.AddBezier(cx - 12.5f, lashY - 1f, cx - 5f, lashY + 2.5f, cx + 5f, lashY + 2.5f, cx + 12.5f, lashY - 1f);
-        g.DrawPath(pen, path);
+        double openU = (progress - 0.44) / 0.56;
+        return (float)(1.0 - EaseOut(openU));
+    }
+
+    private static float EvaluateHoldClosure(double poseT, double totalSec, double closeSec, double openSec)
+    {
+        if (poseT <= 0 || poseT >= totalSec) return 0f;
+        if (poseT < closeSec) return (float)EaseOut(poseT / closeSec);
+        if (poseT > totalSec - openSec) return (float)(1.0 - EaseInOut((poseT - (totalSec - openSec)) / openSec));
+        return 1f;
+    }
+
+    /// <summary>
+    /// 贴合眼眶轮廓的连续眼睑渲染器：支持 0→1 任意闭合度，上眼睑自然下压、下眼睑微抬闭合，
+    /// 完整遮盖原图上睫毛与外眼角的同时不误伤刘海与眉毛。
+    /// </summary>
+    private static void DrawAnimatedEye(Graphics g, float cx, float cy, bool isLeft, float closure, bool smiling)
+    {
+        closure = Math.Clamp(closure, 0f, 1f);
+        if (closure <= 0.015f) return;
+
+        static float Lerp(float a, float b, float t) => a + (b - a) * t;
+
+        float dir = isLeft ? -1f : 1f;
+        float outerX = cx + dir * 19.5f;
+        float innerX = cx - dir * 13.2f;
+        float topY = cy - 14.2f;
+        float botY = cy + 13.2f;
+
+        float meetCenterY = smiling ? (cy - 3.4f) : (cy + 3.8f);
+        float meetOuterY = smiling ? (cy + 2.2f) : (cy + 0.6f);
+        float meetInnerY = smiling ? (cy + 2.2f) : (cy + 1.2f);
+
+        float openTopCenterY = cy - 10.6f;
+        float openTopOuterY = cy - 1.5f;
+        float openTopInnerY = cy - 5.5f;
+
+        float uOuterY = Lerp(openTopOuterY, meetOuterY, closure);
+        float uInnerY = Lerp(openTopInnerY, meetInnerY, closure);
+        float uMidY = Lerp(openTopCenterY, meetCenterY, closure);
+
+        float lowerT = Math.Clamp((closure - 0.10f) / 0.90f, 0f, 1f);
+        float lMidY = Lerp(botY, meetCenterY, lowerT);
+        float lOuterY = Lerp(botY - 3.5f, meetOuterY, lowerT);
+        float lInnerY = Lerp(botY - 3.2f, meetInnerY, lowerT);
+
+        float p0x = cx + dir * 15.8f;
+        float p3x = cx - dir * 11.2f;
+        float c1x = Lerp(p0x, p3x, 0.30f);
+        float c2x = Lerp(p0x, p3x, 0.72f);
+
+        float uCtrlAvg = (uMidY - 0.125f * (uOuterY + uInnerY)) / 0.75f;
+        float lCtrlAvg = (lMidY - 0.125f * (lOuterY + lInnerY)) / 0.75f;
+
+        var skinTop = Color.FromArgb(255, 253, 236, 222);
+        var skinMid = Color.FromArgb(255, 254, 236, 223);
+        var skinBot = Color.FromArgb(255, 253, 225, 214);
+        var lashColor = Color.FromArgb(255, 72, 40, 52);
+        var creaseColor = Color.FromArgb((int)(48 * closure), 172, 122, 114);
+
+        using (var socketPath = new GraphicsPath())
+        {
+            socketPath.AddBezier(
+                outerX, cy - 1.0f,
+                Lerp(outerX, innerX, 0.24f), topY - 4.4f,
+                Lerp(outerX, innerX, 0.72f), topY - 3.6f,
+                innerX, cy - 5.2f);
+            socketPath.AddBezier(
+                innerX, cy - 5.2f,
+                innerX - dir * 0.8f, cy + 8.5f,
+                Lerp(innerX, outerX, 0.34f), botY + 2.8f,
+                Lerp(outerX, innerX, 0.42f), botY + 2.2f);
+            socketPath.AddBezier(
+                Lerp(outerX, innerX, 0.42f), botY + 2.2f,
+                Lerp(outerX, innerX, 0.14f), botY - 0.5f,
+                outerX, cy + 3.2f,
+                outerX, cy - 1.0f);
+            socketPath.CloseFigure();
+
+            var st = g.Save();
+            g.SetClip(socketPath, CombineMode.Intersect);
+
+            using (var upperLid = new GraphicsPath())
+            {
+                upperLid.AddLine(outerX + dir * 3f, topY - 5f, innerX - dir * 3f, topY - 5f);
+                upperLid.AddLine(innerX - dir * 3f, topY - 5f, innerX - dir * 2f, uInnerY);
+                upperLid.AddLine(innerX - dir * 2f, uInnerY, p3x, uInnerY);
+                upperLid.AddBezier(p3x, uInnerY, c2x, uCtrlAvg, c1x, uCtrlAvg, p0x, uOuterY);
+                upperLid.AddLine(p0x, uOuterY, outerX + dir * 3f, uOuterY);
+                upperLid.AddLine(outerX + dir * 3f, uOuterY, outerX + dir * 3f, topY - 5f);
+                upperLid.CloseFigure();
+
+                using var lidBrush = new LinearGradientBrush(
+                    new PointF(cx, topY - 2f), new PointF(cx, botY + 2f), skinTop, skinMid);
+                g.FillPath(lidBrush, upperLid);
+            }
+
+            if (lowerT > 0.02f)
+            {
+                using var lowerLid = new GraphicsPath();
+                lowerLid.AddLine(outerX + dir * 3f, botY + 5f, outerX + dir * 3f, lOuterY);
+                lowerLid.AddLine(outerX + dir * 3f, lOuterY, p0x, lOuterY);
+                lowerLid.AddBezier(p0x, lOuterY, c1x, lCtrlAvg, c2x, lCtrlAvg, p3x, lInnerY);
+                lowerLid.AddLine(p3x, lInnerY, innerX - dir * 3f, lInnerY);
+                lowerLid.AddLine(innerX - dir * 3f, lInnerY, innerX - dir * 3f, botY + 5f);
+                lowerLid.CloseFigure();
+
+                using var lowBrush = new SolidBrush(skinBot);
+                g.FillPath(lowBrush, lowerLid);
+            }
+
+            if (closure >= 0.90f)
+            {
+                float sealAlpha = Math.Clamp((closure - 0.90f) / 0.10f, 0f, 1f);
+                using var sealBrush = new LinearGradientBrush(
+                    new PointF(cx, topY), new PointF(cx, botY),
+                    Color.FromArgb((int)(255 * sealAlpha), skinTop),
+                    Color.FromArgb((int)(255 * sealAlpha), skinBot));
+                g.FillPath(sealBrush, socketPath);
+            }
+
+            g.Restore(st);
+        }
+
+        // 柔和双眼皮折痕（非笑眼闭眼过程中显现，增强立体感）
+        if (!smiling && closure > 0.22f)
+        {
+            float creaseOff = Lerp(3.0f, 4.2f, closure);
+            using var creasePen = new Pen(creaseColor, 1.15f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            using var creasePath = new GraphicsPath();
+            float cp0x = Lerp(p0x, p3x, 0.20f);
+            float cp3x = Lerp(p0x, p3x, 0.80f);
+            float cp0y = Lerp(uOuterY, uMidY, 0.45f) - creaseOff;
+            float cp3y = Lerp(uInnerY, uMidY, 0.45f) - creaseOff;
+            float cMidY = uMidY - creaseOff - 0.6f;
+            float cAvg = (cMidY - 0.125f * (cp0y + cp3y)) / 0.75f;
+            creasePath.AddBezier(cp0x, cp0y, Lerp(cp0x, cp3x, 0.33f), cAvg, Lerp(cp0x, cp3x, 0.67f), cAvg, cp3x, cp3y);
+            g.DrawPath(creasePen, creasePath);
+        }
+
+        // 随眼睑同步形变滑动的上睫毛
+        float lashAlpha = Math.Clamp(closure * 2.5f, 0f, 1f);
+        float lashWidth = Lerp(2.6f, 3.2f, closure);
+        using (var lashPen = new Pen(Color.FromArgb((int)(255 * lashAlpha), lashColor), lashWidth)
+        { StartCap = LineCap.Round, EndCap = LineCap.Round })
+        using (var lashPath = new GraphicsPath())
+        {
+            lashPath.AddBezier(p0x, uOuterY, c1x, uCtrlAvg, c2x, uCtrlAvg, p3x, uInnerY);
+            g.DrawPath(lashPen, lashPath);
+        }
+
+        using var wingPen = new Pen(Color.FromArgb((int)(225 * lashAlpha), lashColor), 1.9f)
+        { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        g.DrawLine(wingPen, p0x, uOuterY, p0x + dir * 2.4f, uOuterY - (smiling ? 0.3f : 1.5f));
     }
 
     private static void CoverEyeWithSkin(Graphics g, float cx, float cy, Color skin)
@@ -812,17 +1005,6 @@ public sealed partial class PixelMascot : UserControl
         g.FillEllipse(core, cx - 13.5f, cy - 9.0f, 27f, 20.5f);
     }
 
-    private static void DrawClosedLash(Graphics g, float cx, float cy, Color color, bool smiling)
-    {
-        using var pen = new Pen(color, 3.0f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-        using var path = new GraphicsPath();
-        if (smiling)
-            path.AddBezier(cx - 12f, cy + 2f, cx - 6f, cy - 8f, cx + 6f, cy - 8f, cx + 12f, cy + 2f);
-        else
-            path.AddBezier(cx - 12f, cy - 2f, cx - 5f, cy + 6f, cx + 5f, cy + 6f, cx + 12f, cy - 2f);
-        g.DrawPath(pen, path);
-    }
-
     private static void DrawChevronEye(Graphics g, float cx, float cy, Color color, bool pointRight)
     {
         using var pen = new Pen(color, 3.0f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
@@ -834,6 +1016,7 @@ public sealed partial class PixelMascot : UserControl
 
     private static void DrawBlushBoost(Graphics g, int alpha)
     {
+        if (alpha < 2) return;
         DrawSoftRadialGlow(g, 115f, 128f, 18f, 11f, Color.FromArgb(alpha, 255, 118, 152));
         DrawSoftRadialGlow(g, 186f, 128f, 18f, 11f, Color.FromArgb(alpha, 255, 118, 152));
     }

@@ -90,7 +90,7 @@ internal static class AppWindows
 
                 GetWindowThreadProcessId(hwnd, out var pid);
                 var processId = (int)pid;
-                if (processId == OwnPid || processId == 0) return true;
+                if (processId == OwnPid || processId == 0 || CardTrainerSession.OwnsWindow(processId)) return true;
                 seenPids.Add(processId);
 
                 var path = CachedPathOf(processId, paths, seenPids);

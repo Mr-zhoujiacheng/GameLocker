@@ -7,13 +7,14 @@
     Background="{StaticResource LauncherPageBackground}">
     <Page.Resources>
         <Style x:Key="LibraryTriggerStyle" TargetType="Button" BasedOn="{StaticResource LauncherPageTriggerStyle}">
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="CornerRadius" Value="7"/>
-            <Setter Property="MinWidth" Value="24"/>
-            <Setter Property="MinHeight" Value="26"/>
-            <Setter Property="FontSize" Value="10"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="9"/>
+            <Setter Property="MinWidth" Value="38"/>
+            <Setter Property="MinHeight" Value="30"/>
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="FontSize" Value="10.5"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Padding" Value="6,0"/>
+            <Setter Property="Padding" Value="8,0"/>
         </Style>
         <Style x:Key="LibraryTabStyle" TargetType="Button">
             <Setter Property="Background" Value="Transparent"/>
@@ -40,7 +41,7 @@
             <Setter Property="AllowFocusOnInteraction" Value="False"/>
         </Style>
         <Style x:Key="DetailNavigationCardStyle" TargetType="Button">
-            <Setter Property="UseSystemFocusVisuals" Value="True"/>
+            <Setter Property="UseSystemFocusVisuals" Value="False"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -52,7 +53,7 @@
                                         <VisualState.Setters><Setter Target="Highlight.Opacity" Value="1"/></VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Pressed">
-                                        <VisualState.Setters><Setter Target="Highlight.Opacity" Value="0.5"/></VisualState.Setters>
+                                        <VisualState.Setters><Setter Target="Highlight.Opacity" Value="0.45"/></VisualState.Setters>
                                     </VisualState>
                                 </VisualStateGroup>
                             </VisualStateManager.VisualStateGroups>
@@ -61,7 +62,7 @@
                                 <ContentPresenter Content="{TemplateBinding Content}" Margin="{TemplateBinding Padding}"
                                                   HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
                             </Border>
-                            <Border x:Name="Highlight" Background="#1CFFFFFF" Opacity="0" IsHitTestVisible="False"
+                            <Border x:Name="Highlight" Background="#22FFFFFF" Opacity="0" IsHitTestVisible="False"
                                     CornerRadius="{TemplateBinding CornerRadius}"/>
                         </Grid>
                     </ControlTemplate>
@@ -480,19 +481,24 @@
             <Grid x:Name="DetailPages"/>
 
             <!-- 底部栏：左右 LT / RT 固定不动（跟随软件主题），中间仅在扇形卡片与 A/B 操作提示条（含 2 秒通知变换）之间平滑切换 -->
-            <Grid x:Name="DetailNavigationBar" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4"
-                  MaxWidth="560" VerticalAlignment="Bottom" Margin="8,0,8,4"
+            <Grid x:Name="DetailNavigationBar" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6"
+                  MaxWidth="580" VerticalAlignment="Bottom" Margin="8,0,8,4"
                   AutomationProperties.Name="游戏详情分页">
-                <Button x:Name="PreviousDetailCard" Content="LT" Style="{StaticResource LibraryTriggerStyle}"
+                <Button x:Name="PreviousDetailCard" Style="{StaticResource LibraryTriggerStyle}"
                         BorderThickness="1" VerticalAlignment="Bottom" Margin="0,0,0,7" Click="PreviousCardClicked"
-                        AutomationProperties.Name="上一张卡片" AutomationProperties.AcceleratorKey="LT"/>
+                        AutomationProperties.Name="上一张卡片" AutomationProperties.AcceleratorKey="LT">
+                    <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                        <FontIcon x:Name="PreviousDetailArrow" Glyph="&#xE76B;" FontSize="8.5" Opacity="0.76" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="PreviousDetailLabel" Text="LT" FontSize="10.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
 
-                <Grid x:Name="DetailCenterDock" Grid.Column="1" Height="50" MaxWidth="490"
+                <Grid x:Name="DetailCenterDock" Grid.Column="1" Height="56" MaxWidth="500"
                       Background="Transparent" ManipulationMode="TranslateX">
-                    <!-- 中间操作提示条：常态显示 A / B 与 🏠Home（触屏点按返回主页），有状态通知时临时变换为 2 秒状态提示 -->
+                    <!-- 中间操作提示条：常态显示 A / B 与主页（触屏点按返回主页），有状态通知时临时变换为 2 秒状态提示 -->
                     <Border x:Name="DetailActionHintBar" VerticalAlignment="Bottom" HorizontalAlignment="Center"
-                            Height="30" Margin="4,0,4,7" Padding="12,0,12,0"
-                            CornerRadius="8" BorderThickness="1"
+                            Height="30" Margin="4,0,4,7" Padding="13,0,13,0"
+                            CornerRadius="9" BorderThickness="1"
                             Background="{StaticResource LauncherPopupBackground}" BorderBrush="{StaticResource LauncherPageBorder}"
                             ManipulationMode="None"
                             PointerPressed="OnDetailHintBarPointerPressed"
@@ -501,6 +507,10 @@
                             PointerCaptureLost="OnHintBarPointerCanceled"
                             AutomationProperties.Name="当前页面操作提示，点击可返回主页">
                         <Grid x:Name="DetailHintContent">
+                            <!-- 顶部极细玻璃高光边 -->
+                            <Border x:Name="DetailHintTopSheen" Height="1" VerticalAlignment="Top" Margin="6,0"
+                                    Background="#2AFFFFFF" IsHitTestVisible="False"/>
+
                             <StackPanel x:Name="DetailHintKeysPanel" Orientation="Horizontal" Spacing="13" VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                     <Border x:Name="DetailHintKeyA" Width="17" Height="17" CornerRadius="8.5" Background="#FF22C55E" VerticalAlignment="Center">
@@ -523,7 +533,7 @@
                                         <FontIcon x:Name="DetailHintHouseIcon" Glyph="&#xE80F;" FontSize="9.5" Foreground="White"
                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                     </Border>
-                                    <TextBlock x:Name="DetailHintLabelHome" Text="Home" FontSize="11.5" FontWeight="SemiBold"
+                                    <TextBlock x:Name="DetailHintLabelHome" Text="主页" FontSize="11.5" FontWeight="SemiBold"
                                                Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </StackPanel>
@@ -538,12 +548,17 @@
                     </Border>
 
                     <!-- 中间扇形卡片导航：按 LT/RT 时滑入弹出，页内操作时平滑缩回下方 -->
-                    <Canvas x:Name="DetailNavigation" Height="50" IsHitTestVisible="False"/>
+                    <Canvas x:Name="DetailNavigation" Height="56" IsHitTestVisible="False"/>
                 </Grid>
 
-                <Button x:Name="NextDetailCard" Grid.Column="2" Content="RT" Style="{StaticResource LibraryTriggerStyle}"
+                <Button x:Name="NextDetailCard" Grid.Column="2" Style="{StaticResource LibraryTriggerStyle}"
                         BorderThickness="1" VerticalAlignment="Bottom" Margin="0,0,0,7" Click="NextCardClicked"
-                        AutomationProperties.Name="下一张卡片" AutomationProperties.AcceleratorKey="RT"/>
+                        AutomationProperties.Name="下一张卡片" AutomationProperties.AcceleratorKey="RT">
+                    <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                        <TextBlock x:Name="NextDetailLabel" Text="RT" FontSize="10.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <FontIcon x:Name="NextDetailArrow" Glyph="&#xE76C;" FontSize="8.5" Opacity="0.76" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
             </Grid>
         </Grid>
     </Grid>

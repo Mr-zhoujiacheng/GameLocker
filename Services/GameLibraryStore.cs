@@ -35,6 +35,14 @@ internal static class GameLibraryStore
                 || string.IsNullOrWhiteSpace(game.Name) || string.IsNullOrWhiteSpace(game.Target))
             || library.Games.Select(game => game.Id).Distinct().Count() != library.Games.Count)
             throw new InvalidDataException("仓库配置格式无效");
+        // 兼容旧版只记录了程序路径的快捷方式，以及用户在原位置重新指向新目录的快捷方式。
+        for (var i = 0; i < library.Games.Count; i++)
+        {
+            var game = library.Games[i];
+            if (!game.IsLocalShortcut || (game.ShortcutOptions is not null && File.Exists(game.Executable))
+                || !File.Exists(game.Target) || DropImportService.ReadGameShortcut(game.Target) is not { } link) continue;
+            library.Games[i] = game with { Executable = link.Exe, ShortcutOptions = new(link.Arguments, link.Directory) };
+        }
         return library.Games;
     }
 
@@ -54,7 +62,9 @@ internal static class GameLibraryStore
                 }
 
                 var existing = games[index];
-                if (candidate.PlatformId is not null && existing.PlatformId is not null)
+                if (existing.IsLocalShortcut && candidate.IsLocalShortcut)
+                    games[index] = existing.WithLaunchEntry(candidate);
+                else if (candidate.PlatformId is not null && existing.PlatformId is not null)
                     games[index] = existing with { Target = candidate.Target, Executable = candidate.Executable ?? existing.Executable,
                         InstallDirectory = candidate.InstallDirectory ?? existing.InstallDirectory };
                 else if (candidate.PlatformId is not null && existing.PlatformId is null)

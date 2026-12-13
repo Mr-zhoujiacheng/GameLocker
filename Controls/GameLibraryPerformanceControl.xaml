@@ -282,28 +282,18 @@
 
                     <!-- 右侧三大帧率图形指标条 -->
                     <StackPanel Grid.Column="1" Spacing="8" VerticalAlignment="Center">
-                        <!-- 有效时长 -->
-                        <Border Style="{StaticResource PerfSubSurfaceStyle}" Padding="9,6">
-                            <StackPanel Spacing="5">
-                                <Grid>
-                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                        <Ellipse Width="6" Height="6" Fill="#FF4CC9F0" VerticalAlignment="Center"/>
-                                        <TextBlock Text="有效时长" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageMutedInk}"/>
-                                    </StackPanel>
-                                    <TextBlock x:Name="DurationText" Text="00:00" FontSize="12" FontWeight="Bold" FontFamily="Consolas"
-                                               HorizontalAlignment="Right" Foreground="{StaticResource LauncherPageInk}"/>
-                                </Grid>
-                                <Grid x:Name="DurationBarTrack" Height="6" CornerRadius="3" Background="#20FFFFFF">
-                                    <Border x:Name="DurationBarFill" Width="0" Height="6" CornerRadius="3" HorizontalAlignment="Left">
-                                        <Border.Background>
-                                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                                <GradientStop Color="#FF4CC9F0" Offset="0"/>
-                                                <GradientStop Color="#FF66E08A" Offset="1"/>
-                                            </LinearGradientBrush>
-                                        </Border.Background>
-                                    </Border>
-                                </Grid>
-                            </StackPanel>
+                        <!-- 最近一局的前台游玩时长 -->
+                        <Border Style="{StaticResource PerfSubSurfaceStyle}" Padding="9,11">
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                    <Ellipse Width="6" Height="6" Fill="#FF4CC9F0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="上次游玩" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageMutedInk}"/>
+                                </StackPanel>
+                                <Viewbox Grid.Column="1" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Right">
+                                    <TextBlock x:Name="LastPlayedText" Text="—" FontSize="11.5" FontWeight="SemiBold"
+                                               Foreground="{StaticResource LauncherPageInk}"/>
+                                </Viewbox>
+                            </Grid>
                         </Border>
 
                         <!-- 1% Low 帧 -->

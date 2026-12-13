@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 namespace GameLocker.Services;
 
 /// <summary>
-/// 用 ETW 实时会话监听 Microsoft-Windows-DXGI 的 Present 事件，估算目标进程的提交帧率、帧时间与帧波动。
+/// 用 ETW 实时会话监听 DXGI、D3D9 和 DxgKrnl 的 Present 事件，估算目标进程的提交帧率、帧时间与帧波动。
 /// 按事件时间戳差统计，不包含 PresentMon 的完整呈现链路分析，也不代表实际显示帧率。
 /// 需要管理员权限（StartTrace 失败时静默降级，调用方显示"—"）。
 /// </summary>
@@ -17,9 +17,14 @@ internal sealed class PresentEtwListener : IDisposable
     private static readonly Guid PresentMonProviderId = new("ECAA4712-4644-442F-B94C-A32F6CF8A499");
     private const ushort PresentFrameTypeEventId = 1;
 
-    /// <summary>Present 事件 ID。只统计 42：43（PresentMultiplaneOverlay）与 42 成对出现，
-    /// 两条都计数会让帧率翻倍；它也不是普通游戏提交流程的帧计数依据</summary>
+    // Windows 事件清单：DXGI 42/43 和 D3D9 1/2 分别是开始/结束，只计开始。
+    // 无对应运行时事件时，使用同一进程 DxgKrnl 的 Present_Info（184）。
+    private static readonly Guid D3D9ProviderId = new("783ACA0A-790E-4D7F-8451-AA850511C6B9");
+    private static readonly Guid DxgKrnlProviderId = new("802EC45A-1E99-4B83-9920-87C98277BA9D");
+    private const ulong KernelPresentKeyword = 0x08000000;
     private const ushort PresentEventId = 42;
+    internal enum FrameSource { None, DxgKrnl, D3D9, DXGI }
+    private FrameSource _source;
 
     private const string SessionName = "GameLocker-Monitor";
     private const uint EVENT_TRACE_REAL_TIME_MODE = 0x00000100;
@@ -39,7 +44,7 @@ internal sealed class PresentEtwListener : IDisposable
     private const int HistoryMax = 180;
 
     // ---- 帧率排障日志：%APPDATA%\GameLocker\fps-diag.txt，按秒记录目标进程的
-    //      Present(42)/MultiplaneOverlay(43) 事件数与相邻间隔，用于定位帧率翻倍来源 ----
+    //      Present 开始(42)/结束(43) 事件数与相邻间隔，用于定位帧率翻倍来源 ----
     private static readonly string DiagPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GameLocker", "fps-diag.txt");
     private readonly object _diagGate = new();
@@ -158,7 +163,8 @@ internal sealed class PresentEtwListener : IDisposable
 
     private void ResetStatsLocked()
     {
-        ResetDxgiStatsLocked();
+        _source = FrameSource.None;
+        ResetFrameStatsLocked();
         ResetOriginalStatsLocked();
         _lastGeneratedCallbackTick = 0;
     }
@@ -171,7 +177,7 @@ internal sealed class PresentEtwListener : IDisposable
         _lastOriginalTimestamp = _lastOriginalCallbackTick = 0;
     }
 
-    private void ResetDxgiStatsLocked()
+    private void ResetFrameStatsLocked()
     {
         Array.Clear(_intervals, 0, _intervals.Length);
         Array.Clear(_timestamps, 0, _timestamps.Length);
@@ -235,12 +241,17 @@ internal sealed class PresentEtwListener : IDisposable
                 return false;
             }
 
-            var provider = DxgiProviderId;
-            if (EnableTraceEx2(_sessionHandle, ref provider, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
-                    TRACE_LEVEL_INFORMATION, 0, 0, 0, IntPtr.Zero) != 0)
+            uint Enable(Guid provider, ulong keywords = 0) =>
+                EnableTraceEx2(_sessionHandle, ref provider, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+                    TRACE_LEVEL_INFORMATION, keywords, 0, 0, IntPtr.Zero);
+
+            var dxgi = Enable(DxgiProviderId);
+            var d3d9 = Enable(D3D9ProviderId);
+            var kernel = Enable(DxgKrnlProviderId, KernelPresentKeyword);
+            StartDiagnostic = $"DXGI={dxgi} D3D9={d3d9} DxgKrnl={kernel}";
+            if (dxgi != 0 && d3d9 != 0 && kernel != 0)
             {
-                StartError = Marshal.GetLastWin32Error();
-                StartDiagnostic = $"EnableTraceEx2={StartError}";
+                StartError = (int)dxgi;
                 StopSession();
                 return false;
             }
@@ -314,9 +325,13 @@ internal sealed class PresentEtwListener : IDisposable
             var record = Marshal.PtrToStructure<EVENT_RECORD>(recordPtr);
             var isDxgi = record.EventHeader.ProviderId == DxgiProviderId;
             var isPresentMon = record.EventHeader.ProviderId == PresentMonProviderId;
-            if (!isDxgi && !isPresentMon) return;
             var id = record.EventHeader.EventDescriptor.Id;
-            if (isDxgi) RawEvents++;
+            var source = isDxgi && id == PresentEventId ? FrameSource.DXGI
+                : id == 1 && record.EventHeader.ProviderId == D3D9ProviderId ? FrameSource.D3D9
+                : id == 184 && record.EventHeader.ProviderId == DxgKrnlProviderId ? FrameSource.DxgKrnl
+                : FrameSource.None;
+            if (source == FrameSource.None && !isPresentMon && !isDxgi) return;
+            if (source != FrameSource.None) RawEvents++;
             int pid;
             long targetVersion;
             lock (_gate)
@@ -348,9 +363,8 @@ internal sealed class PresentEtwListener : IDisposable
                 RecordOriginalFrame(pid, targetVersion, frameId, record.EventHeader.TimeStamp);
                 return;
             }
-            DiagCount(record, id);
-            if (id != PresentEventId) return;
-            RecordFrame(pid, targetVersion, record.EventHeader.TimeStamp);
+            if (isDxgi) DiagCount(record, id);
+            if (source != FrameSource.None) RecordFrame(pid, targetVersion, record.EventHeader.TimeStamp, source);
         }
         catch { }
     }
@@ -360,12 +374,20 @@ internal sealed class PresentEtwListener : IDisposable
     /// ProcessTrace 是批量投递的，同一批事件会在几乎同一微秒内连续回调，
     /// 用回调时刻算间隔会全部变成 0.001ms 而被过滤掉。
     /// </summary>
-    private void RecordFrame(int pid, long targetVersion, long eventTimestamp)
+    internal void RecordFrame(int pid, long targetVersion, long eventTimestamp, FrameSource source)
     {
         lock (_gate)
         {
             // 目标可能在回调筛选后切换，版本同时防止 A→B→A 的旧回调混入。
             if (_targetPid != pid || _targetVersion != targetVersion || eventTimestamp <= 0) return;
+            // 同一帧可能既有运行时事件又有内核事件，优先使用运行时。
+            // 仅在上一个来源停更后降级，切换时重新建立时间基准，不拼接两个来源的帧间隔。
+            if (_source != source)
+            {
+                if (source < _source && eventTimestamp - _lastTimestamp < TimeSpan.TicksPerSecond) return;
+                _source = source;
+                ResetFrameStatsLocked();
+            }
             if (_lastTimestamp > 0)
             {
                 var delta = eventTimestamp - _lastTimestamp;
@@ -374,7 +396,7 @@ internal sealed class PresentEtwListener : IDisposable
                 // 回退或长空档后重新采样，避免旧曲线与新时间轴混用。
                 if (delta < 0 || ms >= 500)
                 {
-                    ResetDxgiStatsLocked();
+                    ResetFrameStatsLocked();
                 }
                 else
                 {
@@ -429,6 +451,15 @@ internal sealed class PresentEtwListener : IDisposable
             return duration > 0
                 ? (_originalTimestamps.Count - 1) * 10_000_000.0 / duration
                 : double.NaN;
+        }
+    }
+
+    internal string Diagnostics
+    {
+        get
+        {
+            lock (_gate)
+                return $"pid={_targetPid} source={_source} samples={_count} raw={RawEvents} {StartDiagnostic}";
         }
     }
 

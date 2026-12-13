@@ -115,6 +115,25 @@ public static class DebugLog
             }
             sb.AppendLine();
 
+            // 仅附上本实例最近的帧率摘要，避免导出助手日志里的其他进程信息。
+            try
+            {
+                using var file = File.Open(Path.Combine(Dir, "monitor-helper.log"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                file.Position = Math.Max(0, file.Length - 65536);
+                using var reader = new StreamReader(file, Utf8);
+                var marker = $"[帧率] parent={Environment.ProcessId} ";
+                var frames = reader.ReadToEnd().Split('\n')
+                    .Where(line => line.Contains(marker, StringComparison.Ordinal)).TakeLast(20).ToArray();
+                if (frames.Length > 0)
+                {
+                    sb.AppendLine("=========== 帧率采集助手 ===========");
+                    foreach (var line in frames) sb.AppendLine(line.TrimEnd());
+                    sb.AppendLine();
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+
             sb.AppendLine("=========== 显卡 / 温度诊断 ===========");
             try { MonitorService.RefreshDiagnostics(); } catch { }
             var diag = ReadText(DiagPath);

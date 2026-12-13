@@ -327,7 +327,7 @@ public sealed partial class GameLibraryPage
             token.ThrowIfCancellationRequested();
             AddCandidates(games);
             var skipped = paths.Count - games.Count;
-            ShowStatus(games.Count == 0 ? "这些文件中没有可添加的游戏入口。"
+            ShowStatus(games.Count == 0 ? "没有可添加的入口。请选择游戏主程序、有效快捷方式或支持的平台链接。"
                 : skipped > 0 ? $"识别到 {games.Count} 个游戏入口，另有 {skipped} 个文件无法识别。"
                 : $"识别到 {games.Count} 个游戏入口。");
         }

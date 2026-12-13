@@ -21,23 +21,40 @@ namespace GameLocker.Services;
 /// </summary>
 public sealed class KeyboardHookService : IDisposable
 {
-    internal MsiCenterGuard CenterGuard { get; } = new(IsCenterMainWindow, MinimizeCenter);
+    internal MsiCenterGuard CenterGuard { get; } = CreateCenterGuard();
+    internal static MsiCenterGuard CreateCenterGuard() => new(IsCenterMainWindow, MinimizeCenter);
+
+    internal static void CheckCenterWindows(MsiCenterGuard guard, bool pressed, long now) =>
+        guard.CheckWindows(GetForegroundWindow(), pressed, now, static visit =>
+            EnumWindows((hwnd, _) => { visit(hwnd); return true; }, IntPtr.Zero));
 
     private static bool IsCenterMainWindow(nint hwnd)
     {
         if (!IsWindowVisible(hwnd) || IsIconic(hwnd) || GetAncestor(hwnd, 2) != hwnd
-            || GetWindow(hwnd, 4) != 0 || GetClassNameString(hwnd) == "#32770") return false;
+            || GetClassNameString(hwnd) == "#32770") return false;
         GetWindowThreadProcessId(hwnd, out var pid);
         if (pid <= 4 || pid == Environment.ProcessId) return false;
-        var exe = ProcessImageName(pid);
-        return MsiCenterGuard.IsCenterProcess(exe) && MsiCenterGuard.IsMainTitle(WindowText(hwnd));
+        var path = ProcessImagePath(pid);
+        string? hostedExe = null;
+        if (Path.GetFileName(path).Equals("ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            EnumChildWindows(hwnd, (child, _) =>
+            {
+                if (GetClassNameString(child) != "Windows.UI.Core.CoreWindow") return true;
+                GetWindowThreadProcessId(child, out var childPid);
+                if (childPid == pid || childPid <= 4) return true;
+                hostedExe = ProcessImageName(childPid);
+                return !MsiCenterGuard.IsCenterProcess(hostedExe);
+            }, IntPtr.Zero);
+        }
+        return MsiCenterGuard.IsCenterSurface(path, WindowText(hwnd), GetWindow(hwnd, 4) != 0, hostedExe);
     }
 
-    private static bool MinimizeCenter(nint hwnd)
+    private static bool MinimizeCenter(nint hwnd, bool retry)
     {
-        // SW_SHOWMINNOACTIVE，不结束原厂程序，保留手动打开它的能力。
-        var sent = ShowWindowAsync(hwnd, 7);
-        DebugLog.Write($"[Claw 键] 收起 MSI Center M hwnd={hwnd} 已发送={sent}");
+        // 首次不激活原厂窗口，仍可见时再用 SW_FORCEMINIMIZE。保留手动打开它的能力。
+        var sent = ShowWindowAsync(hwnd, retry ? 11 : 7);
+        DebugLog.Write($"[Claw 键] 收起 MSI Center M hwnd={hwnd} 重试={retry} 已发送={sent}");
         return sent;
     }
 

@@ -1461,7 +1461,7 @@ public sealed partial class MainPage : Page
         if (_fileTransferOpen)
         {
             HighlightFileTransferDrop(false);
-            AddDroppedFiles(items
+            await AddDroppedFilesAsync(items
                 .Where(x => x.IsOfType(Windows.Storage.StorageItemTypes.File))
                 .Select(x => x.Path));
             return;
@@ -6930,6 +6930,17 @@ public sealed partial class MainPage : Page
     private int _ftIndex;
     /// <summary>拖入浮层的待发送文件（绝对路径，按拖入顺序）</summary>
     private readonly List<string> _ftDropped = [];
+    private int _ftDropVersion;
+    private IReadOnlyList<FileTransferService.Peer>? _ftRenderedPeers;
+    private int _ftRenderedIndex;
+    private int _ftRefreshQueued;
+
+    private void ClearDroppedFiles()
+    {
+        _ftDropVersion++;
+        _ftDropped.Clear();
+        FileTransferFileList.Children.Clear();
+    }
 
     /// <summary>打开文件传输浮层：启动 UDP 发现 + TCP 监听，并订阅状态变化</summary>
     private void OpenFileTransfer(LaunchItem item)
@@ -6937,7 +6948,8 @@ public sealed partial class MainPage : Page
         if (_fileTransferOpen) return;
         _fileTransferOpen = true;
         _ftIndex = 0;
-        _ftDropped.Clear();
+        ClearDroppedFiles();
+        _ftRenderedPeers = null;
         HighlightFileTransferDrop(false);
         FileTransferOverlay.Visibility = Visibility.Visible;
         FileTransferOverlay.SizeChanged -= OnFileTransferOverlaySizeChanged;
@@ -6956,7 +6968,7 @@ public sealed partial class MainPage : Page
         FileTransferOverlay.SizeChanged -= OnFileTransferOverlaySizeChanged;
         FileTransferService.StateChanged -= OnFileTransferChanged;
         FileTransferService.Stop();
-        _ftDropped.Clear();
+        ClearDroppedFiles();
         FileTransferOverlay.Visibility = Visibility.Collapsed;
     }
 
@@ -6965,12 +6977,17 @@ public sealed partial class MainPage : Page
         if (_fileTransferOpen) FileTransferService.StopIfIdle();
     }
 
-    private void OnFileTransferChanged() => DispatcherQueue.TryEnqueue(() =>
+    private void OnFileTransferChanged()
     {
-        if (!_fileTransferOpen) return;
-        if (_pageWorkActive) RenderFileTransfer();
-        else PauseIdleFileTransfer();
-    });
+        if (Interlocked.Exchange(ref _ftRefreshQueued, 1) != 0) return;
+        if (!DispatcherQueue.TryEnqueue(() =>
+        {
+            Volatile.Write(ref _ftRefreshQueued, 0);
+            if (!_fileTransferOpen) return;
+            if (_pageWorkActive) RenderFileTransfer();
+            else PauseIdleFileTransfer();
+        })) Volatile.Write(ref _ftRefreshQueued, 0);
+    }
 
     private void OnFileTransferOverlaySizeChanged(object sender, SizeChangedEventArgs e) =>
         FitFileTransferPanel();
@@ -7044,7 +7061,28 @@ public sealed partial class MainPage : Page
             FileTransferOfferText.Text = $"{offer.PeerName} 想发送 {offer.Count} 个文件"
                 + $"（{FileTransferService.SizeText(offer.TotalBytes)}）· A 接受 · B 拒绝";
 
-        // 设备行
+        if (_ftRenderedIndex != _ftIndex || _ftRenderedPeers is null || !_ftRenderedPeers.SequenceEqual(peers))
+            RenderTransferPeers(peers);
+
+        FileTransferFilesHeader.Text = _ftDropped.Count > 0
+            ? $"待发送文件（{_ftDropped.Count} 个 · X 发送）"
+            : "待发送文件（把文件拖进窗口）";
+        FileTransferDropText.Text = _ftDropped.Count == 0 ? "将文件拖到这里" : "继续拖入文件";
+
+        var busy = FileTransferService.Busy;
+        FileTransferProgressBox.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        if (busy)
+        {
+            var p = FileTransferService.Progress;
+            FileTransferProgressBar.Value = Math.Clamp(p, 0, 1);
+            FileTransferProgressText.Text = p > 0 ? $"传输中 {p * 100:0}%" : status;
+        }
+    }
+
+    private void RenderTransferPeers(IReadOnlyList<FileTransferService.Peer> peers)
+    {
+        _ftRenderedPeers = peers;
+        _ftRenderedIndex = _ftIndex;
         FileTransferPeerList.Children.Clear();
         if (peers.Count == 0)
         {
@@ -7069,40 +7107,6 @@ public sealed partial class MainPage : Page
                 };
                 FileTransferPeerList.Children.Add(row);
             }
-        }
-
-        // 待发送文件行（全部来自拖入，无需勾选；X 直接发送）
-        FileTransferFileList.Children.Clear();
-        FileTransferFilesHeader.Text = _ftDropped.Count > 0
-            ? $"待发送文件（{_ftDropped.Count} 个 · X 发送）"
-            : "待发送文件（把文件拖进窗口）";
-        FileTransferDropText.Text = _ftDropped.Count == 0 ? "将文件拖到这里" : "继续拖入文件";
-        foreach (var path in _ftDropped)
-        {
-            string name;
-            string size;
-            try
-            {
-                var fi = new FileInfo(path);
-                name = fi.Name;
-                size = FileTransferService.SizeText(fi.Length);
-            }
-            catch
-            {
-                name = Path.GetFileName(path);
-                size = "—";
-            }
-            FileTransferFileList.Children.Add(MakeFileTransferRow(name, size, selected: false, highlight: false));
-        }
-
-        // 进度
-        var busy = FileTransferService.Busy;
-        FileTransferProgressBox.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-        if (busy)
-        {
-            var p = FileTransferService.Progress;
-            FileTransferProgressBar.Value = Math.Clamp(p, 0, 1);
-            FileTransferProgressText.Text = p > 0 ? $"传输中 {p * 100:0}%" : "等待确认…";
         }
     }
 
@@ -7134,14 +7138,34 @@ public sealed partial class MainPage : Page
     }
 
     /// <summary>把拖入的文件加入待发送列表（去重；文件夹与不存在的路径忽略）</summary>
-    private void AddDroppedFiles(IEnumerable<string> paths)
+    private async Task AddDroppedFilesAsync(IEnumerable<string> paths)
     {
-        var added = 0;
-        foreach (var path in paths)
+        var version = _ftDropVersion;
+        var candidates = paths.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var files = await Task.Run(() =>
         {
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) continue;
-            if (_ftDropped.Any(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase))) continue;
-            _ftDropped.Add(path);
+            var list = new List<FileTransferService.LocalFile>();
+            foreach (var path in candidates)
+            {
+                if (Volatile.Read(ref _ftDropVersion) != version) break;
+                try
+                {
+                    var info = new FileInfo(path);
+                    if (info.Exists) list.Add(new(path, info.Name, info.Length));
+                }
+                catch (Exception) { /* 拖入后已不可访问 */ }
+            }
+            return list;
+        });
+        if (!_fileTransferOpen || version != _ftDropVersion) return;
+        var known = _ftDropped.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var added = 0;
+        foreach (var file in files)
+        {
+            if (!known.Add(file.Path)) continue;
+            _ftDropped.Add(file.Path);
+            FileTransferFileList.Children.Add(MakeFileTransferRow(file.Name, FileTransferService.SizeText(file.Size),
+                selected: false, highlight: false));
             added++;
         }
         if (added > 0)
@@ -7189,7 +7213,7 @@ public sealed partial class MainPage : Page
         }
         if (b.HasFlag(GamepadButtons.Y))
         {
-            if (_ftDropped.Count > 0) { _ftDropped.Clear(); RenderFileTransfer(); }
+            if (_ftDropped.Count > 0) { ClearDroppedFiles(); RenderFileTransfer(); }
             return true;
         }
         if (b.HasFlag(GamepadButtons.B) || b.HasFlag(GamepadButtons.View)) { CloseFileTransfer(); return true; }

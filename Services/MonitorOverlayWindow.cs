@@ -489,7 +489,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
             return MeasureCardModuleWidth(g, fmt, [BuildFrameDelayField(snap)], 64);
 
         var fpsW = MeasureTextWidth(g, _fontFps, FormatFps(snap), fmt);
-        var unitW = MeasureTextWidth(g, _fontFpsUnit, "FPS", fmt);
+        var unitW = MeasureTextWidth(g, _fontFpsUnit, FpsUnit(snap), fmt);
         var details = FormatFpsDetails(snap);
         var rightStackW = details.Length > 0
             ? Math.Max(unitW, Scaled(10) + Scaled(3) + MeasureTextWidth(g, _fontSub, details, fmt))
@@ -646,7 +646,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
         if (ShowFpsBlock())
         {
             if (Has(MonitorMetric.Fps))
-                AddSection(snap.FrameGenerationDetected ? ScaledF(52f) : ScaledF(40f));
+                AddSection(snap.FrameGenerationDetected || snap.UseSubmissionFps ? ScaledF(52f) : ScaledF(40f));
             else
                 AddSection(ScaledF(22f));
         }
@@ -1725,8 +1725,8 @@ internal sealed class MonitorOverlayWindow : IDisposable
         }
 
         var t = Theme;
-        var hasFg = snap.FrameGenerationDetected;
-        var pillH = hasFg ? ScaledF(52f) : ScaledF(40f);
+        var showDetail = snap.FrameGenerationDetected || snap.UseSubmissionFps;
+        var pillH = showDetail ? ScaledF(52f) : ScaledF(40f);
         var pillRect = new RectangleF(x, y, width, pillH);
 
         if (t.CardStyle != ThemeCardStyle.GhostBorderless)
@@ -1762,7 +1762,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
 
         var left = barRect.Right + ScaledF(7.5f);
         var fps = FormatFps(snap);
-        var fpsTop = hasFg ? pillRect.Top + ScaledF(4.5f) : pillRect.Top + (pillH - ScaledF(24f)) / 2f;
+        var fpsTop = showDetail ? pillRect.Top + ScaledF(4.5f) : pillRect.Top + (pillH - ScaledF(24f)) / 2f;
         DrawShadowedText(g, fps, _fontFps!, accent, left, fpsTop, fmt);
         var fpsW = MeasureTextWidth(g, _fontFps!, fps, fmt);
 
@@ -1781,7 +1781,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
             var chipW = iconS + iconGap + ftW + chipPadX * 2f;
             var chipH = ScaledF(18f);
             var chipX = pillRect.Right - ScaledF(7f) - chipW;
-            var chipY = hasFg ? pillRect.Top + ScaledF(8f) : pillRect.Top + (pillH - chipH) / 2f;
+            var chipY = showDetail ? pillRect.Top + ScaledF(8f) : pillRect.Top + (pillH - chipH) / 2f;
             var chipRect = new RectangleF(chipX, chipY, chipW, chipH);
             using (var chipPath = CreateShapePath(chipRect, t.ShellShape, ScaledF(Math.Min(t.InnerRadius * 0.6f, 5.5f))))
             using (var chipFill = new SolidBrush(t.WellFill))
@@ -1796,13 +1796,13 @@ internal sealed class MonitorOverlayWindow : IDisposable
             g.DrawString(ftText, _fontSub!, ftBrush, chipX + chipPadX + iconS + iconGap, chipY + ScaledF(3.2f), fmt);
         }
 
-        // 插帧时底部显示原生帧率
-        if (hasFg)
+        // 竖排宽度有限，在数值下方标注来源。
+        if (showDetail)
         {
             var original = double.IsFinite(snap.OriginalFps) && snap.OriginalFps > 0
                 ? snap.OriginalFps.ToString("0.#") : "—";
             using var subBrush = new SolidBrush(t.SubInk);
-            g.DrawString($"原生 {original} FPS", _fontSub!, subBrush, left, pillRect.Top + ScaledF(31.5f), fmt);
+            g.DrawString(snap.UseSubmissionFps ? "提交帧率" : $"原生 {original} FPS", _fontSub!, subBrush, left, pillRect.Top + ScaledF(31.5f), fmt);
         }
 
         return pillH;
@@ -2422,7 +2422,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
 
         var fps = FormatFps(snap);
         var fpsSize = MeasureTextSize(g, _fontFps!, fps, fmt);
-        var unitSize = MeasureTextSize(g, _fontFpsUnit!, "FPS", fmt);
+        var unitSize = MeasureTextSize(g, _fontFpsUnit!, FpsUnit(snap), fmt);
         var details = FormatFpsDetails(snap);
         var hasDetails = details.Length > 0;
         var detailSize = hasDetails ? MeasureTextSize(g, _fontSub!, details, fmt) : SizeF.Empty;
@@ -2446,7 +2446,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
         {
             var stackH = unitSize.Height + ScaledF(2f) + detailSize.Height;
             var stackTop = card.Top + (card.Height - stackH) / 2f;
-            g.DrawString("FPS", _fontFpsUnit!, unitBrush, rightX, stackTop, fmt);
+            g.DrawString(FpsUnit(snap), _fontFpsUnit!, unitBrush, rightX, stackTop, fmt);
 
             var subY = stackTop + unitSize.Height + ScaledF(2f);
             var subCenterY = subY + detailSize.Height / 2f;
@@ -2456,7 +2456,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
         }
         else
         {
-            g.DrawString("FPS", _fontFpsUnit!, unitBrush, rightX, fpsTop + fpsSize.Height - unitSize.Height - ScaledF(2.2f), fmt);
+            g.DrawString(FpsUnit(snap), _fontFpsUnit!, unitBrush, rightX, fpsTop + fpsSize.Height - unitSize.Height - ScaledF(2.2f), fmt);
         }
 
         FinishHorizontalModuleShell(g, card, accent, tintedHero: true, clipState);
@@ -3036,9 +3036,11 @@ internal sealed class MonitorOverlayWindow : IDisposable
 
     private bool ShowFpsBlock() => Has(MonitorMetric.Fps) || Has(MonitorMetric.FrameTime);
 
+    private static string FpsUnit(MonitorSnapshot s) => s.UseSubmissionFps ? "提交 FPS" : "FPS";
+
     private static string FormatFps(MonitorSnapshot s)
     {
-        var fps = s.OutputFps;
+        var fps = s.UseSubmissionFps ? s.Fps : s.OutputFps;
         return double.IsFinite(fps) && fps > 0 ? fps.ToString("0") : "—";
     }
 

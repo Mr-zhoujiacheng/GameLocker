@@ -301,27 +301,58 @@ public static class MascotWardrobeService
         var seatBase = new byte[total];
         var upperBody = new byte[total];
 
-        var tailSeed = new bool[w * h];
-        for (int y = 142; y <= 226; y++)
+        // 1. 通过连通区域（BFS）完整提取猫尾（含顶部粉红尾尖与外轮廓），避免听歌甩尾时尾尖残留断裂
+        var tailCore = new bool[w * h];
+        var queue = new Queue<int>();
+
+        for (int y = 152; y <= 212; y++)
         {
-            int row = y * w * 4;
-            for (int x = 196; x < w; x++)
+            for (int x = 212; x < 260; x++)
             {
-                int idx = row + x * 4;
-                if (rawOrig[idx + 3] < 24) continue;
-                RgbToHsv(rawOrig[idx + 2] / 255.0, rawOrig[idx + 1] / 255.0, rawOrig[idx] / 255.0,
-                    out var hue, out var sat, out var val);
-                if (hue is >= 242 and <= 316 && sat is >= 0.07 and <= 0.50 && val >= 0.35)
-                    tailSeed[y * w + x] = true;
+                int idx = (y * w + x) * 4;
+                if (IsTailPixel(rawOrig[idx + 2], rawOrig[idx + 1], rawOrig[idx], rawOrig[idx + 3], x, y))
+                {
+                    int p = y * w + x;
+                    if (!tailCore[p])
+                    {
+                        tailCore[p] = true;
+                        queue.Enqueue(p);
+                    }
+                }
+            }
+        }
+
+        ReadOnlySpan<int> dx4 = [-1, 1, 0, 0];
+        ReadOnlySpan<int> dy4 = [0, 0, -1, 1];
+        while (queue.Count > 0)
+        {
+            int p = queue.Dequeue();
+            int cx = p % w, cy = p / w;
+            for (int d = 0; d < 4; d++)
+            {
+                int nx = cx + dx4[d], ny = cy + dy4[d];
+                if (nx < 194 || nx >= 270 || ny < 134 || ny > 224) continue;
+                if (ny > 217 && nx < 210) continue;
+                if (ny > 220 && nx < 218) continue;
+                int np = ny * w + nx;
+                if (tailCore[np]) continue;
+                int idx = np * 4;
+                if (IsTailPixel(rawOrig[idx + 2], rawOrig[idx + 1], rawOrig[idx], rawOrig[idx + 3], nx, ny))
+                {
+                    tailCore[np] = true;
+                    queue.Enqueue(np);
+                }
             }
         }
 
         var isTail = new bool[w * h];
-        for (int y = 138; y <= 228; y++)
+        for (int y = 132; y <= 226; y++)
         {
-            for (int x = 193; x < w; x++)
+            for (int x = 192; x < 274; x++)
             {
                 if (rawOrig[(y * w + x) * 4 + 3] < 16) continue;
+                if (y > 218 && x < 210) continue;
+                if (y > 222 && x < 218) continue;
                 bool near = false;
                 for (int dy = -3; dy <= 3 && !near; dy++)
                 {
@@ -331,13 +362,48 @@ public static class MascotWardrobeService
                     {
                         int nx = x + dx;
                         if (nx < 0 || nx >= w) continue;
-                        if (tailSeed[ny * w + nx]) { near = true; break; }
+                        if (tailCore[ny * w + nx]) { near = true; break; }
                     }
                 }
-                if (near && !(y > 217 && x < 214))
-                    isTail[y * w + x] = true;
+                if (near) isTail[y * w + x] = true;
             }
         }
+
+        // 2. 沿裙摆与大腿/膝盖的真实遮挡边界切分（不再拦腰切开腰部与前臂），
+        //    让头部、躯干、双臂、衣袖与裙摆作为完整一体围绕坐姿髋部摇晃，双腿藏于裙摆后独立轻踢
+        var hemY = new int[w];
+        Array.Fill(hemY, 252);
+        for (int x = 114; x <= 188; x++)
+        {
+            int topSkin = -1;
+            for (int y = 252; y >= 232; y--)
+            {
+                int idx = (y * w + x) * 4;
+                if (IsLegSkinPixel(rawOrig[idx + 2], rawOrig[idx + 1], rawOrig[idx], rawOrig[idx + 3]))
+                {
+                    topSkin = y;
+                }
+                else if (topSkin != -1)
+                {
+                    int idxAbove = ((y - 1) * w + x) * 4;
+                    if (y > 233 && IsLegSkinPixel(rawOrig[idxAbove + 2], rawOrig[idxAbove + 1], rawOrig[idxAbove], rawOrig[idxAbove + 3]))
+                        continue;
+                    break;
+                }
+            }
+
+            if (topSkin != -1)
+                hemY[x] = Math.Clamp(topSkin, 234, 246);
+            else if (x is >= 146 and <= 156)
+                hemY[x] = 240;
+            else
+                hemY[x] = 246;
+        }
+
+        var smoothHem = (int[])hemY.Clone();
+        for (int x = 116; x <= 186; x++)
+            smoothHem[x] = (hemY[x - 1] + hemY[x] * 2 + hemY[x + 1] + 2) / 4;
+        hemY = smoothHem;
 
         for (int y = 0; y < h; y++)
         {
@@ -357,33 +423,95 @@ public static class MascotWardrobeService
                     continue;
                 }
 
-                if (y >= 235)
+                bool inLegX = x is >= 106 and <= 195;
+                int cutY = x is >= 114 and <= 188 ? hemY[x] : 252;
+
+                if (inLegX && y >= cutY)
                 {
-                    double legWeight = y >= 241 ? 1.0 : (y - 234.0) / 7.0;
-                    byte legA = (byte)Math.Round(a * legWeight);
-                    if (x < 151) WritePremul(leftLeg, idx, b, g, r, legA);
-                    else WritePremul(rightLeg, idx, b, g, r, legA);
+                    if (x < 151) WritePremul(leftLeg, idx, b, g, r, a);
+                    else WritePremul(rightLeg, idx, b, g, r, a);
                 }
 
-                if (y is >= 204 and <= 242)
+                if (!inLegX || y <= cutY + 1)
                 {
-                    double topFade = y <= 216 ? Math.Clamp((y - 203.0) / 13.0, 0, 1) : 1.0;
-                    double botFade = y >= 236 ? Math.Clamp((243.0 - y) / 7.0, 0, 1) : 1.0;
-                    byte seatA = (byte)Math.Round(a * topFade * botFade);
-                    if (seatA > 0) WritePremul(seatBase, idx, b, g, r, seatA);
-                }
-
-                if (y <= 219)
-                {
-                    double upperFade = y <= 205 ? 1.0 : Math.Clamp((220.0 - y) / 15.0, 0, 1);
+                    double upperFade = (!inLegX || y < cutY) ? 1.0 : (y == cutY ? 0.75 : 0.30);
                     byte upperA = (byte)Math.Round(a * upperFade);
                     if (upperA > 0) WritePremul(upperBody, idx, b, g, r, upperA);
                 }
             }
         }
 
+        // 3. 将左右大腿顶端向上延展 12px 藏入不透明裙摆背后，任何摇晃/歪头/踢腿都不会露出缝隙
+        for (int x = 114; x <= 188; x++)
+        {
+            int cutY = hemY[x];
+            byte[] dstLeg = x < 151 ? leftLeg : rightLeg;
+            int srcY = -1;
+            for (int sy = cutY; sy <= Math.Min(h - 1, cutY + 3); sy++)
+            {
+                if (dstLeg[(sy * w + x) * 4 + 3] >= 120) { srcY = sy; break; }
+            }
+            if (srcY < 0) continue;
+
+            int srcIdx = (srcY * w + x) * 4;
+            byte sb = styled[srcIdx], sg = styled[srcIdx + 1], sr = styled[srcIdx + 2], sa = styled[srcIdx + 3];
+            for (int k = 1; k <= 12; k++)
+            {
+                int ty = srcY - k;
+                if (ty < 0) break;
+                int tIdx = (ty * w + x) * 4;
+                if (dstLeg[tIdx + 3] >= sa) continue;
+                double shade = 1.0 - 0.015 * k;
+                double fadeTop = k <= 9 ? 1.0 : (13.0 - k) / 4.0;
+                byte ta = (byte)Math.Round(sa * fadeTop);
+                WritePremul(dstLeg, tIdx,
+                    (byte)Math.Round(sb * shade),
+                    (byte)Math.Round(sg * shade),
+                    (byte)Math.Round(sr * shade),
+                    ta);
+            }
+        }
+
+        // 4. 将尾根向左延展 8px 藏入身体后方，尾巴大幅摆动时不会在根部出现缺口
+        for (int y = 195; y <= 222; y++)
+        {
+            int firstX = -1;
+            for (int x = 192; x <= 228; x++)
+            {
+                if (isTail[y * w + x] && styled[(y * w + x) * 4 + 3] >= 120) { firstX = x; break; }
+            }
+            if (firstX < 0 || firstX > 218) continue;
+
+            int sampleX = firstX + 2 < w && isTail[y * w + firstX + 2] && styled[(y * w + firstX + 2) * 4 + 3] >= 180
+                ? firstX + 2
+                : firstX;
+            int sIdx = (y * w + sampleX) * 4;
+            byte sb = styled[sIdx], sg = styled[sIdx + 1], sr = styled[sIdx + 2], sa = styled[(y * w + firstX) * 4 + 3];
+            for (int k = 1; k <= 8; k++)
+            {
+                int tx = firstX - k;
+                if (tx < 180) break;
+                int tIdx = (y * w + tx) * 4;
+                if (tail[tIdx + 3] >= sa) continue;
+                WritePremul(tail, tIdx, sb, sg, sr, sa);
+            }
+        }
+
         return new ArticulatedSpriteLayers(tail, leftLeg, rightLeg, seatBase, upperBody, IsArticulated: true);
     }
+
+    private static bool IsTailPixel(byte r, byte g, byte b, byte a, int x, int y)
+    {
+        if (a < 24) return false;
+        RgbToHsv(r / 255.0, g / 255.0, b / 255.0, out var hue, out var sat, out var val);
+        bool purple = hue is >= 242 and <= 316 && sat is >= 0.07 and <= 0.52 && val >= 0.35;
+        // 粉嫩尾尖仅位于尾巴上端弯曲处，限定区域避免误伤粉色和服袖口
+        bool pinkTip = y <= 186 && x >= 216 && (hue >= 312 || hue <= 22) && sat is >= 0.025 and <= 0.35 && val >= 0.72;
+        return purple || pinkTip;
+    }
+
+    private static bool IsLegSkinPixel(byte r, byte g, byte b, byte a) =>
+        a >= 140 && r >= 225 && g >= 178 && b >= 162 && (r - b) is >= 16 and <= 78 && r >= g + 6;
 
     private static void WritePremul(byte[] dst, int idx, byte b, byte g, byte r, byte a)
     {

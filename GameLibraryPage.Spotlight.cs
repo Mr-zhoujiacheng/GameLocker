@@ -283,7 +283,7 @@ public sealed partial class GameLibraryPage
         if (totalSeconds >= 60)
             parts.Add($"已玩 {GameLibraryPlatformDataService.FormatPlaytime(totalSeconds)}");
         else if (!game.IsAvailable)
-            parts.Add("入口待修复");
+            parts.Add(game.UnavailableLabel);
 
         return parts.Count > 0 ? string.Join("  ·  ", parts) : "按 A 启动 · 按 Y 查看详情";
     }

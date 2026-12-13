@@ -118,6 +118,12 @@ internal sealed class GameOptiState
     public string InstalledVersionFull { get; init; } = "";
     public bool HasFsr4Files { get; init; }
     public OptiMenuSettings Menu { get; init; } = new();
+    public OptiLiveUpscaler.Request? UpscalerRequest { get; set; }
+    public OptiSwitchResult? UpscalerResult { get; set; }
+    public OptiLiveUpscaler.Snapshot? CurrentUpscaler { get; set; }
+    public string DisplayUpscaler => IsGameRunning ? CurrentUpscaler?.Engine ?? "" : Menu.Upscaler;
+    public string DisplayPreset => CurrentUpscaler is { Engine: "fsr4" } current ? current.Preset : Menu.Fsr4Preset;
+    public string? UpgradableProxy { get; init; }
 
     public bool HasBackup => !string.IsNullOrWhiteSpace(BackupKey);
     public bool HasExecutable => !string.IsNullOrWhiteSpace(ExePath) && File.Exists(ExePath);
@@ -348,6 +354,11 @@ internal static class GameLibraryOptiService
             ? DetectInstalledOptiVersion(gameDir, proxy, config.VersionTag)
             : ("", "");
         var hasFsr4 = isInjected && HasFsr4FilesInDir(gameDir);
+        var proxyPath = Path.Combine(gameDir, proxy);
+        var current = isRunning && isInjected ? OptiLiveUpscaler.ReadCurrent(exePath) : null;
+        var canUpgrade = !isRunning && config.Channel == "stable" && backup is not null
+            && OptiScalerService.ProxyOptions.Any(p => p.Value.Length > 0 && p.Value.Equals(proxy, StringComparison.OrdinalIgnoreCase))
+            && await Task.Run(() => OptiLiveUpscaler.IsSupportedOriginal(proxyPath)).ConfigureAwait(false);
 
         return new GameOptiState
         {
@@ -360,6 +371,8 @@ internal static class GameLibraryOptiService
             IsGameRunning = isRunning,
             BackupKey = backup?.Key,
             ActiveProxyDll = proxy,
+            CurrentUpscaler = current,
+            UpgradableProxy = canUpgrade ? proxyPath : null,
             IniPath = iniPath,
             IniExists = iniExists,
             InstalledVersionShort = verShort,
@@ -415,7 +428,8 @@ internal static class GameLibraryOptiService
                 root, state.GameDir, proxy, item, out var error,
                 fsr4Root: fsr4Root,
                 backupKey: state.ExeName,
-                gameName: game.DisplayName);
+                gameName: game.DisplayName,
+                liveUpscaler: state.Config.Channel == "stable");
 
             if (!ok)
                 return (false, string.IsNullOrWhiteSpace(error) ? "注入失败" : error);
@@ -464,6 +478,8 @@ internal static class GameLibraryOptiService
     {
         try
         {
+            if (!game.IsPlatformGame && !game.IsAvailable)
+                return (false, "找不到游戏程序，请先重新选择启动入口");
             if (!string.IsNullOrWhiteSpace(state.ExeName) && OptiScalerService.IsProcessAlive(state.ExeName))
             {
                 if (!await OptiScalerService.CloseGameAsync(state.ExeName, useTrainerState: false).ConfigureAwait(false))
@@ -473,13 +489,13 @@ internal static class GameLibraryOptiService
 
             if (!string.IsNullOrWhiteSpace(game.Target))
             {
-                var target = game.Target;
-                var psi = new ProcessStartInfo(target)
+                var launch = game.CreateLaunchItem();
+                var psi = new ProcessStartInfo(launch.Target)
                 {
                     UseShellExecute = true,
-                    WorkingDirectory = !string.IsNullOrWhiteSpace(state.GameDir) && Directory.Exists(state.GameDir)
-                        ? state.GameDir
-                        : (game.InstallDirectory ?? "")
+                    Arguments = launch.Arguments ?? "",
+                    WorkingDirectory = launch.WorkingDirectory ?? (Directory.Exists(state.GameDir)
+                        ? state.GameDir : game.InstallDirectory ?? "")
                 };
                 Process.Start(psi);
                 return (true, "已重新启动游戏，最新 OptiScaler.ini 参数已载入");
@@ -503,10 +519,10 @@ internal static class GameLibraryOptiService
         }
     }
 
-    // ---- 实时热键下发到运行中的游戏窗口（FPS 浮层 / 帧生成 / 呼出游戏内 Opti 菜单） ----
+    // ---- 实时热键下发到运行中的游戏窗口（FPS 浮层 / 帧生成） ----
 
-    /// <summary>向运行中的游戏主窗口下发 OptiScaler 实时快捷键；bringToFront=true 时会切到游戏前台并用 SendInput 兜底。</summary>
-    public static async Task<bool> SendLiveHotkeyToGameAsync(string exeName, ushort vk, bool bringToFront = false)
+    /// <summary>向运行中的游戏主窗口下发 OptiScaler 实时快捷键，不切换焦点。</summary>
+    public static async Task<bool> SendLiveHotkeyToGameAsync(string exeName, ushort vk)
     {
         if (string.IsNullOrWhiteSpace(exeName) || vk == 0) return false;
         var hwnd = FindGameMainWindow(exeName);
@@ -516,17 +532,6 @@ internal static class GameLibraryOptiService
         {
             var scan = (ushort)MapVirtualKeyW(vk, 0);
             var extended = vk is 0x21 or 0x22 or 0x23 or 0x24 or 0x2D or 0x2E;
-
-            if (bringToFront)
-            {
-                if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
-                SetForegroundWindow(hwnd);
-                await Task.Delay(120).ConfigureAwait(false);
-                SendGlobalKey(vk, scan, extended, keyUp: false);
-                await Task.Delay(50).ConfigureAwait(false);
-                SendGlobalKey(vk, scan, extended, keyUp: true);
-                return true;
-            }
 
             // 后台直接投递 WM_KEYDOWN / WM_KEYUP 到游戏窗口 WndProc（OptiScaler 的 WndProc 钩子直接接收），不抢走侧栏焦点
             var lParamDown = BuildKeyLParam(scan, extended, keyUp: false);
@@ -1008,11 +1013,6 @@ internal static class GameLibraryOptiService
 
     private const uint WM_KEYDOWN = 0x0100;
     private const uint WM_KEYUP = 0x0101;
-    private const int SW_RESTORE = 9;
-    private const uint INPUT_KEYBOARD = 1;
-    private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
-    private const uint KEYEVENTF_KEYUP = 0x0002;
-
     private static IntPtr BuildKeyLParam(ushort scan, bool extended, bool keyUp)
     {
         uint lp = 1u | ((uint)scan << 16);
@@ -1021,29 +1021,10 @@ internal static class GameLibraryOptiService
         return unchecked((IntPtr)(nint)lp);
     }
 
-    private static void SendGlobalKey(ushort vk, ushort scan, bool extended, bool keyUp)
-    {
-        uint flags = 0;
-        if (extended) flags |= KEYEVENTF_EXTENDEDKEY;
-        if (keyUp) flags |= KEYEVENTF_KEYUP;
-        var input = new INPUT
-        {
-            type = INPUT_KEYBOARD,
-            u = new InputUnion
-            {
-                ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = flags }
-            }
-        };
-        SendInput(1, [input], Marshal.SizeOf<INPUT>());
-    }
-
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool PostMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
     [DllImport("user32.dll")]
     private static extern uint MapVirtualKeyW(uint uCode, uint uMapType);
@@ -1056,57 +1037,4 @@ internal static class GameLibraryOptiService
 
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
-
-    [DllImport("user32.dll")]
-    private static extern bool SetForegroundWindow(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    private static extern bool IsIconic(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct INPUT
-    {
-        public uint type;
-        public InputUnion u;
-    }
-
-    [StructLayout(LayoutKind.Explicit)]
-    private struct InputUnion
-    {
-        [FieldOffset(0)] public MOUSEINPUT mi;
-        [FieldOffset(0)] public KEYBDINPUT ki;
-        [FieldOffset(0)] public HARDWAREINPUT hi;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MOUSEINPUT
-    {
-        public int dx;
-        public int dy;
-        public uint mouseData;
-        public uint dwFlags;
-        public uint time;
-        public IntPtr dwExtraInfo;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct KEYBDINPUT
-    {
-        public ushort wVk;
-        public ushort wScan;
-        public uint dwFlags;
-        public uint time;
-        public IntPtr dwExtraInfo;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct HARDWAREINPUT
-    {
-        public uint uMsg;
-        public ushort wParamL;
-        public ushort wParamR;
-    }
 }

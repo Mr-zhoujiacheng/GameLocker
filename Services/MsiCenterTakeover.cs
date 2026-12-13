@@ -7,10 +7,18 @@ internal interface ICenterComponent
     void Start();
 }
 
-// 单线程管理接管与回滚。先读取全部状态，恢复顺序与停止顺序相反。
-internal sealed class MsiCenterTakeover(params ICenterComponent[] components)
+// 已安装但未运行的包也需要阻止后台激活。只释放本轮实际取得的限制。
+internal interface ICenterBlock
 {
+    void Block();
+    void Release();
+}
+
+internal sealed class MsiCenterTakeover(ICenterComponent[] components, ICenterBlock[] blocks)
+{
+    internal MsiCenterTakeover(params ICenterComponent[] components) : this(components, []) { }
     private bool[]? _restore;
+    internal int PackageCount => blocks.Length;
 
     internal void Acquire(Func<bool> stillListening)
     {
@@ -22,6 +30,11 @@ internal sealed class MsiCenterTakeover(params ICenterComponent[] components)
             if (!components[i].Running) continue;
             components[i].Stop();
         }
+        foreach (var block in blocks)
+        {
+            if (!stillListening()) throw new OperationCanceledException();
+            block.Block();
+        }
         if (components.Any(c => c.Running)) throw new IOException("原厂组件仍在运行");
     }
 
@@ -29,6 +42,15 @@ internal sealed class MsiCenterTakeover(params ICenterComponent[] components)
     {
         if (_restore is null) return true;
         var restored = true;
+        for (var i = blocks.Length - 1; i >= 0; i--)
+        {
+            try { blocks[i].Release(); }
+            catch (Exception ex)
+            {
+                restored = false;
+                DebugLog.Write($"[Claw 键] 解除原厂后台限制失败 {ex.Message}");
+            }
+        }
         for (var i = components.Length - 1; i >= 0; i--)
         {
             if (!_restore[i]) continue;

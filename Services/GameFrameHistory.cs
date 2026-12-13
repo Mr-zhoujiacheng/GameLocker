@@ -1,29 +1,54 @@
+using System.Text.Json;
+
 namespace GameLocker.Services;
 
-/// <summary>按游戏保存最近半小时的实际呈现间隔。ETW 事件和前台切换均使用 UTC FILETIME。</summary>
+/// <summary>按游戏和进程启动时间统计每次游玩。ETW 事件和前台切换均使用 UTC FILETIME。</summary>
 internal sealed class GameFrameHistory
 {
-    internal static readonly GameFrameHistory Shared = new();
+    internal static readonly GameFrameHistory Shared = new(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GameLocker", "game-frame-history"), autoSave: true);
     private const long Window = 30 * TimeSpan.TicksPerMinute;
     internal sealed record Target(Guid Game, int Pid, long Started, nint Window);
     private readonly record struct Period(Guid Game, int Pid, long Started, long Start, long End);
     private readonly record struct Frame(long End, int Duration);
     private readonly object _gate = new();
     private readonly List<Period> _periods = [];
-    private sealed class Series(int pid, long started) : Queue<Frame>
+    private sealed class Series(int pid, long started)
     {
         internal readonly int Pid = pid;
         internal readonly long Started = started;
         internal long LastEnd;
-        internal Summary? Cached;
+        internal readonly GameFrameSession Session = new();
         internal readonly Queue<Frame> Recent = new();
         internal long PeriodStart;
+        internal long PlayedTicks;
+        internal long LastObserved;
+
+        // 前台游玩时长包含等待首帧、加载、掉帧等时间，切回游戏时重新设定起点。
+        internal void Advance(long now)
+        {
+            if (now <= LastObserved) return;
+            PlayedTicks += now - LastObserved;
+            LastObserved = now;
+        }
+
+        internal Summary? Read() => Session.Read(LastEnd, PlayedTicks);
     }
     private readonly Dictionary<Guid, Series> _games = [];
     private long _nextCleanup;
 
     internal sealed record Summary(double Seconds, double AverageFps, double LowFps,
-        double MeanMs, double MaxMs, double JitterMs, double[] Wave);
+        double MeanMs, double MaxMs, double JitterMs, double[] Wave, long LastEnd, int Count, double PlaySeconds = 0)
+    {
+        internal bool Ready => Seconds >= 2 && Count >= 30;
+        internal double Stability => Math.Clamp(100 - JitterMs / Math.Max(4, MeanMs) * 165, 8, 100);
+
+        // 同时看绝对帧率、低帧和相对波动，稳定锁 30 帧不会被当作频繁卡顿。
+        internal string Quality => !Ready ? "采样中"
+            : AverageFps < 24 || LowFps < Math.Min(18, AverageFps * 0.5) || Stability < 20 ? "明显卡顿"
+            : AverageFps < 29 || LowFps < Math.Min(35, AverageFps * 0.70) || Stability < 56 ? "偶有卡顿"
+            : AverageFps >= 55 && Stability >= 72 && LowFps >= 40 ? "流畅" : "较流畅";
+    }
 
     internal void Observe(Guid game, int pid, long now, long started = 0)
     {
@@ -32,21 +57,24 @@ internal sealed class GameFrameHistory
             if (now >= _nextCleanup)
             {
                 _periods.RemoveAll(p => p.End <= now - Window);
-                foreach (var (id, frames) in _games)
-                {
-                    Trim(frames, now);
-                    if (frames.Count == 0 && id != game) _games.Remove(id);
-                }
                 _nextCleanup = now + TimeSpan.TicksPerMinute;
             }
             if (_periods.Count > 0 && _periods[^1] is { End: long.MaxValue } current)
             {
-                if (current.Pid == pid && current.Game == game && current.Started == started) return;
-                _periods[^1] = current with { End = now };
+                if (current.Pid == pid && current.Game == game && current.Started == started)
+                {
+                    _games[game].Advance(now);
+                    return;
+                }
+                ClosePeriod(current, now);
             }
             if (pid <= 0 || game == Guid.Empty) return;
             if (!_games.TryGetValue(game, out var series) || series.Pid != pid || series.Started != started)
+            {
+                if (series is not null) Remember(game, series);
                 _games[game] = new(pid, started);
+            }
+            _games[game].LastObserved = now;
             _periods.Add(new(game, pid, started, now, long.MaxValue));
         }
     }
@@ -55,7 +83,7 @@ internal sealed class GameFrameHistory
     {
         lock (_gate)
             if (_periods.Count > 0 && _periods[^1] is { End: long.MaxValue } current && current.Pid == pid)
-                _periods[^1] = current with { End = now };
+                ClosePeriod(current, now);
     }
 
     internal void Record(int pid, long end, int duration)
@@ -71,7 +99,7 @@ internal sealed class GameFrameHistory
                 if (pid != period.Pid || end > period.End || end - duration < period.Start) return;
                 if (!_games.TryGetValue(period.Game, out var frames) || frames.Pid != pid
                     || frames.Started != period.Started) return;
-                if (frames.Count > 0 && end <= frames.LastEnd) return;
+                if (end <= frames.LastEnd) return;
                 var frame = new Frame(end, duration);
                 if (frames.PeriodStart != period.Start || end - duration - frames.LastEnd > TimeSpan.TicksPerMillisecond * 100)
                 {
@@ -81,9 +109,11 @@ internal sealed class GameFrameHistory
                 frames.Recent.Enqueue(frame);
                 while (frames.Recent.Peek().End <= end - TimeSpan.TicksPerSecond)
                     frames.Recent.Dequeue();
-                frames.Enqueue(frame);
+                if (period.End == long.MaxValue) frames.Advance(end);
+                frames.Session.Add(duration);
                 frames.LastEnd = end;
-                frames.Cached = null;
+                if (_dirty.Add(period.Game) && _dirty.Count == 1)
+                    _timer?.Change(period.End == long.MaxValue ? 30000 : 1000, Timeout.Infinite);
                 return;
             }
         }
@@ -108,67 +138,103 @@ internal sealed class GameFrameHistory
         }
     }
 
-    private static void Trim(Series frames, long now)
+    private readonly string? _directory;
+    private readonly Timer? _timer;
+    private readonly object _saveGate = new();
+    private readonly HashSet<Guid> _dirty = [];
+    private readonly Dictionary<Guid, Summary?> _saved = [];
+
+    internal GameFrameHistory(string? directory = null, bool autoSave = false)
     {
-        while (frames.TryPeek(out var frame) && frame.End - frame.Duration < now - Window)
+        _directory = directory;
+        if (autoSave) _timer = new Timer(_ => Flush());
+    }
+
+    private void ClosePeriod(Period current, long now)
+    {
+        _periods[^1] = current with { End = now };
+        var series = _games[current.Game];
+        series.Advance(now);
+        if (series.LastEnd > 0)
         {
-            frames.Dequeue();
-            frames.Cached = null;
+            _dirty.Add(current.Game);
+            _timer?.Change(1000, Timeout.Infinite);
         }
     }
 
-    internal Summary? Read(Guid game, long now)
+    internal Summary? Read(Guid game)
     {
-        Frame[] samples;
-        Series frames;
+        lock (_gate)
+            return _games.GetValueOrDefault(game)?.Read();
+    }
+
+    private void Remember(Guid game, Series series)
+    {
+        if (series.Read() is { Ready: true } summary)
+            _saved[game] = summary;
+    }
+
+    // 只在后台线程读写。未产生足够样本的新进程不会覆盖上次记录。
+    internal Summary? ReadSaved(Guid game)
+    {
+        lock (_gate)
+            if (_saved.TryGetValue(game, out var cached)) return cached;
+        if (_directory is null) return null;
+        Summary? loaded = null;
+        try
+        {
+            var file = Path.Combine(_directory, $"{game:N}.json");
+            if (File.Exists(file) && JsonSerializer.Deserialize<Summary>(File.ReadAllText(file)) is
+                { Ready: true, LastEnd: > 0, Wave.Length: > 0 and <= 72,
+                  MeanMs: > 0 and <= 500, AverageFps: > 0 and <= 2500, LowFps: > 0 and <= 2500,
+                  JitterMs: >= 0 and <= 500, MaxMs: > 0 and <= 500 } saved
+                && saved.PlaySeconds >= 0 && saved.PlaySeconds < TimeSpan.MaxValue.TotalSeconds
+                && saved.LastEnd <= DateTime.UtcNow.AddDays(1).ToFileTimeUtc()
+                && saved.Seconds <= saved.Count * 0.5 && saved.Wave.All(v => v is > 0 and <= 500))
+                loaded = saved;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            System.Diagnostics.Trace.WriteLine(ex.Message);
+        }
         lock (_gate)
         {
-            if (!_games.TryGetValue(game, out var series)) return null;
-            frames = series;
-            Trim(frames, now);
-            if (frames.Count == 0) return null;
-            if (frames.Cached is { } cached) return cached;
-            samples = frames.ToArray();
+            _saved.TryAdd(game, loaded);
+            return _saved[game];
         }
-        // 每个点表示等长有效游戏时间内的平均帧时间，暂停期间不补零。
-        long total = 0;
-        double squares = 0;
-        foreach (var frame in samples)
+    }
+
+    internal void Flush()
+    {
+        if (_directory is null) return;
+        lock (_saveGate)
         {
-            total += frame.Duration;
-            squares += (double)frame.Duration * frame.Duration;
-        }
-        var wave = new double[Math.Min(samples.Length, 72)];
-        var durations = new int[samples.Length];
-        long elapsed = 0;
-        int point = 0;
-        for (int i = 0; i < samples.Length; i++)
-        {
-            var duration = durations[i] = samples[i].Duration;
-            var end = elapsed + (long)duration * wave.Length;
-            while (elapsed < end)
+            Dictionary<Guid, Summary> pending = [];
+            lock (_gate)
             {
-                var boundary = total * (point + 1);
-                var next = Math.Min(end, boundary);
-                wave[point] += (next - elapsed) / (double)duration;
-                elapsed = next;
-                if (elapsed == boundary) point++;
+                foreach (var id in _dirty)
+                {
+                    if (_games.TryGetValue(id, out var series)) Remember(id, series);
+                    if (_saved.GetValueOrDefault(id) is { } summary) pending[id] = summary;
+                }
+                _dirty.Clear();
+            }
+            foreach (var (game, summary) in pending)
+            {
+                try
+                {
+                    Directory.CreateDirectory(_directory);
+                    var file = Path.Combine(_directory, $"{game:N}.json");
+                    File.WriteAllText(file + ".tmp", JsonSerializer.Serialize(summary));
+                    File.Move(file + ".tmp", file, overwrite: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    System.Diagnostics.Trace.WriteLine(ex.Message);
+                    lock (_gate)
+                        if (_dirty.Add(game) && _dirty.Count == 1) _timer?.Change(30000, Timeout.Infinite);
+                }
             }
         }
-        for (var i = 0; i < wave.Length; i++)
-            wave[i] = total / wave[i] / TimeSpan.TicksPerMillisecond;
-        Array.Sort(durations);
-        var worst = (durations.Length + 99) / 100;
-        long slow = 0;
-        for (var i = durations.Length - worst; i < durations.Length; i++) slow += durations[i];
-        var seconds = total / (double)TimeSpan.TicksPerSecond;
-        var mean = (double)total / durations.Length;
-        var jitter = Math.Sqrt(Math.Max(0, squares / durations.Length - mean * mean));
-        var result = new Summary(seconds, durations.Length / seconds, (double)TimeSpan.TicksPerSecond * worst / slow,
-            mean / TimeSpan.TicksPerMillisecond, durations[^1] / (double)TimeSpan.TicksPerMillisecond,
-            jitter / TimeSpan.TicksPerMillisecond, wave);
-        lock (_gate)
-            if (frames.LastEnd == samples[^1].End && frames.Count == samples.Length) frames.Cached = result;
-        return result;
     }
 }

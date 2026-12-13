@@ -41,6 +41,7 @@ internal static class MonitorHelperHost
         LosslessOutputListener? output = null;
         PresentEtwListener? etw = null;
         long retryFramesAt = 0;
+        int lastFramePid = 0;
         long nextTemperatureAt = 0;
 
         // 先创建线程消息队列，否则看门狗的 PostThreadMessage 可能失败
@@ -108,7 +109,7 @@ internal static class MonitorHelperHost
                     if (etw is not null) Log($"ETW 采集已中断 err={etw.ProcessTraceError}，重新启动");
                     etw?.Dispose();
                     retryFramesAt = Environment.TickCount64 + 5000;
-                    etw = StartEtw(shared);
+                    etw = StartEtw(shared, parentPid);
                 }
                 double fps = 0, frameMs = 0;
                 double[] history = [];
@@ -131,6 +132,9 @@ internal static class MonitorHelperHost
                 {
                     etw.TargetPid = targetPid;
                     (fps, frameMs, history) = etw.GetStats();
+                    if (targetPid != lastFramePid || (targetPid > 0 && tick % 10 == 0))
+                        Log($"[帧率] parent={parentPid} {etw.Diagnostics} fps={fps:0.##} game={gamePid} output={outputPid} shown={output?.GetFps(outputPid):0.##}");
+                    lastFramePid = targetPid;
                 }
                 var now = Environment.TickCount64;
                 if (now >= nextTemperatureAt || (!background && nextTemperatureAt - now > 1000))
@@ -169,14 +173,14 @@ internal static class MonitorHelperHost
         }
     }
 
-    private static PresentEtwListener? StartEtw(MonitorShared shared)
+    private static PresentEtwListener? StartEtw(MonitorShared shared, int parentPid)
     {
         var etw = new PresentEtwListener();
         etw.FrameRecorded += shared.PublishFrame;
         try
         {
             if (etw.Start()) return etw;
-            Log($"ETW 启动失败 err={etw.StartError} {etw.StartDiagnostic}");
+            Log($"[帧率] parent={parentPid} ETW 启动失败 err={etw.StartError} {etw.StartDiagnostic}");
         }
         catch (Exception ex) { Log("ETW 异常：" + ex.Message); }
         etw.Dispose();

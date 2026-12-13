@@ -3,7 +3,23 @@ namespace GameLocker
 {
     public sealed partial class MainWindow
     {
-        private bool _shown, _routing, _inGameLibrary;
+        private bool _shown, _routing, _inGameLibrary, _dismissingGameLibrary;
+        internal bool LibraryInputBlocked { get; set; }
+        internal bool CardShown => _shown && _inGameLibrary;
+        internal bool InLibrary => _inGameLibrary;
+
+        private void CloseLibraryPanel(bool animate)
+        {
+            _dismissingGameLibrary = true;
+            HideToTray(animate);
+            _inGameLibrary = false;
+            _dismissingGameLibrary = false;
+        }
+
+        internal void PressCardKey()
+        {
+            if (!TryReturnFromLibrary()) Open(library: true);
+        }
         private readonly bool _exiting = false;
         private readonly nint _hwnd = 1;
         private static bool IsIconic(nint _) => false;

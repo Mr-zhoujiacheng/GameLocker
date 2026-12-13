@@ -665,9 +665,8 @@ public sealed partial class MainWindow : Window
             else
             {
                 SetGamepadRouting(false);
-                if (_shown && ForegroundWatcherService.AutomaticPause is { FromDetail: false }
-                    && !IsPauseOverlayForeground && !RestoreCardAfterCenter(GetForegroundWindow()))
-                    ReleasePanelPause();
+                if (_shown && ForegroundWatcherService.AutomaticPause is not null && !IsPauseOverlayForeground)
+                    RestoreCardAfterCenter(GetForegroundWindow());
                 MonitorService.SetAppForeground(false);
                 ForegroundWatcherService.SetForeground(false);
                 _taskbarWatch.Interval = TimeSpan.FromMilliseconds(5000);
@@ -1784,7 +1783,8 @@ public sealed partial class MainWindow : Window
     /// 显示状态用 _shown 判定——AppWindow.Hide() 后 Window.Visible 不一定同步翻转。</summary>
     private void SummonFromHotkey()
     {
-        if (_inGameLibrary || !_shown || GetForegroundWindow() != _hwnd) ShowLauncherFromTray();
+        if (_exiting || TryReturnFromLibrary()) return;
+        if (!_shown || GetForegroundWindow() != _hwnd) ShowLauncherFromTray();
         else HideToTray();
     }
 

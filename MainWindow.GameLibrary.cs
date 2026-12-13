@@ -99,6 +99,7 @@ public sealed partial class MainWindow
         if (ClawButtonStatus == state) return;
         ClawButtonStatus = state;
         ApplyCardCombo();
+        DebugLog.Write($"[Claw 键] 接管状态={state}");
         if (Root.Content is GameLibrarySettingsPage page) page.UpdateClawButton();
     }
 
@@ -111,14 +112,9 @@ public sealed partial class MainWindow
         var now = Environment.TickCount64;
         var prior = KeyboardHook.CenterGuard.Begin(foreground, now);
         var conflict = KeyboardHook.CenterGuard.TrySuppress(foreground, now);
+        DebugLog.Write($"[Claw 键] 左键触发 前台={foreground} 原厂面板={conflict} 卡包={_inGameLibrary && _shown}");
         if (conflict && prior != 0 && !_shown && IsWindowVisibleForLaunch(prior) && !IsIconic(prior))
             SetForegroundWindow(prior);
-        if (IsCapturingNow()) return;
-        if (_inGameLibrary && _shown && (IsLauncherForeground || conflict) && Root.Content is GameLibraryPage library)
-        {
-            if (!library.HasOpenDialog) DismissGameLibrary(library);
-            return;
-        }
         SummonGameLibrary();
     }
 
@@ -148,7 +144,7 @@ public sealed partial class MainWindow
     internal void SummonGameLibrary()
     {
         if (_exiting || !SettingsService.Current.GameLibraryEnabled || IsCapturingNow()) return;
-        if (_inGameLibrary && _shown && IsLauncherForeground) return;
+        if (TryReturnFromLibrary()) return;
         ShowFromTray(SummonPage.Library);
     }
 
@@ -171,9 +167,16 @@ public sealed partial class MainWindow
     internal void DismissGameLibrary(GameLibraryPage page)
     {
         if (_exiting || !_shown || !IsCurrentPage(page)) return;
+        CloseLibraryPanel(animate: true);
+    }
+
+    private bool LibraryInputBlocked => IsCapturingNow() || Root.Content is GameLibraryPage { HasOpenDialog: true };
+
+    private void CloseLibraryPanel(bool animate)
+    {
         _dismissingGameLibrary = true;
         GameLibraryFrame.IsHitTestVisible = false;
-        HideToTray();
+        HideToTray(animate);
     }
 
     private void SetGameLibraryActive(bool active)

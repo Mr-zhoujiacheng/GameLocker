@@ -65,9 +65,18 @@ Check(MsiCenterGuard.IsCenterProcess("MSI Center M.exe") && MsiCenterGuard.IsMai
 Check(!MsiCenterGuard.IsCenterProcess("MSI_Center_M_Server.exe")
     && !MsiCenterGuard.IsCenterProcess("MCMOSDInfo.exe") && !MsiCenterGuard.IsMainTitle("MSI Quick Settings")
     && !MsiCenterGuard.IsCenterProcess("other.exe"), "ignore background services, quick settings and unrelated windows");
+Check(MsiCenterGuard.IsCenterSurface("ApplicationFrameHost.exe", "MSI Center M", false, "MSI Center M.exe")
+    && MsiCenterGuard.IsCenterSurface("MSI Center M.exe", "MSI Center M", true)
+    && MsiCenterGuard.IsCenterSurface(@"C:\Program Files\MSI\MSI Center M\MSI_Center_M_Server.exe", "MSI Center M", false),
+    "hosted and owned Center M surfaces are recognized");
+Check(!MsiCenterGuard.IsCenterSurface("ApplicationFrameHost.exe", "MSI Center M", false, "other.exe")
+    && !MsiCenterGuard.IsCenterSurface("MSI Center M.exe", "快捷设置", false)
+    && !MsiCenterGuard.IsCenterSurface("MSI Center M.exe", "Update", true)
+    && !MsiCenterGuard.IsCenterSurface("unrelated.exe", "MSI Center M", false),
+    "never suppress by caption alone or minimize quick settings and dialogs");
 var minimized = new List<nint>();
 const nint center = 100, game = 200, unrelated = 300;
-var guard = new MsiCenterGuard(hwnd => hwnd == center, hwnd => { minimized.Add(hwnd); return true; });
+var guard = new MsiCenterGuard(hwnd => hwnd == center, (hwnd, _) => { minimized.Add(hwnd); return true; });
 guard.Observe(game, true, 1000);
 guard.Observe(center, true, 1500);
 Check(minimized.Count == 0, "no interaction without a Claw press");
@@ -88,6 +97,24 @@ guard.Observe(center, false, 7210);
 Check(minimized.Count == 2, "late OEM window is minimized on show");
 guard.Observe(center, true, 9600);
 Check(minimized.Count == 2, "later manual opens are unaffected");
+
+var attempts = new List<bool>();
+var sweep = new MsiCenterGuard(h => h == center, (_, retry) => { attempts.Add(retry); return true; });
+void Scan(Action<nint> visit) { visit(unrelated); visit(center); }
+sweep.CheckWindows(game, false, 2000, Scan);
+sweep.CheckWindows(game, true, 2100, Scan);
+sweep.CheckWindows(game, false, 2160, Scan);
+sweep.CheckWindows(game, false, 2220, Scan);
+Check(attempts.SequenceEqual([false, true]), "already visible non-foreground OEM window retried after asynchronous minimize");
+sweep.Cancel();
+sweep.CheckWindows(game, false, 2400, Scan);
+sweep.CheckWindows(center, false, 2500, Scan);
+sweep.CheckWindows(center, true, 3200, Scan);
+Check(attempts.Count == 2, "helper preserves a manually opened foreground Center M");
+sweep.CheckWindows(game, true, 6000, _ => { });
+sweep.CheckWindows(game, false, 7600, Scan);
+sweep.CheckWindows(game, false, 8200, Scan);
+Check(attempts.Count == 3, "delayed OEM window caught without WinEvent and later opens unaffected");
 
 var changes = new List<string>();
 var server = new FakeComponent("task", changes, true);
@@ -122,10 +149,33 @@ try { control.Acquire(() => changes.Count == 0); throw new Exception("did not ca
 catch (OperationCanceledException) { }
 Check(control.Restore() && changes.SequenceEqual(["stop task", "start task"]), "listener loss during takeover restores original state");
 
+var mainPackage = new FakeMsiPackage { Active = true };
+var widget = new FakeMsiPackage();
+var strict = new MsiCenterTakeover([server, foundation], [new MsiPackageBlock(mainPackage), new MsiPackageBlock(widget)]);
+strict.Acquire(() => true);
+Check(mainPackage.Blocked && widget.Blocked && !mainPackage.Active,
+    "block both running and idle packages before a button press");
+mainPackage.Active = true;
+strict.Acquire(() => true);
+Check(!mainPackage.Active && mainPackage.Entered == 1 && mainPackage.Closed == 1 && widget.Entered == 1,
+    "a reactivated listener is stopped without nesting the activation block");
+widget.FailLeave = true;
+Check(!strict.Restore() && !mainPackage.Blocked && widget.Blocked && server.Running && foundation.Running,
+    "one package restore failure cannot prevent other restores");
+widget.FailLeave = false;
+Check(strict.Restore() && !widget.Blocked && mainPackage.Released == 1,
+    "retry only unreleased packages");
+widget.FailEnter = true;
+try { strict.Acquire(() => true); throw new Exception("activation block failure ignored"); }
+catch (IOException) { }
+Check(strict.Restore() && !mainPackage.Blocked && server.Running && foundation.Running && widget.Released == 1,
+    "partial activation blocks are paired even if the second package fails");
+widget.FailEnter = false;
+
 using var parent = Process.GetCurrentProcess();
 using var shared = MemoryMappedFile.CreateNew(null, MsiClawSession.Size);
 using var view = shared.CreateViewAccessor();
-MsiCenterComponents.Simulation = control;
+MsiCenterComponents.Simulation = strict;
 changes.Clear();
 view.Write(MsiClawSession.Command, -1);
 Check(MsiClawSession.Run(parent, view) == MsiClawButton.State.Off && changes.Count == 0,
@@ -134,31 +184,73 @@ view.Write(MsiClawSession.Command, 1);
 Check(MsiClawSession.Run(parent, view) == MsiClawButton.State.Denied && changes.Count == 0,
     "WMI failure leaves all original components running");
 ManagementEventWatcher.Failure = null;
-using var receiver = new MsiClawButton(() => Interlocked.Increment(ref presses));
+widget.FailEnter = true;
+Check(MsiClawSession.Run(parent, view) == MsiClawButton.State.Failed
+    && !mainPackage.Blocked && !widget.Blocked && server.Running && foundation.Running
+    && view.ReadInt32(MsiClawSession.Status) != (int)MsiClawButton.State.Listening,
+    "a failed OEM block never reports ready and rolls back");
+widget.FailEnter = false;
+var activeAtDelivery = true;
+using var receiver = new MsiClawButton(() =>
+{
+    activeAtDelivery = mainPackage.Active || server.Running;
+    Interlocked.Increment(ref presses);
+});
 receiver.ReceiveFromHelper(true);
 var run = Task.Run(() => MsiClawSession.Run(parent, view));
 bool Ready() => view.ReadInt32(MsiClawSession.Status) == (int)MsiClawButton.State.Listening;
 await Until(Ready);
-Check(!server.Running && !foundation.Running, "status becomes ready after both components stop");
+Check(!server.Running && !foundation.Running && mainPackage.Blocked && widget.Blocked,
+    "ready only after the OEM tasks stop and activation blocks are held");
+Check(view.ReadInt32(MsiClawSession.PackageCount) == 2, "helper reports the number of protected MSI packages");
 var last = ManagementEventWatcher.Last!;
 last.Emit(0x58);
+await Task.Delay(250);
+Check(view.ReadInt32(MsiClawSession.Suppressions) == 0, "right button never starts the helper sweep");
+mainPackage.Active = true;
+server.Running = true;
 last.Emit(0x29);
+await Until(() => view.ReadInt32(MsiClawSession.Suppressions) > 0);
+Check(KeyboardHookService.Suppressed, "confirmed left press wakes elevated sweep even without UI callbacks");
 await Until(() => presses == 3);
 Check(presses == 3, "session forwards only the Claw button");
+Check(!activeAtDelivery, "a restarted listener is stopped before the card receives a left press");
 view.Write(MsiClawSession.Resume, 1);
 await Until(() => ManagementEventWatcher.Last != last && Ready());
 Check(!server.Running && !foundation.Running, "reconnect after resume");
 ManagementEventWatcher.Last!.Dispose();
 await Until(() => view.ReadInt32(MsiClawSession.Status) == (int)MsiClawButton.State.Interrupted);
-Check(server.Running && foundation.Running, "WMI interruption automatically restores OEM components");
+Check(server.Running && foundation.Running && !mainPackage.Blocked && !widget.Blocked,
+    "WMI interruption automatically restores OEM components and package activation");
 view.Write(MsiClawSession.Command, -1);
 Check(await run.WaitAsync(TimeSpan.FromSeconds(3)) == MsiClawButton.State.Off, "orderly helper shutdown");
 view.Write(MsiClawSession.Command, 1);
 run = Task.Run(() => MsiClawSession.Run(parent, view));
 await Until(Ready);
 view.Write(MsiClawSession.Command, -1);
-Check(await run.WaitAsync(TimeSpan.FromSeconds(3)) == MsiClawButton.State.Off && server.Running && foundation.Running,
-    "turning off active takeover restores OEM components");
+Check(await run.WaitAsync(TimeSpan.FromSeconds(3)) == MsiClawButton.State.Off && server.Running && foundation.Running
+    && !mainPackage.Blocked && !widget.Blocked, "turning off active takeover restores OEM components");
+
+internal sealed class FakeMsiPackage : IMsiPackageControl
+{
+    public bool Active { get; set; }
+    public bool Blocked, FailEnter, FailLeave;
+    public int Entered, Released, Closed;
+    public void Enter()
+    {
+        if (FailEnter) throw new IOException("block failed");
+        Entered++;
+        Blocked = true;
+        Active = false;
+    }
+    public void Leave()
+    {
+        if (FailLeave) throw new IOException("release failed");
+        Released++;
+        Blocked = false;
+    }
+    public void Close() { Closed++; Active = false; }
+}
 
 internal sealed class FakeComponent(string name, List<string> changes, bool active) : ICenterComponent
 {
@@ -180,6 +272,15 @@ internal sealed class FakeComponent(string name, List<string> changes, bool acti
 
 namespace GameLocker.Services
 {
+    internal static class KeyboardHookService
+    {
+        internal static volatile bool Suppressed;
+        internal static MsiCenterGuard CreateCenterGuard() =>
+            new(hwnd => hwnd == 100, (_, _) => Suppressed = true);
+        internal static void CheckCenterWindows(MsiCenterGuard guard, bool pressed, long now) =>
+            guard.CheckWindows(200, pressed, now, visit => visit(100));
+    }
+
     internal static class MsiCenterComponents
     {
         internal static MsiCenterTakeover Simulation = null!;

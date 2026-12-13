@@ -23,7 +23,11 @@ public sealed record GameFrameTelemetry(
     double CurrentFps,
     long LastFrame,
     bool Paused,
-    string StandbyHint);
+    string StandbyHint,
+    double PlaySeconds)
+{
+    public bool IsReview => HasFrameData && CurrentFps <= 0;
+}
 
 /// <summary>一次采样得到的监控数据（NaN / 0 表示该项不可用，界面显示"—"）</summary>
 public sealed class MonitorSnapshot
@@ -36,6 +40,7 @@ public sealed class MonitorSnapshot
     public bool FrameGenerationDetected;
     /// <summary>经过呈现链路确认的输出 FPS；尚无可靠来源时为 NaN。</summary>
     public double OutputFps = double.NaN;
+    internal bool UseSubmissionFps;
     /// <summary>平均帧时间（毫秒，0=不可用）</summary>
     public double FrameMs;
     /// <summary>帧时间序列（毫秒，旧→新），用于绘制帧波动线</summary>
@@ -93,6 +98,7 @@ public static class MonitorService
     private static int _frameTargetPid;
     private static int _lastOutputPid;
     private static double _lastOutputFps = double.NaN;
+    private static long _lastOutputTick;
     private static double _lastOriginalFps = double.NaN;
     private static bool _lastOutputGenerated;
     private static int _ticking;
@@ -239,6 +245,8 @@ public static class MonitorService
         if (window != 0 && !GameWindowDetector.IsUsableWindow(window)) window = 0;
         if (window != _historyWindow || now - _historyCheckedAt >= 3000)
         {
+            if (DebugLog.Enabled && (_etw ?? _panelEtw) is { } local)
+                DebugLog.Write($"[游戏状态] {local.Diagnostics} fps={local.GetStats().Fps:0.##}");
             _historyWindow = window;
             _historyCheckedAt = now;
             GameFrameHistory.Target? next = null;
@@ -255,7 +263,8 @@ public static class MonitorService
         var frozen = pid > 0 && ForegroundWatcherService.IsProcessFrozen(pid);
         GameFrameHistory.Shared.Observe(target?.Game ?? Guid.Empty, frozen ? 0 : pid,
             DateTime.UtcNow.ToFileTimeUtc(), target?.Started ?? 0);
-        Volatile.Write(ref _historyPid, pid);
+        if (Interlocked.Exchange(ref _historyPid, pid) != pid)
+            DebugLog.Write($"[游戏状态] 帧率目标 pid={pid} 暂停={frozen} 助手={IsHelperRunning()}");
         if (_shared is { } shared)
         {
             shared.GamePid = pid;
@@ -353,19 +362,19 @@ public static class MonitorService
         _shared?.DrainFrames(history);
         var now = DateTime.UtcNow.ToFileTimeUtc();
         var (fps, end) = history.ReadCurrent(game.Id, pid, now, paused);
-        var stats = history.Read(game.Id, now);
-        var state = paused ? "已暂停" : pid == 0 ? (running ? "后台运行" : "未运行")
-            : fps > 0 ? "运行中" : "等待采集";
+        var stats = history.Read(game.Id);
+        // 当前没有实时帧时回看最近一次有效记录，短暂启动或采集失败不覆盖旧数据。
+        if (fps <= 0 && stats is not { Ready: true }) stats = history.ReadSaved(game.Id);
         var hint = paused ? "暂停前尚无有效帧数据" : pid == 0
             ? (running ? "切回游戏后开始采集" : "启动游戏后开始采集")
             : fps > 0 ? "" : !IsElevated() && !IsHelperRunning() ? HelperStatusHint() : "等待游戏画面更新";
         if (stats is null)
-            return new(false, 0, 0, 0, 0, 0, 0, 0, [], hz, power.OnAc, power.BatteryPercent, state, 0, 0, paused, hint);
+            return new(false, 0, 0, 0, 0, 0, 0, 0, [], hz, power.OnAc, power.BatteryPercent,
+                "暂无记录", 0, 0, paused, hint, 0);
 
-        var stability = Math.Clamp(100 - stats.JitterMs / Math.Max(4, stats.MeanMs) * 165, 8, 100);
         return new(true, stats.Seconds, stats.AverageFps, stats.LowFps, stats.MeanMs,
-            stats.JitterMs, stats.MaxMs, stability, stats.Wave, hz, power.OnAc, power.BatteryPercent, state,
-            fps, end, paused, hint);
+            stats.JitterMs, stats.MaxMs, stats.Stability, stats.Wave, hz, power.OnAc, power.BatteryPercent,
+            stats.Quality, fps, end, paused, hint, stats.PlaySeconds > 0 ? stats.PlaySeconds : stats.Seconds);
     }
 
     /// <summary>
@@ -617,7 +626,12 @@ public static class MonitorService
     private static async Task ShutdownCoreAsync(Task pending)
     {
         try { await pending; } catch { }
-        await StopOnUiAsync(tearDownHelper: true);
+        try
+        {
+            _shared?.DrainFrames(GameFrameHistory.Shared);
+            await StopOnUiAsync(tearDownHelper: true);
+        }
+        finally { await Task.Run(GameFrameHistory.Shared.Flush); }
     }
 
     /// <summary>调用方在 UI 线程发起停止悬浮条；提权助手保留在后台空闲待命，避免与游戏状态冲突或重复弹 UAC。</summary>
@@ -964,10 +978,11 @@ public static class MonitorService
         else if (needsFrames || historyPid > 0)
         {
             var (fgPid, isSelf) = ReadForegroundProcess();
-            if (fgPid > 0 && needsFrames)
-                targetPid = fgPid;
-            else if (historyPid > 0)
+            // 与助手一致，优先使用已识别的游戏，避免切窗时读写双方因 PID 不同丢弃整批帧。
+            if (historyPid > 0)
                 targetPid = historyPid;
+            else if (fgPid > 0 && needsFrames)
+                targetPid = fgPid;
             else if (needsFrames && isSelf && _frameTargetPid > 0 && IsProcessAlive(_frameTargetPid))
                 // 游戏中呼出/关闭仓库卡包期间前台是启动器自身：保持原游戏目标，不清空悬浮条帧率与曲线
                 targetPid = _frameTargetPid;
@@ -1086,11 +1101,13 @@ public static class MonitorService
         if (double.IsFinite(s.OutputFps) && s.OutputFps > 0)
         {
             _lastOutputFps = s.OutputFps;
+            _lastOutputTick = Environment.TickCount64;
             _lastOutputGenerated = s.FrameGenerationDetected;
         }
-        else if (outputPid > 0 && double.IsFinite(_lastOutputFps))
+        else if (outputPid > 0 && double.IsFinite(_lastOutputFps)
+            && Environment.TickCount64 - _lastOutputTick < 2500)
         {
-            // 同一游戏/输出会话中沿用最近有效值，直到采到新值；切换会话时已清空。
+            // 仅跨过短暂的批次间隙，避免把停更前的帧率永久显示为当前值。
             s.OutputFps = _lastOutputFps;
             s.FrameGenerationDetected |= _lastOutputGenerated;
         }
@@ -1123,6 +1140,11 @@ public static class MonitorService
                 s.OutputFps = double.NaN;
             }
         }
+        // 仅普通游戏可标明提交率作为后备，不能把它写入已确认的输出数据。
+        s.UseSubmissionFps = opti is null && duckPid <= 0 && !s.FrameGenerationDetected
+            && !(double.IsFinite(s.OutputFps) && s.OutputFps > 0) && double.IsFinite(s.Fps) && s.Fps > 0;
+        if (needsFrames && (frameTargetChanged || n % 5 == 0))
+            DebugLog.Write($"[监控] 目标={targetPid} 游戏={historyPid} 输出={outputPid} 提交={s.Fps:0.##} 显示={s.OutputFps:0.##} 助手={_helperAlive} {_etw?.Diagnostics}");
         return s;
     }
 
@@ -2366,6 +2388,7 @@ public static class MonitorService
             var sb = new System.Text.StringBuilder();
             sb.AppendLine($"[GameLocker GPU 诊断] {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
             sb.AppendLine($"OS {Environment.OSVersion.VersionString} / x64={Environment.Is64BitProcess} / 管理员={IsElevated()}");
+            sb.AppendLine($"帧率采集：悬浮条={IsRunning} 游戏PID={Volatile.Read(ref _historyPid)} 助手={IsHelperRunning()} 错误={LastError}");
             var adlPath = Path.Combine(Environment.SystemDirectory, "atiadlxx.dll");
             var nvmlPath = Path.Combine(Environment.SystemDirectory, "nvml.dll");
             sb.AppendLine($"atiadlxx.dll={(File.Exists(adlPath) ? "存在" : "缺失")} ({adlPath})");

@@ -159,6 +159,8 @@ internal static class GameLibraryTrainerService
 
     // ---- 本地记录读写 ----
 
+    internal static string? RegisteredPath(Guid gameId) => LoadStore().GetValueOrDefault(gameId)?.ExePath;
+
     internal static GameLibraryTrainerRecord? LoadForGame(GameLibraryEntry game)
     {
         var map = LoadStore();
@@ -476,7 +478,7 @@ internal static class GameLibraryTrainerService
         var texts = new List<string>();
         EnumWindows((hwnd, _) =>
         {
-            if (!IsWindowVisible(hwnd)) return true;
+            // 卡片启动的修改器主窗口已隐藏，仍需扫描它的子控件。
             GetWindowThreadProcessId(hwnd, out var pid);
             if (!pids.Contains((int)pid)) return true;
             EnumChildWindows(hwnd, (child, _) =>
@@ -586,27 +588,21 @@ internal static class GameLibraryTrainerService
     {
         var result = new HashSet<int>();
         if (string.IsNullOrWhiteSpace(exePath)) return result;
+        if (CardTrainerSession.RunningPid(exePath) is { } ownedPid) return [ownedPid];
         string fullTarget;
         try { fullTarget = Path.GetFullPath(exePath); }
         catch { fullTarget = exePath; }
         var targetName = Path.GetFileNameWithoutExtension(fullTarget);
 
-        foreach (var p in Process.GetProcesses())
+        if (string.IsNullOrWhiteSpace(targetName)) return result;
+        foreach (var p in Process.GetProcessesByName(targetName))
         {
             using (p)
             {
                 try
                 {
                     if (p.Id == Environment.ProcessId) continue;
-                    string? actualPath = null;
-                    try { actualPath = p.MainModule?.FileName; } catch { }
-                    if (actualPath is not null && string.Equals(Path.GetFullPath(actualPath), fullTarget, StringComparison.OrdinalIgnoreCase))
-                    {
-                        result.Add(p.Id);
-                        continue;
-                    }
-                    if (!string.IsNullOrWhiteSpace(targetName)
-                        && string.Equals(p.ProcessName, targetName, StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(AppWindows.ExePathOf(p.Id), fullTarget, StringComparison.OrdinalIgnoreCase))
                     {
                         result.Add(p.Id);
                     }
@@ -617,15 +613,16 @@ internal static class GameLibraryTrainerService
         return result;
     }
 
-    internal static string? LaunchTrainer(string exePath)
+    internal static async Task<string?> LaunchTrainerAsync(GameLibraryEntry game, string exePath)
     {
         if (!File.Exists(exePath)) return "修改器文件不存在，请重新下载。";
         if (IsTrainerRunning(exePath)) return null;
-        return TrainerService.TryLaunchExe(exePath);
+        return await CardTrainerSession.StartAsync(game, exePath);
     }
 
-    internal static int StopTrainer(string exePath)
+    internal static async Task<int> StopTrainerAsync(string exePath)
     {
+        if (await CardTrainerSession.StopAsync(exePath)) return 1;
         var killed = 0;
         foreach (var pid in FindRunningTrainerPids(exePath))
         {
@@ -650,32 +647,26 @@ internal static class GameLibraryTrainerService
         if (!TryParseHotkey(hotkey, out var modifiers, out var mainVk, out var extended))
             return false;
 
-        return await Task.Run(async () =>
+        var pressed = new Stack<ushort>();
+        try
         {
-            try
+            foreach (var mod in modifiers)
             {
-                foreach (var mod in modifiers)
-                    SendKey(mod, keyUp: false, IsExtendedKey(mod));
-                if (modifiers.Count > 0)
-                    await Task.Delay(35).ConfigureAwait(false);
-
-                SendKey(mainVk, keyUp: false, extended);
-                await Task.Delay(75).ConfigureAwait(false);
-                SendKey(mainVk, keyUp: true, extended);
-
-                if (modifiers.Count > 0)
-                {
-                    await Task.Delay(30).ConfigureAwait(false);
-                    for (var i = modifiers.Count - 1; i >= 0; i--)
-                        SendKey(modifiers[i], keyUp: true, IsExtendedKey(modifiers[i]));
-                }
-                return true;
+                if (!SendKey(mod, keyUp: false, IsExtendedKey(mod))) return false;
+                pressed.Push(mod);
             }
-            catch
-            {
-                return false;
-            }
-        }).ConfigureAwait(false);
+            if (modifiers.Count > 0) await Task.Delay(35).ConfigureAwait(false);
+            if (!SendKey(mainVk, keyUp: false, extended)) return false;
+            await Task.Delay(75).ConfigureAwait(false);
+            var sent = SendKey(mainVk, keyUp: true, extended);
+            if (modifiers.Count > 0) await Task.Delay(30).ConfigureAwait(false);
+            return sent;
+        }
+        finally
+        {
+            while (pressed.TryPop(out var mod))
+                SendKey(mod, keyUp: true, IsExtendedKey(mod));
+        }
     }
 
     internal static bool TryParseHotkey(string hotkey, out List<ushort> modifiers, out ushort mainVk, out bool extended)
@@ -776,7 +767,7 @@ internal static class GameLibraryTrainerService
 
     private static bool IsExtendedKey(ushort vk) => vk is 0x21 or 0x22 or 0x23 or 0x24 or 0x2D or 0x2E or 0x6F;
 
-    private static void SendKey(ushort vk, bool keyUp, bool extended)
+    private static bool SendKey(ushort vk, bool keyUp, bool extended)
     {
         var scan = (ushort)MapVirtualKeyW(vk, 0);
         uint flags = 0;
@@ -798,7 +789,7 @@ internal static class GameLibraryTrainerService
                 }
             }
         };
-        SendInput(1, [input], Marshal.SizeOf<INPUT>());
+        return SendInput(1, [input], Marshal.SizeOf<INPUT>()) == 1;
     }
 
     private static string ReadWindowText(IntPtr hwnd)
@@ -827,9 +818,6 @@ internal static class GameLibraryTrainerService
 
     [DllImport("user32.dll")]
     private static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
-
-    [DllImport("user32.dll")]
-    private static extern bool IsWindowVisible(IntPtr hWnd);
 
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);

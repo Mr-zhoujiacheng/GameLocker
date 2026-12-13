@@ -362,7 +362,7 @@ public sealed partial class GameLibraryPage : Page
         {
             if (!game.IsAvailable)
             {
-                platformText.Text = "入口失效";
+                platformText.Text = game.UnavailableLabel;
                 platformBadge.Visibility = Visibility.Visible;
             }
             else
@@ -815,7 +815,7 @@ public sealed partial class GameLibraryPage : Page
         statusRow.Children.Add(statusDot);
         var statusText = new TextBlock
         {
-            Text = game.IsAvailable ? "可启动" : "入口失效",
+            Text = game.IsAvailable ? "可启动" : game.UnavailableLabel,
             FontSize = 11.5,
             Foreground = quietInk,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -1141,7 +1141,7 @@ public sealed partial class GameLibraryPage : Page
                 : paused ? "已暂停"
                 : running ? "已运行"
                 : launching ? "启动中"
-                : (game.IsAvailable ? "可启动" : "入口失效");
+                : (game.IsAvailable ? "可启动" : game.UnavailableLabel);
         }
         if (_heroActionButton is { } btn && _heroActionGlyph is { } glyph && _heroActionLabel is { } label)
         {
@@ -2782,7 +2782,7 @@ public sealed partial class GameLibraryPage : Page
             BorderBrush = game.IsAvailable ? LauncherPageTheme.Success : LauncherPageTheme.Warning,
             Child = new TextBlock
             {
-                Text = game.IsAvailable ? "入口有效" : "路径失效",
+                Text = game.IsAvailable ? "入口有效" : game.UnavailableLabel,
                 FontSize = 10.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = game.IsAvailable ? LauncherPageTheme.Success : LauncherPageTheme.Warning
@@ -2806,7 +2806,7 @@ public sealed partial class GameLibraryPage : Page
                     BorderThickness = new Thickness(1),
                     Child = new TextBlock
                     {
-                        Text = game.Target,
+                        Text = game.IsLocalShortcut && !game.IsAvailable ? game.Executable ?? game.Target : game.LaunchTarget,
                         FontSize = 11.5,
                         TextWrapping = TextWrapping.Wrap,
                         IsTextSelectionEnabled = true,
@@ -2815,6 +2815,14 @@ public sealed partial class GameLibraryPage : Page
                 }
             }
         };
+        if (!game.IsPlatformGame && !game.IsAvailable)
+            targetCardBody.Children.Add(new TextBlock
+            {
+                Text = "找不到游戏程序。请检查游戏目录或磁盘，移动游戏后可用「重新选择入口」指定新位置，已有记录会保留。",
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 11.5,
+                Foreground = LauncherPageTheme.Warning
+            });
         if (!string.IsNullOrWhiteSpace(game.Arguments) || !string.IsNullOrWhiteSpace(game.WorkingDirectory))
         {
             var extraRow = new GameLibraryWrapPanel();
@@ -3163,7 +3171,7 @@ public sealed partial class GameLibraryPage : Page
     private async Task LaunchAsync(GameLibraryEntry game)
     {
         if (_launching || App.Main is not { } main) return;
-        if (!game.IsAvailable) { SetStatus("启动入口已失效，请重新选择入口。"); return; }
+        if (!game.IsAvailable) { SetStatus($"{game.UnavailableLabel}，请重新选择入口。"); return; }
         _launching = true;
         SetStatus(null);
         if (_game?.Id == game.Id) ApplyHeroRunningState(game, running: _heroGameRunning);
@@ -3487,13 +3495,12 @@ public sealed partial class GameLibraryPage : Page
         {
             var file = await Picker(".exe", ".lnk", ".url").PickSingleFileAsync();
             if (file is null) return;
-            if (GameLibraryImport.FromFile(file.Path) is not { } newTarget) { SetStatus("无法识别所选入口"); return; }
-            await ChangeGame(game, entry => entry with
+            if (GameLibraryImport.FromFile(file.Path) is not { IsAvailable: true } newTarget)
             {
-                Target = newTarget.Target, Executable = newTarget.Executable,
-                Platform = newTarget.Platform, PlatformId = newTarget.PlatformId, InstallDirectory = newTarget.InstallDirectory,
-                Arguments = null, WorkingDirectory = null
-            });
+                SetStatus("入口不可用，请选择游戏主程序或指向它的有效快捷方式。");
+                return;
+            }
+            await ChangeGame(game, entry => entry.WithLaunchEntry(newTarget));
         }
         catch (Exception error) { SetStatus(error.Message); }
     }

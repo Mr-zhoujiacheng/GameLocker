@@ -1062,6 +1062,10 @@ public static class OptiScalerService
         };
         var tag = (versionTag ?? "").Trim();
 
+        if (channel == "stable" && tag == "v0.9.5"
+            && FindRootContaining(Path.Combine(rootBase, tag), ["OptiScaler.dll"]) is { } liveRoot)
+            return liveRoot;
+
         Report($"正在获取 {label} 版本信息…");
         // 中文版是每日构建，预览标记不固定（有时最新一条被标成 pre），
         // 故"最新版"直接取 Release 列表第一条（列表已按发布时间倒序），避免 latest 接口退回到前一天
@@ -1070,6 +1074,11 @@ public static class OptiScalerService
             : await GetReleaseAsync(repo, tag);
         if (asset is null)
         {
+            if (channel == "stable" && tag == "v0.9.5")
+            {
+                Report("未找到支持卡片实时切换的 v0.9.5 包，请检查网络后重试", true);
+                return null;
+            }
             // 离线/接口失败兜底：已有缓存照样能用（旧版根目录或任一版本目录）
             if (File.Exists(Path.Combine(rootBase, "OptiScaler.dll"))) return rootBase;
             if (LatestCachedRoot(rootBase, ["OptiScaler.dll"]) is { } cached)
@@ -1894,7 +1903,7 @@ public static class OptiScalerService
     /// </summary>
     internal static bool InjectFiles(
         string pkgRoot, string gameDir, string proxy, LaunchItem item, out string error,
-        string? fsr4Root = null, string? backupKey = null, string? gameName = null)
+        string? fsr4Root = null, string? backupKey = null, string? gameName = null, bool liveUpscaler = false)
     {
         error = "";
         try
@@ -1909,6 +1918,8 @@ public static class OptiScalerService
                 error = "游戏目录不存在，无法注入";
                 return false;
             }
+            var original = Path.Combine(pkgRoot, "OptiScaler.dll");
+            var proxySource = liveUpscaler ? OptiLiveUpscaler.SelectProxy(original) : original;
             var files = Directory.GetFiles(pkgRoot, "*", SearchOption.AllDirectories);
             if (files.Length == 0) { error = "OptiScaler 包为空"; return false; }
 
@@ -1951,7 +1962,7 @@ public static class OptiScalerService
                 {
                     manifest.Created.Add(destRel);
                 }
-                CopyWithRetry(src, dest);
+                CopyWithRetry(src.Equals(original, StringComparison.OrdinalIgnoreCase) ? proxySource : src, dest);
             }
 
             // FSR4 附加文件：官方包不含，按已知文件名补进游戏根目录（游戏硬编码哪个名字就用哪个）。

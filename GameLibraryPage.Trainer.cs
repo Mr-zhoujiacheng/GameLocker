@@ -75,9 +75,10 @@ public sealed partial class GameLibraryPage
         timer.Tick += async (_, _) =>
         {
             if (_game?.Id != game.Id || _currentTrainerRecord is null) { StopTrainerMonitor(); return; }
+            if (_trainerBusy) return;
             var exePath = _currentTrainerRecord.ExePath;
             var running = await Task.Run(() => GameLibraryTrainerService.IsTrainerRunning(exePath));
-            if (_game?.Id != game.Id || _currentTrainerRecord?.ExePath != exePath) return;
+            if (_trainerBusy || _game?.Id != game.Id || _currentTrainerRecord?.ExePath != exePath) return;
             if (running != _trainerRunning)
             {
                 _trainerRunning = running;
@@ -201,10 +202,16 @@ public sealed partial class GameLibraryPage
         {
             if (_currentTrainerRecord is null)
                 await AutoFetchTrainerAsync(game, forcePicker: false);
-            else if (_trainerRunning)
-                StopCurrentTrainer(game);
-            else
-                LaunchCurrentTrainer(game);
+            else if (!_trainerBusy)
+            {
+                _trainerBusy = true;
+                try
+                {
+                    if (_trainerRunning) await StopCurrentTrainerAsync(game);
+                    else await LaunchCurrentTrainerAsync(game);
+                }
+                finally { if (_game?.Id == game.Id) _trainerBusy = false; }
+            }
         };
         _trainerPrimaryButton = primaryBtn;
         _trainerPrimaryGlyph = primaryGlyph;
@@ -660,10 +667,12 @@ public sealed partial class GameLibraryPage
         }
     }
 
-    private void LaunchCurrentTrainer(GameLibraryEntry game)
+    private async Task LaunchCurrentTrainerAsync(GameLibraryEntry game)
     {
         if (_currentTrainerRecord is not { } record) return;
-        var err = GameLibraryTrainerService.LaunchTrainer(record.ExePath);
+        SetTrainerBanner(null);
+        var err = await GameLibraryTrainerService.LaunchTrainerAsync(game, record.ExePath);
+        if (_game?.Id != game.Id || _currentTrainerRecord?.ExePath != record.ExePath) return;
         if (err is not null)
         {
             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
@@ -673,14 +682,13 @@ public sealed partial class GameLibraryPage
         _trainerRunning = true;
         ApplyTrainerRunningVisuals();
         ApplyTrainerOptionsEnabledState();
-        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
-        SetTrainerBanner("修改器已启动，直接按下方功能列表即可手柄触发热键");
     }
 
-    private void StopCurrentTrainer(GameLibraryEntry game)
+    private async Task StopCurrentTrainerAsync(GameLibraryEntry game)
     {
         if (_currentTrainerRecord is not { } record) return;
-        GameLibraryTrainerService.StopTrainer(record.ExePath);
+        await GameLibraryTrainerService.StopTrainerAsync(record.ExePath);
+        if (_game?.Id != game.Id || _currentTrainerRecord?.ExePath != record.ExePath) return;
         GameLibraryTrainerService.ClearActiveHotkeys(game.Id);
         _trainerRunning = false;
         ApplyTrainerRunningVisuals();
@@ -714,7 +722,7 @@ public sealed partial class GameLibraryPage
             if (!sent)
             {
                 if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
-                SetTrainerBanner($"暂不支持自动发送热键「{option.Hotkey}」", isError: true);
+                SetTrainerBanner($"未能发送热键「{option.Hotkey}」，请检查按键与修改器权限", isError: true);
                 return;
             }
 

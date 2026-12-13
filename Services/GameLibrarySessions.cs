@@ -427,6 +427,7 @@ internal static class GameLibrarySessions
         _shuttingDown = true;
         _timer?.Stop();
         _playtimeTimer?.Stop();
+        await CardTrainerSession.ShutdownAsync();
         GamepadRemapService.SetLibraryMappings([], []);
         _allGames = [];
         _configured = [];

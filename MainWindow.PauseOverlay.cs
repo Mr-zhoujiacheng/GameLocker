@@ -50,16 +50,8 @@ public sealed partial class MainWindow
                 button
             }
         };
-        var root = new Grid { Background = new SolidColorBrush(Color.FromArgb(255, 4, 7, 13)), Children = { content } };
-        root.PreviewKeyDown += (_, e) =>
-        {
-            if (e.Key is Windows.System.VirtualKey.Enter or Windows.System.VirtualKey.Space)
-            {
-                e.Handled = true;
-                if (!e.KeyStatus.WasKeyDown) resume();
-            }
-        };
-        return root;
+        // 整个遮罩参与命中测试，只有按钮的 Click 能请求恢复。
+        return new Grid { Background = new SolidColorBrush(Color.FromArgb(255, 4, 7, 13)), Children = { content } };
     }
 
     private void EnsurePauseOverlay()
@@ -78,7 +70,6 @@ public sealed partial class MainWindow
         {
             if (_exiting) return;
             args.Cancel = true;
-            if (_displayedPause is { } pause) DispatcherQueue.TryEnqueue(() => ResumePausedGame(pause));
         };
         _pauseOverlayHwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
         RemoveTitleBarStyle(_pauseOverlayHwnd);
@@ -95,30 +86,37 @@ public sealed partial class MainWindow
     {
         try
         {
-            if (!OwnsPauseWindow(pause) || !GetWindowRect(pause.Window, out var bounds)) return false;
+            GetWindowThreadProcessId(pause.Window, out var owner);
+            if (owner != pause.Pid) return false;
+            // 切窗可能让全屏游戏临时最小化。窗口仍属于原进程时保留暂停，恢复显示后再铺回遮罩。
+            if (_displayedPause == pause && (!IsWindowVisibleForLaunch(pause.Window) || IsIconic(pause.Window)))
+            {
+                if (IsWindowVisibleForLaunch(_pauseOverlayHwnd)) _pauseOverlay?.AppWindow.Hide();
+                return true;
+            }
+            if (!GetWindowRect(pause.Window, out var bounds)) return false;
             var width = bounds.Right - bounds.Left;
             var height = bounds.Bottom - bounds.Top;
             if (width <= 0 || height <= 0) return false;
             EnsurePauseOverlay();
             var handle = _pauseOverlayHwnd;
-            var first = _displayedPause != pause;
-            if (first)
+            // 卡包显示时遮罩不抢焦点，收起后遮罩可以独立接收点击。
+            const long noActivate = 0x08000000L;
+            var ex = GetWindowLongPtr(handle, GWL_EXSTYLE).ToInt64();
+            var style = (_shown ? ex | noActivate : ex & ~noActivate) | WS_EX_LAYERED;
+            if (style != ex) SetWindowLongPtr(handle, GWL_EXSTYLE, (nint)style);
+            if (_displayedPause != pause)
             {
-                const long noActivate = 0x08000000L;
-                var ex = GetWindowLongPtr(handle, GWL_EXSTYLE).ToInt64() | WS_EX_LAYERED;
-                SetWindowLongPtr(handle, GWL_EXSTYLE, (nint)(pause.FromDetail ? ex & ~noActivate : ex | noActivate));
                 if (!SetLayeredWindowAttributes(handle, 0, 205, LWA_ALPHA)) return false;
                 _displayedPause = pause;
-                GamepadService.ButtonDown -= OnPauseButtonDown;
-                if (pause.FromDetail) GamepadService.ButtonDown += OnPauseButtonDown;
                 (GameLibraryFrame.Content as GameLibraryPage)?.RefreshPauseState();
             }
 
             // 卡包占用前台时遮罩紧贴其后，独立暂停时由遮罩接收恢复操作。
             var foreground = GetForegroundWindow();
-            var behindPanel = _shown && foreground == _hwnd;
+            var behindPanel = _shown && (foreground == _hwnd || foreground == handle || foreground == pause.Window);
             var after = behindPanel ? _hwnd : HWND_TOPMOST;
-            if (!activate && !behindPanel && pause.FromDetail && foreground != handle && foreground != pause.Window)
+            if (!activate && !behindPanel && foreground != handle && foreground != pause.Window)
             {
                 // 切换到其他应用时保留暂停，避免遮挡新应用。
                 if (foreground == 0) return true;
@@ -126,7 +124,7 @@ public sealed partial class MainWindow
             }
             if (!SetWindowPos(handle, after, bounds.Left, bounds.Top, width, height,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW)) return false;
-            if (activate || (pause.FromDetail && foreground == pause.Window))
+            if (activate || (!_shown && foreground == pause.Window))
             {
                 _pauseOverlay!.Activate();
                 SetForegroundWindow(handle);
@@ -144,18 +142,7 @@ public sealed partial class MainWindow
     {
         if (_displayedPause is null) return;
         _displayedPause = null;
-        GamepadService.ButtonDown -= OnPauseButtonDown;
         _pauseOverlay?.AppWindow.Hide();
         if (!_exiting) (GameLibraryFrame.Content as GameLibraryPage)?.RefreshPauseState();
-    }
-
-    private void OnPauseButtonDown(GamepadButtons buttons)
-    {
-        if ((buttons & GamepadButtons.A) == 0 || !IsPauseOverlayForeground) return;
-        var pause = ForegroundWatcherService.AutomaticPause;
-        DispatcherQueue.TryEnqueue(() =>
-        {
-            if (pause is not null && !_shown && IsPauseOverlayForeground) ResumePausedGame(pause);
-        });
     }
 }

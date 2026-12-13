@@ -10,7 +10,7 @@ internal static class TrayIconService
 {
     private const string OverflowWindowClass = "TopLevelWindowForOverflowXamlIsland";
     private const string LegacyOverflowWindowClass = "NotifyIconOverflowWindow";
-    private const string TaskbarXamlHostClass = "Windows.UI.Composition.DesktopWindowContentBridge";
+    private const int ExpandCollapsePatternId = 10005;
     private static IntPtr _trayPreviousForeground;
 
     public static bool IsSystemTrayOpen() =>
@@ -32,9 +32,10 @@ internal static class TrayIconService
         try
         {
             // Explorer 的 UIA 调用跨进程，不能阻塞顶栏的指针反馈。
-            if (!await Task.Run(() => IsSystemTrayOpen() == open || TryInvokeOverflowButton(taskbar, open)))
+            var invoked = await Task.Run(() => IsSystemTrayOpen() == open || TryInvokeOverflowButton(taskbar, open));
+            if (!invoked && !await TryTrayShortcutAsync(taskbar, open))
             {
-                DebugLog.Write("[顶栏] 未找到可调用的系统托盘按钮");
+                DebugLog.Write($"[顶栏] 系统托盘操作未执行 open={open} 任务栏可见={IsWindowVisible(taskbar)}");
                 return;
             }
 
@@ -52,6 +53,7 @@ internal static class TrayIconService
                 if (IsSystemTrayOpen() == open) return;
                 await Task.Delay(15);
             } while (Environment.TickCount64 < deadline);
+            DebugLog.Write($"[顶栏] 托盘状态未变化 open={open} UIA={invoked}");
         }
         catch (COMException ex)
         {
@@ -59,49 +61,96 @@ internal static class TrayIconService
         }
     }
 
+    // 部分 Explorer 版本隐藏任务栏后没有可枚举的自动化树。先用 Win+B 让系统定位通知区域。
+    private static async Task<bool> TryTrayShortcutAsync(IntPtr taskbar, bool open)
+    {
+        if (IsSystemTrayOpen() == open) return true;
+        if (!open)
+        {
+            var cls = ClassName(GetForegroundWindow());
+            return (cls is OverflowWindowClass or LegacyOverflowWindowClass) && KeySendService.Send(0x1B, 0) == 2;
+        }
+        if (GetForegroundWindow() != _trayPreviousForeground && GetForegroundWindow() != taskbar) return false;
+        if (KeySendService.Send('B', KeySendService.ModWin) != 4) return false;
+        for (var i = 0; i < 12; i++)
+        {
+            await Task.Delay(30);
+            if (IsSystemTrayOpen()) return true;
+            if (GetForegroundWindow() != taskbar) continue;
+            // 焦点到达任务栏后自动化树可能已经恢复。不要把回车送给游戏或一个普通托盘图标。
+            if (await Task.Run(() => TryInvokeOverflowButton(taskbar, true))) return true;
+            if (IsSystemTrayOpen()) return true;
+            var safe = await Task.Run(() =>
+            {
+                var focus = new CUIAutomation().GetFocusedElement();
+                return focus is not null && IsOverflowButton(focus);
+            });
+            return safe && GetForegroundWindow() == taskbar && !IsSystemTrayOpen()
+                && KeySendService.Send(0x0D, 0) == 2;
+        }
+        return IsSystemTrayOpen();
+    }
+
     private static bool TryInvokeOverflowButton(IntPtr taskbar, bool open)
     {
-
         var automation = new CUIAutomation();
-        const int ControlTypePropertyId = 30003;
-        var buttons = automation.CreatePropertyCondition(ControlTypePropertyId, ButtonControlTypeId);
-
-        // Win11 的任务栏被顶栏隐藏后，任务栏 HWND 的自动化树可能为空。
-        // 直接从其 XAML 子窗口读取控件，无需显示任务栏或切换前台焦点。
-        IntPtr bridge = IntPtr.Zero;
-        while ((bridge = FindWindowExW(taskbar, bridge, TaskbarXamlHostClass, null)) != IntPtr.Zero)
+        var all = automation.CreateTrueCondition();
+        bool TryRoot(IntPtr hwnd)
         {
-            var root = automation.ElementFromHandle(bridge);
-            if (root is not null && InvokeOverflowButton(root, buttons, open)) return true;
-        }
-
-        var notify = FindWindowExW(taskbar, IntPtr.Zero, "TrayNotifyWnd", null);
-        var fallback = automation.ElementFromHandle(notify != IntPtr.Zero ? notify : taskbar);
-        return fallback is not null && InvokeOverflowButton(fallback, buttons, open);
-    }
-
-    private static bool InvokeOverflowButton(IUIAutomationElement root, IUIAutomationCondition buttons, bool open)
-    {
-        var candidates = root.FindAll(TreeScope.TreeScope_Descendants, buttons);
-        for (var i = 0; i < candidates.Length; i++)
-        {
-            var button = candidates.GetElement(i);
-            var id = button.CurrentAutomationId;
-            var name = button.CurrentName;
-            if (id is not ("OverflowButton" or "SystemTrayOverflowButton") &&
-                name is not ("显示隐藏的图标" or "顯示隱藏的圖示" or "Show hidden icons" or "Show Hidden Icons"))
-                continue;
-
-            // 查找期间用户也可能已经按 Esc 或点击了面板外，避免把它反向打开。
-            if (IsSystemTrayOpen() == open) return true;
-            if (button.GetCurrentPattern(InvokePatternId) is IUIAutomationInvokePattern invoke)
+            if (hwnd == IntPtr.Zero) return false;
+            try
             {
-                invoke.Invoke();
-                return true;
+                var root = automation.ElementFromHandle(hwnd);
+                if (root is null) return false;
+                var candidates = root.FindAll(TreeScope.TreeScope_Descendants, all);
+                for (var i = 0; i < candidates.Length; i++)
+                {
+                    try
+                    {
+                        var button = candidates.GetElement(i);
+                        if (!IsOverflowButton(button)) continue;
+                        if (IsSystemTrayOpen() == open) return true;
+                        if (button.GetCurrentPattern(ExpandCollapsePatternId) is IUIAutomationExpandCollapsePattern expand)
+                        {
+                            if (open) expand.Expand();
+                            else expand.Collapse();
+                            return true;
+                        }
+                        if (InvokeDefaultAction(button, CancellationToken.None)) return true;
+                    }
+                    catch (COMException) { } // Explorer 重新布局时旧节点可能已失效
+                }
             }
+            catch (COMException) { }
+            return false;
         }
-        return false;
+
+        // 隐藏的主窗口可能返回空树，且不同版本的 XAML 桥接窗口层级不同。
+        var roots = new List<IntPtr>();
+        EnumChildWindows(taskbar, (hwnd, _) =>
+        {
+            if (ClassName(hwnd) is "Windows.UI.Composition.DesktopWindowContentBridge"
+                or "Microsoft.UI.Content.DesktopChildSiteBridge" or "Windows.UI.Input.InputSite.WindowClass"
+                or "TrayNotifyWnd")
+                roots.Add(hwnd);
+            return true;
+        }, IntPtr.Zero);
+        return roots.Any(TryRoot) || TryRoot(taskbar);
     }
+
+    private static bool IsOverflowButton(IUIAutomationElement element)
+    {
+        var id = element.CurrentAutomationId;
+        if (id is "OverflowButton" or "SystemTrayOverflowButton" or "SystemTrayChevron") return true;
+        if (id == "NotifyItemIcon") return false;
+        var name = NormalizeName(element.CurrentName ?? "").Trim('\u200e', '\u200f').Trim();
+        if (name.EndsWith("(Win+B)", StringComparison.OrdinalIgnoreCase)) name = name[..^7].TrimEnd();
+        return name is "显示隐藏的图标" or "显示隐藏图标" or "显示隐藏的图标按钮" or "顯示隱藏的圖示"
+            or "隐藏的图标" or "隱藏的圖示" or "隐藏图标菜单"
+            || name.Equals("Show hidden icons", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("Hidden icons menu", StringComparison.OrdinalIgnoreCase);
+    }
+
     internal static bool RequiresNativeRestore(string? executable) => Path.GetFileName(executable) is { } name
         && (name.Equals("QQ.exe", StringComparison.OrdinalIgnoreCase)
             || name.Equals("Weixin.exe", StringComparison.OrdinalIgnoreCase)
@@ -370,6 +419,7 @@ internal static class TrayIconService
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
 }

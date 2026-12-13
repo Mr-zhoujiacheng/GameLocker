@@ -10,7 +10,7 @@ namespace GameLocker.Services;
 internal sealed class MsiClawSession
 {
     internal const string Argument = "--claw-session";
-    internal const int Command = 0, Resume = 4, Status = 8, Size = 12;
+    internal const int Command = 0, Resume = 4, Status = 8, Suppressions = 12, ErrorCode = 16, PackageCount = 20, Size = 24;
     private static string Name(Guid id) => $@"Local\GameLocker.Claw.{id:N}";
     private volatile State _state;
     private volatile int _generation;
@@ -63,6 +63,7 @@ internal sealed class MsiClawSession
                 WorkingDirectory = AppContext.BaseDirectory, UseShellExecute = true, Verb = "runas",
                 WindowStyle = ProcessWindowStyle.Hidden
             }) ?? throw new IOException("无法启动接管助手");
+            var suppressed = 0;
             try
             {
                 do
@@ -71,11 +72,21 @@ internal sealed class MsiClawSession
                     view.Write(Resume, Volatile.Read(ref _resume));
                     view.Write(Command, stopping ? -1 : 1);
                     var status = (State)view.ReadInt32(Status);
+                    if (status == State.Listening && _state != State.Listening && !stopping)
+                        DebugLog.Write($"[Claw 键] 已临时限制微星应用包数量={view.ReadInt32(PackageCount)}");
+                    var count = view.ReadInt32(Suppressions);
+                    if (count != suppressed)
+                    {
+                        suppressed = count;
+                        DebugLog.Write($"[Claw 键] 助手已请求收起原厂面板，累计 {count} 次");
+                    }
                     _state = status == State.RestoreFailed ? status : stopping ? State.Restoring
                         : status == State.Off ? State.Connecting : status;
                 } while (!child.WaitForExit(150));
             }
             finally { view.Write(Command, -1); }
+            var error = view.ReadInt32(ErrorCode);
+            if (error != 0) DebugLog.Write($"[Claw 键] 原厂组件接管失败 HRESULT=0x{error:X8}");
             if (child.ExitCode == (int)State.RestoreFailed) { _state = State.RestoreFailed; return; }
             _state = (State)child.ExitCode is State.Denied or State.Missing ? (State)child.ExitCode : State.Failed;
         }
@@ -129,14 +140,19 @@ internal sealed class MsiClawSession
         if (!Active()) return State.Off;
         var resume = view.ReadInt32(Resume);
         var ready = false;
+        using var pressSignal = new AutoResetEvent(false);
+        var guard = KeyboardHookService.CreateCenterGuard();
         using var button = new MsiClawButton(() =>
         {
-            if (Volatile.Read(ref ready) && Active()) MsiClawButton.NotifyParent(parent.Id);
+            if (!Volatile.Read(ref ready) || !Active()) return;
+            pressSignal.Set();
         });
         MsiCenterTakeover? takeover = null;
         bool Release()
         {
             Volatile.Write(ref ready, false);
+            guard.Cancel();
+            pressSignal.Reset();
             if (takeover is null) return true;
             view.Write(Status, (int)State.Restoring);
             for (var attempt = 0; attempt < 3; attempt++)
@@ -153,12 +169,16 @@ internal sealed class MsiClawSession
         {
             button.SetEnabled(true);
             long nextCheck = 0;
+            var pressed = false;
             while (Active())
             {
                 var generation = view.ReadInt32(Resume);
                 if (generation != resume)
                 {
                     resume = generation;
+                    pressed = false;
+                    guard.Cancel();
+                    pressSignal.Reset();
                     Volatile.Write(ref ready, false);
                     button.SetEnabled(false);
                     button.SetEnabled(true);
@@ -169,22 +189,33 @@ internal sealed class MsiClawSession
                     if (!Release()) { result = State.Failed; break; }
                     if (status is State.Denied or State.Missing) { result = status; break; }
                 }
-                else if (!ready || Environment.TickCount64 >= nextCheck)
+                else if (pressed || !ready || Environment.TickCount64 >= nextCheck)
                 {
                     takeover ??= MsiCenterComponents.Open();
                     bool Listening() => Active() && button.Status == State.Listening;
                     try { takeover.Acquire(Listening); }
                     catch (OperationCanceledException) when (!Listening()) { continue; }
                     if (!Listening()) continue;
+                    view.Write(PackageCount, takeover.PackageCount);
                     Volatile.Write(ref ready, true);
-                    nextCheck = Environment.TickCount64 + 2500;
+                    nextCheck = Environment.TickCount64 + 1000;
                 }
                 view.Write(Status, (int)status);
-                parent.WaitForExit(200);
+                // 只有本助手实际收到的左键 WMI 事件能启动补查，不接受主进程传入的窗口句柄。
+                var now = Environment.TickCount64;
+                if (ready && Active())
+                {
+                    // 按键到达时先复核原厂后台，避免在两次定时检查之间被重新拉起后同时响应。
+                    if (pressed) MsiClawButton.NotifyParent(parent.Id);
+                    KeyboardHookService.CheckCenterWindows(guard, pressed, now);
+                    view.Write(Suppressions, guard.SuppressionCount);
+                }
+                pressed = pressSignal.WaitOne(guard.Active(now) ? 60 : 200);
             }
         }
         catch (Exception ex)
         {
+            view.Write(ErrorCode, ex.HResult);
             DebugLog.Write("[Claw 键] 接管失败 " + ex.Message);
             result = State.Failed;
         }

@@ -173,11 +173,13 @@ internal static partial class GameLibraryImport
                 var exeName = ResolveSmartGameName(path, path, shortcutName: null);
                 return new() { Name = exeName, Target = path, Executable = path };
             case ".lnk":
-                var exe = DropImportService.ResolveShortcutTarget(path);
-                if (exe is not null && !Path.GetExtension(exe).Equals(".exe", StringComparison.OrdinalIgnoreCase))
-                    return null;
-                var lnkName = ResolveSmartGameName(path, exe, shortcutName: rawStem);
-                return new() { Name = lnkName, Target = path, Executable = exe };
+                if (DropImportService.ReadGameShortcut(path) is not { } link) return null;
+                var lnkName = ResolveSmartGameName(path, link.Exe, shortcutName: rawStem);
+                return new()
+                {
+                    Name = lnkName, Target = path, Executable = link.Exe,
+                    ShortcutOptions = new(link.Arguments, link.Directory)
+                };
             case ".url":
                 var url = DropImportService.FromDroppedPath(path)?.Target;
                 return url is null ? null : FromPlatformUrl(rawStem, url);

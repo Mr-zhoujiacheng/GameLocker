@@ -1,0 +1,33 @@
+// 在内存中模拟配置文件，避免测试读写用户的游戏库。
+namespace GameLocker.Services
+{
+    internal static class ConfigurationFile
+    {
+        private static string? _content;
+        internal static string? Read(string path) => _content;
+        internal static void Write(string path, string contents, string? original) => _content = contents;
+    }
+    internal static class IconExtractService { internal static string? CachedIconPath(string path) => null; }
+    internal static class GameLibraryScraper { internal static bool IsPending(Guid id) => false; }
+}
+
+namespace GameLocker.Models
+{
+    public enum LaunchKind { App, Url, Folder }
+    public enum TileSize { Small }
+    public sealed class LaunchItem
+    {
+        public string Name { get; set; } = "";
+        public string Target { get; set; } = "";
+        public string? Arguments { get; set; }
+        public string? WorkingDirectory { get; set; }
+        public string? LaunchIdentity { get; set; }
+        public LaunchKind Kind { get; set; }
+        public TileSize Size { get; set; }
+    }
+    internal sealed class PowerProfile;
+    internal sealed class GamepadMapping;
+    internal enum MonitorPosition { TopCenter }
+    internal enum MonitorLayout { Horizontal }
+    internal enum MonitorMetric { All }
+}

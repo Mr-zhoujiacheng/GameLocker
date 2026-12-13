@@ -17,7 +17,7 @@ namespace GameLocker;
 public sealed partial class GameLibraryPage
 {
     private const double NavigationCardScale = 0.60;
-    private const double SelectedLabelHeight = 46;
+    private const double SelectedLabelHeight = 52;
     private sealed record RestBorder(Brush? BorderBrush, Thickness BorderThickness);
     private static readonly ConditionalWeakTable<Control, RestBorder> RestControlBorders = new();
 
@@ -35,20 +35,48 @@ public sealed partial class GameLibraryPage
     private Slider? _activeGlowSlider;
     private bool _detailCursorOnNavBar;
     private bool _detailNavExpanded;
+    private bool _detailNavHovered;
     private long _detailNavProtectUntilMs;
     private long _lastComboClosedTickMs;
     private long _detailNavSwipedAt = long.MinValue;
 
-    private sealed class DetailSection(string id, string title, ScrollViewer view, Button navigationCard, StackPanel cardTitle, FontIcon titleIcon,
+    private sealed class DetailSection(
+        string id,
+        string title,
+        Windows.UI.Color accent,
+        ScrollViewer view,
+        Button navigationCard,
+        Grid cardFace,
+        Border topRibbon,
+        Border topGlow,
+        Border innerFrame,
+        Border sheen,
+        FontIcon watermark,
+        StackPanel cardTitle,
+        Border iconBadge,
+        FontIcon titleIcon,
+        Border accentPip,
+        TextBlock titleLabel,
         CompositeTransform motion)
     {
         public string Id { get; } = id;
         public string Title { get; } = title;
+        public Windows.UI.Color Accent { get; } = accent;
         public ScrollViewer View { get; } = view;
         public Button NavigationCard { get; } = navigationCard;
+        public Grid CardFace { get; } = cardFace;
+        public Border TopRibbon { get; } = topRibbon;
+        public Border TopGlow { get; } = topGlow;
+        public Border InnerFrame { get; } = innerFrame;
+        public Border Sheen { get; } = sheen;
+        public FontIcon Watermark { get; } = watermark;
         public StackPanel CardTitle { get; } = cardTitle;
+        public Border IconBadge { get; } = iconBadge;
         public FontIcon TitleIcon { get; } = titleIcon;
+        public Border AccentPip { get; } = accentPip;
+        public TextBlock TitleLabel { get; } = titleLabel;
         public CompositeTransform Motion { get; } = motion;
+        public bool IsHovered { get; set; }
         public Control? PrimaryFocusTarget { get; set; }
     }
 
@@ -86,7 +114,7 @@ public sealed partial class GameLibraryPage
         DetailPages.SizeChanged += (_, e) =>
             DetailPages.Clip = new RectangleGeometry { Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
         DetailCenterDock.SizeChanged += (_, e) =>
-            DetailCenterDock.Clip = new RectangleGeometry { Rect = new Rect(0, -10, e.NewSize.Width, e.NewSize.Height + 10) };
+            DetailCenterDock.Clip = new RectangleGeometry { Rect = new Rect(-6, -16, e.NewSize.Width + 12, e.NewSize.Height + 16) };
 
         ElementCompositionPreview.SetIsTranslationEnabled(LibraryView, true);
         ElementCompositionPreview.SetIsTranslationEnabled(GameView, true);
@@ -98,7 +126,7 @@ public sealed partial class GameLibraryPage
         _detailNavRetractTimer.IsRepeating = false;
         _detailNavRetractTimer.Tick += (_, _) =>
         {
-            if (_detailNavExpanded && !_detailCursorOnNavBar)
+            if (_detailNavExpanded && !_detailCursorOnNavBar && !_detailNavHovered)
                 SetDetailNavExpanded(false, animate: true);
         };
         ApplyDetailBottomBarTheme();
@@ -145,6 +173,7 @@ public sealed partial class GameLibraryPage
     {
         var title = card.Title;
         var glyph = card.Glyph;
+        var accent = card.Accent;
         var view = new ScrollViewer
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
@@ -171,26 +200,179 @@ public sealed partial class GameLibraryPage
         ElementCompositionPreview.SetIsTranslationEnabled(view, true);
         DetailPages.Children.Add(view);
 
-        var ink = new SolidColorBrush(Microsoft.UI.Colors.White);
-        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Top };
-        var titleIcon = new FontIcon { Glyph = glyph, FontSize = 12, Foreground = ink, VerticalAlignment = VerticalAlignment.Center };
-        var titleText = new TextBlock
+        var whiteInk = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xF5, 0xF7, 0xFC));
+        var accentBrush = new SolidColorBrush(accent);
+
+        var cardFace = new Grid { IsHitTestVisible = false };
+
+        // 1) 顶部主题色柔和氛围光晕
+        var topGlow = new Border
         {
-            Text = title, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ink,
+            Height = 28,
+            VerticalAlignment = VerticalAlignment.Top,
+            IsHitTestVisible = false,
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0.5, 0),
+                EndPoint = new Point(0.5, 1),
+                GradientStops =
+                {
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(0x42, accent.R, accent.G, accent.B), Offset = 0 },
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(0x00, accent.R, accent.G, accent.B), Offset = 1 }
+                }
+            }
+        };
+        cardFace.Children.Add(topGlow);
+
+        // 2) 斜向实体覆膜光泽
+        var sheen = new Border
+        {
+            IsHitTestVisible = false,
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(0.85, 0.55),
+                GradientStops =
+                {
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF), Offset = 0 },
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), Offset = 0.52 }
+                }
+            }
+        };
+        cardFace.Children.Add(sheen);
+
+        // 3) 右下角淡雅大号水印（呼应卡包收藏卡质感）
+        var watermark = new FontIcon
+        {
+            Glyph = glyph,
+            FontFamily = new FontFamily("Segoe MDL2 Assets"),
+            FontSize = 34,
+            Foreground = whiteInk,
+            Opacity = 0.08,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, -4, -6),
+            IsHitTestVisible = false
+        };
+        cardFace.Children.Add(watermark);
+
+        // 4) 细腻内描边，提升立体卡面层次
+        var innerFrame = new Border
+        {
+            Margin = new Thickness(2.5),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF)),
+            IsHitTestVisible = false
+        };
+        cardFace.Children.Add(innerFrame);
+
+        // 5) 顶部专属彩光灯带（叠放扇形时一眼区分每张卡）
+        var topRibbon = new Border
+        {
+            Height = 2.5,
+            Margin = new Thickness(7, 0, 7, 0),
+            CornerRadius = new CornerRadius(1.25),
+            VerticalAlignment = VerticalAlignment.Top,
+            IsHitTestVisible = false,
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(1, 0),
+                GradientStops =
+                {
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(0x24, accent.R, accent.G, accent.B), Offset = 0 },
+                    new GradientStop { Color = accent, Offset = 0.5 },
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(0x24, accent.R, accent.G, accent.B), Offset = 1 }
+                }
+            }
+        };
+        cardFace.Children.Add(topRibbon);
+
+        // 6) 卡头标题行：专属色标图标胶囊（选中/宽卡）或极简色条（窄露边）+ 清晰标题
+        var titleIcon = new FontIcon
+        {
+            Glyph = glyph,
+            FontFamily = new FontFamily("Segoe MDL2 Assets"),
+            FontSize = 9.5,
+            Foreground = accentBrush,
+            HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
-        titleRow.Children.Add(titleIcon);
+        var iconBadge = new Border
+        {
+            Width = 17,
+            Height = 17,
+            CornerRadius = new CornerRadius(5),
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x34, accent.R, accent.G, accent.B)),
+            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x88, accent.R, accent.G, accent.B)),
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = titleIcon
+        };
+        var accentPip = new Border
+        {
+            Width = 3,
+            Height = 10,
+            CornerRadius = new CornerRadius(1.5),
+            Background = accentBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed
+        };
+        var titleText = new TextBlock
+        {
+            Text = title,
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = whiteInk,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        var titleRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 5,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(7, 8, 7, 0)
+        };
+        titleRow.Children.Add(iconBadge);
+        titleRow.Children.Add(accentPip);
         titleRow.Children.Add(titleText);
-        var cardFace = new Grid { IsHitTestVisible = false };
         cardFace.Children.Add(titleRow);
+
         var motion = new CompositeTransform();
         var navigationCard = new Button
         {
-            Content = cardFace, Height = FanCardStyle.Height * NavigationCardScale, MinWidth = 0, Padding = new Thickness(8),
-            Style = (Style)Resources["DetailNavigationCardStyle"], CornerRadius = new CornerRadius(FanCardStyle.CornerRadius),
-            RenderTransform = motion, RenderTransformOrigin = new Point(0.5, 1), IsTabStop = false
+            Content = cardFace,
+            Height = FanCardStyle.Height * NavigationCardScale,
+            MinWidth = 0,
+            Padding = new Thickness(0),
+            Style = (Style)Resources["DetailNavigationCardStyle"],
+            CornerRadius = new CornerRadius(FanCardStyle.CornerRadius),
+            RenderTransform = motion,
+            RenderTransformOrigin = new Point(0.5, 1),
+            IsTabStop = false
         };
         AutomationProperties.SetName(navigationCard, title);
+        var section = new DetailSection(
+            card.Id, title, accent, view, navigationCard, cardFace,
+            topRibbon, topGlow, innerFrame, sheen, watermark,
+            titleRow, iconBadge, titleIcon, accentPip, titleText, motion);
+
+        navigationCard.PointerEntered += (_, _) =>
+        {
+            section.IsHovered = true;
+            _detailNavHovered = true;
+            _detailNavRetractTimer?.Stop();
+            LayoutDetailNavigation(animate: true);
+        };
+        navigationCard.PointerExited += (_, _) =>
+        {
+            section.IsHovered = false;
+            _detailNavHovered = _detailSections.Any(s => s.IsHovered);
+            if (_detailNavExpanded && !_detailNavHovered && !_detailCursorOnNavBar)
+                _detailNavRetractTimer?.Start();
+            LayoutDetailNavigation(animate: true);
+        };
         navigationCard.Click += (_, _) =>
         {
             if (_detailNavSwipedAt != long.MinValue && Environment.TickCount64 - _detailNavSwipedAt < 160) return;
@@ -198,7 +380,7 @@ public sealed partial class GameLibraryPage
             SwitchDetailSection(index, focusContent: true);
         };
         DetailNavigation.Children.Add(navigationCard);
-        return new DetailSection(card.Id, title, view, navigationCard, titleRow, titleIcon, motion);
+        return section;
     }
 
     private void RefreshDetailContent()
@@ -705,23 +887,23 @@ public sealed partial class GameLibraryPage
         var height = DetailNavigation.ActualHeight;
         var cardHeight = FanCardStyle.Height * NavigationCardScale;
 
-        // 保持紧凑的扇形聚拢感：只留出足够每张卡完整显示标题的露边宽度，尽量向中间靠拢不松散
+        // 保持紧凑而富有层次的扇形手牌排布：选中卡居中抬升展示专属图标胶囊，左右邻卡轻斜露边并带色标
         const double edgePad = 8.0;
         var usable = Math.Max(120.0, width - edgePad * 2);
         var slotWidth = usable / count;
-        var showTitleIcons = slotWidth >= 74 && count <= 4;
+        var showSideIcons = slotWidth >= 82 && count <= 4;
         var compactTitle = slotWidth < 62;
         var cardWidth = count switch
         {
-            1 => Math.Clamp(usable * 0.36, 92, 118),
-            2 => Math.Clamp(usable * 0.34, 84, 108),
-            3 => Math.Clamp(usable * 0.30, 78, 102),
-            _ => Math.Clamp(slotWidth * 1.06, 62, 92)
+            1 => Math.Clamp(usable * 0.38, 100, 128),
+            2 => Math.Clamp(usable * 0.36, 92, 116),
+            3 => Math.Clamp(usable * 0.32, 84, 108),
+            _ => Math.Clamp(slotWidth * 1.12, 68, 96)
         };
         var intervals = Math.Max(0, count - 1);
-        var desiredSpacing = showTitleIcons
-            ? Math.Min(cardWidth * 0.76, 66.0)
-            : Math.Min(cardWidth * 0.78, 54.0);
+        var desiredSpacing = showSideIcons
+            ? Math.Min(cardWidth * 0.78, 70.0)
+            : Math.Min(cardWidth * 0.78, 56.0);
         var spacing = intervals > 0
             ? Math.Max(0, Math.Min((usable - cardWidth) / intervals, desiredSpacing))
             : 0;
@@ -729,17 +911,27 @@ public sealed partial class GameLibraryPage
         var firstLeft = edgePad + Math.Max(0, (usable - totalSpan) / 2);
         var center = (count - 1) / 2.0;
 
-        var titleInset = showTitleIcons ? 6 : (compactTitle ? 4 : 5);
-        var restTop = height - (showTitleIcons ? 36 : 38);
-        var hotScale = count >= 4 ? 1.09 : FanCardStyle.HotScale;
-        var tiltStep = count >= 4 ? Math.Min(1.8, 5.6 / count) : FanCardStyle.Tilt;
-        var pushMax = count >= 4 ? Math.Min(14.0, Math.Max(4.0, (cardWidth - spacing) * 0.65)) : FanCardStyle.Push * NavigationCardScale;
-        DetailNavigation.Clip = new RectangleGeometry { Rect = new Rect(0, 0, width, height) };
+        var titleInset = compactTitle ? 5 : 7;
+        var restTop = height - (showSideIcons ? 39 : 41);
+        var hotScale = count >= 4 ? 1.11 : 1.14;
+        var tiltStep = count >= 4 ? Math.Min(2.1, 6.4 / count) : FanCardStyle.Tilt;
+        var pushMax = count >= 4 ? Math.Min(16.0, Math.Max(5.0, (cardWidth - spacing) * 0.72)) : FanCardStyle.Push * NavigationCardScale;
+        // 顶部留出 14px 空间让选中卡与顶部彩光完整抬起，底部齐平裁切营造插袋质感
+        DetailNavigation.Clip = new RectangleGeometry { Rect = new Rect(-6, -14, width + 12, height + 14) };
 
         var settings = SettingsService.Current;
-        var accent = TileStyle.DrawerAccentFor(TileStyle.ParseTileColor(settings.DrawerColor) ?? LauncherPageTheme.Accent.Color);
-        // 底部扇形导航卡片始终使用 100% 不透明实体渐变，避免与下方滚动内容重影
-        var fill = NavigationCardFill(accent, transparent: false);
+        var theme = settings.TileTheme;
+        var cardRadius = theme switch
+        {
+            Models.TileTheme.Cyberpunk or Models.TileTheme.PixelArcade => 0.0,
+            Models.TileTheme.MechaWorkshop => 2.0,
+            Models.TileTheme.NightVoyage => 3.0,
+            _ => 11.0
+        };
+        var innerRadius = new CornerRadius(Math.Max(0, cardRadius - 2.5));
+        var badgeRadius = new CornerRadius(theme is Models.TileTheme.Cyberpunk or Models.TileTheme.PixelArcade ? 0 : 5);
+        var hintFont = GameThemeVisuals.HintFont(theme);
+
         ApplyDetailBottomBarTheme();
         var board = animate && new Windows.UI.ViewManagement.UISettings().AnimationsEnabled ? new Storyboard() : null;
         for (var index = 0; index < _detailSections.Length; index++)
@@ -748,48 +940,70 @@ public sealed partial class GameLibraryPage
             var card = section.NavigationCard;
             var difference = index - _detailSection;
             var selected = difference == 0;
+            var hovered = !selected && section.IsHovered;
             var side = Math.Sign(difference);
-            var scale = selected ? hotScale : 1.0;
-            var angle = selected ? 0 : (index - center) * tiltStep;
+            var scale = selected ? hotScale : (hovered ? 1.035 : 1.0);
+            var angle = selected ? 0 : (hovered ? (index - center) * tiltStep * 0.45 : (index - center) * tiltStep);
             var dropRatio = center > 0 ? Math.Pow(Math.Abs(index - center) / center, 2) : 0;
-            var cardTop = restTop + dropRatio * (FanCardStyle.EdgeDrop * 0.12);
+            var cardTop = restTop + dropRatio * (FanCardStyle.EdgeDrop * 0.16);
             var cardLeft = firstLeft + index * spacing;
             var tiltOverhang = cardHeight * Math.Abs(Math.Sin(angle * Math.PI / 180));
             var edgeRoom = side < 0 ? cardLeft : width - cardLeft - cardWidth;
             var rawPush = side * Math.Max(0, 3 - Math.Abs(difference)) / 3.0 * pushMax;
             var push = side * Math.Min(Math.Abs(rawPush), Math.Max(0, edgeRoom - tiltOverhang - 2));
-            var lift = selected ? height - SelectedLabelHeight - cardTop + card.Height * (scale - 1) : 0;
+            var lift = selected
+                ? height - SelectedLabelHeight - cardTop + card.Height * (scale - 1)
+                : (hovered ? -5.0 : 0.0);
 
-            var cardRadius = settings.TileTheme switch
-            {
-                Models.TileTheme.Cyberpunk or Models.TileTheme.PixelArcade => 0.0,
-                Models.TileTheme.MechaWorkshop => 2.0,
-                Models.TileTheme.NightVoyage => 3.0,
-                _ => FanCardStyle.CornerRadius
-            };
             card.CornerRadius = new CornerRadius(cardRadius);
-            if (section.CardTitle.Children.OfType<TextBlock>().FirstOrDefault() is { } titleLabel)
-            {
-                titleLabel.FontFamily = GameThemeVisuals.HintFont(settings.TileTheme);
-                titleLabel.FontSize = compactTitle ? 11 : 12;
-            }
+            section.CardFace.CornerRadius = new CornerRadius(cardRadius);
+            section.Sheen.CornerRadius = new CornerRadius(cardRadius);
+            section.InnerFrame.CornerRadius = innerRadius;
+            section.IconBadge.CornerRadius = badgeRadius;
+
+            section.TitleLabel.FontFamily = hintFont;
+            section.TitleLabel.FontSize = selected ? (compactTitle ? 11.5 : 12) : (compactTitle ? 10.5 : 11);
+            section.TitleLabel.FontWeight = selected ? FontWeights.Bold : FontWeights.SemiBold;
+            section.TitleLabel.Opacity = selected ? 1.0 : (hovered ? 0.96 : 0.80);
+
             card.Width = cardWidth;
-            card.Padding = new Thickness(titleInset, 7, titleInset, 7);
+            section.CardTitle.Margin = new Thickness(titleInset, selected ? 8 : 7, titleInset, 0);
+            section.CardTitle.Spacing = selected ? 5 : 4;
             Canvas.SetLeft(card, cardLeft);
             Canvas.SetTop(card, cardTop);
-            // 以当前选中卡为最高层，向两侧逐级递减，与左/右对齐标题严格配合，保证每张卡的标题都不被邻卡盖住
-            Canvas.SetZIndex(card, selected ? count + 2 : count + 1 - Math.Abs(difference));
+            // 以当前选中卡为最高层，悬停卡略微提层，其余向两侧逐级递减，确保每张卡露出的标题不被邻卡遮挡
+            Canvas.SetZIndex(card, selected ? count + 4 : (hovered ? count + 2 : count + 1 - Math.Abs(difference)));
+
             section.CardTitle.Visibility = Visibility.Visible;
             section.CardTitle.HorizontalAlignment = selected
                 ? HorizontalAlignment.Center
                 : (side > 0 ? HorizontalAlignment.Right : HorizontalAlignment.Left);
-            section.TitleIcon.Visibility = showTitleIcons ? Visibility.Visible : Visibility.Collapsed;
-            card.Background = fill;
-            var borderAlpha = selected ? FanCardStyle.HotBorderAlpha : (byte)0x88;
-            card.BorderBrush = selected && _detailCursorOnNavBar
-                ? LauncherPageTheme.Accent
-                : new SolidColorBrush(Windows.UI.Color.FromArgb(borderAlpha, 255, 255, 255));
-            card.BorderThickness = new Thickness(selected && _detailCursorOnNavBar ? 2.5 : selected ? 2 : 1);
+
+            // 选中卡始终显示精致色标图标胶囊；未选中窄卡切换为利落的竖向专属色条，信息清晰不拥挤
+            bool showBadge = selected || showSideIcons;
+            section.IconBadge.Visibility = showBadge ? Visibility.Visible : Visibility.Collapsed;
+            section.AccentPip.Visibility = showBadge ? Visibility.Collapsed : Visibility.Visible;
+            section.AccentPip.Opacity = hovered ? 1.0 : 0.85;
+
+            // 专属卡片氛围渐变 + 顶光 + 磨砂描边（选中卡明亮立体，未选中卡柔和退后）
+            card.Background = BuildDetailNavCardFill(section.Accent, selected, hovered);
+            section.TopRibbon.Opacity = selected ? 1.0 : (hovered ? 0.88 : 0.52);
+            section.TopRibbon.Height = selected ? 2.5 : 2.0;
+            section.TopGlow.Opacity = selected ? 1.0 : (hovered ? 0.65 : 0.34);
+            section.Sheen.Opacity = selected ? 1.0 : (hovered ? 0.72 : 0.42);
+            section.Watermark.Opacity = selected ? 0.11 : 0.04;
+            section.InnerFrame.Opacity = selected ? 1.0 : (hovered ? 0.75 : 0.48);
+
+            if (selected && _detailCursorOnNavBar)
+            {
+                card.BorderBrush = LauncherPageTheme.Accent;
+                card.BorderThickness = new Thickness(2.2);
+            }
+            else
+            {
+                card.BorderBrush = BuildDetailNavCardBorder(section.Accent, selected, hovered);
+                card.BorderThickness = new Thickness(selected ? 1.6 : 1.0);
+            }
 
             var motion = section.Motion;
             AddNavigationMotion(board, motion, nameof(motion.ScaleX), motion.ScaleX, scale);
@@ -806,6 +1020,50 @@ public sealed partial class GameLibraryPage
         _detailNavigationMotion = board;
         if (board?.Children.Count > 0) board.Begin();
     }
+
+    /// <summary>生成 100% 不透明的实体卡面渐变：选中卡融合专属主题色晕，未选中卡自然退后成深炭磨砂底。</summary>
+    private static LinearGradientBrush BuildDetailNavCardFill(Windows.UI.Color accent, bool selected, bool hovered)
+    {
+        double topMix = selected ? 0.34 : (hovered ? 0.22 : 0.13);
+        double midMix = selected ? 0.18 : (hovered ? 0.11 : 0.06);
+        Windows.UI.Color Blend(byte r, byte g, byte b, double mix) => Windows.UI.Color.FromArgb(
+            0xFF,
+            (byte)Math.Clamp(r * (1 - mix) + accent.R * mix, 0, 255),
+            (byte)Math.Clamp(g * (1 - mix) + accent.G * mix, 0, 255),
+            (byte)Math.Clamp(b * (1 - mix) + accent.B * mix, 0, 255));
+
+        return new LinearGradientBrush
+        {
+            StartPoint = new Point(0.12, 0),
+            EndPoint = new Point(0.88, 1),
+            GradientStops =
+            {
+                new GradientStop { Color = Blend(selected ? (byte)0x30 : (byte)0x24, selected ? (byte)0x35 : (byte)0x28, selected ? (byte)0x44 : (byte)0x33, topMix), Offset = 0 },
+                new GradientStop { Color = Blend(0x1E, 0x22, 0x2C, midMix), Offset = 0.56 },
+                new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0x13, 0x16, 0x1E), Offset = 1 }
+            }
+        };
+    }
+
+    /// <summary>生成斜向磨砂高光描边：选中卡左上纯白高光渐变到右下卡片专属色。</summary>
+    private static LinearGradientBrush BuildDetailNavCardBorder(Windows.UI.Color accent, bool selected, bool hovered) => new()
+    {
+        StartPoint = new Point(0, 0),
+        EndPoint = new Point(1, 1),
+        GradientStops =
+        {
+            new GradientStop
+            {
+                Color = Windows.UI.Color.FromArgb(selected ? (byte)0xD8 : (hovered ? (byte)0x8C : (byte)0x48), 0xFF, 0xFF, 0xFF),
+                Offset = 0
+            },
+            new GradientStop
+            {
+                Color = Windows.UI.Color.FromArgb(selected ? (byte)0xCC : (hovered ? (byte)0x78 : (byte)0x3E), accent.R, accent.G, accent.B),
+                Offset = 1
+            }
+        }
+    };
 
     private static void AddNavigationMotion(Storyboard? board, CompositeTransform target, string property, double from, double to)
     {
@@ -840,18 +1098,32 @@ public sealed partial class GameLibraryPage
         PreviousDetailCard.Foreground = LauncherPageTheme.Ink;
         PreviousDetailCard.CornerRadius = triggerRadius;
         PreviousDetailCard.FontFamily = hintFont;
+        if (PreviousDetailLabel is not null)
+        {
+            PreviousDetailLabel.Foreground = LauncherPageTheme.Ink;
+            PreviousDetailLabel.FontFamily = hintFont;
+        }
+        if (PreviousDetailArrow is not null) PreviousDetailArrow.Foreground = LauncherPageTheme.Ink;
 
         NextDetailCard.Background = barFill;
         NextDetailCard.BorderBrush = barBorder;
         NextDetailCard.Foreground = LauncherPageTheme.Ink;
         NextDetailCard.CornerRadius = triggerRadius;
         NextDetailCard.FontFamily = hintFont;
+        if (NextDetailLabel is not null)
+        {
+            NextDetailLabel.Foreground = LauncherPageTheme.Ink;
+            NextDetailLabel.FontFamily = hintFont;
+        }
+        if (NextDetailArrow is not null) NextDetailArrow.Foreground = LauncherPageTheme.Ink;
 
         DetailActionHintBar.Background = barFill;
         DetailActionHintBar.BorderBrush = _statusToastActive
             ? (_statusIsWarning ? LauncherPageTheme.Warning : LauncherPageTheme.AccentBorder)
             : barBorder;
         DetailActionHintBar.CornerRadius = barRadius;
+        if (DetailHintTopSheen is not null)
+            DetailHintTopSheen.Visibility = light || theme is Models.TileTheme.PixelArcade ? Visibility.Collapsed : Visibility.Visible;
 
         DetailHintKeyA.CornerRadius = keycapRadius;
         DetailHintKeyB.CornerRadius = keycapRadius;
@@ -888,15 +1160,20 @@ public sealed partial class GameLibraryPage
     {
         if (expanded) _restoreDetailNavAfterToast = false;
         _detailNavRetractTimer?.Stop();
-        if (expanded && autoRetract && !_detailCursorOnNavBar)
+        if (expanded && autoRetract && !_detailCursorOnNavBar && !_detailNavHovered)
             _detailNavRetractTimer?.Start();
 
         var stateChanged = expanded != _detailNavExpanded;
         _detailNavExpanded = expanded;
+        if (!expanded)
+        {
+            _detailNavHovered = false;
+            foreach (var s in _detailSections) s.IsHovered = false;
+        }
         DetailNavigation.IsHitTestVisible = expanded;
         DetailActionHintBar.IsHitTestVisible = !expanded;
 
-        var navTargetY = expanded ? 0f : 56f;
+        var navTargetY = expanded ? 0f : 60f;
         var navTargetOpacity = expanded ? 1f : 0f;
         var hintTargetY = expanded ? 36f : 0f;
         var hintTargetOpacity = expanded ? 0f : 1f;
@@ -1030,14 +1307,6 @@ public sealed partial class GameLibraryPage
         if (DetailActionHintBar is not null)
             AutomationProperties.SetName(DetailActionHintBar,
                 dismissDirect ? "当前页面操作提示，点击可隐藏卡包" : "当前页面操作提示，点击可返回主页");
-    }
-
-    private static LinearGradientBrush NavigationCardFill(Windows.UI.Color accent, bool transparent)
-    {
-        var fill = new LinearGradientBrush { EndPoint = new Point(0, 1) };
-        foreach (var (color, offset) in FanCardStyle.Gradient(accent, transparent))
-            fill.GradientStops.Add(new GradientStop { Color = color, Offset = offset });
-        return fill;
     }
 
     private void UpdateLibraryStatusVisibility()

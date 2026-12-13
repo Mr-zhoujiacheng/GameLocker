@@ -241,8 +241,10 @@ internal static partial class GameLibraryPlatformScanner
                         || exe.Contains("\\WeGameApps\\", StringComparison.OrdinalIgnoreCase),
                     _ => false
                 };
-                if (match && !IsClientExecutable(exe)) yield return game with { Platform = platform };
-                else if (match) yield return game with { Platform = platform, Executable = null };
+                if (match) yield return game with
+                {
+                    Platform = platform, Executable = IsClientExecutable(exe) ? null : exe, ShortcutOptions = null
+                };
             }
         }
     }

@@ -6,7 +6,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../Services/PresentEtwListener.cs" Link="PresentEtwListener.cs" />
     <Compile Include="../../Services/GameFrameHistory.cs" Link="GameFrameHistory.cs" />
+    <Compile Include="../../Services/GameFrameSession.cs" Link="GameFrameSession.cs" />
     <Compile Include="../../Services/MonitorShared.cs" Link="MonitorShared.cs" />
   </ItemGroup>
 </Project>

@@ -104,7 +104,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         CoreSelectionTicks.SizeChanged += (_, _) => RenderCoreTicks();
         FpsGaugeCanvas.Loaded += (_, _) => RenderGameStatus(_lastGameTelemetry);
         FrameWaveCanvas.SizeChanged += (_, _) => RenderGameStatus(_lastGameTelemetry);
-        DurationBarTrack.SizeChanged += (_, _) => RenderGameStatus(_lastGameTelemetry);
+        LowBarTrack.SizeChanged += (_, _) => RenderGameStatus(_lastGameTelemetry);
         AttachCommitOnRelease(FrameLimitSlider);
         AttachCommitOnRelease(Pl1Slider);
         AttachCommitOnRelease(Pl2Slider);
@@ -1135,12 +1135,13 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         if (!_active || version != _telemetryVersion) return;
 
         var fresh = updated && _lastGameTelemetry is { Paused: false } latest && latest.LastFrame > previous;
+        var review = updated && _lastGameTelemetry?.IsReview == true;
         var color = fresh ? SmoothGreenBrush : LauncherPageTheme.MutedInk;
         GameStatusRefreshBadge.Background = fresh ? MonitorActiveBg : LauncherPageTheme.Surface;
         GameStatusRefreshBadge.BorderBrush = fresh ? MonitorActiveBorder : LauncherPageTheme.Border;
         GameStatusRefreshIcon.Foreground = color;
         GameStatusRefreshLabel.Foreground = LauncherPageTheme.ReadableStatus(color);
-        GameStatusRefreshLabel.Text = !updated ? "请重试" : fresh ? "已更新"
+        GameStatusRefreshLabel.Text = !updated ? "请重试" : review ? "已读取" : fresh ? "已更新"
             : _lastGameTelemetry?.Paused == true ? "已暂停" : "无新帧";
 
         if (_refreshBadgeResetTimer is null)
@@ -1224,7 +1225,12 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         }
 
         var segments = new[] { StabSeg0, StabSeg1, StabSeg2, StabSeg3, StabSeg4 };
-        FpsHeroLabel.Text = sample?.Paused == true ? "暂停前 FPS" : "当前 FPS";
+        FpsHeroLabel.Text = sample?.IsReview == true ? "上次平均 FPS" : sample?.Paused == true ? "暂停前 FPS" : "当前 FPS";
+        var played = TimeSpan.FromSeconds(sample?.PlaySeconds ?? 0);
+        LastPlayedText.Text = played.TotalHours >= 1 ? $"{(long)played.TotalHours}小时{played.Minutes:00}分"
+            : played.TotalMinutes >= 1 ? $"{played.Minutes}分{played.Seconds:00}秒"
+            : played.TotalSeconds >= 1 ? $"{played.Seconds}秒"
+            : played > TimeSpan.Zero ? "不足1秒" : "—";
         GameStateText.Text = sample?.StatusHint ?? "读取中";
         if (sample is null || !sample.HasFrameData)
         {
@@ -1233,12 +1239,10 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
             FpsHeroText.Text = "--";
             FpsHeroText.Foreground = LauncherPageTheme.MutedInk;
             FrameMsPillText.Text = "—";
-            DurationText.Text = "00:00";
             LowFpsText.Text = "--";
             JitterText.Text = "—";
             JitterText.Foreground = LauncherPageTheme.MutedInk;
             JitterDot.Fill = LauncherPageTheme.MutedInk;
-            DurationBarFill.Width = 0;
             LowBarFill.Width = 0;
             foreach (var seg in segments) seg.Background = TrackInactiveBrush;
             WaveMetaText.Text = string.Empty;
@@ -1249,14 +1253,20 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
             return;
         }
 
-        var fps = Math.Max(0, sample.CurrentFps);
+        var fps = sample.IsReview ? sample.AvgFps : sample.CurrentFps;
         var low = Math.Max(0, sample.OnePercentLowFps);
         var gaugeMax = Math.Max(Math.Clamp(sample.TargetHz, 60, 240), Math.Ceiling(fps / 10.0) * 10.0);
 
         var fpsColor = fps >= 55 ? SmoothGreenColor : fps >= 35 ? WarmAmberColor : CoralRedColor;
         var fpsBrush = fps >= 55 ? SmoothGreenBrush : fps >= 35 ? WarmAmberBrush : CoralRedBrush;
 
-        var statusBrush = sample.Paused ? WarmAmberBrush : fps > 0 ? SmoothGreenBrush : LauncherPageTheme.MutedInk;
+        var statusBrush = sample.StatusHint switch
+        {
+            "流畅" or "较流畅" => SmoothGreenBrush,
+            "偶有卡顿" => WarmAmberBrush,
+            "明显卡顿" => CoralRedBrush,
+            _ => LauncherPageTheme.MutedInk
+        };
         GameStateDot.Fill = statusBrush;
         GameStateText.Foreground = LauncherPageTheme.ReadableStatus(statusBrush);
 
@@ -1266,13 +1276,8 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
 
         RenderFpsGauge(Math.Clamp(fps / gaugeMax, 0.04, 1.0), fpsColor, active: fps > 0);
 
-        // 时长只包含有效帧间隔，进度条满格对应 30 分钟。
-        DurationText.Text = sample.EffectiveSeconds < 1 ? "< 1 秒"
-            : TimeSpan.FromSeconds(sample.EffectiveSeconds).ToString(@"mm\:ss");
         LowFpsText.Text = $"{low:0.0} FPS";
-        var durationTrackW = DurationBarTrack.ActualWidth;
         var lowTrackW = LowBarTrack.ActualWidth;
-        if (durationTrackW > 0) DurationBarFill.Width = Math.Max(2, durationTrackW * Math.Clamp(sample.EffectiveSeconds / 1800, 0, 1));
         if (lowTrackW > 0) LowBarFill.Width = Math.Max(6, lowTrackW * Math.Clamp(low / gaugeMax, 0, 1));
 
         // 帧波动 5 段稳定性指示条
@@ -1292,7 +1297,9 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         for (var i = 0; i < segments.Length; i++)
             segments[i].Background = i < litCount ? stabBrush : TrackInactiveBrush;
 
-        WaveMetaText.Text = $"平均 {sample.AvgFps:0.#} FPS · 峰值 {sample.MaxFrameMs:0.0}ms";
+        WaveMetaText.Text = sample.IsReview
+            ? $"平均 {sample.FrameMs:0.0}ms · 峰值 {sample.MaxFrameMs:0.0}ms"
+            : $"平均 {sample.AvgFps:0.#} FPS · 峰值 {sample.MaxFrameMs:0.0}ms";
         WaveStandbyText.Visibility = Visibility.Collapsed;
         var waveColor = litCount >= 4 ? CyanAccentColor : litCount == 3 ? WarmAmberColor : CoralRedColor;
         RenderFrameWave(sample.FrameHistoryMs, waveColor, hasData: true);

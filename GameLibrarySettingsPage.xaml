@@ -455,8 +455,8 @@
                                     <FontIcon Glyph="&#xE7FC;" FontSize="13"/>
                                 </Border>
                                 <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                                    <TextBlock Text="手柄呼出" FontSize="13.5" FontWeight="SemiBold"/>
-                                    <TextBlock x:Name="GamepadHintText" Text="长按 1 秒直接呼出或切到仓库" FontSize="11"
+                                    <TextBlock Text="快捷键呼出" FontSize="13.5" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="GamepadHintText" Text="支持手柄组合键、键盘与掌机专用键" FontSize="11"
                                                Foreground="{StaticResource LauncherPageMutedInk}"
                                                TextTrimming="CharacterEllipsis"/>
                                 </StackPanel>
@@ -470,30 +470,15 @@
                                 </Grid.ColumnDefinitions>
                                 <Button x:Name="RecordPadButton" Grid.Column="0" Style="{StaticResource CompactAccentButtonStyle}"
                                         HorizontalAlignment="Stretch"
-                                        AutomationProperties.Name="录制手柄组合键" Click="RecordGamepadClicked">
+                                        AutomationProperties.Name="录制卡包呼出快捷键" Click="RecordGamepadClicked">
                                     <TextBlock x:Name="GamepadText" Text="录制" FontWeight="SemiBold"
                                                TextTrimming="CharacterEllipsis"/>
                                 </Button>
-                                <Button x:Name="ClearPadButton" Grid.Column="1" Style="{StaticResource CompactSubtleButtonStyle}"
-                                        Content="清除" AutomationProperties.Name="清除手柄组合键" Click="ClearGamepadClicked"/>
-                                <Border x:Name="DeviceKeyBadge" Background="{StaticResource LauncherPageAccentTint}"
-                                        Visibility="Collapsed" CornerRadius="7" MinHeight="32" Padding="4,2">
-                                    <TextBlock Text="Claw 键" FontSize="12.5" FontWeight="SemiBold"
-                                               HorizontalAlignment="Center" VerticalAlignment="Center"
-                                               Foreground="{StaticResource LauncherPageAccent}"/>
-                                </Border>
                                 <Button x:Name="ClawAuthorize" Grid.Column="1" Style="{StaticResource CompactSubtleButtonStyle}"
                                         Visibility="Collapsed" Content="授权" Click="OnClawAuthorizeClick"
                                         AutomationProperties.Name="授权助手监听 Claw 键"/>
-                                <Button x:Name="DeviceKeyRow" Grid.Column="2" Style="{StaticResource InlineRowButtonStyle}"
-                                        Padding="4,0" MinHeight="32" Click="OnDeviceKeyClick" AutomationProperties.Name="设备专用按键">
-                                    <StackPanel Orientation="Horizontal" Spacing="5">
-                                        <TextBlock Text="设备专用按键" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                        <ToggleSwitch x:Name="DeviceKeyToggle" Style="{StaticResource CleanToggleStyle}" Width="44"
-                                                      MinWidth="0" IsHitTestVisible="False" IsTabStop="False"
-                                                      VerticalAlignment="Center" OnContent="" OffContent=""/>
-                                    </StackPanel>
-                                </Button>
+                                <Button x:Name="ClearPadButton" Grid.Column="2" Style="{StaticResource CompactSubtleButtonStyle}"
+                                        Content="清除" AutomationProperties.Name="清除卡包呼出快捷键" Click="ClearGamepadClicked"/>
                             </Grid>
                         </Grid>
                     </Border>

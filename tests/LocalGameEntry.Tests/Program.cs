@@ -101,12 +101,91 @@ try
         WindowStyle = ProcessWindowStyle.Hidden
     })!;
     Check(child.WaitForExit(10000) && child.ExitCode == 0, "fallback launches with quoted arguments and correct working directory");
+
+    // 启动器穿透识别：目录内真实主程序（如 REDprelauncher -> bin\x64\Cyberpunk2077.exe）
+    var cpDir = Directory.CreateDirectory(Path.Combine(root, "Cyberpunk 2077")).FullName;
+    var cpLauncher = Path.Combine(cpDir, "REDprelauncher.exe");
+    var cpBinDir = Directory.CreateDirectory(Path.Combine(cpDir, "bin", "x64")).FullName;
+    var cpGame = Path.Combine(cpBinDir, "Cyberpunk2077.exe");
+    File.WriteAllBytes(cpLauncher, [0x4D, 0x5A]);
+    File.WriteAllBytes(cpGame, [0x4D, 0x5A]);
+    var cpEntry = GameLibraryImport.FromFile(cpLauncher)!;
+    Check(cpEntry.Name == "Cyberpunk 2077"
+        && string.Equals(cpEntry.Target, cpLauncher, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(cpEntry.GameExecutable, cpGame, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(cpEntry.InstallDirectory, cpDir, StringComparison.OrdinalIgnoreCase),
+        "launcher import resolves real game binary and install root while keeping launcher target");
+
+    // 启动器配置跨目录识别（如米哈游/HoYoPlay config.ini 指向独立安装目录）
+    var hoyoDir = Directory.CreateDirectory(Path.Combine(root, "HoYoLauncher")).FullName;
+    var hoyoLauncher = Path.Combine(hoyoDir, "launcher.exe");
+    var genshinDir = Directory.CreateDirectory(Path.Combine(root, "ExternalGenshin")).FullName;
+    var genshinExe = Path.Combine(genshinDir, "YuanShen.exe");
+    File.WriteAllBytes(hoyoLauncher, [0x4D, 0x5A]);
+    File.WriteAllBytes(genshinExe, [0x4D, 0x5A]);
+    File.WriteAllText(Path.Combine(hoyoDir, "config.ini"),
+        $"[launcher]\r\ngame_install_path={genshinDir}\r\ngame_start_name=YuanShen.exe\r\n");
+    var genshinEntry = GameLibraryImport.FromFile(hoyoLauncher)!;
+    Check(genshinEntry.Name == "Genshin Impact"
+        && string.Equals(genshinEntry.GameExecutable, genshinExe, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(genshinEntry.InstallDirectory, genshinDir, StringComparison.OrdinalIgnoreCase),
+        "launcher config.ini resolves cross-folder real game executable and name");
+
+    // 虚幻引擎启动器与根目录引导壳识别（鸣潮：同时存在 Wuthering Waves.exe 引导壳和 Client-Win64-Shipping.exe 主程序）
+    var wwDir = Directory.CreateDirectory(Path.Combine(root, "Wuthering Waves")).FullName;
+    var wwLauncher = Path.Combine(wwDir, "launcher.exe");
+    var wwGameDir = Directory.CreateDirectory(Path.Combine(wwDir, "Wuthering Waves Game")).FullName;
+    var wwBootstrap = Path.Combine(wwGameDir, "Wuthering Waves.exe");
+    var wwShipDir = Directory.CreateDirectory(Path.Combine(wwGameDir, "Client", "Binaries", "Win64")).FullName;
+    var wwShipExe = Path.Combine(wwShipDir, "Client-Win64-Shipping.exe");
+    File.WriteAllBytes(wwLauncher, [0x4D, 0x5A]);
+    File.WriteAllBytes(wwBootstrap, new byte[600 * 1024]);
+    File.WriteAllBytes(wwShipExe, new byte[2 * 1024 * 1024]);
+    var wwEntry = GameLibraryImport.FromFile(wwLauncher)!;
+    Check(wwEntry.Name == "Wuthering Waves"
+        && string.Equals(wwEntry.GameExecutable, wwShipExe, StringComparison.OrdinalIgnoreCase),
+        "Unreal launcher prefers Win64-Shipping over root bootstrapper");
+    var wwDirect = GameLibraryImport.FromFile(wwBootstrap)!;
+    Check(wwDirect.Name == "Wuthering Waves"
+        && string.Equals(wwDirect.Target, wwBootstrap, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(wwDirect.GameExecutable, wwShipExe, StringComparison.OrdinalIgnoreCase),
+        "Unreal root bootstrapper penetrates to Win64-Shipping game binary");
+
+    // 米哈游启动器 HoYoPlay 快捷方式识别（--game=hk4e_cn -> 原神，不与同启动器其它游戏串台）
+    var hypDir = Directory.CreateDirectory(Path.Combine(root, "HoYoPlay")).FullName;
+    var hypLauncher = Path.Combine(hypDir, "launcher.exe");
+    var hypGenshinDir = Directory.CreateDirectory(Path.Combine(hypDir, "games", "Genshin Impact Game")).FullName;
+    var hypGenshinExe = Path.Combine(hypGenshinDir, "YuanShen.exe");
+    File.WriteAllBytes(hypLauncher, [0x4D, 0x5A]);
+    File.WriteAllBytes(hypGenshinExe, [0x4D, 0x5A]);
+    dynamic hypShell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
+    var genshinLnk = Path.Combine(root, "原神.lnk");
+    dynamic gLink = hypShell.CreateShortcut(genshinLnk);
+    gLink.TargetPath = hypLauncher;
+    gLink.Arguments = "--game=hk4e_cn";
+    gLink.Save();
+    Marshal.FinalReleaseComObject(gLink);
+    var starRailLnk = Path.Combine(root, "崩坏星穹铁道.lnk");
+    dynamic srLink = hypShell.CreateShortcut(starRailLnk);
+    srLink.TargetPath = hypLauncher;
+    srLink.Arguments = "--game=hkrpg_cn";
+    srLink.Save();
+    Marshal.FinalReleaseComObject(srLink);
+    Marshal.FinalReleaseComObject(hypShell);
+
+    var hypGenshinEntry = GameLibraryImport.FromFile(genshinLnk)!;
+    var hypSearch = GameLibraryImport.CollectSearchCandidates(hypGenshinEntry);
+    Check(hypGenshinEntry.Name == "原神"
+        && string.Equals(hypGenshinEntry.GameExecutable, hypGenshinExe, StringComparison.OrdinalIgnoreCase)
+        && hypSearch.Contains("Genshin Impact", StringComparer.OrdinalIgnoreCase),
+        "HoYoPlay Genshin shortcut resolves YuanShen.exe while keeping Chinese title and English search candidate");
+
+    var hypStarRailEntry = GameLibraryImport.FromFile(starRailLnk)!;
+    Check(!string.Equals(hypStarRailEntry.GameExecutable, hypGenshinExe, StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(hypStarRailEntry.InstallDirectory, hypDir, StringComparison.OrdinalIgnoreCase),
+        "HoYoPlay shortcut for another game does not cross-match Genshin or claim shared HoYoPlay root");
 }
 finally
 {
-    File.Delete(shortcut);
-    File.Delete(moved);
-    File.Delete(exe);
-    if (Directory.Exists(work)) Directory.Delete(work);
-    Directory.Delete(root);
+    if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
 }

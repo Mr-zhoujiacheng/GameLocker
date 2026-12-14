@@ -270,8 +270,10 @@ public sealed partial class MainPage : Page
     private readonly List<Action> _restoreTileImages = [];
     private int _backgroundVersion;
     private bool _configurationWarningShown;
+    private bool _summonWorkDeferred;
+    private double _lastFocusedWidth = double.NaN;
 
-    public async void SetBackground(bool background)
+    public async void SetBackground(bool background, bool deferWork = false)
     {
         var version = ++_backgroundVersion;
         if (!background)
@@ -286,26 +288,56 @@ public sealed partial class MainPage : Page
                 _restoreTileImages.Clear();
                 _layoutPendingWhileHidden = false;
             }
-            ResumePageWork();
-            ShowHomePageNavigation();
-            ShowHomeGamepadHelp(firstVisit: true);
-            if (!_configurationWarningShown && (SettingsService.IsRecovering || ConfigService.IsRecovering))
+            if (!_moving)
             {
-                _configurationWarningShown = true;
-                ShowToast("部分配置无法读写，原文件已保留，本次更改仅在当前会话有效", ToastKind.Warning);
+                var now = DateTime.Now;
+                ClockText.Text = now.ToString("HH:mm");
+                DateText.Text = now.ToString("M月d日 dddd");
             }
+            if (deferWork)
+            {
+                _summonWorkDeferred = true;
+                return;
+            }
+            _summonWorkDeferred = false;
+            ResumeForegroundActivities();
             return;
         }
 
+        _summonWorkDeferred = false;
         PausePageWork();
         // 快速切换时保留图片；持续隐藏后再释放，避开收起动画。
         await Task.Delay(TimeSpan.FromSeconds(10));
-        if (version != _backgroundVersion || _pageWorkActive || _imagesReleased) return;
+        if (version != _backgroundVersion || _pageWorkActive || _summonWorkDeferred || _imagesReleased) return;
         ReleaseTileImages(TileHost);
         ReleaseTileImages(DrawerHost);
         SlideshowService.ReleaseImageCache();
         WallpaperService.ReleaseImageCache();
         _imagesReleased = true;
+    }
+
+    internal void CompleteSummonWork()
+    {
+        if (!_summonWorkDeferred) return;
+        _summonWorkDeferred = false;
+        ResumeForegroundActivities();
+        if (_layoutGrid is null || Math.Abs(ActualWidth - _lastFocusedWidth) > 0.5)
+        {
+            _lastFocusedWidth = ActualWidth;
+            QueueResizeLayout();
+        }
+    }
+
+    private void ResumeForegroundActivities()
+    {
+        ResumePageWork();
+        ShowHomePageNavigation();
+        ShowHomeGamepadHelp(firstVisit: true);
+        if (!_configurationWarningShown && (SettingsService.IsRecovering || ConfigService.IsRecovering))
+        {
+            _configurationWarningShown = true;
+            ShowToast("部分配置无法读写，原文件已保留，本次更改仅在当前会话有效", ToastKind.Warning);
+        }
     }
 
     private void ReleaseTileImages(DependencyObject root)
@@ -9035,7 +9067,7 @@ public sealed partial class MainPage : Page
         return false;
     }
 
-    public void FocusGrid()
+    public void FocusGrid(bool deferLayout = false)
     {
         // 呼出主页时兜底复位：切页/组展开动画若在启动器隐藏期间被打断，状态会卡在"动画中"，
         // 造成后续切页无响应、磁贴停在半滑出位置；重新呼出时按静止状态恢复。
@@ -9043,9 +9075,14 @@ public sealed partial class MainPage : Page
         _groupAnimating = false;
         PageSlide.X = 0;
         TileScroll.Opacity = 1;
+        if (deferLayout) return;
         // 首次启动时窗口尺寸可能还没定下来，磁贴按早期宽度排过一次会整块偏右；
-        // 每次呼出都按当前实际尺寸复核容量和居中位置。
-        QueueResizeLayout();
+        // 尺寸变化或尚未排布时按当前实际尺寸复核容量和居中位置。
+        if (_layoutGrid is null || Math.Abs(ActualWidth - _lastFocusedWidth) > 0.5)
+        {
+            _lastFocusedWidth = ActualWidth;
+            QueueResizeLayout();
+        }
         if (_tiles.Count > 0) UpdateSelection();
     }
 }

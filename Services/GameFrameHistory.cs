@@ -42,7 +42,10 @@ internal sealed class GameFrameHistory
         GameFrameSession.Pacing? Pacing = null)
     {
         internal bool Ready => Seconds >= 2 && Count >= 30;
-        private GameFrameSession.Pacing Rating => Pacing ?? GameFrameSession.Pacing.FromWave(Wave);
+        private GameFrameSession.Pacing Rating =>
+            Pacing is { Version: >= GameFrameSession.Pacing.CurrentVersion } pacing
+                ? pacing
+                : GameFrameSession.Pacing.FromWave(Wave);
         internal double Stability => Rating.Stability;
         internal string Quality => Ready ? Rating.Quality : "采样中";
     }

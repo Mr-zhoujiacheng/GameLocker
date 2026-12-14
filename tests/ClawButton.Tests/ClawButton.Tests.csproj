@@ -11,5 +11,6 @@
     <Compile Include="../../Services/MsiCenterTakeover.cs" Link="MsiCenterTakeover.cs" />
     <Compile Include="../../Services/MsiClawSession.cs" Link="MsiClawSession.cs" />
     <Compile Include="../../Services/MsiCenterGuard.cs" Link="MsiCenterGuard.cs" />
+    <Compile Include="../../Services/HandheldButtonService.cs" Link="HandheldButtonService.cs" />
   </ItemGroup>
 </Project>

@@ -79,18 +79,35 @@ public sealed partial class GameLibraryPage : Page
 
     private int _summonLookup;
     private bool _gridLayoutQueued;
+    private bool _deferSummonWork;
+    private (int Version, nint Source)? _deferredBackgroundLookup;
 
     internal bool ParkLibraryGrid()
     {
         if (_game is not null || _dialog is not null || IsCapturing) return false;
         ++_summonLookup;
+        _deferSummonWork = false;
+        _deferredBackgroundLookup = null;
         _spotlightDebounceTimer?.Stop();
         StopSpotlightVideo();
         return true;
     }
 
-    internal void PrepareForSummon(nint foregroundWindow)
+    internal void SuspendForDeferredRelease()
     {
+        ++_summonLookup;
+        _deferSummonWork = false;
+        _deferredBackgroundLookup = null;
+        _spotlightDebounceTimer?.Stop();
+        StopSpotlightVideo();
+        StopDetailRunStateMonitor();
+        _activePerformanceControl?.SetActive(false);
+    }
+
+    internal void PrepareForSummon(nint foregroundWindow, bool deferHeavyWork = false)
+    {
+        _deferSummonWork = deferHeavyWork;
+        _deferredBackgroundLookup = null;
         if (!IsLoaded)
         {
             _hasPendingSummon = true;
@@ -102,6 +119,20 @@ public sealed partial class GameLibraryPage : Page
         TryOpenRunningGameForSummon(foregroundWindow);
     }
 
+    internal void CompleteSummonWork()
+    {
+        if (!_deferSummonWork) return;
+        _deferSummonWork = false;
+        if (!IsLoaded || _dialog is not null) return;
+        if (_deferredBackgroundLookup is { } pending && _game is null && pending.Version == _summonLookup)
+        {
+            _deferredBackgroundLookup = null;
+            _ = FindBackgroundGameAsync(_games.ToArray(), pending.Source, pending.Version);
+        }
+        if (_game is null && _spotlightGame is { } target)
+            UpdateSpotlight(target, scheduleVideo: true);
+    }
+
     private bool TryOpenRunningGameForSummon(nint foregroundWindow)
     {
         var version = ++_summonLookup;
@@ -110,8 +141,12 @@ public sealed partial class GameLibraryPage : Page
             : LaunchService.MatchUniqueLibraryGame(_games, foregroundWindow);
         if (running is null)
         {
-            // 枚举全部窗口和进程不可阻塞侧边栏首帧。
-            if (_game is null) _ = FindBackgroundGameAsync(_games.ToArray(), foregroundWindow, version);
+            // 枚举全部窗口和进程不可阻塞侧边栏首帧；滑入动画期间延后到落地后执行。
+            if (_game is null)
+            {
+                if (_deferSummonWork) _deferredBackgroundLookup = (version, foregroundWindow);
+                else _ = FindBackgroundGameAsync(_games.ToArray(), foregroundWindow, version);
+            }
             return false;
         }
         if (_game?.Id == running.Id)
@@ -284,7 +319,7 @@ public sealed partial class GameLibraryPage : Page
         {
             // 切到「喜欢」分页时，有喜欢游戏则预览选中项，暂无喜欢游戏时仍保持上次游玩/当前游戏的顶部预览视频
             var spotlightTarget = initialPick ?? (_games.Count > 0 ? (_spotlightGame ?? FindLastPlayedGame() ?? _games.FirstOrDefault()) : null);
-            UpdateSpotlight(spotlightTarget, scheduleVideo: spotlightTarget is not null);
+            UpdateSpotlight(spotlightTarget, scheduleVideo: spotlightTarget is not null && !_deferSummonWork);
             DispatcherQueue.TryEnqueue(UpdateCardSelectionMotion);
         }
         if (visible.Count == 0)

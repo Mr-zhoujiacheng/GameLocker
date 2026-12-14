@@ -72,11 +72,18 @@ Check(Rate(1800, i => i < 20 ? 100 : 16).Quality == "流畅",
 Check(Rate(1200, i => i < 800 ? 8 : 16).Quality == "流畅",
     "steady changes between two fast frame caps stay smooth");
 Check(Rate(300, i => i % 2 == 0 ? 32 : 34).Quality == "较流畅", "stable 30 FPS pacing survives minor jitter");
-Check(Rate(900, i => i % 20 == 0 ? 50 : 16).Quality == "偶有卡顿",
+Check(Rate(600, i => i % 2 == 0 ? 16 : 33) is { Quality: "流畅" or "较流畅", Stability: 100 },
+    "40 FPS alternating VSync cadence does not report false stutter");
+Check(Rate(900, i => i % 3 == 0 ? 26 : 7) is { Quality: "流畅", Stability: 100 },
+    "DXGI batched high-FPS present intervals remain smooth");
+Check(Rate(600, _ => 22).Quality == "流畅", "steady 45 FPS handheld target counts as smooth");
+Check(Rate(900, i => i % 20 == 0 ? 60 : 16).Quality == "偶有卡顿",
     "intermittent spikes still affect the rating");
 Check(Rate(900, i => i % 8 == 0 ? 80 : 16).Quality == "明显卡顿",
     "repeated stalls are severe even with a good average FPS");
 Check(Rate(200, _ => 60).Quality == "明显卡顿", "sustained low FPS remains severe");
+Check((spike with { Pacing = new GameFrameSession.Pacing(1000, 0, 0, 0, 400, Version: 0) }).Quality == "流畅",
+    "old pacing versions re-evaluate smoothly from stored wave");
 Check((spike with { Pacing = null }).Quality == "流畅"
     && (spike with { Pacing = null, Wave = [80, 80, 80, 80] }).Quality == "明显卡顿",
     "legacy reports use the stored time trend instead of the worst 1%");
@@ -251,7 +258,7 @@ try
     reloaded.Observe(game, 43, at, started: 102);
     for (int i = 0; i < 500; i++)
     {
-        int duration = (i % 20 == 0 ? 45 : 16) * ms;
+        int duration = (i % 20 == 0 ? 60 : 16) * ms;
         reloaded.Record(43, at += duration, duration);
     }
     Check(reloaded.Read(game)?.Quality == "偶有卡顿", "low frames reveal intermittent stutter despite high average");
@@ -260,12 +267,12 @@ try
     for (int i = 0; i < 500; i++) reloaded.Record(43, at += 90 * ms, 90 * ms);
     reloaded.Flush();
     var latest = new GameFrameHistory(folder).ReadSaved(game)!;
-    Check(latest is { Quality: "明显卡顿", Count: 1000, Seconds: 53.725 } && latest.Wave[0] < latest.Wave[^1],
+    Check(latest is { Quality: "明显卡顿", Count: 1000, Seconds: 54.1 } && latest.Wave[0] < latest.Wave[^1],
         "latest report replaces previous session and excludes long pause");
-    Check(latest.PlaySeconds == 53.725, "session duration excludes the hour paused and resets after restart");
+    Check(latest.PlaySeconds == 54.1, "session duration excludes the hour paused and resets after restart");
     reloaded.Observe(Guid.Empty, 0, at + 3 * TimeSpan.TicksPerSecond);
     reloaded.Flush();
-    Check(new GameFrameHistory(folder).ReadSaved(game)?.PlaySeconds == 56.725,
+    Check(new GameFrameHistory(folder).ReadSaved(game)?.PlaySeconds == 57.1,
         "exit saves time after last frame even after a checkpoint");
     File.WriteAllText(path, "{");
     Check(new GameFrameHistory(folder).ReadSaved(game) is null, "corrupt saved report is ignored");

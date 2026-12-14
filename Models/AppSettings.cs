@@ -173,11 +173,28 @@ public class AppSettings
     public bool GameLibraryEdgeSummon { get; set; } = true;
     public GameLibrarySide GameLibraryDockSide { get; set; } = GameLibrarySide.Automatic;
     public GamepadButtons GameLibrarySummonCombo { get; set; }
-    // 与旧版仅收起弹窗的开关分开，升级后需重新确认接管原厂组件。
+    /// <summary>游戏卡包键盘/掌机模拟热键（虚拟键码，0=未设置）</summary>
+    public int GameLibraryKey { get; set; }
+    /// <summary>游戏卡包键盘呼出键的修饰键标志</summary>
+    public int GameLibraryMods { get; set; }
+    /// <summary>游戏卡包绑定的掌机专用硬件键 ID（如 msi:claw-left / hid:...）</summary>
+    public string GameLibraryHandheldButton { get; set; } = "";
+    // 兼容旧版配置：升级后自动映射为 msi:claw-left，不再单独显示专用按键开关。
     public bool GameLibraryClawTakeover { get; set; }
 
+    /// <summary>主窗口绑定的掌机专用硬件键 ID（如 msi:claw-left / hid:...）</summary>
+    public string LauncherHandheldButton { get; set; } = "";
+
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool DeviceButtonActive => GameLibraryClawTakeover && GameLocker.Services.MsiClawButton.Supported;
+    public string EffectiveGameLibraryHandheldButton =>
+        !string.IsNullOrWhiteSpace(GameLibraryHandheldButton) ? GameLibraryHandheldButton
+        : GameLibraryClawTakeover && GameLocker.Services.MsiClawButton.Supported ? GameLocker.Services.HandheldButtonService.MsiClawLeftId
+        : "";
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool DeviceButtonActive => GameLocker.Services.MsiClawButton.Supported && (
+        GameLocker.Services.HandheldButtonService.IsMsiClawLeft(LauncherHandheldButton)
+        || (GameLibraryEnabled && GameLocker.Services.HandheldButtonService.IsMsiClawLeft(EffectiveGameLibraryHandheldButton)));
 
     /// <summary>呼出主页或卡包时暂停前台游戏。全局生效，需用户确认风险后开启。</summary>
     public bool PauseGameOnSummon { get; set; }

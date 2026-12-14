@@ -11,21 +11,21 @@ public sealed partial class MainWindow
 
     private enum SummonPage { Current, Launcher, Library }
 
-    // B、专用键和录制组合键明确退出卡包时，共用恢复按钮的松键等待、会话校验和焦点恢复。
-    private bool TryResumeOnLibraryBack()
+    // B、返回按钮、反向滑回、专用键和录制组合键明确退出卡包时，共用恢复按钮的松键等待、会话校验和焦点恢复。
+    private bool TryResumeOnLibraryBack(bool animate = false)
     {
         if (!_shown || !_inGameLibrary || LibraryInputBlocked ||
             ForegroundWatcherService.AutomaticPause is not { FromDetail: false } pause) return false;
-        ResumePausedGame(pause);
+        ResumePausedGame(pause, animate);
         return true;
     }
 
-    // 重复呼出时退出当前卡包，不再导航或再次暂停。
-    private bool TryReturnFromLibrary()
+    // 重复呼出或反向滑回时退出当前卡包，自动暂停同步恢复游戏，不再导航或再次暂停。
+    private bool TryReturnFromLibrary(bool animate = false)
     {
         if (_resumingPause is not null || _dismissingGameLibrary) return true;
         if (!_shown || !_inGameLibrary) return false;
-        if (!LibraryInputBlocked && !TryResumeOnLibraryBack()) CloseLibraryPanel(animate: true);
+        if (!LibraryInputBlocked && !TryResumeOnLibraryBack(animate)) CloseLibraryPanel(animate: true);
         return true;
     }
 
@@ -115,7 +115,7 @@ public sealed partial class MainWindow
         if (ForegroundWatcherService.AutomaticPause is null) HidePauseOverlay();
     }
 
-    internal async void ResumePausedGame(AutomaticGamePause pause)
+    internal async void ResumePausedGame(AutomaticGamePause pause, bool animate = false)
     {
         if (_exiting || _resumingPause == pause || pause != ForegroundWatcherService.AutomaticPause) return;
         _resumingPause = pause;
@@ -132,8 +132,8 @@ public sealed partial class MainWindow
                 FloatingToastService.Show("未能恢复游戏，请重试", warning: true);
                 return;
             }
-            if (_shown && _inGameLibrary) CloseLibraryPanel(animate: false);
-            else if (_shown) HideToTray(animate: false);
+            if (_shown && _inGameLibrary) CloseLibraryPanel(animate);
+            else if (_shown) HideToTray(animate);
             if (returnFocus && OwnsPauseWindow(pause)) SetForegroundWindow(pause.Window);
         }
         finally { _resumingPause = null; }

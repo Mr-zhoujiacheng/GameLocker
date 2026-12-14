@@ -1257,8 +1257,8 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         var low = Math.Max(0, sample.OnePercentLowFps);
         var gaugeMax = Math.Max(Math.Clamp(sample.TargetHz, 60, 240), Math.Ceiling(fps / 10.0) * 10.0);
 
-        var fpsColor = fps >= 55 ? SmoothGreenColor : fps >= 35 ? WarmAmberColor : CoralRedColor;
-        var fpsBrush = fps >= 55 ? SmoothGreenBrush : fps >= 35 ? WarmAmberBrush : CoralRedBrush;
+        var fpsColor = fps >= 45 ? SmoothGreenColor : fps >= 28 ? WarmAmberColor : CoralRedColor;
+        var fpsBrush = fps >= 45 ? SmoothGreenBrush : fps >= 28 ? WarmAmberBrush : CoralRedBrush;
 
         var statusBrush = sample.StatusHint switch
         {
@@ -1284,9 +1284,9 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         var litCount = sample.StabilityPercent switch
         {
             >= 86 => 5,
-            >= 72 => 4,
-            >= 56 => 3,
-            >= 38 => 2,
+            >= 70 => 4,
+            >= 52 => 3,
+            >= 32 => 2,
             _ => 1
         };
         var stabBrush = litCount >= 4 ? SmoothGreenBrush : litCount == 3 ? WarmAmberBrush : CoralRedBrush;

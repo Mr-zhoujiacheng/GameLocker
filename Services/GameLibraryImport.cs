@@ -24,7 +24,9 @@ internal static partial class GameLibraryImport
         "programdata", "windows", "system32", "syswow64", "appdata", "local", "roaming", "temp",
         "games", "game", "game files", "pc games", "steam", "steamapps", "common", "epic games",
         "gog games", "gog galaxy", "xboxgames", "ea games", "origin games", "ubisoft game launcher",
-        "wegameapps", "rail_apps", "battle.net", "riot games", "单机游戏", "游戏", "游戏库",
+        "wegameapps", "rail_apps", "battle.net", "riot games", "riot client", "hoyoplay",
+        "mihoyo launcher", "kuro launcher", "krlauncher", "rockstar games launcher",
+        "epic games launcher", "wegame", "单机游戏", "游戏", "游戏库",
         "软件", "桌面", "下载", "文档", "我的文档", "收藏"
     };
 
@@ -159,8 +161,498 @@ internal static partial class GameLibraryImport
         ["oride"] = "Ori and the Blind Forest",
         ["r5apex"] = "Apex Legends",
         ["swjs"] = "STAR WARS Jedi: Survivor",
-        ["jedifallenorder"] = "STAR WARS Jedi: Fallen Order"
+        ["jedifallenorder"] = "STAR WARS Jedi: Fallen Order",
+        ["bg3_dx11"] = "Baldur's Gate 3",
+        ["skyrim"] = "The Elder Scrolls V: Skyrim",
+        ["falloutnv"] = "Fallout: New Vegas",
+        ["x6game"] = "Infinity Nikki",
+        ["gf2_exilium"] = "GIRLS' FRONTLINE 2: EXILIUM",
+        ["snowbreak"] = "Snowbreak: Containment Zone",
+        ["wutheringwaves"] = "Wuthering Waves",
+        ["鸣潮"] = "Wuthering Waves",
+        ["原神"] = "Genshin Impact",
+        ["崩坏星穹铁道"] = "Honkai: Star Rail",
+        ["绝区零"] = "Zenless Zone Zero",
+        ["无限暖暖"] = "Infinity Nikki"
     };
+
+    private static readonly string[] LauncherFileNameTokens =
+    [
+        "launcher", "prelauncher", "gamelauncher", "bootstrap", "bootstrapper",
+        "start_protected_game", "eac_launcher", "dowser", "patcher", "updater",
+        "playgtav", "playrdr2", "krlauncher", "mihoyolauncher", "redprelauncher",
+        "larilauncher", "launcherpatcher", "startgame", "run_game", "hoyoplay"
+    ];
+
+    private static readonly string[] AuxiliaryFileNameTokens =
+    [
+        "crashhandler", "crashreport", "crashpad", "unins", "uninstall", "setup",
+        "vcredist", "vc_redist", "dxsetup", "ue4prereq", "ueprereq", "redist",
+        "easyanticheat", "battleye", "beclient", "beservice", "cefprocess",
+        "webhelper", "zfgamebrowser", "qtwebengineprocess", "modmanager",
+        "dedicatedserver", "benchmark"
+    ];
+
+    private static readonly HashSet<string> SkippedScanDirectories = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "redist", "_commonredist", "commonredist", "directx", "dotnet", "support",
+        "installers", "easyanticheat", "easyanticheat_eos", "battleye", "thirdparty",
+        "crashreportclient", "prereq", "prerequisites", "logs", "cache", "temp", "update", "updates"
+    };
+
+    /// <summary>判断可执行文件是否是启动器/引导程序/反作弊包装壳，而非游戏本体。</summary>
+    internal static bool IsLauncherExecutable(string? exePath)
+    {
+        if (string.IsNullOrWhiteSpace(exePath)) return false;
+        var stem = Path.GetFileNameWithoutExtension(exePath).Trim();
+        if (stem.Length == 0) return false;
+        var lower = stem.ToLowerInvariant();
+        if (lower is "launcher" or "start" or "run" or "play" or "hyp" or "loader" or "stub" or "wrapper" or "dowser")
+            return true;
+        foreach (var token in LauncherFileNameTokens)
+            if (lower.Contains(token, StringComparison.Ordinal)) return true;
+
+        // PE 元数据明确声明为启动器/引导程序时也视为启动器（已知游戏本体除外）
+        if (TryMapKnownExecutable(stem) is not null) return false;
+        try
+        {
+            if (File.Exists(exePath))
+            {
+                var info = FileVersionInfo.GetVersionInfo(exePath);
+                foreach (var field in new[] { info.ProductName, info.FileDescription })
+                {
+                    if (string.IsNullOrWhiteSpace(field)) continue;
+                    if (field.Contains("Launcher", StringComparison.OrdinalIgnoreCase)
+                        || field.Contains("Prelauncher", StringComparison.OrdinalIgnoreCase)
+                        || field.Contains("BootstrapPackagedGame", StringComparison.OrdinalIgnoreCase)
+                        || field.Contains("HoYoPlay", StringComparison.OrdinalIgnoreCase)
+                        || field.Contains("EasyAntiCheat", StringComparison.OrdinalIgnoreCase)
+                        || field.Contains("启动器", StringComparison.Ordinal))
+                        return true;
+                }
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    internal static bool IsAuxiliaryExecutable(string? exePath)
+    {
+        if (string.IsNullOrWhiteSpace(exePath)) return false;
+        var lower = Path.GetFileNameWithoutExtension(exePath).Trim().ToLowerInvariant();
+        if (lower.Length == 0) return false;
+        foreach (var token in AuxiliaryFileNameTokens)
+            if (lower.Contains(token, StringComparison.Ordinal)) return true;
+        return false;
+    }
+
+    private static readonly Dictionary<string, (string CanonicalName, string[] ExpectedExes)> HoYoPlayBizMap =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["hk4e_cn"] = ("Genshin Impact", ["YuanShen.exe"]),
+            ["hk4e_bilibili"] = ("Genshin Impact", ["YuanShen.exe"]),
+            ["hk4e_global"] = ("Genshin Impact", ["GenshinImpact.exe", "YuanShen.exe"]),
+            ["hkrpg_cn"] = ("Honkai: Star Rail", ["StarRail.exe"]),
+            ["hkrpg_global"] = ("Honkai: Star Rail", ["StarRail.exe"]),
+            ["nap_cn"] = ("Zenless Zone Zero", ["ZenlessZoneZero.exe"]),
+            ["nap_global"] = ("Zenless Zone Zero", ["ZenlessZoneZero.exe"]),
+            ["bh3_cn"] = ("Honkai Impact 3rd", ["BH3.exe"]),
+            ["bh3_global"] = ("Honkai Impact 3rd", ["BH3.exe"])
+        };
+
+    /// <summary>
+    /// 穿透启动器目录寻找真实游戏主程序与安装根目录：
+    /// 1) 优先解析 HoYoPlay（米哈游启动器）的 --game=&lt;biz&gt; 参数与注册表/同目录 games 映射；
+    /// 2) 再读启动器同目录的 config.ini / config.json（支持米哈游/库洛鸣潮等跨目录配置）；
+    /// 3) 最后在游戏根目录下按引擎特征（已知游戏名、Unity *_Data、Unreal Shipping、bin/Game 子目录、文件体积）评分挑选真实主程序。
+    /// </summary>
+    internal static (string Executable, string? InstallDirectory)? TryFindRealGameExecutable(
+        string? launcherExePath,
+        string? arguments = null)
+    {
+        if (string.IsNullOrWhiteSpace(launcherExePath) || !File.Exists(launcherExePath)) return null;
+        var fullLauncher = Path.GetFullPath(launcherExePath);
+
+        if (ExtractHoYoPlayBiz(arguments) is { } biz)
+            return TryResolveHoYoPlayTarget(fullLauncher, biz);
+
+        if (TryResolveLauncherConfigTarget(fullLauncher) is { } configured)
+            return configured;
+
+        var root = TryResolveGameInstallRoot(fullLauncher);
+        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) return null;
+
+        var best = FindBestGameExecutableInDirectory(root, excludeExe: fullLauncher);
+        return best is not null ? (best, root) : null;
+    }
+
+    /// <summary>
+    /// 识别虚幻引擎根目录引导壳（如 鸣潮 Wuthering Waves.exe、黑神话 b1.exe、无限暖暖 X6Game.exe），
+    /// 返回其真实主进程 &lt;Sub&gt;\Binaries\Win64\*-Win64-Shipping.exe。
+    /// </summary>
+    internal static string? TryFindUnrealShippingBinary(string? exePath)
+    {
+        if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath)) return null;
+        var stem = Path.GetFileNameWithoutExtension(exePath);
+        if (stem.EndsWith("-Win64-Shipping", StringComparison.OrdinalIgnoreCase)
+            || stem.EndsWith("-WinGDK-Shipping", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var dir = Path.GetDirectoryName(Path.GetFullPath(exePath));
+        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return null;
+        if (dir.Contains("Binaries\\Win64", StringComparison.OrdinalIgnoreCase)
+            || dir.Contains("Binaries\\WinGDK", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        string? best = null;
+        long bestLen = -1;
+        try
+        {
+            foreach (var sub in Directory.EnumerateDirectories(dir))
+            {
+                var leaf = Path.GetFileName(sub);
+                if (string.IsNullOrWhiteSpace(leaf)
+                    || leaf.Equals("Engine", StringComparison.OrdinalIgnoreCase)
+                    || SkippedScanDirectories.Contains(leaf))
+                    continue;
+                foreach (var platform in new[] { "Win64", "WinGDK" })
+                {
+                    var binDir = Path.Combine(sub, "Binaries", platform);
+                    if (!Directory.Exists(binDir)) continue;
+                    foreach (var candidate in Directory.EnumerateFiles(binDir, "*-Shipping.exe"))
+                    {
+                        if (IsAuxiliaryExecutable(candidate) || IsLauncherExecutable(candidate)) continue;
+                        var len = 0L;
+                        try { len = new FileInfo(candidate).Length; } catch { }
+                        if (best is null || len > bestLen)
+                        {
+                            best = Path.GetFullPath(candidate);
+                            bestLen = len;
+                        }
+                    }
+                }
+            }
+        }
+        catch { }
+        return best;
+    }
+
+    private static string? ExtractHoYoPlayBiz(string? arguments)
+    {
+        if (string.IsNullOrWhiteSpace(arguments)) return null;
+        var match = HoYoPlayGameArg().Match(arguments);
+        return match.Success ? match.Groups[1].Value.Trim() : null;
+    }
+
+    private static string? TryMapHoYoPlayBizName(string? arguments) =>
+        ExtractHoYoPlayBiz(arguments) is { } biz && HoYoPlayBizMap.TryGetValue(biz, out var info)
+            ? info.CanonicalName
+            : null;
+
+    private static (string Executable, string? InstallDirectory)? TryResolveHoYoPlayTarget(string launcherExePath, string biz)
+    {
+        var expectedExes = HoYoPlayBizMap.TryGetValue(biz, out var info)
+            ? info.ExpectedExes
+            : [];
+
+        // 1) 先查该 HoYoPlay 启动器同目录下的默认 games 子目录（如 HoYoPlay\games\Genshin Impact Game\YuanShen.exe）
+        var launcherDir = Path.GetDirectoryName(launcherExePath);
+        if (!string.IsNullOrWhiteSpace(launcherDir) && expectedExes.Length > 0)
+        {
+            var gamesDir = Path.Combine(launcherDir, "games");
+            if (Directory.Exists(gamesDir))
+            {
+                try
+                {
+                    foreach (var sub in Directory.EnumerateDirectories(gamesDir))
+                    {
+                        foreach (var exeName in expectedExes)
+                        {
+                            var candidate = Path.Combine(sub, exeName);
+                            if (File.Exists(candidate))
+                                return (Path.GetFullPath(candidate), Path.GetFullPath(sub));
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
+
+        // 2) 再从 HoYoPlay 注册表读取该 biz 的跨盘/自定义游戏安装路径（HKCU\Software\miHoYo\HYP\* 与 Cognosphere\HYP\*）
+        foreach (var rootSubKey in new[] { @"Software\miHoYo\HYP", @"Software\Cognosphere\HYP" })
+        {
+            try
+            {
+                using var hypRoot = Registry.CurrentUser.OpenSubKey(rootSubKey);
+                if (hypRoot is null) continue;
+                foreach (var versionName in hypRoot.GetSubKeyNames())
+                {
+                    using var bizKey = hypRoot.OpenSubKey($"{versionName}\\{biz}");
+                    if (bizKey is null) continue;
+                    var installPath = ReadRegistryPathString(bizKey.GetValue("GameInstallPath"));
+                    if (string.IsNullOrWhiteSpace(installPath) || !Directory.Exists(installPath)) continue;
+                    var fullInstall = Path.GetFullPath(installPath);
+                    if (TryLocateExpectedExe(fullInstall, expectedExes, launcherExePath) is { } exe)
+                        return (exe, fullInstall);
+                }
+            }
+            catch { }
+        }
+        return null;
+    }
+
+    private static string? TryLocateExpectedExe(string installDir, string[] expectedExes, string excludeExe)
+    {
+        foreach (var exeName in expectedExes)
+        {
+            var direct = Path.Combine(installDir, exeName);
+            if (File.Exists(direct)) return Path.GetFullPath(direct);
+        }
+        return FindBestGameExecutableInDirectory(installDir, excludeExe);
+    }
+
+    private static string? ReadRegistryPathString(object? value)
+    {
+        string? raw = value switch
+        {
+            string s => s,
+            byte[] bytes => System.Text.Encoding.UTF8.GetString(bytes).TrimEnd('\0'),
+            _ => null
+        };
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        return raw.Trim().Trim('"').Replace('/', '\\');
+    }
+
+    private static (string Executable, string? InstallDirectory)? TryResolveLauncherConfigTarget(string launcherExePath)
+    {
+        var dir = Path.GetDirectoryName(launcherExePath);
+        if (string.IsNullOrWhiteSpace(dir)) return null;
+
+        // 1) 米哈游 / HoYoPlay / 常见国产启动器 config.ini（game_install_path + game_start_name）
+        foreach (var iniPath in new[] { Path.Combine(dir, "config.ini"), Path.Combine(dir, "launcher.ini") })
+        {
+            if (!File.Exists(iniPath)) continue;
+            try
+            {
+                string? installPath = null;
+                string? startName = null;
+                foreach (var line in File.ReadLines(iniPath).Take(120))
+                {
+                    var trimmed = line.Trim();
+                    var eq = trimmed.IndexOf('=');
+                    if (eq <= 0) continue;
+                    var key = trimmed[..eq].Trim();
+                    var val = trimmed[(eq + 1)..].Trim().Trim('"');
+                    if (val.Length == 0) continue;
+                    if (key.Equals("game_install_path", StringComparison.OrdinalIgnoreCase)
+                        || key.Equals("install_path", StringComparison.OrdinalIgnoreCase))
+                        installPath = val.Replace('/', '\\');
+                    else if (key.Equals("game_start_name", StringComparison.OrdinalIgnoreCase)
+                        || key.Equals("game_exe", StringComparison.OrdinalIgnoreCase))
+                        startName = val;
+                }
+                if (!string.IsNullOrWhiteSpace(installPath) && Directory.Exists(installPath))
+                {
+                    var fullInstall = Path.GetFullPath(installPath);
+                    if (!string.IsNullOrWhiteSpace(startName))
+                    {
+                        var direct = Path.Combine(fullInstall, startName);
+                        if (File.Exists(direct) && !IsLauncherExecutable(direct))
+                            return (Path.GetFullPath(direct), fullInstall);
+                    }
+                    var found = FindBestGameExecutableInDirectory(fullInstall, excludeExe: launcherExePath);
+                    if (found is not null) return (found, fullInstall);
+                }
+            }
+            catch { }
+        }
+
+        // 2) JSON 启动器配置（库洛鸣潮 / 战双 / 无限暖暖等）
+        foreach (var jsonName in new[] { "config.json", "launcher_config.json", "kr_launcher.json", "kr_starter_game.json", "settings.json" })
+        {
+            var jsonPath = Path.Combine(dir, jsonName);
+            if (!File.Exists(jsonPath)) continue;
+            try
+            {
+                if (new FileInfo(jsonPath).Length > 512 * 1024) continue;
+                using var doc = JsonDocument.Parse(File.ReadAllBytes(jsonPath));
+                var candidateDir = FindJsonPathProperty(doc.RootElement, 0);
+                if (!string.IsNullOrWhiteSpace(candidateDir) && Directory.Exists(candidateDir))
+                {
+                    var fullInstall = Path.GetFullPath(candidateDir);
+                    var found = FindBestGameExecutableInDirectory(fullInstall, excludeExe: launcherExePath);
+                    if (found is not null) return (found, fullInstall);
+                }
+            }
+            catch { }
+        }
+        return null;
+    }
+
+    private static string? FindJsonPathProperty(JsonElement element, int depth)
+    {
+        if (depth > 4) return null;
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in element.EnumerateObject())
+            {
+                if (prop.Value.ValueKind == JsonValueKind.String
+                    && (prop.Name.Equals("game_install_path", StringComparison.OrdinalIgnoreCase)
+                        || prop.Name.Equals("gameInstallPath", StringComparison.OrdinalIgnoreCase)
+                        || prop.Name.Equals("installPath", StringComparison.OrdinalIgnoreCase)
+                        || prop.Name.Equals("gamePath", StringComparison.OrdinalIgnoreCase)
+                        || prop.Name.Equals("gameRootPath", StringComparison.OrdinalIgnoreCase)))
+                {
+                    var val = prop.Value.GetString()?.Trim().Replace('/', '\\');
+                    if (!string.IsNullOrWhiteSpace(val) && Path.IsPathFullyQualified(val) && Directory.Exists(val))
+                        return val;
+                }
+                if (prop.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+                {
+                    var nested = FindJsonPathProperty(prop.Value, depth + 1);
+                    if (nested is not null) return nested;
+                }
+            }
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray().Take(16))
+            {
+                var nested = FindJsonPathProperty(item, depth + 1);
+                if (nested is not null) return nested;
+            }
+        }
+        return null;
+    }
+
+    internal static string? TryResolveGameInstallRoot(string? exePath)
+    {
+        if (string.IsNullOrWhiteSpace(exePath)) return null;
+        try
+        {
+            var dir = Directory.Exists(exePath) ? Path.GetFullPath(exePath) : Path.GetDirectoryName(Path.GetFullPath(exePath));
+            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return null;
+            var cursor = dir;
+            for (var depth = 0; depth < 4 && !string.IsNullOrWhiteSpace(cursor); depth++)
+            {
+                var root = Path.GetPathRoot(cursor);
+                if (string.Equals(cursor.TrimEnd('\\', '/'), root?.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+                    return null;
+                var leaf = Path.GetFileName(cursor.TrimEnd('\\', '/'));
+                if (string.IsNullOrWhiteSpace(leaf) || GenericRootDirectories.Contains(leaf))
+                    return null;
+                if (!GenericSubdirectories.Contains(leaf))
+                    return cursor;
+                cursor = Path.GetDirectoryName(cursor);
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    private static string? FindBestGameExecutableInDirectory(string rootDir, string? excludeExe)
+    {
+        string? bestPath = null;
+        var bestScore = int.MinValue;
+        var scanned = 0;
+
+        void Scan(string dir, int depth)
+        {
+            if (depth > 4 || scanned >= 250) return;
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(dir, "*.exe"))
+                {
+                    if (++scanned > 250) return;
+                    var full = Path.GetFullPath(file);
+                    if (excludeExe is not null && string.Equals(full, excludeExe, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (IsAuxiliaryExecutable(full) || IsLauncherExecutable(full))
+                        continue;
+                    var score = ScoreGameExecutableCandidate(full, rootDir, depth);
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        bestPath = full;
+                    }
+                }
+                if (depth == 4) return;
+                foreach (var sub in Directory.EnumerateDirectories(dir))
+                {
+                    var leaf = Path.GetFileName(sub);
+                    if (string.IsNullOrWhiteSpace(leaf) || leaf[0] == '.' || SkippedScanDirectories.Contains(leaf))
+                        continue;
+                    Scan(sub, depth + 1);
+                }
+            }
+            catch { }
+        }
+
+        Scan(rootDir, 0);
+        return bestScore >= 20 ? bestPath : null;
+    }
+
+    private static int ScoreGameExecutableCandidate(string exePath, string rootDir, int depth)
+    {
+        var score = 0;
+        var stem = Path.GetFileNameWithoutExtension(exePath);
+        var stripped = StripExecutableSuffixes(stem);
+        var lower = stem.ToLowerInvariant();
+        var dir = Path.GetDirectoryName(exePath) ?? "";
+
+        if (TryMapKnownExecutable(stem) is not null || TryMapKnownExecutable(stripped) is not null)
+            score += 120;
+
+        // Unity 游戏：<Name>_Data 目录或 UnityPlayer.dll
+        if (Directory.Exists(Path.Combine(dir, stem + "_Data")) || File.Exists(Path.Combine(dir, "UnityPlayer.dll")))
+            score += 85;
+
+        // Unreal Engine Shipping 主程序（实际渲染与游戏逻辑进程，优先于根目录小引导壳）
+        if (lower.EndsWith("-win64-shipping", StringComparison.Ordinal)
+            || lower.EndsWith("-wingdk-shipping", StringComparison.Ordinal))
+            score += 150;
+        else if (TryFindUnrealShippingBinary(exePath) is not null)
+            score -= 120;
+
+        // 位于常见游戏子目录结构下（如 Genshin Impact Game\、bin\x64\、Binaries\Win64\）
+        var rel = Path.GetRelativePath(rootDir, dir);
+        if (rel.Contains("Binaries\\Win64", StringComparison.OrdinalIgnoreCase)
+            || rel.Contains("bin\\x64", StringComparison.OrdinalIgnoreCase)
+            || rel.Contains("bin64", StringComparison.OrdinalIgnoreCase)
+            || rel.Contains(" Game", StringComparison.OrdinalIgnoreCase)
+            || rel.Equals("Game", StringComparison.OrdinalIgnoreCase))
+            score += 45;
+
+        // 同目录存在游戏引擎/平台 SDK 依赖
+        if (File.Exists(Path.Combine(dir, "steam_api64.dll"))
+            || File.Exists(Path.Combine(dir, "steam_api.dll"))
+            || File.Exists(Path.Combine(dir, "GameAssembly.dll"))
+            || File.Exists(Path.Combine(dir, "EOSSDK-Win64-Shipping.dll")))
+            score += 25;
+
+        // 真实游戏主程序体积通常大于小工具/包装壳
+        try
+        {
+            var len = new FileInfo(exePath).Length;
+            if (len >= 10 * 1024 * 1024) score += 35;
+            else if (len >= 2 * 1024 * 1024) score += 18;
+            else if (len < 512 * 1024) score -= 15;
+        }
+        catch { }
+
+        if (lower.Contains("config", StringComparison.Ordinal)
+            || lower.Contains("setting", StringComparison.Ordinal)
+            || lower.Contains("server", StringComparison.Ordinal)
+            || lower.Contains("editor", StringComparison.Ordinal)
+            || lower.Contains("tool", StringComparison.Ordinal)
+            || lower.Contains("helper", StringComparison.Ordinal)
+            || lower.Contains("diagnostic", StringComparison.Ordinal))
+            score -= 60;
+
+        // 深度越浅越优先作为同分决胜
+        score -= depth * 2;
+        return score;
+    }
 
     internal static GameLibraryEntry? FromFile(string file)
     {
@@ -170,16 +662,47 @@ internal static partial class GameLibraryImport
         switch (Path.GetExtension(path).ToLowerInvariant())
         {
             case ".exe":
-                var exeName = ResolveSmartGameName(path, path, shortcutName: null);
-                return new() { Name = exeName, Target = path, Executable = path };
-            case ".lnk":
-                if (DropImportService.ReadGameShortcut(path) is not { } link) return null;
-                var lnkName = ResolveSmartGameName(path, link.Exe, shortcutName: rawStem);
+            {
+                var isLauncher = IsLauncherExecutable(path);
+                var resolved = isLauncher
+                    ? TryFindRealGameExecutable(path)
+                    : TryFindUnrealShippingBinary(path) is { } shipping
+                        ? (Executable: shipping, InstallDirectory: TryResolveGameInstallRoot(path))
+                        : ((string Executable, string? InstallDirectory)?)null;
+                var probeExe = resolved?.Executable ?? path;
+                var installDir = resolved?.InstallDirectory ?? (isLauncher ? TryResolveGameInstallRoot(path) : null);
+                var exeName = ResolveSmartGameName(probeExe, probeExe, shortcutName: null);
                 return new()
                 {
-                    Name = lnkName, Target = path, Executable = link.Exe,
+                    Name = exeName,
+                    Target = path,
+                    Executable = path,
+                    GameExecutable = resolved?.Executable,
+                    InstallDirectory = installDir
+                };
+            }
+            case ".lnk":
+            {
+                if (DropImportService.ReadGameShortcut(path) is not { } link) return null;
+                var isLauncher = IsLauncherExecutable(link.Exe);
+                var resolved = isLauncher
+                    ? TryFindRealGameExecutable(link.Exe, link.Arguments)
+                    : TryFindUnrealShippingBinary(link.Exe) is { } shipping
+                        ? (Executable: shipping, InstallDirectory: TryResolveGameInstallRoot(link.Exe))
+                        : ((string Executable, string? InstallDirectory)?)null;
+                var probeExe = resolved?.Executable ?? link.Exe;
+                var installDir = resolved?.InstallDirectory ?? (isLauncher ? TryResolveGameInstallRoot(link.Exe) : null);
+                var lnkName = ResolveSmartGameName(path, probeExe, shortcutName: rawStem, arguments: link.Arguments);
+                return new()
+                {
+                    Name = lnkName,
+                    Target = path,
+                    Executable = link.Exe,
+                    GameExecutable = resolved?.Executable,
+                    InstallDirectory = installDir,
                     ShortcutOptions = new(link.Arguments, link.Directory)
                 };
+            }
             case ".url":
                 var url = DropImportService.FromDroppedPath(path)?.Target;
                 return url is null ? null : FromPlatformUrl(rawStem, url);
@@ -221,19 +744,24 @@ internal static partial class GameLibraryImport
     /// 4) 回溯游戏安装根目录名（跳过 Binaries/Win64/x64/Client 等子目录并清理版本/打包后缀）；
     /// 5) 兜底对驼峰/下划线文件名做可读化拆分。
     /// </summary>
-    internal static string ResolveSmartGameName(string sourcePath, string? exePath, string? shortcutName)
+    internal static string ResolveSmartGameName(string sourcePath, string? exePath, string? shortcutName, string? arguments = null)
     {
         var fallbackRaw = !string.IsNullOrWhiteSpace(shortcutName)
             ? shortcutName.Trim()
             : Path.GetFileNameWithoutExtension(sourcePath);
 
-        // 若是快捷方式且文件名本身已是清晰的游戏名称（非缩写、非 Shipping/通用词），清理噪声后直接保留
+        // 若是快捷方式且文件名本身已是清晰的游戏名称（含中文名如 原神/鸣潮，或非缩写英文全称），清理噪声后直接保留
         if (!string.IsNullOrWhiteSpace(shortcutName))
         {
             var cleanedShortcut = CleanFolderOrTitleNoise(shortcutName);
-            if (!LooksAbbreviatedOrGeneric(cleanedShortcut) && !IsKnownAbbreviation(shortcutName))
+            if (!LooksAbbreviatedOrGeneric(cleanedShortcut)
+                && (ContainsCjk(cleanedShortcut) || !IsKnownAbbreviation(shortcutName)))
                 return cleanedShortcut;
         }
+
+        if (TryMapHoYoPlayBizName(arguments) is { Length: > 0 } hoyoName
+            && (string.IsNullOrWhiteSpace(exePath) || IsLauncherExecutable(exePath)))
+            return hoyoName;
 
         var probeExe = !string.IsNullOrWhiteSpace(exePath) && File.Exists(exePath)
             ? exePath
@@ -263,8 +791,8 @@ internal static partial class GameLibraryImport
         // 3) Unity *_Data 目录名（常保留完整原始游戏名）
         var unityDataName = TryReadUnityDataName(probeExe);
 
-        // 4) PE FileVersionInfo（ProductName / FileDescription）
-        var peName = TryReadPeDisplayName(probeExe);
+        // 4) PE FileVersionInfo（ProductName / FileDescription，启动器自身元数据跳过）
+        var peName = IsLauncherExecutable(probeExe) ? null : TryReadPeDisplayName(probeExe);
 
         // 5) 游戏根目录名（跳过 Binaries/Win64/x64/Game/Client 及虚幻代号目录）
         var folderName = TryExtractGameFolderName(probeExe, exeStripped);
@@ -471,25 +999,32 @@ internal static partial class GameLibraryImport
 
         Add(entry.MatchName);
         Add(entry.Name);
+        Add(TryMapKnownExecutable(entry.Name));
+        Add(TryMapHoYoPlayBizName(entry.ShortcutOptions?.Arguments ?? entry.Arguments));
 
-        var file = entry.Executable ?? entry.Target;
-        if (!string.IsNullOrWhiteSpace(file) && File.Exists(file))
+        var entryArgs = entry.ShortcutOptions?.Arguments ?? entry.Arguments;
+        var probeTargets = new[] { entry.GameExecutable, entry.Executable, entry.Target };
+        foreach (var file in probeTargets)
         {
+            if (string.IsNullOrWhiteSpace(file) || !File.Exists(file)) continue;
             var probeExe = Path.GetExtension(file).Equals(".lnk", StringComparison.OrdinalIgnoreCase)
                 ? DropImportService.ResolveShortcutTarget(file) ?? file
                 : file;
-            if (File.Exists(probeExe) && Path.GetExtension(probeExe).Equals(".exe", StringComparison.OrdinalIgnoreCase))
-            {
-                var rawStem = Path.GetFileNameWithoutExtension(probeExe);
-                var stripped = StripExecutableSuffixes(rawStem);
-                Add(TryMapKnownExecutable(rawStem));
-                Add(TryMapKnownExecutable(stripped));
-                Add(TryReadLocalManifestName(probeExe));
-                Add(TryReadPeDisplayName(probeExe));
-                Add(TryReadUnityDataName(probeExe));
-                Add(TryExtractGameFolderName(probeExe, stripped));
-                Add(HumanizeIdentifier(stripped));
-            }
+            if (!File.Exists(probeExe) || !Path.GetExtension(probeExe).Equals(".exe", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (IsLauncherExecutable(probeExe) && TryFindRealGameExecutable(probeExe, entryArgs) is { } penetrated)
+                probeExe = penetrated.Executable;
+            else if (TryFindUnrealShippingBinary(probeExe) is { } shipping)
+                probeExe = shipping;
+            var rawStem = Path.GetFileNameWithoutExtension(probeExe);
+            var stripped = StripExecutableSuffixes(rawStem);
+            Add(TryMapKnownExecutable(rawStem));
+            Add(TryMapKnownExecutable(stripped));
+            Add(TryReadLocalManifestName(probeExe));
+            if (!IsLauncherExecutable(probeExe)) Add(TryReadPeDisplayName(probeExe));
+            Add(TryReadUnityDataName(probeExe));
+            Add(TryExtractGameFolderName(probeExe, stripped));
+            Add(HumanizeIdentifier(stripped));
         }
 
         return list;
@@ -782,6 +1317,7 @@ internal static partial class GameLibraryImport
         text = VersionTailNoise().Replace(text, " ");
         text = ReleaseGroupNoise().Replace(text, " ");
         text = CjkPackNoise().Replace(text, " ");
+        text = TrailingLauncherWord().Replace(text, "");
         text = TrailingGameWord().Replace(text, "");
         text = MultiSpaces().Replace(text, " ").Trim(' ', '-', '_', '.', '·');
         return text.Length > 0 ? text : raw.Trim();
@@ -838,6 +1374,9 @@ internal static partial class GameLibraryImport
         return false;
     }
 
+    [GeneratedRegex(@"(?:^|\s)--?game=([a-z0-9_]+)", RegexOptions.IgnoreCase)]
+    private static partial Regex HoYoPlayGameArg();
+
     [GeneratedRegex("^\\s*\"((?:[^\"\\\\]|\\\\.)*)\"\\s+\"((?:[^\"\\\\]|\\\\.)*)\"")]
     private static partial Regex VdfPair();
 
@@ -858,6 +1397,9 @@ internal static partial class GameLibraryImport
 
     [GeneratedRegex(@"(?:免安装(?:中文|绿色|正式)?版|绿色(?:中文|免安装)?版|便携版|学习版|中文版|汉化版|PC版|全DLC(?:整合版)?)$", RegexOptions.IgnoreCase)]
     private static partial Regex CjkPackNoise();
+
+    [GeneratedRegex(@"(?:\s*[-_·]?\s*(?:Game\s+)?(?:Pre)?Launcher|启动器|登录器|客户端)$", RegexOptions.IgnoreCase)]
+    private static partial Regex TrailingLauncherWord();
 
     [GeneratedRegex(@"\s+Game$", RegexOptions.IgnoreCase)]
     private static partial Regex TrailingGameWord();

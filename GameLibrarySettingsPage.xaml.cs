@@ -150,14 +150,11 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         RegisterStaticNavItem(LeftSide, NavItemKind.SegmentRadio, () => SaveSide(GameLibrarySide.Left));
         RegisterStaticNavItem(RightSide, NavItemKind.SegmentRadio, () => SaveSide(GameLibrarySide.Right));
         RegisterStaticNavItem(RecordPadButton, NavItemKind.RecordButton, BeginCapture);
-        RegisterStaticNavItem(ClearPadButton, NavItemKind.SubtleButton, ClearGamepadCombo);
         RegisterStaticNavItem(ClawAuthorize, NavItemKind.SubtleButton, AuthorizeClaw);
-        RegisterStaticNavItem(DeviceKeyRow, NavItemKind.InlineRow, ToggleDeviceKey);
-        ToolTipService.SetToolTip(DeviceKeyRow, MsiClawButton.Supported
-            ? "接管左侧 Claw 键时关闭 MSI Center M，暂停微星快捷设置。关闭接管后恢复原厂功能和已录制的组合键。"
-            : "当前设备暂不支持专用按键");
+        RegisterStaticNavItem(ClearPadButton, NavItemKind.SubtleButton, ClearGamepadCombo);
 
-        _captureTimer.Tick += (_, _) => EndCapture("录制超时，原组合键已保留。");
+        _captureTimer.Interval = TimeSpan.FromSeconds(8);
+        _captureTimer.Tick += (_, _) => EndCapture("录制超时，原快捷键已保留。");
         MasterCard.SizeChanged += (_, args) =>
         {
             // 按卡片自身宽度收起快捷按钮文字，保留标题和开关。
@@ -636,7 +633,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
             RightSide.IsChecked = settings.GameLibraryDockSide == GameLibrarySide.Right;
             UpdateSideVisuals();
 
-            UpdateClawButton();
+            UpdateShortcutUi();
 
             EdgeText.Text = position.Conflict
                 ? $"边缘冲突，请改为{side}或自动"
@@ -2003,12 +2000,33 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
 
     private void UpdateGamepadSummary(AppSettings settings)
     {
+        var handheldId = settings.EffectiveGameLibraryHandheldButton;
+        if (!string.IsNullOrWhiteSpace(handheldId))
+        {
+            _gamepadConflict = string.Equals(handheldId, settings.LauncherHandheldButton, StringComparison.OrdinalIgnoreCase);
+            GamepadText.Text = HandheldButtonService.Describe(handheldId);
+            GamepadText.Foreground = _gamepadConflict ? LauncherPageTheme.Warning : LauncherPageTheme.Ink;
+            GamepadHintText.Text = _gamepadConflict ? "与主窗口快捷键冲突，请重录" : "按下掌机专用键即刻呼出 · 点键帽重录";
+            GamepadHintText.Foreground = _gamepadConflict ? LauncherPageTheme.Warning : LauncherPageTheme.MutedInk;
+            return;
+        }
+        if (settings.GameLibraryKey != 0)
+        {
+            _gamepadConflict = string.IsNullOrWhiteSpace(settings.LauncherHandheldButton)
+                && settings.GameLibraryKey == settings.KeyboardSummonKey
+                && settings.GameLibraryMods == settings.KeyboardSummonMods;
+            GamepadText.Text = KeySendService.Describe(settings.GameLibraryKey, settings.GameLibraryMods);
+            GamepadText.Foreground = _gamepadConflict ? LauncherPageTheme.Warning : LauncherPageTheme.Ink;
+            GamepadHintText.Text = _gamepadConflict ? "与主窗口呼出键冲突，请重录" : "按下即刻呼出 · 点键帽重录";
+            GamepadHintText.Foreground = _gamepadConflict ? LauncherPageTheme.Warning : LauncherPageTheme.MutedInk;
+            return;
+        }
         if (settings.GameLibrarySummonCombo == GamepadButtons.None)
         {
             _gamepadConflict = false;
             GamepadText.Text = "录制";
             GamepadText.Foreground = LauncherPageTheme.Ink;
-            GamepadHintText.Text = "长按 1 秒呼出卡包";
+            GamepadHintText.Text = "支持手柄组合键、键盘与掌机专用键";
             GamepadHintText.Foreground = LauncherPageTheme.MutedInk;
             return;
         }
@@ -2045,76 +2063,42 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         ToggleSwitch(EdgeToggle);
     }
 
-    internal void UpdateClawButton()
+    internal void UpdateShortcutUi()
     {
         var settings = SettingsService.Current;
-        var device = settings.DeviceButtonActive;
-        DeviceKeyRow.IsEnabled = MsiClawButton.Supported;
-        DeviceKeyToggle.IsOn = device;
-        DeviceKeyBadge.Visibility = device ? Visibility.Visible : Visibility.Collapsed;
-        RecordPadButton.Visibility = device ? Visibility.Collapsed : Visibility.Visible;
-        var canClear = !device && !IsCapturing && settings.GameLibrarySummonCombo != GamepadButtons.None;
+        var handheldId = settings.EffectiveGameLibraryHandheldButton;
+        var hasBinding = !string.IsNullOrWhiteSpace(handheldId) || settings.GameLibraryKey != 0 || settings.GameLibrarySummonCombo != GamepadButtons.None;
+        var canClear = !IsCapturing && hasBinding;
         ClearPadButton.Visibility = canClear ? Visibility.Visible : Visibility.Collapsed;
         ClearPadButton.IsEnabled = canClear;
-        var enabled = device && settings.GameLibraryEnabled;
+
+        var usesClawHelper = MsiClawButton.Supported && HandheldButtonService.IsMsiClawLeft(handheldId);
+        var enabled = usesClawHelper && settings.GameLibraryEnabled;
         var state = App.Main?.ClawButtonStatus ?? MsiClawButton.State.Off;
         var denied = enabled && state is MsiClawButton.State.Denied or MsiClawButton.State.Failed or MsiClawButton.State.Missing;
         ClawAuthorize.Content = state == MsiClawButton.State.Denied ? "授权" : "重试";
         ClawAuthorize.Visibility = denied ? Visibility.Visible : Visibility.Collapsed;
         ClawAuthorize.IsEnabled = denied && !_busy;
+        if (!IsCapturing) UpdateGamepadSummary(settings);
         if (state is MsiClawButton.State.RestoreFailed or MsiClawButton.State.Restoring)
         {
             GamepadHintText.Text = state == MsiClawButton.State.Restoring ? "正在恢复原厂功能…" : "原厂功能未恢复，请重启设备";
             GamepadHintText.Foreground = LauncherPageTheme.Warning;
             return;
         }
-        if (!device)
-        {
-            if (!IsCapturing) UpdateGamepadSummary(settings);
-            return;
-        }
-        _gamepadConflict = false;
+        if (!usesClawHelper || IsCapturing) return;
         GamepadHintText.Text = !enabled ? "开启游戏卡包后生效" : state switch
-            {
-                MsiClawButton.State.Listening => "已接管左侧 Claw 键，原厂按键后台已停用",
-                MsiClawButton.State.Denied => "需要管理员授权才能接管 Claw 键",
-                MsiClawButton.State.Failed => "接管失败，请检查 MSI Center M 后重试",
-                MsiClawButton.State.Missing => "未找到 MSI_Event，请检查微星驱动",
-                MsiClawButton.State.Interrupted => "按键监听中断，正在重试",
-                _ => "正在连接微星按键…"
-            };
-        GamepadHintText.Foreground = denied
-            ? LauncherPageTheme.Warning : LauncherPageTheme.MutedInk;
-        if (!denied && _ready && _index < _items.Count && _index >= 0 && _items[_index].Control == ClawAuthorize)
-            SelectControl(DeviceKeyRow);
-    }
-
-    private void OnDeviceKeyClick(object sender, RoutedEventArgs e)
-    {
-        if (IsCapturing) EndCapture();
-        SelectControl(DeviceKeyRow);
-        ToggleDeviceKey();
-    }
-
-    private async void ToggleDeviceKey()
-    {
-        if (!_ready || _busy || IsCapturing || XamlRoot is null || !MsiClawButton.Supported) return;
-        var enable = !SettingsService.Current.GameLibraryClawTakeover;
-        if (enable)
         {
-            var dialog = GameLibraryPage.CreateWarningDialog(XamlRoot,
-                title: "接管左侧 Claw 键？",
-                subtitle: "用设备专用按键呼出或收起游戏卡包",
-                message: "需要管理员授权。请先保存微星设置。接管期间将关闭 MSI Center M，暂停原厂按键后台和微星快捷设置扩展，右侧快捷设置和性能模式切换可能不可用。",
-                detailNote: "关闭接管、关闭游戏卡包或退出 GameLocker 后，会解除限制，尝试恢复原先运行的任务和服务。此前打开的微星窗口需手动重开。若恢复失败，请重启设备。",
-                badgeText: "可能影响原厂快捷设置",
-                primary: "确认接管",
-                onChoice: HandlePauseChoice);
-            if (!await ConfirmWarningAsync(dialog)) return;
-        }
-        if (!SaveSettings(s => s.GameLibraryClawTakeover = enable)) return;
-        App.Main?.SyncGameLibraryGamepad();
-        PlaySelectSound();
+            MsiClawButton.State.Listening => "已接管左侧 Claw 键，按下即刻呼出",
+            MsiClawButton.State.Denied => "需要管理员授权才能接管 Claw 键",
+            MsiClawButton.State.Failed => "接管失败，请检查 MSI Center M 后重试",
+            MsiClawButton.State.Missing => "未找到 MSI_Event，请检查微星驱动",
+            MsiClawButton.State.Interrupted => "按键监听中断，正在重试",
+            _ => "正在连接微星按键…"
+        };
+        GamepadHintText.Foreground = denied ? LauncherPageTheme.Warning : LauncherPageTheme.MutedInk;
+        if (!denied && _ready && _index < _items.Count && _index >= 0 && _items[_index].Control == ClawAuthorize)
+            SelectControl(RecordPadButton);
     }
 
     private void OnClawAuthorizeClick(object sender, RoutedEventArgs e) => AuthorizeClaw();
@@ -2301,25 +2285,42 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
 
     private void ClearGamepadCombo()
     {
-        SaveCombo(GamepadButtons.None);
+        if (SaveSettings(s =>
+        {
+            s.GameLibrarySummonCombo = GamepadButtons.None;
+            s.GameLibraryKey = 0;
+            s.GameLibraryMods = 0;
+            s.GameLibraryHandheldButton = "";
+            s.GameLibraryClawTakeover = false;
+        }))
+        {
+            App.Main?.SyncGameLibraryGamepad();
+            PlaySelectSound();
+        }
         SelectControl(RecordPadButton);
     }
 
     private void BeginCapture()
     {
-        if (_busy || SettingsService.Current.DeviceButtonActive) return;
+        if (_busy) return;
         if (IsCapturing) { EndCapture(); return; }
         _reorderingCardId = null;
         IsCapturing = true;
         _combo = GamepadButtons.None;
         _waitingForRelease = (App.Main?.Gamepad.Current ?? GamepadButtons.None) != GamepadButtons.None;
-        App.Main?.KeyboardHook.SetSuspended(true);
+        App.Main?.KeyboardHook.BeginCapture(
+            (vk, mods) => DispatcherQueue.TryEnqueue(() => OnCapturedKeyboardShortcut(vk, mods)),
+            () => DispatcherQueue.TryEnqueue(() => EndCapture()));
+        App.Main?.HandheldButtons.BeginCapture(
+            id => DispatcherQueue.TryEnqueue(() => OnCapturedHandheldButton(id)));
         SetNotice(null);
         ClearPadButton.Visibility = Visibility.Collapsed;
         ClearPadButton.IsEnabled = false;
+        ClawAuthorize.Visibility = Visibility.Collapsed;
+        ClawAuthorize.IsEnabled = false;
         GamepadText.Text = "等待按键…";
         GamepadText.Foreground = LauncherPageTheme.Accent;
-        GamepadHintText.Text = "5 秒内同时按两键（Esc 取消）";
+        GamepadHintText.Text = "请按掌机专用键、键盘键或手柄双键（Esc 取消）";
         GamepadHintText.Foreground = LauncherPageTheme.Accent;
         RecordPadButton.BorderBrush = LauncherPageTheme.Accent;
         _captureTimer.Start();
@@ -2330,10 +2331,75 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         if (!IsCapturing) return;
         _captureTimer.Stop();
         IsCapturing = false;
+        App.Main?.KeyboardHook.EndCapture();
+        App.Main?.HandheldButtons.EndCapture();
         App.Main?.KeyboardHook.SetSuspended(false);
         Refresh();
         if (message is not null) SetNotice(message);
         SelectControl(RecordPadButton);
+    }
+
+    private void OnCapturedKeyboardShortcut(int vk, int mods)
+    {
+        if (!IsCapturing) return;
+        EndCapture();
+        var settings = SettingsService.Current;
+        if (string.IsNullOrWhiteSpace(settings.LauncherHandheldButton)
+            && vk == settings.KeyboardSummonKey && mods == settings.KeyboardSummonMods)
+        {
+            SetNotice("该按键与主窗口呼出快捷键冲突，请换一个按键。");
+            return;
+        }
+        if (SaveSettings(s =>
+        {
+            s.GameLibraryKey = vk;
+            s.GameLibraryMods = mods;
+            s.GameLibrarySummonCombo = GamepadButtons.None;
+            s.GameLibraryHandheldButton = "";
+            s.GameLibraryClawTakeover = false;
+        }))
+        {
+            App.Main?.SyncGameLibraryGamepad();
+            PlaySelectSound();
+        }
+    }
+
+    private async void OnCapturedHandheldButton(string id)
+    {
+        if (!IsCapturing || !HandheldButtonService.IsValidId(id)) return;
+        EndCapture();
+        var settings = SettingsService.Current;
+        if (string.Equals(settings.LauncherHandheldButton, id, StringComparison.OrdinalIgnoreCase))
+        {
+            SetNotice("该掌机专用键已绑定为主窗口呼出键，请换一个按键。");
+            return;
+        }
+        if (MsiClawButton.Supported && HandheldButtonService.IsMsiClawLeft(id)
+            && !HandheldButtonService.IsMsiClawLeft(settings.EffectiveGameLibraryHandheldButton)
+            && XamlRoot is not null)
+        {
+            var dialog = GameLibraryPage.CreateWarningDialog(XamlRoot,
+                title: "绑定 MSI Claw 左侧按键？",
+                subtitle: "用微星专用按键呼出或收起游戏卡包",
+                message: "需要管理员授权。接管期间将暂时关闭 MSI Center M 及原厂按键后台，右侧快捷设置可能不可用。",
+                detailNote: "清除或改绑其他快捷键、关闭卡包或退出 GameLocker 后会自动恢复原厂任务和服务。",
+                badgeText: "需管理员授权",
+                primary: "确认绑定",
+                onChoice: HandlePauseChoice);
+            if (!await ConfirmWarningAsync(dialog)) return;
+        }
+        if (SaveSettings(s =>
+        {
+            s.GameLibraryHandheldButton = id;
+            s.GameLibraryClawTakeover = false;
+            s.GameLibraryKey = 0;
+            s.GameLibraryMods = 0;
+            s.GameLibrarySummonCombo = GamepadButtons.None;
+        }))
+        {
+            App.Main?.SyncGameLibraryGamepad();
+            PlaySelectSound();
+        }
     }
 
     protected override void OnKeyDown(KeyRoutedEventArgs e)
@@ -2406,7 +2472,14 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
             SetNotice("该组合与主窗口、底栏、全屏或抽屉键冲突，请重新录制。");
             return;
         }
-        if (SaveSettings(s => s.GameLibrarySummonCombo = combo))
+        if (SaveSettings(s =>
+        {
+            s.GameLibrarySummonCombo = combo;
+            s.GameLibraryKey = 0;
+            s.GameLibraryMods = 0;
+            s.GameLibraryHandheldButton = "";
+            s.GameLibraryClawTakeover = false;
+        }))
         {
             App.Main?.SyncGameLibraryGamepad();
             PlaySelectSound();
@@ -2418,11 +2491,15 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         if (_busy || IsCapturing) { Refresh(); return false; }
         var settings = SettingsService.Current;
         var previousPack = settings.GameLibraryCardPack is null ? null : new List<string>(settings.GameLibraryCardPack);
-        var previous = (settings.GameLibraryDockSide, settings.GameLibrarySummonCombo, previousPack, settings.PauseGameOnSummon, settings.GameLibraryClawTakeover);
+        var previous = (settings.GameLibraryDockSide, settings.GameLibrarySummonCombo, settings.GameLibraryKey,
+            settings.GameLibraryMods, settings.GameLibraryHandheldButton, previousPack, settings.PauseGameOnSummon,
+            settings.GameLibraryClawTakeover);
         try { SettingsService.Update(edit); SetNotice(null); return true; }
         catch (Exception error)
         {
-            (settings.GameLibraryDockSide, settings.GameLibrarySummonCombo, settings.GameLibraryCardPack, settings.PauseGameOnSummon, settings.GameLibraryClawTakeover) = previous;
+            (settings.GameLibraryDockSide, settings.GameLibrarySummonCombo, settings.GameLibraryKey,
+                settings.GameLibraryMods, settings.GameLibraryHandheldButton, settings.GameLibraryCardPack,
+                settings.PauseGameOnSummon, settings.GameLibraryClawTakeover) = previous;
             SetNotice($"保存失败。{error.Message}");
             return false;
         }

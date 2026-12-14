@@ -19,10 +19,49 @@ internal static class GameLibraryStore
     };
 
     private sealed record Library(int Version, List<GameLibraryEntry> Games);
+    private static List<GameLibraryEntry>? _cachedGames;
+    private static DateTime _cachedWriteUtc;
+    private static long _cachedLength = -1;
 
     internal static List<GameLibraryEntry> Load()
     {
-        lock (Gate) return Read(ConfigurationFile.Read(FilePath));
+        lock (Gate)
+        {
+            if (_cachedGames is not null && TryGetFileStamp(out var writeUtc, out var length)
+                && writeUtc == _cachedWriteUtc && length == _cachedLength)
+                return new List<GameLibraryEntry>(_cachedGames);
+            var loaded = Read(ConfigurationFile.Read(FilePath));
+            if (TryGetFileStamp(out writeUtc, out length))
+            {
+                _cachedGames = new List<GameLibraryEntry>(loaded);
+                _cachedWriteUtc = writeUtc;
+                _cachedLength = length;
+            }
+            else
+            {
+                _cachedGames = null;
+                _cachedLength = -1;
+            }
+            return loaded;
+        }
+    }
+
+    private static bool TryGetFileStamp(out DateTime writeUtc, out long length)
+    {
+        try
+        {
+            var info = new FileInfo(FilePath);
+            if (info.Exists)
+            {
+                writeUtc = info.LastWriteTimeUtc;
+                length = info.Length;
+                return true;
+            }
+        }
+        catch { }
+        writeUtc = default;
+        length = -1;
+        return false;
     }
 
     private static List<GameLibraryEntry> Read(string? json)
@@ -97,6 +136,17 @@ internal static class GameLibraryStore
             var result = change(games);
             var updated = JsonSerializer.Serialize(new Library(1, games), Options);
             if (original != updated) ConfigurationFile.Write(FilePath, updated, original);
+            if (TryGetFileStamp(out var writeUtc, out var length))
+            {
+                _cachedGames = new List<GameLibraryEntry>(games);
+                _cachedWriteUtc = writeUtc;
+                _cachedLength = length;
+            }
+            else
+            {
+                _cachedGames = null;
+                _cachedLength = -1;
+            }
             return result;
         }
     }

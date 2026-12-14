@@ -146,20 +146,20 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- 键盘呼出键（仅键盘，按下即刻呼出，无需长按） -->
+                    <!-- 快捷呼出键（键盘与掌机专用键，按下即刻呼出，无需长按） -->
                     <Border x:Name="CardKeySummon" Style="{StaticResource CardStyle}" Grid.Row="0" Grid.Column="1">
                         <StackPanel Spacing="8">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <Border Style="{StaticResource CardBadgeStyle}">
                                     <FontIcon Glyph="&#xE765;" FontSize="11" Foreground="{StaticResource LauncherPageAccent}"/>
                                 </Border>
-                                <TextBlock Text="键盘呼出键" Style="{StaticResource CardTitleStyle}"/>
+                                <TextBlock Text="快捷呼出键" Style="{StaticResource CardTitleStyle}"/>
                             </StackPanel>
                             <Button x:Name="KeyCaptureButton" Style="{StaticResource KeyCapStyle}"
                                     Click="OnKeyCaptureClick" HorizontalAlignment="Left">
                                 <TextBlock x:Name="KeyCaptureText" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
                             </Button>
-                            <TextBlock Text="按下即刻呼出，可带 Ctrl / Shift / Alt / Win" Style="{StaticResource RowDescStyle}"/>
+                            <TextBlock x:Name="KeyCaptureHint" Text="按下即刻呼出，支持键盘组合键与微星 / ROG / GPD / 一号本等掌机专用键" Style="{StaticResource RowDescStyle}"/>
                         </StackPanel>
                     </Border>
 

@@ -141,6 +141,20 @@ try
     Check(panel.TryLibraryBack() && !panel.CardShown && panel.Overlay is null,
         "a deferred single B resumes immediately when already released");
     panel.Focus(false);
+    panel.Open(library: true);
+    child.StandardInput.WriteLine("ping");
+    var swipeBackResponse = child.StandardOutput.ReadLineAsync();
+    Check(panel.SwipeBackCard() && !panel.CardShown && panel.Overlay is null
+        && ForegroundWatcherService.AutomaticPause is null && panel.ReturnedFocus == window,
+        "swiping the card back resumes automatic pause and returns focus");
+    Check(await swipeBackResponse.WaitAsync(TimeSpan.FromSeconds(3)) == "pong",
+        "child is responsive after swiping card back");
+    panel.Focus(false);
+    panel.Open(library: true);
+    Check(panel.TryLibraryBack(animate: true) && !panel.CardShown && panel.Overlay is null
+        && ForegroundWatcherService.AutomaticPause is null,
+        "touch or click card back resumes automatic pause");
+    panel.Focus(false);
     panel.ActivateDuringNavigation = false;
     panel.Open(library: true);
     Check(!panel.Routing && panel.WaitingForFocus && ForegroundWatcherService.AutomaticPause is null, "card waits for foreground");

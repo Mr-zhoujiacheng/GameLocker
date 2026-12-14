@@ -24,8 +24,11 @@ public sealed partial class MainWindow : Window
 {
     public GamepadService Gamepad { get; } = new();
 
-    /// <summary>全局键盘呼出键钩子：命中即刻呼出窗口（无需长按，仅键盘，可含修饰键组合）</summary>
+    /// <summary>全局键盘呼出键钩子：命中即刻呼出窗口（无需长按，支持键盘组合键与掌机模拟键）</summary>
     public KeyboardHookService KeyboardHook { get; } = new();
+
+    /// <summary>掌机专用硬件按键服务（ROG / MSI Claw / GPD / 一号本 / 拯救者 / AYANEO）</summary>
+    internal HandheldButtonService HandheldButtons { get; } = new();
 
     private bool _exiting;
     private bool _allowClose;
@@ -507,6 +510,9 @@ public sealed partial class MainWindow : Window
         // 键盘呼出键：命中即刻呼出（对比：手柄呼出键需长按 1 秒）
         SyncKeyboardHook();
         KeyboardHook.Triggered += () => DispatcherQueue.TryEnqueue(SummonFromHotkey);
+        KeyboardHook.LibraryTriggered += () => DispatcherQueue.TryEnqueue(SummonGameLibrary);
+        HandheldButtons.ButtonPressed += id => DispatcherQueue.TryEnqueue(() => OnHandheldButtonPressed(id));
+        SyncHandheldButtons();
         // 开始菜单模式：Win 键抬起 / 任务栏开始按钮点击 → 切换本启动器显隐
         KeyboardHook.StartMenuToggle += () => DispatcherQueue.TryEnqueue(ToggleStartMenu);
         // 触屏点开始按钮抓不到鼠标消息 → 由前台监听把系统开始菜单关掉后呼出本启动器。
@@ -607,6 +613,11 @@ public sealed partial class MainWindow : Window
             new RightTappedEventHandler((_, e) =>
             {
                 if (!_shown || (IsHomeEditing && e.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Mouse)) return;
+                if (_inGameLibrary)
+                {
+                    TryReturnFromLibrary(animate: true);
+                    return;
+                }
                 HideToTray();
                 _ = Task.Delay(120).ContinueWith(_ => DispatcherQueue.TryEnqueue(
                     () => KeySendService.SendMouse(KeySendService.MouseRight)));
@@ -661,7 +672,7 @@ public sealed partial class MainWindow : Window
             if (!_summonPending || e.WindowActivationState == WindowActivationState.Deactivated) return;
             _summonPending = false;
             // 滑入结束再抢一次前台：Activate 是在窗口还在屏外时调的，系统有时因此不给键盘焦点
-            AnimateMove(_summonStart, _summonTarget, 260, easeOut: true, OnSummonDone);
+            AnimateMove(_summonStart, _summonTarget, SummonInMs, easeOut: true, OnSummonDone);
         };
     }
 
@@ -1367,15 +1378,20 @@ public sealed partial class MainWindow : Window
     private IntPtr _hwnd;
 
     // 当前窗口移动动画状态（CompositionTarget.Rendering 每帧推进 + 定时器兜底）
+    private const int SummonInMs = 240;
+    private const int SummonOutMs = 200;
     private EventHandler<object>? _renderHandler;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _animTimer;
-    private long _animRenderMs;      // 渲染帧最近一次推进的时刻
-    private long _animTimerSeenMs;   // 定时器上次检查时看到的渲染时刻
+    private long _animLastRenderTicks; // 渲染帧最近一次推进的 Stopwatch 时间戳
     private System.Diagnostics.Stopwatch? _animSw;
     private double _animFromX, _animFromY, _animToX, _animToY;
+    private int _animLastX = int.MinValue, _animLastY = int.MinValue;
     private bool _animEaseOut;
     private int _animMs;
     private Action? _animDone;
+    private int _appliedCornerPref = -1;
+    private bool? _lastAppliedWideOverlay;
+    private MainPage? _lastLayoutMainPage;
 
     /// <summary>目标位置对应的屏外起点：开始菜单=系统底栏或 Windows 任务栏所在的一侧，
     /// 左停靠=左侧屏外，右停靠=右侧屏外，全屏/居中=上方屏外</summary>
@@ -1426,7 +1442,7 @@ public sealed partial class MainWindow : Window
     /// <summary>切换窗口置顶（开始菜单模式动画期间需要临时降置顶，露出任务栏）</summary>
     private void SetAlwaysOnTop(bool on)
     {
-        if (AppWindow.Presenter is OverlappedPresenter p) p.IsAlwaysOnTop = on;
+        if (AppWindow.Presenter is OverlappedPresenter p && p.IsAlwaysOnTop != on) p.IsAlwaysOnTop = on;
     }
 
     /// <summary>移动窗口：优先直调 SetWindowPos（轻量），hwnd 未就绪时回退 AppWindow.Move</summary>
@@ -1434,15 +1450,15 @@ public sealed partial class MainWindow : Window
     {
         if (_hwnd != IntPtr.Zero)
             SetWindowPos(_hwnd, IntPtr.Zero, p.X, p.Y, 0, 0,
-                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING | SWP_NOOWNERZORDER);
         else
             AppWindow.Move(p);
     }
 
     /// <summary>逐帧移动窗口 from→to，由 CompositionTarget.Rendering 驱动（与合成器 vsync 对齐）。
     /// 合成器在没有新帧时不会派发 Rendering（窗口被遮挡/完全在屏外时尤其明显），
-    /// 单靠它会让动画偶发卡死，故同时挂一个 16ms 定时器：渲染帧正常推进时定时器让位，
-    /// 渲染帧超过一帧没有到来时由定时器接管推进。</summary>
+    /// 单靠它会让动画偶发卡死，故同时挂一个兜底定时器：渲染帧正常推进时绝不抢帧，
+    /// 仅在超过约一帧半无渲染回调时接管推进。</summary>
     private void AnimateMove(Windows.Graphics.PointInt32 from, Windows.Graphics.PointInt32 to,
         int ms, bool easeOut, Action? done)
     {
@@ -1450,16 +1466,16 @@ public sealed partial class MainWindow : Window
         _animating = true;
         _animFromX = from.X; _animFromY = from.Y;
         _animToX = to.X; _animToY = to.Y;
+        _animLastX = int.MinValue; _animLastY = int.MinValue;
         _animMs = Math.Max(1, ms); _animEaseOut = easeOut; _animDone = done;
-        _animRenderMs = 0;
-        _animTimerSeenMs = 0;
+        _animLastRenderTicks = System.Diagnostics.Stopwatch.GetTimestamp();
         _animFrameAligned = false;
         _animSw = System.Diagnostics.Stopwatch.StartNew();
         _renderHandler = OnRenderFrame;
         Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += _renderHandler;
-        // 兜底定时器：与渲染帧同样的时间基准，重复驱动也不会跳位
+        // 兜底定时器：间隔大于 60Hz 单帧，避免与正常 vsync 抢步造成双倍移动和微卡顿
         _animTimer ??= DispatcherQueue.CreateTimer();
-        _animTimer.Interval = TimeSpan.FromMilliseconds(16);
+        _animTimer.Interval = TimeSpan.FromMilliseconds(24);
         _animTimer.IsRepeating = true;
         _animTimer.Tick += OnAnimTimerTick;
         _animTimer.Start();
@@ -1468,23 +1484,20 @@ public sealed partial class MainWindow : Window
     private void OnRenderFrame(object? sender, object e)
     {
         if (_animSw == null) return;
-        _animRenderMs = _animSw.ElapsedMilliseconds;
+        _animLastRenderTicks = System.Diagnostics.Stopwatch.GetTimestamp();
         AdvanceMoveFrame();
     }
 
-    /// <summary>兜底：渲染帧正常到来时让位；超过一帧没有渲染帧就自己推进</summary>
+    /// <summary>兜底：渲染帧正常到来时完全让位；超过 22ms 没有渲染帧才自己推进</summary>
     private void OnAnimTimerTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
     {
         if (_animSw == null) return;
-        if (_animRenderMs != _animTimerSeenMs)
-        {
-            _animTimerSeenMs = _animRenderMs;   // 合成器在正常出帧，交给 Rendering
+        if (System.Diagnostics.Stopwatch.GetElapsedTime(_animLastRenderTicks).TotalMilliseconds < 22)
             return;
-        }
         AdvanceMoveFrame();
     }
 
-    /// <summary>按已过去的时间推进一帧；到点后落位并回调完成</summary>
+    /// <summary>按高精度已过去时间推进一帧；到点后落位并回调完成</summary>
     private void AdvanceMoveFrame()
     {
         if (_animSw == null) return;
@@ -1495,15 +1508,28 @@ public sealed partial class MainWindow : Window
         {
             _animFrameAligned = true;
             _animSw.Restart();
-            MoveWindowTo(new Windows.Graphics.PointInt32((int)_animFromX, (int)_animFromY));
+            var startX = (int)_animFromX;
+            var startY = (int)_animFromY;
+            if (startX != _animLastX || startY != _animLastY)
+            {
+                _animLastX = startX;
+                _animLastY = startY;
+                MoveWindowTo(new Windows.Graphics.PointInt32(startX, startY));
+            }
             return;
         }
-        double t = Math.Clamp(_animSw.ElapsedMilliseconds / (double)_animMs, 0, 1);
-        double k = _animEaseOut ? 1 - Math.Pow(1 - t, 3) : t * t * t;
-        var pos = new Windows.Graphics.PointInt32(
-            (int)Math.Round(_animFromX + (_animToX - _animFromX) * k),
-            (int)Math.Round(_animFromY + (_animToY - _animFromY) * k));
-        MoveWindowTo(t >= 1 ? new Windows.Graphics.PointInt32((int)_animToX, (int)_animToY) : pos);
+        double t = Math.Clamp(_animSw.Elapsed.TotalMilliseconds / _animMs, 0, 1);
+        double inv = 1 - t;
+        // 滑入用四次方缓出（起手迅捷、收尾柔和无顿挫）；滑出用三次方缓出（反向一滑立刻响应不发黏）
+        double k = _animEaseOut ? 1 - inv * inv * inv * inv : 1 - inv * inv * inv;
+        int nextX = t >= 1 ? (int)_animToX : (int)Math.Round(_animFromX + (_animToX - _animFromX) * k);
+        int nextY = t >= 1 ? (int)_animToY : (int)Math.Round(_animFromY + (_animToY - _animFromY) * k);
+        if (nextX != _animLastX || nextY != _animLastY)
+        {
+            _animLastX = nextX;
+            _animLastY = nextY;
+            MoveWindowTo(new Windows.Graphics.PointInt32(nextX, nextY));
+        }
         if (t >= 1)
         {
             var done = _animDone;
@@ -1579,6 +1605,7 @@ public sealed partial class MainWindow : Window
             if (!_animating && !_summonPending) BringToForeground();
             return;
         }
+        var wasVisibleForeground = _shown && IsWindowVisibleForLaunch(_hwnd) && !IsIconic(_hwnd) && IsLauncherForeground;
         Windows.Graphics.PointInt32? resumeFrom = null;
         if (_inGameLibrary)
         {
@@ -1586,42 +1613,57 @@ public sealed partial class MainWindow : Window
             _dismissingGameLibrary = false;
             GameLibraryFrame.IsHitTestVisible = true;
         }
-        // 开始菜单模式：底栏此时已创建，重新按底栏上沿收一次高度（启动时底栏还没建）
-        GamePresence.Refresh();
-        // 开始菜单模式：底栏跟启动器绑定，先把底栏展开，下面的布局再按它的上沿留出高度
-        DockHost.RevealWithLauncher();
+        // 开始菜单模式需要立刻同步游戏态和底栏高度；侧边栏模式延后到滑入动画结束后再做，避免阻塞首帧
         if (SettingsService.Current.StartMenuMode)
         {
+            GamePresence.Refresh();
+            DockHost.RevealWithLauncher();
             _preparingSummon = true;
             try { ApplySidebarLayout(); }
             finally { _preparingSummon = false; }
+        }
+        else
+        {
+            DockHost.RevealWithLauncher();
         }
         // 回前台：先退出效率模式，避免滑入动画与手柄响应被系统降频
         PowerModeService.SetEfficiencyMode(false);
         _shown = true;
         if (!_inGameLibrary && LauncherFrame.Content is null) LauncherFrame.Navigate(typeof(MainPage));
-        (Root.Content as MainPage)?.CancelPendingLaunch();
-        (Root.Content as MainPage)?.SetBackground(false);
+        var deferWork = CanAnimateSummon;
+        if (Root.Content is MainPage mainPage)
+        {
+            mainPage.CancelPendingLaunch();
+            mainPage.SetBackground(false, deferWork: deferWork);
+        }
         _edgeGesture?.SetStripVisible(false);
         PrepareSummon(resumeFrom);
-        Activate();
-        // ShowWindow/抢前台可能让系统用旧位置（停靠位）先合成一帧，造成"先闪一下再滑入"。
-        // 这里在同一轮 UI 线程里把窗口复位到屏外起点，保证第一帧就在屏幕外。
-        if (_summonPending) MoveWindowTo(_summonStart);
-        // 所有呼出入口共用，避免系统开始菜单回调先显示启动器后，边缘事件被显隐门控跳过。
-        RevealTaskbar();
-        // 所有显示模式均从呼出开始保持在任务栏上方。
-        BringToForeground();
+        if (!wasVisibleForeground)
+        {
+            Activate();
+            // ShowWindow/抢前台可能让系统用旧位置（停靠位）先合成一帧，造成"先闪一下再滑入"。
+            // 这里在同一轮 UI 线程里把窗口复位到屏外起点，保证第一帧就在屏幕外。
+            if (_summonPending) MoveWindowTo(_summonStart);
+            // 所有呼出入口共用，避免系统开始菜单回调先显示启动器后，边缘事件被显隐门控跳过。
+            if (SettingsService.Current.StartMenuMode && LosslessScalingService.ActiveOptiSession is null)
+                ShowSystemTaskbar();
+            // 所有显示模式均从呼出开始保持在任务栏上方。
+            BringToForeground();
+        }
         // 窗口已处于激活状态时 Activated 不会再触发，这里兜底启动滑入动画
         if (_summonPending)
         {
             _summonPending = false;
             // 滑入结束再抢一次前台：Activate 是在窗口还在屏外时调的，系统有时因此不给键盘焦点
-            AnimateMove(_summonStart, _summonTarget, 260, easeOut: true, OnSummonDone);
+            AnimateMove(_summonStart, _summonTarget, SummonInMs, easeOut: true, OnSummonDone);
         }
-        else if (SettingsService.Current.StartMenuMode) BringToForeground(); // 无动画时没有完成回调，直接抢前台
+        else
+        {
+            if (SettingsService.Current.StartMenuMode && !wasVisibleForeground) BringToForeground();
+            OnSummonDone();
+        }
         if (Root.Content is GameLibraryPage library) library.FocusLibrary();
-        else (Root.Content as MainPage)?.FocusGrid();
+        else (Root.Content as MainPage)?.FocusGrid(deferLayout: deferWork);
     }
 
     /// <summary>呼出后再补抢几次前台：系统第一次常以"后台进程"为由拒绝，重试能显著提高命中率</summary>
@@ -1650,10 +1692,15 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>滑入动画结束：开始菜单模式恢复置顶（动画期间临时取消），再抢一次前台焦点</summary>
+    /// <summary>滑入动画结束：恢复延后的页面工作、任务栏层级监视与前台焦点</summary>
     private void OnSummonDone()
     {
         if (!_shown) return;
+        FlushPendingLibraryRelease();
+        if (!SettingsService.Current.StartMenuMode) GamePresence.Refresh();
+        RevealTaskbar();
+        if (_inGameLibrary) (GameLibraryFrame.Content as GameLibraryPage)?.CompleteSummonWork();
+        else (LauncherFrame.Content as MainPage)?.CompleteSummonWork();
         if (SettingsService.Current.StartMenuMode) SetAlwaysOnTop(true);
         // 已经获得过焦点后用户主动切走，不再由动画结束回调抢回。
         if (_awaitingPanelFocus) BringToForeground();
@@ -1673,12 +1720,18 @@ public sealed partial class MainWindow : Window
             SetAlwaysOnTop(true);
     }
 
-    /// <summary>按当前设置同步键盘呼出键（控制页捕获保存后调用）</summary>
+    /// <summary>按当前设置同步键盘呼出键与掌机专用键（控制页 / 卡包设置页保存后调用）</summary>
     public void SyncKeyboardHook()
     {
-        KeyboardHook.Key = SettingsService.Current.KeyboardSummonKey;
-        KeyboardHook.Mods = SettingsService.Current.KeyboardSummonMods;
-        KeyboardHook.StartMenuMode = SettingsService.Current.StartMenuMode;
+        var s = SettingsService.Current;
+        KeyboardHook.Key = string.IsNullOrWhiteSpace(s.LauncherHandheldButton) ? s.KeyboardSummonKey : 0;
+        KeyboardHook.Mods = s.KeyboardSummonMods;
+        KeyboardHook.LibraryKey = s.GameLibraryEnabled && string.IsNullOrWhiteSpace(s.EffectiveGameLibraryHandheldButton)
+            ? s.GameLibraryKey : 0;
+        KeyboardHook.LibraryMods = s.GameLibraryMods;
+        KeyboardHook.StartMenuMode = s.StartMenuMode;
+        SyncClawButton();
+        SyncHandheldButtons();
     }
 
     /// <summary>
@@ -1919,6 +1972,7 @@ public sealed partial class MainWindow : Window
             RunExitStep("恢复键盘", () => SystemKeyboardWatcher.Apply(false));
             RunExitStep("关闭托盘", app.DisposeTray);
             RunExitStep("关闭键盘钩子", KeyboardHook.Dispose);
+            RunExitStep("关闭掌机专用键", HandheldButtons.Dispose);
             RunExitStep("关闭手柄", Gamepad.Dispose);
             RunExitStep("关闭边缘手势", () => _edgeGesture?.Dispose());
             RunExitStep("关闭屏幕翻译", ScreenTranslateService.Stop);
@@ -2006,7 +2060,7 @@ public sealed partial class MainWindow : Window
         var size = AppWindow.Size;
         var off = OffscreenPos(_inGameLibrary ? _homePos : target, size);
         // 滑出期间同样保持层级，完全隐藏后停止维护。
-        AnimateMove(target, off, 260, easeOut: false, () =>
+        AnimateMove(target, off, SummonOutMs, easeOut: false, () =>
         {
             if (!_shown) CompleteHideToTray();
         });
@@ -2019,6 +2073,7 @@ public sealed partial class MainWindow : Window
         PowerModeService.SetEfficiencyMode(true);
         ReleaseTaskbar();
         if (_dismissingGameLibrary) SetGameLibraryActive(false);
+        FlushPendingLibraryRelease();
         _edgeGesture?.SetStripVisible(true);
     }
 
@@ -2137,7 +2192,8 @@ public sealed partial class MainWindow : Window
         // 呼出准备期间不落位：窗口随后会被放到屏外起点由动画滑入；此时若摆回停靠位，
         // 窗口会在 Activate 之前就露出来（正是"呼出先闪一下"的来源）。
         var size = AppWindow.Size;
-        if (width != size.Width || height != size.Height)
+        var sizeChanged = width != size.Width || height != size.Height;
+        if (sizeChanged)
             AppWindow.Resize(new Windows.Graphics.SizeInt32(width, height));
         if (!_preparingSummon && !_summoning)
             AppWindow.Move(new Windows.Graphics.PointInt32(x, y));
@@ -2145,9 +2201,9 @@ public sealed partial class MainWindow : Window
 
         // 任务栏自身是 TOPMOST，窗口不置顶的话任务栏会压在窗口下沿之上（盖不住）。
         // 放在 Resize/Move 之后设置，避免中途被窗口操作重置。
-        if (presenter != null) presenter.IsAlwaysOnTop = true;
+        if (presenter != null && !presenter.IsAlwaysOnTop) presenter.IsAlwaysOnTop = true;
 
-        // presenter 状态操作可能恢复窗口样式，重新移除标题栏
+        // presenter 状态操作可能恢复窗口样式，仅在样式发生变化时重新移除标题栏
         RemoveTitleBarStyle();
 
         // 居中模式是四边不贴屏的浮动小块 → 圆角；贴边/全屏要方形（否则屏幕边缘会露出圆角缺口）
@@ -2156,12 +2212,18 @@ public sealed partial class MainWindow : Window
         // 停靠方式可能变化，重新定位边缘手势窄条
         SyncEdgeGesture();
 
-        // 形态（贴边/居中窄或宽）变化后，抽屉宽度上限需重算：全屏/居中按窗口宽度比例居中，贴边铺满
+        // 形态（贴边/居中窄或宽）或尺寸真正变化后才重算抽屉与提示条，左右侧边栏同宽切换时不重复测量
         if (Root.Content is MainPage mp)
         {
-            mp.ApplyHomeViewportMode();
-            mp.ApplyDrawerWidth();
-            mp.UpdateHomeHintLayout();
+            var wide = IsWideOverlay;
+            if (sizeChanged || _lastAppliedWideOverlay != wide || !ReferenceEquals(_lastLayoutMainPage, mp))
+            {
+                _lastAppliedWideOverlay = wide;
+                _lastLayoutMainPage = mp;
+                mp.ApplyHomeViewportMode();
+                mp.ApplyDrawerWidth();
+                mp.UpdateHomeHintLayout();
+            }
         }
     }
 
@@ -2175,6 +2237,8 @@ public sealed partial class MainWindow : Window
         var round = !_fullscreen && !_inGameLibrary && (SettingsService.Current.StartMenuMode
             || EffectiveSidebarSide == DockSide.Center);
         var pref = round ? DWMWCP_ROUND : DWMWCP_DONOTROUND;
+        if (pref == _appliedCornerPref) return;
+        _appliedCornerPref = pref;
         DwmSetWindowAttribute(_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
     }
 
@@ -2190,11 +2254,12 @@ public sealed partial class MainWindow : Window
         if (hwnd == IntPtr.Zero) return;
 
         var style = GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64();
-        style &= ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU);
-        style |= WS_POPUP;
-        SetWindowLongPtr(hwnd, GWL_STYLE, (IntPtr)style);
+        var nextStyle = (style & ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU)) | WS_POPUP;
         var ex = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
-        SetWindowLongPtr(hwnd, GWL_EXSTYLE, (IntPtr)(ex | WS_EX_TOOLWINDOW));
+        var nextEx = ex | WS_EX_TOOLWINDOW;
+        if (nextStyle == style && nextEx == ex) return;
+        if (nextStyle != style) SetWindowLongPtr(hwnd, GWL_STYLE, (IntPtr)nextStyle);
+        if (nextEx != ex) SetWindowLongPtr(hwnd, GWL_EXSTYLE, (IntPtr)nextEx);
         SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE);
     }
@@ -2986,8 +3051,16 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>反向滑：直接最小化（收起启动器：滑出屏外再隐藏到托盘）</summary>
-    private void Minimize() => HideToTray();
+    /// <summary>反向滑：卡包页走统一退出路径（自动暂停时同步恢复游戏），主界面直接收起</summary>
+    private void Minimize()
+    {
+        if (_inGameLibrary)
+        {
+            TryReturnFromLibrary(animate: true);
+            return;
+        }
+        HideToTray();
+    }
 
     /// <summary>向下滑：返回上一级；已在主页（无上一级）则改用最小化</summary>
     private void BackOneLevel()
@@ -2996,12 +3069,12 @@ public sealed partial class MainWindow : Window
         else if (Root.CanGoBack) Root.GoBack();
     }
 
-    /// <summary>原始输入触摸通道识别到"滑到屏幕左右边缘"的快滑：仅在本窗口前台时直接最小化。
+    /// <summary>原始输入触摸通道识别到"滑到屏幕左右边缘"的快滑：仅在本窗口或暂停遮罩前台时收起。
     /// 主页也可用（该通道只在终点贴边时触发，不会误伤中间的切页横滑）。</summary>
     private void OnDismissGesture()
     {
         if (WindowSwipeBlocked) return;
-        if (!Visible || GetForegroundWindow() != _hwnd) return;
+        if (!_shown || (GetForegroundWindow() != _hwnd && !IsPauseOverlayForeground)) return;
         if (Environment.TickCount64 - _drawerTouchAt < 900) return; // 抽屉感应区触摸：让位给窗口指针通道
         if (Environment.TickCount64 - Math.Max(_backAt, _dismissAt) < 600) return; // 与指针通道去重
         _dismissAt = Environment.TickCount64;
@@ -3041,6 +3114,7 @@ public sealed partial class MainWindow : Window
     private const uint SWP_FRAMECHANGED = 0x0020;
     private const uint SWP_SHOWWINDOW = 0x0040;
     private const uint SWP_HIDEWINDOW = 0x0080;
+    private const uint SWP_NOOWNERZORDER = 0x0200;
     private const uint SWP_NOSENDCHANGING = 0x0400;
     private const int SW_HIDE = 0;
     private const int SW_SHOW = 5;

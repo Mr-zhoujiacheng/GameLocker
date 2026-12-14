@@ -63,11 +63,17 @@ public sealed class KeyboardHookService : IDisposable
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr hwnd, int command);
 
-    /// <summary>监听的键盘虚拟键码（0=不监听）</summary>
+    /// <summary>监听的主窗口键盘呼出虚拟键码（0=不监听）</summary>
     public int Key { get; set; } = 0x76; // F7
 
-    /// <summary>需精确匹配的修饰键标志（Ctrl=1/Shift=2/Alt=4/Win=8，见 KeySendService.Mod*）</summary>
+    /// <summary>主窗口呼出键需精确匹配的修饰键标志（Ctrl=1/Shift=2/Alt=4/Win=8，见 KeySendService.Mod*）</summary>
     public int Mods { get; set; }
+
+    /// <summary>监听的游戏卡包键盘呼出虚拟键码（0=不监听）</summary>
+    public int LibraryKey { get; set; }
+
+    /// <summary>游戏卡包呼出键需精确匹配的修饰键标志</summary>
+    public int LibraryMods { get; set; }
 
     private volatile bool _startMenuMode;
 
@@ -85,8 +91,11 @@ public sealed class KeyboardHookService : IDisposable
         }
     }
 
-    /// <summary>命中时触发（在钩子线程上，调用方需自行 marshal 到 UI 线程）</summary>
+    /// <summary>主窗口呼出键命中时触发（在钩子线程上，调用方需自行 marshal 到 UI 线程）</summary>
     public event Action? Triggered;
+
+    /// <summary>游戏卡包呼出键命中时触发（在钩子线程上，调用方需自行 marshal 到 UI 线程）</summary>
+    public event Action? LibraryTriggered;
 
     /// <summary>开始菜单模式：Win 键单击 / 开始按钮被点击（在钩子线程上，调用方需自行 marshal 到 UI 线程）</summary>
     public event Action? StartMenuToggle;
@@ -101,6 +110,10 @@ public sealed class KeyboardHookService : IDisposable
 
     private volatile bool _suspended;
     private volatile bool _running;
+    private readonly object _captureLock = new();
+    private Action<int, int>? _captureCallback;
+    private Action? _captureCancel;
+    private int _captureMods;
     private readonly HashSet<int> _suppressedKeys = new();
     private uint _threadId;
     private IntPtr _hook;
@@ -132,6 +145,30 @@ public sealed class KeyboardHookService : IDisposable
 
     /// <summary>暂停/恢复判定（捕获键位期间暂停，避免钩子把用户正在按的键吞掉）</summary>
     public void SetSuspended(bool value) => _suspended = value;
+
+    /// <summary>
+    /// 进入全局底层按键录制模式：直接经 WH_KEYBOARD_LL 捕获任意键盘键与掌机模拟热键
+    /// （如 Win+Ctrl+O、Win+G、Ctrl+Alt+F17、F13-F24、应用启动键等），录制时拦截该键防止系统/原厂软件抢先响应。
+    /// </summary>
+    internal void BeginCapture(Action<int, int> onCaptured, Action? onCancel = null)
+    {
+        lock (_captureLock)
+        {
+            _captureCallback = onCaptured;
+            _captureCancel = onCancel;
+            _captureMods = 0;
+        }
+    }
+
+    internal void EndCapture()
+    {
+        lock (_captureLock)
+        {
+            _captureCallback = null;
+            _captureCancel = null;
+            _captureMods = 0;
+        }
+    }
 
     public void Start()
     {
@@ -289,14 +326,75 @@ public sealed class KeyboardHookService : IDisposable
                 if (injected) return CallNextHookEx(_hook, nCode, wParam, lParam);
 
                 if (isUp ? _suppressedKeys.Remove(vk) : _suppressedKeys.Contains(vk)) return (IntPtr)1;
+
+                // 全局按键录制模式：直接抓取掌机模拟热键（含 Win+Ctrl+O / Win+G / F13-F24 / LaunchApp 等）并吞掉，避免系统抢先响应。
+                Action<int, int>? captureCallback;
+                Action? captureCancel;
+                lock (_captureLock)
+                {
+                    captureCallback = _captureCallback;
+                    captureCancel = _captureCancel;
+                }
+                if (captureCallback is not null)
+                {
+                    var modFlag = KeySendService.ModFlag(vk);
+                    if (modFlag != 0)
+                    {
+                        lock (_captureLock)
+                        {
+                            if (isDown) _captureMods |= modFlag;
+                            else _captureMods &= ~modFlag;
+                        }
+                        if (vk is VK_LWIN or VK_RWIN)
+                        {
+                            if (isDown) _suppressedKeys.Add(vk);
+                            return (IntPtr)1;
+                        }
+                        return CallNextHookEx(_hook, nCode, wParam, lParam);
+                    }
+                    if (isDown)
+                    {
+                        _suppressedKeys.Add(vk);
+                        if (vk == 0x1B) // Esc 取消录制
+                        {
+                            EndCapture();
+                            captureCancel?.Invoke();
+                            return (IntPtr)1;
+                        }
+                        int mods;
+                        lock (_captureLock)
+                        {
+                            mods = _captureMods | CurrentMods();
+                            _captureCallback = null;
+                            _captureCancel = null;
+                            _captureMods = 0;
+                        }
+                        if ((mods & KeySendService.ModWin) != 0)
+                            KeySendService.SendKeyOnly(0xFC, up: false, InjectMarker);
+                        captureCallback(vk, mods);
+                        return (IntPtr)1;
+                    }
+                    return (IntPtr)1;
+                }
+
                 if (_suspended) return CallNextHookEx(_hook, nCode, wParam, lParam);
 
-                // 先匹配呼出键，再补发系统组合键，避免 Win+Tab 等呼出键泄漏给系统。
-                if (isDown && Key != 0 && vk == Key && CurrentMods() == Mods)
+                // 先匹配呼出键（软件本体 / 游戏卡包），再补发系统组合键，避免 Win+G / Win+Ctrl+O 等呼出键泄漏给系统。
+                var currentMods = CurrentMods();
+                if (isDown && Key != 0 && vk == Key && currentMods == Mods)
                 {
                     _suppressedKeys.Add(vk);
                     if (_heldWinKeys.Count > 0) _winCombo = true;
+                    else if ((Mods & KeySendService.ModWin) != 0) KeySendService.SendKeyOnly(0xFC, up: false, InjectMarker);
                     Triggered?.Invoke();
+                    return (IntPtr)1;
+                }
+                if (isDown && LibraryKey != 0 && vk == LibraryKey && currentMods == LibraryMods)
+                {
+                    _suppressedKeys.Add(vk);
+                    if (_heldWinKeys.Count > 0) _winCombo = true;
+                    else if ((LibraryMods & KeySendService.ModWin) != 0) KeySendService.SendKeyOnly(0xFC, up: false, InjectMarker);
+                    LibraryTriggered?.Invoke();
                     return (IntPtr)1;
                 }
 

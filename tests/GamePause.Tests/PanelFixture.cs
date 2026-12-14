@@ -7,7 +7,8 @@ namespace GameLocker
         internal bool LibraryInputBlocked { get; set; }
         internal bool CardShown => _shown && _inGameLibrary;
         internal bool InLibrary => _inGameLibrary;
-        internal bool TryLibraryBack() => TryResumeOnLibraryBack();
+        internal bool TryLibraryBack(bool animate = false) => TryResumeOnLibraryBack(animate);
+        internal bool SwipeBackCard() => TryReturnFromLibrary(animate: true);
 
         private void CloseLibraryPanel(bool animate)
         {

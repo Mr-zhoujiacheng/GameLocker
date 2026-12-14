@@ -128,7 +128,8 @@ internal static partial class GameLibraryPlatformScanner
             if (!File.Exists(exe)) return null;
             var id = Uri.EscapeDataString($"{ns}:{itemId}:{appName}");
             var entry = GameLibraryImport.FromPlatformUrl(name!, $"com.epicgames.launcher://apps/{id}?action=launch&silent=true");
-            return entry is null ? null : entry with { Executable = exe, InstallDirectory = Path.GetFullPath(location!) };
+            var realExe = GameLibraryImport.IsLauncherExecutable(exe) ? GameLibraryImport.TryFindRealGameExecutable(exe)?.Executable : null;
+            return entry is null ? null : entry with { Executable = exe, GameExecutable = realExe, InstallDirectory = Path.GetFullPath(location!) };
         }
         catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException or ArgumentException)
         {
@@ -153,9 +154,11 @@ internal static partial class GameLibraryPlatformScanner
             if (name is null || string.IsNullOrWhiteSpace(exe)) continue;
             if (!Path.IsPathFullyQualified(exe) && folder is not null) exe = Path.Combine(folder, exe);
             if (!Path.IsPathFullyQualified(exe) || !File.Exists(exe)) continue;
+            var realExe = GameLibraryImport.IsLauncherExecutable(exe) ? GameLibraryImport.TryFindRealGameExecutable(exe)?.Executable : null;
             yield return new()
             {
-                Name = name, Target = exe, Executable = exe, Platform = "GOG", PlatformId = id,
+                Name = name, Target = exe, Executable = exe, GameExecutable = realExe, Platform = "GOG", PlatformId = id,
+                InstallDirectory = GameLibraryImport.TryResolveGameInstallRoot(realExe ?? exe),
                 WorkingDirectory = game?.GetValue("workingDir") as string, Arguments = game?.GetValue("launchParam") as string
             };
         }
@@ -300,7 +303,12 @@ internal static partial class GameLibraryPlatformScanner
                 if (executable is null || IsClientExecutable(executable)
                     || !Path.GetFullPath(executable).StartsWith(Path.TrimEndingDirectorySeparator(Path.GetFullPath(install)) + Path.DirectorySeparatorChar,
                         StringComparison.OrdinalIgnoreCase)) continue;
-                yield return new() { Name = name, Target = executable, Executable = executable, Platform = platform };
+                var realExe = GameLibraryImport.IsLauncherExecutable(executable) ? GameLibraryImport.TryFindRealGameExecutable(executable)?.Executable : null;
+                yield return new()
+                {
+                    Name = name, Target = executable, Executable = executable, GameExecutable = realExe,
+                    InstallDirectory = Path.GetFullPath(install), Platform = platform
+                };
             }
         }
     }

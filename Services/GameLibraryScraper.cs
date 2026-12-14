@@ -339,7 +339,8 @@ internal static partial class GameLibraryScraper
             return metaId.ToString(CultureInfo.InvariantCulture);
         if (entry.Platform == "Steam" && uint.TryParse(entry.PlatformId, out var platId))
             return platId.ToString(CultureInfo.InvariantCulture);
-        if (GameLibraryImport.TryFindNearbySteamAppId(entry.Executable ?? entry.Target) is { } localSteamId)
+        if (GameLibraryImport.TryFindNearbySteamAppId(entry.GameExecutable ?? entry.Executable ?? entry.Target) is { } localSteamId
+            || GameLibraryImport.TryFindNearbySteamAppId(entry.InstallDirectory) is { } dirSteamId && (localSteamId = dirSteamId) is not null)
             return localSteamId;
 
         string? fallbackId = null;
@@ -377,7 +378,8 @@ internal static partial class GameLibraryScraper
                         ? platId.ToString(CultureInfo.InvariantCulture)
                         : (entry.Metadata?.Source == "Steam" && uint.TryParse(entry.Metadata.ExternalId, out var metaId)
                             ? metaId.ToString(CultureInfo.InvariantCulture)
-                            : GameLibraryImport.TryFindNearbySteamAppId(entry.Executable ?? entry.Target));
+                            : GameLibraryImport.TryFindNearbySteamAppId(entry.GameExecutable ?? entry.Executable ?? entry.Target)
+                                ?? GameLibraryImport.TryFindNearbySteamAppId(entry.InstallDirectory));
                     if (steamId is not null)
                     {
                         match = await SteamDetailsAsync(steamId, token).ConfigureAwait(false);

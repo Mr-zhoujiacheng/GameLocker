@@ -29,8 +29,12 @@ internal static class GameLibrarySessions
     internal static event Action<Guid>? PlaytimeUpdated;
     internal static event Action<Guid>? SaveBackupsChanged;
 
-    internal static LaunchService.PauseTarget? FindPauseTarget(nint window) =>
-        LaunchService.FindPauseTarget(_allGames, window);
+    internal static LaunchService.PauseTarget? FindPauseTarget(nint window)
+    {
+        var target = LaunchService.FindPauseTarget(_allGames, window);
+        if (target?.GameId is { } id) TryLearnRealGameExecutable(id, window);
+        return target;
+    }
 
     internal static GameFrameHistory.Target? FindPerformanceGame(nint window)
     {
@@ -38,7 +42,56 @@ internal static class GameLibrarySessions
         if (window == 0 || _allGames.Length == 0 || !settings.GameLibraryEnabled ||
             (settings.GameLibraryCardPack is { } pack &&
              !pack.Contains(GameLibraryCardIds.Performance, StringComparer.OrdinalIgnoreCase))) return null;
-        return LaunchService.FindPerformanceTarget(_allGames, window);
+        var target = LaunchService.FindPerformanceTarget(_allGames, window);
+        if (target is not null) TryLearnRealGameExecutable(target.Game, window);
+        return target;
+    }
+
+    private static readonly HashSet<Guid> LearnedGameExecutables = [];
+
+    /// <summary>
+    /// 运行时学习：当通过启动器拉起真实游戏后，自动把识别到的真实游戏主程序写入 GameExecutable，
+    /// 即使启动器与游戏本体位于不同目录也能在后续会话直接识别游戏本体。
+    /// </summary>
+    private static void TryLearnRealGameExecutable(Guid gameId, nint window)
+    {
+        if (LearnedGameExecutables.Contains(gameId)) return;
+        var game = _allGames.FirstOrDefault(g => g.Id == gameId);
+        if (game is null) return;
+        if (!string.IsNullOrWhiteSpace(game.GameExecutable) && File.Exists(game.GameExecutable))
+        {
+            LearnedGameExecutables.Add(gameId);
+            return;
+        }
+        var actualPath = LaunchService.ReadWindowExecutablePath(window);
+        if (string.IsNullOrWhiteSpace(actualPath)
+            || string.Equals(actualPath, game.Executable, StringComparison.OrdinalIgnoreCase)
+            || LaunchService.IsIgnoredAuxiliaryProcess(actualPath)
+            || GameLibraryImport.IsLauncherExecutable(actualPath))
+            return;
+        if (!string.IsNullOrWhiteSpace(game.Executable)
+            && !GameLibraryImport.IsLauncherExecutable(game.Executable)
+            && GameLibraryImport.TryFindUnrealShippingBinary(game.Executable) is null)
+            return;
+
+        LearnedGameExecutables.Add(gameId);
+        var learnedExe = actualPath;
+        var learnedDir = string.IsNullOrWhiteSpace(game.InstallDirectory)
+            ? GameLibraryImport.TryResolveGameInstallRoot(learnedExe)
+            : game.InstallDirectory;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                GameLibraryStore.Update(gameId, current => current with
+                {
+                    GameExecutable = learnedExe,
+                    InstallDirectory = string.IsNullOrWhiteSpace(current.InstallDirectory) ? learnedDir : current.InstallDirectory
+                });
+                DebugLog.Write($"[游戏库] 自动学习真实游戏主程序：{game.DisplayName} -> {learnedExe}");
+            }
+            catch { }
+        });
     }
 
     internal static void Load()
@@ -176,6 +229,7 @@ internal static class GameLibrarySessions
             await ReleaseAsync();
             if (matching is null) return;
             if (!LaunchService.MatchesLibraryGame(matching, window)) return;
+            TryLearnRealGameExecutable(matching.Id, window);
             _active = matching;
             _gameWindow = window;
             var profile = matching.Profile;

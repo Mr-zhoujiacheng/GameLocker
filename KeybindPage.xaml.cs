@@ -46,8 +46,7 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
         FocusRing.Attach(this);
         if (Content is Panel root) _glow = SelectionGlow.Attach(root, viewport: PageScroller, themeBrush: LauncherPageTheme.Accent);
         CaptureText.Text = GamepadService.Describe(SettingsService.Current.SummonCombo);
-        KeyCaptureText.Text = KeySendService.MappingLabel(0, SettingsService.Current.KeyboardSummonKey,
-            SettingsService.Current.KeyboardSummonMods);
+        RefreshShortcutLabels();
         FsCaptureText.Text = GamepadService.Describe(SettingsService.Current.FullscreenCombo);
 
         ControlHelp.DrawController(ControllerDiagram);
@@ -108,9 +107,36 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
         base.OnNavigatedFrom(e);
         _ready = false;
         _glow?.Hide();
-        IsCapturing = false;
-        // 离开页面时确保钩子恢复，避免捕获中途返回导致呼出键永久失效
-        App.Main?.KeyboardHook.SetSuspended(false);
+        CancelCapture();
+    }
+
+    internal void RefreshShortcutLabels()
+    {
+        var s = SettingsService.Current;
+        if (!string.IsNullOrWhiteSpace(s.LauncherHandheldButton))
+        {
+            KeyCaptureText.Text = HandheldButtonService.Describe(s.LauncherHandheldButton);
+            if (MsiClawButton.Supported && HandheldButtonService.IsMsiClawLeft(s.LauncherHandheldButton))
+            {
+                var status = App.Main?.ClawButtonStatus ?? MsiClawButton.State.Off;
+                KeyCaptureHint.Text = status switch
+                {
+                    MsiClawButton.State.Listening => "已接管 MSI Claw 左键，按下即刻呼出",
+                    MsiClawButton.State.Denied => "需要管理员授权才能接管 Claw 键（重录可重新触发授权）",
+                    MsiClawButton.State.Failed => "Claw 键接管失败，请检查 MSI Center M",
+                    _ => "正在连接 MSI Claw 专用键…"
+                };
+            }
+            else
+            {
+                KeyCaptureHint.Text = "已绑定掌机专用键，按下即刻呼出（点键帽可重录）";
+            }
+        }
+        else
+        {
+            KeyCaptureText.Text = KeySendService.MappingLabel(0, s.KeyboardSummonKey, s.KeyboardSummonMods);
+            KeyCaptureHint.Text = "按下即刻呼出，支持键盘组合键与微星 / ROG / GPD / 一号本等掌机专用键";
+        }
     }
 
     public void HandleGamepad(GamepadButtons buttons)
@@ -331,17 +357,17 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
             s.FullscreenCombo = d.FullscreenCombo;
             s.KeyboardSummonKey = d.KeyboardSummonKey;
             s.KeyboardSummonMods = d.KeyboardSummonMods;
+            s.LauncherHandheldButton = d.LauncherHandheldButton;
         });
         App.Main?.Gamepad.SetSummonCombo(d.SummonCombo);
         App.Main?.Gamepad.SetFullscreenCombo(d.FullscreenCombo);
         App.Main?.SyncKeyboardHook();
         CaptureText.Text = GamepadService.Describe(d.SummonCombo);
-        KeyCaptureText.Text = KeySendService.MappingLabel(0, d.KeyboardSummonKey, d.KeyboardSummonMods);
+        RefreshShortcutLabels();
         FsCaptureText.Text = GamepadService.Describe(d.FullscreenCombo);
     }
 
-    /// <summary>进入捕获模式：等待用户按下组合键并松开。
-    /// 捕获期间暂停全局键盘钩子，避免正在捕获的按键被钩子吞掉。</summary>
+    /// <summary>进入捕获模式：等待用户按下组合键、键盘键或掌机专用键。</summary>
     private void StartCapture(CaptureTarget target)
     {
         if (IsCapturing) return;
@@ -351,13 +377,97 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
         _capturedKey = 0;
         _capturedMods = 0;
         _liveMods = 0;
-        App.Main?.KeyboardHook.SetSuspended(true);
         if (target == CaptureTarget.KeySummon)
         {
-            SetCaptureText("请按下想要的按键…");
-            Focus(FocusState.Programmatic); // 键盘捕获需页面持有焦点才能收到按键事件
+            SetCaptureText("请按键盘或掌机专用键（Esc 取消）…");
+            App.Main?.KeyboardHook.BeginCapture(
+                (vk, mods) => DispatcherQueue.TryEnqueue(() => FinishRawKeyboardCapture(vk, mods)),
+                () => DispatcherQueue.TryEnqueue(CancelCapture));
+            App.Main?.HandheldButtons.BeginCapture(
+                id => DispatcherQueue.TryEnqueue(() => FinishHandheldCapture(id)));
+            Focus(FocusState.Programmatic);
         }
-        else SetCaptureText("请按住组合键…");
+        else
+        {
+            App.Main?.KeyboardHook.SetSuspended(true);
+            if (target == CaptureTarget.Summon)
+            {
+                // 在「呼出窗口」上按下掌机专用键时也直接适配并同步保存
+                App.Main?.HandheldButtons.BeginCapture(
+                    id => DispatcherQueue.TryEnqueue(() => FinishHandheldCapture(id)));
+            }
+            SetCaptureText("请按住组合键…");
+        }
+    }
+
+    private void CancelCapture()
+    {
+        if (!IsCapturing)
+        {
+            App.Main?.KeyboardHook.EndCapture();
+            App.Main?.HandheldButtons.EndCapture();
+            App.Main?.KeyboardHook.SetSuspended(false);
+            return;
+        }
+        IsCapturing = false;
+        App.Main?.KeyboardHook.EndCapture();
+        App.Main?.HandheldButtons.EndCapture();
+        App.Main?.KeyboardHook.SetSuspended(false);
+        CaptureText.Text = GamepadService.Describe(SettingsService.Current.SummonCombo);
+        FsCaptureText.Text = GamepadService.Describe(SettingsService.Current.FullscreenCombo);
+        RefreshShortcutLabels();
+    }
+
+    private void FinishRawKeyboardCapture(int vk, int mods)
+    {
+        if (!IsCapturing || _target != CaptureTarget.KeySummon || vk == 0) return;
+        IsCapturing = false;
+        App.Main?.KeyboardHook.EndCapture();
+        App.Main?.HandheldButtons.EndCapture();
+        App.Main?.KeyboardHook.SetSuspended(false);
+        var s = SettingsService.Current;
+        if (s.GameLibraryEnabled && string.IsNullOrWhiteSpace(s.EffectiveGameLibraryHandheldButton)
+            && s.GameLibraryKey == vk && s.GameLibraryMods == mods)
+        {
+            RefreshShortcutLabels();
+            KeyCaptureHint.Text = "该按键与卡包呼出键冲突，请换一个按键";
+            return;
+        }
+        SettingsService.Update(cfg =>
+        {
+            cfg.KeyboardSummonKey = vk;
+            cfg.KeyboardSummonMods = mods;
+            cfg.LauncherHandheldButton = "";
+        });
+        App.Main?.SyncKeyboardHook();
+        RefreshShortcutLabels();
+        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
+    }
+
+    private void FinishHandheldCapture(string id)
+    {
+        if (!IsCapturing || !HandheldButtonService.IsValidId(id)) return;
+        IsCapturing = false;
+        App.Main?.KeyboardHook.EndCapture();
+        App.Main?.HandheldButtons.EndCapture();
+        App.Main?.KeyboardHook.SetSuspended(false);
+        CaptureText.Text = GamepadService.Describe(SettingsService.Current.SummonCombo);
+        var s = SettingsService.Current;
+        if (s.GameLibraryEnabled && string.Equals(s.EffectiveGameLibraryHandheldButton, id, StringComparison.OrdinalIgnoreCase))
+        {
+            RefreshShortcutLabels();
+            KeyCaptureHint.Text = "该掌机专用键已绑定为卡包呼出键，请换一个按键";
+            return;
+        }
+        SettingsService.Update(cfg =>
+        {
+            cfg.LauncherHandheldButton = id;
+        });
+        App.Main?.SyncKeyboardHook();
+        if (MsiClawButton.Supported && HandheldButtonService.IsMsiClawLeft(id))
+            App.Main?.SyncClawButton(retry: true);
+        RefreshShortcutLabels();
+        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
     }
 
     private void SetCaptureText(string text)
@@ -370,20 +480,8 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
         }
     }
 
-    /// <summary>键盘呼出键捕获完成：保存并立即生效</summary>
-    private void FinishKeyboardCapture()
-    {
-        if (_capturedKey == 0) return;
-        IsCapturing = false;
-        App.Main?.KeyboardHook.SetSuspended(false);
-        KeyCaptureText.Text = KeySendService.Describe(_capturedKey, _capturedMods);
-        SettingsService.Update(s =>
-        {
-            s.KeyboardSummonKey = _capturedKey;
-            s.KeyboardSummonMods = _capturedMods;
-        });
-        App.Main?.SyncKeyboardHook();
-    }
+    /// <summary>键盘呼出键捕获完成：保存并立即生效（XAML 兜底路径）</summary>
+    private void FinishKeyboardCapture() => FinishRawKeyboardCapture(_capturedKey, _capturedMods);
 
     /// <summary>捕获模式下累积按下的按键（MainWindow 转发边沿）；键盘呼出键不走此路径</summary>
     public void CaptureButtons(GamepadButtons pressed)
@@ -394,13 +492,14 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
         SetCaptureText(desc == "未设置" ? "请按住组合键…" : desc);
     }
 
-    /// <summary>所有键松开 → 结束捕获并保存（手柄呼出/全屏键；键盘呼出键由 OnKeyUp 收尾）</summary>
+    /// <summary>所有键松开 → 结束捕获并保存（手柄呼出/全屏键；键盘呼出键由钩子或 OnKeyUp 收尾）</summary>
     public void NotifyAllReleased()
     {
         if (!IsCapturing || _target == CaptureTarget.KeySummon) return;
         if (_captured != GamepadButtons.None)
         {
             IsCapturing = false;
+            App.Main?.HandheldButtons.EndCapture();
             App.Main?.KeyboardHook.SetSuspended(false);
             SetCaptureText(GamepadService.Describe(_captured));
             if (_target == CaptureTarget.Summon)

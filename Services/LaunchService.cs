@@ -426,8 +426,9 @@ public static class LaunchService
             }
         }
 
-        var hasExe = !string.IsNullOrWhiteSpace(game.Executable);
-        var directory = game.InstallDirectory is { Length: > 0 } root
+        var (resolvedGameExe, effectiveRoot) = ResolveEffectiveGameTarget(game);
+        var hasExe = !string.IsNullOrWhiteSpace(game.Executable) || !string.IsNullOrWhiteSpace(resolvedGameExe);
+        var directory = effectiveRoot is { Length: > 0 } root
             ? Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar
             : null;
         if (!hasExe && directory is null) return pids;
@@ -442,10 +443,11 @@ public static class LaunchService
                 var actual = ReadIdentity(pid);
                 if (actual is null) continue;
 
-                var exeMatch = hasExe && string.Equals(actual.Path, game.Executable, StringComparison.OrdinalIgnoreCase);
+                var exeMatch = MatchesKnownExecutable(game, actual.Path, excludeLauncher: false);
                 var dirMatch = directory is not null
                     && actual.Path.StartsWith(directory, StringComparison.OrdinalIgnoreCase)
-                    && !IsIgnoredAuxiliaryProcess(actual.Path);
+                    && !IsIgnoredAuxiliaryProcess(actual.Path)
+                    && !GameLibraryImport.IsLauncherExecutable(actual.Path);
                 if (!exeMatch && !dirMatch) continue;
 
                 var ownedByOther = false;
@@ -471,13 +473,63 @@ public static class LaunchService
         return pids;
     }
 
-    private static bool IsIgnoredAuxiliaryProcess(string path)
+    private static readonly ConcurrentDictionary<string, (string? GameExe, string? InstallDir)> ResolvedLauncherCache =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private static (string? GameExe, string? InstallDir) ResolveEffectiveGameTarget(GameLibraryEntry game)
+    {
+        var gameExe = game.GameExecutable;
+        var installDir = game.InstallDirectory;
+        if (!string.IsNullOrWhiteSpace(gameExe) || string.IsNullOrWhiteSpace(game.Executable))
+            return (gameExe, installDir);
+        var args = game.ShortcutOptions?.Arguments ?? game.Arguments;
+        var cacheKey = string.IsNullOrWhiteSpace(args) ? game.Executable : $"{game.Executable}\0{args}";
+        var cached = ResolvedLauncherCache.GetOrAdd(cacheKey, _ =>
+        {
+            if (GameLibraryImport.IsLauncherExecutable(game.Executable))
+            {
+                var found = GameLibraryImport.TryFindRealGameExecutable(game.Executable, args);
+                return found is not null
+                    ? (found.Value.Executable, found.Value.InstallDirectory)
+                    : (null, GameLibraryImport.TryResolveGameInstallRoot(game.Executable));
+            }
+            if (GameLibraryImport.TryFindUnrealShippingBinary(game.Executable) is { } shipping)
+                return (shipping, GameLibraryImport.TryResolveGameInstallRoot(game.Executable));
+            return (null, null);
+        });
+        return (cached.GameExe, installDir ?? cached.InstallDir);
+    }
+
+    private static bool MatchesKnownExecutable(GameLibraryEntry game, string actualPath, bool excludeLauncher)
+    {
+        var (realExe, _) = ResolveEffectiveGameTarget(game);
+        if (!string.IsNullOrWhiteSpace(realExe)
+            && string.Equals(realExe, actualPath, StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (!string.IsNullOrWhiteSpace(game.Executable)
+            && string.Equals(game.Executable, actualPath, StringComparison.OrdinalIgnoreCase))
+            return !excludeLauncher || (realExe is null && !GameLibraryImport.IsLauncherExecutable(actualPath));
+        return false;
+    }
+
+    internal static string? ReadWindowExecutablePath(nint window) =>
+        ReadLibraryWindowIdentity(window)?.Path;
+
+    internal static bool IsIgnoredAuxiliaryProcess(string path)
     {
         var name = Path.GetFileNameWithoutExtension(path);
         return name.Contains("CrashHandler", StringComparison.OrdinalIgnoreCase)
             || name.Contains("CrashReport", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("CrashPad", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("unins", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("vcredist", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("UE4Prereq", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("UEPrereq", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("EasyAntiCheat", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("BattlEye", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("BEService", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("ZFGameBrowser", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("cefprocess", StringComparison.OrdinalIgnoreCase)
             || name.Equals("DXSETUP", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -561,8 +613,10 @@ public static class LaunchService
 
     internal static GameFrameHistory.Target? FindPerformanceTarget(IReadOnlyList<GameLibraryEntry> games, nint window)
     {
-        if (ReadLibraryWindowIdentity(window) is not { } actual ||
-            MatchUniqueLibraryGame(games, window, actual) is not { } game) return null;
+        if (ReadLibraryWindowIdentity(window) is not { } actual
+            || IsIgnoredAuxiliaryProcess(actual.Path)
+            || GameLibraryImport.IsLauncherExecutable(actual.Path)
+            || MatchUniqueLibraryGame(games, window, actual) is not { } game) return null;
         return new(game.Id, actual.Pid, actual.Started, window);
     }
 
@@ -577,7 +631,9 @@ public static class LaunchService
     {
         // 手动暂停时详情页在前台，必须校验游戏归属。自动暂停仍须两次校验前台窗口。
         if (window == 0 || (selectedGame is null && window != Foreground)
-            || ReadLibraryWindowIdentity(window) is not { } actual || IsIgnoredAuxiliaryProcess(actual.Path))
+            || ReadLibraryWindowIdentity(window) is not { } actual
+            || IsIgnoredAuxiliaryProcess(actual.Path)
+            || GameLibraryImport.IsLauncherExecutable(actual.Path))
             return null;
         var exe = Path.GetFileNameWithoutExtension(actual.Path);
         var cls = GameWindowDetector.WindowClass(window);
@@ -589,7 +645,7 @@ public static class LaunchService
         // 未入库的游戏也按前台窗口识别，不因普通程序全屏或启动器曾启动过它就挂起。
         var game = MatchUniqueLibraryGame(games, window, actual);
         if (selectedGame.HasValue && game?.Id != selectedGame) return null;
-        if (!string.Equals(actual.Path, game?.Executable, StringComparison.OrdinalIgnoreCase)
+        if (!(game is not null && MatchesKnownExecutable(game, actual.Path, excludeLauncher: true))
             && !GameWindowDetector.IsGameForSystemBars(window, (uint)actual.Pid)
             && !(GameWindowDetector.IsGameWindowClass(cls) && GameWindowDetector.CoversOwnMonitor(window)))
             return null;
@@ -633,25 +689,26 @@ public static class LaunchService
             return false;
         }
 
-        // 1) 主程序路径唯一匹配（覆盖 .lnk 快捷方式、带自定义启动参数或经外部启动器拉起的游戏；多条目共用同一模拟器 exe 时因非唯一安全跳过）
+        // 1) 真实游戏主程序路径唯一匹配（优先穿透启动器识别到的 GameExecutable，再匹配入口 Executable）
         GameLibraryEntry? exeMatch = null;
         foreach (var game in games)
         {
-            if (string.IsNullOrWhiteSpace(game.Executable)
-                || !string.Equals(game.Executable, actual.Path, StringComparison.OrdinalIgnoreCase)
+            if (!MatchesKnownExecutable(game, actual.Path, excludeLauncher: true)
                 || IsOwnedByAnotherGame(game.Id)) continue;
             if (exeMatch is not null) return null;
             exeMatch = game;
         }
         if (exeMatch is not null) return exeMatch;
 
-        // 2) 安装目录前缀唯一最深匹配（覆盖无边框窗口模式且安装在自定义非标准目录下的平台/独立游戏）
+        // 2) 安装目录前缀唯一最深匹配（覆盖无边框窗口模式、启动器拉起的子目录真实游戏）
+        if (GameLibraryImport.IsLauncherExecutable(actual.Path)) return null;
         GameLibraryEntry? bestDirMatch = null;
         var bestDirLength = -1;
         var bestDirAmbiguous = false;
         foreach (var game in games)
         {
-            if (game.InstallDirectory is not { Length: > 0 } root || IsOwnedByAnotherGame(game.Id)) continue;
+            var (_, effectiveRoot) = ResolveEffectiveGameTarget(game);
+            if (effectiveRoot is not { Length: > 0 } root || IsOwnedByAnotherGame(game.Id)) continue;
             var dir = Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar;
             if (!actual.Path.StartsWith(dir, StringComparison.OrdinalIgnoreCase)) continue;
             if (dir.Length > bestDirLength)
@@ -677,15 +734,20 @@ public static class LaunchService
             lock (record)
             {
                 if (record.Processes.TryGetValue((int)pid, out var known) && known == actual
-                    && (string.Equals(game.Executable, actual.Path, StringComparison.OrdinalIgnoreCase)
-                        || GameWindowDetector.IsGameForSystemBars(window, pid))) return true;
+                    && (MatchesKnownExecutable(game, actual.Path, excludeLauncher: true)
+                        || (!GameLibraryImport.IsLauncherExecutable(actual.Path)
+                            && GameWindowDetector.IsGameForSystemBars(window, pid)))) return true;
             }
         }
         if (trackedOnly) return false;
-        var executableMatch = string.IsNullOrEmpty(game.Arguments) && string.IsNullOrEmpty(game.WorkingDirectory)
+        var (realExe, effectiveRoot) = ResolveEffectiveGameTarget(game);
+        var realExeMatch = !string.IsNullOrWhiteSpace(realExe)
+            && string.Equals(realExe, actual.Path, StringComparison.OrdinalIgnoreCase);
+        var executableMatch = realExeMatch || (string.IsNullOrEmpty(game.Arguments) && string.IsNullOrEmpty(game.WorkingDirectory)
             && !game.Target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(game.Executable, actual.Path, StringComparison.OrdinalIgnoreCase);
-        var directoryMatch = game.InstallDirectory is { Length: > 0 } root
+            && MatchesKnownExecutable(game, actual.Path, excludeLauncher: true));
+        var directoryMatch = effectiveRoot is { Length: > 0 } root
+            && !GameLibraryImport.IsLauncherExecutable(actual.Path)
             && actual.Path.StartsWith(Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
             && GameWindowDetector.IsGameForSystemBars(window, pid);
         if (!executableMatch && !directoryMatch) return false;
@@ -787,13 +849,13 @@ public static class LaunchService
 
     private static GameLibraryEntry? MatchPathToLibraryGame(IReadOnlyList<GameLibraryEntry> games, string processPath)
     {
-        if (string.IsNullOrWhiteSpace(processPath) || IsIgnoredAuxiliaryProcess(processPath))
+        if (string.IsNullOrWhiteSpace(processPath) || IsIgnoredAuxiliaryProcess(processPath)
+            || GameLibraryImport.IsLauncherExecutable(processPath))
             return null;
 
         foreach (var game in games)
         {
-            if (!string.IsNullOrWhiteSpace(game.Executable)
-                && string.Equals(game.Executable, processPath, StringComparison.OrdinalIgnoreCase))
+            if (MatchesKnownExecutable(game, processPath, excludeLauncher: true))
                 return game;
         }
 
@@ -801,7 +863,8 @@ public static class LaunchService
         var bestDirLength = -1;
         foreach (var game in games)
         {
-            if (game.InstallDirectory is not { Length: > 0 } root) continue;
+            var (_, effectiveRoot) = ResolveEffectiveGameTarget(game);
+            if (effectiveRoot is not { Length: > 0 } root) continue;
             var dir = Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar;
             if (dir.Length > bestDirLength && processPath.StartsWith(dir, StringComparison.OrdinalIgnoreCase))
             {

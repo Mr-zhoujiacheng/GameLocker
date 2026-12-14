@@ -13,6 +13,7 @@ public sealed partial class MainWindow
     private bool _dismissingGameLibrary;
     private int _edgeRequest;
     private int _parkedLibraryVersion;
+    private GameLibraryPage? _pendingLibraryRelease;
 
     // UI 忙时只执行最后一次滑入意图，不积压过期的导航、激活和布局操作。
     private void QueueEdgeSummon(SummonPage page)
@@ -75,13 +76,47 @@ public sealed partial class MainWindow
     internal void SyncGameLibraryGamepad()
     {
         SyncClawButton();
+        SyncKeyboardHook();
+        SyncHandheldButtons();
         ApplyCardCombo();
+    }
+
+    internal void SyncHandheldButtons()
+    {
+        if (_exiting) return;
+        var settings = SettingsService.Current;
+        var launcherId = settings.LauncherHandheldButton;
+        var libraryId = settings.GameLibraryEnabled ? settings.EffectiveGameLibraryHandheldButton : "";
+        var needHid = (!string.IsNullOrWhiteSpace(launcherId) && !HandheldButtonService.IsMsiClawButton(launcherId))
+            || (!string.IsNullOrWhiteSpace(libraryId) && !HandheldButtonService.IsMsiClawButton(libraryId));
+        var clawHelperHandlesLeft = MsiClawButton.Supported && settings.DeviceButtonActive;
+        var needMsiWmi = HandheldButtonService.IsMsiClawButton(launcherId)
+            && (!clawHelperHandlesLeft || !HandheldButtonService.IsMsiClawLeft(launcherId))
+            || HandheldButtonService.IsMsiClawButton(libraryId)
+            && (!clawHelperHandlesLeft || !HandheldButtonService.IsMsiClawLeft(libraryId));
+        HandheldButtons.Sync(needHid, needMsiWmi);
+    }
+
+    private void OnHandheldButtonPressed(string id)
+    {
+        if (_exiting || IsCapturingNow()) return;
+        var settings = SettingsService.Current;
+        if (settings.GameLibraryEnabled && string.Equals(settings.EffectiveGameLibraryHandheldButton, id, StringComparison.OrdinalIgnoreCase))
+        {
+            SummonGameLibrary();
+            return;
+        }
+        if (string.Equals(settings.LauncherHandheldButton, id, StringComparison.OrdinalIgnoreCase))
+        {
+            SummonFromHotkey();
+        }
     }
 
     private void ApplyCardCombo()
     {
         var settings = SettingsService.Current;
-        Gamepad.SetGameLibrarySummonCombo(settings.GameLibraryEnabled && ClawButtonStatus != MsiClawButton.State.Listening
+        var usesDevice = !string.IsNullOrWhiteSpace(settings.EffectiveGameLibraryHandheldButton) || settings.GameLibraryKey != 0;
+        Gamepad.SetGameLibrarySummonCombo(settings.GameLibraryEnabled && !usesDevice
             ? settings.GameLibrarySummonCombo : GamepadButtons.None);
     }
 
@@ -94,14 +129,15 @@ public sealed partial class MainWindow
             _clawButton = new MsiClawButton(() => DispatcherQueue.TryEnqueue(OnClawButton));
             PowerResumeWatcher.Resumed += ReconnectClawButton;
         }
-        var enabled = settings.GameLibraryEnabled && settings.DeviceButtonActive;
+        var enabled = settings.DeviceButtonActive;
         try { _clawButton.ReceiveFromHelper(enabled); }
         catch (Exception ex)
         {
             DebugLog.Write("[Claw 键] 无法建立按键信号 " + ex.Message);
             _clawSession.SetEnabled(false);
             ClawButtonStatus = MsiClawButton.State.Failed;
-            if (Root.Content is GameLibrarySettingsPage page) page.UpdateClawButton();
+            if (Root.Content is GameLibrarySettingsPage page) page.UpdateShortcutUi();
+            else if (Root.Content is KeybindPage kb) kb.RefreshShortcutLabels();
             return;
         }
         _clawSession.SetEnabled(enabled, retry);
@@ -123,14 +159,20 @@ public sealed partial class MainWindow
         ClawButtonStatus = state;
         ApplyCardCombo();
         DebugLog.Write($"[Claw 键] 接管状态={state}");
-        if (Root.Content is GameLibrarySettingsPage page) page.UpdateClawButton();
+        if (Root.Content is GameLibrarySettingsPage page) page.UpdateShortcutUi();
+        else if (Root.Content is KeybindPage kb) kb.RefreshShortcutLabels();
     }
 
     private void OnClawButton()
     {
         var settings = SettingsService.Current;
-        if (_exiting || !settings.GameLibraryEnabled || !settings.DeviceButtonActive
+        if (_exiting || !settings.DeviceButtonActive
             || _clawSession.Current != MsiClawButton.State.Listening) return;
+        if (IsCapturingNow())
+        {
+            HandheldButtons.EmitExternalButton(HandheldButtonService.MsiClawLeftId);
+            return;
+        }
         var foreground = GetForegroundWindow();
         var now = Environment.TickCount64;
         var prior = KeyboardHook.CenterGuard.Begin(foreground, now);
@@ -138,7 +180,10 @@ public sealed partial class MainWindow
         DebugLog.Write($"[Claw 键] 左键触发 前台={foreground} 原厂面板={conflict} 卡包={_inGameLibrary && _shown}");
         if (conflict && prior != 0 && !_shown && IsWindowVisibleForLaunch(prior) && !IsIconic(prior))
             SetForegroundWindow(prior);
-        SummonGameLibrary();
+        if (settings.GameLibraryEnabled && HandheldButtonService.IsMsiClawLeft(settings.EffectiveGameLibraryHandheldButton))
+            SummonGameLibrary();
+        else if (HandheldButtonService.IsMsiClawLeft(settings.LauncherHandheldButton))
+            SummonFromHotkey();
     }
 
     private bool RestoreCardAfterCenter(nint foreground)
@@ -184,14 +229,14 @@ public sealed partial class MainWindow
             SetGameLibraryActive(true);
         }
         if (GameLibraryFrame.Content is GameLibraryPage page)
-            page.PrepareForSummon(foregroundBeforeSummon);
+            page.PrepareForSummon(foregroundBeforeSummon, deferHeavyWork: CanAnimateSummon);
         return true;
     }
 
-    internal void DismissGameLibrary(GameLibraryPage page, bool controllerBack)
+    internal void DismissGameLibrary(GameLibraryPage page, bool controllerBack = false)
     {
         if (_exiting || !_shown || !IsCurrentPage(page)) return;
-        if (controllerBack && TryResumeOnLibraryBack()) return;
+        if (TryResumeOnLibraryBack(animate: !controllerBack)) return;
         CloseLibraryPanel(animate: true);
     }
 
@@ -213,12 +258,12 @@ public sealed partial class MainWindow
         _dismissingGameLibrary = false;
         _inGameLibrary = active;
         GameLibraryFrame.IsHitTestVisible = true;
-        LauncherFrame.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
-        GameLibraryFrame.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         ResetPageInput();
 
+        var moveOffscreenBeforeSwap = _shown && _summoning && CanAnimateSummon;
         if (active)
         {
+            _pendingLibraryRelease = null;
             (LauncherFrame.Content as MainPage)?.SetBackground(true);
             _restoreFullscreenAfterGameLibrary = _fullscreen;
             _preparingSummon = CanAnimateSummon;
@@ -228,23 +273,52 @@ public sealed partial class MainWindow
                 else ApplySidebarLayout();
             }
             finally { _preparingSummon = false; }
+            if (moveOffscreenBeforeSwap)
+                MoveWindowTo(OffscreenPos(_homePos, AppWindow.Size));
+            LauncherFrame.Visibility = Visibility.Collapsed;
+            GameLibraryFrame.Visibility = Visibility.Visible;
         }
         else
         {
-            // 左右连续切换时保留已测量的游戏列表。详情页仍按原流程释放卡片资源。
-            if (_shown && _summoning && GameLibraryFrame.Content is GameLibraryPage page && page.ParkLibraryGrid())
-                _ = ReleaseParkedLibraryAsync(page, _parkedLibraryVersion);
+            // 左右连续切换时保留已测量的游戏列表；详情页延后到主界面滑入完成后再释放，避免撕裂首帧。
+            if (_shown && _summoning && GameLibraryFrame.Content is GameLibraryPage page)
+            {
+                if (page.ParkLibraryGrid())
+                    _ = ReleaseParkedLibraryAsync(page, _parkedLibraryVersion);
+                else if (CanAnimateSummon)
+                {
+                    page.SuspendForDeferredRelease();
+                    _pendingLibraryRelease = page;
+                }
+                else GameLibraryFrame.Content = null;
+            }
             else GameLibraryFrame.Content = null;
             var restoreFullscreen = _restoreFullscreenAfterGameLibrary;
             _restoreFullscreenAfterGameLibrary = false;
-            if (restoreFullscreen && !SettingsService.Current.StartMenuMode && !_fullscreen) ToggleFullscreen();
-            else ApplySidebarLayout();
+            _preparingSummon = moveOffscreenBeforeSwap;
+            try
+            {
+                if (restoreFullscreen && !SettingsService.Current.StartMenuMode && !_fullscreen) ToggleFullscreen();
+                else ApplySidebarLayout();
+            }
+            finally { _preparingSummon = false; }
+            if (moveOffscreenBeforeSwap)
+                MoveWindowTo(OffscreenPos(_homePos, AppWindow.Size));
+            LauncherFrame.Visibility = Visibility.Visible;
+            GameLibraryFrame.Visibility = Visibility.Collapsed;
         }
+    }
+
+    private void FlushPendingLibraryRelease()
+    {
+        if (_inGameLibrary || _pendingLibraryRelease is not { } page) return;
+        _pendingLibraryRelease = null;
+        if (ReferenceEquals(GameLibraryFrame.Content, page)) GameLibraryFrame.Content = null;
     }
 
     private async Task ReleaseParkedLibraryAsync(GameLibraryPage page, int version)
     {
-        await Task.Delay(3000);
+        await Task.Delay(15000);
         if (_exiting || _inGameLibrary || version != _parkedLibraryVersion) return;
         if (ReferenceEquals(GameLibraryFrame.Content, page)) GameLibraryFrame.Content = null;
     }

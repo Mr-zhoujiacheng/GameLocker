@@ -8,6 +8,8 @@ internal sealed record GameLibraryEntry
     public string? Arguments { get; init; }
     public string? WorkingDirectory { get; init; }
     public string? Executable { get; init; }
+    /// <summary>当入口指向启动器/引导程序时，记录穿透识别或运行时学到的真实游戏主程序路径。</summary>
+    public string? GameExecutable { get; init; }
     public GameShortcutOptions? ShortcutOptions { get; init; }
     public string? InstallDirectory { get; init; }
     public string? Platform { get; init; }
@@ -43,7 +45,9 @@ internal sealed record GameLibraryEntry
                 var path = Path.Combine(Services.GameLibraryStore.DirectoryPath, "game-library-covers", cover);
                 if (File.Exists(path)) return path;
             }
-            return Services.IconExtractService.CachedIconPath(Executable ?? Target);
+            var iconTarget = GameExecutable is { Length: > 0 } realExe && File.Exists(realExe)
+                ? realExe : Executable ?? Target;
+            return Services.IconExtractService.CachedIconPath(iconTarget);
         }
     }
 
@@ -113,7 +117,8 @@ internal sealed record GameLibraryEntry
             && replacement.Target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
         return this with
         {
-            Target = replacement.Target, Executable = replacement.Executable, ShortcutOptions = replacement.ShortcutOptions,
+            Target = replacement.Target, Executable = replacement.Executable, GameExecutable = replacement.GameExecutable,
+            ShortcutOptions = replacement.ShortcutOptions,
             Platform = replacement.Platform, PlatformId = replacement.PlatformId, InstallDirectory = replacement.InstallDirectory,
             Arguments = keepOptions ? Arguments : replacement.Arguments,
             WorkingDirectory = keepOptions && Directory.Exists(WorkingDirectory) ? WorkingDirectory : replacement.WorkingDirectory

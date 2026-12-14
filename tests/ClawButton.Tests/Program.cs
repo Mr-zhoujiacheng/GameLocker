@@ -231,6 +231,27 @@ view.Write(MsiClawSession.Command, -1);
 Check(await run.WaitAsync(TimeSpan.FromSeconds(3)) == MsiClawButton.State.Off && server.Running && foundation.Running
     && !mainPackage.Blocked && !widget.Blocked, "turning off active takeover restores OEM components");
 
+// 掌机多品牌识别与 HID 专用按键解析（微星 / ROG / GPD / 一号本 / 拯救者 / AYANEO）
+Check(HandheldButtonService.DetectBrandFromStrings("ASUSTeK COMPUTER INC.", "ROG Ally RC71L", "RC71L") == "ROG", "detect ROG Ally");
+Check(HandheldButtonService.DetectBrandFromStrings("Micro-Star International Co., Ltd.", "Claw A1M", "MS-1T41") == "MSI Claw", "detect MSI Claw A1M");
+Check(HandheldButtonService.DetectBrandFromStrings("GPD", "G1618-04", "G1618-04") == "GPD", "detect GPD Win");
+Check(HandheldButtonService.DetectBrandFromStrings("ONE-NETBOOK", "ONEXPLAYER X1", "X1") == "一号本", "detect OneXPlayer");
+Check(HandheldButtonService.DetectBrandFromStrings("LENOVO", "83E1 Legion Go", "LNVNB161216") == "拯救者", "detect Legion Go");
+Check(HandheldButtonService.DetectBrandFromStrings("AYANEO", "AYANEO 2S", "AYANEO") == "AYANEO", "detect AYANEO");
+
+var rogCc = HandheldButtonService.ParseHidReport(0x0B05, 0x1ABE, 0xFF31, [0x5A, 0xA6, 0x00], null);
+Check(rogCc == "hid:0B05:1ABE:FF31:00A6" && HandheldButtonService.Describe(rogCc) == "ROG 控制中心键", "parse ROG Command Center HID");
+var rogAc = HandheldButtonService.ParseHidReport(0x0B05, 0x1ABE, 0xFF31, [0x5A, 0x38, 0x00], null);
+Check(rogAc == "hid:0B05:1ABE:FF31:0038" && HandheldButtonService.Describe(rogAc) == "ROG 奥创键", "parse ROG Armoury Crate HID");
+Check(HandheldButtonService.ParseHidReport(0x0B05, 0x1ABE, 0x000C, [0x01, 0xE9, 0x00], null) is null, "ignore volume up consumer HID");
+var oxpMenu = HandheldButtonService.ParseHidReport(0x1A86, 0x1234, 0x000C, [0x01, 0x40, 0x00], null);
+Check(oxpMenu == "hid:1A86:1234:000C:0040" && HandheldButtonService.Describe(oxpMenu).Contains("菜单键"), "parse OneXPlayer consumer menu button");
+var gpdVendor = HandheldButtonService.ParseHidReport(0x2F24, 0x0135, 0xFFA0, [0x02, 0x00, 0x1A, 0x00], [0x02, 0x00, 0x00, 0x00]);
+Check(gpdVendor is not null && HandheldButtonService.IsValidId(gpdVendor), "parse GPD/OneXPlayer vendor HID button press");
+Check(HandheldButtonService.ParseHidReport(0x2F24, 0x0135, 0xFFA0, [0x02, 0x00, 0x00, 0x00], [0x02, 0x00, 0x1A, 0x00]) is null, "ignore vendor HID key release");
+Check(HandheldButtonService.Describe(HandheldButtonService.MsiClawLeftId) == "MSI Claw 左键"
+    && HandheldButtonService.Describe(HandheldButtonService.MsiClawRightId) == "MSI Claw 右键", "describe MSI Claw left and right buttons");
+
 internal sealed class FakeMsiPackage : IMsiPackageControl
 {
     public bool Active { get; set; }

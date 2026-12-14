@@ -18,33 +18,37 @@ internal sealed class GameFrameSession
     private int _windowCount, _windowTicks;
     private Pacing _completed;
 
-    internal readonly record struct Pacing(long Total, long Fast, long Low, long VeryLow, long Lost)
+    internal readonly record struct Pacing(long Total, long Fast, long Low, long VeryLow, long Lost, int Version = 0)
     {
-        internal double Stability => Total <= 0 ? 0 : Math.Clamp(100 - 450.0 * Lost / Total, 8, 100);
+        internal const int CurrentVersion = 2;
+        internal double Stability => Total <= 0 ? 0 : Math.Clamp(100 - 280.0 * Lost / Total, 10, 100);
 
-        // 持续低帧和反复掉帧分开判断。一次加载的长帧不会凭最低 1% 或标准差拉低整局。
+        // 持续低帧和反复掉帧分开判断；采用更贴近实际游玩的宽松阈值，
+        // 正常帧时间波动、VSync 半帧节拍、DXGI 批量提交和偶发加载尖峰不误报卡顿。
         internal string Quality => Total <= 0 ? "采样中"
-            : VeryLow >= Total * .35 || Lost >= Total * .20 ? "明显卡顿"
-            : Low >= Total * .20 || Lost >= Total * .045 ? "偶有卡顿"
-            : Fast >= Total * .60 ? "流畅" : "较流畅";
+            : VeryLow >= Total * .45 || Lost >= Total * .18 ? "明显卡顿"
+            : Low >= Total * .30 || Lost >= Total * .05 ? "偶有卡顿"
+            : Fast >= Total * .50 ? "流畅" : "较流畅";
 
         internal Pacing Include(double typicalMs, int ticks, long lost) => new(
             Total + ticks,
-            Fast + (typicalMs <= 1000.0 / 55 ? ticks : 0),
-            Low + (typicalMs > 1000.0 / 29 ? ticks : 0),
-            VeryLow + (typicalMs > 1000.0 / 24 ? ticks : 0),
-            Lost + lost);
+            Fast + (typicalMs <= 1000.0 / 45 ? ticks : 0),
+            Low + (typicalMs > 1000.0 / 24 ? ticks : 0),
+            VeryLow + (typicalMs > 1000.0 / 18 ? ticks : 0),
+            Lost + lost,
+            CurrentVersion);
 
         // 旧存档只有等时长的趋势点，按各档所占时长估计，不把最慢帧当作持续掉帧。
         internal static Pacing FromWave(double[] wave)
         {
             var result = new Pacing();
-            // 趋势点已是分段均值，只能识别相邻两段之间明显的减速。
+            // 趋势点已是分段均值，只识别相邻两段之间明显越过阈值的减速。
             for (var i = 0; i < wave.Length; i++)
             {
                 var ms = wave[i];
                 var prior = i == 0 ? ms : wave[i - 1];
-                var lost = ms > Math.Max(22, prior * 1.6) ? (long)(1000 * (ms - prior) / ms) : 0;
+                var threshold = Math.Max(38.0, prior * 2.2);
+                var lost = ms > threshold ? (long)(1000 * (ms - threshold) / ms) : 0;
                 result = result.Include(ms, 1000, lost);
             }
             return result;
@@ -57,11 +61,12 @@ internal sealed class GameFrameSession
         var frames = _window.AsSpan(0, _windowCount);
         frames.Sort();
         var typical = frames[(frames.Length - 1) / 2];
-        var threshold = Math.Max(22 * TimeSpan.TicksPerMillisecond, typical * 1.6);
+        // 38ms（约 26 FPS）或常态帧时间的 2.2 倍以内视为正常波动/VSync 节拍；
+        // 超出阈值时只累计超出阈值本身的时间，每次最多 60ms。原始均值、1% Low、波形保留完整帧。
+        var threshold = (long)Math.Max(38 * TimeSpan.TicksPerMillisecond, typical * 2.2);
         long lost = 0;
-        // 只对超出常规节奏的时间扣分，每次最多 75ms。原始均值、1% Low、波形保留完整帧。
         foreach (var frame in frames)
-            if (frame > threshold) lost += Math.Min(frame - typical, 75 * TimeSpan.TicksPerMillisecond);
+            if (frame > threshold) lost += Math.Min(frame - threshold, 60 * TimeSpan.TicksPerMillisecond);
         return _completed.Include(typical / (double)TimeSpan.TicksPerMillisecond, _windowTicks, lost);
     }
 

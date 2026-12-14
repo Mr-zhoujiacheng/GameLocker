@@ -511,6 +511,11 @@ public sealed partial class MainWindow : Window
         SyncKeyboardHook();
         KeyboardHook.Triggered += () => DispatcherQueue.TryEnqueue(SummonFromHotkey);
         KeyboardHook.LibraryTriggered += () => DispatcherQueue.TryEnqueue(SummonGameLibrary);
+        KeyboardHook.OemWindowSuppressed += () => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_exiting && _shown && GetForegroundWindow() != _hwnd)
+                BringToForeground();
+        });
         HandheldButtons.ButtonPressed += id => DispatcherQueue.TryEnqueue(() => OnHandheldButtonPressed(id));
         SyncHandheldButtons();
         // 开始菜单模式：Win 键抬起 / 任务栏开始按钮点击 → 切换本启动器显隐
@@ -1919,6 +1924,14 @@ public sealed partial class MainWindow : Window
         SetActiveWindow(_hwnd);
         BringWindowToTop(_hwnd);
         if (attached) AttachThreadInput(fgThread, cur, false);
+        // 当前台是管理员权限游戏（如鸣潮、原神等反作弊游戏）时 AttachThreadInput 会被 UIPI 拒绝，
+        // 补用 SwitchToThisWindow + 重申 TOPMOST 确保面板可靠压到游戏之上并接管焦点。
+        if (GetForegroundWindow() != _hwnd)
+        {
+            SwitchToThisWindow(_hwnd, fUnknown: true);
+            SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+            SetForegroundWindow(_hwnd);
+        }
         RefreshRevealedTaskbar();
     }
 
@@ -1957,6 +1970,7 @@ public sealed partial class MainWindow : Window
             _foregroundFallback.Stop();
             PowerResumeWatcher.Resumed -= ReconnectClawButton;
             KeyboardHook.CenterGuard.Cancel();
+        KeyboardHook.OemGuard.Cancel();
             _clawButton?.Dispose();
             var clawRestore = RunExitStepAsync("恢复微星按键", _clawSession.ShutdownAsync);
             ForegroundWatcherService.ForegroundWindowChanged -= QueueForegroundRefresh;
@@ -3152,6 +3166,9 @@ public sealed partial class MainWindow : Window
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern void SwitchToThisWindow(IntPtr hWnd, bool fUnknown);
 
     [DllImport("user32.dll")]
     private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);

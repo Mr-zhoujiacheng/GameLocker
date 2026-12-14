@@ -94,19 +94,30 @@ public sealed partial class MainWindow
             && (!clawHelperHandlesLeft || !HandheldButtonService.IsMsiClawLeft(launcherId))
             || HandheldButtonService.IsMsiClawButton(libraryId)
             && (!clawHelperHandlesLeft || !HandheldButtonService.IsMsiClawLeft(libraryId));
-        HandheldButtons.Sync(needHid, needMsiWmi);
+        HandheldButtons.Sync(needHid, needMsiWmi, [launcherId, libraryId]);
     }
 
     private void OnHandheldButtonPressed(string id)
     {
         if (_exiting || IsCapturingNow()) return;
         var settings = SettingsService.Current;
-        if (settings.GameLibraryEnabled && string.Equals(settings.EffectiveGameLibraryHandheldButton, id, StringComparison.OrdinalIgnoreCase))
+        var matchesLibrary = settings.GameLibraryEnabled
+            && string.Equals(settings.EffectiveGameLibraryHandheldButton, id, StringComparison.OrdinalIgnoreCase);
+        var matchesLauncher = string.Equals(settings.LauncherHandheldButton, id, StringComparison.OrdinalIgnoreCase);
+        if (!matchesLibrary && !matchesLauncher) return;
+
+        // 立刻开启原厂覆盖层屏蔽期；若原厂界面抢在按键回调前 500ms 内浮起，先还原原游戏前台再呼出
+        var fg = GetForegroundWindow();
+        var prior = KeyboardHook.ArmOemGuard(fg);
+        if (prior != 0 && !_shown && IsWindowVisibleForLaunch(prior) && !IsIconic(prior))
+            SetForegroundWindow(prior);
+
+        if (matchesLibrary)
         {
             SummonGameLibrary();
             return;
         }
-        if (string.Equals(settings.LauncherHandheldButton, id, StringComparison.OrdinalIgnoreCase))
+        if (matchesLauncher)
         {
             SummonFromHotkey();
         }
@@ -237,7 +248,12 @@ public sealed partial class MainWindow
     {
         if (_exiting || !_shown || !IsCurrentPage(page)) return;
         if (TryResumeOnLibraryBack(animate: !controllerBack)) return;
+        var returnToOnline = _onlineGameWindow;
+        _onlineGameWindow = 0;
+        _onlineGamePid = 0;
         CloseLibraryPanel(animate: true);
+        if (returnToOnline != 0 && IsWindowVisibleForLaunch(returnToOnline) && !IsIconic(returnToOnline))
+            SetForegroundWindow(returnToOnline);
     }
 
     private bool LibraryInputBlocked => IsCapturingNow() || Root.Content is GameLibraryPage { HasOpenDialog: true };

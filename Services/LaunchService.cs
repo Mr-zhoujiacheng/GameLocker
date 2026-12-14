@@ -609,7 +609,7 @@ public static class LaunchService
         return MatchUniqueLibraryGame(games, window, actual);
     }
 
-    internal sealed record PauseTarget(Guid? GameId, nint Window, int Pid, long Started);
+    internal sealed record PauseTarget(Guid? GameId, nint Window, int Pid, long Started, bool IsOnline = false, string? OnlineReason = null);
 
     internal static GameFrameHistory.Target? FindPerformanceTarget(IReadOnlyList<GameLibraryEntry> games, nint window)
     {
@@ -649,7 +649,9 @@ public static class LaunchService
             && !GameWindowDetector.IsGameForSystemBars(window, (uint)actual.Pid)
             && !(GameWindowDetector.IsGameWindowClass(cls) && GameWindowDetector.CoversOwnMonitor(window)))
             return null;
-        return selectedGame.HasValue || window == Foreground ? new(game?.Id, window, actual.Pid, actual.Started) : null;
+        var online = OnlineGameDetector.Detect(actual.Pid, actual.Path,
+            game?.MatchName ?? game?.Name, game?.InstallDirectory, game?.Metadata?.Genre);
+        return selectedGame.HasValue || window == Foreground ? new(game?.Id, window, actual.Pid, actual.Started, online.IsOnline, online.Reason) : null;
     }
 
     private static GameLibraryEntry? MatchUniqueLibraryGame(IReadOnlyList<GameLibraryEntry> games, nint window,

@@ -1275,8 +1275,20 @@ public sealed partial class GameLibraryPage : Page
             var games = _games.ToArray();
             var target = await Task.Run(() => LaunchService.FindDetailPauseTarget(games, game.Id));
             if (_closingGame || _game?.Id != game.Id || !main.IsCurrentPage(this) || !main.IsLauncherForeground) return;
-            if (target is null) SetStatus("没有找到可暂停的游戏窗口，请先将游戏切回前台再呼出卡包。");
-            else if (!main.PauseFromDetail(target)) SetStatus("未能暂停游戏，请检查游戏窗口和运行权限。");
+            if (target is null)
+            {
+                SetStatus("没有找到可暂停的游戏窗口，请先将游戏切回前台再呼出卡包。");
+                return;
+            }
+            if (target.IsOnline)
+            {
+                if (await ShowConfirmDialogAsync(
+                    "检测到联网 / 反作弊游戏",
+                    $"该游戏已识别为联网或反作弊保护游戏（{target.OnlineReason ?? "联网模式"}）。强制挂起进程可能导致断线或触发反作弊限制，确定仍要手动暂停吗？",
+                    "仍然暂停", tone: DialogTone.Warning, badgeText: "不建议暂停联网游戏") != ContentDialogResult.Primary)
+                    return;
+            }
+            if (!main.PauseFromDetail(target)) SetStatus("未能暂停游戏，请检查游戏窗口和运行权限。");
         }
         finally { _checkingPause = false; }
     }

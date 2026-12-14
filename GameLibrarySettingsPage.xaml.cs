@@ -2159,10 +2159,10 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         {
             var dialog = GameLibraryPage.CreateWarningDialog(XamlRoot,
                 title: "开启游戏暂停？",
-                subtitle: "适用于所有识别到的游戏，包括未入库的游戏",
-                message: "呼出主页或卡包时，游戏会暂停。收起面板或切换窗口仍会保持暂停，点击「恢复游戏」才会继续。",
-                detailNote: "请先保存进度。软件无法区分单机和联网模式。玩联网或带反作弊的游戏前，请关闭此功能，以免游戏无响应、断线或触发反作弊限制。",
-                badgeText: "仅建议离线单机使用",
+                subtitle: "单机自动暂停 · 联网游戏仅聚焦面板",
+                message: "从单机游戏呼出主页或卡包时会自动暂停进程；识别到联网或反作弊游戏（如鸣潮、原神、竞技网游及实时联机连接）时自动保持运行，仅将焦点切到面板。",
+                detailNote: "单机游戏暂停后点击「恢复游戏」或退回卡包即可继续。极少数冷门联网游戏如未能自动识别，建议先关闭此功能以免断线。",
+                badgeText: "自动区分单机 / 联网",
                 primary: "确认开启",
                 onChoice: HandlePauseChoice);
             if (!await ConfirmWarningAsync(dialog)) return;
@@ -2368,6 +2368,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
     {
         if (!IsCapturing || !HandheldButtonService.IsValidId(id)) return;
         EndCapture();
+        App.Main?.KeyboardHook.ArmOemGuard(0);
         var settings = SettingsService.Current;
         if (string.Equals(settings.LauncherHandheldButton, id, StringComparison.OrdinalIgnoreCase))
         {

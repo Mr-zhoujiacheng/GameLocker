@@ -97,7 +97,7 @@ namespace GameLocker.Services
     internal enum GamepadButtons { None, B }
     internal static class LaunchService
     {
-        internal sealed record PauseTarget(Guid? GameId, nint Window, int Pid, long Started);
+        internal sealed record PauseTarget(Guid? GameId, nint Window, int Pid, long Started, bool IsOnline = false, string? OnlineReason = null);
     }
     internal sealed class SettingsService
     {
@@ -113,7 +113,12 @@ namespace GameLocker.Services
     internal static class DebugLog { internal static void Write(string text) => Console.WriteLine(text); }
     internal static class FloatingToastService
     {
-        internal static void Show(string text, bool warning) => throw new Exception(text);
+        internal static string? LastInfo;
+        internal static void Show(string text, bool warning)
+        {
+            if (warning) throw new Exception(text);
+            LastInfo = text;
+        }
     }
     internal static class IconExtractService
     {

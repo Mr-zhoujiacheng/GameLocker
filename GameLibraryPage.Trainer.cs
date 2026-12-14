@@ -698,45 +698,123 @@ public sealed partial class GameLibraryPage
         SetTrainerBanner("已关闭修改器");
     }
 
-    private async Task<bool> EditTrainerValueAsync(GameLibraryEntry game, GameLibraryTrainerRecord record,
+    private async Task<(bool SendHotkey, string? CustomBanner)> EditTrainerValueAsync(GameLibraryEntry game, GameLibraryTrainerRecord record,
         TrainerOptionItem option, int pid)
     {
-        var fields = await Task.Run(() => TrainerWindowHost.Values(pid));
-        if (!IsLoaded || _game?.Id != game.Id || App.Main?.IsCurrentPage(this) != true || !_trainerRunning) return false;
+        TrainerValueEditor.Field[] fields;
+        try
+        {
+            fields = await Task.Run(() => TrainerWindowHost.Values(pid));
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write($"[修改器] 读取数值框异常，将尝试直接触发热键：{ex.Message}");
+            fields = [];
+        }
+        if (!IsLoaded || _game?.Id != game.Id || App.Main?.IsCurrentPage(this) != true || !_trainerRunning)
+            return (false, null);
+
+        // 若修改器为纯自绘窗口（无 Win32 控件也无 UIA 数值框），不再反复弹“找不到窗口”打断手柄操作：
+        // 有可用热键时按 A 直接触发原热键并给出清晰提示。
         if (fields.Length == 0)
         {
-            var fallback = new ContentDialog
-            {
-                Title = CreateDialogHeader("未找到数值框", option.DisplayLabel, "\uE946"),
-                Content = new TextBlock { Text = "此修改器没有提供可读取的数字输入框。可以仅发送原热键，数值不会被改写。", TextWrapping = TextWrapping.Wrap },
-                PrimaryButtonText = "仅发送热键", CloseButtonText = "取消"
-            };
-            return await ShowDialogAsync(fallback) == ContentDialogResult.Primary;
+            if (!string.IsNullOrWhiteSpace(option.Hotkey))
+                return (true, $"已触发 {option.Hotkey} · {option.DisplayLabel}（该修改器未公开数值框，已直接发送热键）");
+            SetTrainerBanner("此修改器未公开可读取的数值框且无可用热键", isError: true);
+            return (false, null);
         }
 
         var edits = record.Options.Where(o => o.IsValueEdit).ToList();
-        var selected = TrainerValueEditor.Match(fields, option.Hotkey, option.RawLabel, edits.IndexOf(option), edits.Count);
+        var selected = TrainerValueEditor.Match(fields, option.Hotkey, option.RawLabel, edits.IndexOf(option), edits.Count, option.LocalizedLabel);
+        if (selected < 0 && fields.Length == 1) selected = 0;
+
+        static string InitialNumberText(string raw) =>
+            TrainerValueEditor.TryExtractNumber(raw, out var n, out _) ? n.ToString(System.Globalization.CultureInfo.InvariantCulture) : raw;
+
         var picker = new ComboBox
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
             PlaceholderText = "请选择对应的数值框",
-            ItemsSource = fields.Select((f, i) => $"{i + 1} · {(f.Caption.Length == 0 ? "数值框" : f.Caption)}  ({f.Value})").ToArray(),
+            ItemsSource = fields.Select((f, i) => $"{i + 1} · {(f.Caption.Length == 0 ? "数值框" : f.Caption)}  ({(f.Value.Length == 0 ? "空" : f.Value)})").ToArray(),
             SelectedIndex = selected
         };
-        var input = CreateDialogTextBox(selected < 0 ? "" : fields[selected].Value, "输入整数或小数");
+        var input = CreateDialogTextBox(selected < 0 ? "" : InitialNumberText(fields[selected].Value), "输入整数或小数");
         input.MaxLength = 30;
-        var trigger = new CheckBox { Content = $"写入后发送热键  {option.Hotkey}", IsChecked = false };
+        var hasHotkey = !string.IsNullOrWhiteSpace(option.Hotkey);
+        var trigger = new CheckBox
+        {
+            Content = hasHotkey ? $"写入后立即触发热键  {option.Hotkey}" : "无关联热键（仅写入数值）",
+            IsChecked = hasHotkey,
+            IsEnabled = hasHotkey
+        };
+
+        var labelLower = (option.RawLabel + " " + option.DisplayLabel).ToLowerInvariant();
+        var isDecimalOption = labelLower.Contains("multiplier") || labelLower.Contains("speed")
+            || labelLower.Contains("倍率") || labelLower.Contains("速度")
+            || (selected >= 0 && fields[selected].Value.Contains('.'));
+        decimal[] steps = isDecimalOption ? [-1m, -0.5m, -0.1m, 0.1m, 0.5m, 1m] : [-1000m, -100m, -10m, 10m, 100m, 1000m];
+        var shoulderStep = isDecimalOption ? 0.5m : 100m;
+
+        var replace = true;
+        void AdjustBy(decimal delta)
+        {
+            var current = TrainerValueEditor.TryExtractNumber(input.Text, out var parsed, out _) ? parsed : 0m;
+            var next = current + delta;
+            if (isDecimalOption && current >= 0m && next < 0m) next = 0m;
+            input.Text = next.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture);
+            replace = false;
+            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
+        }
+
+        // 手柄快捷步进条（支持方向键 + A，也支持任意位置按 LB / RB 快捷增减）
+        var stepBar = new Grid { ColumnSpacing = 5 };
+        for (var i = 0; i < steps.Length; i++)
+        {
+            stepBar.ColumnDefinitions.Add(new ColumnDefinition());
+            var delta = steps[i];
+            var stepBtn = new Button
+            {
+                Content = delta > 0 ? $"+{delta.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)}" : delta.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Height = 34,
+                Padding = new Thickness(2),
+                FontSize = 12,
+                CornerRadius = new CornerRadius(8)
+            };
+            stepBtn.Click += (_, _) => AdjustBy(delta);
+            Grid.SetColumn(stepBtn, i);
+            stepBar.Children.Add(stepBtn);
+        }
+
+        // 醒目的「写入并触发」主按钮：光标默认停在此按钮（已匹配时），按 LB/RB 调好数值后直接按 A 即可触发！
+        var applyBtn = new Button
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Height = 40,
+            CornerRadius = new CornerRadius(10),
+            Background = LauncherPageTheme.Accent,
+            Foreground = LauncherPageTheme.OnAccent,
+            BorderThickness = new Thickness(0),
+            FontWeight = FontWeights.SemiBold
+        };
+        void UpdateApplyButtonText()
+        {
+            applyBtn.Content = trigger.IsChecked == true && hasHotkey
+                ? $"写入数值并触发 {option.Hotkey}（按 A）"
+                : "确认写入数值（按 A）";
+        }
+        UpdateApplyButtonText();
+
         var pad = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
         for (var i = 0; i < 4; i++) pad.ColumnDefinitions.Add(new ColumnDefinition());
         for (var i = 0; i < 4; i++) pad.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        var replace = true;
         string[] keys = ["7", "8", "9", "⌫", "4", "5", "6", "清空", "1", "2", "3", "±", "0", "."];
         for (var i = 0; i < keys.Length; i++)
         {
             var key = keys[i];
             var button = new Button
             {
-                Content = key, HorizontalAlignment = HorizontalAlignment.Stretch, Height = 36,
+                Content = key, HorizontalAlignment = HorizontalAlignment.Stretch, Height = 34,
                 Padding = new Thickness(3), CornerRadius = new CornerRadius(8)
             };
             button.Click += (_, _) =>
@@ -757,28 +835,64 @@ public sealed partial class GameLibraryPage
             if (i == 12) Grid.SetColumnSpan(button, 3);
             pad.Children.Add(button);
         }
+
+        var shoulderHint = new TextBlock
+        {
+            Text = $"手柄快捷调值：LB -{shoulderStep.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)} / RB +{shoulderStep.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)} · 选中下方按钮按 A 或随时按 X 立即生效",
+            FontSize = 11,
+            Foreground = LauncherPageTheme.MutedInk,
+            TextWrapping = TextWrapping.Wrap
+        };
+
         var dialog = new ContentDialog
         {
             Title = CreateDialogHeader("编辑数值", option.DisplayLabel, "\uE70F"),
             Content = new StackPanel
             {
                 Spacing = 8, MinWidth = DialogContentWidth,
-                Children = { picker, input, pad, trigger }
+                Children = { picker, input, stepBar, applyBtn, pad, trigger, shoulderHint }
             },
             PrimaryButtonText = "写入", CloseButtonText = "取消"
         };
-        void Validate() => dialog.IsPrimaryButtonEnabled = picker.SelectedIndex >= 0 && TrainerValueEditor.TryNumber(input.Text, out _);
+        applyBtn.Click += (_, _) => ConfirmDialogPrimary(dialog);
+        trigger.Checked += (_, _) => UpdateApplyButtonText();
+        trigger.Unchecked += (_, _) => UpdateApplyButtonText();
+        void Validate()
+        {
+            var ok = picker.SelectedIndex >= 0 && TrainerValueEditor.TryNumber(input.Text, out _);
+            dialog.IsPrimaryButtonEnabled = ok;
+            applyBtn.IsEnabled = ok;
+        }
         input.TextChanged += (_, _) => { if (input.FocusState != FocusState.Unfocused) replace = false; Validate(); };
         input.GotFocus += (_, _) => input.SelectAll();
         picker.SelectionChanged += (_, _) =>
         {
-            input.Text = picker.SelectedIndex < 0 ? "" : fields[picker.SelectedIndex].Value;
+            input.Text = picker.SelectedIndex < 0 ? "" : InitialNumberText(fields[picker.SelectedIndex].Value);
             replace = true;
             Validate();
         };
         Validate();
+
+        _dialogPreferredInitialControl = selected >= 0 && applyBtn.IsEnabled ? applyBtn : picker;
+        _dialogExtraGamepadHandler = buttons =>
+        {
+            if (buttons.HasFlag(GamepadButtons.LeftShoulder))
+            {
+                AdjustBy(-shoulderStep);
+                return true;
+            }
+            if (buttons.HasFlag(GamepadButtons.RightShoulder))
+            {
+                AdjustBy(shoulderStep);
+                return true;
+            }
+            return false;
+        };
+
         if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary || picker.SelectedIndex < 0
-            || !TrainerValueEditor.TryNumber(input.Text, out var value) || !IsLoaded || _game?.Id != game.Id) return false;
+            || !TrainerValueEditor.TryNumber(input.Text, out var value) || !IsLoaded || _game?.Id != game.Id)
+            return (false, null);
+
         var field = fields[picker.SelectedIndex];
         await Task.Run(() =>
         {
@@ -786,8 +900,12 @@ public sealed partial class GameLibraryPage
                 throw new InvalidOperationException("修改器已退出，请重新启动");
             TrainerWindowHost.Values(pid, field.Id, value);
         });
+        if (trigger.IsChecked == true && hasHotkey)
+            return (true, $"{option.DisplayLabel} 已写入 {value} 并触发 {option.Hotkey}");
+
+        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
         SetTrainerBanner($"{option.DisplayLabel} 已写入 {value}");
-        return trigger.IsChecked == true;
+        return (false, null);
     }
 
     private bool _trainerOptionPending;
@@ -812,10 +930,13 @@ public sealed partial class GameLibraryPage
                 return;
             }
 
+            string? editBanner = null;
             if (option.IsValueEdit)
             {
                 if (pids.Count != 1) throw new InvalidOperationException("检测到多个修改器实例，请只保留一个");
-                if (!await EditTrainerValueAsync(game, record, option, pids.Single())) return;
+                var editResult = await EditTrainerValueAsync(game, record, option, pids.Single());
+                if (!editResult.SendHotkey) return;
+                editBanner = editResult.CustomBanner;
             }
             if (!IsLoaded || _game?.Id != game.Id || App.Main?.IsCurrentPage(this) != true) return;
             var sent = await GameLibraryTrainerService.SendHotkeyAsync(option.Hotkey);
@@ -830,7 +951,7 @@ public sealed partial class GameLibraryPage
             if (option.IsValueEdit)
             {
                 applyVisual(false, true);
-                SetTrainerBanner($"已发送 {option.Hotkey} · {option.DisplayLabel}");
+                SetTrainerBanner(editBanner ?? $"已发送 {option.Hotkey} · {option.DisplayLabel}");
                 _ = Task.Delay(1100).ContinueWith(_ => DispatcherQueue.TryEnqueue(() => applyVisual(false, false)));
             }
             else

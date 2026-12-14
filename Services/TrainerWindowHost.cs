@@ -34,7 +34,19 @@ internal static class TrainerWindowHost
             }
             Thread.MemoryBarrier();
             var length = view.ReadInt32(40);
-            if (length <= 0 || length > MapSize - 44) throw new IOException("修改器未确认数值，请重新读取");
+            if (length < 0)
+            {
+                var errLen = Math.Min(-length, MapSize - 44);
+                if (errLen > 1)
+                {
+                    var errBytes = new byte[errLen];
+                    view.ReadArray(44, errBytes, 0, errLen);
+                    var msg = System.Text.Encoding.UTF8.GetString(errBytes).Trim();
+                    if (msg.Length > 0) throw new InvalidOperationException(msg);
+                }
+                throw new IOException("修改器未确认数值，请重新读取");
+            }
+            if (length == 0 || length > MapSize - 44) throw new IOException("修改器未确认数值，请重新读取");
             var bytes = new byte[length];
             view.ReadArray(44, bytes, 0, length);
             return JsonSerializer.Deserialize<TrainerValueEditor.Field[]>(bytes) ?? [];
@@ -61,7 +73,17 @@ internal static class TrainerWindowHost
         }
         catch (Exception error)
         {
-            view.Write(40, -1);
+            var errBytes = System.Text.Encoding.UTF8.GetBytes(error.Message ?? "操作失败");
+            var writeLen = Math.Min(errBytes.Length, MapSize - 44);
+            if (writeLen > 1)
+            {
+                view.WriteArray(44, errBytes, 0, writeLen);
+                view.Write(40, -writeLen);
+            }
+            else
+            {
+                view.Write(40, -1);
+            }
             DebugLog.Write("[修改器] 数值操作失败：" + error.Message);
         }
         Thread.MemoryBarrier();

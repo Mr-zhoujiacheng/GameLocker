@@ -647,6 +647,9 @@ public sealed partial class GameLibraryPage
         }
     }
 
+    private Control? _dialogPreferredInitialControl;
+    private Func<GamepadButtons, bool>? _dialogExtraGamepadHandler;
+
     private void OnThemedDialogOpened(ContentDialog sender, ContentDialogOpenedEventArgs args)
     {
         sender.Opened -= OnThemedDialogOpened;
@@ -662,10 +665,15 @@ public sealed partial class GameLibraryPage
                 _dialogGlow?.SetPageStyle(SettingsService.Current.TileTheme);
             }
 
-            // 弹窗打开后自动把手柄选中光标落到首个可用内容控件
+            // 弹窗打开后自动把手柄选中光标落到优先控件或首个可用内容控件
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
                 if (!ReferenceEquals(_dialog, sender) || _dialogBackgroundHost is null) return;
+                if (_dialogPreferredInitialControl is { IsLoaded: true, IsEnabled: true, Visibility: Visibility.Visible } preferred)
+                {
+                    SetDialogCursor(preferred, scrollIntoView: false);
+                    return;
+                }
                 if (FocusManager.GetFocusedElement(XamlRoot) is Control focused
                     && !ReferenceEquals(focused, sender)
                     && focused.Name is not ("CloseButton" or "SecondaryButton" or "PrimaryButton")
@@ -696,6 +704,8 @@ public sealed partial class GameLibraryPage
         }
         RestoreDialogCursorVisual();
         _dialogCursor = null;
+        _dialogPreferredInitialControl = null;
+        _dialogExtraGamepadHandler = null;
         _dialogGlow?.Hide();
         _dialogGlow = null;
         _dialogBackgroundHost = null;
@@ -775,6 +785,9 @@ public sealed partial class GameLibraryPage
             HandleOpenComboGamepad(openCombo, buttons, inDialog: true);
             return;
         }
+
+        if (_dialogExtraGamepadHandler?.Invoke(buttons) == true)
+            return;
 
         // X 键：在带主确认按钮的弹窗中直接快捷触发主操作（如「添加所选」「保存」「应用」「还原」）
         if (buttons.HasFlag(GamepadButtons.X))

@@ -352,7 +352,7 @@
                     <Border x:Name="PauseCard" Grid.Row="0" Grid.Column="1" Style="{StaticResource SectionCardStyle}" Padding="8,7">
                         <Button x:Name="PauseRow" Style="{StaticResource InlineRowButtonStyle}" MinHeight="38"
                                 Click="OnPauseRowClick" AutomationProperties.Name="游戏暂停"
-                                ToolTipService.ToolTip="呼出主页或卡包时暂停游戏，点击「恢复游戏」后继续。仅建议离线单机使用。">
+                                ToolTipService.ToolTip="单机游戏呼出时自动暂停；识别到联网或反作弊游戏时保持运行，仅聚焦到面板。">
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>

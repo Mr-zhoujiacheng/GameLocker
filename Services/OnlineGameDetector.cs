@@ -1,0 +1,342 @@
+using System.Diagnostics;
+using System.Net;
+using System.Runtime.InteropServices;
+
+namespace GameLocker.Services;
+
+/// <summary>
+/// 识别运行中的游戏是离线单机还是联网/反作弊游戏：
+/// 1) 知名联网/服务型/竞技网游特征（可执行文件名、目录名、游戏名称）；
+/// 2) 活跃反作弊保护（ACE / EasyAntiCheat / BattlEye / Vanguard / HoYoKProtect / GameGuard 等）；
+/// 3) 游戏库元数据中的大型多人在线/网游分类；
+/// 4) 进程当前持有的非 80/443 公网 ESTABLISHED TCP 游戏服连接（基于 iphlpapi，无需管理员权限）。
+/// </summary>
+internal static class OnlineGameDetector
+{
+    internal readonly record struct DetectionResult(bool IsOnline, string? Reason);
+
+    // 知名全程联网/多人竞技/MMO/二游服务型可执行文件（去扩展名小写）
+    private static readonly HashSet<string> KnownOnlineExecutables = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // 国产热门二游 / 网游 / 竞技
+        "yuanshen", "genshinimpact", "starrail", "zenlesszonezero", "bh3",
+        "x6game", "x6game-win64-shipping", // 无限暖暖
+        "narakabladepoint", "naraka", // 永劫无间
+        "deltaforceclient-win64-shipping", "df_launcher", // 三角洲行动
+        "arenabreakout", "uagame", // 暗区突围
+        "qrsl", // 幻塔
+        "jx3client", "jx3clientx64", // 剑网3
+        "nsh", // 逆水寒
+        "wuxia_client", // 天涯明月刀
+        "yysls", // 燕云十六声
+        "dnf", "crossfire", "league of legends", "valorant-win64-shipping", "valorant",
+        "tslgame", // PUBG
+        "lostark", "snowbreak", "game-win64-shipping",
+        "gf2_exilium", // 少前2
+        // 全球热门竞技 / MMO / 服务型网游
+        "cs2", "csgo", "dota2", "r5apex", "r5apex_dx12",
+        "fortniteclient-win64-shipping", "overwatch", "cod", "rainbowsix", "rainbowsix_vulkan",
+        "rocketleague", "warframe.x64", "warframe", "destiny2",
+        "wow", "wowclassic", "ffxiv_dx11", "ffxiv", "gw2-64",
+        "escapefromtarkov", "deadbydaylight-win64-shipping", "helldivers2",
+        "pathofexile", "pathofexile_x64", "pathofexilesteam", "pathofexile2", "pathofexile2steam",
+        "diablo iv", "bf2042", "bfv", "bf1", "robloxplayerbeta",
+        "fallguys_client_game", "tf_win64", "sotgame", "marvel-win64-shipping",
+        "discovery", "rustclient", "aces", "worldoftanks", "worldofwarships",
+        "pubg", "hearthstone", "heroesofthestorm_x64", "diablo iii64",
+        "blackdesert64", "eso64", "newworld", "throneandliberty", "oncehuman"
+    };
+
+    // 仅在目录名/标题中精确命中已知全程联网游戏（解决 Client-Win64-Shipping 等通用名，如鸣潮）
+    private static readonly string[] KnownOnlineTitleTokens =
+    [
+        "wuthering waves", "鸣潮", "genshin impact", "原神",
+        "honkai: star rail", "honkai star rail", "崩坏：星穹铁道", "星穹铁道",
+        "zenless zone zero", "绝区零", "honkai impact 3", "崩坏3",
+        "infinity nikki", "无限暖暖", "naraka", "永劫无间",
+        "valorant", "无畏契约", "league of legends", "英雄联盟",
+        "counter-strike 2", "dota 2", "apex legends", "overwatch", "守望先锋",
+        "world of warcraft", "魔兽世界", "final fantasy xiv", "最终幻想14",
+        "delta force", "三角洲行动", "arena breakout", "暗区突围",
+        "where winds meet", "燕云十六声", "once human", "七日世界",
+        "marvel rivals", "漫威争锋", "helldivers 2", "绝地潜兵",
+        "path of exile", "流放之路", "diablo iv", "暗黑破坏神",
+        "destiny 2", "命运2", "warframe", "星际战甲", "escape from tarkov", "逃离塔科夫",
+        "pubg", "绝地求生", "fortnite", "堡垒之夜", "dead by daylight", "黎明杀机",
+        "sea of thieves", "盗贼之海", "lost ark", "命运方舟", "snowbreak", "尘白禁区"
+    ];
+
+    // 仅强在线/内核反作弊目录标记（发现即代表反作弊联网保护）
+    private static readonly string[] AlwaysOnlineAntiCheatMarkers =
+    [
+        "AntiCheatExpert", "ACE-BASE", "HoYoKProtect", "mhyprot2.sys", "mhyprot3.sys",
+        "GameGuard", "XIGNCODE", "NeacProtect", "BlackCipher"
+    ];
+
+    // 常见多游戏共用的反作弊（需同时确认反作弊进程/服务处于运行状态，避免误伤离线单机版如离线艾尔登法环）
+    private static readonly (string FolderMarker, string[] RunningProcesses)[] ActiveAntiCheatPairs =
+    [
+        ("EasyAntiCheat", ["EasyAntiCheat", "EasyAntiCheat_EOS"]),
+        ("EasyAntiCheat_EOS", ["EasyAntiCheat", "EasyAntiCheat_EOS"]),
+        ("BattlEye", ["BEService", "BEDaisy", "BEClient", "BEClient_x64"]),
+        ("AntiCheatExpert", ["SGuard64", "SGuardSvc64", "ACE-Tray"])
+    ];
+
+    private static readonly string[] OnlineGenreKeywords =
+    [
+        "大型多人在线", "massively multiplayer", "mmorpg", "mmo", "网络游戏", "多人在线竞技", "moba"
+    ];
+
+    internal static DetectionResult Detect(
+        int pid,
+        string? exePath,
+        string? gameName = null,
+        string? installDirectory = null,
+        string? genre = null)
+    {
+        var known = DetectByStaticHints(exePath, gameName, installDirectory, genre);
+        if (known.IsOnline) return known;
+
+        if (HasActiveAntiCheat(exePath, installDirectory))
+            return new(true, "检测到活跃反作弊保护");
+
+        if (pid > 4 && HasActiveGameServerTcpConnection(pid))
+            return new(true, "检测到实时游戏服务器连接");
+
+        return new(false, null);
+    }
+
+    internal static DetectionResult DetectByStaticHints(
+        string? exePath,
+        string? gameName = null,
+        string? installDirectory = null,
+        string? genre = null)
+    {
+        if (!string.IsNullOrWhiteSpace(exePath))
+        {
+            var stem = Path.GetFileNameWithoutExtension(exePath).Trim();
+            if (stem.Length > 0 && KnownOnlineExecutables.Contains(stem))
+                return new(true, $"已知联网游戏程序（{stem}）");
+        }
+
+        foreach (var text in new[] { gameName, installDirectory, exePath })
+        {
+            if (string.IsNullOrWhiteSpace(text)) continue;
+            foreach (var token in KnownOnlineTitleTokens)
+            {
+                if (text.Contains(token, StringComparison.OrdinalIgnoreCase))
+                    return new(true, $"已知联网游戏（{token}）");
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(genre))
+        {
+            foreach (var kw in OnlineGenreKeywords)
+            {
+                if (genre.Contains(kw, StringComparison.OrdinalIgnoreCase))
+                    return new(true, $"多人在线游戏分类（{kw}）");
+            }
+        }
+
+        return new(false, null);
+    }
+
+    private static bool HasActiveAntiCheat(string? exePath, string? installDirectory)
+    {
+        var roots = new List<string>();
+        if (!string.IsNullOrWhiteSpace(installDirectory) && Directory.Exists(installDirectory))
+            roots.Add(installDirectory);
+        if (!string.IsNullOrWhiteSpace(exePath))
+        {
+            var dir = Path.GetDirectoryName(exePath);
+            for (var i = 0; i < 4 && !string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir); i++)
+            {
+                if (!roots.Contains(dir, StringComparer.OrdinalIgnoreCase))
+                    roots.Add(dir);
+                dir = Path.GetDirectoryName(dir);
+            }
+        }
+
+        foreach (var dir in roots)
+        {
+            foreach (var marker in AlwaysOnlineAntiCheatMarkers)
+            {
+                try
+                {
+                    var probe = Path.Combine(dir, marker);
+                    if (Directory.Exists(probe) || File.Exists(probe))
+                        return true;
+                }
+                catch { }
+            }
+        }
+
+        // 若存在 EAC / BattlEye / ACE 目录，同时核查反作弊进程确实在运行
+        foreach (var (folder, procs) in ActiveAntiCheatPairs)
+        {
+            var hasFolder = false;
+            foreach (var dir in roots)
+            {
+                try
+                {
+                    if (Directory.Exists(Path.Combine(dir, folder)))
+                    {
+                        hasFolder = true;
+                        break;
+                    }
+                }
+                catch { }
+            }
+            if (!hasFolder) continue;
+            foreach (var procName in procs)
+            {
+                try
+                {
+                    var found = Process.GetProcessesByName(procName);
+                    var running = found.Length > 0;
+                    foreach (var p in found) p.Dispose();
+                    if (running) return true;
+                }
+                catch { }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 检测进程是否持有连接到公网 IP、且远端端口非 80/443（排除普通遥测/登录/DRM HTTPS）的 ESTABLISHED TCP 长连接。
+    /// </summary>
+    internal static bool HasActiveGameServerTcpConnection(int pid)
+    {
+        if (pid <= 4) return false;
+        return HasExternalGameTcpV4(pid) || HasExternalGameTcpV6(pid);
+    }
+
+    private static bool HasExternalGameTcpV4(int pid)
+    {
+        try
+        {
+            uint size = 0;
+            GetExtendedTcpTable(IntPtr.Zero, ref size, false, AF_INET, TCP_TABLE_OWNER_PID_CONNECTIONS, 0);
+            if (size == 0 || size > 4 * 1024 * 1024) return false;
+            var buf = Marshal.AllocHGlobal((int)size);
+            try
+            {
+                if (GetExtendedTcpTable(buf, ref size, false, AF_INET, TCP_TABLE_OWNER_PID_CONNECTIONS, 0) != 0)
+                    return false;
+                var count = Marshal.ReadInt32(buf);
+                var rowSize = Marshal.SizeOf<MibTcpRowOwnerPid>();
+                var offset = 4;
+                for (var i = 0; i < count && offset + rowSize <= size; i++, offset += rowSize)
+                {
+                    var row = Marshal.PtrToStructure<MibTcpRowOwnerPid>(buf + offset);
+                    if ((int)row.OwningPid != pid || row.State != MIB_TCP_STATE_ESTAB) continue;
+                    var remotePort = NetworkToHostPort(row.RemotePort);
+                    if (IsGameServerPort(remotePort) && IsExternalIpv4(row.RemoteAddr))
+                        return true;
+                }
+            }
+            finally { Marshal.FreeHGlobal(buf); }
+        }
+        catch { }
+        return false;
+    }
+
+    private static bool HasExternalGameTcpV6(int pid)
+    {
+        try
+        {
+            uint size = 0;
+            GetExtendedTcpTable(IntPtr.Zero, ref size, false, AF_INET6, TCP_TABLE_OWNER_PID_CONNECTIONS, 0);
+            if (size == 0 || size > 4 * 1024 * 1024) return false;
+            var buf = Marshal.AllocHGlobal((int)size);
+            try
+            {
+                if (GetExtendedTcpTable(buf, ref size, false, AF_INET6, TCP_TABLE_OWNER_PID_CONNECTIONS, 0) != 0)
+                    return false;
+                var count = Marshal.ReadInt32(buf);
+                var rowSize = Marshal.SizeOf<MibTcp6RowOwnerPid>();
+                var offset = 4;
+                for (var i = 0; i < count && offset + rowSize <= size; i++, offset += rowSize)
+                {
+                    var row = Marshal.PtrToStructure<MibTcp6RowOwnerPid>(buf + offset);
+                    if ((int)row.OwningPid != pid || row.State != MIB_TCP_STATE_ESTAB) continue;
+                    var remotePort = NetworkToHostPort(row.RemotePort);
+                    if (IsGameServerPort(remotePort) && IsExternalIpv6(row.RemoteAddr))
+                        return true;
+                }
+            }
+            finally { Marshal.FreeHGlobal(buf); }
+        }
+        catch { }
+        return false;
+    }
+
+    internal static bool IsGameServerPort(int port) =>
+        port > 0 && port != 80 && port != 443 && port != 53;
+
+    internal static bool IsExternalIpv4(uint addr)
+    {
+        if (addr == 0) return false;
+        var b0 = addr & 0xFF;
+        var b1 = (addr >> 8) & 0xFF;
+        if (b0 == 127 || b0 == 0) return false; // loopback / unspecified
+        if (b0 == 169 && b1 == 254) return false; // link-local
+        // 注：保留局域网联机（10.x / 192.168.x / 172.16-31.x）也视为联机状态，仅排除本机环回与链路本地
+        return true;
+    }
+
+    private static bool IsExternalIpv6(byte[]? addr)
+    {
+        if (addr is null || addr.Length != 16) return false;
+        var ip = new IPAddress(addr);
+        if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.IPv6None) || ip.Equals(IPAddress.IPv6Any) || ip.IsIPv6LinkLocal)
+            return false;
+        if (ip.IsIPv4MappedToIPv6)
+        {
+            var v4 = ip.MapToIPv4().GetAddressBytes();
+            var packed = (uint)(v4[0] | (v4[1] << 8) | (v4[2] << 16) | (v4[3] << 24));
+            return IsExternalIpv4(packed);
+        }
+        return true;
+    }
+
+    private static int NetworkToHostPort(uint raw) =>
+        (int)(((raw & 0xFF) << 8) | ((raw >> 8) & 0xFF));
+
+    private const int AF_INET = 2;
+    private const int AF_INET6 = 23;
+    private const int TCP_TABLE_OWNER_PID_CONNECTIONS = 4;
+    private const uint MIB_TCP_STATE_ESTAB = 5;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MibTcpRowOwnerPid
+    {
+        public uint State;
+        public uint LocalAddr;
+        public uint LocalPort;
+        public uint RemoteAddr;
+        public uint RemotePort;
+        public uint OwningPid;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MibTcp6RowOwnerPid
+    {
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 16)]
+        public byte[] LocalAddr;
+        public uint LocalScopeId;
+        public uint LocalPort;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 16)]
+        public byte[] RemoteAddr;
+        public uint RemoteScopeId;
+        public uint RemotePort;
+        public uint State;
+        public uint OwningPid;
+    }
+
+    [DllImport("iphlpapi.dll", SetLastError = true)]
+    private static extern uint GetExtendedTcpTable(
+        IntPtr pTcpTable, ref uint pdwSize, bool bOrder, int ulAf, int tableClass, uint reserved);
+}

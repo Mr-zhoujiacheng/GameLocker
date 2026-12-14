@@ -252,6 +252,27 @@ Check(HandheldButtonService.ParseHidReport(0x2F24, 0x0135, 0xFFA0, [0x02, 0x00, 
 Check(HandheldButtonService.Describe(HandheldButtonService.MsiClawLeftId) == "MSI Claw 左键"
     && HandheldButtonService.Describe(HandheldButtonService.MsiClawRightId) == "MSI Claw 右键", "describe MSI Claw left and right buttons");
 
+// 多品牌原厂覆盖层屏蔽器（ROG / 一号本 / 拯救者 / AYANEO / GPD / GameBar）
+Check(HandheldOemGuard.IsOemSurface(@"C:\Program Files\ASUS\ArmouryCrateSE.exe", "Armoury Crate SE"), "recognize ROG Armoury Crate SE");
+Check(HandheldOemGuard.IsOemSurface(@"C:\Program Files\OneXConsole\OneXConsole.exe", "OneXConsole"), "recognize OneXPlayer OneXConsole");
+Check(HandheldOemGuard.IsOemSurface(@"C:\Program Files\Lenovo\LegionSpace.exe", "Legion Space"), "recognize Lenovo Legion Space");
+Check(HandheldOemGuard.IsOemSurface(@"C:\Program Files\AYASpace\AYASpace2.exe", "AYASpace"), "recognize AYANEO AYASpace");
+Check(HandheldOemGuard.IsOemSurface(@"C:\Program Files\GPD\MotionAssistant.exe", "MotionAssistant"), "recognize GPD MotionAssistant");
+Check(!HandheldOemGuard.IsOemSurface(@"D:\Games\Wuthering Waves\Client-Win64-Shipping.exe", "Wuthering Waves"), "never treat games as OEM panels");
+Check(!HandheldOemGuard.IsOemSurface(@"C:\Windows\System32\GameBar.exe", "Game Bar", includeGameBar: false)
+    && HandheldOemGuard.IsOemSurface(@"C:\Windows\System32\GameBar.exe", "Game Bar", includeGameBar: true),
+    "Game Bar is only suppressed when Win+G is bound");
+var oemSuppressed = 0;
+var oemGuard = new HandheldOemGuard(
+    (hwnd, _, _) => hwnd is 501 or 502,
+    (hwnd, _) => { oemSuppressed++; return true; });
+oemGuard.Observe(501, foreground: true, now: 1000);
+oemGuard.Begin(501, now: 2000); // 501 已打开 >500ms，不能误收起
+oemGuard.Observe(501, foreground: true, now: 2050);
+Check(oemSuppressed == 0, "OEM guard preserves already-open OEM panel");
+oemGuard.Observe(502, foreground: true, now: 2100); // 按键后新弹出的原厂面板立即收起
+Check(oemSuppressed == 1, "OEM guard suppresses newly popped OEM overlay after button press");
+
 internal sealed class FakeMsiPackage : IMsiPackageControl
 {
     public bool Active { get; set; }

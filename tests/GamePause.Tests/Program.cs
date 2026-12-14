@@ -277,6 +277,39 @@ try
     panel.ResumePausedGame(panel.Overlay!);
     Check(panel.Overlay is null && !panel.Routing && SettingsService.Current.PauseGameOnSummon,
         "resume action also dismisses the card without changing the global option");
+    // 联网游戏自动识别：单机游戏暂停，联网游戏不挂起进程、仅聚焦到面板并在退回时还焦点
+    Check(OnlineGameDetector.DetectByStaticHints(@"D:\Games\Genshin Impact\YuanShen.exe").IsOnline, "detect Genshin Impact as online game");
+    Check(OnlineGameDetector.DetectByStaticHints(@"D:\Games\Wuthering Waves\Wuthering Waves Game\Client\Binaries\Win64\Client-Win64-Shipping.exe").IsOnline,
+        "detect Wuthering Waves as online game");
+    Check(OnlineGameDetector.DetectByStaticHints(@"C:\Steam\steamapps\common\Counter-Strike Global Offensive\game\bin\win64\cs2.exe").IsOnline,
+        "detect CS2 as online game");
+    Check(OnlineGameDetector.DetectByStaticHints(@"D:\Games\CustomMMO\Game.exe", "Custom MMO", null, "角色扮演, 大型多人在线").IsOnline,
+        "detect MMO genre metadata as online game");
+    Check(!OnlineGameDetector.DetectByStaticHints(@"D:\Games\Black Myth Wukong\b1\Binaries\Win64\b1-Win64-Shipping.exe", "黑神话：悟空", null, "动作, 角色扮演").IsOnline,
+        "keep Black Myth Wukong as single-player game");
+    Check(!OnlineGameDetector.DetectByStaticHints(@"D:\Games\Cyberpunk 2077\bin\x64\Cyberpunk2077.exe", "赛博朋克 2077").IsOnline,
+        "keep Cyberpunk 2077 as single-player game");
+    Check(OnlineGameDetector.IsGameServerPort(22101) && !OnlineGameDetector.IsGameServerPort(443) && !OnlineGameDetector.IsGameServerPort(80),
+        "distinguish game server ports from HTTP/HTTPS");
+    Check(!OnlineGameDetector.IsExternalIpv4(0x0100007Fu) && OnlineGameDetector.IsExternalIpv4(0x08080808u),
+        "exclude loopback IPv4 and accept external server IPv4");
+
+    var savedTarget = GameLibrarySessions.Target;
+    FloatingToastService.LastInfo = null;
+    GameLibrarySessions.Target = savedTarget! with { IsOnline = true, OnlineReason = "已知联网游戏（鸣潮）" };
+    panel.Focus(false);
+    panel.Open(library: true);
+    panel.Focus(true);
+    Check(ForegroundWatcherService.AutomaticPause is null && panel.Overlay is null && panel.Routing
+        && FloatingToastService.LastInfo?.Contains("联网游戏") == true,
+        "online game skips process suspend and focuses panel instead");
+    child.StandardInput.WriteLine("ping");
+    Check(await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3)) == "pong",
+        "online game stays live and responsive while panel is focused");
+    Check(panel.SwipeBackCard() && !panel.CardShown && panel.ReturnedFocus == window,
+        "dismissing card pack returns focus to online game");
+    GameLibrarySessions.Target = savedTarget;
+
     panel.Focus(false);
     panel.Open();
     panel.Focus(true);

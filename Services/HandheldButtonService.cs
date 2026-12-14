@@ -56,6 +56,8 @@ internal sealed class HandheldButtonService : IDisposable
     private readonly object _gate = new();
     private readonly Dictionary<string, long> _debounce = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<nint, DeviceState> _devices = [];
+    private readonly HashSet<(uint Vid, uint Pid, ushort Page)> _boundEndpoints = [];
+    private readonly HashSet<string> _boundIds = new(StringComparer.OrdinalIgnoreCase);
     private volatile bool _running;
     private volatile bool _disposed;
     private volatile bool _wantsActive;
@@ -192,13 +194,31 @@ internal sealed class HandheldButtonService : IDisposable
     }
 
     /// <summary>根据当前绑定状态同步监听生命周期（未绑定且未录制时不占用后台线程）。</summary>
-    internal void Sync(bool needHid, bool needMsiWmi)
+    internal void Sync(bool needHid, bool needMsiWmi, IEnumerable<string>? boundIds = null)
     {
         if (_disposed) return;
         lock (_gate)
         {
             _wantsActive = needHid;
             _wantsMsiWmi = needMsiWmi;
+            _boundIds.Clear();
+            _boundEndpoints.Clear();
+            if (boundIds is not null)
+            {
+                foreach (var id in boundIds)
+                {
+                    if (string.IsNullOrWhiteSpace(id)) continue;
+                    _boundIds.Add(id);
+                    if (TryParseHidId(id, out var vid, out var pid, out var page, out _))
+                        _boundEndpoints.Add((vid, pid, page));
+                }
+            }
+            // 已绑定的设备端点取消静音，避免游戏中手柄/陀螺仪流量误触发降噪后永久失效
+            foreach (var dev in _devices.Values)
+            {
+                if (_boundEndpoints.Contains((dev.VendorId, dev.ProductId, dev.UsagePage)))
+                    dev.Noisy = false;
+            }
             UpdateWorkersLocked();
         }
     }
@@ -210,6 +230,11 @@ internal sealed class HandheldButtonService : IDisposable
         lock (_gate)
         {
             _captureCallback = onCaptured;
+            foreach (var dev in _devices.Values)
+            {
+                dev.Noisy = false;
+                dev.WindowCount = 0;
+            }
             UpdateWorkersLocked();
         }
     }
@@ -422,10 +447,9 @@ internal sealed class HandheldButtonService : IDisposable
             var dataOffset = (int)headerSize + 8;
             if (dataOffset + dwSizeHid > (int)size) return;
 
-            var report = new byte[dwSizeHid];
-            Marshal.Copy(buf + dataOffset, report, 0, dwSizeHid);
-
             DeviceState? state;
+            bool isBoundEndpoint;
+            bool isCapturing;
             lock (_gate)
             {
                 if (!_devices.TryGetValue(header.hDevice, out state))
@@ -435,28 +459,37 @@ internal sealed class HandheldButtonService : IDisposable
                     state = new DeviceState { VendorId = vid, ProductId = pid, UsagePage = page, Usage = usage };
                     _devices[header.hDevice] = state;
                 }
+                isBoundEndpoint = _boundEndpoints.Contains((state.VendorId, state.ProductId, state.UsagePage));
+                isCapturing = _captureCallback is not null;
             }
 
-            if (state.Noisy) return;
+            if (!isBoundEndpoint && state.Noisy) return;
             var now = Environment.TickCount64;
-            if (state.UsagePage != PageAsusVendor && state.UsagePage != PageConsumer)
+            if (!isBoundEndpoint && state.UsagePage != PageAsusVendor && state.UsagePage != PageConsumer)
             {
-                // 持续高频上报的遥测/陀螺仪/电量 HID 通道自动屏蔽，避免误触发
+                // 持续高频上报的遥测/陀螺仪/电量 HID 通道自动屏蔽，避免误触发（绝不屏蔽已绑定的按键端点）
                 if (now - state.WindowStartMs > 1000)
                 {
                     state.WindowStartMs = now;
                     state.WindowCount = 1;
                 }
-                else if (++state.WindowCount > 8)
+                else if (++state.WindowCount > (isCapturing ? 25 : 40))
                 {
                     state.Noisy = true;
                     return;
                 }
             }
 
-            var id = ParseHidReport(state.VendorId, state.ProductId, state.UsagePage, report, state.LastPayload);
-            state.LastPayload = report;
-            if (id is not null) EmitButton(id, now);
+            // 游戏中高负载时单个 WM_INPUT 可能批量包含多条 HID 报告（dwCount > 1），逐条解析避免丢键
+            var maxCount = Math.Min(dwCount, ((int)size - dataOffset) / dwSizeHid);
+            var report = new byte[dwSizeHid];
+            for (var r = 0; r < maxCount; r++)
+            {
+                Marshal.Copy(buf + dataOffset + r * dwSizeHid, report, 0, dwSizeHid);
+                var id = ParseHidReport(state.VendorId, state.ProductId, state.UsagePage, report, state.LastPayload);
+                state.LastPayload = (byte[])report.Clone();
+                if (id is not null) EmitButton(id, now);
+            }
         }
         finally { Marshal.FreeHGlobal(buf); }
     }

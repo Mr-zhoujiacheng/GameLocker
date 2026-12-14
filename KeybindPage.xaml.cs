@@ -448,6 +448,7 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
     {
         if (!IsCapturing || !HandheldButtonService.IsValidId(id)) return;
         IsCapturing = false;
+        App.Main?.KeyboardHook.ArmOemGuard(0);
         App.Main?.KeyboardHook.EndCapture();
         App.Main?.HandheldButtons.EndCapture();
         App.Main?.KeyboardHook.SetSuspended(false);

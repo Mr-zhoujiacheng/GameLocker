@@ -84,20 +84,21 @@ public sealed partial class MainWindow
 
     private bool SyncPauseOverlay(AutomaticGamePause pause, bool activate = false)
     {
+        var alreadyDisplayed = _displayedPause == pause;
         try
         {
             GetWindowThreadProcessId(pause.Window, out var owner);
             if (owner != pause.Pid) return false;
-            // 切窗可能让全屏游戏临时最小化。窗口仍属于原进程时保留暂停，恢复显示后再铺回遮罩。
-            if (_displayedPause == pause && (!IsWindowVisibleForLaunch(pause.Window) || IsIconic(pause.Window)))
+            // 切窗或 UAC 安全桌面切换可能让全屏游戏临时最小化或不可见。窗口仍属于原进程时保留暂停，恢复显示后再铺回遮罩。
+            if (alreadyDisplayed && (!IsWindowVisibleForLaunch(pause.Window) || IsIconic(pause.Window)))
             {
                 if (IsWindowVisibleForLaunch(_pauseOverlayHwnd)) _pauseOverlay?.AppWindow.Hide();
                 return true;
             }
-            if (!GetWindowRect(pause.Window, out var bounds)) return false;
+            if (!GetWindowRect(pause.Window, out var bounds)) return alreadyDisplayed;
             var width = bounds.Right - bounds.Left;
             var height = bounds.Bottom - bounds.Top;
-            if (width <= 0 || height <= 0) return false;
+            if (width <= 0 || height <= 0) return alreadyDisplayed;
             EnsurePauseOverlay();
             var handle = _pauseOverlayHwnd;
             // 卡包显示时遮罩不抢焦点，收起后遮罩可以独立接收点击。
@@ -105,7 +106,7 @@ public sealed partial class MainWindow
             var ex = GetWindowLongPtr(handle, GWL_EXSTYLE).ToInt64();
             var style = (_shown ? ex | noActivate : ex & ~noActivate) | WS_EX_LAYERED;
             if (style != ex) SetWindowLongPtr(handle, GWL_EXSTYLE, (nint)style);
-            if (_displayedPause != pause)
+            if (!alreadyDisplayed)
             {
                 if (!SetLayeredWindowAttributes(handle, 0, 205, LWA_ALPHA)) return false;
                 _displayedPause = pause;
@@ -114,27 +115,37 @@ public sealed partial class MainWindow
 
             // 卡包占用前台时遮罩紧贴其后，独立暂停时由遮罩接收恢复操作。
             var foreground = GetForegroundWindow();
-            var behindPanel = _shown && (foreground == _hwnd || foreground == handle || foreground == pause.Window);
+            GetWindowThreadProcessId(foreground, out var fgPid);
+            var fgIsSelfOrTrainer = fgPid == (uint)Environment.ProcessId
+                || (fgPid != 0 && CardTrainerSession.OwnsWindow((int)fgPid));
+            var behindPanel = _shown && (foreground == _hwnd || foreground == handle || foreground == pause.Window || fgIsSelfOrTrainer);
             var after = behindPanel ? _hwnd : HWND_TOPMOST;
             if (!activate && !behindPanel && foreground != handle && foreground != pause.Window)
             {
-                // 切换到其他应用时保留暂停，避免遮挡新应用。
-                if (foreground == 0) return true;
+                // 切换到其他应用或 UAC 桌面时保留暂停，避免遮挡新应用，也绝不因无法排在提权窗口下方而打断暂停。
+                if (foreground == 0 || !IsWindowVisibleForLaunch(foreground)) return true;
                 after = foreground;
             }
             if (!SetWindowPos(handle, after, bounds.Left, bounds.Top, width, height,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW)) return false;
+                SWP_NOACTIVATE | SWP_SHOWWINDOW))
+            {
+                // 当前台是管理员权限窗口（如启动修改器 / UAC / 提权助手 / 悬浮窗）时，
+                // SetWindowPos 插入到对方下方会被 UIPI 拒绝；退回 HWND_NOTOPMOST 并保留已有暂停。
+                SetWindowPos(handle, new IntPtr(-2), bounds.Left, bounds.Top, width, height,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                if (alreadyDisplayed) return true;
+            }
             if (activate || (!_shown && foreground == pause.Window))
             {
                 _pauseOverlay!.Activate();
                 SetForegroundWindow(handle);
             }
-            return IsWindowVisibleForLaunch(handle);
+            return alreadyDisplayed || IsWindowVisibleForLaunch(handle);
         }
         catch (Exception ex)
         {
             DebugLog.Write("[暂停遮罩] " + ex.Message);
-            return false;
+            return alreadyDisplayed;
         }
     }
 

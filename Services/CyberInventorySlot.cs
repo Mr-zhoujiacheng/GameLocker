@@ -9,16 +9,16 @@ namespace GameLocker.Services;
 
 internal sealed class CyberInventorySlot : Canvas
 {
-    internal static readonly Color FocusColor = Color.FromArgb(255, 126, 248, 251);
-    internal static readonly Color Glyph = Color.FromArgb(255, 165, 228, 238);
-    internal static readonly Color Ink = Color.FromArgb(255, 238, 249, 250);
-    internal static readonly Color MutedInk = Color.FromArgb(255, 173, 201, 213);
-    internal static readonly Color Seam = Color.FromArgb(255, 52, 82, 93);
-    internal static readonly Color ActiveRail = Color.FromArgb(255, 253, 223, 120);
-    internal static readonly Color IdleTop = Color.FromArgb(255, 15, 31, 40);
-    internal static readonly Color IdleBottom = Color.FromArgb(255, 8, 14, 23);
-    internal static readonly Color SelectedTop = Color.FromArgb(255, 23, 66, 73);
-    internal static readonly Color SelectedBottom = Color.FromArgb(255, 11, 31, 44);
+    internal static readonly Color FocusColor = Color.FromArgb(255, 60, 245, 255);
+    internal static readonly Color Glyph = Color.FromArgb(255, 166, 243, 255);
+    internal static readonly Color Ink = Color.FromArgb(255, 236, 249, 255);
+    internal static readonly Color MutedInk = Color.FromArgb(255, 152, 198, 218);
+    internal static readonly Color Seam = Color.FromArgb(255, 46, 126, 148);
+    internal static readonly Color ActiveRail = Color.FromArgb(255, 255, 232, 56);
+    internal static readonly Color IdleTop = Color.FromArgb(255, 18, 42, 62);
+    internal static readonly Color IdleBottom = Color.FromArgb(255, 9, 20, 36);
+    internal static readonly Color SelectedTop = Color.FromArgb(255, 27, 73, 97);
+    internal static readonly Color SelectedBottom = Color.FromArgb(255, 14, 37, 58);
     private readonly Path _face;
     private readonly LinearGradientBrush _idle;
     private readonly LinearGradientBrush _selected;
@@ -102,7 +102,7 @@ internal sealed class CyberInventorySlot : Canvas
     {
         var selected = thickness == 2 && color == TileStyle.HomeFocusColor;
         _face.Fill = selected ? _selected : _idle;
-        _edge.Color = selected ? Color.FromArgb(255, 76, 167, 176) : thickness > 1.4 ? color : Seam;
+        _edge.Color = selected ? Color.FromArgb(255, 76, 232, 255) : thickness > 1.4 ? color : Seam;
         _face.StrokeThickness = thickness > 2 ? 2.5 : 1;
     }
 

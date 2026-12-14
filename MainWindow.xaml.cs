@@ -516,6 +516,13 @@ public sealed partial class MainWindow : Window
             if (!_exiting && _shown && GetForegroundWindow() != _hwnd)
                 BringToForeground();
         });
+        KeyboardHook.MsiClawLeftDetectedDuringCapture += () => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_exiting || !IsCapturingNow()) return;
+            DebugLog.Write("[Claw 键] 录制期间检测到 MSI Center M 弹出，自动识别为 MSI Claw 左键");
+            BringToForeground();
+            HandheldButtons.EmitExternalButton(HandheldButtonService.MsiClawLeftId);
+        });
         HandheldButtons.ButtonPressed += id => DispatcherQueue.TryEnqueue(() => OnHandheldButtonPressed(id));
         SyncHandheldButtons();
         // 开始菜单模式：Win 键抬起 / 任务栏开始按钮点击 → 切换本启动器显隐
@@ -1735,6 +1742,13 @@ public sealed partial class MainWindow : Window
             ? s.GameLibraryKey : 0;
         KeyboardHook.LibraryMods = s.GameLibraryMods;
         KeyboardHook.StartMenuMode = s.StartMenuMode;
+        var launcherIsWinG = KeyboardHook.Key == 0x47 && KeyboardHook.Mods == KeySendService.ModWin;
+        var libraryIsWinG = KeyboardHook.LibraryKey == 0x47 && KeyboardHook.LibraryMods == KeySendService.ModWin;
+        var usesClawRight = HandheldButtonService.IsMsiClawRight(s.LauncherHandheldButton)
+            || (s.GameLibraryEnabled && HandheldButtonService.IsMsiClawRight(s.EffectiveGameLibraryHandheldButton));
+        var suppressGameBar = launcherIsWinG || libraryIsWinG || usesClawRight;
+        KeyboardHook.SuppressWinG = suppressGameBar;
+        GameBarSuppression.SetEnabled(suppressGameBar);
         SyncClawButton();
         SyncHandheldButtons();
     }
@@ -1986,6 +2000,7 @@ public sealed partial class MainWindow : Window
             RunExitStep("恢复键盘", () => SystemKeyboardWatcher.Apply(false));
             RunExitStep("关闭托盘", app.DisposeTray);
             RunExitStep("关闭键盘钩子", KeyboardHook.Dispose);
+            RunExitStep("恢复 Game Bar", GameBarSuppression.Restore);
             RunExitStep("关闭掌机专用键", HandheldButtons.Dispose);
             RunExitStep("关闭手柄", Gamepad.Dispose);
             RunExitStep("关闭边缘手势", () => _edgeGesture?.Dispose());

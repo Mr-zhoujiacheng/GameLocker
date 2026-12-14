@@ -249,6 +249,13 @@ Check(oxpMenu == "hid:1A86:1234:000C:0040" && HandheldButtonService.Describe(oxp
 var gpdVendor = HandheldButtonService.ParseHidReport(0x2F24, 0x0135, 0xFFA0, [0x02, 0x00, 0x1A, 0x00], [0x02, 0x00, 0x00, 0x00]);
 Check(gpdVendor is not null && HandheldButtonService.IsValidId(gpdVendor), "parse GPD/OneXPlayer vendor HID button press");
 Check(HandheldButtonService.ParseHidReport(0x2F24, 0x0135, 0xFFA0, [0x02, 0x00, 0x00, 0x00], [0x02, 0x00, 0x1A, 0x00]) is null, "ignore vendor HID key release");
+Check(HandheldButtonService.ParseHidReport(0x2F24, 0x0135, 0xFFA0, [0x02, 0x00, 0x1A, 0x00], null) is null, "ignore vendor HID first baseline packet without prior idle frame");
+Check(HandheldButtonService.ParseHidReport(0x2F24, 0x0135, 0xFFA0, [0x02, 0x00, 0x1B, 0x00], [0x02, 0x00, 0x1A, 0x00]) is null, "ignore vendor HID continuous telemetry drift without 0->nonzero rising edge");
+Check(HandheldButtonService.ParseHidReport(0x0DB0, 0x1234, 0xFFA0, [0x01, 0x05, 0x00], [0x01, 0x00, 0x00], isMsiClawHardware: true) is null
+    && HandheldButtonService.ParseHidReport(0x1462, 0x5678, 0xFF01, [0x01, 0x02, 0x00], [0x01, 0x00, 0x00], isMsiClawHardware: true) is null
+    && HandheldButtonService.IsMsiVendorHidId("hid:0DB0:1234:FFA0:1105")
+    && !HandheldButtonService.IsMsiVendorHidId(HandheldButtonService.MsiClawLeftId),
+    "block MSI vendor HID telemetry packets on MSI Claw hardware");
 Check(HandheldButtonService.Describe(HandheldButtonService.MsiClawLeftId) == "MSI Claw 左键"
     && HandheldButtonService.Describe(HandheldButtonService.MsiClawRightId) == "MSI Claw 右键", "describe MSI Claw left and right buttons");
 
@@ -272,6 +279,57 @@ oemGuard.Observe(501, foreground: true, now: 2050);
 Check(oemSuppressed == 0, "OEM guard preserves already-open OEM panel");
 oemGuard.Observe(502, foreground: true, now: 2100); // 按键后新弹出的原厂面板立即收起
 Check(oemSuppressed == 1, "OEM guard suppresses newly popped OEM overlay after button press");
+
+// MSI Claw 右键与 Xbox Game Bar 屏蔽（多窗口抑制 + 可逆 HKCU 偏好恢复）
+Check(HandheldButtonService.IsMsiClawRight(HandheldButtonService.MsiClawRightId)
+    && !HandheldButtonService.IsMsiClawRight(HandheldButtonService.MsiClawLeftId),
+    "identify MSI Claw right button");
+Check(HandheldOemGuard.IsOemSurface(@"C:\Windows\System32\ApplicationFrameHost.exe", "Xbox Game Bar", includeGameBar: true)
+    && HandheldOemGuard.IsOemSurface(@"C:\Windows\System32\ApplicationFrameHost.exe", "游戏栏", includeGameBar: true)
+    && HandheldOemGuard.IsOemSurface(@"C:\Program Files\WindowsApps\XboxGameBar.exe", "", includeGameBar: true)
+    && !HandheldOemGuard.IsOemSurface(@"C:\Windows\System32\ApplicationFrameHost.exe", "Xbox Game Bar", includeGameBar: false),
+    "recognize Game Bar UWP and host surfaces only when Game Bar suppression is enabled");
+
+var multiGbHits = new List<(nint hwnd, bool retry)>();
+var gbGuard = new HandheldOemGuard(
+    (hwnd, includeGb, _) => includeGb && hwnd is 701 or 702 or 703,
+    (hwnd, retry) => { multiGbHits.Add((hwnd, retry)); return true; });
+gbGuard.Begin(game, now: 1000, includeGameBar: true);
+gbGuard.Sweep(1050, visit => { visit(701); visit(702); visit(703); });
+gbGuard.Sweep(1200, visit => { visit(701); visit(702); });
+Check(multiGbHits.Count == 5 && multiGbHits[0] == (701, false) && multiGbHits[3] == (701, true),
+    "Game Bar multi-window sweep tracks initial hide and retries per window");
+
+var fakeReg = new FakeGameBarRegistryStore();
+fakeReg.WriteDword(GameBarSuppression.GameDvrSubKey, GameBarSuppression.AppCaptureValue, 1);
+GameBarSuppression.SetEnabled(true, fakeReg);
+Check(fakeReg.ReadDword(GameBarSuppression.GameDvrSubKey, GameBarSuppression.AppCaptureValue) == 0
+    && fakeReg.ReadDword(GameBarSuppression.GameBarSubKey, GameBarSuppression.UseNexusValue) == 0,
+    "GameBarSuppression disables AppCaptureEnabled and UseNexusForGameBarEnabled when bound");
+// 重复开启（模拟异常退出后重启）不能覆盖最初快照里的原始值
+GameBarSuppression.SetEnabled(true, fakeReg);
+GameBarSuppression.SetEnabled(false, fakeReg);
+Check(fakeReg.ReadDword(GameBarSuppression.GameDvrSubKey, GameBarSuppression.AppCaptureValue) == 1
+    && fakeReg.ReadDword(GameBarSuppression.GameBarSubKey, GameBarSuppression.UseNexusValue) is null
+    && fakeReg.ReadSnapshot() is null,
+    "GameBarSuppression restores exact original values and deletes originally absent values on unbind/exit");
+
+internal sealed class FakeGameBarRegistryStore : GameBarSuppression.IRegistryStore
+{
+    private readonly Dictionary<string, int> _values = new(StringComparer.OrdinalIgnoreCase);
+    private string? _snapshot;
+
+    private static string Key(string subKey, string name) => $"{subKey}|{name}";
+    public int? ReadDword(string subKey, string valueName) =>
+        _values.TryGetValue(Key(subKey, valueName), out var v) ? v : null;
+    public void WriteDword(string subKey, string valueName, int value) =>
+        _values[Key(subKey, valueName)] = value;
+    public void DeleteValue(string subKey, string valueName) =>
+        _values.Remove(Key(subKey, valueName));
+    public string? ReadSnapshot() => _snapshot;
+    public void WriteSnapshot(string json) => _snapshot = json;
+    public void DeleteSnapshot() => _snapshot = null;
+}
 
 internal sealed class FakeMsiPackage : IMsiPackageControl
 {

@@ -6,26 +6,34 @@ namespace GameLocker.Services;
 
 internal static class LauncherAppearance
 {
-    internal const string MechaBackground = "#221719";
-    internal const string WarmPaperBackground = "#E7D9C4";
-    internal const string SilverMistBackground = "#CBD9E9";
+    internal const string LiquidGlassBackground = "#141923";
+    internal const string MechaBackground = "#141821";
+    internal const string WarmPaperBackground = "#F4EFE6";
+    internal const string NightVoyageBackground = "#091322";
+    internal const string SilverMistBackground = "#E5EEF8";
     internal const string ParchmentColor = "#D8BF93";
-    internal const string BlackGoldBackground = "#16120F";
-    internal const byte GlassSurfaceAlpha = 0x70;
-    internal const byte GlassCardAlpha = 0x9C;
-    internal const float GlassTintOpacity = 0.20f;
-    internal const float GlassLuminosityOpacity = 0.70f;
+    internal const string BlackGoldBackground = "#0C0C0F";
+    internal const string PixelArcadeBackground = "#191036";
+    internal const string CyberpunkBackground = "#080C18";
+    internal const string PopComicBackground = "#FAF3DF";
+    internal const string RetroCrtBackground = "#040B06";
+    internal const byte GlassSurfaceAlpha = 0x72;
+    internal const byte GlassCardAlpha = 0xA6;
+    internal const float GlassTintOpacity = 0.22f;
+    internal const float GlassLuminosityOpacity = 0.72f;
 
     internal static string ThemeBackground(TileTheme theme) => theme switch
     {
         TileTheme.MechaWorkshop => MechaBackground,
         TileTheme.WarmPaper => WarmPaperBackground,
-        TileTheme.NightVoyage => "#0E1B2A",
+        TileTheme.NightVoyage => NightVoyageBackground,
         TileTheme.SilverMist => SilverMistBackground,
         TileTheme.BlackGold => BlackGoldBackground,
-        TileTheme.PixelArcade => "#2D1B4E",
-        TileTheme.Cyberpunk => "#000000",
-        _ => "#202020"
+        TileTheme.PixelArcade => PixelArcadeBackground,
+        TileTheme.Cyberpunk => CyberpunkBackground,
+        TileTheme.PopComic => PopComicBackground,
+        TileTheme.RetroCrt => RetroCrtBackground,
+        _ => LiquidGlassBackground
     };
 
     internal static bool MigrateWindowColor(AppSettings settings, JsonElement saved)
@@ -33,23 +41,31 @@ internal static class LauncherAppearance
         var savedTheme = saved.TryGetProperty(nameof(AppSettings.TileTheme), out var theme) ? theme.ToString().Trim() : null;
         var legacyCyber = settings.TileTheme == TileTheme.Cyberpunk && savedTheme is "AdventureJournal" or "TacticalTerminal" or "11";
         var legacyCocoa = settings.TileTheme == TileTheme.BlackGold && savedTheme is "CocoaCeramic" or "SunsetEnamel" or "9";
-        var legacyColor = settings.TileTheme switch
+        var currentColor = settings.BackgroundColor;
+        static bool IsHex(string? value, params string[] candidates)
         {
-            TileTheme.NeonCyber when !saved.TryGetProperty(nameof(AppSettings.LiquidGlassGrayMigrated), out _) => "#16323A",
-            TileTheme.WarmPaper => "#3A3226",
-            TileTheme.Cyberpunk when legacyCyber => string.Equals(settings.BackgroundColor, ParchmentColor,
-                StringComparison.OrdinalIgnoreCase) ? ParchmentColor : "#3A3226",
-            TileTheme.SilverMist => "#262332",
-            TileTheme.BlackGold when legacyCocoa => "#3E2723",
-            TileTheme.MechaWorkshop when string.Equals(settings.BackgroundColor, "#ACBEC9", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(settings.BackgroundColor, "#202932", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(settings.BackgroundColor, "#211633", StringComparison.OrdinalIgnoreCase) => settings.BackgroundColor,
-            TileTheme.MechaWorkshop when savedTheme is null or "GraphiteMatte" or "4" => "#202020",
-            _ => null
+            foreach (var c in candidates)
+                if (string.Equals(value, c, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+        var shouldMigrate = settings.TileTheme switch
+        {
+            TileTheme.NeonCyber => IsHex(currentColor, "#202020")
+                || (!saved.TryGetProperty(nameof(AppSettings.LiquidGlassGrayMigrated), out _) && IsHex(currentColor, "#16323A")),
+            TileTheme.WarmPaper => IsHex(currentColor, "#3A3226", "#E7D9C4"),
+            TileTheme.NightVoyage => IsHex(currentColor, "#0E1B2A"),
+            TileTheme.SilverMist => IsHex(currentColor, "#262332", "#CBD9E9"),
+            TileTheme.BlackGold => IsHex(currentColor, "#16120F") || (legacyCocoa && IsHex(currentColor, "#3E2723")),
+            TileTheme.PixelArcade => IsHex(currentColor, "#2D1B4E"),
+            TileTheme.Cyberpunk => IsHex(currentColor, "#000000") || (legacyCyber && IsHex(currentColor, ParchmentColor, "#3A3226")),
+            TileTheme.MechaWorkshop => IsHex(currentColor, "#221719", "#ACBEC9", "#202932", "#211633")
+                || (savedTheme is null or "GraphiteMatte" or "4" && IsHex(currentColor, "#202020")),
+            TileTheme.PopComic => IsHex(currentColor, "#0A1A14"),
+            TileTheme.RetroCrt => IsHex(currentColor, "#FBEFF3"),
+            _ => false
         };
         var missingColor = !saved.TryGetProperty(nameof(AppSettings.BackgroundColor), out _);
-        if (!missingColor && (legacyColor is null ||
-            !string.Equals(settings.BackgroundColor, legacyColor, StringComparison.OrdinalIgnoreCase))) return legacyCyber || legacyCocoa;
+        if (!missingColor && !shouldMigrate) return legacyCyber || legacyCocoa;
 
         settings.BackgroundColor = ThemeBackground(settings.TileTheme);
         return true;
@@ -60,10 +76,11 @@ internal static class LauncherAppearance
         TileStyle.ParseTileColor(ThemeBackground(settings.TileTheme))!.Value;
 
     internal static bool IsGameTheme(TileTheme theme) =>
-        theme is TileTheme.PixelArcade or TileTheme.Cyberpunk or TileTheme.MechaWorkshop;
+        theme is TileTheme.PixelArcade or TileTheme.Cyberpunk or TileTheme.MechaWorkshop
+            or TileTheme.PopComic or TileTheme.RetroCrt;
 
     internal static bool UsesLightPages(TileTheme theme) =>
-        theme is TileTheme.WarmPaper or TileTheme.SilverMist;
+        theme is TileTheme.WarmPaper or TileTheme.SilverMist or TileTheme.PopComic;
 
     internal static Color TintGameSurface(Color surface, Color backdrop, TileTheme theme)
     {
@@ -79,6 +96,17 @@ internal static class LauncherAppearance
             return Color.FromArgb(surface.A, armor.R, armor.G, armor.B);
         }
 
+        if (theme == TileTheme.PopComic)
+        {
+            // 漫画波普保留干净明亮的漫画纸底，不做暗色压暗
+            return surface;
+        }
+        if (theme == TileTheme.RetroCrt)
+        {
+            var crt = Blend(backdrop, surface, 0.14);
+            return Color.FromArgb(surface.A, crt.R, crt.G, crt.B);
+        }
+
         var peak = Math.Max(backdrop.R, Math.Max(backdrop.G, backdrop.B));
         var tint = Blend(backdrop, Microsoft.UI.Colors.Black, peak > 112 ? 112.0 / peak : 1);
         var blended = Blend(tint, surface, 0.22);
@@ -91,27 +119,27 @@ internal static class LauncherAppearance
     internal static bool UsesSharedPanelMaterial(TileTheme theme) =>
         theme is TileTheme.NeonCyber or TileTheme.NightVoyage;
 
-    internal static readonly Color GlassHighlight = FromArgb(0xFFF1F2F3);
-    internal static readonly Color VoyageSignal = FromArgb(0xFFF1BA72);
+    internal static readonly Color GlassHighlight = FromArgb(0xFF9BE2FF);
+    internal static readonly Color VoyageSignal = FromArgb(0xFFFFB946);
 
     internal static Color GlassPanelAccent(AppSettings settings) =>
-        Blend(BackgroundColor(settings), FromArgb(0xFF8A8C90), 0.20);
+        Blend(BackgroundColor(settings), FromArgb(0xFF7CA7D1), 0.24);
 
     internal static HintPalette PanelMaterial(TileTheme theme, AppSettings? settings)
     {
         var backdrop = settings is null ? TileStyle.ParseTileColor(ThemeBackground(theme))!.Value : BackgroundColor(settings);
         var glass = theme == TileTheme.NeonCyber;
         return glass
-            ? new(Tint(0xBE45474A), Tint(0xCF242527), TileStyle.TileBorderColorFor(theme,
+            ? new(Tint(0xC62C394E), Tint(0xD6151C2A), TileStyle.TileBorderColorFor(theme,
                     settings is null ? backdrop : GlassPanelAccent(settings)),
-                FromArgb(0xFFF5F5F5), FromArgb(0xFF444649), GlassHighlight, FromArgb(0xFFFFD58B), 8)
-            : new(Tint(0xF0131A25), Tint(0xF2080D15), FromArgb(0xC0455061), FromArgb(0xFFF4F3EE),
-                FromArgb(0xFF29303B), VoyageSignal, FromArgb(0xFFFFCB85), 3);
+                FromArgb(0xFFF6FAFF), FromArgb(0xFF334358), GlassHighlight, FromArgb(0xFFFFD17A), 10)
+            : new(Tint(0xF2122238), Tint(0xF5091221), FromArgb(0xCC416188), FromArgb(0xFFF2F6FC),
+                FromArgb(0xFF1D314B), VoyageSignal, FromArgb(0xFFFFAE5A), 4);
 
         Color Tint(uint argb)
         {
             var color = FromArgb(argb);
-            var tinted = Blend(backdrop, color, glass ? 0.18 : 0.13);
+            var tinted = Blend(backdrop, color, glass ? 0.20 : 0.14);
             return Color.FromArgb(settings?.GlassEffect == false ? (byte)255 : color.A, tinted.R, tinted.G, tinted.B);
         }
     }
@@ -123,16 +151,22 @@ internal static class LauncherAppearance
         var gameTheme = IsGameTheme(settings.TileTheme);
         return settings.TileTheme switch
         {
-            TileTheme.MechaWorkshop => Palette(0xF04E2B2D, 0xF021191B, 0xCAAB534A, 0xFFFFF4ED, 0xFF4B3032, 0xFFFFDEAA, 0xFFFFA452, 2),
-            TileTheme.WarmPaper => Palette(0xF7FFFBF3, 0xF1F3E5D1, 0xABAC8B69, 0xFF35251B, 0xFF755D45, 0xFF795135, 0xFF8F410C, 8),
-            TileTheme.SilverMist => Palette(0xF0EDF3FA, 0xEAC8D6E4, 0xB1829CB6, 0xFF223348, 0xFF556A82, 0xFF315F89, 0xFF87460F, 7),
-            TileTheme.BlackGold => Palette(0xF0372D23, 0xF01B1714, 0xB7957952, 0xFFFBF1DF, 0xFF5E4D36, 0xFFF0D49F, 0xFFFFD18C, 9),
-            TileTheme.PixelArcade => new(TintSurface(0xE1382B63), TintSurface(0xEC171332), PixelArcadeVisuals.Edge,
-                FromArgb(0xFFFFF4DD), FromArgb(0xFF50437E), PixelArcadeVisuals.Focus, FromArgb(0xFFFFBA92), 0),
+            TileTheme.MechaWorkshop => Palette(0xF2252C3B, 0xF5131720, 0xD4D95248, 0xFFF5F7FA, 0xFF333D50, 0xFFFFBE55, 0xFFFF7A45, 3),
+            TileTheme.WarmPaper => Palette(0xFAFFFDF8, 0xF5F4ECE0, 0xC4C8B69E, 0xFF2B211A, 0xFF6B5340, 0xFFB8532A, 0xFFC25412, 9),
+            TileTheme.SilverMist => Palette(0xF7F8FBFF, 0xF0E6EFF9, 0xC695B1CE, 0xFF162436, 0xFF47607B, 0xFF2563EB, 0xFFC25A14, 9),
+            TileTheme.BlackGold => Palette(0xF21B1B21, 0xF60E0E13, 0xCCA88547, 0xFFFAF3E6, 0xFF3A3429, 0xFFF5D38A, 0xFFFFC168, 10),
+            TileTheme.PixelArcade => new(TintSurface(0xEA2E2063), TintSurface(0xF3140D33), PixelArcadeVisuals.Edge,
+                FromArgb(0xFFFFF7E6), FromArgb(0xFF4A388C), PixelArcadeVisuals.Focus, FromArgb(0xFFFF78B4), 0),
             TileTheme.Cyberpunk => new(
-                TintSurface(0xED173640), TintSurface(0xF30B1822), CyberInventorySlot.Seam,
-                CyberInventorySlot.Ink, FromArgb(0xFF264753), CyberInventorySlot.FocusColor, CyberInventorySlot.ActiveRail, 2),
-            _ => Palette(0xEE36393D, 0xEF232528, 0x806D7075, 0xFFF5F3EE, 0xFF42454A, 0xFFDAD6CA, 0xFFFFD484, 6)
+                TintSurface(0xF0112A3E), TintSurface(0xF6081423), CyberInventorySlot.Seam,
+                CyberInventorySlot.Ink, FromArgb(0xFF1A3D54), CyberInventorySlot.FocusColor, CyberInventorySlot.ActiveRail, 2),
+            TileTheme.PopComic => new(
+                TintSurface(0xFFFFFDF7), TintSurface(0xFFFFF8E4), PopComicVisuals.Ink,
+                PopComicVisuals.Ink, PopComicVisuals.PopYellow, PopComicVisuals.PopRed, PopComicVisuals.PopBlue, 4),
+            TileTheme.RetroCrt => new(
+                TintSurface(0xF208190E), TintSurface(0xF6040D07), RetroCrtVisuals.Wire,
+                RetroCrtVisuals.Ink, FromArgb(0xFF0E2B18), RetroCrtVisuals.Phosphor, RetroCrtVisuals.AlertAmber, 0),
+            _ => Palette(0xEE2B3340, 0xEF181D26, 0x8A76879E, 0xFFF6FAFF, 0xFF394454, 0xFF9BE2FF, 0xFFFFD17A, 8)
         };
 
         HintPalette Palette(uint top, uint bottom, uint edge, uint ink, uint keycap, uint accent, uint warning, double radius) =>
@@ -142,7 +176,7 @@ internal static class LauncherAppearance
         Color TintSurface(uint value)
         {
             var surface = FromArgb(value);
-            var alpha = settings.GlassEffect ? (byte)Math.Max(0xAF, surface.A - 0x17) : (byte)255;
+            var alpha = settings.GlassEffect ? (byte)Math.Max(0xB4, surface.A - 0x15) : (byte)255;
             if (gameTheme)
             {
                 return TintGameSurface(Color.FromArgb(alpha, surface.R, surface.G, surface.B), backdrop, settings.TileTheme);
@@ -158,10 +192,10 @@ internal static class LauncherAppearance
     internal static Color GlassTint(AppSettings settings)
     {
         if (settings.TileTheme == TileTheme.NeonCyber)
-            return Blend(BackgroundColor(settings), FromArgb(0xFF292A2C), 0.32);
+            return Blend(BackgroundColor(settings), FromArgb(0xFF1E293B), 0.34);
 
-        var neutral = UsesLightPages(settings.TileTheme) ? FromArgb(0xFFF8F5F1) : FromArgb(0xFF151820);
-        return Blend(BackgroundColor(settings), neutral, 0.38);
+        var neutral = UsesLightPages(settings.TileTheme) ? FromArgb(0xFFFAF8F5) : FromArgb(0xFF111622);
+        return Blend(BackgroundColor(settings), neutral, 0.36);
     }
 
     internal static Color CompositeLayer(Color layer, Color backdrop) => Blend(layer, backdrop, layer.A / 255.0);

@@ -27,6 +27,8 @@ public static class TileStyle
         TileTheme.BlackGold => 10,
         TileTheme.PixelArcade => 2,
         TileTheme.Cyberpunk => 2,
+        TileTheme.PopComic => 4,
+        TileTheme.RetroCrt => 0,
         _ => 6
     };
 
@@ -35,11 +37,11 @@ public static class TileStyle
 
     private static bool IsPaperTheme => SettingsService.Current.TileTheme == TileTheme.WarmPaper;
 
-    private static readonly Color NeutralDarkInk = Color.FromArgb(255, 30, 29, 32);
-    internal static readonly Color BlackGoldGlyph = Color.FromArgb(255, 236, 207, 153);
+    private static readonly Color NeutralDarkInk = Color.FromArgb(255, 22, 32, 46);
+    internal static readonly Color BlackGoldGlyph = Color.FromArgb(255, 245, 211, 138);
 
     private static Color DarkInkColor => IsPaperTheme
-        ? Color.FromArgb(255, 53, 37, 27)
+        ? Color.FromArgb(255, 43, 33, 26)
         : NeutralDarkInk;
 
     public static Brush PreviewBackdrop => new SolidColorBrush(ThemedBackdropColor());
@@ -55,17 +57,17 @@ public static class TileStyle
     /// <summary>磁贴默认透明度（0.3~1.0）</summary>
     public static double Opacity => Math.Clamp(SettingsService.Current.TileOpacity, 0.3, 1.0);
 
-    /// <summary>磁贴强调色（Win10 风格纯色块，与深色背景区分）</summary>
+    /// <summary>磁贴强调色（高质感饱和配色，与深浅背景皆能清晰区分）</summary>
     public static readonly Windows.UI.Color[] Accents =
     [
-        Windows.UI.Color.FromArgb(0xFF, 0x00, 0x78, 0xD4), // 蓝
-        Windows.UI.Color.FromArgb(0xFF, 0xE8, 0x3D, 0x2F), // 红
-        Windows.UI.Color.FromArgb(0xFF, 0x10, 0x8A, 0x45), // 绿
-        Windows.UI.Color.FromArgb(0xFF, 0x74, 0x4D, 0xA9), // 紫
-        Windows.UI.Color.FromArgb(0xFF, 0xC2, 0x3E, 0x1B), // 橙
-        Windows.UI.Color.FromArgb(0xFF, 0x00, 0xB2, 0x94), // 青
-        Windows.UI.Color.FromArgb(0xFF, 0xB4, 0x00, 0x9E), // 品红
-        Windows.UI.Color.FromArgb(0xFF, 0x49, 0x82, 0xD9), // 浅蓝
+        Windows.UI.Color.FromArgb(0xFF, 0x25, 0x7A, 0xF2), // 钴蓝
+        Windows.UI.Color.FromArgb(0xFF, 0xE5, 0x45, 0x45), // 绯红
+        Windows.UI.Color.FromArgb(0xFF, 0x16, 0x9C, 0x62), // 翠绿
+        Windows.UI.Color.FromArgb(0xFF, 0x82, 0x56, 0xD0), // 紫罗兰
+        Windows.UI.Color.FromArgb(0xFF, 0xDF, 0x64, 0x28), // 琥珀橙
+        Windows.UI.Color.FromArgb(0xFF, 0x0E, 0xB4, 0xA4), // 碧青
+        Windows.UI.Color.FromArgb(0xFF, 0xC8, 0x3A, 0x98), // 玫红
+        Windows.UI.Color.FromArgb(0xFF, 0x38, 0x98, 0xEC), // 天蓝
     ];
 
     /// <summary>常驻磁贴（设置 / 电源）：固定小尺寸、固定配色，不参与随机配色/"无颜色"，不可编辑与删除</summary>
@@ -152,27 +154,28 @@ public static class TileStyle
     private static LinearGradientBrush ThemeTileFill(TileTheme theme, Color accent, AppSettings? settings)
     {
         if (theme == TileTheme.NeonCyber)
-            return AngledFill(Mix(Color.FromArgb(0x62, 209, 211, 214), accent, 0.16),
-                Mix(Color.FromArgb(0x4A, 118, 120, 123), accent, 0.11),
-                Color.FromArgb(0x34, 81, 83, 86));
+            return AngledFill(Mix(Color.FromArgb(0x74, 212, 232, 255), accent, 0.22),
+                Mix(Color.FromArgb(0x52, 92, 118, 152), accent, 0.14),
+                Color.FromArgb(0x40, 38, 52, 74));
         if (theme == TileTheme.WarmPaper)
-            return AngledFill(Mix(Color.FromArgb(0xF1, 255, 251, 242), accent, 0.18),
-                Mix(Color.FromArgb(0xE8, 250, 243, 229), accent, 0.055),
-                Color.FromArgb(0xDE, 240, 229, 210));
+            return AngledFill(Mix(Color.FromArgb(0xF8, 255, 253, 248), accent, 0.14),
+                Mix(Color.FromArgb(0xF2, 248, 242, 231), accent, 0.055),
+                Color.FromArgb(0xEC, 238, 229, 214));
         if (theme == TileTheme.NightVoyage)
         {
             var panel = LauncherAppearance.PanelMaterial(theme, settings);
-            return TwoToneFill(Mix(panel.Top, accent, 0.06), panel.Bottom);
+            return TwoToneFill(Mix(panel.Top, accent, 0.10), panel.Bottom);
         }
         if (theme == TileTheme.SilverMist)
-            return TwoToneFill(Mix(Color.FromArgb(0xCD, 220, 230, 241), accent, 0.14),
-                Mix(Color.FromArgb(0xC3, 191, 203, 217), accent, 0.065));
+            return AngledFill(Mix(Color.FromArgb(0xEC, 246, 250, 255), accent, 0.12),
+                Mix(Color.FromArgb(0xDF, 230, 239, 250), accent, 0.08),
+                Color.FromArgb(0xD8, 214, 227, 243));
         if (theme == TileTheme.BlackGold)
         {
             var backdrop = ParseTileColor(settings?.BackgroundColor) ?? ParseTileColor(LauncherAppearance.BlackGoldBackground)!.Value;
-            return AngledFill(Mix(Mix(Color.FromArgb(0xD5, 63, 48, 36), backdrop, 0.17), accent, 0.09),
-                Mix(Color.FromArgb(0xD8, 32, 25, 21), backdrop, 0.17),
-                Mix(Color.FromArgb(0xDE, 16, 14, 13), backdrop, 0.17));
+            return AngledFill(Mix(Mix(Color.FromArgb(0xE0, 38, 36, 44), backdrop, 0.14), accent, 0.10),
+                Mix(Color.FromArgb(0xE6, 22, 21, 27), backdrop, 0.14),
+                Mix(Color.FromArgb(0xEE, 13, 13, 17), backdrop, 0.14));
         }
         if (LauncherAppearance.IsGameTheme(theme))
             return GameTileFill(theme, accent, settings);
@@ -190,21 +193,36 @@ public static class TileStyle
         var glass = settings?.GlassEffect != false;
         if (theme == TileTheme.MechaWorkshop)
         {
-            var armorAlpha = glass ? (byte)0xD8 : (byte)0xFC;
-            var lightPlate = Tint(Mix(Color.FromArgb(armorAlpha, 171, 54, 44), accent, 0.06));
-            var armor = Tint(Mix(Color.FromArgb(armorAlpha, 107, 36, 37), accent, 0.06));
-            var bevel = Tint(Color.FromArgb(armorAlpha, 56, 25, 29));
+            var armorAlpha = glass ? (byte)0xDC : (byte)0xFC;
+            var lightPlate = Tint(Mix(Color.FromArgb(armorAlpha, 217, 56, 50), accent, 0.08));
+            var armor = Tint(Mix(Color.FromArgb(armorAlpha, 146, 36, 40), accent, 0.08));
+            var bevel = Tint(Color.FromArgb(armorAlpha, 58, 24, 32));
             return AngledFill(lightPlate, armor, bevel);
         }
         if (theme == TileTheme.PixelArcade)
         {
-            var panelAlpha = glass ? (byte)0xDE : (byte)0xFF;
-            var arcadeTop = Tint(Mix(Color.FromArgb(panelAlpha, 51, 41, 91), accent, 0.17));
-            var arcadeBottom = Tint(Mix(Color.FromArgb(panelAlpha, 21, 17, 47), accent, 0.07));
+            var panelAlpha = glass ? (byte)0xE2 : (byte)0xFF;
+            var arcadeTop = Tint(Mix(Color.FromArgb(panelAlpha, 58, 40, 122), accent, 0.18));
+            var arcadeBottom = Tint(Mix(Color.FromArgb(panelAlpha, 23, 15, 58), accent, 0.08));
             return TwoToneFill(arcadeTop, arcadeBottom);
         }
+        if (theme == TileTheme.PopComic)
+        {
+            // 漫绘波普：纯平高饱和漫画色块（明黄/红/蓝等与磁贴强调色混合，拒绝灰暗渐变）
+            var comicAlpha = glass ? (byte)0xF0 : (byte)0xFF;
+            var flatPop = Mix(PopComicVisuals.PopYellow, accent, 0.62);
+            var popColor = Color.FromArgb(comicAlpha, flatPop.R, flatPop.G, flatPop.B);
+            return TwoToneFill(popColor, popColor);
+        }
+        if (theme == TileTheme.RetroCrt)
+        {
+            var crtAlpha = glass ? (byte)0xE0 : (byte)0xFF;
+            var crtTop = Tint(Color.FromArgb(crtAlpha, RetroCrtVisuals.ScreenTop.R, RetroCrtVisuals.ScreenTop.G, RetroCrtVisuals.ScreenTop.B));
+            var crtBottom = Tint(Color.FromArgb(crtAlpha, RetroCrtVisuals.ScreenBlack.R, RetroCrtVisuals.ScreenBlack.G, RetroCrtVisuals.ScreenBlack.B));
+            return TwoToneFill(crtTop, crtBottom);
+        }
 
-        var alpha = glass ? (byte)0xDC : (byte)0xFF;
+        var alpha = glass ? (byte)0xDE : (byte)0xFF;
         var top = CyberInventorySlot.IdleTop;
         var bottom = CyberInventorySlot.IdleBottom;
         return TwoToneFill(Tint(Color.FromArgb(alpha, top.R, top.G, top.B)),
@@ -250,13 +268,15 @@ public static class TileStyle
         var settings = SettingsService.Current;
         (Color Top, Color Bottom) colors = settings.TileTheme switch
         {
-            TileTheme.NightVoyage => (Color.FromArgb(0xC0, 12, 16, 25), Color.FromArgb(0xE0, 4, 7, 13)),
-            TileTheme.MechaWorkshop => (Color.FromArgb(0x48, 229, 239, 244), Color.FromArgb(0x30, 94, 123, 144)),
-            TileTheme.WarmPaper => (Color.FromArgb(0x28, 255, 252, 246), Color.FromArgb(0x13, 255, 252, 246)),
-            TileTheme.SilverMist => (Color.FromArgb(0x11, 211, 229, 251), Color.FromArgb(0x05, 211, 229, 251)),
-            TileTheme.BlackGold => (Color.FromArgb(0x39, 102, 74, 43), Color.FromArgb(0x58, 12, 10, 9)),
-            TileTheme.PixelArcade => (Color.FromArgb(0xD9, 30, 23, 58), Color.FromArgb(0xE7, 13, 11, 29)),
-            TileTheme.Cyberpunk => (Color.FromArgb(0xB0, 10, 22, 32), Color.FromArgb(0xB9, 4, 9, 16)),
+            TileTheme.NightVoyage => (Color.FromArgb(0xC8, 12, 24, 42), Color.FromArgb(0xE6, 5, 10, 20)),
+            TileTheme.MechaWorkshop => (Color.FromArgb(0x36, 130, 152, 184), Color.FromArgb(0x3E, 18, 22, 32)),
+            TileTheme.WarmPaper => (Color.FromArgb(0x46, 255, 252, 245), Color.FromArgb(0x20, 232, 220, 202)),
+            TileTheme.SilverMist => (Color.FromArgb(0x40, 244, 249, 255), Color.FromArgb(0x1E, 198, 218, 242)),
+            TileTheme.BlackGold => (Color.FromArgb(0x2C, 168, 134, 72), Color.FromArgb(0x64, 8, 8, 12)),
+            TileTheme.PixelArcade => (Color.FromArgb(0xDC, 34, 22, 77), Color.FromArgb(0xEC, 14, 9, 36)),
+            TileTheme.Cyberpunk => (Color.FromArgb(0xB8, 10, 26, 44), Color.FromArgb(0xC6, 5, 10, 20)),
+            TileTheme.PopComic => (Color.FromArgb(0x36, 255, 212, 38), Color.FromArgb(0x18, 250, 243, 223)),
+            TileTheme.RetroCrt => (Color.FromArgb(0xC8, 8, 26, 14), Color.FromArgb(0xE8, 3, 9, 5)),
             _ => (Microsoft.UI.Colors.Transparent, Microsoft.UI.Colors.Transparent)
         };
         if (settings.TileTheme == TileTheme.NightVoyage)
@@ -298,62 +318,72 @@ public static class TileStyle
     {
         TileTheme.MechaWorkshop => MechaConsole.Focus,
         TileTheme.NeonCyber => LauncherAppearance.GlassHighlight,
-        TileTheme.WarmPaper => Color.FromArgb(255, 255, 185, 112),
+        TileTheme.WarmPaper => Color.FromArgb(255, 198, 92, 46),
         TileTheme.NightVoyage => LauncherAppearance.VoyageSignal,
-        TileTheme.SilverMist => Color.FromArgb(255, 154, 219, 255),
-        TileTheme.BlackGold => Color.FromArgb(255, 244, 211, 149),
+        TileTheme.SilverMist => Color.FromArgb(255, 37, 99, 235),
+        TileTheme.BlackGold => Color.FromArgb(255, 245, 211, 138),
         TileTheme.PixelArcade => PixelArcadeVisuals.Focus,
         TileTheme.Cyberpunk => CyberInventorySlot.FocusColor,
-        _ => Color.FromArgb(255, 246, 244, 240)
+        TileTheme.PopComic => PopComicVisuals.PopRed,
+        TileTheme.RetroCrt => RetroCrtVisuals.Phosphor,
+        _ => Color.FromArgb(255, 155, 226, 255)
     };
 
-    internal static readonly Color HomeFocusKeyline = Color.FromArgb(255, 24, 25, 30);
+    internal static readonly Color HomeFocusKeyline = Color.FromArgb(255, 20, 24, 34);
 
     public static Color EditMarkColor(byte alpha = 255) => SettingsService.Current.TileTheme switch
     {
-        TileTheme.NeonCyber => Color.FromArgb(alpha, 186, 192, 198),
-        TileTheme.WarmPaper => Color.FromArgb(alpha, 20, 96, 133),
+        TileTheme.NeonCyber => Color.FromArgb(alpha, 155, 226, 255),
+        TileTheme.WarmPaper => Color.FromArgb(alpha, 184, 83, 42),
+        TileTheme.SilverMist => Color.FromArgb(alpha, 37, 99, 235),
+        TileTheme.BlackGold => Color.FromArgb(alpha, 245, 211, 138),
+        TileTheme.PopComic => Color.FromArgb(alpha, 255, 59, 48),
+        TileTheme.RetroCrt => Color.FromArgb(alpha, 57, 255, 122),
         _ => Color.FromArgb(alpha, 76, 194, 255)
     };
 
     public static Color EditGrabColor => IsPaperTheme
-        ? Color.FromArgb(255, 147, 87, 26)
-        : Color.FromArgb(255, 255, 211, 77);
+        ? Color.FromArgb(255, 184, 83, 42)
+        : Color.FromArgb(255, 255, 214, 78);
 
     public static Color HomeIdleBorderColor => IsLiquidGlassTheme
-        ? Color.FromArgb(0x40, 255, 255, 255)
+        ? Color.FromArgb(0x52, 220, 238, 255)
         : TileBorderColorFor(SettingsAccent);
 
     public static Color DrawerAccentFor(Color accent) => SettingsService.Current.TileTheme switch
     {
-        TileTheme.MechaWorkshop => Mix(Color.FromArgb(255, 158, 69, 60), accent, 0.12),
-        TileTheme.NeonCyber => Mix(Color.FromArgb(255, 82, 84, 87), accent, 0.23),
-        TileTheme.WarmPaper => Mix(Color.FromArgb(255, 165, 111, 70), accent, 0.18),
-        TileTheme.NightVoyage => Mix(Color.FromArgb(255, 49, 59, 76), accent, 0.14),
-        TileTheme.SilverMist => Mix(Color.FromArgb(255, 112, 131, 151), accent, 0.15),
-        TileTheme.BlackGold => Mix(Color.FromArgb(255, 115, 86, 54), accent, 0.12),
-        TileTheme.PixelArcade => Mix(Color.FromArgb(255, 76, 60, 124), accent, 0.16),
-        TileTheme.Cyberpunk => Mix(CyberInventorySlot.SelectedTop, accent, 0.12),
-        _ => Mix(Color.FromArgb(255, 31, 38, 47), accent, 0.22)
+        TileTheme.MechaWorkshop => Mix(Color.FromArgb(255, 178, 52, 48), accent, 0.14),
+        TileTheme.NeonCyber => Mix(Color.FromArgb(255, 72, 98, 128), accent, 0.24),
+        TileTheme.WarmPaper => Mix(Color.FromArgb(255, 184, 102, 64), accent, 0.18),
+        TileTheme.NightVoyage => Mix(Color.FromArgb(255, 36, 58, 88), accent, 0.16),
+        TileTheme.SilverMist => Mix(Color.FromArgb(255, 72, 118, 176), accent, 0.20),
+        TileTheme.BlackGold => Mix(Color.FromArgb(255, 146, 114, 58), accent, 0.12),
+        TileTheme.PixelArcade => Mix(Color.FromArgb(255, 92, 64, 168), accent, 0.18),
+        TileTheme.Cyberpunk => Mix(CyberInventorySlot.SelectedTop, accent, 0.14),
+        TileTheme.PopComic => Mix(PopComicVisuals.PopBlue, accent, 0.28),
+        TileTheme.RetroCrt => Color.FromArgb(255, 14, 52, 28),
+        _ => Mix(Color.FromArgb(255, 34, 46, 62), accent, 0.22)
     };
 
     private static Brush ImageTileFill => IsLiquidGlassTheme
-        ? new SolidColorBrush(Color.FromArgb(0x18, 255, 255, 255))
+        ? new SolidColorBrush(Color.FromArgb(0x1E, 224, 240, 255))
         : TileFill(SettingsAccent);
 
     private static Color TileBorderColorFor(Color? accent) => TileBorderColorFor(SettingsService.Current.TileTheme, accent);
 
     public static Color TileBorderColorFor(TileTheme theme, Color? accent) => theme switch
     {
-        TileTheme.MechaWorkshop => Color.FromArgb(0xB8, 151, 70, 62),
-        TileTheme.NeonCyber => Mix(Color.FromArgb(0x70, 235, 237, 239), accent ?? Microsoft.UI.Colors.White, 0.16),
-        TileTheme.WarmPaper => Color.FromArgb(255, 191, 164, 133),
-        TileTheme.NightVoyage => Color.FromArgb(0xC0, 69, 80, 97),
-        TileTheme.SilverMist => Color.FromArgb(0x9E, 234, 242, 252),
-        TileTheme.BlackGold => Color.FromArgb(0xC0, 136, 107, 68),
-        TileTheme.PixelArcade => Color.FromArgb(0xA0, 85, 73, 130),
+        TileTheme.MechaWorkshop => Color.FromArgb(0xCC, 217, 82, 72),
+        TileTheme.NeonCyber => Mix(Color.FromArgb(0x94, 224, 240, 255), accent ?? Microsoft.UI.Colors.White, 0.20),
+        TileTheme.WarmPaper => Color.FromArgb(0xE0, 200, 182, 158),
+        TileTheme.NightVoyage => Color.FromArgb(0xCC, 65, 97, 136),
+        TileTheme.SilverMist => Color.FromArgb(0xCC, 162, 189, 218),
+        TileTheme.BlackGold => Color.FromArgb(0xCC, 168, 133, 71),
+        TileTheme.PixelArcade => Color.FromArgb(0xC8, 158, 123, 255),
         TileTheme.Cyberpunk => CyberInventorySlot.Seam,
-        _ => Color.FromArgb(0xC0, 48, 54, 62)
+        TileTheme.PopComic => PopComicVisuals.Ink,
+        TileTheme.RetroCrt => RetroCrtVisuals.Wire,
+        _ => Color.FromArgb(0xC0, 56, 70, 90)
     };
 
     public static double TileBorderThickness => TileBorderThicknessFor(SettingsService.Current.TileTheme);
@@ -381,12 +411,14 @@ public static class TileStyle
         {
             TileTheme.SilverMist when !noColor => new SolidColorBrush(SilverGlyphColor(accent, darkInk)),
             TileTheme.BlackGold when !darkInk && !noColor => new SolidColorBrush(BlackGoldGlyph),
+            TileTheme.PopComic when darkInk => new SolidColorBrush(PopComicVisuals.Ink),
+            TileTheme.RetroCrt => new SolidColorBrush(RetroCrtVisuals.Phosphor),
             _ => TileInk(darkInk)
         };
 
     internal static Color SilverGlyphColor(Color accent, bool darkInk) => darkInk
-        ? Mix(NeutralDarkInk, accent, 0.48)
-        : Mix(Microsoft.UI.Colors.White, accent, 0.46);
+        ? Mix(NeutralDarkInk, accent, 0.58)
+        : Mix(Microsoft.UI.Colors.White, accent, 0.50);
 
     private static SolidColorBrush SignalInk(Border tile, Color color) =>
         new(tile.RequestedTheme == ElementTheme.Light ? Mix(color, DarkInkColor, 0.64) : color);

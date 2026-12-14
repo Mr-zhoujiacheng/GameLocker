@@ -11,17 +11,17 @@ namespace GameLocker.Services;
 
 internal static class PixelArcadeVisuals
 {
-    internal static readonly Color Focus = Color.FromArgb(255, 255, 218, 112);
-    internal static readonly Color Mint = Color.FromArgb(255, 108, 230, 197);
-    internal static readonly Color Edge = Color.FromArgb(255, 117, 101, 190);
+    internal static readonly Color Focus = Color.FromArgb(255, 255, 224, 71);
+    internal static readonly Color Mint = Color.FromArgb(255, 66, 245, 197);
+    internal static readonly Color Edge = Color.FromArgb(255, 158, 123, 255);
     internal static readonly FontFamily Type = new(
         "ms-appx:///Assets/Fonts/fusion-pixel-10px-proportional-zh_hans.ttf#Fusion Pixel 10px Prop zh-Hans");
 
-    private static readonly SolidColorBrush Shadow = new(Color.FromArgb(230, 10, 8, 24));
+    private static readonly SolidColorBrush Shadow = new(Color.FromArgb(236, 12, 7, 32));
     private static readonly SolidColorBrush Rim = new(Edge);
     private static readonly SolidColorBrush PixelMint = new(Mint);
     private static readonly SolidColorBrush PixelGold = new(Focus);
-    private static readonly SolidColorBrush PixelPink = new(Color.FromArgb(255, 230, 126, 168));
+    private static readonly SolidColorBrush PixelPink = new(Color.FromArgb(255, 255, 95, 162));
     private static readonly ConditionalWeakTable<TextBlock, OriginalFont> Fonts = new();
 
     private sealed record OriginalFont(object Value);

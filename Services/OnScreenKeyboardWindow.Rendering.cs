@@ -20,6 +20,8 @@ internal sealed partial class OnScreenKeyboardWindow
             TileTheme.BlackGold => new(KeyShape.Rounded, 7, 12, 4, "SimSun", "Georgia"),
             TileTheme.PixelArcade => new(KeyShape.Stepped, 4, 6, 4, "Microsoft YaHei UI", "Consolas"),
             TileTheme.Cyberpunk => new(KeyShape.CutRight, 8, 13, 3, "Cascadia Mono", "Cascadia Mono"),
+            TileTheme.PopComic => new(KeyShape.Rounded, 4, 6, 5, "Bahnschrift", "Bahnschrift"),
+            TileTheme.RetroCrt => new(KeyShape.Rounded, 0, 0, 2, "Cascadia Mono", "Cascadia Mono"),
             _ => new(KeyShape.Rounded, 10, 18, 2, "Microsoft YaHei UI", "Segoe UI")
         };
     }
@@ -159,7 +161,7 @@ internal sealed partial class OnScreenKeyboardWindow
         var inset = Math.Max(1, Px(3));
         var frame = Box(inset, inset, _width - inset * 2, _height - inset * 2);
         DrawPlate(frame, _colors.PanelTop, _colors.PanelBottom, _colors.Edge, Px(_style.PanelRadius));
-        if (_theme is TileTheme.NeonCyber or TileTheme.SilverMist or TileTheme.WarmPaper)
+        if (_theme is TileTheme.NeonCyber or TileTheme.SilverMist or TileTheme.WarmPaper or TileTheme.PopComic or TileTheme.RetroCrt)
         {
             var inner = Inset(frame, Px(3), Px(3));
             FramePlate(inner, _colors.Edge, Px(_style.PanelRadius - 3));
@@ -184,7 +186,26 @@ internal sealed partial class OnScreenKeyboardWindow
                 FillSolid(Box(Px(5), Pad + HeaderHeight, Px(2), Px(42)), _colors.Accent);
                 break;
             case TileTheme.BlackGold:
-                FillSolid(Box(x, y, Px(62), Px(1)), _colors.Accent);
+                FillSolid(Box(x, y, Px(66), Px(2)), _colors.Accent);
+                break;
+            case TileTheme.NeonCyber:
+                FillSolid(Box(x, y, Px(42), Px(2)), _colors.Accent);
+                break;
+            case TileTheme.WarmPaper:
+                FillSolid(Box(x, y, Px(28), Px(2)), _colors.Accent);
+                break;
+            case TileTheme.SilverMist:
+                FillSolid(Box(x, y, Px(34), Px(2)), _colors.Accent);
+                break;
+            case TileTheme.PopComic:
+                FillSolid(Box(x, y, Px(22), Px(4)), _colors.Accent);
+                FillSolid(Box(x + Px(25), y, Px(14), Px(4)), ToColorRef(PopComicVisuals.PopYellow));
+                FillSolid(Box(x + Px(42), y, Px(10), Px(4)), ToColorRef(PopComicVisuals.PopBlue));
+                break;
+            case TileTheme.RetroCrt:
+                FillSolid(Box(x, y, Px(18), Px(2)), _colors.Accent);
+                FillSolid(Box(x + Px(22), y, Px(6), Px(2)), _colors.Edge);
+                FillSolid(Box(x + Px(31), y, Px(3), Px(2)), _colors.Accent);
                 break;
         }
     }

@@ -26,6 +26,7 @@ public sealed class KeyboardHookService : IDisposable
 
     internal HandheldOemGuard OemGuard { get; }
     public event Action? OemWindowSuppressed;
+    public event Action? MsiClawLeftDetectedDuringCapture;
 
     public KeyboardHookService()
     {
@@ -126,6 +127,10 @@ public sealed class KeyboardHookService : IDisposable
     }
 
     private volatile bool _startMenuMode;
+    private volatile bool _suppressWinG;
+
+    /// <summary>当绑定了 MSI Claw 右键或 Win+G 时，在底层吞掉 Win+G 并开启 Game Bar 屏蔽，避免系统 Game Bar 弹出。</summary>
+    public bool SuppressWinG { get => _suppressWinG; set => _suppressWinG = value; }
 
     /// <summary>是否处于"替代 Windows 开始菜单"模式：接管 Win 键与任务栏开始按钮。
     /// 赋值会唤醒钩子线程刷新开始按钮覆盖窗（跨线程，故用 PostMessage 而非直接调用）</summary>
@@ -454,6 +459,14 @@ public sealed class KeyboardHookService : IDisposable
                     if (_heldWinKeys.Count > 0) _winCombo = true;
                     else if ((LibraryMods & KeySendService.ModWin) != 0) KeySendService.SendKeyOnly(0xFC, up: false, InjectMarker);
                     FireLibraryTrigger("WH_KEYBOARD_LL");
+                    return (IntPtr)1;
+                }
+                if (isDown && _suppressWinG && vk == 0x47 && currentMods == KeySendService.ModWin)
+                {
+                    _suppressedKeys.Add(vk);
+                    if (_heldWinKeys.Count > 0) _winCombo = true;
+                    else KeySendService.SendKeyOnly(0xFC, up: false, InjectMarker);
+                    ArmOemGuard(GetForegroundWindow(), includeGameBar: true);
                     return (IntPtr)1;
                 }
 
@@ -786,6 +799,17 @@ public sealed class KeyboardHookService : IDisposable
         if (idObject == OBJID_WINDOW && idChild == 0 && hwnd != 0)
         {
             var now = Environment.TickCount64;
+            // 普通权限下 MSI Claw 尚未接管时，录制期间按 Claw 左键会拉起 MSI Center M；
+            // 一旦在录制态捕获到 MSI Center M 窗口弹出，立即收起它并回调识别为 msi:claw-left。
+            bool capturing;
+            lock (_captureLock) capturing = _captureCallback is not null;
+            if (capturing && MsiClawButton.Supported && eventId is EVENT_SYSTEM_FOREGROUND or EVENT_OBJECT_SHOW
+                && IsCenterMainWindow(hwnd))
+            {
+                MinimizeCenter(hwnd, retry: false);
+                MsiClawLeftDetectedDuringCapture?.Invoke();
+                return;
+            }
             OemGuard.Observe(hwnd, eventId == EVENT_SYSTEM_FOREGROUND, now);
             if (eventId != EVENT_OBJECT_CREATE && MsiClawButton.Supported && SettingsService.Current.DeviceButtonActive)
                 CenterGuard.Observe(hwnd, eventId == EVENT_SYSTEM_FOREGROUND, now);

@@ -263,9 +263,10 @@ public sealed partial class GameLibraryPage
             ? 0.0
             : theme switch
             {
-                TileTheme.Cyberpunk or TileTheme.PixelArcade => 0.0,
+                TileTheme.Cyberpunk or TileTheme.PixelArcade or TileTheme.RetroCrt => 0.0,
                 TileTheme.MechaWorkshop => 2.0,
                 TileTheme.NightVoyage => 3.0,
+                TileTheme.PopComic => 4.0,
                 TileTheme.BlackGold or TileTheme.WarmPaper or TileTheme.SilverMist => 11.0,
                 _ => 12.0
             };
@@ -292,12 +293,8 @@ public sealed partial class GameLibraryPage
         if (cardRoot.FindName("CardGlassBorder") is Border glassBorder)
         {
             glassBorder.CornerRadius = outerCorner;
-            if (theme is TileTheme.Cyberpunk or TileTheme.PixelArcade or TileTheme.MechaWorkshop
-                or TileTheme.BlackGold or TileTheme.NightVoyage)
-            {
-                glassBorder.BorderBrush = LauncherPageTheme.Border;
-            }
-            else
+            glassBorder.BorderThickness = new Thickness(theme == TileTheme.PopComic ? 2 : 1);
+            if (theme == TileTheme.NeonCyber)
             {
                 glassBorder.BorderBrush = new LinearGradientBrush
                 {
@@ -305,10 +302,14 @@ public sealed partial class GameLibraryPage
                     EndPoint = new Point(1, 1),
                     GradientStops =
                     {
-                        new GradientStop { Offset = 0, Color = Color.FromArgb(0x3C, 255, 255, 255) },
-                        new GradientStop { Offset = 1, Color = Color.FromArgb(0x12, 255, 255, 255) }
+                        new GradientStop { Offset = 0, Color = Color.FromArgb(0x6E, 224, 242, 255) },
+                        new GradientStop { Offset = 1, Color = Color.FromArgb(0x22, 155, 226, 255) }
                     }
                 };
+            }
+            else
+            {
+                glassBorder.BorderBrush = LauncherPageTheme.Border;
             }
         }
 
@@ -323,8 +324,9 @@ public sealed partial class GameLibraryPage
 
     private static double ThemeKeycapRadius(TileTheme theme) => theme switch
     {
-        TileTheme.PixelArcade => 0.0,
+        TileTheme.PixelArcade or TileTheme.RetroCrt => 0.0,
         TileTheme.Cyberpunk or TileTheme.MechaWorkshop or TileTheme.NightVoyage => 2.0,
+        TileTheme.PopComic => 3.0,
         _ => 8.5
     };
 
@@ -375,13 +377,14 @@ public sealed partial class GameLibraryPage
         dialog.Resources["ContentDialogMaxWidth"] = maxDialogWidth;
 
         // 统一弹窗内输入框、复选框、列表项的主题态资源，避免 WinUI 默认原生灰白/刺眼底色割裂
+        var palette = LauncherAppearance.HomeHints(settings);
         var inputBg = LauncherPageTheme.Surface;
         var inputFocusBg = light
             ? new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF))
-            : new SolidColorBrush(Color.FromArgb(0xFF, 0x16, 0x1B, 0x26));
+            : new SolidColorBrush(LauncherAppearance.CompositeLayer(Color.FromArgb(0xE8, palette.Bottom.R, palette.Bottom.G, palette.Bottom.B), Color.FromArgb(0xFF, 0x10, 0x14, 0x1E)));
         var inputHoverBg = light
-            ? new SolidColorBrush(Color.FromArgb(0xEC, 0xFF, 0xFF, 0xFF))
-            : new SolidColorBrush(Color.FromArgb(0xE8, 0x1C, 0x22, 0x30));
+            ? new SolidColorBrush(Color.FromArgb(0xF2, 0xFF, 0xFF, 0xFF))
+            : new SolidColorBrush(LauncherAppearance.CompositeLayer(Color.FromArgb(0xD6, palette.Top.R, palette.Top.G, palette.Top.B), Color.FromArgb(0xFF, 0x14, 0x1A, 0x26)));
         dialog.Resources["TextControlBackground"] = inputBg;
         dialog.Resources["TextControlBackgroundPointerOver"] = inputHoverBg;
         dialog.Resources["TextControlBackgroundFocused"] = inputFocusBg;

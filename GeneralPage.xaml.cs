@@ -17,6 +17,9 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
     private Control[] _controls = [];
     /// <summary>开关行卡片 → 对应开关（按 A / 点击时切换真正状态）</summary>
     private (Button row, ToggleSwitch toggle)[] _switchRows = [];
+    /// <summary>窗口位置选项卡片（左侧 / 居中 / 右侧）</summary>
+    private (DockSide side, Button button, FontIcon check)[] _dockOptions = [];
+    private DockSide _selectedDockSide = DockSide.Left;
     private int _index;
     private bool _ready;
     private SelectionGlow? _glow;
@@ -39,9 +42,7 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
         UpdateEdgeGestureHint();
         TabletModeToggle.IsOn = s.TabletMode;
         StartMenuToggle.IsOn = s.StartMenuMode;
-        if (s.SidebarSide == DockSide.Right) RightRadio.IsChecked = true;
-        else if (s.SidebarSide == DockSide.Center) CenterRadio.IsChecked = true;
-        else LeftRadio.IsChecked = true;
+        _selectedDockSide = s.SidebarSide;
 
         _switchRows =
         [
@@ -55,6 +56,14 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
             (StartMenuRow, StartMenuToggle)
         ];
         foreach (var (_, toggle) in _switchRows) toggle.IsTabStop = false;
+
+        _dockOptions =
+        [
+            (DockSide.Left, LeftDockBtn, LeftDockCheck),
+            (DockSide.Center, CenterDockBtn, CenterDockCheck),
+            (DockSide.Right, RightDockBtn, RightDockCheck)
+        ];
+        RefreshDockOptionVisuals();
 
         UpdateDockVisibility();
         RebuildControls();
@@ -89,13 +98,9 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
         }
 
         var baseRow = two ? (_switchRows.Length + 1) / 2 : _switchRows.Length;
-        foreach (var (el, r) in new (FrameworkElement el, int r)[]
-                 { (DockSideTitle, baseRow), (DockSideHint, baseRow + 1), (DockSidePanel, baseRow + 2) })
-        {
-            Grid.SetRow(el, r);
-            Grid.SetColumn(el, 0);
-            Grid.SetColumnSpan(el, 2);
-        }
+        Grid.SetRow(DockSideCard, baseRow);
+        Grid.SetColumn(DockSideCard, 0);
+        Grid.SetColumnSpan(DockSideCard, 2);
     }
 
     /// <summary>按开关状态重建导航控件表：开始菜单模式下「窗口位置」整组折叠，不参与手柄导航</summary>
@@ -107,20 +112,17 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
             AnimationRow, UiSoundRow,
             EdgeGestureRow, TabletModeRow, StartMenuRow
         };
-        if (!StartMenuToggle.IsOn) list.AddRange([LeftRadio, CenterRadio, RightRadio]);
+        if (!StartMenuToggle.IsOn) list.AddRange([LeftDockBtn, CenterDockBtn, RightDockBtn]);
         _controls = list.ToArray();
         // 这些卡片由手柄路由和页面自绘光标管理，不参与 WinUI 自动 XY/Tab 焦点。
         // 否则同一 A 键既被 GamepadService 处理，又可能激活系统当前焦点项。
         foreach (var control in _controls) control.IsTabStop = false;
     }
 
-    /// <summary>开始菜单模式下窗口固定居中停靠，隐藏「窗口位置」三选项</summary>
+    /// <summary>开始菜单模式下窗口固定居中停靠，隐藏「窗口位置」卡片</summary>
     private void UpdateDockVisibility()
     {
-        var show = !StartMenuToggle.IsOn;
-        DockSideTitle.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        DockSideHint.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        DockSidePanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        DockSideCard.Visibility = StartMenuToggle.IsOn ? Visibility.Collapsed : Visibility.Visible;
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -128,6 +130,8 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
         base.OnNavigatedTo(e);
         _ready = true;
         _index = 0;
+        _selectedDockSide = SettingsService.Current.SidebarSide;
+        RefreshDockOptionVisuals();
         Focus(FocusState.Programmatic);
         RebuildControls();
         FocusIndex(0);
@@ -245,17 +249,17 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
 
     private void ActivateCurrent()
     {
-        switch (_controls[_index])
+        if (_controls[_index] is not Button btn) return;
+        foreach (var (side, optionBtn, _) in _dockOptions)
         {
-            case RadioButton rb:
-                rb.IsChecked = true;
-                break;
-            case Button row:
-                // 开关行卡片：切换对应开关（Toggled 事件里保存）
-                foreach (var (r, t) in _switchRows)
-                    if (ReferenceEquals(r, row)) { t.IsOn = !t.IsOn; break; }
-                break;
+            if (ReferenceEquals(optionBtn, btn))
+            {
+                SelectDockSide(side);
+                return;
+            }
         }
+        foreach (var (r, t) in _switchRows)
+            if (ReferenceEquals(r, btn)) { t.IsOn = !t.IsOn; break; }
     }
 
     private void FocusIndex(int i)
@@ -263,9 +267,9 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
         var c = _controls[i];
         // 先清掉上一项的系统焦点框：页面用自绘光标/选框，残留的焦点框不会跟着光标走
         FocusRing.HideCurrent(XamlRoot);
-        if (c is RadioButton or Button)
+        if (c is Button)
         {
-            // 单选/开关：移动只移动光标（高亮），不聚焦——避免焦点/空格等连带变更；
+            // 卡片/停靠选项：移动只移动光标（高亮），不聚焦——避免焦点/空格等连带变更；
             // 只有按 A（ActivateCurrent）才真正切换并保存。
             UpdateCursor(c);
             EnsureVisible(c);
@@ -276,26 +280,73 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
         EnsureVisible(c);
     }
 
-    /// <summary>高亮当前光标所在控件：单选/开关行=白框描边 + 外侧柔光</summary>
+    /// <summary>高亮当前光标所在控件：卡片=主题强调描边 + 外侧柔光</summary>
     private void UpdateCursor(Control? cursor)
     {
         var idleCard = LauncherPageTheme.MaterialCardEdge ?? new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         foreach (var ctl in _controls)
         {
-            var on = ReferenceEquals(ctl, cursor);
-            switch (ctl)
+            if (ctl is not Button btn) continue;
+            var on = ReferenceEquals(btn, cursor);
+            var isDockOption = false;
+            foreach (var (side, optionBtn, _) in _dockOptions)
             {
-                case RadioButton rb:
-                    rb.BorderBrush = on ? LauncherPageTheme.Accent
-                        : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-                    break;
-                case Button row:
-                    row.BorderBrush = on ? LauncherPageTheme.Accent : idleCard;
-                    break;
+                if (!ReferenceEquals(optionBtn, btn)) continue;
+                isDockOption = true;
+                var selected = side == _selectedDockSide;
+                btn.BorderBrush = on ? LauncherPageTheme.Accent
+                    : selected ? LauncherPageTheme.AccentBorder
+                    : LauncherPageTheme.Border;
+                break;
             }
+            if (!isDockOption)
+                btn.BorderBrush = on ? LauncherPageTheme.Accent : idleCard;
         }
         if (cursor is not null) _glow?.Show(cursor);
         else _glow?.Hide();
+    }
+
+    private void RefreshDockOptionVisuals()
+    {
+        DockSideBadgeText.Text = _selectedDockSide switch
+        {
+            DockSide.Right => "右侧停靠",
+            DockSide.Center => "居中悬浮",
+            _ => "左侧停靠"
+        };
+        foreach (var (side, btn, check) in _dockOptions)
+        {
+            var selected = side == _selectedDockSide;
+            btn.Background = selected ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface;
+            check.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+        }
+        var current = _index >= 0 && _index < _controls.Length ? _controls[_index] : null;
+        UpdateCursor(current);
+    }
+
+    private void SelectDockSide(DockSide side)
+    {
+        if (!_ready) return;
+        _selectedDockSide = side;
+        RefreshDockOptionVisuals();
+        Persist();
+        App.Main?.ApplySidebarLayout();
+        App.Main?.SyncEdgeGesture();
+        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
+    }
+
+    /// <summary>触屏/鼠标点击窗口位置卡片：移动光标并立即生效</summary>
+    private void OnDockSideClick(object sender, RoutedEventArgs e)
+    {
+        if (!_ready || sender is not Button btn) return;
+        foreach (var (side, optionBtn, _) in _dockOptions)
+        {
+            if (!ReferenceEquals(optionBtn, btn)) continue;
+            _index = Math.Max(0, Array.IndexOf(_controls, btn));
+            SelectDockSide(side);
+            EnsureVisible(btn);
+            break;
+        }
     }
 
     /// <summary>触屏/鼠标点击开关行卡片：先选中再切换（与手柄 A 一致）</summary>
@@ -339,15 +390,6 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
     {
         if (!_ready) return;
         Persist();
-        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
-    }
-
-    private void OnSideChanged(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
-    {
-        if (!_ready) return;
-        Persist();
-        App.Main?.ApplySidebarLayout();
-        App.Main?.SyncEdgeGesture();
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
     }
 
@@ -413,6 +455,8 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
             s.StartMenuMode = on;
             if (on) s.SidebarSide = DockSide.Center; // 开始菜单模式固定居中停靠
         });
+        if (on) _selectedDockSide = DockSide.Center;
+        RefreshDockOptionVisuals();
         UpdateDockVisibility();
         RebuildControls();
         _index = Math.Clamp(_index, 0, _controls.Length - 1);
@@ -430,10 +474,7 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
             s.StartFullscreen = StartFullscreenToggle.IsOn;
             s.SummonAnimation = AnimationToggle.IsOn;
             s.StartMenuMode = StartMenuToggle.IsOn;
-            s.SidebarSide = StartMenuToggle.IsOn ? DockSide.Center
-                : RightRadio.IsChecked == true ? DockSide.Right
-                : CenterRadio.IsChecked == true ? DockSide.Center
-                : DockSide.Left;
+            s.SidebarSide = StartMenuToggle.IsOn ? DockSide.Center : _selectedDockSide;
         });
     }
 

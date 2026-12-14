@@ -2086,6 +2086,13 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
             GamepadHintText.Foreground = LauncherPageTheme.Warning;
             return;
         }
+        var isStaleMsiHid = MsiClawButton.Supported && HandheldButtonService.IsMsiVendorHidId(handheldId);
+        if (isStaleMsiHid && !IsCapturing)
+        {
+            GamepadHintText.Text = "检测到旧版误录的微星传感信号，请点击「录制」重新按 Claw 左键";
+            GamepadHintText.Foreground = LauncherPageTheme.Warning;
+            return;
+        }
         if (!usesClawHelper || IsCapturing) return;
         GamepadHintText.Text = !enabled ? "开启游戏卡包后生效" : state switch
         {
@@ -2399,6 +2406,8 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         }))
         {
             App.Main?.SyncGameLibraryGamepad();
+            if (MsiClawButton.Supported && HandheldButtonService.IsMsiClawLeft(id))
+                App.Main?.SyncClawButton(retry: true);
             PlaySelectSound();
         }
     }

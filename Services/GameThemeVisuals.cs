@@ -41,8 +41,12 @@ internal static class GameThemeVisuals
         internal TileTheme? Theme;
     }
 
-    internal static FontFamily HintFont(TileTheme theme) => theme == TileTheme.PixelArcade
-        ? PixelArcadeVisuals.Type : ReadingFont;
+    internal static FontFamily HintFont(TileTheme theme) => theme switch
+    {
+        TileTheme.PixelArcade => PixelArcadeVisuals.Type,
+        TileTheme.RetroCrt => RetroCrtVisuals.MonoFont,
+        _ => ReadingFont
+    };
 
     internal static FontFamily HeadingFont(TileTheme theme) => theme switch
     {
@@ -54,14 +58,17 @@ internal static class GameThemeVisuals
         TileTheme.NightVoyage => VoyageTitleFont,
         TileTheme.WarmPaper => PaperTitleFont,
         TileTheme.SilverMist => MistTitleFont,
+        TileTheme.PopComic => PopComicVisuals.TitleFont,
+        TileTheme.RetroCrt => RetroCrtVisuals.MonoFont,
         _ => ReadingFont
     };
 
     internal static double PanelCornerRadius(TileTheme theme, double defaultRadius = 10) => theme switch
     {
-        TileTheme.Cyberpunk or TileTheme.PixelArcade => 0,
+        TileTheme.Cyberpunk or TileTheme.PixelArcade or TileTheme.RetroCrt => 0,
         TileTheme.MechaWorkshop => 2,
         TileTheme.NightVoyage => 3,
+        TileTheme.PopComic => 4,
         TileTheme.NeonCyber => Math.Min(defaultRadius, TileStyle.Radius),
         _ => defaultRadius
     };
@@ -75,8 +82,12 @@ internal static class GameThemeVisuals
         TileTheme.MechaWorkshop => MechaConsole.CreateChassis(compact: true),
         TileTheme.Cyberpunk => CyberFrame(),
         TileTheme.BlackGold => GoldDialogFrame(),
-        TileTheme.NightVoyage => VoyageFrame(2, new Thickness(0)),
-        TileTheme.NeonCyber => GlassFrame(9, new Thickness(0)),
+        TileTheme.NightVoyage => VoyageFrame(4, new Thickness(0)),
+        TileTheme.NeonCyber => GlassFrame(10, new Thickness(0)),
+        TileTheme.WarmPaper => PaperFrame(11, new Thickness(0)),
+        TileTheme.SilverMist => MistFrame(11, new Thickness(0)),
+        TileTheme.PopComic => PopComicVisuals.CreateFrame(new Thickness(0), compact: true),
+        TileTheme.RetroCrt => RetroCrtVisuals.CreateFrame(new Thickness(0), compact: true),
         _ => null
     };
 
@@ -86,18 +97,18 @@ internal static class GameThemeVisuals
         chrome.Children.Add(new Border
         {
             Margin = new Thickness(0), CornerRadius = new CornerRadius(11),
-            BorderBrush = Paint(0x647E6648), BorderThickness = new Thickness(1)
+            BorderBrush = Paint(0x78B28E4C), BorderThickness = new Thickness(1)
         });
         var crest = new Grid
         {
-            Width = 88, Height = 10, Margin = new Thickness(0, 1, 0, 0),
+            Width = 96, Height = 10, Margin = new Thickness(0, 1, 0, 0),
             VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Center
         };
         crest.Children.Add(new Border { Height = 1, VerticalAlignment = VerticalAlignment.Center, Background = GoldRule() });
         crest.Children.Add(new Path
         {
             Data = new RectangleGeometry { Rect = new Rect(0, 0, 5, 5) },
-            Fill = Paint(0xFFF0D49F), RenderTransformOrigin = new Point(0.5, 0.5),
+            Fill = Paint(0xFFF5D38A), RenderTransformOrigin = new Point(0.5, 0.5),
             RenderTransform = new RotateTransform { Angle = 45 },
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
         });
@@ -112,6 +123,10 @@ internal static class GameThemeVisuals
         TileTheme.BlackGold => GoldFlushWindow(),
         TileTheme.NeonCyber => GlassFrame(0, new Thickness(0)),
         TileTheme.NightVoyage => VoyageFrame(0, new Thickness(0)),
+        TileTheme.WarmPaper => PaperFrame(0, new Thickness(0)),
+        TileTheme.SilverMist => MistFrame(0, new Thickness(0)),
+        TileTheme.PopComic => PopComicVisuals.CreateFrame(new Thickness(0), compact: true),
+        TileTheme.RetroCrt => RetroCrtVisuals.CreateFrame(new Thickness(0), compact: true),
         _ => CyberFrame()
     };
 
@@ -121,18 +136,18 @@ internal static class GameThemeVisuals
         chrome.Children.Add(new Border
         {
             Margin = new Thickness(0), CornerRadius = new CornerRadius(0),
-            BorderBrush = Paint(0x706E5537), BorderThickness = new Thickness(1)
+            BorderBrush = Paint(0x80B28E4C), BorderThickness = new Thickness(1)
         });
         var crest = new Grid
         {
-            Width = 108, Height = 12, Margin = new Thickness(0, 1, 0, 0),
+            Width = 116, Height = 12, Margin = new Thickness(0, 1, 0, 0),
             VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Center
         };
         crest.Children.Add(new Border { Height = 1, VerticalAlignment = VerticalAlignment.Center, Background = GoldRule() });
         crest.Children.Add(new Path
         {
             Data = new RectangleGeometry { Rect = new Rect(0, 0, 6, 6) },
-            Fill = Paint(0xFFF0D49F), RenderTransformOrigin = new Point(0.5, 0.5),
+            Fill = Paint(0xFFF5D38A), RenderTransformOrigin = new Point(0.5, 0.5),
             RenderTransform = new RotateTransform { Angle = 45 },
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
         });
@@ -185,7 +200,8 @@ internal static class GameThemeVisuals
                 glow.SetPageStyle(theme);
         var hasDetails = HasPanelDetails(theme);
         var isLibrary = page is GameLibraryPage;
-        var hasChrome = hasDetails || theme == TileTheme.BlackGold;
+        var hasChrome = hasDetails || theme == TileTheme.BlackGold
+            || (isLibrary && theme is TileTheme.WarmPaper or TileTheme.SilverMist);
         if (theme == TileTheme.NeonCyber && page is MainPage) hasChrome = false;
         var current = root.Children.OfType<Grid>().FirstOrDefault(grid => grid.Name == ChromeName);
         var hadPanelDetails = current?.Tag is int oldTheme && HasPanelDetails((TileTheme)oldTheme);
@@ -208,6 +224,8 @@ internal static class GameThemeVisuals
                 TileTheme.PixelArcade => PixelArcadeVisuals.CreateFrame(new Thickness(4), cabinet: true),
                 TileTheme.MechaWorkshop => MechaWindow(page is MainPage),
                 TileTheme.BlackGold => GoldWindow(),
+                TileTheme.PopComic => PopComicVisuals.CreateFrame(new Thickness(4), compact: false),
+                TileTheme.RetroCrt => RetroCrtVisuals.CreateFrame(new Thickness(4), compact: false),
                 TileTheme.NeonCyber => GlassFrame(9, new Thickness(5)),
                 TileTheme.NightVoyage => VoyageFrame(3, new Thickness(5)),
                 _ => CyberWindow()
@@ -218,7 +236,7 @@ internal static class GameThemeVisuals
         Grid.SetColumnSpan(chrome, 99);
         if (isLibrary)
             Canvas.SetZIndex(chrome, 200);
-        else if (page is not MainPage && (theme == TileTheme.PixelArcade || LauncherAppearance.UsesSharedPanelMaterial(theme)))
+        else if (page is not MainPage && (theme is TileTheme.PixelArcade or TileTheme.PopComic or TileTheme.RetroCrt || LauncherAppearance.UsesSharedPanelMaterial(theme)))
             Canvas.SetZIndex(chrome, 1);
         var index = page is MainPage && page.FindName("ThemeWash") is UIElement wash
             ? root.Children.IndexOf(wash) + 1 : (isLibrary ? root.Children.Count : 0);
@@ -261,7 +279,8 @@ internal static class GameThemeVisuals
     }
 
     private static bool HasPanelDetails(TileTheme theme) =>
-        theme is TileTheme.Cyberpunk or TileTheme.MechaWorkshop or TileTheme.PixelArcade ||
+        theme is TileTheme.Cyberpunk or TileTheme.MechaWorkshop or TileTheme.PixelArcade
+            or TileTheme.PopComic or TileTheme.RetroCrt ||
         LauncherAppearance.UsesSharedPanelMaterial(theme);
 
     internal static void ApplyTile(Border tile, TileTheme theme, Color? railColor = null)
@@ -271,7 +290,18 @@ internal static class GameThemeVisuals
             MechaConsole.MountTile(tile);
             return;
         }
-        if (theme is not (TileTheme.PixelArcade or TileTheme.Cyberpunk or TileTheme.BlackGold or TileTheme.NightVoyage)
+        if (theme == TileTheme.PopComic)
+        {
+            PopComicVisuals.MountTile(tile);
+            return;
+        }
+        if (theme == TileTheme.RetroCrt)
+        {
+            RetroCrtVisuals.MountTile(tile);
+            return;
+        }
+        if (theme is not (TileTheme.PixelArcade or TileTheme.Cyberpunk or TileTheme.BlackGold
+                or TileTheme.NightVoyage or TileTheme.NeonCyber)
             || tile.Background is not LinearGradientBrush
             || tile.Child is not { } content) return;
 
@@ -284,6 +314,7 @@ internal static class GameThemeVisuals
         }
         if (theme == TileTheme.BlackGold) skin.Children.Add(GoldTile(tile.CornerRadius.TopLeft));
         if (theme == TileTheme.NightVoyage) skin.Children.Add(VoyageFrame(tile.CornerRadius.TopLeft, new Thickness(1)));
+        if (theme == TileTheme.NeonCyber) skin.Children.Add(GlassTileSheen());
         var padding = tile.Padding;
         tile.Child = null;
         tile.Padding = new Thickness(0);
@@ -294,12 +325,33 @@ internal static class GameThemeVisuals
             {
                 TileTheme.PixelArcade => new Thickness(4, 4, 4, 6),
                 TileTheme.BlackGold => new Thickness(4),
-                TileTheme.NightVoyage => new Thickness(0),
+                TileTheme.NightVoyage or TileTheme.NeonCyber => new Thickness(0),
                 _ => new Thickness(3, 4, 3, 4)
             },
             Child = content
         });
         tile.Child = skin;
+    }
+
+    private static Grid GlassTileSheen()
+    {
+        var sheen = Overlay();
+        sheen.Children.Add(new Border
+        {
+            Margin = new Thickness(6, 1, 6, 0), Height = 1,
+            VerticalAlignment = VerticalAlignment.Top,
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0), EndPoint = new Point(1, 0),
+                GradientStops =
+                {
+                    new GradientStop { Color = ColorOf(0x00DCEEFF), Offset = 0 },
+                    new GradientStop { Color = ColorOf(0x9AEAF6FF), Offset = 0.50 },
+                    new GradientStop { Color = ColorOf(0x00DCEEFF), Offset = 1 }
+                }
+            }
+        });
+        return sheen;
     }
 
     private static Grid GlassFrame(double radius, Thickness inset)
@@ -311,6 +363,67 @@ internal static class GameThemeVisuals
             CornerRadius = new CornerRadius(radius), BorderThickness = new Thickness(1),
             BorderBrush = LauncherPageTheme.Border
         });
+        frame.Children.Add(new Border
+        {
+            Margin = new Thickness(Math.Max(10, radius + 4), 1, Math.Max(10, radius + 4), 0),
+            Height = 1, VerticalAlignment = VerticalAlignment.Top,
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0), EndPoint = new Point(1, 0),
+                GradientStops =
+                {
+                    new GradientStop { Color = ColorOf(0x00E4F3FF), Offset = 0 },
+                    new GradientStop { Color = ColorOf(0x88E8F5FF), Offset = 0.50 },
+                    new GradientStop { Color = ColorOf(0x00E4F3FF), Offset = 1 }
+                }
+            }
+        });
+        return frame;
+    }
+
+    private static Grid PaperFrame(double radius, Thickness inset)
+    {
+        var frame = Overlay();
+        frame.Margin = inset;
+        frame.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(radius), BorderThickness = new Thickness(1),
+            BorderBrush = Paint(0x90C8B69E)
+        });
+        frame.Children.Add(new Border
+        {
+            Width = 44, Height = 2, Margin = new Thickness(0, 1, 0, 0),
+            CornerRadius = new CornerRadius(1),
+            VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Center,
+            Background = Paint(0xB8B8532A)
+        });
+        return frame;
+    }
+
+    private static Grid MistFrame(double radius, Thickness inset)
+    {
+        var frame = Overlay();
+        frame.Margin = inset;
+        frame.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(radius), BorderThickness = new Thickness(1),
+            BorderBrush = Paint(0xA695B1CE)
+        });
+        frame.Children.Add(new Border
+        {
+            Margin = new Thickness(Math.Max(12, radius + 4), 1, Math.Max(12, radius + 4), 0),
+            Height = 1, VerticalAlignment = VerticalAlignment.Top,
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0), EndPoint = new Point(1, 0),
+                GradientStops =
+                {
+                    new GradientStop { Color = ColorOf(0x00FFFFFF), Offset = 0 },
+                    new GradientStop { Color = ColorOf(0xD8FFFFFF), Offset = 0.50 },
+                    new GradientStop { Color = ColorOf(0x00FFFFFF), Offset = 1 }
+                }
+            }
+        });
         return frame;
     }
 
@@ -321,7 +434,7 @@ internal static class GameThemeVisuals
         frame.Children.Add(new Border
         {
             CornerRadius = new CornerRadius(radius), BorderThickness = new Thickness(1),
-            BorderBrush = Paint(0xAA536074)
+            BorderBrush = Paint(0xCC416188)
         });
         frame.Children.Add(VoyageBeacon(new Thickness(6, 0, 0, 0)));
         return frame;
@@ -336,8 +449,8 @@ internal static class GameThemeVisuals
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top
         };
         var signal = new SolidColorBrush(LauncherAppearance.VoyageSignal);
-        beacon.Children.Add(new Rectangle { Width = 17, Height = 2, Fill = signal });
-        beacon.Children.Add(new Rectangle { Width = 4, Height = 2, Fill = signal, Opacity = 0.45 });
+        beacon.Children.Add(new Rectangle { Width = 18, Height = 2, Fill = signal });
+        beacon.Children.Add(new Rectangle { Width = 4, Height = 2, Fill = signal, Opacity = 0.55 });
         return beacon;
     }
 
@@ -347,7 +460,7 @@ internal static class GameThemeVisuals
         chrome.Children.Add(new Border
         {
             Margin = new Thickness(3), CornerRadius = new CornerRadius(Math.Max(0, radius - 3)),
-            BorderBrush = Paint(0x387E6648), BorderThickness = new Thickness(1)
+            BorderBrush = Paint(0x4CB28E4C), BorderThickness = new Thickness(1)
         });
         chrome.Children.Add(new Border
         {
@@ -364,18 +477,18 @@ internal static class GameThemeVisuals
         chrome.Children.Add(new Border
         {
             Margin = new Thickness(5), CornerRadius = new CornerRadius(13),
-            BorderBrush = Paint(0x606E5537), BorderThickness = new Thickness(1)
+            BorderBrush = Paint(0x78B28E4C), BorderThickness = new Thickness(1)
         });
         var crest = new Grid
         {
-            Width = 108, Height = 12, Margin = new Thickness(0, 1, 0, 0),
+            Width = 116, Height = 12, Margin = new Thickness(0, 1, 0, 0),
             VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Center
         };
         crest.Children.Add(new Border { Height = 1, VerticalAlignment = VerticalAlignment.Center, Background = GoldRule() });
         crest.Children.Add(new Path
         {
             Data = new RectangleGeometry { Rect = new Rect(0, 0, 6, 6) },
-            Fill = Paint(0xFFF0D49F), RenderTransformOrigin = new Point(0.5, 0.5),
+            Fill = Paint(0xFFF5D38A), RenderTransformOrigin = new Point(0.5, 0.5),
             RenderTransform = new RotateTransform { Angle = 45 },
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
         });
@@ -388,9 +501,11 @@ internal static class GameThemeVisuals
         StartPoint = new Point(0, 0), EndPoint = new Point(1, 0),
         GradientStops =
         {
-            new GradientStop { Color = ColorOf(0x007E6648), Offset = 0 },
-            new GradientStop { Color = ColorOf(0xA0D9B677), Offset = 0.50 },
-            new GradientStop { Color = ColorOf(0x007E6648), Offset = 1 }
+            new GradientStop { Color = ColorOf(0x00B28E4C), Offset = 0 },
+            new GradientStop { Color = ColorOf(0xC8E0BA6E), Offset = 0.30 },
+            new GradientStop { Color = ColorOf(0xF8FFF2C9), Offset = 0.50 },
+            new GradientStop { Color = ColorOf(0xC8E0BA6E), Offset = 0.70 },
+            new GradientStop { Color = ColorOf(0x00B28E4C), Offset = 1 }
         }
     };
 
@@ -526,6 +641,8 @@ internal static class GameThemeVisuals
                 TileTheme.NeonCyber => GlassFrame(9, new Thickness(0)),
                 TileTheme.NightVoyage => VoyageFrame(2, new Thickness(0)),
                 TileTheme.PixelArcade => PixelArcadeVisuals.CreateFrame(new Thickness(0), cabinet: true),
+                TileTheme.PopComic => PopComicVisuals.CreateFrame(new Thickness(0), compact: true),
+                TileTheme.RetroCrt => RetroCrtVisuals.CreateFrame(new Thickness(0), compact: true),
                 _ => CyberFrame()
             };
             var inset = mecha ? 1 : 3;
@@ -549,10 +666,11 @@ internal static class GameThemeVisuals
         var arcade = theme == TileTheme.PixelArcade;
         double? radius = theme switch
         {
-            TileTheme.Cyberpunk or TileTheme.PixelArcade => 0,
+            TileTheme.Cyberpunk or TileTheme.PixelArcade or TileTheme.RetroCrt => 0,
             TileTheme.MechaWorkshop => 2,
-            TileTheme.NeonCyber => TileStyle.Radius,
             TileTheme.NightVoyage => 3,
+            TileTheme.PopComic => 4,
+            TileTheme.NeonCyber => TileStyle.Radius,
             _ => null
         };
         switch (element)
@@ -603,6 +721,8 @@ internal static class GameThemeVisuals
                     ApplyMechaCardMount(contentGrid, useMechaCardMount && card && theme == TileTheme.MechaWorkshop);
                     ApplyVoyageCardBeacon(contentGrid, card && theme == TileTheme.NightVoyage);
                     ApplyArcadeCardMarker(contentGrid, card && theme == TileTheme.PixelArcade);
+                    ApplyPopComicCardTag(contentGrid, card && theme == TileTheme.PopComic);
+                    ApplyRetroCrtCardMarker(contentGrid, card && theme == TileTheme.RetroCrt);
                 }
                 if (control.Content is UIElement controlContent) ApplyPanelDetails(controlContent, theme, popup, card || cardContent, useMechaCardMount);
                 break;
@@ -651,6 +771,36 @@ internal static class GameThemeVisuals
         if (enabled && marker is null)
         {
             marker = PixelArcadeVisuals.CreateCardMarker();
+            Grid.SetColumnSpan(marker, Math.Max(1, content.ColumnDefinitions.Count));
+            content.Children.Insert(0, marker);
+        }
+        else if (!enabled && marker is not null)
+        {
+            content.Children.Remove(marker);
+        }
+    }
+
+    private static void ApplyPopComicCardTag(Grid content, bool enabled)
+    {
+        var tag = content.Children.OfType<Border>().FirstOrDefault(child => child.Name == "PopComicCardTag");
+        if (enabled && tag is null)
+        {
+            tag = PopComicVisuals.CreateCardTag();
+            Grid.SetColumnSpan(tag, Math.Max(1, content.ColumnDefinitions.Count));
+            content.Children.Insert(0, tag);
+        }
+        else if (!enabled && tag is not null)
+        {
+            content.Children.Remove(tag);
+        }
+    }
+
+    private static void ApplyRetroCrtCardMarker(Grid content, bool enabled)
+    {
+        var marker = content.Children.OfType<StackPanel>().FirstOrDefault(child => child.Name == "RetroCrtCardMarker");
+        if (enabled && marker is null)
+        {
+            marker = RetroCrtVisuals.CreateCardMarker();
             Grid.SetColumnSpan(marker, Math.Max(1, content.ColumnDefinitions.Count));
             content.Children.Insert(0, marker);
         }

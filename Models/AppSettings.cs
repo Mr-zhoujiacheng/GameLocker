@@ -24,7 +24,9 @@ public enum TileTheme
     SilverMist = 8,
     BlackGold = 9,
     PixelArcade = 10,
-    Cyberpunk = 11
+    Cyberpunk = 11,
+    PopComic = 12,
+    RetroCrt = 13
 }
 
 /// <summary>迁移已移除的主题，保留同一配置文件的其他设置。</summary>
@@ -39,6 +41,8 @@ public sealed class TileThemeCompatConverter : JsonConverter<TileTheme>
             if (name == "Blueprint") return TileTheme.SilverMist;
             if (name is "CocoaCeramic" or "SunsetEnamel") return TileTheme.BlackGold;
             if (name is "TacticalTerminal" or "AdventureJournal") return TileTheme.Cyberpunk;
+            if (name == "EmeraldZen") return TileTheme.PopComic;
+            if (name == "SakuraFrost") return TileTheme.RetroCrt;
             if (Enum.TryParse(name, out TileTheme value) && Enum.IsDefined(value)) return value;
         }
         if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var id) &&

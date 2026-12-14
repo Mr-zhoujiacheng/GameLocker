@@ -10,15 +10,15 @@ namespace GameLocker.Services;
 
 internal static class MechaConsole
 {
-    internal static readonly Color Focus = ColorOf(0xFFFFDEAA);
-    private static readonly SolidColorBrush Edge = Paint(0xD38F514D);
-    private static readonly SolidColorBrush Armor = Paint(0xEF9C382F);
-    private static readonly SolidColorBrush Ridge = Paint(0xDBE26A4E);
-    private static readonly SolidColorBrush Carbon = Paint(0xF0272225);
-    private static readonly SolidColorBrush Recess = Paint(0xF3161416);
-    private static readonly SolidColorBrush Fastener = Paint(0xCFC9B7A8);
+    internal static readonly Color Focus = ColorOf(0xFFFFBE55);
+    private static readonly SolidColorBrush Edge = Paint(0xD8D95248);
+    private static readonly SolidColorBrush Armor = Paint(0xF2DC3838);
+    private static readonly SolidColorBrush Ridge = Paint(0xE8FF6B57);
+    private static readonly SolidColorBrush Carbon = Paint(0xF51B212E);
+    private static readonly SolidColorBrush Recess = Paint(0xF60E121A);
+    private static readonly SolidColorBrush Fastener = Paint(0xDEC7D4E5);
     private static readonly SolidColorBrush Signal = new(Focus);
-    private static readonly SolidColorBrush Warning = Paint(0xF3FFA452);
+    private static readonly SolidColorBrush Warning = Paint(0xF5FF8C3B);
 
     internal static void MountTile(Border tile)
     {
@@ -45,6 +45,16 @@ internal static class MechaConsole
         if (tile.Child is TileFace face)
         {
             face.SetOutline(color, thickness);
+            return;
+        }
+        if (PopComicVisuals.HasFace(tile))
+        {
+            PopComicVisuals.SetTileOutline(tile, color, thickness);
+            return;
+        }
+        if (RetroCrtVisuals.HasFace(tile))
+        {
+            RetroCrtVisuals.SetTileOutline(tile, color, thickness);
             return;
         }
         tile.BorderBrush = new SolidColorBrush(color);

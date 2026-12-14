@@ -87,8 +87,17 @@ internal sealed class HandheldButtonService : IDisposable
     internal static bool IsMsiClawLeft(string? id) =>
         string.Equals(id, MsiClawLeftId, StringComparison.OrdinalIgnoreCase);
 
+    internal static bool IsMsiClawRight(string? id) =>
+        string.Equals(id, MsiClawRightId, StringComparison.OrdinalIgnoreCase);
+
     internal static bool IsMsiClawButton(string? id) =>
         id is { Length: > 0 } && id.StartsWith("msi:", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsMsiVendorHidNoise(uint vid, ushort usagePage) =>
+        usagePage >= 0xFF00 && vid is 0x0DB0 or 0x1462;
+
+    internal static bool IsMsiVendorHidId(string? id) =>
+        TryParseHidId(id, out var vid, out _, out var page, out _) && IsMsiVendorHidNoise(vid, page);
 
     internal static bool IsValidId(string? id) =>
         !string.IsNullOrWhiteSpace(id) &&
@@ -368,6 +377,8 @@ internal sealed class HandheldButtonService : IDisposable
                                 continue;
                             if (page >= 0xFF00 && HandheldVendorIds.Contains(vid))
                             {
+                                // MSI Claw 的左/右键是固件 WMI 事件（MSI_Event），其 0x0DB0/0x1462 厂商 HID 通道均为手柄/EC/灯效遥测，绝不注册以免录制误触。
+                                if (IsMsiClawHardware && IsMsiVendorHidNoise(vid, page)) continue;
                                 targets.Add((page, usage));
                                 lock (_gate)
                                 {
@@ -486,7 +497,7 @@ internal sealed class HandheldButtonService : IDisposable
             for (var r = 0; r < maxCount; r++)
             {
                 Marshal.Copy(buf + dataOffset + r * dwSizeHid, report, 0, dwSizeHid);
-                var id = ParseHidReport(state.VendorId, state.ProductId, state.UsagePage, report, state.LastPayload);
+                var id = ParseHidReport(state.VendorId, state.ProductId, state.UsagePage, report, state.LastPayload, IsMsiClawHardware);
                 state.LastPayload = (byte[])report.Clone();
                 if (id is not null) EmitButton(id, now);
             }
@@ -494,10 +505,13 @@ internal sealed class HandheldButtonService : IDisposable
         finally { Marshal.FreeHGlobal(buf); }
     }
 
-    /// <summary>从原始 HID 报告解析掌机专用按键 ID；松开/空闲/常规媒体键返回 null。</summary>
-    internal static string? ParseHidReport(uint vid, uint pid, ushort usagePage, byte[] report, byte[]? previous)
+    /// <summary>从原始 HID 报告解析掌机专用按键 ID；松开/空闲/常规媒体键/遥测稳态包返回 null。</summary>
+    internal static string? ParseHidReport(uint vid, uint pid, ushort usagePage, byte[] report, byte[]? previous, bool isMsiClawHardware = false)
     {
         if (report.Length == 0) return null;
+
+        // 0) MSI Claw 硬件上的 0x0DB0/0x1462 厂商 HID 通道为手柄/灯效/EC 遥测，真正按键走 WMI MSI_Event，直接屏蔽防止误录假键。
+        if (isMsiClawHardware && IsMsiVendorHidNoise(vid, usagePage)) return null;
 
         // 1) ASUS ROG Ally / Ally X 专用 HID 通道（0xFF31）：报告头 0x5A + 按键码（0x38 AC / 0xA6 CC / 0xA5 M1 / 0xA4 M2）
         if (vid == VidAsus && usagePage == PageAsusVendor)
@@ -523,26 +537,31 @@ internal sealed class HandheldButtonService : IDisposable
             return FormatHidId(vid, pid, usagePage, usage);
         }
 
-        // 3) 其他掌机厂商 HID（>= 0xFF00，如一号本 / GPD / MSI / Legion / AYANEO）：
-        //    只在非全零且相对于上一帧发生变化的离散短按报告时提取稳定按键签名。
+        // 3) 其他掌机厂商 HID（>= 0xFF00，如一号本 / GPD / Legion / AYANEO）：
+        //    必须已有上一帧基线且至少出现 0 -> 非零的离散按键上升沿，避免进入录制时首包稳态/传感器数据包被误录成按键。
         if (usagePage < 0xFF00 || !HandheldVendorIds.Contains(vid)) return null;
-        if (previous is not null && previous.SequenceEqual(report)) return null;
+        if (previous is null || previous.Length != report.Length || previous.SequenceEqual(report)) return null;
         var payloadStart = report.Length > 1 ? 1 : 0;
         var nonZeroIndex = -1;
         byte nonZeroValue = 0;
         var nonZeroCount = 0;
+        var risingEdges = 0;
         for (var i = payloadStart; i < Math.Min(report.Length, 12); i++)
         {
             if (report[i] == 0) continue;
             nonZeroCount++;
-            if (nonZeroIndex < 0)
+            if (previous[i] == 0)
             {
-                nonZeroIndex = i;
-                nonZeroValue = report[i];
+                risingEdges++;
+                if (nonZeroIndex < 0)
+                {
+                    nonZeroIndex = i;
+                    nonZeroValue = report[i];
+                }
             }
         }
-        // 全零（按键抬起）或载荷过杂（传感器/电池遥测数据包）忽略
-        if (nonZeroCount is 0 or > 3 || nonZeroIndex < 0) return null;
+        // 全零（抬起）、无上升沿（传感器数值连续波动）或载荷过杂（遥测数据包）一律忽略
+        if (risingEdges is 0 or > 2 || nonZeroCount is 0 or > 3 || nonZeroIndex < 0) return null;
         var signature = (ushort)(((report[0] & 0x0F) << 12) | ((nonZeroIndex & 0x0F) << 8) | nonZeroValue);
         return FormatHidId(vid, pid, usagePage, signature);
     }

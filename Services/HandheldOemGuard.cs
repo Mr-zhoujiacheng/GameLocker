@@ -53,7 +53,11 @@ internal sealed class HandheldOemGuard
     private static readonly HashSet<string> GameBarProcessNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "GameBar.exe",
-        "GameBarFTServer.exe"
+        "GameBarFTServer.exe",
+        "GameBarElevatedFT_Alias.exe",
+        "XboxGameBar.exe",
+        "XboxGameBarWidgets.exe",
+        "GameBarPresenceWriter.exe"
     };
 
     private static readonly HashSet<string> OskProcessNames = new(StringComparer.OrdinalIgnoreCase)
@@ -66,13 +70,12 @@ internal sealed class HandheldOemGuard
     private readonly Func<nint, bool, bool> _suppressWindow;
     private readonly Action? _onSuppressed;
     private readonly object _gate = new();
+    private readonly Dictionary<nint, long> _lastAttempts = [];
     private nint _foreground;
     private nint _previous;
     private nint _excluded;
     private long _changedAt;
     private long _until;
-    private long _lastAttempt;
-    private nint _lastWindow;
     private bool _includeGameBar;
     private bool _includeOsk;
 
@@ -88,12 +91,22 @@ internal sealed class HandheldOemGuard
         _onSuppressed = onSuppressed;
     }
 
+    internal static bool IsGameBarProcess(string exe)
+    {
+        if (string.IsNullOrWhiteSpace(exe)) return false;
+        var name = Path.GetFileName(exe.Trim());
+        if (GameBarProcessNames.Contains(name)) return true;
+        var lower = name.ToLowerInvariant();
+        return lower.StartsWith("gamebar", StringComparison.Ordinal)
+            || lower.StartsWith("xboxgamebar", StringComparison.Ordinal);
+    }
+
     internal static bool IsOemProcess(string exe, bool includeGameBar = false, bool includeOsk = false)
     {
         if (string.IsNullOrWhiteSpace(exe)) return false;
         var name = Path.GetFileName(exe.Trim());
         if (OemProcessNames.Contains(name)) return true;
-        if (includeGameBar && GameBarProcessNames.Contains(name)) return true;
+        if (includeGameBar && IsGameBarProcess(name)) return true;
         if (includeOsk && OskProcessNames.Contains(name)) return true;
         // 兼容各版本命名变体（如 ArmouryCrateSE_xxx.exe / OneXConsole_xxx.exe / LegionSpace_xxx.exe / AYASpace_xxx.exe）
         var lower = name.ToLowerInvariant();
@@ -121,6 +134,10 @@ internal sealed class HandheldOemGuard
                 || t.Equals("OneXConsole", StringComparison.OrdinalIgnoreCase)
                 || t.Equals("AYASpace", StringComparison.OrdinalIgnoreCase))
                 return true;
+            if (includeGameBar && (t.Equals("Xbox Game Bar", StringComparison.OrdinalIgnoreCase)
+                || t.Equals("Game Bar", StringComparison.OrdinalIgnoreCase)
+                || t.Equals("游戏栏", StringComparison.OrdinalIgnoreCase)))
+                return true;
         }
         return false;
     }
@@ -137,6 +154,7 @@ internal sealed class HandheldOemGuard
             _until = 0;
             _includeGameBar = false;
             _includeOsk = false;
+            _lastAttempts.Clear();
         }
     }
 
@@ -148,7 +166,7 @@ internal sealed class HandheldOemGuard
             _until = now + AfterPressMs;
             _includeGameBar = includeGameBar;
             _includeOsk = includeOsk;
-            _lastWindow = 0;
+            _lastAttempts.Clear();
             _excluded = 0;
             if (currentForeground == 0 || !_isOemWindow(currentForeground, includeGameBar, includeOsk))
                 return 0;
@@ -185,10 +203,10 @@ internal sealed class HandheldOemGuard
         lock (_gate)
         {
             if (hwnd == 0 || _until == 0 || now >= _until || hwnd == _excluded) return false;
-            if (_lastWindow == hwnd && now - _lastAttempt < 80) return true;
+            if (_lastAttempts.TryGetValue(hwnd, out var last) && now - last < 80) return true;
             includeGameBar = _includeGameBar;
             includeOsk = _includeOsk;
-            isRetry = _lastWindow == hwnd;
+            isRetry = _lastAttempts.ContainsKey(hwnd);
         }
 
         if (!_isOemWindow(hwnd, includeGameBar, includeOsk)) return false;
@@ -197,8 +215,7 @@ internal sealed class HandheldOemGuard
         lock (_gate)
         {
             SuppressionCount++;
-            _lastWindow = hwnd;
-            _lastAttempt = now;
+            _lastAttempts[hwnd] = now;
         }
         try { _onSuppressed?.Invoke(); }
         catch { }
@@ -214,7 +231,22 @@ internal sealed class HandheldOemGuard
     /// <summary>收起原厂覆盖层或主面板窗口（不结束原厂进程，保留用户手动打开它的能力）。</summary>
     internal static bool SuppressWindowNative(nint hwnd, bool retry)
     {
-        // 无边框浮层（如 ROG 控制中心/OneXConsole 侧边栏/GameBar）带 WS_EX_TOOLWINDOW 或 WS_POPUP 时，
+        var isGameBar = IsGameBarWindowHandle(hwnd);
+        if (isGameBar)
+        {
+            // Xbox Game Bar 为多层 UWP 叠加层：关闭其顶层覆盖窗口 + 隐藏；若它正占着前台焦点，发一次 ESC 退出暗化遮罩。
+            var closed = PostMessageW(hwnd, 0x0010 /* WM_CLOSE */, 0, 0);
+            var hidden = ShowWindowAsync(hwnd, 0 /* SW_HIDE */);
+            if (GetForegroundWindow() == hwnd)
+            {
+                keybd_event(0x1B /* VK_ESCAPE */, 0, 0, 0);
+                keybd_event(0x1B /* VK_ESCAPE */, 0, 2 /* KEYEVENTF_KEYUP */, 0);
+            }
+            DebugLog.Write($"[原厂屏蔽] 收起 Game Bar hwnd={hwnd} retry={retry} closed={closed} hidden={hidden}");
+            return closed || hidden;
+        }
+
+        // 无边框浮层（如 ROG 控制中心/OneXConsole 侧边栏）带 WS_EX_TOOLWINDOW 或 WS_POPUP 时，
         // 最小化可能被原厂忽略；重试时直接 SW_HIDE 或 SW_FORCEMINIMIZE。
         var exStyle = GetWindowLongPtrW(hwnd, -20).ToInt64();
         var style = GetWindowLongPtrW(hwnd, -16).ToInt64();
@@ -229,7 +261,30 @@ internal sealed class HandheldOemGuard
         return sent;
     }
 
+    private static bool IsGameBarWindowHandle(nint hwnd)
+    {
+        if (hwnd == 0) return false;
+        GetWindowThreadProcessId(hwnd, out var pid);
+        if (pid <= 4) return false;
+        var h = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
+        if (h == 0) return false;
+        try
+        {
+            var sb = new StringBuilder(512);
+            var cap = (uint)sb.Capacity;
+            if (!QueryFullProcessImageNameW(h, 0, sb, ref cap)) return false;
+            return IsGameBarProcess(sb.ToString(0, (int)cap));
+        }
+        finally { CloseHandle(h); }
+    }
+
     [DllImport("user32.dll")] private static extern nint GetWindowLongPtrW(nint hwnd, int index);
+    [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
     [DllImport("user32.dll")] private static extern bool ShowWindowAsync(nint hwnd, int command);
     [DllImport("user32.dll")] private static extern bool PostMessageW(nint hwnd, uint msg, nint wParam, nint lParam);
+    [DllImport("user32.dll")] private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, nuint dwExtraInfo);
+    [DllImport("kernel32.dll")] private static extern nint OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern bool QueryFullProcessImageNameW(nint process, uint flags, StringBuilder buf, ref uint size);
+    [DllImport("kernel32.dll")] private static extern bool CloseHandle(nint handle);
 }

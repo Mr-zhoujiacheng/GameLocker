@@ -106,9 +106,11 @@ public sealed partial class MainWindow
         var matchesLauncher = string.Equals(settings.LauncherHandheldButton, id, StringComparison.OrdinalIgnoreCase);
         if (!matchesLibrary && !matchesLauncher) return;
 
-        // 立刻开启原厂覆盖层屏蔽期；若原厂界面抢在按键回调前 500ms 内浮起，先还原原游戏前台再呼出
+        // 立刻开启原厂覆盖层屏蔽期；若绑定 MSI 右键则同步屏蔽 Xbox Game Bar；
+        // 若原厂界面抢在按键回调前 500ms 内浮起，先还原原游戏前台再呼出
         var fg = GetForegroundWindow();
-        var prior = KeyboardHook.ArmOemGuard(fg);
+        var isClawRight = HandheldButtonService.IsMsiClawRight(id);
+        var prior = KeyboardHook.ArmOemGuard(fg, includeGameBar: isClawRight);
         if (prior != 0 && !_shown && IsWindowVisibleForLaunch(prior) && !IsIconic(prior))
             SetForegroundWindow(prior);
 
@@ -177,8 +179,12 @@ public sealed partial class MainWindow
     private void OnClawButton()
     {
         var settings = SettingsService.Current;
-        if (_exiting || !settings.DeviceButtonActive
-            || _clawSession.Current != MsiClawButton.State.Listening) return;
+        if (_exiting || !settings.DeviceButtonActive) return;
+        if (_clawSession.Current != MsiClawButton.State.Listening)
+        {
+            DebugLog.Write($"[Claw 键] 忽略按键：当前接管状态={_clawSession.Current}");
+            return;
+        }
         if (IsCapturingNow())
         {
             HandheldButtons.EmitExternalButton(HandheldButtonService.MsiClawLeftId);

@@ -151,7 +151,8 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
             GameThemeVisuals.ApplyCyberCategoryFrame(_cards[i], cyber, on);
             _cards[i].BorderBrush = on ? LauncherPageTheme.Accent : idle;
             AnimateLift(_cards[i], on && SettingsService.Current.TileTheme is not
-                (Models.TileTheme.MechaWorkshop or Models.TileTheme.BlackGold or Models.TileTheme.Cyberpunk or Models.TileTheme.PixelArcade) ? -3 : 0);
+                (Models.TileTheme.MechaWorkshop or Models.TileTheme.BlackGold or Models.TileTheme.Cyberpunk
+                    or Models.TileTheme.PixelArcade or Models.TileTheme.RetroCrt) ? -3 : 0);
         }
         _glow?.Show(_cards[_index]);
         FocusRing.HideCurrent(XamlRoot);

@@ -70,6 +70,19 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <!-- 窗口位置可视化选项卡片 -->
+        <Style x:Key="DockOptionCardStyle" TargetType="Button">
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="BorderThickness" Value="1.5"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Padding" Value="10,12,10,10"/>
+            <Setter Property="MinHeight" Value="104"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="VerticalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="IsTabStop" Value="False"/>
+        </Style>
     </Page.Resources>
 
     <Grid Background="{StaticResource LauncherPageBackground}" XYFocusKeyboardNavigation="Enabled">
@@ -311,24 +324,133 @@
                     </Grid>
                 </Button>
 
-                <TextBlock x:Name="DockSideTitle" Text="窗口位置" FontSize="15" FontWeight="SemiBold"
-                           Margin="2,8,0,0" Opacity="0.9"/>
-                <TextBlock x:Name="DockSideHint" Text="居中时窗口不贴屏幕四边，边缘手势从顶边呼出；宽度按外观页的比例放大（38% ≈ 70% 屏宽）"
-                           FontSize="11.5" Foreground="{StaticResource LauncherPageMutedInk}" Margin="2,-4,0,0" TextWrapping="Wrap"/>
-                <!-- 三列并排显式 Grid（勿用 RadioButtons 容器，坐标不可靠）：手柄行感知导航左右跨列 -->
-                <Grid x:Name="DockSidePanel">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-                    <RadioButton x:Name="LeftRadio" Grid.Column="0" GroupName="DockSide"
-                                 Content="左侧" Padding="14,10" Margin="2" Checked="OnSideChanged"/>
-                    <RadioButton x:Name="CenterRadio" Grid.Column="1" GroupName="DockSide"
-                                 Content="居中" Padding="14,10" Margin="2" Checked="OnSideChanged"/>
-                    <RadioButton x:Name="RightRadio" Grid.Column="2" GroupName="DockSide"
-                                 Content="右侧" Padding="14,10" Margin="2" Checked="OnSideChanged"/>
-                </Grid>
+                <!-- 窗口位置：现代化可视化示意图卡片 -->
+                <Border x:Name="DockSideCard" CornerRadius="8" BorderThickness="1"
+                        BorderBrush="{StaticResource LauncherPageBorder}"
+                        Background="{StaticResource LauncherPageCard}"
+                        Padding="14,12">
+                    <StackPanel Spacing="12">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Width="3" Height="36" Background="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center"/>
+                            <Border Grid.Column="1" Width="34" Height="34" CornerRadius="6"
+                                    Background="{StaticResource LauncherPageAccentTint}"
+                                    BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE7F4;" FontSize="16"/>
+                            </Border>
+                            <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="窗口位置" FontSize="15" FontWeight="SemiBold"/>
+                                <TextBlock Text="居中时窗口悬浮不贴四边，宽度按比例放大；边缘手势从对应方向呼出"
+                                           FontSize="11.5" Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                            <Border Grid.Column="3" CornerRadius="10" Padding="9,3"
+                                    Background="{StaticResource LauncherPageAccentTint}"
+                                    BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}"
+                                    VerticalAlignment="Center">
+                                <TextBlock x:Name="DockSideBadgeText" Text="左侧停靠" FontSize="11.5"
+                                           FontWeight="SemiBold" Foreground="{StaticResource LauncherPageAccent}"/>
+                            </Border>
+                        </Grid>
+
+                        <!-- 三列并排可视化停靠卡片：手柄左右跨列，按 A / 点击直接切换 -->
+                        <Grid x:Name="DockSidePanel" ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <!-- 左侧停靠 -->
+                            <Button x:Name="LeftDockBtn" Grid.Column="0" Style="{StaticResource DockOptionCardStyle}"
+                                    Background="{StaticResource LauncherPageSurface}" Click="OnDockSideClick" Tag="Left">
+                                <Grid>
+                                    <FontIcon x:Name="LeftDockCheck" Glyph="&#xE73E;" FontSize="12"
+                                              Foreground="{StaticResource LauncherPageAccent}"
+                                              HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed"/>
+                                    <StackPanel Spacing="7" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <!-- 迷你屏幕示意图：窗口贴左 -->
+                                        <Border Width="76" Height="46" CornerRadius="5"
+                                                Background="{StaticResource LauncherPageSurface}"
+                                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
+                                                Padding="3">
+                                            <Grid>
+                                                <Border Width="28" HorizontalAlignment="Left" VerticalAlignment="Stretch"
+                                                        CornerRadius="3" Background="{StaticResource LauncherPageAccent}" Opacity="0.92"/>
+                                                <Border Height="2" VerticalAlignment="Bottom" Margin="34,0,4,1"
+                                                        CornerRadius="1" Background="{StaticResource LauncherPageBorder}" Opacity="0.45"/>
+                                            </Grid>
+                                        </Border>
+                                        <StackPanel Spacing="1" HorizontalAlignment="Center">
+                                            <TextBlock Text="左侧停靠" FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                            <TextBlock Text="左边缘滑出" FontSize="10.5" Foreground="{StaticResource LauncherPageMutedInk}" HorizontalAlignment="Center"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Grid>
+                            </Button>
+
+                            <!-- 居中悬浮 -->
+                            <Button x:Name="CenterDockBtn" Grid.Column="1" Style="{StaticResource DockOptionCardStyle}"
+                                    Background="{StaticResource LauncherPageSurface}" Click="OnDockSideClick" Tag="Center">
+                                <Grid>
+                                    <FontIcon x:Name="CenterDockCheck" Glyph="&#xE73E;" FontSize="12"
+                                              Foreground="{StaticResource LauncherPageAccent}"
+                                              HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed"/>
+                                    <StackPanel Spacing="7" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <!-- 迷你屏幕示意图：窗口居中悬浮 -->
+                                        <Border Width="76" Height="46" CornerRadius="5"
+                                                Background="{StaticResource LauncherPageSurface}"
+                                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
+                                                Padding="3">
+                                            <Grid>
+                                                <Border Width="42" Height="26" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                        CornerRadius="3.5" Background="{StaticResource LauncherPageAccent}" Opacity="0.92"/>
+                                                <Border Height="2" Width="18" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,1,0,0"
+                                                        CornerRadius="1" Background="{StaticResource LauncherPageBorder}" Opacity="0.55"/>
+                                            </Grid>
+                                        </Border>
+                                        <StackPanel Spacing="1" HorizontalAlignment="Center">
+                                            <TextBlock Text="居中悬浮" FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                            <TextBlock Text="顶边缘呼出" FontSize="10.5" Foreground="{StaticResource LauncherPageMutedInk}" HorizontalAlignment="Center"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Grid>
+                            </Button>
+
+                            <!-- 右侧停靠 -->
+                            <Button x:Name="RightDockBtn" Grid.Column="2" Style="{StaticResource DockOptionCardStyle}"
+                                    Background="{StaticResource LauncherPageSurface}" Click="OnDockSideClick" Tag="Right">
+                                <Grid>
+                                    <FontIcon x:Name="RightDockCheck" Glyph="&#xE73E;" FontSize="12"
+                                              Foreground="{StaticResource LauncherPageAccent}"
+                                              HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed"/>
+                                    <StackPanel Spacing="7" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <!-- 迷你屏幕示意图：窗口贴右 -->
+                                        <Border Width="76" Height="46" CornerRadius="5"
+                                                Background="{StaticResource LauncherPageSurface}"
+                                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
+                                                Padding="3">
+                                            <Grid>
+                                                <Border Width="28" HorizontalAlignment="Right" VerticalAlignment="Stretch"
+                                                        CornerRadius="3" Background="{StaticResource LauncherPageAccent}" Opacity="0.92"/>
+                                                <Border Height="2" VerticalAlignment="Bottom" Margin="4,0,34,1"
+                                                        CornerRadius="1" Background="{StaticResource LauncherPageBorder}" Opacity="0.45"/>
+                                            </Grid>
+                                        </Border>
+                                        <StackPanel Spacing="1" HorizontalAlignment="Center">
+                                            <TextBlock Text="右侧停靠" FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                            <TextBlock Text="右边缘滑出" FontSize="10.5" Foreground="{StaticResource LauncherPageMutedInk}" HorizontalAlignment="Center"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Grid>
+                            </Button>
+                        </Grid>
+                    </StackPanel>
+                </Border>
             </Grid>
         </ScrollViewer>
 

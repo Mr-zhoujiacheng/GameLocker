@@ -33,7 +33,8 @@ public sealed partial class GamepadHintBar : UserControl
     private FontFamily HintFont => GameThemeVisuals.HintFont(_typographyTheme ?? SettingsService.Current.TileTheme);
     private double? PanelKeycapRadius => _panelTheme switch
     {
-        TileTheme.PixelArcade => 0,
+        TileTheme.PixelArcade or TileTheme.RetroCrt => 0,
+        TileTheme.PopComic => 3,
         TileTheme.NeonCyber => 4,
         TileTheme.NightVoyage or TileTheme.MechaWorkshop => 1,
         _ => null

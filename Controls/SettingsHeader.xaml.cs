@@ -66,7 +66,8 @@ public sealed partial class SettingsHeader : UserControl
     internal void ApplyPanelStyle(TileTheme theme)
     {
         MechaHeaderRule.Visibility = theme == TileTheme.MechaWorkshop ? Visibility.Visible : Visibility.Collapsed;
-        if (theme is TileTheme.MechaWorkshop or TileTheme.PixelArcade || LauncherAppearance.UsesSharedPanelMaterial(theme))
+        if (theme is TileTheme.MechaWorkshop or TileTheme.PixelArcade or TileTheme.PopComic or TileTheme.RetroCrt
+            || LauncherAppearance.UsesSharedPanelMaterial(theme))
         {
             Background = LauncherPageTheme.Header;
         }
@@ -74,7 +75,7 @@ public sealed partial class SettingsHeader : UserControl
         {
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         }
-        if (theme == TileTheme.PixelArcade) BackButton.CornerRadius = new CornerRadius(0);
+        if (theme is TileTheme.PixelArcade or TileTheme.RetroCrt) BackButton.CornerRadius = new CornerRadius(0);
         else BackButton.ClearValue(Control.CornerRadiusProperty);
         HintBar.ApplyPanelStyle(theme);
     }

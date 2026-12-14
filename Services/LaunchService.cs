@@ -762,6 +762,13 @@ public static class LaunchService
         return true;
     }
 
+    internal static bool IsForegroundUnlistedGame(nint window)
+    {
+        if (window == 0 || !GameWindowDetector.IsUsableWindow(window)) return false;
+        GetWindowThreadProcessId(window, out var pid);
+        return pid != 0 && pid != (uint)Environment.ProcessId && GameWindowDetector.IsGameForSystemBars(window, pid);
+    }
+
     /// <summary>
     /// 查找当前正在运行且已收录于游戏库的游戏：
     /// 优先匹配呼出前的前台窗口；若前台是未入库的游戏则直接返回 null（不误切到后台其它游戏）；

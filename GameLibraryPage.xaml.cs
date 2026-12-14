@@ -49,6 +49,8 @@ public sealed partial class GameLibraryPage : Page
     private ColumnDefinition? _heroCloseColumn;
     private bool _checkingPause;
     private static bool _manualPauseConfirmed;
+    // 跨卡包收起/重建记住每个游戏上次停留的卡片以及收起前正在浏览的游戏，再次呼出直接回到上次所在卡片。
+    private static readonly Dictionary<Guid, string> LastDetailCardByGame = [];
     private FontIcon? _heroActionGlyph;
     private TextBlock? _heroActionLabel;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _detailRunStateTimer;
@@ -141,6 +143,9 @@ public sealed partial class GameLibraryPage : Page
             : LaunchService.MatchUniqueLibraryGame(_games, foregroundWindow);
         if (running is null)
         {
+            // 未进入游戏时呼出卡包默认回到主页；若停留在已退出游戏的详情页上，直接切回主页。
+            if (_game is not null && !IsDetailGameRunning(_game))
+                ResetDetailToLibraryHome();
             // 枚举全部窗口和进程不可阻塞侧边栏首帧；滑入动画期间延后到落地后执行。
             if (_game is null)
             {
@@ -536,7 +541,12 @@ public sealed partial class GameLibraryPage : Page
         ResetOptiViewState();
         ResetGamepadMapViewState();
         SyncDetailSections();
-        _detailSection = 0;
+        var rememberedIdx = LastDetailCardByGame.TryGetValue(game.Id, out var savedCardId)
+            ? FindDetailSectionIndex(savedCardId)
+            : -1;
+        _detailSection = rememberedIdx >= 0 ? rememberedIdx : 0;
+        if (!string.IsNullOrEmpty(CurrentDetailCardId))
+            LastDetailCardByGame[game.Id] = CurrentDetailCardId;
         RefreshDetailContent();
         if (assumedRunning) ApplyHeroRunningState(game, running: true);
         else UpdateDetailBackHint();
@@ -3400,6 +3410,26 @@ public sealed partial class GameLibraryPage : Page
         UpdateLibraryStatusVisibility();
         BeginCloseDetailContent();
         AnimateExitDetailView(FinalizeClearDetailContent);
+        ResumeSpotlightForCurrentSelection();
+        FocusLibrary();
+    }
+
+    private void ResetDetailToLibraryHome()
+    {
+        if (_game is null) return;
+        if (_saveSettingsOpen) CloseSaveSettings();
+        if (_optiSettingsOpen) CloseOptiSettings();
+        if (_gamepadMapEditorOpen) CloseGamepadMapEditor();
+        _game = null;
+        ClearDetailContent();
+        GameView.Visibility = Visibility.Collapsed;
+        GameView.IsHitTestVisible = false;
+        ResetCardVisual(GameView);
+        LibraryNavigation.Visibility = Visibility.Visible;
+        LibraryView.Visibility = Visibility.Visible;
+        LibraryView.IsHitTestVisible = true;
+        ResetCardVisual(LibraryView);
+        UpdateLibraryStatusVisibility();
         ResumeSpotlightForCurrentSelection();
         FocusLibrary();
     }

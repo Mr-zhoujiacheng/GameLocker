@@ -68,9 +68,13 @@ internal sealed class SelectionGlow
     private Microsoft.UI.Xaml.Shapes.Path? _cyberFrame;
     private Microsoft.UI.Xaml.Shapes.Path? _cyberRail;
     private Microsoft.UI.Xaml.Shapes.Path? _arcadeFrame;
+    private Canvas? _comicFrame;
+    private Canvas? _crtFrame;
     private bool _mechaStyle;
     private bool _cyberStyle;
     private bool _arcadeStyle;
+    private bool _comicStyle;
+    private bool _crtStyle;
     private bool _compactStyle;
     private readonly double[] _thickness;
     private readonly byte[] _alpha;
@@ -220,18 +224,24 @@ internal sealed class SelectionGlow
     /// <summary>滚动后由页面主动刷新一次（程序化滚动时 ViewChanged 可能早于布局，自己那次算出来还是旧位置）</summary>
     public void Refresh() => Move();
 
-    private double PageCursorThickness => _cyberStyle || _arcadeStyle ? 0 : _mechaStyle ? 1 : _compactStyle ? 1.5 : CursorThickness;
+    private double PageCursorThickness => _cyberStyle || _arcadeStyle || _comicStyle || _crtStyle ? 0 : _mechaStyle ? 1 : _compactStyle ? 1.5 : CursorThickness;
 
     internal void SetPageStyle(Models.TileTheme theme)
     {
         var mecha = theme == Models.TileTheme.MechaWorkshop;
         var cyber = theme == Models.TileTheme.Cyberpunk;
         var arcade = theme == Models.TileTheme.PixelArcade;
-        var compact = theme is Models.TileTheme.BlackGold or Models.TileTheme.NightVoyage or Models.TileTheme.NeonCyber;
-        if (_mechaStyle == mecha && _cyberStyle == cyber && _arcadeStyle == arcade && _compactStyle == compact) return;
+        var comic = theme == Models.TileTheme.PopComic;
+        var crt = theme == Models.TileTheme.RetroCrt;
+        var compact = theme is Models.TileTheme.BlackGold or Models.TileTheme.NightVoyage
+            or Models.TileTheme.NeonCyber or Models.TileTheme.WarmPaper or Models.TileTheme.SilverMist;
+        if (_mechaStyle == mecha && _cyberStyle == cyber && _arcadeStyle == arcade
+            && _comicStyle == comic && _crtStyle == crt && _compactStyle == compact) return;
         _mechaStyle = mecha;
         _cyberStyle = cyber;
         _arcadeStyle = arcade;
+        _comicStyle = comic;
+        _crtStyle = crt;
         _compactStyle = compact;
         if (_target is not null && _adjustTargetBorder) WriteThickness(_target, new Thickness(PageCursorThickness));
         _drawnBounds = null;
@@ -264,6 +274,8 @@ internal sealed class SelectionGlow
         if (_cyberFrame is not null) _cyberFrame.Visibility = Visibility.Collapsed;
         if (_cyberRail is not null) _cyberRail.Visibility = Visibility.Collapsed;
         if (_arcadeFrame is not null) _arcadeFrame.Visibility = Visibility.Collapsed;
+        if (_comicFrame is not null) _comicFrame.Visibility = Visibility.Collapsed;
+        if (_crtFrame is not null) _crtFrame.Visibility = Visibility.Collapsed;
         foreach (var ring in _rings)
             if (ring is not null) ring.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -346,6 +358,34 @@ internal sealed class SelectionGlow
             Canvas.SetLeft(_mechaFrame, rect.X);
             Canvas.SetTop(_mechaFrame, rect.Y);
             _mechaFrame.Visibility = Visibility.Visible;
+            return;
+        }
+
+        if (_comicStyle)
+        {
+            if (_comicFrame is null)
+            {
+                _comicFrame = PopComicVisuals.CreateFocusOverlay();
+                _layer.Children.Add(_comicFrame);
+            }
+            PopComicVisuals.PositionFocusOverlay(_comicFrame, rect.Width, rect.Height);
+            Canvas.SetLeft(_comicFrame, rect.X);
+            Canvas.SetTop(_comicFrame, rect.Y);
+            _comicFrame.Visibility = Visibility.Visible;
+            return;
+        }
+
+        if (_crtStyle)
+        {
+            if (_crtFrame is null)
+            {
+                _crtFrame = RetroCrtVisuals.CreateFocusOverlay();
+                _layer.Children.Add(_crtFrame);
+            }
+            RetroCrtVisuals.PositionFocusOverlay(_crtFrame, rect.Width, rect.Height);
+            Canvas.SetLeft(_crtFrame, rect.X);
+            Canvas.SetTop(_crtFrame, rect.Y);
+            _crtFrame.Visibility = Visibility.Visible;
             return;
         }
 

@@ -28,7 +28,34 @@ public sealed partial class GameLibraryPage
     private TextBlock? _trainerStatusText;
     private ProgressBar? _trainerProgressBar;
     private TextBlock? _trainerOptionsTipText;
+    private sealed class TrainerEditableBinding(
+        TrainerOptionItem option,
+        int editOrdinal,
+        int editTotal,
+        Slider slider,
+        Border hostCard,
+        TextBlock valueText,
+        Action<bool, bool> applyVisual,
+        int decimals,
+        string unitSuffix)
+    {
+        public TrainerOptionItem Option { get; } = option;
+        public int EditOrdinal { get; } = editOrdinal;
+        public int EditTotal { get; } = editTotal;
+        public Slider Slider { get; } = slider;
+        public Border HostCard { get; } = hostCard;
+        public TextBlock ValueText { get; } = valueText;
+        public Action<bool, bool> ApplyVisual { get; } = applyVisual;
+        public int Decimals { get; set; } = decimals;
+        public string UnitSuffix { get; set; } = unitSuffix;
+        public long? FieldId { get; set; }
+        public bool SyncingFromTrainer { get; set; }
+    }
+
+    private static readonly Dictionary<string, double> RememberedTrainerSliderValues = new(StringComparer.OrdinalIgnoreCase);
+
     private readonly List<Button> _trainerOptionButtons = [];
+    private readonly List<TrainerEditableBinding> _trainerEditableBindings = [];
 
     private void ResetTrainerViewState()
     {
@@ -48,6 +75,7 @@ public sealed partial class GameLibraryPage
         _trainerProgressBar = null;
         _trainerOptionsTipText = null;
         _trainerOptionButtons.Clear();
+        _trainerEditableBindings.Clear();
     }
 
     private void CancelTrainerOperations()
@@ -370,7 +398,7 @@ public sealed partial class GameLibraryPage
             });
             guide.Children.Add(new TextBlock
             {
-                Text = "点击「自动获取修改器」后，系统会解析修改器功能和快捷键。用方向键选中项目，按 A 触发功能或打开数字键盘编辑数值。",
+                Text = "点击「自动获取修改器」后，系统会解析修改器功能和快捷键。开关项按 A 触发；数值项直接用滑块（←/→）调值后按 A 发送热键。",
                 FontSize = 12,
                 LineHeight = 19,
                 Foreground = LauncherPageTheme.MutedInk,
@@ -380,13 +408,23 @@ public sealed partial class GameLibraryPage
             return primaryBtn;
         }
 
+        var toggleOptions = record.Options.Where(o => !o.IsValueEdit).ToList();
+        var editOptions = record.Options.Where(o => o.IsValueEdit).ToList();
+
         var optionsHeader = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 2, 0, 0) };
         optionsHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         optionsHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        optionsHeader.Children.Add(CreateSectionHeader(record.Options.Count > 0 ? $"功能与热键（{record.Options.Count}）" : "功能与热键", "\uE765"));
+        var toggleTitle = record.Options.Count == 0
+            ? "功能与热键"
+            : editOptions.Count > 0 && toggleOptions.Count > 0
+                ? $"快捷开关（{toggleOptions.Count}）"
+                : $"功能与热键（{record.Options.Count}）";
+        optionsHeader.Children.Add(CreateSectionHeader(toggleTitle, "\uE765"));
         var tipText = new TextBlock
         {
-            Text = _trainerRunning ? "按 A 触发或编辑" : "请先启动修改器",
+            Text = _trainerRunning
+                ? (editOptions.Count > 0 ? "按 A 触发 · 底部滑块调值" : "按 A 触发开关")
+                : "请先启动修改器",
             FontSize = 11,
             Foreground = LauncherPageTheme.MutedInk,
             VerticalAlignment = VerticalAlignment.Center
@@ -394,9 +432,11 @@ public sealed partial class GameLibraryPage
         _trainerOptionsTipText = tipText;
         Grid.SetColumn(tipText, 1);
         optionsHeader.Children.Add(tipText);
-        host.Children.Add(optionsHeader);
+        if (toggleOptions.Count > 0 || record.Options.Count == 0)
+            host.Children.Add(optionsHeader);
 
         _trainerOptionButtons.Clear();
+        _trainerEditableBindings.Clear();
         if (record.Options.Count == 0)
         {
             var emptyStack = new StackPanel { Spacing = 8 };
@@ -416,28 +456,298 @@ public sealed partial class GameLibraryPage
         else
         {
             var activeKeys = GameLibraryTrainerService.GetActiveHotkeys(game.Id);
-            var optionGrid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
-            optionGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            optionGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var rowCount = (record.Options.Count + 1) / 2;
-            for (var r = 0; r < rowCount; r++)
-                optionGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            for (var i = 0; i < record.Options.Count; i++)
+            // 1) 上半区：所有快捷开关整齐按两列网格排列（奇数最后一项自动跨两列拉齐，避免留空洞）
+            if (toggleOptions.Count > 0)
             {
-                var option = record.Options[i];
-                var cell = BuildTrainerOptionRow(game, record, option, activeKeys.Contains(option.Hotkey));
-                _trainerOptionButtons.Add(cell);
-                Grid.SetRow(cell, i / 2);
-                Grid.SetColumn(cell, i % 2);
-                optionGrid.Children.Add(cell);
+                var toggleGrid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+                toggleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                toggleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                var rowCount = (toggleOptions.Count + 1) / 2;
+                for (var r = 0; r < rowCount; r++)
+                    toggleGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+                for (var i = 0; i < toggleOptions.Count; i++)
+                {
+                    var option = toggleOptions[i];
+                    var cell = BuildTrainerOptionRow(game, record, option, activeKeys.Contains(option.Hotkey));
+                    _trainerOptionButtons.Add(cell);
+                    var row = i / 2;
+                    var col = i % 2;
+                    Grid.SetRow(cell, row);
+                    Grid.SetColumn(cell, col);
+                    if (col == 0 && i == toggleOptions.Count - 1)
+                        Grid.SetColumnSpan(cell, 2);
+                    toggleGrid.Children.Add(cell);
+                }
+
+                host.Children.Add(toggleGrid);
             }
-            host.Children.Add(optionGrid);
+
+            // 2) 最下方：所有数值编辑滑块统一集中排布，视觉规整不打断上方开关矩阵
+            if (editOptions.Count > 0)
+            {
+                var editHeader = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, toggleOptions.Count > 0 ? 6 : 2, 0, 0) };
+                editHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                editHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                editHeader.Children.Add(CreateSectionHeader($"数值调节（{editOptions.Count}）", "\uE9E9"));
+                var sliderTip = new TextBlock
+                {
+                    Text = "←/→ 调值 · 按 A 生效",
+                    FontSize = 11,
+                    Foreground = LauncherPageTheme.MutedInk,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(sliderTip, 1);
+                editHeader.Children.Add(sliderTip);
+                host.Children.Add(editHeader);
+
+                var sliderStack = new StackPanel { Spacing = 8 };
+                var editTotal = editOptions.Count;
+                for (var editOrdinal = 0; editOrdinal < editTotal; editOrdinal++)
+                {
+                    var binding = BuildTrainerEditableSliderCard(game, record, editOptions[editOrdinal], editOrdinal, editTotal);
+                    _trainerEditableBindings.Add(binding);
+                    sliderStack.Children.Add(binding.HostCard);
+                }
+                host.Children.Add(sliderStack);
+            }
+
             ApplyTrainerOptionsEnabledState();
+            if (_trainerRunning && _trainerEditableBindings.Count > 0)
+                _ = SyncTrainerEditableFieldsAsync(game, record);
         }
 
         StartTrainerMonitor(game);
         return primaryBtn;
+    }
+
+    private static string TrainerSliderMemoryKey(Guid gameId, TrainerOptionItem option) =>
+        $"{gameId:N}|{option.Hotkey}|{option.RawLabel}";
+
+    private static (double Min, double Max, double Step, double DefaultValue, int Decimals, string Suffix) ResolveTrainerSliderSpec(
+        TrainerOptionItem option, double? liveValue = null, string? liveSuffix = null)
+    {
+        var label = (option.RawLabel + " " + option.DisplayLabel).ToLowerInvariant();
+        var isMultiplier = label.Contains("multiplier") || label.Contains("speed") || label.Contains("rate")
+            || label.Contains("gravity") || label.Contains("jump")
+            || label.Contains("倍率") || label.Contains("速度") || label.Contains("掉率")
+            || label.Contains("伤害") || label.Contains("防御") || label.Contains("跳跃") || label.Contains("重力")
+            || string.Equals(liveSuffix, "x", StringComparison.OrdinalIgnoreCase);
+
+        if (isMultiplier)
+        {
+            var def = liveValue is > 0 ? liveValue.Value : 2.0;
+            var max = Math.Max(20.0, Math.Ceiling(def * 2.0));
+            return (0.1, max, 0.1, Math.Clamp(def, 0.1, max), 1, string.IsNullOrEmpty(liveSuffix) ? "x" : liveSuffix);
+        }
+
+        var isLargeCurrency = label.Contains("money") || label.Contains("gold") || label.Contains("coin")
+            || label.Contains("soul") || label.Contains("rune") || label.Contains("credit")
+            || label.Contains("exp") || label.Contains("xp") || label.Contains("gil") || label.Contains("zenny")
+            || label.Contains("金钱") || label.Contains("金币") || label.Contains("经验")
+            || label.Contains("魂") || label.Contains("卢恩") || label.Contains("信用")
+            || label.Contains("货币") || label.Contains("银币") || label.Contains("灵蕴");
+
+        if (isLargeCurrency)
+        {
+            var def = liveValue is >= 0 ? liveValue.Value : 10000.0;
+            var max = Math.Max(100000.0, Math.Ceiling(def * 2.0 / 1000.0) * 1000.0);
+            var step = max >= 1000000 ? 1000.0 : 100.0;
+            return (0.0, max, step, Math.Clamp(def, 0.0, max), 0, liveSuffix ?? "");
+        }
+
+        var rawVal = liveValue is >= 0 ? liveValue.Value : 999.0;
+        var smallRange = liveValue is > 0 and <= 100;
+        var attrMax = smallRange ? 999.0 : Math.Max(9999.0, Math.Ceiling(rawVal * 2.0 / 100.0) * 100.0);
+        var attrStep = smallRange ? 1.0 : 10.0;
+        return (0.0, attrMax, attrStep, Math.Clamp(rawVal, 0.0, attrMax), 0, liveSuffix ?? "");
+    }
+
+    private static string FormatTrainerSliderValue(double value, int decimals, string suffix)
+    {
+        var rounded = Math.Round((decimal)value, decimals);
+        var text = decimals > 0
+            ? rounded.ToString($"0.{new string('#', decimals)}", System.Globalization.CultureInfo.InvariantCulture)
+            : rounded.ToString("0", System.Globalization.CultureInfo.InvariantCulture);
+        return string.IsNullOrEmpty(suffix) ? text : text + suffix;
+    }
+
+    private TrainerEditableBinding BuildTrainerEditableSliderCard(
+        GameLibraryEntry game,
+        GameLibraryTrainerRecord record,
+        TrainerOptionItem option,
+        int editOrdinal,
+        int editTotal)
+    {
+        var theme = SettingsService.Current.TileTheme;
+        var rowRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 10));
+        var keyRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 6));
+        var memKey = TrainerSliderMemoryKey(game.Id, option);
+        double? remembered = RememberedTrainerSliderValues.TryGetValue(memKey, out var savedVal) ? savedVal : null;
+        var spec = ResolveTrainerSliderSpec(option, remembered);
+
+        var keyText = new TextBlock
+        {
+            Text = option.Hotkey,
+            FontSize = 10.5,
+            FontWeight = FontWeights.Bold,
+            FontFamily = GameThemeVisuals.HintFont(theme),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var keyBadge = new Border
+        {
+            Padding = new Thickness(7, 2.5, 7, 2.5),
+            CornerRadius = keyRadius,
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = keyText
+        };
+
+        var titleText = new TextBlock
+        {
+            Text = option.DisplayLabel,
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Ink,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var valueText = new TextBlock
+        {
+            Text = FormatTrainerSliderValue(spec.DefaultValue, spec.Decimals, spec.Suffix),
+            FontSize = 13,
+            FontWeight = FontWeights.Bold,
+            Foreground = LauncherPageTheme.Accent,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var stateDot = new Ellipse { Width = 6, Height = 6, VerticalAlignment = VerticalAlignment.Center };
+        var stateLabel = new TextBlock { FontSize = 10, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        var statePill = new Border
+        {
+            CornerRadius = keyRadius,
+            Padding = new Thickness(7, 2.5, 7, 2.5),
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 4,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children = { stateDot, stateLabel }
+            }
+        };
+
+        var topLine = new Grid { ColumnSpacing = 8 };
+        topLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        topLine.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        topLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        topLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        topLine.Children.Add(keyBadge);
+        Grid.SetColumn(titleText, 1);
+        topLine.Children.Add(titleText);
+        Grid.SetColumn(valueText, 2);
+        topLine.Children.Add(valueText);
+        Grid.SetColumn(statePill, 3);
+        topLine.Children.Add(statePill);
+
+        var slider = new Slider
+        {
+            Minimum = spec.Min,
+            Maximum = spec.Max,
+            StepFrequency = spec.Step,
+            SmallChange = spec.Step,
+            LargeChange = spec.Step * 5,
+            Value = spec.DefaultValue,
+            IsThumbToolTipEnabled = false,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Margin = new Thickness(0, 2, 0, -6)
+        };
+        AutomationProperties.SetName(slider, $"滑块调整 {option.DisplayLabel}，按 A 发送热键 {option.Hotkey}");
+
+        var bodyStack = new StackPanel { Spacing = 4 };
+        bodyStack.Children.Add(topLine);
+        var subLine = !string.IsNullOrWhiteSpace(option.Note)
+            ? option.Note
+            : (!string.Equals(option.DisplayLabel, option.RawLabel, StringComparison.OrdinalIgnoreCase) ? option.RawLabel : null);
+        if (!string.IsNullOrWhiteSpace(subLine))
+        {
+            bodyStack.Children.Add(new TextBlock
+            {
+                Text = subLine,
+                FontSize = 10,
+                Foreground = LauncherPageTheme.MutedInk,
+                MaxLines = 1,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+        }
+        bodyStack.Children.Add(slider);
+
+        var hostCard = new Border
+        {
+            Padding = new Thickness(11, 8, 11, 8),
+            CornerRadius = rowRadius,
+            Background = LauncherPageTheme.Card,
+            BorderBrush = LauncherPageTheme.Border,
+            BorderThickness = new Thickness(1),
+            Child = bodyStack
+        };
+
+        void ApplyRowVisual(bool active, bool pulsing = false)
+        {
+            if (active || pulsing)
+            {
+                keyBadge.Background = LauncherPageTheme.Accent;
+                keyBadge.BorderBrush = LauncherPageTheme.Accent;
+                keyText.Foreground = LauncherPageTheme.OnAccent;
+
+                statePill.Background = LauncherPageTheme.AccentTint;
+                statePill.BorderBrush = LauncherPageTheme.AccentBorder;
+                stateDot.Fill = LauncherPageTheme.Accent;
+                stateLabel.Foreground = LauncherPageTheme.Accent;
+                stateLabel.Text = "已发送";
+            }
+            else
+            {
+                keyBadge.Background = LauncherPageTheme.Surface;
+                keyBadge.BorderBrush = LauncherPageTheme.AccentBorder;
+                keyText.Foreground = LauncherPageTheme.Accent;
+
+                statePill.Background = LauncherPageTheme.Surface;
+                statePill.BorderBrush = LauncherPageTheme.Border;
+                stateDot.Fill = LauncherPageTheme.Accent;
+                stateLabel.Foreground = LauncherPageTheme.Ink;
+                stateLabel.Text = "按 A 发送";
+            }
+        }
+        ApplyRowVisual(false);
+
+        var binding = new TrainerEditableBinding(
+            option, editOrdinal, editTotal, slider, hostCard, valueText, ApplyRowVisual, spec.Decimals, spec.Suffix);
+
+        slider.ValueChanged += (_, args) =>
+        {
+            valueText.Text = FormatTrainerSliderValue(args.NewValue, binding.Decimals, binding.UnitSuffix);
+            if (!binding.SyncingFromTrainer)
+                RememberedTrainerSliderValues[memKey] = args.NewValue;
+        };
+
+        // 手柄选中滑块后左右调值，按 A 直接写入并发送热键；触屏/鼠标拖动后点击右上角“按 A 发送”胶囊同样生效
+        Action triggerAction = () =>
+        {
+            if (!_trainerBusy) _ = TriggerTrainerSliderOptionAsync(game, record, binding);
+        };
+        slider.Tag = triggerAction;
+        statePill.Tapped += (_, args) =>
+        {
+            args.Handled = true;
+            if (_trainerRunning) triggerAction();
+        };
+
+        return binding;
     }
 
     private Button BuildTrainerOptionRow(GameLibraryEntry game, GameLibraryTrainerRecord record, TrainerOptionItem option, bool isActive)
@@ -660,9 +970,16 @@ public sealed partial class GameLibraryPage
             btn.IsEnabled = enabled;
             btn.Opacity = enabled ? 1.0 : 0.42;
         }
+        foreach (var item in _trainerEditableBindings)
+        {
+            item.Slider.IsEnabled = enabled;
+            item.HostCard.Opacity = enabled ? 1.0 : 0.42;
+        }
         if (_trainerOptionsTipText is not null)
         {
-            _trainerOptionsTipText.Text = enabled ? "按 A 触发或编辑" : "请先启动修改器";
+            _trainerOptionsTipText.Text = enabled
+                ? (_trainerEditableBindings.Count > 0 ? "按 A 触发 · 底部滑块调值" : "按 A 触发开关")
+                : "请先启动修改器";
             _trainerOptionsTipText.Foreground = enabled ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
         }
     }
@@ -673,6 +990,9 @@ public sealed partial class GameLibraryPage
         SetTrainerBanner(null);
         var err = await GameLibraryTrainerService.LaunchTrainerAsync(game, record.ExePath);
         if (_game?.Id != game.Id || _currentTrainerRecord?.ExePath != record.ExePath) return;
+        // 若启动修改器触发了 UAC 授权导致窗口失焦，立刻把焦点交回仍处于显示状态的卡包
+        if (App.Main is { IsShown: true } main && !main.IsLauncherForeground)
+            main.RaiseAboveDock();
         if (err is not null)
         {
             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
@@ -682,6 +1002,144 @@ public sealed partial class GameLibraryPage
         _trainerRunning = true;
         ApplyTrainerRunningVisuals();
         ApplyTrainerOptionsEnabledState();
+        if (_trainerEditableBindings.Count > 0)
+            _ = SyncTrainerEditableFieldsAsync(game, record);
+    }
+
+    private async Task SyncTrainerEditableFieldsAsync(GameLibraryEntry game, GameLibraryTrainerRecord record)
+    {
+        try
+        {
+            var pids = await Task.Run(() => GameLibraryTrainerService.FindRunningTrainerPids(record.ExePath));
+            if (pids.Count != 1) return;
+            var fields = await Task.Run(() =>
+            {
+                try { return TrainerWindowHost.Values(pids.Single()); }
+                catch { return []; }
+            });
+            if (fields.Length == 0 || !IsLoaded || _game?.Id != game.Id || !_trainerRunning) return;
+
+            foreach (var binding in _trainerEditableBindings)
+            {
+                var matchedIdx = TrainerValueEditor.Match(
+                    fields, binding.Option.Hotkey, binding.Option.RawLabel,
+                    binding.EditOrdinal, binding.EditTotal, binding.Option.LocalizedLabel);
+                if (matchedIdx < 0 && fields.Length == 1 && binding.EditTotal == 1) matchedIdx = 0;
+                if (matchedIdx < 0 || matchedIdx >= fields.Length) continue;
+
+                var field = fields[matchedIdx];
+                binding.FieldId = field.Id;
+                if (!TrainerValueEditor.TryExtractNumber(field.Value, out var liveNum, out var liveSuffix))
+                    continue;
+                var memKey = TrainerSliderMemoryKey(game.Id, binding.Option);
+                var targetVal = RememberedTrainerSliderValues.TryGetValue(memKey, out var saved)
+                    ? saved
+                    : (double)liveNum;
+                var spec = ResolveTrainerSliderSpec(binding.Option, (double)liveNum, liveSuffix);
+                binding.SyncingFromTrainer = true;
+                try
+                {
+                    binding.Decimals = spec.Decimals;
+                    binding.UnitSuffix = spec.Suffix;
+                    binding.Slider.Minimum = spec.Min;
+                    binding.Slider.Maximum = Math.Max(spec.Max, Math.Ceiling(targetVal * 1.5));
+                    binding.Slider.StepFrequency = spec.Step;
+                    binding.Slider.SmallChange = spec.Step;
+                    binding.Slider.LargeChange = spec.Step * 5;
+                    binding.Slider.Value = Math.Clamp(targetVal, binding.Slider.Minimum, binding.Slider.Maximum);
+                    binding.ValueText.Text = FormatTrainerSliderValue(binding.Slider.Value, binding.Decimals, binding.UnitSuffix);
+                }
+                finally { binding.SyncingFromTrainer = false; }
+            }
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write($"[修改器] 同步滑块初始值失败：{ex.Message}");
+        }
+    }
+
+    private async Task TriggerTrainerSliderOptionAsync(
+        GameLibraryEntry game,
+        GameLibraryTrainerRecord record,
+        TrainerEditableBinding binding)
+    {
+        if (!_trainerRunning || _trainerOptionPending) return;
+        _trainerOptionPending = true;
+        try
+        {
+            var pids = await Task.Run(() => GameLibraryTrainerService.FindRunningTrainerPids(record.ExePath));
+            if (pids.Count == 0)
+            {
+                _trainerRunning = false;
+                GameLibraryTrainerService.ClearActiveHotkeys(game.Id);
+                ApplyTrainerRunningVisuals();
+                ApplyTrainerOptionsEnabledState();
+                SetTrainerBanner("修改器尚未运行，请先点击「启动修改器」", isError: true);
+                return;
+            }
+
+            var value = Math.Round((decimal)binding.Slider.Value, binding.Decimals);
+            var formattedValue = FormatTrainerSliderValue((double)value, binding.Decimals, binding.UnitSuffix);
+            var wroteValue = false;
+
+            if (pids.Count == 1)
+            {
+                var pid = pids.Single();
+                wroteValue = await Task.Run(() =>
+                {
+                    try
+                    {
+                        var fieldId = binding.FieldId;
+                        if (fieldId is null)
+                        {
+                            var fields = TrainerWindowHost.Values(pid);
+                            var idx = TrainerValueEditor.Match(
+                                fields, binding.Option.Hotkey, binding.Option.RawLabel,
+                                binding.EditOrdinal, binding.EditTotal, binding.Option.LocalizedLabel);
+                            if (idx < 0 && fields.Length == 1 && binding.EditTotal == 1) idx = 0;
+                            if (idx >= 0 && idx < fields.Length)
+                            {
+                                fieldId = fields[idx].Id;
+                                binding.FieldId = fieldId;
+                            }
+                        }
+                        if (fieldId is { } id)
+                        {
+                            TrainerWindowHost.Values(pid, id, value);
+                            return true;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        binding.FieldId = null;
+                        DebugLog.Write($"[修改器] 滑块写入数值失败，回退为仅发送热键：{ex.Message}");
+                    }
+                    return false;
+                });
+            }
+
+            if (!IsLoaded || _game?.Id != game.Id || App.Main?.IsCurrentPage(this) != true) return;
+            var sent = await GameLibraryTrainerService.SendHotkeyAsync(binding.Option.Hotkey);
+            if (!sent)
+            {
+                if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
+                SetTrainerBanner($"未能发送热键「{binding.Option.Hotkey}」，请检查按键与修改器权限", isError: true);
+                return;
+            }
+
+            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
+            binding.ApplyVisual(false, true);
+            SetTrainerBanner(wroteValue
+                ? $"已写入 {formattedValue} 并发送 {binding.Option.Hotkey} · {binding.Option.DisplayLabel}"
+                : $"已发送 {binding.Option.Hotkey} · {binding.Option.DisplayLabel}（滑块值 {formattedValue}）");
+            _ = Task.Delay(1100).ContinueWith(_ => DispatcherQueue.TryEnqueue(() => binding.ApplyVisual(false, false)));
+        }
+        catch (Exception ex)
+        {
+            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
+            SetTrainerBanner($"修改器操作失败：{ex.Message}", isError: true);
+        }
+        finally { _trainerOptionPending = false; }
     }
 
     private async Task StopCurrentTrainerAsync(GameLibraryEntry game)
@@ -696,216 +1154,6 @@ public sealed partial class GameLibraryPage
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
         RebuildTrainerSectionOnly(focusContent: true);
         SetTrainerBanner("已关闭修改器");
-    }
-
-    private async Task<(bool SendHotkey, string? CustomBanner)> EditTrainerValueAsync(GameLibraryEntry game, GameLibraryTrainerRecord record,
-        TrainerOptionItem option, int pid)
-    {
-        TrainerValueEditor.Field[] fields;
-        try
-        {
-            fields = await Task.Run(() => TrainerWindowHost.Values(pid));
-        }
-        catch (Exception ex)
-        {
-            DebugLog.Write($"[修改器] 读取数值框异常，将尝试直接触发热键：{ex.Message}");
-            fields = [];
-        }
-        if (!IsLoaded || _game?.Id != game.Id || App.Main?.IsCurrentPage(this) != true || !_trainerRunning)
-            return (false, null);
-
-        // 若修改器为纯自绘窗口（无 Win32 控件也无 UIA 数值框），不再反复弹“找不到窗口”打断手柄操作：
-        // 有可用热键时按 A 直接触发原热键并给出清晰提示。
-        if (fields.Length == 0)
-        {
-            if (!string.IsNullOrWhiteSpace(option.Hotkey))
-                return (true, $"已触发 {option.Hotkey} · {option.DisplayLabel}（该修改器未公开数值框，已直接发送热键）");
-            SetTrainerBanner("此修改器未公开可读取的数值框且无可用热键", isError: true);
-            return (false, null);
-        }
-
-        var edits = record.Options.Where(o => o.IsValueEdit).ToList();
-        var selected = TrainerValueEditor.Match(fields, option.Hotkey, option.RawLabel, edits.IndexOf(option), edits.Count, option.LocalizedLabel);
-        if (selected < 0 && fields.Length == 1) selected = 0;
-
-        static string InitialNumberText(string raw) =>
-            TrainerValueEditor.TryExtractNumber(raw, out var n, out _) ? n.ToString(System.Globalization.CultureInfo.InvariantCulture) : raw;
-
-        var picker = new ComboBox
-        {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            PlaceholderText = "请选择对应的数值框",
-            ItemsSource = fields.Select((f, i) => $"{i + 1} · {(f.Caption.Length == 0 ? "数值框" : f.Caption)}  ({(f.Value.Length == 0 ? "空" : f.Value)})").ToArray(),
-            SelectedIndex = selected
-        };
-        var input = CreateDialogTextBox(selected < 0 ? "" : InitialNumberText(fields[selected].Value), "输入整数或小数");
-        input.MaxLength = 30;
-        var hasHotkey = !string.IsNullOrWhiteSpace(option.Hotkey);
-        var trigger = new CheckBox
-        {
-            Content = hasHotkey ? $"写入后立即触发热键  {option.Hotkey}" : "无关联热键（仅写入数值）",
-            IsChecked = hasHotkey,
-            IsEnabled = hasHotkey
-        };
-
-        var labelLower = (option.RawLabel + " " + option.DisplayLabel).ToLowerInvariant();
-        var isDecimalOption = labelLower.Contains("multiplier") || labelLower.Contains("speed")
-            || labelLower.Contains("倍率") || labelLower.Contains("速度")
-            || (selected >= 0 && fields[selected].Value.Contains('.'));
-        decimal[] steps = isDecimalOption ? [-1m, -0.5m, -0.1m, 0.1m, 0.5m, 1m] : [-1000m, -100m, -10m, 10m, 100m, 1000m];
-        var shoulderStep = isDecimalOption ? 0.5m : 100m;
-
-        var replace = true;
-        void AdjustBy(decimal delta)
-        {
-            var current = TrainerValueEditor.TryExtractNumber(input.Text, out var parsed, out _) ? parsed : 0m;
-            var next = current + delta;
-            if (isDecimalOption && current >= 0m && next < 0m) next = 0m;
-            input.Text = next.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture);
-            replace = false;
-            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
-        }
-
-        // 手柄快捷步进条（支持方向键 + A，也支持任意位置按 LB / RB 快捷增减）
-        var stepBar = new Grid { ColumnSpacing = 5 };
-        for (var i = 0; i < steps.Length; i++)
-        {
-            stepBar.ColumnDefinitions.Add(new ColumnDefinition());
-            var delta = steps[i];
-            var stepBtn = new Button
-            {
-                Content = delta > 0 ? $"+{delta.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)}" : delta.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture),
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                Height = 34,
-                Padding = new Thickness(2),
-                FontSize = 12,
-                CornerRadius = new CornerRadius(8)
-            };
-            stepBtn.Click += (_, _) => AdjustBy(delta);
-            Grid.SetColumn(stepBtn, i);
-            stepBar.Children.Add(stepBtn);
-        }
-
-        // 醒目的「写入并触发」主按钮：光标默认停在此按钮（已匹配时），按 LB/RB 调好数值后直接按 A 即可触发！
-        var applyBtn = new Button
-        {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            Height = 40,
-            CornerRadius = new CornerRadius(10),
-            Background = LauncherPageTheme.Accent,
-            Foreground = LauncherPageTheme.OnAccent,
-            BorderThickness = new Thickness(0),
-            FontWeight = FontWeights.SemiBold
-        };
-        void UpdateApplyButtonText()
-        {
-            applyBtn.Content = trigger.IsChecked == true && hasHotkey
-                ? $"写入数值并触发 {option.Hotkey}（按 A）"
-                : "确认写入数值（按 A）";
-        }
-        UpdateApplyButtonText();
-
-        var pad = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
-        for (var i = 0; i < 4; i++) pad.ColumnDefinitions.Add(new ColumnDefinition());
-        for (var i = 0; i < 4; i++) pad.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        string[] keys = ["7", "8", "9", "⌫", "4", "5", "6", "清空", "1", "2", "3", "±", "0", "."];
-        for (var i = 0; i < keys.Length; i++)
-        {
-            var key = keys[i];
-            var button = new Button
-            {
-                Content = key, HorizontalAlignment = HorizontalAlignment.Stretch, Height = 34,
-                Padding = new Thickness(3), CornerRadius = new CornerRadius(8)
-            };
-            button.Click += (_, _) =>
-            {
-                var text = input.Text;
-                input.Text = key switch
-                {
-                    "⌫" => text.Length == 0 ? "" : text[..^1],
-                    "清空" => "",
-                    "±" => text.StartsWith('-') ? text[1..] : "-" + text,
-                    "." => replace || text.Length == 0 ? "0." : text.Contains('.') || text.Contains(',') ? text : text + ".",
-                    _ => replace ? key : text + key
-                };
-                replace = false;
-            };
-            Grid.SetRow(button, i / 4);
-            Grid.SetColumn(button, i == 13 ? 3 : i % 4);
-            if (i == 12) Grid.SetColumnSpan(button, 3);
-            pad.Children.Add(button);
-        }
-
-        var shoulderHint = new TextBlock
-        {
-            Text = $"手柄快捷调值：LB -{shoulderStep.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)} / RB +{shoulderStep.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)} · 选中下方按钮按 A 或随时按 X 立即生效",
-            FontSize = 11,
-            Foreground = LauncherPageTheme.MutedInk,
-            TextWrapping = TextWrapping.Wrap
-        };
-
-        var dialog = new ContentDialog
-        {
-            Title = CreateDialogHeader("编辑数值", option.DisplayLabel, "\uE70F"),
-            Content = new StackPanel
-            {
-                Spacing = 8, MinWidth = DialogContentWidth,
-                Children = { picker, input, stepBar, applyBtn, pad, trigger, shoulderHint }
-            },
-            PrimaryButtonText = "写入", CloseButtonText = "取消"
-        };
-        applyBtn.Click += (_, _) => ConfirmDialogPrimary(dialog);
-        trigger.Checked += (_, _) => UpdateApplyButtonText();
-        trigger.Unchecked += (_, _) => UpdateApplyButtonText();
-        void Validate()
-        {
-            var ok = picker.SelectedIndex >= 0 && TrainerValueEditor.TryNumber(input.Text, out _);
-            dialog.IsPrimaryButtonEnabled = ok;
-            applyBtn.IsEnabled = ok;
-        }
-        input.TextChanged += (_, _) => { if (input.FocusState != FocusState.Unfocused) replace = false; Validate(); };
-        input.GotFocus += (_, _) => input.SelectAll();
-        picker.SelectionChanged += (_, _) =>
-        {
-            input.Text = picker.SelectedIndex < 0 ? "" : InitialNumberText(fields[picker.SelectedIndex].Value);
-            replace = true;
-            Validate();
-        };
-        Validate();
-
-        _dialogPreferredInitialControl = selected >= 0 && applyBtn.IsEnabled ? applyBtn : picker;
-        _dialogExtraGamepadHandler = buttons =>
-        {
-            if (buttons.HasFlag(GamepadButtons.LeftShoulder))
-            {
-                AdjustBy(-shoulderStep);
-                return true;
-            }
-            if (buttons.HasFlag(GamepadButtons.RightShoulder))
-            {
-                AdjustBy(shoulderStep);
-                return true;
-            }
-            return false;
-        };
-
-        if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary || picker.SelectedIndex < 0
-            || !TrainerValueEditor.TryNumber(input.Text, out var value) || !IsLoaded || _game?.Id != game.Id)
-            return (false, null);
-
-        var field = fields[picker.SelectedIndex];
-        await Task.Run(() =>
-        {
-            if (!GameLibraryTrainerService.FindRunningTrainerPids(record.ExePath).Contains(pid))
-                throw new InvalidOperationException("修改器已退出，请重新启动");
-            TrainerWindowHost.Values(pid, field.Id, value);
-        });
-        if (trigger.IsChecked == true && hasHotkey)
-            return (true, $"{option.DisplayLabel} 已写入 {value} 并触发 {option.Hotkey}");
-
-        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
-        SetTrainerBanner($"{option.DisplayLabel} 已写入 {value}");
-        return (false, null);
     }
 
     private bool _trainerOptionPending;
@@ -930,14 +1178,6 @@ public sealed partial class GameLibraryPage
                 return;
             }
 
-            string? editBanner = null;
-            if (option.IsValueEdit)
-            {
-                if (pids.Count != 1) throw new InvalidOperationException("检测到多个修改器实例，请只保留一个");
-                var editResult = await EditTrainerValueAsync(game, record, option, pids.Single());
-                if (!editResult.SendHotkey) return;
-                editBanner = editResult.CustomBanner;
-            }
             if (!IsLoaded || _game?.Id != game.Id || App.Main?.IsCurrentPage(this) != true) return;
             var sent = await GameLibraryTrainerService.SendHotkeyAsync(option.Hotkey);
             if (!sent)
@@ -948,20 +1188,11 @@ public sealed partial class GameLibraryPage
             }
 
             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
-            if (option.IsValueEdit)
-            {
-                applyVisual(false, true);
-                SetTrainerBanner(editBanner ?? $"已发送 {option.Hotkey} · {option.DisplayLabel}");
-                _ = Task.Delay(1100).ContinueWith(_ => DispatcherQueue.TryEnqueue(() => applyVisual(false, false)));
-            }
-            else
-            {
-                var nextOn = GameLibraryTrainerService.ToggleActiveHotkeyState(game.Id, option.Hotkey, isValueEdit: false);
-                applyVisual(nextOn, false);
-                SetTrainerBanner(nextOn
-                    ? $"已开启 {option.Hotkey} · {option.DisplayLabel}"
-                    : $"已切换关闭 {option.Hotkey} · {option.DisplayLabel}");
-            }
+            var nextOn = GameLibraryTrainerService.ToggleActiveHotkeyState(game.Id, option.Hotkey, isValueEdit: false);
+            applyVisual(nextOn, false);
+            SetTrainerBanner(nextOn
+                ? $"已开启 {option.Hotkey} · {option.DisplayLabel}"
+                : $"已切换关闭 {option.Hotkey} · {option.DisplayLabel}");
         }
         catch (Exception ex)
         {

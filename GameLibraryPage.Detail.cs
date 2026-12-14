@@ -499,6 +499,8 @@ public sealed partial class GameLibraryPage
         RestoreDetailCursorVisual();
         _detailGlow?.Hide();
         _detailSection = index;
+        if (_game is { } currentGame && !string.IsNullOrEmpty(CurrentDetailCardId))
+            LastDetailCardByGame[currentGame.Id] = CurrentDetailCardId;
         _detailCursor = null;
         if (focusContent)
         {
@@ -921,15 +923,22 @@ public sealed partial class GameLibraryPage
 
         var settings = SettingsService.Current;
         var theme = settings.TileTheme;
+        var palette = LauncherAppearance.HomeHints(settings);
+        var lightTheme = LauncherAppearance.UsesLightPages(theme);
+        var navInk = new SolidColorBrush(lightTheme ? palette.Ink : Windows.UI.Color.FromArgb(0xFF, 0xF5, 0xF7, 0xFC));
+        var navInnerBorder = new SolidColorBrush(lightTheme
+            ? Windows.UI.Color.FromArgb(0x36, palette.Ink.R, palette.Ink.G, palette.Ink.B)
+            : Windows.UI.Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
         var cardRadius = theme switch
         {
-            Models.TileTheme.Cyberpunk or Models.TileTheme.PixelArcade => 0.0,
+            Models.TileTheme.Cyberpunk or Models.TileTheme.PixelArcade or Models.TileTheme.RetroCrt => 0.0,
             Models.TileTheme.MechaWorkshop => 2.0,
             Models.TileTheme.NightVoyage => 3.0,
+            Models.TileTheme.PopComic => 4.0,
             _ => 11.0
         };
         var innerRadius = new CornerRadius(Math.Max(0, cardRadius - 2.5));
-        var badgeRadius = new CornerRadius(theme is Models.TileTheme.Cyberpunk or Models.TileTheme.PixelArcade ? 0 : 5);
+        var badgeRadius = new CornerRadius(theme is Models.TileTheme.Cyberpunk or Models.TileTheme.PixelArcade or Models.TileTheme.RetroCrt ? 0 : 5);
         var hintFont = GameThemeVisuals.HintFont(theme);
 
         ApplyDetailBottomBarTheme();
@@ -959,8 +968,11 @@ public sealed partial class GameLibraryPage
             section.CardFace.CornerRadius = new CornerRadius(cardRadius);
             section.Sheen.CornerRadius = new CornerRadius(cardRadius);
             section.InnerFrame.CornerRadius = innerRadius;
+            section.InnerFrame.BorderBrush = navInnerBorder;
             section.IconBadge.CornerRadius = badgeRadius;
 
+            section.TitleLabel.Foreground = navInk;
+            section.Watermark.Foreground = navInk;
             section.TitleLabel.FontFamily = hintFont;
             section.TitleLabel.FontSize = selected ? (compactTitle ? 11.5 : 12) : (compactTitle ? 10.5 : 11);
             section.TitleLabel.FontWeight = selected ? FontWeights.Bold : FontWeights.SemiBold;
@@ -985,13 +997,13 @@ public sealed partial class GameLibraryPage
             section.AccentPip.Visibility = showBadge ? Visibility.Collapsed : Visibility.Visible;
             section.AccentPip.Opacity = hovered ? 1.0 : 0.85;
 
-            // 专属卡片氛围渐变 + 顶光 + 磨砂描边（选中卡明亮立体，未选中卡柔和退后）
-            card.Background = BuildDetailNavCardFill(section.Accent, selected, hovered);
-            section.TopRibbon.Opacity = selected ? 1.0 : (hovered ? 0.88 : 0.52);
+            // 专属卡片氛围渐变 + 顶光 + 磨砂描边（融合当前主题底色，选中卡明亮立体，未选中卡柔和退后）
+            card.Background = BuildDetailNavCardFill(section.Accent, palette, lightTheme, selected, hovered);
+            section.TopRibbon.Opacity = selected ? 1.0 : (hovered ? 0.88 : 0.56);
             section.TopRibbon.Height = selected ? 2.5 : 2.0;
-            section.TopGlow.Opacity = selected ? 1.0 : (hovered ? 0.65 : 0.34);
+            section.TopGlow.Opacity = selected ? (lightTheme ? 0.55 : 1.0) : (hovered ? 0.48 : 0.28);
             section.Sheen.Opacity = selected ? 1.0 : (hovered ? 0.72 : 0.42);
-            section.Watermark.Opacity = selected ? 0.11 : 0.04;
+            section.Watermark.Opacity = selected ? (lightTheme ? 0.08 : 0.11) : 0.04;
             section.InnerFrame.Opacity = selected ? 1.0 : (hovered ? 0.75 : 0.48);
 
             if (selected && _detailCursorOnNavBar)
@@ -1001,7 +1013,7 @@ public sealed partial class GameLibraryPage
             }
             else
             {
-                card.BorderBrush = BuildDetailNavCardBorder(section.Accent, selected, hovered);
+                card.BorderBrush = BuildDetailNavCardBorder(section.Accent, palette, lightTheme, selected, hovered);
                 card.BorderThickness = new Thickness(selected ? 1.6 : 1.0);
             }
 
@@ -1021,49 +1033,81 @@ public sealed partial class GameLibraryPage
         if (board?.Children.Count > 0) board.Begin();
     }
 
-    /// <summary>生成 100% 不透明的实体卡面渐变：选中卡融合专属主题色晕，未选中卡自然退后成深炭磨砂底。</summary>
-    private static LinearGradientBrush BuildDetailNavCardFill(Windows.UI.Color accent, bool selected, bool hovered)
+    /// <summary>生成 100% 不透明的实体卡面渐变：融合当前主题底色与卡片专属色晕。</summary>
+    private static LinearGradientBrush BuildDetailNavCardFill(
+        Windows.UI.Color accent,
+        LauncherAppearance.HintPalette palette,
+        bool lightTheme,
+        bool selected,
+        bool hovered)
     {
-        double topMix = selected ? 0.34 : (hovered ? 0.22 : 0.13);
-        double midMix = selected ? 0.18 : (hovered ? 0.11 : 0.06);
-        Windows.UI.Color Blend(byte r, byte g, byte b, double mix) => Windows.UI.Color.FromArgb(
+        static Windows.UI.Color Blend(Windows.UI.Color baseColor, Windows.UI.Color tint, double mix) => Windows.UI.Color.FromArgb(
             0xFF,
-            (byte)Math.Clamp(r * (1 - mix) + accent.R * mix, 0, 255),
-            (byte)Math.Clamp(g * (1 - mix) + accent.G * mix, 0, 255),
-            (byte)Math.Clamp(b * (1 - mix) + accent.B * mix, 0, 255));
+            (byte)Math.Clamp(baseColor.R * (1 - mix) + tint.R * mix, 0, 255),
+            (byte)Math.Clamp(baseColor.G * (1 - mix) + tint.G * mix, 0, 255),
+            (byte)Math.Clamp(baseColor.B * (1 - mix) + tint.B * mix, 0, 255));
 
+        var baseTop = Windows.UI.Color.FromArgb(0xFF, palette.Top.R, palette.Top.G, palette.Top.B);
+        var baseBottom = Windows.UI.Color.FromArgb(0xFF, palette.Bottom.R, palette.Bottom.G, palette.Bottom.B);
+        var baseMid = Blend(baseTop, baseBottom, 0.55);
+
+        if (lightTheme)
+        {
+            double topMix = selected ? 0.16 : (hovered ? 0.10 : 0.05);
+            double midMix = selected ? 0.08 : (hovered ? 0.04 : 0.02);
+            var liftedTop = selected ? Blend(baseTop, Microsoft.UI.Colors.White, 0.35) : baseTop;
+            return new LinearGradientBrush
+            {
+                StartPoint = new Point(0.12, 0),
+                EndPoint = new Point(0.88, 1),
+                GradientStops =
+                {
+                    new GradientStop { Color = Blend(liftedTop, accent, topMix), Offset = 0 },
+                    new GradientStop { Color = Blend(baseMid, accent, midMix), Offset = 0.56 },
+                    new GradientStop { Color = baseBottom, Offset = 1 }
+                }
+            };
+        }
+
+        double darkTopMix = selected ? 0.34 : (hovered ? 0.22 : 0.12);
+        double darkMidMix = selected ? 0.18 : (hovered ? 0.11 : 0.05);
+        var topSurface = selected ? Blend(baseTop, Microsoft.UI.Colors.White, 0.08) : baseTop;
         return new LinearGradientBrush
         {
             StartPoint = new Point(0.12, 0),
             EndPoint = new Point(0.88, 1),
             GradientStops =
             {
-                new GradientStop { Color = Blend(selected ? (byte)0x30 : (byte)0x24, selected ? (byte)0x35 : (byte)0x28, selected ? (byte)0x44 : (byte)0x33, topMix), Offset = 0 },
-                new GradientStop { Color = Blend(0x1E, 0x22, 0x2C, midMix), Offset = 0.56 },
-                new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, 0x13, 0x16, 0x1E), Offset = 1 }
+                new GradientStop { Color = Blend(topSurface, accent, darkTopMix), Offset = 0 },
+                new GradientStop { Color = Blend(baseMid, accent, darkMidMix), Offset = 0.56 },
+                new GradientStop { Color = baseBottom, Offset = 1 }
             }
         };
     }
 
-    /// <summary>生成斜向磨砂高光描边：选中卡左上纯白高光渐变到右下卡片专属色。</summary>
-    private static LinearGradientBrush BuildDetailNavCardBorder(Windows.UI.Color accent, bool selected, bool hovered) => new()
+    /// <summary>生成斜向高光描边：融合当前主题边色与卡片专属色。</summary>
+    private static LinearGradientBrush BuildDetailNavCardBorder(
+        Windows.UI.Color accent,
+        LauncherAppearance.HintPalette palette,
+        bool lightTheme,
+        bool selected,
+        bool hovered)
     {
-        StartPoint = new Point(0, 0),
-        EndPoint = new Point(1, 1),
-        GradientStops =
+        var head = lightTheme
+            ? Windows.UI.Color.FromArgb(selected ? (byte)0xD8 : (hovered ? (byte)0x9E : (byte)0x7A), palette.Edge.R, palette.Edge.G, palette.Edge.B)
+            : Windows.UI.Color.FromArgb(selected ? (byte)0xDC : (hovered ? (byte)0x90 : (byte)0x56), palette.Accent.R, palette.Accent.G, palette.Accent.B);
+        var tail = Windows.UI.Color.FromArgb(selected ? (byte)0xD0 : (hovered ? (byte)0x84 : (byte)0x48), accent.R, accent.G, accent.B);
+        return new LinearGradientBrush
         {
-            new GradientStop
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(1, 1),
+            GradientStops =
             {
-                Color = Windows.UI.Color.FromArgb(selected ? (byte)0xD8 : (hovered ? (byte)0x8C : (byte)0x48), 0xFF, 0xFF, 0xFF),
-                Offset = 0
-            },
-            new GradientStop
-            {
-                Color = Windows.UI.Color.FromArgb(selected ? (byte)0xCC : (hovered ? (byte)0x78 : (byte)0x3E), accent.R, accent.G, accent.B),
-                Offset = 1
+                new GradientStop { Color = head, Offset = 0 },
+                new GradientStop { Color = tail, Offset = 1 }
             }
-        }
-    };
+        };
+    }
 
     private static void AddNavigationMotion(Storyboard? board, CompositeTransform target, string property, double from, double to)
     {
@@ -1473,6 +1517,11 @@ public sealed partial class GameLibraryPage
             if (active is ComboBox combo)
             {
                 combo.IsDropDownOpen = !combo.IsDropDownOpen;
+                return true;
+            }
+            if (active is Slider { IsEnabled: true, Tag: Action sliderConfirm })
+            {
+                sliderConfirm();
                 return true;
             }
             if (active is ButtonBase button && Invoke(button)) return true;

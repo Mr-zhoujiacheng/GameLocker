@@ -28,19 +28,21 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
     /// <summary>磁贴主题可选项（名称 + 说明 + 迷你预览条）</summary>
     private static readonly TileThemeOption[] ThemeOptions =
     [
-        new(TileTheme.NeonCyber, "液态玻璃", "石墨灰半透明玻璃 · 银灰高光"),
-        new(TileTheme.MechaWorkshop, "机甲装备", "朱红装甲 · 碳黑骨架与暖白锁扣"),
-        new(TileTheme.WarmPaper, "暖白纸面", "淡暖白铺底 · 纸面微染"),
-        new(TileTheme.NightVoyage, "深黑夜航", "午夜黑仪表面 · 琥珀航标"),
-        new(TileTheme.SilverMist, "雾银柔光", "半透明银灰 · 单色图标着色"),
-        new(TileTheme.BlackGold, "黑金臻选", "暖黑釉面 · 香槟金镶边"),
-        new(TileTheme.PixelArcade, "像素街机", "深紫机台 · 像素阶梯边框和金黄选框"),
-        new(TileTheme.Cyberpunk, "赛博朋克", "深蓝黑面板 · 青色角标与磁贴配色短条"),
+        new(TileTheme.NeonCyber, "液态玻璃", "冰晶蓝灰磨砂玻璃 · 镜面高光与冰蓝描边"),
+        new(TileTheme.MechaWorkshop, "机甲装备", "钛黑装甲骨架 · 绯红护板与琥珀航电"),
+        new(TileTheme.WarmPaper, "暖白纸面", "素雅象牙宣纸 · 咖啡墨字与陶朱印色"),
+        new(TileTheme.NightVoyage, "深黑夜航", "星海深蓝仪表面 · 钴蓝边框与琥珀航标"),
+        new(TileTheme.SilverMist, "雾银柔光", "霜银冰雾轻质感 · 宝石蓝点缀与清透图标"),
+        new(TileTheme.BlackGold, "黑金臻选", "曜石丝绒黑底 · 流光香槟金纹饰"),
+        new(TileTheme.PixelArcade, "像素街机", "霓虹深紫机台 · 像素阶梯边与电光金薄荷"),
+        new(TileTheme.Cyberpunk, "赛博朋克", "夜城深蓝切角槽 · 电光青描边与霓虹黄导轨"),
+        new(TileTheme.PopComic, "漫绘波普", "美漫波普硬黑影 · 粗墨描边与三原色色块"),
+        new(TileTheme.RetroCrt, "荧光终端", "纯黑荧光终端 · 边缘示波刻度与荧光绿线框"),
     ];
 
     /// <summary>主题预览用的示例颜色（固定，避免预览随磁贴随机配色变化）</summary>
     private static readonly Windows.UI.Color PreviewAccent =
-        Windows.UI.Color.FromArgb(0xFF, 0x00, 0x78, 0xD4);
+        Windows.UI.Color.FromArgb(0xFF, 0x25, 0x7A, 0xF2);
 
     /// <summary>展开列表中的选项行（光标高亮 + 选中标记用）</summary>
     private readonly Dictionary<TileTheme, Border> _themeOptionBorders = [];
@@ -55,7 +57,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
     /// <summary>开关卡片 → 对应开关（按 A / 点击卡片时切换真正状态）</summary>
     private readonly (Button Card, ToggleSwitch Toggle)[] _switchCards;
 
-    private string _selectedColorHex = "#202020";
+    private string _selectedColorHex = LauncherAppearance.LiquidGlassBackground;
 
     private static readonly SolidColorBrush CursorBrush = LauncherPageTheme.Accent;
     private static SolidColorBrush SelectedBrush => LauncherPageTheme.AccentBorder;
@@ -72,18 +74,18 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
 
         Palette =
         [
-            ("#202020", DarkGrayCard, DarkGrayCheck),
-            ("#000000", BlackCard, BlackCheck),
+            (LauncherAppearance.LiquidGlassBackground, DarkGrayCard, DarkGrayCheck),
+            (LauncherAppearance.CyberpunkBackground, BlackCard, BlackCheck),
             ("#102A43", BlueCard, BlueCheck),
-            ("#2D1B4E", PurpleCard, PurpleCheck),
-            ("#1B3A2A", GreenCard, GreenCheck),
+            (LauncherAppearance.PixelArcadeBackground, PurpleCard, PurpleCheck),
+            (LauncherAppearance.RetroCrtBackground, GreenCard, GreenCheck),
             (LauncherAppearance.BlackGoldBackground, BrownCard, BrownCheck),
-            ("#0E1B2A", InkBlueCard, InkBlueCheck),
-            ("#33141C", WineCard, WineCheck),
+            (LauncherAppearance.NightVoyageBackground, InkBlueCard, InkBlueCheck),
+            (LauncherAppearance.MechaBackground, WineCard, WineCheck),
             ("#16323A", TealCard, TealCheck),
-            AddLightColorCard(1, "#B4C2CD", "钛灰"),
-            AddLightColorCard(2, LauncherAppearance.SilverMistBackground, "雾蓝"),
-            AddLightColorCard(3, LauncherAppearance.WarmPaperBackground, "暖白"),
+            AddLightColorCard(1, LauncherAppearance.PopComicBackground, "漫绘米"),
+            AddLightColorCard(2, LauncherAppearance.SilverMistBackground, "霜银"),
+            AddLightColorCard(3, LauncherAppearance.WarmPaperBackground, "象牙白"),
         ];
 
         _switchCards =
@@ -726,27 +728,89 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
 
     private Border BuildThemeRow(TileThemeOption opt)
     {
-        var swatch = new Border
+        var previewSettings = new AppSettings
         {
-            Width = 52,
-            Height = 52,
-            CornerRadius = new CornerRadius(opt.Theme switch
-            {
-                TileTheme.NeonCyber => 0,
-                TileTheme.MechaWorkshop => 5,
-                TileTheme.NightVoyage => 3,
-                TileTheme.BlackGold => 10,
-                TileTheme.PixelArcade => 0,
-                TileTheme.Cyberpunk => 2,
-                _ => 8
-            }),
-            Background = TileStyle.FillFor(opt.Theme, PreviewAccent),
-            Child = BuildThemeSwatchGlyph(opt.Theme, 19),
+            TileTheme = opt.Theme,
+            BackgroundColor = LauncherAppearance.ThemeBackground(opt.Theme),
+            GlassEffect = false
+        };
+        var previewPalette = LauncherAppearance.HomeHints(previewSettings);
+        var backdropColor = TileStyle.ParseTileColor(previewSettings.BackgroundColor) ?? previewPalette.Bottom;
+        var tileRadius = opt.Theme switch
+        {
+            TileTheme.NeonCyber => 6,
+            TileTheme.MechaWorkshop => 4,
+            TileTheme.NightVoyage => 3,
+            TileTheme.BlackGold => 7,
+            TileTheme.PixelArcade => 0,
+            TileTheme.Cyberpunk => 2,
+            TileTheme.PopComic => 4,
+            TileTheme.RetroCrt => 0,
+            _ => 7
+        };
+
+        var miniTile = new Border
+        {
+            Width = 34,
+            Height = 34,
+            CornerRadius = new CornerRadius(tileRadius),
+            Background = TileStyle.FillFor(opt.Theme, PreviewAccent, previewSettings),
+            Child = BuildThemeSwatchGlyph(opt.Theme, 15),
             BorderBrush = new SolidColorBrush(TileStyle.TileBorderColorFor(opt.Theme, PreviewAccent)),
             BorderThickness = new Thickness(TileStyle.TileBorderThicknessFor(opt.Theme)),
-            VerticalAlignment = VerticalAlignment.Center
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Bottom
         };
-        GameThemeVisuals.ApplyTile(swatch, opt.Theme);
+        GameThemeVisuals.ApplyTile(miniTile, opt.Theme);
+
+        var accentChip = new Border
+        {
+            Width = 14,
+            Height = 34,
+            CornerRadius = new CornerRadius(Math.Min(tileRadius, 4)),
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x38, previewPalette.Accent.R, previewPalette.Accent.G, previewPalette.Accent.B)),
+            BorderBrush = new SolidColorBrush(previewPalette.Accent),
+            BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Child = new Border
+            {
+                Width = 6,
+                Height = 6,
+                CornerRadius = new CornerRadius(opt.Theme is TileTheme.PixelArcade or TileTheme.Cyberpunk ? 0 : 3),
+                Background = new SolidColorBrush(previewPalette.Accent),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 4, 0, 0)
+            }
+        };
+
+        var headerBar = new Border
+        {
+            Height = 3,
+            CornerRadius = new CornerRadius(opt.Theme is TileTheme.PixelArcade or TileTheme.Cyberpunk ? 0 : 1.5),
+            Background = new SolidColorBrush(previewPalette.Accent),
+            Width = 26,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top
+        };
+
+        var previewContent = new Grid { Padding = new Thickness(5) };
+        previewContent.Children.Add(headerBar);
+        previewContent.Children.Add(miniTile);
+        previewContent.Children.Add(accentChip);
+
+        var swatch = new Border
+        {
+            Width = 62,
+            Height = 52,
+            CornerRadius = new CornerRadius(opt.Theme is TileTheme.PixelArcade or TileTheme.Cyberpunk or TileTheme.RetroCrt ? 0 : opt.Theme == TileTheme.PopComic ? 4 : 9),
+            Background = new SolidColorBrush(backdropColor),
+            BorderBrush = new SolidColorBrush(previewPalette.Edge),
+            BorderThickness = new Thickness(opt.Theme == TileTheme.PopComic ? 2 : 1.2),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = previewContent
+        };
 
         var name = new TextBlock
         {
@@ -770,6 +834,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         {
             Glyph = "\uE73E",
             FontSize = 14,
+            Foreground = LauncherPageTheme.Accent,
             VerticalAlignment = VerticalAlignment.Center,
             Visibility = Visibility.Collapsed
         };
@@ -812,11 +877,16 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
     {
         var glyph = theme switch
         {
+            TileTheme.NeonCyber => "\uE790",
             TileTheme.MechaWorkshop => "\uE90F",
+            TileTheme.WarmPaper => "\uE736",
+            TileTheme.NightVoyage => "\uE708",
             TileTheme.SilverMist => "\uE8EC",
             TileTheme.PixelArcade => "\uE7FC",
             TileTheme.Cyberpunk => "\uE945",
             TileTheme.BlackGold => "\uE735",
+            TileTheme.PopComic => "\uE734",
+            TileTheme.RetroCrt => "\uE756",
             _ => null
         };
         if (glyph is null) return null;
@@ -827,10 +897,16 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
             FontSize = size,
             Foreground = new SolidColorBrush(theme switch
             {
+                TileTheme.NeonCyber => LauncherAppearance.GlassHighlight,
                 TileTheme.MechaWorkshop => MechaConsole.Focus,
+                TileTheme.WarmPaper => Windows.UI.Color.FromArgb(255, 184, 83, 42),
+                TileTheme.NightVoyage => LauncherAppearance.VoyageSignal,
                 TileTheme.SilverMist => TileStyle.SilverGlyphColor(PreviewAccent, darkInk: true),
+                TileTheme.PixelArcade => PixelArcadeVisuals.Focus,
                 TileTheme.Cyberpunk => CyberInventorySlot.Glyph,
                 TileTheme.BlackGold => TileStyle.BlackGoldGlyph,
+                TileTheme.PopComic => PopComicVisuals.Ink,
+                TileTheme.RetroCrt => RetroCrtVisuals.Phosphor,
                 _ => Microsoft.UI.Colors.White
             }),
             HorizontalAlignment = HorizontalAlignment.Center,

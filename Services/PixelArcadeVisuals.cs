@@ -53,38 +53,67 @@ internal static class PixelArcadeVisuals
     internal static Grid CreateFrame(Thickness margin, bool cabinet)
     {
         var frame = new Grid { IsHitTestVisible = false, Margin = margin };
-        var drawing = new Canvas { IsHitTestVisible = false };
-        var shadow = Lane(Shadow, cabinet ? 4 : 3);
-        var edge = Lane(Rim, cabinet ? 2 : 1);
-        var sparks = new Path { Fill = PixelMint };
-        var marquee = new Path { Fill = PixelGold };
-        var trim = new Path { Fill = PixelPink };
-        drawing.Children.Add(shadow);
-        drawing.Children.Add(edge);
-        drawing.Children.Add(sparks);
         if (cabinet)
         {
-            drawing.Children.Add(marquee);
-            drawing.Children.Add(trim);
+            // 整窗 / 弹窗街机外框：紫边直接作为软件窗口边缘，零外部留白；内侧叠加深色机台暗框与像素阶梯角块
+            frame.Children.Add(new Border
+            {
+                BorderBrush = Rim,
+                BorderThickness = new Thickness(2),
+                CornerRadius = new CornerRadius(0)
+            });
+            frame.Children.Add(new Border
+            {
+                Margin = new Thickness(2),
+                BorderBrush = Shadow,
+                BorderThickness = new Thickness(2),
+                CornerRadius = new CornerRadius(0)
+            });
+            var cabinetDrawing = new Canvas { IsHitTestVisible = false };
+            var corners = new Path { Fill = Rim };
+            var sparks = new Path { Fill = PixelMint };
+            var marquee = new Path { Fill = PixelGold };
+            var trim = new Path { Fill = PixelPink };
+            cabinetDrawing.Children.Add(corners);
+            cabinetDrawing.Children.Add(sparks);
+            cabinetDrawing.Children.Add(marquee);
+            cabinetDrawing.Children.Add(trim);
+            frame.Children.Add(cabinetDrawing);
+            frame.SizeChanged += (_, e) =>
+            {
+                var width = Math.Floor(e.NewSize.Width);
+                var height = Math.Floor(e.NewSize.Height);
+                if (width < 30 || height < 25) return;
+                corners.Data = Blocks(
+                    new Rect(2, 2, 4, 4),
+                    new Rect(width - 6, 2, 4, 4),
+                    new Rect(2, height - 6, 4, 4),
+                    new Rect(width - 6, height - 6, 4, 4));
+                sparks.Data = Blocks(
+                    new Rect(10, 2, 24, 3),
+                    new Rect(width - 26, height - 5, 4, 3),
+                    new Rect(width - 17, height - 5, 4, 3));
+                marquee.Data = Blocks(new Rect(38, 2, 22, 3));
+                trim.Data = Blocks(new Rect(64, 2, 15, 3));
+            };
+            return frame;
         }
+        var drawing = new Canvas { IsHitTestVisible = false };
+        var shadow = Lane(Shadow, 3);
+        var edge = Lane(Rim, 1);
+        var tileSparks = new Path { Fill = PixelMint };
+        drawing.Children.Add(shadow);
+        drawing.Children.Add(edge);
+        drawing.Children.Add(tileSparks);
         frame.Children.Add(drawing);
         frame.SizeChanged += (_, e) =>
         {
             var width = Math.Floor(e.NewSize.Width);
             var height = Math.Floor(e.NewSize.Height);
             if (width < 30 || height < 25) return;
-            var block = cabinet ? 6 : 3;
-            shadow.Data = Perimeter(width, height, 2, block);
-            edge.Data = Perimeter(width, height, 4, block);
-            sparks.Data = cabinet
-                ? Blocks(new Rect(13, 3, 24, 3), new Rect(width - 28, height - 6, 4, 3),
-                    new Rect(width - 19, height - 6, 4, 3))
-                : Blocks(new Rect(8, 3, 9, 2), new Rect(width - 13, height - 5, 5, 2));
-            if (cabinet)
-            {
-                marquee.Data = Blocks(new Rect(41, 3, 22, 3));
-                trim.Data = Blocks(new Rect(67, 3, 15, 3));
-            }
+            shadow.Data = Perimeter(width, height, 2, 3);
+            edge.Data = Perimeter(width, height, 4, 3);
+            tileSparks.Data = Blocks(new Rect(8, 3, 9, 2), new Rect(width - 13, height - 5, 5, 2));
         };
         return frame;
     }

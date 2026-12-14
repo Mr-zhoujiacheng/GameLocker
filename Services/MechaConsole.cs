@@ -83,75 +83,79 @@ internal static class MechaConsole
 
     internal static Grid CreateChassis(bool compact = false)
     {
+        // 整窗 / 弹窗机甲外框：外缘红色装甲边框贴齐窗口最外沿（0 留白），装甲护肩向内 45° 斜切
         var root = new Grid { IsHitTestVisible = false };
         var housing = Shape(new PathGeometry(), Carbon);
         var plates = Shape(new PathGeometry(), Armor);
-        var outline = Stroke(Edge, 1);
+        var outerBorder = new Border
+        {
+            BorderBrush = Edge,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(0)
+        };
         var seams = Stroke(Ridge, 1);
         var bolts = Shape(new PathGeometry(), Fastener);
         var caution = Shape(new PathGeometry(), Warning);
         root.Children.Add(housing);
         root.Children.Add(plates);
-        root.Children.Add(outline);
+        root.Children.Add(outerBorder);
         root.Children.Add(seams);
         root.Children.Add(bolts);
         root.Children.Add(caution);
         root.SizeChanged += (_, e) =>
         {
-            var width = e.NewSize.Width;
-            var height = e.NewSize.Height;
+            var width = Math.Floor(e.NewSize.Width);
+            var height = Math.Floor(e.NewSize.Height);
             if (width < 64 || height < 48) return;
-            var cut = compact ? 9 : 12;
-            var arm = Math.Min(width * 0.25, compact ? 99 : 148);
-            var depth = compact ? 5 : 7;
-            var right = width - 2;
-            var bottom = height - 2;
-            outline.Data = Outline(width, height, 2, cut);
+            var arm = Math.Min(width * 0.24, compact ? 92 : 132);
+            var depth = compact ? 4 : 5;
+            var sideDrop = compact ? 22 : 28;
             housing.Data = new PathGeometry
             {
                 Figures =
                 {
-                    ClosedFigure(new(2, cut + 27), new(2, cut + 2), new(cut + 2, 2), new(arm + cut + 15, 2),
-                        new(arm + cut + 4, depth + 5), new(cut + 9, depth + 5), new(depth + 5, cut + 10),
-                        new(depth + 5, cut + 21)),
-                    ClosedFigure(new(right, bottom - cut - 26), new(right, bottom - cut), new(right - cut, bottom),
-                        new(right - cut - arm - 15, bottom), new(right - cut - arm - 4, bottom - depth - 5),
-                        new(right - cut - 8, bottom - depth - 5), new(right - depth - 4, bottom - cut - 10),
-                        new(right - depth - 4, bottom - cut - 21))
+                    ClosedFigure(new(0, 0), new(arm + 16, 0), new(arm + 8, depth + 3),
+                        new(depth + 6, depth + 3), new(depth + 3, depth + 6), new(depth + 3, sideDrop),
+                        new(0, sideDrop + 6)),
+                    ClosedFigure(new(width, height), new(width - arm - 16, height),
+                        new(width - arm - 8, height - depth - 3), new(width - depth - 6, height - depth - 3),
+                        new(width - depth - 3, height - depth - 6), new(width - depth - 3, height - sideDrop),
+                        new(width, height - sideDrop - 6))
                 }
             };
             plates.Data = new PathGeometry
             {
                 Figures =
                 {
-                    ClosedFigure(new(4, cut + 21), new(4, cut + 4), new(cut + 4, 4), new(arm + cut, 4),
-                        new(arm + cut - depth, depth + 4), new(cut + 7, depth + 4), new(depth + 3, cut + 9),
-                        new(depth + 3, cut + 16)),
-                    ClosedFigure(new(right - 2, bottom - cut - 21), new(right - 2, bottom - cut - 2),
-                        new(right - cut - 2, bottom - 2), new(right - cut - arm, bottom - 2),
-                        new(right - cut - arm + depth, bottom - depth - 2),
-                        new(right - cut - 5, bottom - depth - 2), new(right - depth - 2, bottom - cut - 6),
-                        new(right - depth - 2, bottom - cut - 16))
+                    ClosedFigure(new(1, 1), new(arm + 4, 1), new(arm - depth + 1, depth + 1),
+                        new(depth + 4, depth + 1), new(depth + 1, depth + 4), new(depth + 1, sideDrop - 5),
+                        new(1, sideDrop)),
+                    ClosedFigure(new(width - 1, height - 1), new(width - arm - 4, height - 1),
+                        new(width - arm + depth - 1, height - depth - 1),
+                        new(width - depth - 4, height - depth - 1),
+                        new(width - depth - 1, height - depth - 4),
+                        new(width - depth - 1, height - sideDrop + 5),
+                        new(width - 1, height - sideDrop))
                 }
             };
             seams.Data = new PathGeometry
             {
                 Figures =
                 {
-                    Trace(new(5, cut + 15), new(5, cut + 5), new(cut + 5, 5), new(cut + arm - 9, 5)),
-                    Trace(new(right - cut - arm + 10, bottom - 3), new(right - cut - 3, bottom - 3),
-                        new(right - 3, bottom - cut - 3), new(right - 3, bottom - cut - 15))
+                    Trace(new(2, sideDrop - 6), new(2, 2), new(arm - 6, 2)),
+                    Trace(new(width - arm + 6, height - 2), new(width - 2, height - 2),
+                        new(width - 2, height - sideDrop + 6))
                 }
             };
             bolts.Data = new PathGeometry
             {
                 Figures =
                 {
-                    Rivet(cut + 17, 7, 1.6), Rivet(cut + arm - 13, 7, 1.6),
-                    Rivet(right - cut - 17, bottom - 5, 1.6), Rivet(right - cut - arm + 13, bottom - 5, 1.6)
+                    Rivet(14, depth * 0.5 + 1, 1.3), Rivet(arm - 12, depth * 0.5 + 1, 1.3),
+                    Rivet(width - 14, height - depth * 0.5 - 1, 1.3), Rivet(width - arm + 12, height - depth * 0.5 - 1, 1.3)
                 }
             };
-            caution.Data = DiagonalMarks(Math.Max(7, right - cut - arm - 25), bottom - 7, 3, 4);
+            caution.Data = DiagonalMarks(Math.Max(6, width - arm - 32), height - 6, 3, 4);
         };
         return root;
     }

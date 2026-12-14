@@ -523,6 +523,13 @@ public sealed partial class MainWindow : Window
             BringToForeground();
             HandheldButtons.EmitExternalButton(HandheldButtonService.MsiClawLeftId);
         });
+        KeyboardHook.MsiClawRightDetectedDuringCapture += () => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_exiting || !IsCapturingNow()) return;
+            DebugLog.Write("[Claw 键] 录制期间检测到 Xbox Game Bar 弹出，自动识别为 MSI Claw 右键");
+            BringToForeground();
+            HandheldButtons.EmitExternalButton(HandheldButtonService.MsiClawRightId);
+        });
         HandheldButtons.ButtonPressed += id => DispatcherQueue.TryEnqueue(() => OnHandheldButtonPressed(id));
         SyncHandheldButtons();
         // 开始菜单模式：Win 键抬起 / 任务栏开始按钮点击 → 切换本启动器显隐
@@ -1742,8 +1749,10 @@ public sealed partial class MainWindow : Window
             ? s.GameLibraryKey : 0;
         KeyboardHook.LibraryMods = s.GameLibraryMods;
         KeyboardHook.StartMenuMode = s.StartMenuMode;
-        var launcherIsWinG = KeyboardHook.Key == 0x47 && KeyboardHook.Mods == KeySendService.ModWin;
-        var libraryIsWinG = KeyboardHook.LibraryKey == 0x47 && KeyboardHook.LibraryMods == KeySendService.ModWin;
+        var launcherIsWinG = (KeyboardHook.Key == 0x47 && KeyboardHook.Mods == KeySendService.ModWin)
+            || (MsiClawButton.Supported && KeyboardHook.Key == 0xFF);
+        var libraryIsWinG = (KeyboardHook.LibraryKey == 0x47 && KeyboardHook.LibraryMods == KeySendService.ModWin)
+            || (MsiClawButton.Supported && KeyboardHook.LibraryKey == 0xFF);
         var usesClawRight = HandheldButtonService.IsMsiClawRight(s.LauncherHandheldButton)
             || (s.GameLibraryEnabled && HandheldButtonService.IsMsiClawRight(s.EffectiveGameLibraryHandheldButton));
         var suppressGameBar = launcherIsWinG || libraryIsWinG || usesClawRight;
@@ -1836,9 +1845,15 @@ public sealed partial class MainWindow : Window
 
     /// <summary>键盘呼出键命中（开关）：窗口未显示或被其他窗口遮盖时置顶呼出；已显示且在前台时收起。
     /// 显示状态用 _shown 判定——AppWindow.Hide() 后 Window.Visible 不一定同步翻转。</summary>
+    private long _lastLauncherHotkeyMs;
+
     private void SummonFromHotkey()
     {
-        if (_exiting || TryReturnFromLibrary()) return;
+        if (_exiting) return;
+        var now = Environment.TickCount64;
+        if (now - _lastLauncherHotkeyMs < 350) return;
+        _lastLauncherHotkeyMs = now;
+        if (TryReturnFromLibrary()) return;
         if (!_shown || GetForegroundWindow() != _hwnd) ShowLauncherFromTray();
         else HideToTray();
     }
@@ -2257,18 +2272,30 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 窗口圆角：用系统 DWM 圆角（仅 Win11 支持，Win10 上该属性无效、保持方形）。
-    /// 开始菜单模式的悬浮面板与居中模式都圆角；贴边与全屏必须方形。
+    /// 窗口圆角与外框：用系统 DWM 圆角（仅 Win11 支持，Win10 保持方形）并关闭多余的系统灰边，
+    /// 让主题外缘线框直接成为软件窗口边缘；贴边、全屏、卡包以及方角主题始终使用方角。
     /// </summary>
     private void ApplyWindowCorners()
     {
         if (_hwnd == IntPtr.Zero) return;
-        var round = !_fullscreen && !_inGameLibrary && (SettingsService.Current.StartMenuMode
-            || EffectiveSidebarSide == DockSide.Center);
+        var s = SettingsService.Current;
+        var round = !_fullscreen && !_inGameLibrary
+            && !GameThemeVisuals.UsesSquareWindowCorners(s.TileTheme)
+            && (s.StartMenuMode || EffectiveSidebarSide == DockSide.Center);
         var pref = round ? DWMWCP_ROUND : DWMWCP_DONOTROUND;
-        if (pref == _appliedCornerPref) return;
-        _appliedCornerPref = pref;
-        DwmSetWindowAttribute(_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
+        if (pref != _appliedCornerPref)
+        {
+            _appliedCornerPref = pref;
+            DwmSetWindowAttribute(_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
+        }
+        if (!_appliedBorderNone)
+        {
+            _appliedBorderNone = true;
+            var borderNone = DWMWA_COLOR_NONE;
+            DwmSetWindowAttribute(_hwnd, DWMWA_BORDER_COLOR, ref borderNone, sizeof(int));
+        }
+        GameThemeVisuals.SetWindowCornerRadius(LauncherFrame, round ? 8 : 0);
+        GameThemeVisuals.SetWindowCornerRadius(GameLibraryFrame, 0);
     }
 
     /// <summary>
@@ -2304,6 +2331,7 @@ public sealed partial class MainWindow : Window
     public void ApplyBackground()
     {
         var s = SettingsService.Current;
+        ApplyWindowCorners();
         var useGlass = LauncherPageTheme.ApplyWindowGlass(this, s, ref _acrylic);
         LauncherPageTheme.Apply(LauncherFrame, s, useGlass);
         OnScreenKeyboard.ApplyTheme(s);
@@ -3216,10 +3244,13 @@ public sealed partial class MainWindow : Window
     [DllImport("user32.dll")]
     private static extern bool SetLayeredWindowAttributes(IntPtr hWnd, uint crKey, byte bAlpha, uint dwFlags);
 
-    // 窗口圆角（Win11 DWMWA_WINDOW_CORNER_PREFERENCE = 33）
+    // 窗口圆角（Win11 DWMWA_WINDOW_CORNER_PREFERENCE = 33）与禁用系统灰边（DWMWA_BORDER_COLOR = 34）
     private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWA_BORDER_COLOR = 34;
     private const int DWMWCP_DONOTROUND = 1;
     private const int DWMWCP_ROUND = 2;
+    private const int DWMWA_COLOR_NONE = unchecked((int)0xFFFFFFFE);
+    private bool _appliedBorderNone;
 
     [DllImport("user32.dll")]
     private static extern bool GetLayeredWindowAttributes(IntPtr hwnd, out uint colorKey, out byte alpha, out uint flags);

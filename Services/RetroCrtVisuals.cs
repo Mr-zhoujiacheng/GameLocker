@@ -89,7 +89,7 @@ internal static class RetroCrtVisuals
             Spacing = 3,
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(compact ? 10 : 14, 3, 0, 0)
+            Margin = new Thickness(compact ? 10 : 14, 2, 0, 0)
         };
         ruler.Children.Add(new Rectangle { Width = 14, Height = 2, Fill = PhosphorBrush });
         ruler.Children.Add(new Rectangle { Width = 6, Height = 2, Fill = DimWireBrush });
@@ -109,7 +109,7 @@ internal static class RetroCrtVisuals
             if (w < 24 || h < 24) return;
             edgeTicks.Data = BuildPerimeterTicks(w, h, compact);
             cornerDots.Data = BuildCornerMatrix(w, h, compact);
-            corners.Data = BuildCornerBrackets(w, h, compact ? 8 : 11, inset: 1);
+            corners.Data = BuildCornerBrackets(w, h, compact ? 8 : 11, inset: 0.8);
         };
         return root;
     }
@@ -198,18 +198,18 @@ internal static class RetroCrtVisuals
         var group = new GeometryGroup();
         var step = compact ? 18.0 : 22.0;
         var margin = compact ? 18.0 : 24.0;
-        // 左右最外缘细微示波刻度（3px 宽，绝不侵入正文阅读区）
+        // 左右最外缘细微示波刻度（紧贴 1px 外框内侧，绝不侵入正文阅读区）
         for (var y = margin; y < height - margin; y += step)
         {
             var len = ((int)(y / step) % 4 == 0) ? 4.5 : 2.5;
-            group.Children.Add(new RectangleGeometry { Rect = new Rect(2, y, len, 1) });
-            group.Children.Add(new RectangleGeometry { Rect = new Rect(width - 2 - len, y, len, 1) });
+            group.Children.Add(new RectangleGeometry { Rect = new Rect(1, y, len, 1) });
+            group.Children.Add(new RectangleGeometry { Rect = new Rect(width - 1 - len, y, len, 1) });
         }
         // 底部外缘中心细微状态标尺
         var barW = Math.Min(96.0, width * 0.24);
         var startX = Math.Floor((width - barW) / 2);
         for (var x = startX; x < startX + barW; x += 8)
-            group.Children.Add(new RectangleGeometry { Rect = new Rect(x, height - 4, 4, 1.5) });
+            group.Children.Add(new RectangleGeometry { Rect = new Rect(x, height - 3, 4, 1.5) });
         return group;
     }
 

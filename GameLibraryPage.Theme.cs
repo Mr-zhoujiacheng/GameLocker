@@ -603,7 +603,7 @@ public sealed partial class GameLibraryPage
             if (bgElement is null) return null;
 
             bgElement.Background = opaqueBg;
-            bgElement.BorderThickness = new Thickness(1);
+            bgElement.BorderThickness = new Thickness(0);
 
             // 兜底隐藏 CommandSpace 与底边距清零，确保贴底胶囊紧贴弹窗下边缘
             if (FindNamedDescendant<FrameworkElement>(bgElement, "CommandSpace") is { } commandSpace)

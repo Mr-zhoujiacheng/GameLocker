@@ -27,6 +27,8 @@ public sealed class KeyboardHookService : IDisposable
     internal HandheldOemGuard OemGuard { get; }
     public event Action? OemWindowSuppressed;
     public event Action? MsiClawLeftDetectedDuringCapture;
+    public event Action? MsiClawRightDetectedDuringCapture;
+    private long _lastGameBarKillMs;
 
     public KeyboardHookService()
     {
@@ -428,6 +430,13 @@ public sealed class KeyboardHookService : IDisposable
                         lock (_captureLock)
                         {
                             mods = _captureMods | CurrentMods();
+                        }
+                        // 微星 Claw 8 AI+ 的左右专用键在 EC 层常伴随虚拟键 0xFF（未映射 OEM 键），
+                        // 录制时跳过无修饰的 0xFF，交由 WMI（0x29/0x58）或原厂窗口识别为精确的 msi:claw-left / msi:claw-right。
+                        if (MsiClawButton.Supported && vk == 0xFF && mods == 0)
+                            return (IntPtr)1;
+                        lock (_captureLock)
+                        {
                             _captureCallback = null;
                             _captureCancel = null;
                             _captureMods = 0;
@@ -551,7 +560,8 @@ public sealed class KeyboardHookService : IDisposable
 
     private void ArmOemGuardForHotkey(int vk, int mods)
     {
-        var isGameBar = vk == 0x47 && mods == KeySendService.ModWin; // Win+G
+        var isGameBar = (vk == 0x47 && mods == KeySendService.ModWin)
+            || (MsiClawButton.Supported && vk == 0xFF); // Win+G 或微星 Claw 专用键
         var isOsk = vk == 0x4F && mods == (KeySendService.ModWin | KeySendService.ModCtrl); // Win+Ctrl+O
         ArmOemGuard(GetForegroundWindow(), includeGameBar: isGameBar, includeOsk: isOsk);
     }
@@ -629,7 +639,7 @@ public sealed class KeyboardHookService : IDisposable
             var kb = Marshal.PtrToStructure<RAWKEYBOARD>(buf + (int)headerSize);
             if (kb.ExtraInformation == (uint)InjectMarker) return;
             var vk = (int)kb.VKey;
-            if (vk is <= 0 or >= 0xFF) return;
+            if (vk is <= 0 or > 0xFF) return;
             var isUp = (kb.Flags & RI_KEY_BREAK) != 0;
 
             var modFlag = KeySendService.ModFlag(vk);
@@ -720,10 +730,14 @@ public sealed class KeyboardHookService : IDisposable
                 ApplyHotkeysAndRawKeyboard();
                 return IntPtr.Zero;
             case WM_APP_ARM_OEM_GUARD:
-                OemGuard.Sweep(Environment.TickCount64, static visit =>
+            {
+                var now = Environment.TickCount64;
+                OemGuard.Sweep(now, static visit =>
                     EnumWindows((h, _) => { visit(h); return true; }, IntPtr.Zero));
+                SweepGameBarProcessIfActive(now);
                 SetTimer(hwnd, (uint)OemSweepTimerId, 40, IntPtr.Zero);
                 return IntPtr.Zero;
+            }
             case WM_HOTKEY:
                 if (!_suspended)
                 {
@@ -745,8 +759,11 @@ public sealed class KeyboardHookService : IDisposable
                 {
                     var now = Environment.TickCount64;
                     if (OemGuard.Active(now))
+                    {
                         OemGuard.Sweep(now, static visit =>
                             EnumWindows((h, _) => { visit(h); return true; }, IntPtr.Zero));
+                        SweepGameBarProcessIfActive(now);
+                    }
                     else
                         KillTimer(hwnd, (uint)OemSweepTimerId);
                 }
@@ -803,12 +820,21 @@ public sealed class KeyboardHookService : IDisposable
             // 一旦在录制态捕获到 MSI Center M 窗口弹出，立即收起它并回调识别为 msi:claw-left。
             bool capturing;
             lock (_captureLock) capturing = _captureCallback is not null;
-            if (capturing && MsiClawButton.Supported && eventId is EVENT_SYSTEM_FOREGROUND or EVENT_OBJECT_SHOW
-                && IsCenterMainWindow(hwnd))
+            if (capturing && MsiClawButton.Supported && eventId is EVENT_SYSTEM_FOREGROUND or EVENT_OBJECT_SHOW)
             {
-                MinimizeCenter(hwnd, retry: false);
-                MsiClawLeftDetectedDuringCapture?.Invoke();
-                return;
+                if (IsCenterMainWindow(hwnd))
+                {
+                    MinimizeCenter(hwnd, retry: false);
+                    MsiClawLeftDetectedDuringCapture?.Invoke();
+                    return;
+                }
+                if (IsGameBarCaptureWindow(hwnd))
+                {
+                    HandheldOemGuard.SuppressWindowNative(hwnd, retry: false);
+                    HandheldOemGuard.TerminateActiveGameBarProcesses();
+                    MsiClawRightDetectedDuringCapture?.Invoke();
+                    return;
+                }
             }
             OemGuard.Observe(hwnd, eventId == EVENT_SYSTEM_FOREGROUND, now);
             if (eventId != EVENT_OBJECT_CREATE && MsiClawButton.Supported && SettingsService.Current.DeviceButtonActive)
@@ -827,6 +853,31 @@ public sealed class KeyboardHookService : IDisposable
         // 强杀会让 Win11 桌面右键菜单等 shell 功能失效到下次重启。
         HideStartWindow(hwnd);
         if (eventId != EVENT_OBJECT_CREATE) StartMenuOpened?.Invoke();
+    }
+
+    private void SweepGameBarProcessIfActive(long now)
+    {
+        if (!OemGuard.GameBarActive(now) || now - _lastGameBarKillMs < 150) return;
+        _lastGameBarKillMs = now;
+        if (HandheldOemGuard.TerminateActiveGameBarProcesses() > 0)
+            OemWindowSuppressed?.Invoke();
+    }
+
+    private static bool IsGameBarCaptureWindow(nint hwnd)
+    {
+        if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) return false;
+        GetWindowThreadProcessId(hwnd, out var pid);
+        if (pid <= 4 || pid == Environment.ProcessId) return false;
+        var path = ProcessImagePath(pid);
+        if (HandheldOemGuard.IsGameBarProcess(path)) return true;
+        if (Path.GetFileName(path).Equals("ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            var t = WindowText(hwnd).Trim();
+            return t.Equals("Xbox Game Bar", StringComparison.OrdinalIgnoreCase)
+                || t.Equals("Game Bar", StringComparison.OrdinalIgnoreCase)
+                || t.Equals("游戏栏", StringComparison.OrdinalIgnoreCase);
+        }
+        return false;
     }
 
     private static bool IsStartUiWindow(IntPtr hwnd)

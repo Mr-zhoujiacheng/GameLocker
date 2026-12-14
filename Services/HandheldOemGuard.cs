@@ -147,6 +147,11 @@ internal sealed class HandheldOemGuard
         lock (_gate) return _until > now;
     }
 
+    internal bool GameBarActive(long now)
+    {
+        lock (_gate) return _until > now && _includeGameBar && _excluded == 0;
+    }
+
     internal void Cancel()
     {
         lock (_gate)
@@ -228,13 +233,14 @@ internal sealed class HandheldOemGuard
         enumerate(hwnd => TrySuppress(hwnd, now));
     }
 
-    /// <summary>收起原厂覆盖层或主面板窗口（不结束原厂进程，保留用户手动打开它的能力）。</summary>
+    /// <summary>收起原厂覆盖层或主面板窗口（不结束非 GameBar 原厂进程，保留用户手动打开的能力）。</summary>
     internal static bool SuppressWindowNative(nint hwnd, bool retry)
     {
-        var isGameBar = IsGameBarWindowHandle(hwnd);
+        var (isGameBar, pid) = InspectGameBarWindow(hwnd);
         if (isGameBar)
         {
-            // Xbox Game Bar 为多层 UWP 叠加层：关闭其顶层覆盖窗口 + 隐藏；若它正占着前台焦点，发一次 ESC 退出暗化遮罩。
+            // Xbox Game Bar 为 AppContainer（低完整性）多层 UWP 叠加层，Win11 24H2+ 常忽略普通 WM_CLOSE/SW_HIDE；
+            // 先尝试关闭/隐藏，并直接结束该 GameBar 进程实例以立即撤掉全屏暗化遮罩（系统按需自动拉起，不影响后续手动使用）。
             var closed = PostMessageW(hwnd, 0x0010 /* WM_CLOSE */, 0, 0);
             var hidden = ShowWindowAsync(hwnd, 0 /* SW_HIDE */);
             if (GetForegroundWindow() == hwnd)
@@ -242,8 +248,9 @@ internal sealed class HandheldOemGuard
                 keybd_event(0x1B /* VK_ESCAPE */, 0, 0, 0);
                 keybd_event(0x1B /* VK_ESCAPE */, 0, 2 /* KEYEVENTF_KEYUP */, 0);
             }
-            DebugLog.Write($"[原厂屏蔽] 收起 Game Bar hwnd={hwnd} retry={retry} closed={closed} hidden={hidden}");
-            return closed || hidden;
+            var killed = TryTerminateGameBarProcess(pid);
+            DebugLog.Write($"[原厂屏蔽] 收起 Game Bar hwnd={hwnd} pid={pid} retry={retry} closed={closed} hidden={hidden} killed={killed}");
+            return closed || hidden || killed;
         }
 
         // 无边框浮层（如 ROG 控制中心/OneXConsole 侧边栏）带 WS_EX_TOOLWINDOW 或 WS_POPUP 时，
@@ -261,19 +268,62 @@ internal sealed class HandheldOemGuard
         return sent;
     }
 
-    private static bool IsGameBarWindowHandle(nint hwnd)
+    /// <summary>主动清扫当前会话中已拉起的 GameBar.exe 叠加层进程（仅在按键触发后的短时屏蔽期内调用）。</summary>
+    internal static int TerminateActiveGameBarProcesses()
     {
-        if (hwnd == 0) return false;
+        var count = 0;
+        foreach (var procName in new[] { "GameBar", "XboxGameBar" })
+        {
+            try
+            {
+                foreach (var proc in System.Diagnostics.Process.GetProcessesByName(procName))
+                {
+                    using (proc)
+                    {
+                        try
+                        {
+                            if (proc.HasExited) continue;
+                            proc.Kill();
+                            count++;
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+        }
+        if (count > 0)
+            DebugLog.Write($"[原厂屏蔽] 已关闭弹出的 GameBar 进程数={count}");
+        return count;
+    }
+
+    private static bool TryTerminateGameBarProcess(uint pid)
+    {
+        if (pid <= 4 || pid == (uint)Environment.ProcessId) return false;
+        try
+        {
+            using var proc = System.Diagnostics.Process.GetProcessById((int)pid);
+            if (!IsGameBarProcess(proc.ProcessName + ".exe")) return false;
+            if (proc.HasExited) return true;
+            proc.Kill();
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private static (bool IsGameBar, uint Pid) InspectGameBarWindow(nint hwnd)
+    {
+        if (hwnd == 0) return (false, 0);
         GetWindowThreadProcessId(hwnd, out var pid);
-        if (pid <= 4) return false;
+        if (pid <= 4) return (false, 0);
         var h = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
-        if (h == 0) return false;
+        if (h == 0) return (false, pid);
         try
         {
             var sb = new StringBuilder(512);
             var cap = (uint)sb.Capacity;
-            if (!QueryFullProcessImageNameW(h, 0, sb, ref cap)) return false;
-            return IsGameBarProcess(sb.ToString(0, (int)cap));
+            if (!QueryFullProcessImageNameW(h, 0, sb, ref cap)) return (false, pid);
+            return (IsGameBarProcess(sb.ToString(0, (int)cap)), pid);
         }
         finally { CloseHandle(h); }
     }

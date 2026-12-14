@@ -50,27 +50,28 @@ internal static class PopComicVisuals
             face.SetOutline(color, thickness);
     }
 
-    /// <summary>整窗 / 弹窗外框：粗黑漫画画格边 + 左上波普三色色块 + 右下网点装饰。</summary>
-    internal static Grid CreateFrame(Thickness margin, bool compact = false)
+    /// <summary>整窗 / 弹窗外框：粗黑漫画画格边贴齐窗口边缘（零外部留白）+ 左上波普三色色块 + 右下网点装饰。</summary>
+    internal static Grid CreateFrame(Thickness margin, bool compact = false, double cornerRadius = 0)
     {
         var root = new Grid { IsHitTestVisible = false, Margin = margin };
 
-        // 主粗黑漫画边框
+        // 主粗黑漫画边框（直接作为窗口最外缘）
         root.Children.Add(new Border
         {
             BorderBrush = InkBrush,
             BorderThickness = new Thickness(compact ? 2 : 2.5),
-            CornerRadius = new CornerRadius(2)
+            CornerRadius = new CornerRadius(cornerRadius)
         });
 
         // 顶部波普三原色色带（红 / 黄 / 蓝）
+        var stripLeft = cornerRadius > 0 ? Math.Max(12, cornerRadius + 4) : (compact ? 8 : 10);
         var strip = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = 3,
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(compact ? 8 : 12, compact ? 2 : 2.5, 0, 0)
+            Margin = new Thickness(stripLeft, compact ? 2 : 2.5, 0, 0)
         };
         strip.Children.Add(new Border { Width = compact ? 24 : 34, Height = 5, Background = PopRedBrush(), BorderBrush = InkBrush, BorderThickness = new Thickness(1) });
         strip.Children.Add(new Border { Width = compact ? 16 : 22, Height = 5, Background = YellowBrush, BorderBrush = InkBrush, BorderThickness = new Thickness(1) });
@@ -78,12 +79,13 @@ internal static class PopComicVisuals
         root.Children.Add(strip);
 
         // 右下角漫画网点阵列
+        var dotInset = cornerRadius > 0 ? Math.Max(8, cornerRadius + 2) : 6;
         var dots = new Path
         {
             Fill = HalftoneBrush,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 6, 6),
+            Margin = new Thickness(0, 0, dotInset, 6),
             Data = BuildHalftoneDots(compact ? 3 : 4, compact ? 2 : 3, 5.5, 1.4)
         };
         root.Children.Add(dots);

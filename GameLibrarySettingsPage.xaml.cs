@@ -2072,7 +2072,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         ClearPadButton.Visibility = canClear ? Visibility.Visible : Visibility.Collapsed;
         ClearPadButton.IsEnabled = canClear;
 
-        var usesClawHelper = MsiClawButton.Supported && HandheldButtonService.IsMsiClawLeft(handheldId);
+        var usesClawHelper = MsiClawButton.Supported && HandheldButtonService.IsMsiClawButton(handheldId);
         var enabled = usesClawHelper && settings.GameLibraryEnabled;
         var state = App.Main?.ClawButtonStatus ?? MsiClawButton.State.Off;
         var denied = enabled && state is MsiClawButton.State.Denied or MsiClawButton.State.Failed or MsiClawButton.State.Missing;
@@ -2350,6 +2350,8 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
     {
         if (!IsCapturing) return;
         EndCapture();
+        if (vk == 0x47 && (mods & KeySendService.ModWin) != 0)
+            App.Main?.KeyboardHook.ArmOemGuard(0, includeGameBar: true);
         var settings = SettingsService.Current;
         if (string.IsNullOrWhiteSpace(settings.LauncherHandheldButton)
             && vk == settings.KeyboardSummonKey && mods == settings.KeyboardSummonMods)
@@ -2375,21 +2377,25 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
     {
         if (!IsCapturing || !HandheldButtonService.IsValidId(id)) return;
         EndCapture();
-        App.Main?.KeyboardHook.ArmOemGuard(0);
+        var isMsiRight = HandheldButtonService.IsMsiClawRight(id);
+        App.Main?.KeyboardHook.ArmOemGuard(0, includeGameBar: isMsiRight);
         var settings = SettingsService.Current;
         if (string.Equals(settings.LauncherHandheldButton, id, StringComparison.OrdinalIgnoreCase))
         {
             SetNotice("该掌机专用键已绑定为主窗口呼出键，请换一个按键。");
             return;
         }
-        if (MsiClawButton.Supported && HandheldButtonService.IsMsiClawLeft(id)
-            && !HandheldButtonService.IsMsiClawLeft(settings.EffectiveGameLibraryHandheldButton)
+        if (MsiClawButton.Supported && HandheldButtonService.IsMsiClawButton(id)
+            && !HandheldButtonService.IsMsiClawButton(settings.EffectiveGameLibraryHandheldButton)
+            && !HandheldButtonService.IsMsiClawButton(settings.LauncherHandheldButton)
             && XamlRoot is not null)
         {
             var dialog = GameLibraryPage.CreateWarningDialog(XamlRoot,
-                title: "绑定 MSI Claw 左侧按键？",
+                title: isMsiRight ? "绑定 MSI Claw 右侧按键？" : "绑定 MSI Claw 左侧按键？",
                 subtitle: "用微星专用按键呼出或收起游戏卡包",
-                message: "需要管理员授权。接管期间将暂时关闭 MSI Center M 及原厂按键后台，右侧快捷设置可能不可用。",
+                message: isMsiRight
+                    ? "需要管理员授权接管微星硬件按键，并会在绑定期间抑制 Xbox Game Bar 弹出。"
+                    : "需要管理员授权。接管期间将暂时关闭 MSI Center M 及原厂按键后台，右侧快捷设置可能不可用。",
                 detailNote: "清除或改绑其他快捷键、关闭卡包或退出 GameLocker 后会自动恢复原厂任务和服务。",
                 badgeText: "需管理员授权",
                 primary: "确认绑定",
@@ -2406,7 +2412,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         }))
         {
             App.Main?.SyncGameLibraryGamepad();
-            if (MsiClawButton.Supported && HandheldButtonService.IsMsiClawLeft(id))
+            if (MsiClawButton.Supported && HandheldButtonService.IsMsiClawButton(id))
                 App.Main?.SyncClawButton(retry: true);
             PlaySelectSound();
         }

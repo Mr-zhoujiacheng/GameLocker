@@ -3,8 +3,8 @@ using System.Management;
 
 namespace GameLocker.Services;
 
-/// <summary>Claw 7 / 8 AI+ 左侧 MSI Center M 键。固件上报的是单次 WMI 事件。</summary>
-internal sealed class MsiClawButton(Action pressed) : IDisposable
+/// <summary>Claw 7 / 8 AI+ 左侧 MSI Center M 键与右侧快捷按键。固件上报的是单次 WMI 事件。</summary>
+internal sealed class MsiClawButton(Action pressed, Action? rightPressed = null) : IDisposable
 {
     internal enum State { Off, Connecting, Listening, Denied, Missing, Interrupted, Failed, Restoring, RestoreFailed }
     internal static readonly bool Supported = DetectDevice();
@@ -44,8 +44,24 @@ internal sealed class MsiClawButton(Action pressed) : IDisposable
 
         internal bool Accept(uint code, long now)
         {
-            // MSIEvt 高位可能有其他标志。0x58 是右侧快捷设置，不能一起接管。
+            // MSIEvt 高位可能有其他标志。0x58 是右侧快捷设置，左键只匹配 0x29。
             if ((code & 0xff) != 0x29) return false;
+            lock (this)
+            {
+                if (now - _last < 300) return false;
+                _last = now;
+                return true;
+            }
+        }
+    }
+
+    internal sealed class RightPressFilter
+    {
+        private long _last = -1000;
+
+        internal bool Accept(uint code, long now)
+        {
+            if ((code & 0xff) != 0x58) return false;
             lock (this)
             {
                 if (now - _last < 300) return false;
@@ -79,6 +95,7 @@ internal sealed class MsiClawButton(Action pressed) : IDisposable
     {
         var token = session.Token;
         var filter = new PressFilter();
+        var rightFilter = new RightPressFilter();
         void Report(State state)
         {
             lock (_gate)
@@ -99,8 +116,13 @@ internal sealed class MsiClawButton(Action pressed) : IDisposable
                 {
                     try
                     {
-                        if (!token.IsCancellationRequested && e.NewEvent["MSIEvt"] is { } value
-                            && filter.Accept(Convert.ToUInt32(value), Environment.TickCount64)) pressed();
+                        if (!token.IsCancellationRequested && e.NewEvent["MSIEvt"] is { } value)
+                        {
+                            var code = Convert.ToUInt32(value);
+                            var now = Environment.TickCount64;
+                            if (filter.Accept(code, now)) pressed();
+                            else if (rightPressed is not null && rightFilter.Accept(code, now)) rightPressed();
+                        }
                     }
                     catch (Exception ex) { DebugLog.Write("[Claw 键] 读取事件失败 " + ex.Message); }
                 };
@@ -133,16 +155,31 @@ internal sealed class MsiClawButton(Action pressed) : IDisposable
     }
 
     private static string SignalName(int parent) => $@"Local\GameLocker.ClawKey.{parent}";
+    private static string RightSignalName(int parent) => $@"Local\GameLocker.ClawRightKey.{parent}";
 
-    // 接管助手只传递左侧按键的按下信号。
+    // 接管助手传递左侧按键的按下信号。
     internal static void NotifyParent(int parent)
     {
         using var signal = EventWaitHandle.OpenExisting(SignalName(parent));
         signal.Set();
     }
 
+    // 接管助手传递右侧按键（0x58）的按下信号；旧版或未监听右侧时静默忽略。
+    internal static void NotifyParentRight(int parent)
+    {
+        try
+        {
+            using var signal = EventWaitHandle.OpenExisting(RightSignalName(parent));
+            signal.Set();
+        }
+        catch (WaitHandleCannotBeOpenedException) { }
+        catch (Exception ex) { DebugLog.Write("[Claw 键] 通知右键失败 " + ex.Message); }
+    }
+
     private EventWaitHandle? _signal;
     private RegisteredWaitHandle? _wait;
+    private EventWaitHandle? _rightSignal;
+    private RegisteredWaitHandle? _rightWait;
 
     internal void ReceiveFromHelper(bool enabled)
     {
@@ -152,9 +189,13 @@ internal sealed class MsiClawButton(Action pressed) : IDisposable
             _wait?.Unregister(null);
             _wait = null;
             Interlocked.Exchange(ref _signal, null)?.Dispose();
+            _rightWait?.Unregister(null);
+            _rightWait = null;
+            Interlocked.Exchange(ref _rightSignal, null)?.Dispose();
             return;
         }
         var signal = new EventWaitHandle(false, EventResetMode.AutoReset, SignalName(Environment.ProcessId));
+        EventWaitHandle? rightSignal = null;
         try
         {
             _wait = ThreadPool.RegisterWaitForSingleObject(signal, (_, _) =>
@@ -162,8 +203,25 @@ internal sealed class MsiClawButton(Action pressed) : IDisposable
                 if (ReferenceEquals(Volatile.Read(ref _signal), signal)) pressed();
             }, null, Timeout.Infinite, executeOnlyOnce: false);
             _signal = signal;
+            if (rightPressed is not null)
+            {
+                rightSignal = new EventWaitHandle(false, EventResetMode.AutoReset, RightSignalName(Environment.ProcessId));
+                _rightWait = ThreadPool.RegisterWaitForSingleObject(rightSignal, (_, _) =>
+                {
+                    if (ReferenceEquals(Volatile.Read(ref _rightSignal), rightSignal)) rightPressed();
+                }, null, Timeout.Infinite, executeOnlyOnce: false);
+                _rightSignal = rightSignal;
+            }
         }
-        catch { signal.Dispose(); throw; }
+        catch
+        {
+            _wait?.Unregister(null);
+            _wait = null;
+            Interlocked.Exchange(ref _signal, null);
+            signal.Dispose();
+            rightSignal?.Dispose();
+            throw;
+        }
     }
 
     public void Dispose()

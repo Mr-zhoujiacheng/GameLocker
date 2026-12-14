@@ -14,6 +14,9 @@ internal static class GameBarSuppression
     internal const string AppCaptureValue = "AppCaptureEnabled";
     internal const string GameBarSubKey = @"Software\Microsoft\GameBar";
     internal const string UseNexusValue = "UseNexusForGameBarEnabled";
+    internal const string ShowStartupPanelValue = "ShowStartupPanel";
+    internal const string GameConfigSubKey = @"System\GameConfigStore";
+    internal const string GameDvrEnabledValue = "GameDVR_Enabled";
 
     internal interface IRegistryStore
     {
@@ -31,6 +34,10 @@ internal static class GameBarSuppression
         public int AppCapture { get; set; }
         public bool HadUseNexus { get; set; }
         public int UseNexus { get; set; }
+        public bool HadShowStartupPanel { get; set; }
+        public int ShowStartupPanel { get; set; }
+        public bool HadGameDvrEnabled { get; set; }
+        public int GameDvrEnabled { get; set; }
     }
 
     private sealed class WindowsRegistryStore : IRegistryStore
@@ -93,17 +100,25 @@ internal static class GameBarSuppression
                     {
                         var appCap = store.ReadDword(GameDvrSubKey, AppCaptureValue);
                         var nexus = store.ReadDword(GameBarSubKey, UseNexusValue);
+                        var startup = store.ReadDword(GameBarSubKey, ShowStartupPanelValue);
+                        var dvrEnabled = store.ReadDword(GameConfigSubKey, GameDvrEnabledValue);
                         var snap = new Snapshot
                         {
                             HadAppCapture = appCap.HasValue,
                             AppCapture = appCap ?? 0,
                             HadUseNexus = nexus.HasValue,
-                            UseNexus = nexus ?? 0
+                            UseNexus = nexus ?? 0,
+                            HadShowStartupPanel = startup.HasValue,
+                            ShowStartupPanel = startup ?? 0,
+                            HadGameDvrEnabled = dvrEnabled.HasValue,
+                            GameDvrEnabled = dvrEnabled ?? 0
                         };
                         store.WriteSnapshot(JsonSerializer.Serialize(snap));
                     }
                     store.WriteDword(GameDvrSubKey, AppCaptureValue, 0);
                     store.WriteDword(GameBarSubKey, UseNexusValue, 0);
+                    store.WriteDword(GameBarSubKey, ShowStartupPanelValue, 0);
+                    store.WriteDword(GameConfigSubKey, GameDvrEnabledValue, 0);
                     if (!_active)
                         DebugLog.Write("[GameBar 屏蔽] 已按当前绑定的 MSI 右键 / Win+G 临时关闭系统 Game Bar 弹出");
                     _active = true;
@@ -121,6 +136,12 @@ internal static class GameBarSuppression
 
                             if (snap.HadUseNexus) store.WriteDword(GameBarSubKey, UseNexusValue, snap.UseNexus);
                             else store.DeleteValue(GameBarSubKey, UseNexusValue);
+
+                            if (snap.HadShowStartupPanel) store.WriteDword(GameBarSubKey, ShowStartupPanelValue, snap.ShowStartupPanel);
+                            else store.DeleteValue(GameBarSubKey, ShowStartupPanelValue);
+
+                            if (snap.HadGameDvrEnabled) store.WriteDword(GameConfigSubKey, GameDvrEnabledValue, snap.GameDvrEnabled);
+                            else store.DeleteValue(GameConfigSubKey, GameDvrEnabledValue);
                         }
                         store.DeleteSnapshot();
                         DebugLog.Write("[GameBar 屏蔽] 已恢复用户原有系统 Game Bar 设置");

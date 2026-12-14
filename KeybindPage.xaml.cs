@@ -116,7 +116,7 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
         if (!string.IsNullOrWhiteSpace(s.LauncherHandheldButton))
         {
             KeyCaptureText.Text = HandheldButtonService.Describe(s.LauncherHandheldButton);
-            if (MsiClawButton.Supported && HandheldButtonService.IsMsiClawLeft(s.LauncherHandheldButton))
+            if (MsiClawButton.Supported && HandheldButtonService.IsMsiClawButton(s.LauncherHandheldButton))
             {
                 var status = App.Main?.ClawButtonStatus ?? MsiClawButton.State.Off;
                 KeyCaptureHint.Text = status switch
@@ -196,6 +196,12 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
         {
             // 修饰键：只累积，等主键按下时一并快照
             _liveMods |= mod;
+            e.Handled = true;
+            return;
+        }
+        // 微星 Claw 按专用键时 EC 会伴随发一个无修饰的 vk=0xFF，交由 WMI / WinEvent 录为专用键
+        if (MsiClawButton.Supported && vk == 0xFF && _liveMods == 0)
+        {
             e.Handled = true;
             return;
         }
@@ -422,6 +428,8 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
     {
         if (!IsCapturing || _target != CaptureTarget.KeySummon || vk == 0) return;
         IsCapturing = false;
+        if (vk == 0x47 && (mods & KeySendService.ModWin) != 0)
+            App.Main?.KeyboardHook.ArmOemGuard(0, includeGameBar: true);
         App.Main?.KeyboardHook.EndCapture();
         App.Main?.HandheldButtons.EndCapture();
         App.Main?.KeyboardHook.SetSuspended(false);
@@ -448,7 +456,7 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
     {
         if (!IsCapturing || !HandheldButtonService.IsValidId(id)) return;
         IsCapturing = false;
-        App.Main?.KeyboardHook.ArmOemGuard(0);
+        App.Main?.KeyboardHook.ArmOemGuard(0, includeGameBar: HandheldButtonService.IsMsiClawRight(id));
         App.Main?.KeyboardHook.EndCapture();
         App.Main?.HandheldButtons.EndCapture();
         App.Main?.KeyboardHook.SetSuspended(false);
@@ -465,7 +473,7 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
             cfg.LauncherHandheldButton = id;
         });
         App.Main?.SyncKeyboardHook();
-        if (MsiClawButton.Supported && HandheldButtonService.IsMsiClawLeft(id))
+        if (MsiClawButton.Supported && HandheldButtonService.IsMsiClawButton(id))
             App.Main?.SyncClawButton(retry: true);
         RefreshShortcutLabels();
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);

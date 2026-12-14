@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using GameLocker.Models;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -265,15 +266,37 @@ internal static class LauncherPageTheme
         ref AlwaysActiveAcrylicBackdrop? acrylic)
     {
         var settings = SettingsService.Current;
+        var square = GameThemeVisuals.UsesSquareWindowCorners(settings.TileTheme);
+        ApplyWindowFrameEdges(window, round: !square);
         var glass = ApplyWindowGlass(window, settings, ref acrylic);
         UpdateBrushes(settings, glass);
         root.RequestedTheme = PageElementTheme(settings);
         if (panel is not null)
         {
-            panel.CornerRadius = new CornerRadius(PopupRadius(settings.TileTheme));
-            GameThemeVisuals.ApplyPopupFrame(panel, settings.TileTheme);
+            var radius = square ? 0.0 : 8.0;
+            panel.CornerRadius = new CornerRadius(radius);
+            GameThemeVisuals.ApplyPopupFrame(panel, settings.TileTheme, cornerRadiusOverride: radius);
         }
     }
+
+    private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWA_BORDER_COLOR = 34;
+    private const int DWMWCP_DONOTROUND = 1;
+    private const int DWMWCP_ROUND = 2;
+    private const int DWMWA_COLOR_NONE = unchecked((int)0xFFFFFFFE);
+
+    private static void ApplyWindowFrameEdges(Window window, bool round)
+    {
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
+        if (hwnd == IntPtr.Zero) return;
+        var pref = round ? DWMWCP_ROUND : DWMWCP_DONOTROUND;
+        DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
+        var none = DWMWA_COLOR_NONE;
+        DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref none, sizeof(int));
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
     internal static bool ApplyWindowGlass(Window window, AppSettings settings, ref AlwaysActiveAcrylicBackdrop? acrylic)
     {

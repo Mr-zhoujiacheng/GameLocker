@@ -89,11 +89,9 @@ public sealed partial class MainWindow
         var libraryId = settings.GameLibraryEnabled ? settings.EffectiveGameLibraryHandheldButton : "";
         var needHid = (!string.IsNullOrWhiteSpace(launcherId) && !HandheldButtonService.IsMsiClawButton(launcherId))
             || (!string.IsNullOrWhiteSpace(libraryId) && !HandheldButtonService.IsMsiClawButton(libraryId));
-        var clawHelperHandlesLeft = MsiClawButton.Supported && settings.DeviceButtonActive;
-        var needMsiWmi = HandheldButtonService.IsMsiClawButton(launcherId)
-            && (!clawHelperHandlesLeft || !HandheldButtonService.IsMsiClawLeft(launcherId))
-            || HandheldButtonService.IsMsiClawButton(libraryId)
-            && (!clawHelperHandlesLeft || !HandheldButtonService.IsMsiClawLeft(libraryId));
+        var clawHelperHandlesMsi = MsiClawButton.Supported && settings.DeviceButtonActive;
+        var needMsiWmi = !clawHelperHandlesMsi && (HandheldButtonService.IsMsiClawButton(launcherId)
+            || HandheldButtonService.IsMsiClawButton(libraryId));
         HandheldButtons.Sync(needHid, needMsiWmi, [launcherId, libraryId]);
     }
 
@@ -116,11 +114,13 @@ public sealed partial class MainWindow
 
         if (matchesLibrary)
         {
+            DebugLog.Write($"[掌机键] 触发卡包 id={id}");
             SummonGameLibrary();
             return;
         }
         if (matchesLauncher)
         {
+            DebugLog.Write($"[掌机键] 触发本体 id={id}");
             SummonFromHotkey();
         }
     }
@@ -139,7 +139,9 @@ public sealed partial class MainWindow
         var settings = SettingsService.Current;
         if (_clawButton is null)
         {
-            _clawButton = new MsiClawButton(() => DispatcherQueue.TryEnqueue(OnClawButton));
+            _clawButton = new MsiClawButton(
+                () => DispatcherQueue.TryEnqueue(OnClawButton),
+                () => DispatcherQueue.TryEnqueue(OnClawRightButton));
             PowerResumeWatcher.Resumed += ReconnectClawButton;
         }
         var enabled = settings.DeviceButtonActive;
@@ -203,6 +205,32 @@ public sealed partial class MainWindow
             SummonFromHotkey();
     }
 
+    private void OnClawRightButton()
+    {
+        var settings = SettingsService.Current;
+        if (_exiting || !settings.DeviceButtonActive) return;
+        if (_clawSession.Current != MsiClawButton.State.Listening)
+        {
+            DebugLog.Write($"[Claw 键] 忽略右键：当前接管状态={_clawSession.Current}");
+            return;
+        }
+        if (IsCapturingNow())
+        {
+            HandheldOemGuard.TerminateActiveGameBarProcesses();
+            HandheldButtons.EmitExternalButton(HandheldButtonService.MsiClawRightId);
+            return;
+        }
+        var foreground = GetForegroundWindow();
+        var prior = KeyboardHook.ArmOemGuard(foreground, includeGameBar: true);
+        DebugLog.Write($"[Claw 键] 右键触发 前台={foreground} 卡包={_inGameLibrary && _shown}");
+        if (prior != 0 && !_shown && IsWindowVisibleForLaunch(prior) && !IsIconic(prior))
+            SetForegroundWindow(prior);
+        if (settings.GameLibraryEnabled && HandheldButtonService.IsMsiClawRight(settings.EffectiveGameLibraryHandheldButton))
+            SummonGameLibrary();
+        else if (HandheldButtonService.IsMsiClawRight(settings.LauncherHandheldButton))
+            SummonFromHotkey();
+    }
+
     private bool RestoreCardAfterCenter(nint foreground)
     {
         if (!_shown || !_inGameLibrary || _clawButton is null ||
@@ -226,9 +254,15 @@ public sealed partial class MainWindow
         if (enabled) SummonGameLibrary();
     }
 
+    private long _lastLibrarySummonMs;
+
     internal void SummonGameLibrary()
     {
         if (_exiting || !SettingsService.Current.GameLibraryEnabled || IsCapturingNow()) return;
+        // 跨通道 350ms 防抖：避免 HID / WMI / 键盘钩子同时到达时瞬间呼出又立刻收起
+        var now = Environment.TickCount64;
+        if (now - _lastLibrarySummonMs < 350) return;
+        _lastLibrarySummonMs = now;
         if (TryReturnFromLibrary()) return;
         ShowFromTray(SummonPage.Library);
     }

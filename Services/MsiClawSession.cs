@@ -146,6 +146,10 @@ internal sealed class MsiClawSession
         {
             if (!Volatile.Read(ref ready) || !Active()) return;
             pressSignal.Set();
+        }, rightPressed: () =>
+        {
+            if (!Volatile.Read(ref ready) || !Active()) return;
+            MsiClawButton.NotifyParentRight(parent.Id);
         });
         MsiCenterTakeover? takeover = null;
         bool Release()

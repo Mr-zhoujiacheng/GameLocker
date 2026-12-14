@@ -27,6 +27,9 @@ Check(!MsiClawButton.MatchesDevice(msi, "Prestige", "", cpu), "MSI laptops ignor
 var filter = new MsiClawButton.PressFilter();
 Check(!filter.Accept(0x58, 0) && !filter.Accept(0x2a, 1), "quick settings ignored");
 Check(filter.Accept(0x00220029, 2) && !filter.Accept(0x29, 82) && filter.Accept(0x29, 500), "low byte and debounce");
+var rightFilter = new MsiClawButton.RightPressFilter();
+Check(!rightFilter.Accept(0x29, 0) && !rightFilter.Accept(0x2a, 1), "right filter ignores left and other events");
+Check(rightFilter.Accept(0x00220058, 2) && !rightFilter.Accept(0x58, 82) && rightFilter.Accept(0x58, 500), "right filter low byte and debounce");
 
 var presses = 0;
 using var listener = new MsiClawButton(() => Interlocked.Increment(ref presses));
@@ -191,11 +194,12 @@ Check(MsiClawSession.Run(parent, view) == MsiClawButton.State.Failed
     "a failed OEM block never reports ready and rolls back");
 widget.FailEnter = false;
 var activeAtDelivery = true;
+var rightPresses = 0;
 using var receiver = new MsiClawButton(() =>
 {
     activeAtDelivery = mainPackage.Active || server.Running;
     Interlocked.Increment(ref presses);
-});
+}, () => Interlocked.Increment(ref rightPresses));
 receiver.ReceiveFromHelper(true);
 var run = Task.Run(() => MsiClawSession.Run(parent, view));
 bool Ready() => view.ReadInt32(MsiClawSession.Status) == (int)MsiClawButton.State.Listening;
@@ -205,8 +209,9 @@ Check(!server.Running && !foundation.Running && mainPackage.Blocked && widget.Bl
 Check(view.ReadInt32(MsiClawSession.PackageCount) == 2, "helper reports the number of protected MSI packages");
 var last = ManagementEventWatcher.Last!;
 last.Emit(0x58);
-await Task.Delay(250);
-Check(view.ReadInt32(MsiClawSession.Suppressions) == 0, "right button never starts the helper sweep");
+await Until(() => rightPresses == 1);
+await Task.Delay(150);
+Check(view.ReadInt32(MsiClawSession.Suppressions) == 0 && rightPresses == 1, "right button forwards to parent without starting Center M sweep");
 mainPackage.Active = true;
 server.Running = true;
 last.Emit(0x29);
@@ -302,15 +307,20 @@ Check(multiGbHits.Count == 5 && multiGbHits[0] == (701, false) && multiGbHits[3]
 
 var fakeReg = new FakeGameBarRegistryStore();
 fakeReg.WriteDword(GameBarSuppression.GameDvrSubKey, GameBarSuppression.AppCaptureValue, 1);
+fakeReg.WriteDword(GameBarSuppression.GameConfigSubKey, GameBarSuppression.GameDvrEnabledValue, 1);
 GameBarSuppression.SetEnabled(true, fakeReg);
 Check(fakeReg.ReadDword(GameBarSuppression.GameDvrSubKey, GameBarSuppression.AppCaptureValue) == 0
-    && fakeReg.ReadDword(GameBarSuppression.GameBarSubKey, GameBarSuppression.UseNexusValue) == 0,
-    "GameBarSuppression disables AppCaptureEnabled and UseNexusForGameBarEnabled when bound");
+    && fakeReg.ReadDword(GameBarSuppression.GameBarSubKey, GameBarSuppression.UseNexusValue) == 0
+    && fakeReg.ReadDword(GameBarSuppression.GameBarSubKey, GameBarSuppression.ShowStartupPanelValue) == 0
+    && fakeReg.ReadDword(GameBarSuppression.GameConfigSubKey, GameBarSuppression.GameDvrEnabledValue) == 0,
+    "GameBarSuppression disables all 4 Game Bar HKCU keys when bound");
 // 重复开启（模拟异常退出后重启）不能覆盖最初快照里的原始值
 GameBarSuppression.SetEnabled(true, fakeReg);
 GameBarSuppression.SetEnabled(false, fakeReg);
 Check(fakeReg.ReadDword(GameBarSuppression.GameDvrSubKey, GameBarSuppression.AppCaptureValue) == 1
     && fakeReg.ReadDword(GameBarSuppression.GameBarSubKey, GameBarSuppression.UseNexusValue) is null
+    && fakeReg.ReadDword(GameBarSuppression.GameBarSubKey, GameBarSuppression.ShowStartupPanelValue) is null
+    && fakeReg.ReadDword(GameBarSuppression.GameConfigSubKey, GameBarSuppression.GameDvrEnabledValue) == 1
     && fakeReg.ReadSnapshot() is null,
     "GameBarSuppression restores exact original values and deletes originally absent values on unbind/exit");
 

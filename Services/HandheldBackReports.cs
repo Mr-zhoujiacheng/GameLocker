@@ -64,16 +64,24 @@ internal static class HandheldBackReports
         path.Contains("VID_0DB0&PID_1902", StringComparison.OrdinalIgnoreCase);
 
     internal static GamepadButtons FromKeyboard(string brand, string model, string path, int vk, int mods,
-        MsiBackProfile? profile = null)
+        MsiBackProfile? profile = null, int scanCode = 0)
     {
         bool Has(string id) => path.Contains(id, StringComparison.OrdinalIgnoreCase);
         switch (brand)
         {
             case "MSI Claw" when IsClawKeyboard(path):
+                // 非美式布局可能将物理方括号转换为其他 VK。只在手柄自己的键盘端点使用扫描码。
+                var key = scanCode switch { 0x1A => 0xDB, 0x1B => 0xDD, _ => vk };
                 if (profile is not null && Has("PID_1901") && (profile.M1 != 0 || profile.M2 != 0))
-                    return profile.Match(vk);
+                {
+                    var match = profile.Match(key);
+                    if (match != 0 || profile.M1 == profile.M2) return match;
+                    if (profile.M2 == 0 && key is 0xDB or 0x2E) return L;
+                    if (profile.M1 == 0 && key is 0xDD or 0x2D) return R;
+                    return 0;
+                }
                 // InputPlumber 使用 [ / ]，Handheld Companion 的 XInput 配置使用 Delete / Insert。
-                return vk switch { 0xDB or 0x2E => L, 0xDD or 0x2D => R, _ => 0 };
+                return key switch { 0xDB or 0x2E => L, 0xDD or 0x2D => R, _ => 0 };
             case "ROG" when Has("VID_0B05&PID_1ABE") || Has("VID_0B05&PID_1B4C"):
                 return vk switch { 0x7D or 0x80 => L, 0x7E or 0x81 => R, _ => 0 };
             case "GPD" when Has("VID_2F24&PID_0135&MI_01") || Has("VID_2F24&PID_0137"):

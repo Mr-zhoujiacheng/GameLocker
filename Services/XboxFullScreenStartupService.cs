@@ -898,17 +898,17 @@ internal static class XboxFullScreenStartupService
         if (!enabled)
         {
             return IsSystemFseSupported()
-                ? "将 Game Locker 注册为 Windows「Xbox 全屏体验」主页应用，开机直达系统级 Xbox 全屏模式（需一次管理员授权）"
-                : "开启 PS5 风格游戏库与卡片大屏主页（当前系统不支持原生 Xbox 全屏体验，将使用全屏模式）";
+                ? "开机直达全屏游戏库（需一次管理员授权）"
+                : "全屏显示游戏库";
         }
 
         var registered = IsRegisteredAsGamingHomeApp();
         var active = IsSystemFseActive();
         if (registered && active)
-            return "当前正处于系统级 Xbox 全屏体验模式 · 主页应用：Game Locker（开机直达）";
+            return "已进入全屏游戏库，开机自动启动";
         if (registered)
-            return "已注册为 Windows「Xbox 全屏体验」主页应用（Game Locker），开机自动进入 Xbox 全屏模式";
-        return "已开启 XBOX 大屏幕模式，点击开关可重新同步系统 Xbox 全屏体验注册";
+            return "开机自动进入全屏游戏库";
+        return "已开启全屏游戏库";
     }
 
     internal static bool OpenSystemFseSettings()

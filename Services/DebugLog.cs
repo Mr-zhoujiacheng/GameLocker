@@ -115,6 +115,13 @@ public static class DebugLog
             }
             sb.AppendLine();
 
+            if (log.Length != 0 || rotated.Length != 0)
+            {
+                var since = DateTime.Now.AddDays(-1);
+                var start = File.GetCreationTime(rotated.Length != 0 ? RotatedPath : LogPath);
+                sb.AppendLine(GameLockerCrashReport.Read(Dir, start > since ? start.AddSeconds(-1) : since));
+            }
+
             // 仅附上本实例最近的帧率摘要，避免导出助手日志里的其他进程信息。
             try
             {

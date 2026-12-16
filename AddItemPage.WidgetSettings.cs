@@ -493,10 +493,10 @@ public sealed partial class AddItemPage
         {
             LayoutWidgetCards(GamepadMapRow, split, contentHeight, 2,
                 [(0, 0, 2, 1), (0, 1, 1, 1), (1, 1, 1, 1)]);
+            foreach (var row in GamepadMapRow.RowDefinitions) row.Height = GridLength.Auto;
             if (split)
             {
-                GamepadMapRow.ColumnDefinitions[0].Width = new GridLength(1.5, GridUnitType.Star);
-                GamepadMapRow.RowDefinitions[1].Height = GridLength.Auto;
+                GamepadMapRow.ColumnDefinitions[0].Width = new GridLength(1.25, GridUnitType.Star);
             }
         }
 

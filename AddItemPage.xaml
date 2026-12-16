@@ -2095,21 +2095,27 @@
                                         <Grid x:Name="GamepadMapRow" RowSpacing="12" ColumnSpacing="12" Visibility="Collapsed">
                                             <Border Style="{StaticResource SectionCardStyle}">
                                                 <StackPanel x:Name="GamepadMapFields" Spacing="10">
-                                                    <TextBlock Text="按键与输出" Style="{StaticResource SectionTitleStyle}"/>
-                                                    <Viewbox Stretch="Uniform" HorizontalAlignment="Center" MaxWidth="720" StretchDirection="DownOnly">
-                                                        <Canvas x:Name="GamepadMapCanvas" Width="460" Height="296"/>
-                                                    </Viewbox>
+                                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                        <TextBlock x:Name="GamepadMapDevice" TextWrapping="Wrap" Style="{StaticResource SectionTitleStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                        <Button x:Name="GamepadMapPick" Grid.Column="1" Content="按手柄选键" Style="{StaticResource ChipButtonStyle}" Click="OnWidgetPickSource"/>
+                                                    </Grid>
+                                                    <TextBlock x:Name="GamepadMapPickHint" Style="{StaticResource EditFieldHelpStyle}" TextWrapping="Wrap"/>
+                                                    <ContentControl x:Name="GamepadMapStage" IsTabStop="False" HorizontalContentAlignment="Stretch"/>
+                                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                        <TextBlock x:Name="GamepadMapCount" Style="{StaticResource SectionTitleStyle}" VerticalAlignment="Center"/>
+                                                        <Button x:Name="GamepadMapExtra" Grid.Column="1" Style="{StaticResource ChipButtonStyle}" Content="摇杆与组合键" Click="OnWidgetExtraSources"/>
+                                                    </Grid>
+                                                    <Grid x:Name="GamepadMapPresets" Visibility="Collapsed" ColumnSpacing="6" RowSpacing="6"/>
+                                                    <StackPanel x:Name="GamepadMapRules" Spacing="6"/>
+                                                    <TextBlock Text="保存后在主页点按组件开启映射。收起启动器后，键鼠输出发送到前台应用。" Style="{StaticResource EditFieldHelpStyle}" TextWrapping="Wrap"/>
                                                 </StackPanel>
                                             </Border>
                                             <Border Style="{StaticResource SectionCardStyle}">
                                                 <StackPanel Spacing="12">
-                                                    <TextBlock Text="按键设置" Style="{StaticResource SectionTitleStyle}"/>
-                                                    <TextBlock x:Name="GamepadMapEditorPrompt" Text="选择手柄图上的按键来编辑输出。" Style="{StaticResource EditFieldHelpStyle}"/>
+                                                    <TextBlock Text="映射输出" Style="{StaticResource SectionTitleStyle}"/>
+                                                    <TextBlock x:Name="GamepadMapEditorPrompt" Text="点选手柄图或已有规则，也可按手柄录入组合键。" Style="{StaticResource EditFieldHelpStyle}"/>
                                                     <StackPanel x:Name="GamepadMapEditor" Visibility="Collapsed" Spacing="12">
-                                                        <StackPanel>
-                                                            <TextBlock x:Name="GamepadMapEditorTitle" FontSize="14.5" FontWeight="SemiBold"
-                                                                       VerticalAlignment="Center" TextWrapping="Wrap"/>
-                                                        </StackPanel>
+                                                        <ContentControl x:Name="GamepadMapEditorTitle" IsTabStop="False" HorizontalContentAlignment="Stretch"/>
                                                         <StackPanel Spacing="7">
                                                             <TextBlock Text="输出类型" FontSize="12" Foreground="{StaticResource LauncherPageMutedInk}"/>
                                                             <StackPanel Orientation="Horizontal" Spacing="8">
@@ -2121,21 +2127,24 @@
                                                                              Style="{StaticResource ChipRadioStyle}" Click="OnGamepadMapKindClick"/>
                                                             </StackPanel>
                                                         </StackPanel>
-                                                        <StackPanel Orientation="Horizontal" Spacing="10">
+                                                        <Grid x:Name="GamepadMapQuickKeys" RowSpacing="6" ColumnSpacing="6"/>
+                                                        <Grid x:Name="GamepadMapQuickMouse" RowSpacing="6" ColumnSpacing="6"/>
+                                                        <TextBlock x:Name="GamepadMapPadHint" Text="手柄输出仅控制启动器。要在游戏中使用，请选键盘或鼠标。" Style="{StaticResource EditFieldHelpStyle}" TextWrapping="Wrap"/>
+                                                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
                                                             <Button x:Name="GamepadMapCaptureButton" Style="{StaticResource ChipPrimaryButtonStyle}"
-                                                                    Click="OnGamepadMapCaptureClick"/>
-                                                            <Button x:Name="GamepadMapKeyboardButton" Style="{StaticResource ChipButtonStyle}"
+                                                                    HorizontalAlignment="Stretch" Click="OnGamepadMapCaptureClick"/>
+                                                            <Button x:Name="GamepadMapKeyboardButton" Grid.Column="1" ToolTipService.ToolTip="显示键盘" AutomationProperties.Name="显示键盘" Style="{StaticResource ChipButtonStyle}"
                                                                     Click="OnGamepadMapKeyboardClick">
                                                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                                                     <FontIcon Glyph="&#xE765;" FontSize="14"/>
-                                                                    <TextBlock Text="显示键盘"/>
+                                                                    <TextBlock x:Name="GamepadMapKeyboardLabel" Text="显示键盘"/>
                                                                 </StackPanel>
                                                             </Button>
-                                                            <Button x:Name="GamepadMapDeleteButton" Style="{StaticResource ChipButtonStyle}"
+                                                            <Button x:Name="GamepadMapDeleteButton" Grid.Column="2" Style="{StaticResource ChipButtonStyle}"
                                                                     AutomationProperties.Name="删除该手柄键的映射" Click="OnGamepadMapDeleteClick">
                                                                 <FontIcon Glyph="&#xE74D;" FontSize="16" Foreground="#FF7A6B"/>
                                                             </Button>
-                                                        </StackPanel>
+                                                        </Grid>
                                                         <Border x:Name="GamepadMapBackCalibPanel" Visibility="Collapsed"
                                                                 Background="{StaticResource LauncherPageSurface}"
                                                                 BorderBrush="{StaticResource LauncherPageBorder}"
@@ -2144,7 +2153,8 @@
                                                                 <TextBlock x:Name="GamepadMapBackSignalText" FontSize="12"
                                                                            Foreground="{StaticResource LauncherPageMutedInk}"
                                                                            TextWrapping="Wrap"/>
-                                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                                <StackPanel x:Name="GamepadMapClawHost"/>
+                                                                <StackPanel x:Name="GamepadMapCalibrationActions" Orientation="Horizontal" Spacing="8">
                                                                     <Button x:Name="GamepadMapBackCalibButton" Style="{StaticResource ChipButtonStyle}"
                                                                             Content="校准物理背键…" Click="OnGamepadMapBackCalibClick"/>
                                                                     <Button x:Name="GamepadMapBackClearButton" Style="{StaticResource ChipButtonStyle}"

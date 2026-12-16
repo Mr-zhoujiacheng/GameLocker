@@ -1,7 +1,7 @@
 namespace GameLocker.Services;
 
-// 仅查询 Claw XInput 的当前模式和两个按键槽。不切换模式，不写配置或 ROM。
-internal sealed record MsiBackProfile(int M1, int M2)
+// 自动识别只读。仅在用户确认后由 MsiBackSetup 调用配置流程。
+internal sealed partial record MsiBackProfile(int M1, int M2)
 {
     internal static volatile MsiBackProfile? Current;
 
@@ -46,7 +46,10 @@ internal sealed record MsiBackProfile(int M1, int M2)
             >= 0x4E and <= 0x57 => "QWERTYUIOP"[code - 0x4E],
             >= 0x5C and <= 0x64 => "ASDFGHJKL"[code - 0x5C],
             >= 0x69 and <= 0x6F => "ZXCVBNM"[code - 0x69],
-            0x58 => 0xDB, 0x59 => 0xDD, 0x77 => 0x20,
+            0x3F => 0xC0, 0x4A => 0xBD, 0x4B => 0xBB, 0x4C => 8, 0x4D => 9,
+            0x58 => 0xDB, 0x59 => 0xDD, 0x5A => 0xDC, 0x5B => 0x14,
+            0x65 => 0xBA, 0x66 => 0xDE, 0x67 or 0x8A => 0x0D,
+            0x70 => 0xBC, 0x71 => 0xBE, 0x72 => 0xBF, 0x77 => 0x20,
             0x7A => 0x2D, 0x7B => 0x24, 0x7C => 0x21, 0x7D => 0x2E, 0x7E => 0x23, 0x7F => 0x22,
             >= 0x8B and <= 0x94 => 0x60 + code - 0x8B, 0x9C => 0x86,
             _ => 0
@@ -57,26 +60,16 @@ internal sealed record MsiBackProfile(int M1, int M2)
     {
         if (!HasKnownLayout(firmware) || !path.Contains("VID_0DB0&PID_1901", StringComparison.OrdinalIgnoreCase))
             return null;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(1500);
-        using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite, FileOptions.Asynchronous);
-        using var stream = new FileStream(handle, FileAccess.ReadWrite, 1, isAsync: true);
-        async Task<byte[]> ReadReply(ushort address)
+        return await WithController(path, token, async (stream, ct) =>
         {
-            var buffer = new byte[64];
-            await stream.WriteAsync(Query(address), timeout.Token).ConfigureAwait(false);
-            while (await stream.ReadAsync(buffer, timeout.Token).ConfigureAwait(false) == 64)
-                if (IsReply(buffer, address)) return buffer;
-            throw new InvalidDataException("Claw 配置回包长度异常");
-        }
-
-        var mode = await ReadReply(0);
-        DebugLog.Write($"[背键] Claw 模式={mode[5]} M键功能={mode[6]}（0=宏，1=禁用，2=组合）");
-        if (mode[5] != 1 || mode[6] != 0) return null;
-        var right = await ReadReply(0x00BB);
-        var left = await ReadReply(0x0164);
-        var profile = new MsiBackProfile(SingleVirtualKey(right), SingleVirtualKey(left));
-        DebugLog.Write($"[背键] Claw 单键输出 M1右={profile.M1 != 0} M2左={profile.M2 != 0} 同键冲突={profile.M1 != 0 && profile.M1 == profile.M2}");
-        return profile;
+            var mode = await ReadReply(stream, 0, ct);
+            DebugLog.Write($"[背键] Claw 模式={mode[5]} M键功能={mode[6]}（0=宏，1=禁用，2=组合）");
+            if (mode[5] != 1 || mode[6] != 0) return null;
+            var right = await ReadReply(stream, RightAddress, ct);
+            var left = await ReadReply(stream, LeftAddress, ct);
+            var profile = new MsiBackProfile(SingleVirtualKey(right), SingleVirtualKey(left));
+            DebugLog.Write($"[背键] Claw 单键输出 M1右={profile.M1 != 0} M2左={profile.M2 != 0} 同键冲突={profile.M1 != 0 && profile.M1 == profile.M2}");
+            return profile;
+        });
     }
 }

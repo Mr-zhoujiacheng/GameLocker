@@ -109,6 +109,7 @@ public sealed partial class XboxBigScreenPage : Page
     private bool _backdropUsingA = true;
     private string? _lastBackdropPath;
     private bool _videoMuted = true;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueue _uiQueue;
     private MediaPlayer? _backdropPlayer;
     private IMediaPlaybackSource? _backdropSource;
     private CancellationTokenSource? _trailerCts;
@@ -153,6 +154,7 @@ public sealed partial class XboxBigScreenPage : Page
     public XboxBigScreenPage()
     {
         InitializeComponent();
+        _uiQueue = DispatcherQueue;
         LibraryDialogHost.IsDialogHostOnly = true;
 
         _topBarButtons.AddRange([
@@ -179,15 +181,10 @@ public sealed partial class XboxBigScreenPage : Page
         _runStateTimer.Tick += (_, _) => TriggerRunningStateScanAsync();
 
         _detailRebuildTimer = DispatcherQueue.CreateTimer();
-        _detailRebuildTimer.Interval = TimeSpan.FromMilliseconds(95);
+        // 手柄长按每 130ms 连发一次。等封面停稳再创建三排卡片和启动后台请求。
+        _detailRebuildTimer.Interval = TimeSpan.FromMilliseconds(220);
         _detailRebuildTimer.IsRepeating = false;
-        _detailRebuildTimer.Tick += (_, _) =>
-        {
-            var pending = _pendingDetailGame;
-            _pendingDetailGame = null;
-            if (pending is not null && IsLoaded && !_allGamesOpen && SelectedGame?.Id == pending.Id)
-                RenderBottomDetailOverview(pending);
-        };
+        _detailRebuildTimer.Tick += (_, _) => FlushPendingDetail();
 
         _toastTimer = DispatcherQueue.CreateTimer();
         _toastTimer.Interval = TimeSpan.FromMilliseconds(2600);
@@ -311,6 +308,7 @@ public sealed partial class XboxBigScreenPage : Page
 
     private void SetDetailExpanded(bool expanded, bool animate = true)
     {
+        if (expanded) FlushPendingDetail();
         var wasExpanded = _detailExpanded;
         _detailExpanded = expanded;
         var targetDetailY = expanded ? 4.0 : GetCollapsedDetailOffset();
@@ -356,6 +354,9 @@ public sealed partial class XboxBigScreenPage : Page
         _toastTimer?.Stop();
         _trailerDebounceTimer?.Stop();
         _detailRebuildTimer?.Stop();
+        _pendingDetailGame = null;
+        _detailTransitionStoryboard?.Stop();
+        _detailTransitionStoryboard = null;
         _allGamesBackdropTimer?.Stop();
         _allGamesOverlayStoryboard?.Stop();
         _allGamesOverlayStoryboard = null;
@@ -480,7 +481,7 @@ public sealed partial class XboxBigScreenPage : Page
             ShowToast("无法读取游戏库：" + ex.Message, isWarning: true);
         }
 
-        GameLibraryScraper.Enqueue(_allGames, () => DispatcherQueue.TryEnqueue(OnScrapeUpdated));
+        GameLibraryScraper.Enqueue(_allGames, () => _uiQueue.TryEnqueue(OnScrapeUpdated));
         RebuildTopTabsVisual();
         RebuildVisibleListAndStrip();
         TriggerRunningStateScanAsync();
@@ -496,7 +497,8 @@ public sealed partial class XboxBigScreenPage : Page
         catch { return; }
 
         RebuildVisibleListAndStrip(preserveSelection: true);
-        if (!_allGamesOpen && SelectedGame is { } cur && cur.Id == prevGame?.Id
+        // 普通封面行已在 RebuildVisibleListAndStrip 中刷新过详情。
+        if (!_allGamesOpen && _libraryDetailGame is { } cur && cur.Id == prevGame?.Id
             && (!string.Equals(prevHero, cur.HeroPath, StringComparison.OrdinalIgnoreCase)
                 || !string.Equals(prevCover, cur.CoverPath, StringComparison.OrdinalIgnoreCase)))
         {
@@ -979,7 +981,11 @@ public sealed partial class XboxBigScreenPage : Page
         var next = Math.Clamp(index, 0, _stripSlots.Count - 1);
         var changed = next != _selectedStripIndex;
         if (changed)
+        {
+            if (DebugLog.Enabled)
+                DebugLog.Write($"[Xbox FSE] 切换封面 {_selectedStripIndex} -> {next}，详情待刷新={_pendingDetailGame != null}，视频源={_backdropSource != null}");
             _lastSwitchDirection = next > _selectedStripIndex ? 1 : -1;
+        }
         _selectedStripIndex = next;
         UpdateSelectionDisplay(scrollIntoView, animateTransition: changed);
         UpdateFocusVisuals();
@@ -1006,6 +1012,7 @@ public sealed partial class XboxBigScreenPage : Page
 
         if (_visibleGames.Count == 0)
         {
+            CancelOverviewLoads();
             _detailRebuildTimer?.Stop();
             _pendingDetailGame = null;
             SetDetailExpanded(false, animate: false);
@@ -1024,6 +1031,7 @@ public sealed partial class XboxBigScreenPage : Page
         var game = StripSelectedGame;
         if (game is null)
         {
+            CancelOverviewLoads();
             _detailRebuildTimer?.Stop();
             _pendingDetailGame = null;
             SetDetailExpanded(false, animate: false);
@@ -1059,9 +1067,11 @@ public sealed partial class XboxBigScreenPage : Page
             // 快速连按左右切封面时防抖重建下方三排详情流，避免连续创建/销毁视觉树造成掉帧
             CancelOverviewLoads();
             _pendingDetailGame = game;
+            _detailTransitionStoryboard?.Stop();
+            DetailShelfStage.Opacity = 0;
+            DetailShelfStage.IsHitTestVisible = false;
             _detailRebuildTimer?.Stop();
             _detailRebuildTimer?.Start();
-            PlayGameSwitchTransition(_lastSwitchDirection);
         }
         else
         {
@@ -1069,6 +1079,17 @@ public sealed partial class XboxBigScreenPage : Page
             _pendingDetailGame = null;
             RenderBottomDetailOverview(game);
         }
+    }
+
+    private void FlushPendingDetail()
+    {
+        if (_pendingDetailGame is not { } pending) return;
+        _detailRebuildTimer?.Stop();
+        _pendingDetailGame = null;
+        if (!IsLoaded || _allGamesOpen || SelectedGame?.Id != pending.Id) return;
+        RenderBottomDetailOverview(pending);
+        PlayGameSwitchTransition(_lastSwitchDirection, animateHeader: false);
+        if (DebugLog.Enabled) DebugLog.Write($"[Xbox FSE] 封面 {_selectedStripIndex} 详情已刷新");
     }
 
     private void ApplyStripTileState(StripTileSlot slot, int index, bool selected, bool animate)
@@ -1163,7 +1184,8 @@ public sealed partial class XboxBigScreenPage : Page
 
         var cw = (float)(btn.ActualWidth > 1 ? btn.ActualWidth : (double.IsNaN(btn.Width) ? 0 : btn.Width)) * 0.5f;
         var ch = (float)(btn.ActualHeight > 1 ? btn.ActualHeight : (double.IsNaN(btn.Height) ? 0 : btn.Height)) * 0.5f;
-        btn.CenterPoint = new Vector3(cw, ch, 0f);
+        var center = new Vector3(cw, ch, 0f);
+        if (btn.CenterPoint != center) btn.CenterPoint = center;
 
         if (!animate)
         {
@@ -1201,31 +1223,25 @@ public sealed partial class XboxBigScreenPage : Page
         btn.Opacity = opacity;
     }
 
-    private void PlayGameSwitchTransition(int direction)
+    private void PlayGameSwitchTransition(int direction, bool animateHeader = true)
     {
         try
         {
             _detailTransitionStoryboard?.Stop();
             var dir = direction >= 0 ? 1.0 : -1.0;
 
-            DetailHeaderTransform.TranslateX = dir * 26;
-            DetailHeaderStage.Opacity = 0;
-
-            DetailShelfTransform.TranslateX = dir * 22;
-            DetailShelfTransform.TranslateY = 14;
-            DetailShelfStage.Opacity = 0;
-
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            var sb = new Storyboard();
-
-            var headerDur = new Duration(TimeSpan.FromMilliseconds(260));
-            AddAnim(sb, DetailHeaderTransform, "TranslateX", 0, headerDur, ease);
-            AddAnim(sb, DetailHeaderStage, "Opacity", 1.0, headerDur, ease);
-
-            var shelfDur = new Duration(TimeSpan.FromMilliseconds(320));
-            AddAnim(sb, DetailShelfTransform, "TranslateX", 0, shelfDur, ease, beginMs: 35);
-            AddAnim(sb, DetailShelfTransform, "TranslateY", 0, shelfDur, ease, beginMs: 35);
-            AddAnim(sb, DetailShelfStage, "Opacity", 1.0, shelfDur, ease, beginMs: 35);
+            var sb = new Storyboard { FillBehavior = FillBehavior.Stop };
+            if (animateHeader)
+            {
+                var headerDur = new Duration(TimeSpan.FromMilliseconds(260));
+                AddAnim(sb, DetailHeaderTransform, "TranslateX", 0, headerDur, ease, from: dir * 26);
+                AddAnim(sb, DetailHeaderStage, "Opacity", 1.0, headerDur, ease, from: 0);
+            }
+            var shelfDur = new Duration(TimeSpan.FromMilliseconds(200));
+            AddAnim(sb, DetailShelfTransform, "TranslateX", 0, shelfDur, ease, from: dir * 22);
+            AddAnim(sb, DetailShelfTransform, "TranslateY", 0, shelfDur, ease, from: 14);
+            AddAnim(sb, DetailShelfStage, "Opacity", 1.0, shelfDur, ease, from: 0);
 
             _detailTransitionStoryboard = sb;
             sb.Begin();
@@ -1356,7 +1372,7 @@ public sealed partial class XboxBigScreenPage : Page
                     if (LaunchService.IsLibraryGameRunning(entry))
                         active.Add(entry.Id);
                 }
-                DispatcherQueue.TryEnqueue(() =>
+                _uiQueue.TryEnqueue(() =>
                 {
                     if (!IsLoaded) return;
                     _runningGameIds = active;
@@ -1388,7 +1404,7 @@ public sealed partial class XboxBigScreenPage : Page
         if (heroPath is null)
         {
             var id = game.Id;
-            GameLibraryScraper.EnqueueHero(game, () => DispatcherQueue.TryEnqueue(() =>
+            GameLibraryScraper.EnqueueHero(game, () => _uiQueue.TryEnqueue(() =>
             {
                 if (!IsLoaded || SelectedGame?.Id != id) return;
                 var latest = GameLibraryStore.Load().Find(g => g.Id == id);
@@ -1460,7 +1476,11 @@ public sealed partial class XboxBigScreenPage : Page
             if (isHls)
             {
                 var adaptive = await AdaptiveMediaSource.CreateFromUriAsync(playbackUri);
-                if (token.IsCancellationRequested) return;
+                if (token.IsCancellationRequested)
+                {
+                    adaptive.MediaSource?.Dispose();
+                    return;
+                }
                 source = adaptive.Status == AdaptiveMediaSourceCreationStatus.Success
                     ? MediaSource.CreateFromAdaptiveMediaSource(adaptive.MediaSource)
                     : MediaSource.CreateFromUri(playbackUri);
@@ -1489,6 +1509,7 @@ public sealed partial class XboxBigScreenPage : Page
             }
 
             _backdropSource = source;
+            if (DebugLog.Enabled) DebugLog.Write($"[Xbox FSE] 封面 {_selectedStripIndex} 开始加载视频，HLS={isHls}");
             _backdropPlayer.IsMuted = _videoMuted;
             _backdropPlayer.Source = source;
             _backdropPlayer.Play();
@@ -1506,15 +1527,22 @@ public sealed partial class XboxBigScreenPage : Page
 
     private void OnBackdropPlaybackChanged(MediaPlaybackSession session, object args)
     {
-        // 播放器跨游戏复用。回调执行时以当前片源和当前选项为准。
-        DispatcherQueue.TryEnqueue(() =>
+        // 播放状态由媒体线程回调。排队期间可能已切换片源，或页面已卸载。
+        _uiQueue.TryEnqueue(() =>
         {
-            if (_backdropPlayer is null || _playingVideoGameId is not { } id || SelectedGame?.Id != id
-                || _backdropSource is null || _backdropPlayer.PlaybackSession.PlaybackState != MediaPlaybackState.Playing)
-                return;
-            BackdropVideoHost.Opacity = 0.78;
-            MuteVideoButton.Visibility = Visibility.Visible;
-            MuteVideoIcon.Glyph = _videoMuted ? "\uE74F" : "\uE767";
+            if (!IsLoaded || _backdropPlayer is null || _playingVideoGameId is not { } id ||
+                SelectedGame?.Id != id || _backdropSource is null) return;
+            try
+            {
+                if (_backdropPlayer.PlaybackSession.PlaybackState != MediaPlaybackState.Playing) return;
+                BackdropVideoHost.Opacity = 0.78;
+                MuteVideoButton.Visibility = Visibility.Visible;
+                MuteVideoIcon.Glyph = _videoMuted ? "\uE74F" : "\uE767";
+            }
+            catch (System.Runtime.InteropServices.COMException ex)
+            {
+                DebugLog.Write($"[Xbox FSE] 视频状态回调失败 0x{ex.HResult:X8}");
+            }
         });
     }
 
@@ -1529,21 +1557,18 @@ public sealed partial class XboxBigScreenPage : Page
         MuteVideoButton.Visibility = Visibility.Collapsed;
         if (_topBarButtons[_topBarFocusIndex] == MuteVideoButton)
             MoveTopBarFocus(1);
-        if (_backdropSource is null && _backdropPlayer is null) return;
+        var source = _backdropSource;
+        _backdropSource = null;
+        if (source is null) return;
+        // 打开中的片源可能无法暂停，仍需尝试解除绑定。
+        try { _backdropPlayer?.Pause(); }
+        catch (Exception ex) { DebugLog.Write($"[Xbox FSE] 视频暂停失败 0x{ex.HResult:X8}"); }
         try
         {
-            if (_backdropSource is not null)
-            {
-                if (_backdropPlayer is not null)
-                {
-                    _backdropPlayer.Pause();
-                    _backdropPlayer.Source = null;
-                }
-                (_backdropSource as IDisposable)?.Dispose();
-                _backdropSource = null;
-            }
+            if (_backdropPlayer is not null) _backdropPlayer.Source = null;
+            (source as IDisposable)?.Dispose();
         }
-        catch { }
+        catch (Exception ex) { DebugLog.Write($"[Xbox FSE] 视频解绑失败 0x{ex.HResult:X8}"); }
     }
 
     private void DisposeBackdropPlayer()
@@ -1958,7 +1983,8 @@ public sealed partial class XboxBigScreenPage : Page
         UpdateAllGamesPreviewActionVisuals();
 
         var inDetailRow = _focusZone is FocusZone.DetailRow1 or FocusZone.DetailRow2News or FocusZone.DetailRow3Media;
-        UpdateDetailRowsFocusVisuals(scrollIntoView: inDetailRow);
+        if (_pendingDetailGame is null)
+            UpdateDetailRowsFocusVisuals(scrollIntoView: inDetailRow);
 
         var confirm = _focusZone switch
         {

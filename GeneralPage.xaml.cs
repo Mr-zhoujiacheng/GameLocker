@@ -479,8 +479,8 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
         var enabled = XboxBigScreenToggle.IsOn;
         XboxBigScreenRow.IsEnabled = false;
         XboxBigScreenHint.Text = enabled
-            ? "正在注册为 Windows「Xbox 全屏体验」主页应用（如需权限请通过 UAC）…"
-            : "正在恢复原 Xbox 全屏体验配置…";
+            ? "正在开启全屏模式…"
+            : "正在恢复原设置…";
         try
         {
             if (App.Main != null)

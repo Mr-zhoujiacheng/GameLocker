@@ -115,8 +115,8 @@ internal static class BackButtonInputService
         return brand switch
         {
             GamepadDiagramBrand.MsiClaw => button == GamepadButtons.BackLeft
-                ? "左背键 M2 · 在 MSI Center M 中设置为单键 [，再开启映射。其他键请校准。"
-                : "右背键 M1 · 在 MSI Center M 中设置为单键 ]，再开启映射。其他键请校准。",
+                ? "左背键 M2 · 可在 MSI Center M 中设为 [，其他独立键可手动校准。"
+                : "右背键 M1 · 可在 MSI Center M 中设为 ]，其他独立键可手动校准。",
             GamepadDiagramBrand.Rog => "支持 Ally 键盘输出，左 F14 / 右 F15 或左 F17 / 右 F18。其他键请校准。",
             GamepadDiagramBrand.LegionGo or GamepadDiagramBrand.LegionGoS => "支持 Go / Go 2 / Go S 背键报告。无响应时请校准独立键盘键。",
             GamepadDiagramBrand.Gpd => "支持 Win 5 背键报告及部分机型的 F14 / F15 输出。其他键请校准。",

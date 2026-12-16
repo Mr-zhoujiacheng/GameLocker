@@ -582,6 +582,39 @@ internal sealed class HandheldButtonService : IDisposable
         }
     }
 
+    internal static (string Path, uint Firmware) FindClawController()
+    {
+        if (!IsMsiClawHardware) throw new InvalidOperationException("当前设备不是微星 Claw。");
+        uint count = 0;
+        var stride = (uint)Marshal.SizeOf<RAWINPUTDEVICELIST>();
+        if (GetRawInputDeviceList(0, ref count, stride) != 0 || count == 0)
+            throw new InvalidOperationException("未检测到手柄，请检查控制模式。");
+        var buffer = Marshal.AllocHGlobal(checked((int)(count * stride)));
+        var found = new List<(string, uint)>();
+        try
+        {
+            var total = GetRawInputDeviceList(buffer, ref count, stride);
+            if (total == uint.MaxValue) throw new InvalidOperationException("设备列表已变化，请重新检测。");
+            for (int i = 0; i < total; i++)
+            {
+                var entry = Marshal.PtrToStructure<RAWINPUTDEVICELIST>(buffer + i * (int)stride);
+                if (entry.dwType != RIM_TYPEHID) continue;
+                var info = new RID_DEVICE_INFO { cbSize = (uint)Marshal.SizeOf<RID_DEVICE_INFO>() };
+                var size = info.cbSize;
+                if (GetRawInputDeviceInfo(entry.hDevice, RIDI_DEVICEINFO, ref info, ref size) == uint.MaxValue ||
+                    info.hid is not { dwVendorId: 0x0DB0, dwProductId: 0x1901, usUsagePage: 0xFFA0, usUsage: 1 }) continue;
+                var path = HandheldBackReports.DevicePath(entry.hDevice);
+                if (path.Contains("VID_0DB0&PID_1901", StringComparison.OrdinalIgnoreCase))
+                    found.Add((path, info.hid.dwVersionNumber));
+            }
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
+        if (found.Count != 1) throw new InvalidOperationException(found.Count == 0
+            ? "没有找到微星 XInput 接口。请在 MSI Center M 切换到手柄模式后重试。"
+            : "找到多个微星手柄，请断开外接手柄再试。");
+        return found[0];
+    }
+
     private void ProbeClawProfile(nint device)
     {
         var info = new RID_DEVICE_INFO { cbSize = (uint)Marshal.SizeOf<RID_DEVICE_INFO>() };

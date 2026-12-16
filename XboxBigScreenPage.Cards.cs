@@ -37,6 +37,10 @@ public sealed partial class XboxBigScreenPage
 
     private void RenderBottomDetailOverview(GameLibraryEntry game)
     {
+        _detailRebuildTimer?.Stop();
+        _pendingDetailGame = null;
+        DetailShelfStage.Opacity = 1;
+        DetailShelfStage.IsHitTestVisible = true;
         CancelOverviewLoads();
 
         _row1Cards.Clear();
@@ -718,9 +722,9 @@ public sealed partial class XboxBigScreenPage
             {
                 var bytes = await GameLibraryPlatformDataService.GetInstallSizeBytesAsync(game, token);
                 if (token.IsCancellationRequested || bytes is not > 0) return;
-                DispatcherQueue.TryEnqueue(() =>
+                _uiQueue.TryEnqueue(() =>
                 {
-                    if (SelectedGame?.Id == game.Id)
+                    if (!token.IsCancellationRequested && IsLoaded && SelectedGame?.Id == game.Id)
                         StatsInstallSizeValue.Text = $"占用 {GameLibraryPlatformDataService.FormatFileSize(bytes.Value)}";
                 });
             }
@@ -736,9 +740,9 @@ public sealed partial class XboxBigScreenPage
                 {
                     var summary = await GameLibraryPlatformDataService.GetAchievementsAsync(game, token);
                     if (token.IsCancellationRequested) return;
-                    DispatcherQueue.TryEnqueue(() =>
+                    _uiQueue.TryEnqueue(() =>
                     {
-                        if (token.IsCancellationRequested || SelectedGame?.Id != game.Id) return;
+                        if (token.IsCancellationRequested || !IsLoaded || SelectedGame?.Id != game.Id) return;
                         if (summary is null || summary.TotalCount == 0)
                         {
                             StatsAchievementValue.Text = "暂无成就";
@@ -760,9 +764,9 @@ public sealed partial class XboxBigScreenPage
             {
                 var items = await GameLibraryNewsService.FetchCardNewsAsync(game, token);
                 if (token.IsCancellationRequested) return;
-                DispatcherQueue.TryEnqueue(() =>
+                _uiQueue.TryEnqueue(() =>
                 {
-                    if (token.IsCancellationRequested || SelectedGame?.Id != game.Id) return;
+                    if (token.IsCancellationRequested || !IsLoaded || SelectedGame?.Id != game.Id) return;
                     _row2NewsCards.Clear();
                     NewsRowPanel.Children.Clear();
                     _row2FocusIndex = 0;
@@ -803,9 +807,9 @@ public sealed partial class XboxBigScreenPage
             {
                 var shots = await GameLibraryPlatformDataService.GetScreenshotsAsync(game, token);
                 if (token.IsCancellationRequested) return;
-                DispatcherQueue.TryEnqueue(() =>
+                _uiQueue.TryEnqueue(() =>
                 {
-                    if (token.IsCancellationRequested || SelectedGame?.Id != game.Id) return;
+                    if (token.IsCancellationRequested || !IsLoaded || SelectedGame?.Id != game.Id) return;
                     if (shots.Count == 0)
                     {
                         MediaSectionSubText.Text = "官方壁纸 · 暂未发现本地截图";

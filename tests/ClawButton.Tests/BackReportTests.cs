@@ -16,6 +16,68 @@ internal static class BackReportTests
         return count;
     }
 
+    // 内存手柄只收发模拟帧，不访问实际 HID，也不写设备或用户配置。
+    private sealed class MockClaw : MemoryStream
+    {
+        internal MsiBackProfile.Slots State = new(2, "040033FFFFFFFF", "040034FFFFFFFF");
+        internal int Saves;
+        internal bool RejectLeft;
+        private byte[]? _reply;
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> memory, CancellationToken cancellationToken = default)
+        {
+            var p = memory.ToArray();
+            if (p.Length != 64 || p[0] != 15 || p[3] != 60) throw new Exception("Bad Claw header");
+            var address = (p[6] << 8) | p[7];
+            if (p[4] is 4 or 0x21 && (p[5] != 1 || p[8] != 7 || address is not (0xBB or 0x164)))
+                throw new Exception("Bad slot");
+            switch (p[4])
+            {
+                case 0x26:
+                    p[0] = 16; p[4] = 0x27; p[5] = 1; p[6] = State.Function; _reply = p; break;
+                case 4:
+                    p[0] = 16; p[4] = 5;
+                    Convert.FromHexString(address == 0xBB ? State.Right : State.Left).CopyTo(p, 9);
+                    _reply = p; break;
+                case 0x24 when p[5] == 1: State = State with { Function = p[6] }; break;
+                case 0x21:
+                    var value = Convert.ToHexString(p, 9, 7);
+                    if (address == 0xBB) State = State with { Right = value };
+                    else if (!RejectLeft) State = State with { Left = value };
+                    break;
+                case 0x22: Saves++; break;
+                default: throw new Exception("Unexpected command");
+            }
+            return ValueTask.CompletedTask;
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_reply == null) throw new Exception("Missing reply");
+            _reply.CopyTo(buffer);
+            _reply = null;
+            return ValueTask.FromResult(64);
+        }
+    }
+
+    private static async Task CheckClawSetup(Action<bool,string> check)
+    {
+        using var fake = new MockClaw();
+        var original = await MsiBackProfile.ReadSlots(fake, default);
+        var independent = new MsiBackProfile.Slots(0, "040059FFFFFFFF", "040058FFFFFFFF");
+        check(original.Function == 2 && fake.Saves == 0, "inspection never saves profiles");
+        await MsiBackProfile.ProgramSlots(fake, original, independent, default);
+        check(fake.State.Profile == new MsiBackProfile(0xDD,0xDB) && fake.Saves == 1, "A2VM independent macro slots verified");
+        await MsiBackProfile.ProgramSlots(fake, independent, original, default);
+        check(fake.State == original && fake.Saves == 2, "restore original slots and combination mode");
+        fake.RejectLeft = true;
+        var rejected = false;
+        try { await MsiBackProfile.ProgramSlots(fake, original, independent, default); }
+        catch (IOException) { rejected = true; }
+        check(rejected && fake.Saves == 2 && fake.State.IsPartialUpdateOf(original), "refuse saving an unverified slot pair");
+        check(!(fake.State with { Left = "040050FFFFFFFF" }).IsPartialUpdateOf(original), "do not overwrite unrelated changes");
+    }
+
     private static void CheckListenerRestart(Action<bool,string> check)
     {
         if (!OperatingSystem.IsWindows()) return;
@@ -36,11 +98,19 @@ internal static class BackReportTests
     internal static void Run(Action<bool,string> check)
     {
         const string claw = "MSI Claw", model = "Claw 8 AI+ A2VM";
+        check(MsiBackProfile.CanConfigure(model,0x217) && MsiBackProfile.CanConfigure(model,0x219)
+            && !MsiBackProfile.CanConfigure(model,0x211) && !MsiBackProfile.CanConfigure(model,0x220)
+            && !MsiBackProfile.CanConfigure("Claw A1M",0x219), "A2VM write allowlist");
+        CheckClawSetup(check).GetAwaiter().GetResult();
         const string path = @"\\?\HID#VID_0DB0&PID_1901&MI_02&Col01#fixture";
         check(HandheldButtonService.DetectBrandFromStrings("Micro-Star International Co., Ltd.", model, "MS-1T52") == claw
             && BackButtonInputService.NeedsHidListener(null, claw, true), "A2VM enables profile detection without a calibration");
         check(FromKeyboard(claw, model, path, 0xDD, 0) == BackRight && FromKeyboard(claw, model, path, 0xDB, 0) == BackLeft,
             "MSI M1 right and M2 left bracket output");
+        check(FromKeyboard(claw, model, path, 0xBA, 0, new(0xDD,0xDB), 0x1A) == BackLeft &&
+            FromKeyboard(claw, model, "VID_046D&PID_1901", 0xBA, 0, null, 0x1A) == None, "localized Claw keyboard scan code isolation");
+        check(FromKeyboard(claw, model, path, 0xDD, 0, new(0,0x70)) == BackRight &&
+            FromKeyboard(claw, model, path, 0xDB, 0, new(0,0x70)) == None, "partial profile fallback only on unassigned side");
         check(FromKeyboard(claw, model, path, 0x2D, 0) == BackRight && FromKeyboard(claw, model, path, 0x2E, 0) == BackLeft,
             "MSI Insert and Delete profile");
         check(FromKeyboard(claw, model, "VID_046D&PID_1901", 0xDB, 0) == None && FromKeyboard(claw, model, path, 0x47, 8) == None,

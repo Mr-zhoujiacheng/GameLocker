@@ -172,6 +172,8 @@ public static class GamepadRemapService
     /// <summary>手柄按下（轮询线程）→ 命中已开启映射的源按键即派发目标（支持组合键消歧与长按保持）</summary>
     private static void OnButtonDown(GamepadButtons pressed)
     {
+        // 录入新来源时不执行旧规则，否则旧的手柄输出会一并被录入。
+        if (App.Main?.IsMappingSourcePreview == true) return;
         var current = App.Main?.Gamepad.Current ?? pressed;
         var launcherForeground = App.Main?.IsLauncherForeground == true;
         var blockExternal = IsLauncherBlockingExternalInjection();

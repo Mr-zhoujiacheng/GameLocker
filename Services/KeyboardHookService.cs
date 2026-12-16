@@ -672,6 +672,8 @@ public sealed class KeyboardHookService : IDisposable
                 hwndTarget = _cover
             };
             _rawKeyboardRegistered = RegisterRawInputDevices([dev], 1, (uint)Marshal.SizeOf<RAWINPUTDEVICE>());
+            if (!_rawKeyboardRegistered && UseDeviceBackKeys)
+                DebugLog.Write($"[背键] 注册键盘输入失败 Win32={Marshal.GetLastWin32Error()}");
         }
         else if (!needRaw && _rawKeyboardRegistered)
         {
@@ -766,7 +768,7 @@ public sealed class KeyboardHookService : IDisposable
                 }
                 var brand = HandheldButtonService.DetectedBrand;
                 var physical = HandheldBackReports.FromKeyboard(brand, HandheldButtonService.Model,
-                    path, vk, mods, MsiBackProfile.Current);
+                    path, vk, mods, MsiBackProfile.Current, kb.MakeCode);
                 var button = BackButtonInputService.AllowAutomatic(physical, SettingsService.Current.BackButtonSignals);
                 if ((button & _activeBackButtons) != 0)
                 {
@@ -774,6 +776,8 @@ public sealed class KeyboardHookService : IDisposable
                     DebugLog.Write($"[背键] {brand} 设备键盘 → {button}");
                     BackButtonStateChanged?.Invoke(button, true);
                 }
+                else if (HandheldBackReports.IsClawKeyboard(path) && DebugLog.Enabled)
+                    DebugLog.Write($"[背键] Claw 键盘未派发，识别={physical} 校准覆盖={button != physical} 启用={_activeBackButtons}");
             }
 
             if (_key != 0 && vk == _key && mods == _mods)

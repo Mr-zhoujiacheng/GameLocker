@@ -215,7 +215,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     // ---- 手柄映射小组件：可视化手柄编辑状态 ----
 
     /// <summary>捕获模式：区分映射小组件捕获与手柄映射的目标捕获</summary>
-    private enum CaptureMode { Mapping, MapTargetKey, MapTargetPad }
+    private enum CaptureMode { Mapping, MapSource, MapTargetKey, MapTargetPad }
     private CaptureMode _captureMode = CaptureMode.Mapping;
     /// <summary>当前正在捕获的映射（手柄映射捕获时用；映射小组件捕获为 null）</summary>
     private GamepadMapping? _captureMapping;
@@ -227,17 +227,11 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     private GamepadButtons _selectedMapSource = GamepadButtons.None;
 
     private readonly GamepadMapDiagram _gamepadMapDiagram;
+    private readonly ClawBackPanel _widgetClaw;
     private GamepadButtons _calibratingBackButton;
 
     /// <summary>卡片上边距，单分类时保留常规间距，也用于计算卡片最小高度</summary>
     private double _cardTopInset = 18;
-
-    /// <summary>鼠标目标循环顺序（目标类型=鼠标时，点击"切换鼠标键"依次轮换）</summary>
-    private static readonly int[] MouseOrder =
-    [
-        KeySendService.MouseLeft, KeySendService.MouseRight, KeySendService.MouseMiddle,
-        KeySendService.MouseX1, KeySendService.MouseX2, KeySendService.MouseWheelUp, KeySendService.MouseWheelDown
-    ];
 
     // 手柄导航光标描边（白色 0xCC，与全局卡片式控件的光标高亮一致）
     private readonly Microsoft.UI.Xaml.Media.SolidColorBrush CursorBrush = LauncherPageTheme.Accent;
@@ -329,7 +323,10 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         MonSizePlus.Click += (_, _) => SetMonSizePercent(_monSizePercent + 10);
         MonAlwaysOnToggle.Toggled += (_, _) => UpdateMonAlwaysOnVisual();
         UpdateMonAlwaysOnVisual();
-        _gamepadMapDiagram = new(GamepadMapCanvas);
+        _gamepadMapDiagram = new(_widgetMapCanvas, forceDarkStageInk: true);
+        _widgetClaw = new ClawBackPanel(CancelWidgetCapture, RebuildFormControls);
+        GamepadMapClawHost.Children.Add(_widgetClaw.Root);
+        InitializeWidgetMapping();
         _gamepadMapDiagram.SourceSelected += SelectGamepadMapSource;
         var mapLayoutQueued = false;
         GamepadMapFields.SizeChanged += (_, args) =>
@@ -652,19 +649,26 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         // 手柄映射小组件：手柄图上的每个按键/背键热区；选中某个键后再加入其输出类型/捕获/背键校准/删除
         if (GamepadMapRow.Visibility == vis)
         {
+            list.Add(GamepadMapPick);
             foreach (var zone in _gamepadMapDiagram.Zones)
                 list.Add(zone.Hit);
+            list.Add(GamepadMapExtra);
+            if (GamepadMapPresets.Visibility == vis) list.AddRange(GamepadMapPresets.Children.OfType<Button>());
+            list.AddRange(GamepadMapRules.Children.OfType<Button>());
             if (GamepadMapEditor.Visibility == vis)
             {
                 list.Add(GamepadMapKeyRadio);
                 list.Add(GamepadMapMouseRadio);
                 list.Add(GamepadMapPadRadio);
-                list.Add(GamepadMapCaptureButton);
+                if (GamepadMapQuickKeys.Visibility == vis) list.AddRange(GamepadMapQuickKeys.Children.OfType<Button>());
+                if (GamepadMapQuickMouse.Visibility == vis) list.AddRange(GamepadMapQuickMouse.Children.OfType<Button>());
+                if (GamepadMapCaptureButton.Visibility == vis) list.Add(GamepadMapCaptureButton);
                 // 输出类型为鼠标/手柄时该按钮收起，不纳入导航
                 if (GamepadMapKeyboardButton.Visibility == vis) list.Add(GamepadMapKeyboardButton);
-                list.Add(GamepadMapDeleteButton);
+                if (GamepadMapDeleteButton.IsEnabled) list.Add(GamepadMapDeleteButton);
                 if (GamepadMapBackCalibPanel.Visibility == vis)
                 {
+                    list.AddRange(_widgetClaw.Actions);
                     list.Add(GamepadMapBackCalibButton);
                     if (GamepadMapBackClearButton.IsEnabled) list.Add(GamepadMapBackClearButton);
                 }
@@ -760,7 +764,12 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         foreach (var control in _formControls)
         {
             if (ReferenceEquals(control, CloudRootBox) || ReferenceEquals(control, TianyiProviderRadio)
-                || ReferenceEquals(control, BaiduProviderRadio) || IsCloudBackupAction(control) || !_dirtyHooked.Add(control)) continue;
+                || ReferenceEquals(control, BaiduProviderRadio) || IsCloudBackupAction(control)
+                || control is Button { Tag: Action } || control == GamepadMapPick || control == GamepadMapExtra
+                || control == GamepadMapBackCalibButton || control == GamepadMapBackClearButton
+                || control == GamepadMapKeyRadio || control == GamepadMapMouseRadio || control == GamepadMapPadRadio
+                || control == GamepadMapCaptureButton || control == GamepadMapKeyboardButton
+                || _gamepadMapDiagram.Zones.Any(z => z.Hit == control) || !_dirtyHooked.Add(control)) continue;
             switch (control)
             {
                 case TextBox tb: tb.TextChanged += (_, _) => MarkDirty(); break;
@@ -1504,7 +1513,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             if (isGamepadMap)
             {
                 // 手柄映射：拷入映射列表；每次进入编辑都从"未选中任何手柄键"开始
-                _pendingGamepadMappings = item.GamepadMappings.Select(m => m.Clone()).ToList();
+                _pendingGamepadMappings = item.GamepadMappings.DistinctBy(m => m.Source).Select(m => m.Clone()).ToList();
                 _selectedMapSource = GamepadButtons.None;
                 RefreshGamepadMapAll();
                 // 标题走与大小/颜色并排的"组件标题"输入框，顶部名称框隐藏；留空则磁贴显示"手柄映射"
@@ -2158,6 +2167,21 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
                     UiSound.Play(UiSoundKind.Select);
                 break;
             // 手柄映射：手柄图上的按键热区（A 键即选中该键并展开其编辑面板）
+            case Button { Tag: Action action } when GamepadMapRow.Visibility == Visibility.Visible:
+                action();
+                break;
+            case Button pick when pick == GamepadMapPick:
+                OnWidgetPickSource(pick, new RoutedEventArgs());
+                break;
+            case Button extra when extra == GamepadMapExtra:
+                OnWidgetExtraSources(extra, new RoutedEventArgs());
+                break;
+            case Button calibrate when calibrate == GamepadMapBackCalibButton:
+                OnGamepadMapBackCalibClick(calibrate, new RoutedEventArgs());
+                break;
+            case Button clear when clear == GamepadMapBackClearButton:
+                OnGamepadMapBackClearClick(clear, new RoutedEventArgs());
+                break;
             case Button btn0 when _gamepadMapDiagram.Zones.Any(z => ReferenceEquals(z.Hit, btn0)):
                 SelectGamepadMapSource(_gamepadMapDiagram.Zones.First(z => ReferenceEquals(z.Hit, btn0)).Button);
                 break;
@@ -2217,7 +2241,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
                 break;
             // 手柄映射："显示键盘"→ 打开屏幕键盘
             case Button btn when ReferenceEquals(btn, GamepadMapKeyboardButton):
-                OnScreenKeyboard.ShowLast();
+                OnGamepadMapKeyboardClick(btn, new RoutedEventArgs());
                 break;
             // 手柄映射：删除选中键的映射
             case Button btn when ReferenceEquals(btn, GamepadMapDeleteButton):
@@ -3707,7 +3731,8 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
                 GamepadMapHintBox.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
                 break;
         }
-        App.Main?.KeyboardHook.SetSuspended(true); // 捕获期间暂停呼出键，避免按下呼出键把窗口收起
+        App.Main?.KeyboardHook.SetSuspended(mode != CaptureMode.MapSource);
+        if (mode == CaptureMode.MapSource) App.Main?.SetBackButtonPreview(true);
         Focus(FocusState.Programmatic); // 键盘事件落到页面（否则可能被按钮/文本框吞掉）
     }
 
@@ -3719,15 +3744,29 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         _mappingCapturing = false;
         _captureMapping = null;
         _captureMode = CaptureMode.Mapping;
+        if (mode == CaptureMode.MapTargetKey) OnScreenKeyboard.SetKeyCaptureCallback(null);
+        if (mode == CaptureMode.MapSource)
+        {
+            App.Main?.SetBackButtonPreview(false);
+            GamepadMapPick.Content = "按手柄选键";
+        }
         App.Main?.KeyboardHook.SetSuspended(false);
         switch (mode)
         {
             case CaptureMode.Mapping:
                 MappingText.Text = KeySendService.MappingLabel(_pendingPad, _pendingKey, _pendingMods);
                 break;
+            case CaptureMode.MapSource:
+                if (_pendingPad != 0)
+                {
+                    SelectGamepadMapSource((GamepadButtons)_pendingPad);
+                    return;
+                }
+                break;
             case CaptureMode.MapTargetKey:
                 if (mapping is not null && _pendingKey != 0)
                 {
+                    MarkDirty();
                     mapping.TargetKind = MappingTargetKind.Key;
                     mapping.TargetKey = _pendingKey;
                     mapping.TargetMods = _pendingMods;
@@ -3736,6 +3775,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             case CaptureMode.MapTargetPad:
                 if (mapping is not null && _pendingPad != 0)
                 {
+                    MarkDirty();
                     mapping.TargetKind = MappingTargetKind.Pad;
                     mapping.TargetPad = (GamepadButtons)_pendingPad;
                 }
@@ -3749,6 +3789,11 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     /// <summary>MainWindow 在捕获模式转发的原始手柄按键：键盘目标模式忽略；否则累加为手柄键（可组合）</summary>
     public void CaptureButtons(GamepadButtons buttons)
     {
+        if (buttons.HasFlag(GamepadButtons.B) && (_calibratingBackButton != 0 || _captureMode == CaptureMode.MapTargetKey))
+        {
+            CancelWidgetCapture();
+            return;
+        }
         if (!_mappingCapturing) return;
         if (_captureMode == CaptureMode.MapTargetKey) return; // 键盘目标只接受键盘输入
         _pendingPad |= (int)buttons;
@@ -3756,6 +3801,8 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         _pendingMods = 0;
         if (_captureMode == CaptureMode.Mapping)
             MappingText.Text = GamepadService.Describe((GamepadButtons)_pendingPad);
+        else if (_captureMode == CaptureMode.MapSource)
+            GamepadMapPickHint.Text = $"已按下 {GamepadService.Describe((GamepadButtons)_pendingPad)}，松开确认";
     }
 
     /// <summary>MainWindow 在所有手柄键松开时通知：若已捕获到手柄键则结束捕获</summary>
@@ -3770,8 +3817,12 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     protected override void OnKeyDown(KeyRoutedEventArgs e)
     {
         if (!_mappingCapturing) { base.OnKeyDown(e); return; }
-        // 手柄目标模式只接受手柄输入，吞掉键盘事件避免误操作
-        if (_captureMode == CaptureMode.MapTargetPad) { e.Handled = true; return; }
+        if (_captureMode is CaptureMode.MapTargetPad or CaptureMode.MapSource)
+        {
+            if ((int)e.Key == 0x1B) CancelWidgetCapture();
+            e.Handled = true;
+            return;
+        }
         var vk = (int)e.Key;
         if (KeySendService.IsModifier(vk))
         {
@@ -3792,7 +3843,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     protected override void OnKeyUp(KeyRoutedEventArgs e)
     {
         if (!_mappingCapturing) { base.OnKeyUp(e); return; }
-        if (_captureMode == CaptureMode.MapTargetPad) { e.Handled = true; return; }
+        if (_captureMode is CaptureMode.MapTargetPad or CaptureMode.MapSource) { e.Handled = true; return; }
         var vk = (int)e.Key;
         if (KeySendService.IsModifier(vk)) { _liveMods &= ~KeySendService.ModFlag(vk); return; }
         if (_pendingKey == vk) EndMappingCapture(); // 主键抬起即定格（此时修饰键仍按住，组合已记录）
@@ -3804,6 +3855,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     {
         _gamepadMapDiagram.SetBrand(GamepadBrandProfiles.ResolveActive());
         _gamepadMapDiagram.Update(MapFor, _selectedMapSource);
+        RefreshWidgetRules();
         RefreshGamepadMapLayout();
         RefreshGamepadMapEditor();
         RebuildFormControls();
@@ -3812,7 +3864,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     private void RefreshGamepadMapLayout()
     {
         if (GamepadMapRow.Visibility == Visibility.Visible)
-            _gamepadMapDiagram.Arrange(GamepadMapFields.ActualWidth, MapFor);
+            _gamepadMapDiagram.Arrange(Math.Max(384, GamepadMapFields.ActualWidth - 18), MapFor);
     }
 
     /// <summary>刷新输出编辑面板：仅在选中某个手柄键后显示</summary>
@@ -3826,24 +3878,18 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         }
         GamepadMapEditor.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
         var m = MapFor(_selectedMapSource);
-        GamepadMapEditorTitle.Text = $"已选手柄键：{GamepadService.Describe(_selectedMapSource)}"
-            + (m is null ? "（尚未设置输出）" : $" → {GamepadMapDiagram.TargetTextOf(m)}");
-        GamepadMapKeyRadio.IsChecked = m is null || m.TargetKind == MappingTargetKind.Key;
-        GamepadMapMouseRadio.IsChecked = m?.TargetKind == MappingTargetKind.Mouse;
-        GamepadMapPadRadio.IsChecked = m?.TargetKind == MappingTargetKind.Pad;
-        GamepadMapCaptureButton.Content = m is null
-            ? "设置键盘键…"
-            : m.TargetKind switch
-            {
-                MappingTargetKind.Mouse => "切换鼠标键",
-                MappingTargetKind.Pad => "设置手柄键…",
-                _ => "设置键盘键…"
-            };
-        // 只有输出类型为键盘时才显示"显示键盘"（鼠标/手柄输出用不到键盘）
-        GamepadMapKeyboardButton.Visibility = m is null || m.TargetKind == MappingTargetKind.Key
-            ? Microsoft.UI.Xaml.Visibility.Visible
-            : Microsoft.UI.Xaml.Visibility.Collapsed;
-        GamepadMapDeleteButton.IsEnabled = m is not null;
+        GamepadMapEditorTitle.Content = WidgetRuleContent(_selectedMapSource, m);
+        HighlightQuickOutputs(m);
+        GamepadMapQuickKeys.Visibility = _widgetOutputKind == MappingTargetKind.Key ? Visibility.Visible : Visibility.Collapsed;
+        GamepadMapQuickMouse.Visibility = _widgetOutputKind == MappingTargetKind.Mouse ? Visibility.Visible : Visibility.Collapsed;
+        GamepadMapPadHint.Visibility = _widgetOutputKind == MappingTargetKind.Pad ? Visibility.Visible : Visibility.Collapsed;
+        GamepadMapCaptureButton.Visibility = _widgetOutputKind == MappingTargetKind.Mouse ? Visibility.Collapsed : Visibility.Visible;
+        GamepadMapKeyRadio.IsChecked = _widgetOutputKind == MappingTargetKind.Key;
+        GamepadMapMouseRadio.IsChecked = _widgetOutputKind == MappingTargetKind.Mouse;
+        GamepadMapPadRadio.IsChecked = _widgetOutputKind == MappingTargetKind.Pad;
+        GamepadMapCaptureButton.Content = _widgetOutputKind == MappingTargetKind.Pad ? "录入手柄键" : "录入键盘键";
+        GamepadMapKeyboardButton.Visibility = GamepadMapQuickKeys.Visibility;
+        GamepadMapDeleteButton.IsEnabled = GamepadMapDiagram.HasTarget(m);
         var isBack = GamepadService.IsSingleBackButton(_selectedMapSource);
         GamepadMapBackCalibPanel.Visibility = isBack ? Visibility.Visible : Visibility.Collapsed;
         if (isBack)
@@ -3879,8 +3925,10 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     /// <summary>选中手柄图上的某个键：展开其输出编辑面板（映射在首次设置输出时才真正创建）</summary>
     private void SelectGamepadMapSource(GamepadButtons btn)
     {
-        if (_calibratingBackButton != GamepadButtons.None) StopBackButtonCalibration();
+        CancelWidgetCapture();
+        _widgetClaw.Reset();
         _selectedMapSource = btn;
+        _widgetOutputKind = MapFor(btn)?.TargetKind ?? MappingTargetKind.Key;
         GamepadMapHintBox.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
         RefreshGamepadMapAll();
         var zone = _gamepadMapDiagram.Zones.FirstOrDefault(z => z.Button == btn);
@@ -3890,10 +3938,10 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             if (index >= 0) _formIndex = index;
             FocusForm(_formIndex);
         }
-        DispatcherQueue.TryEnqueue(() =>
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            if (_selectedMapSource == btn && GamepadMapEditor.Visibility == Visibility.Visible)
-                GamepadMapEditor.StartBringIntoView();
+            if (IsLoaded && _selectedMapSource == btn && GamepadMapEditor.Visibility == Visibility.Visible)
+                SelectionGlow.ScrollIntoView(FormScroll, GamepadMapEditor, topMargin: 44);
         });
     }
 
@@ -3905,34 +3953,37 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         var kind = ReferenceEquals(sender, GamepadMapMouseRadio) ? MappingTargetKind.Mouse
             : ReferenceEquals(sender, GamepadMapPadRadio) ? MappingTargetKind.Pad
             : MappingTargetKind.Key;
-        var m = EnsureMap();
-        if (m is not null) m.TargetKind = kind;
-        RefreshGamepadMapAll();
+        CancelWidgetCapture();
+        _widgetOutputKind = kind;
+        RefreshGamepadMapEditor();
+        RebuildFormControls();
     }
 
     private void OnGamepadMapCaptureClick(object sender, Microsoft.UI.Xaml.RoutedEventArgs e) => DoGamepadMapCapture();
 
     /// <summary>手柄映射编辑："显示键盘"→ 打开本程序的屏幕键盘（触屏点选目标键位用）</summary>
     private void OnGamepadMapKeyboardClick(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
-        => OnScreenKeyboard.ShowLast();
+    {
+        CancelWidgetCapture();
+        BeginWidgetKeyCapture(true);
+    }
 
-    /// <summary>设置/切换选中手柄键的输出：鼠标输出循环切换按键，键盘/手柄输出进入按键捕获</summary>
+    /// <summary>自定义键盘或手柄输出，鼠标键直接在快捷区选择。</summary>
     private void DoGamepadMapCapture()
     {
+        if (_mappingCapturing) { CancelWidgetCapture(); return; }
+        CancelWidgetCapture();
         var m = EnsureMap();
         if (m is null) return;
-        switch (m.TargetKind)
+        switch (_widgetOutputKind)
         {
             case MappingTargetKind.Mouse:
-                var pos = Array.IndexOf(MouseOrder, m.TargetMouse);
-                m.TargetMouse = MouseOrder[(pos + 1) % MouseOrder.Length]; // pos=-1 时取第一个
-                RefreshGamepadMapAll();
                 break;
             case MappingTargetKind.Pad:
                 StartCapture(CaptureMode.MapTargetPad, m);
                 break;
             default:
-                StartCapture(CaptureMode.MapTargetKey, m);
+                BeginWidgetKeyCapture(false);
                 break;
         }
     }
@@ -3942,9 +3993,11 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     /// <summary>删除选中手柄键的映射</summary>
     private void DoGamepadMapDelete()
     {
+        CancelWidgetCapture();
         var m = MapFor(_selectedMapSource);
         if (m is null) return;
         _pendingGamepadMappings?.Remove(m);
+        MarkDirty();
         RefreshGamepadMapAll();
     }
 
@@ -3958,6 +4011,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             RebuildFormControls();
             return;
         }
+        CancelWidgetCapture();
         StartBackButtonCalibration(_selectedMapSource);
     }
 
@@ -4027,6 +4081,8 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         CloseWidgetChoice(restoreFocus: false);
         SetCloudBackupActive(false);
         _optiCaptureUpdateCancellation?.Cancel();
+        if (_captureMode == CaptureMode.MapSource) App.Main?.SetBackButtonPreview(false);
+        if (_captureMode == CaptureMode.MapTargetKey) OnScreenKeyboard.SetKeyCaptureCallback(null);
         StopBackButtonCalibration();
         _mappingCapturing = false;
         _captureMapping = null;

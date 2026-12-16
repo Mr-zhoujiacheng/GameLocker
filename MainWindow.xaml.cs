@@ -1838,7 +1838,7 @@ public sealed partial class MainWindow : Window
         KeyboardHook.SuppressWinG = suppressGameBar;
         KeyboardHook.SetBackButtonTriggers(
             BackButtonInputService.GetActiveKeyboardTriggers(s.BackButtonSignals),
-            GamepadRemapService.ActiveBackButtons);
+            _previewBackButtons ? GamepadService.BackButtonMask : GamepadRemapService.ActiveBackButtons);
         GameBarSuppression.SetEnabled(suppressGameBar);
         SyncClawButton();
         SyncHandheldButtons();

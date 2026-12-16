@@ -168,7 +168,7 @@
                     </Grid>
                 </Button>
 
-                <!-- 开启 XBOX 大屏幕模式 -->
+                <!-- 全屏模式 -->
                 <Button x:Name="XboxBigScreenRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick" Background="{StaticResource LauncherPageCard}">
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
@@ -183,8 +183,8 @@
                             <FontIcon Glyph="&#xE7FC;" FontSize="16"/>
                         </Border>
                         <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="开启 XBOX 大屏幕模式" FontSize="15" FontWeight="SemiBold"/>
-                            <TextBlock x:Name="XboxBigScreenHint" Text="开启 PS5 风格游戏库与卡片大屏主页，并注册为 Xbox 全屏模式开机启动项" FontSize="11.5"
+                            <TextBlock Text="全屏模式" FontSize="15" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="XboxBigScreenHint" Text="全屏显示游戏库" FontSize="11.5"
                                        Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
                         </StackPanel>
                         <ToggleSwitch x:Name="XboxBigScreenToggle" Grid.Column="3" Style="{StaticResource CleanToggleStyle}"

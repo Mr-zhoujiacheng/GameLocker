@@ -87,6 +87,16 @@ public sealed partial class MainWindow
         ApplyCardCombo();
     }
 
+    private volatile bool _previewBackButtons;
+    internal bool IsMappingSourcePreview => _previewBackButtons;
+
+    internal void SetBackButtonPreview(bool enabled)
+    {
+        if (_previewBackButtons == enabled) return;
+        _previewBackButtons = enabled;
+        SyncBackButtonListeners();
+    }
+
     internal void SyncBackButtonListeners()
     {
         if (_exiting) return;
@@ -104,7 +114,7 @@ public sealed partial class MainWindow
         var needBackHid = BackButtonInputService.NeedsHidListener(
             settings.BackButtonSignals,
             HandheldButtonService.DetectedBrand,
-            GamepadRemapService.ActiveBackButtons != 0);
+            _previewBackButtons || GamepadRemapService.ActiveBackButtons != 0);
         var needHid = (!string.IsNullOrWhiteSpace(launcherId) && !HandheldButtonService.IsMsiClawButton(launcherId))
             || (!string.IsNullOrWhiteSpace(libraryId) && !HandheldButtonService.IsMsiClawButton(libraryId))
             || needBackHid;

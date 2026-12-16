@@ -867,8 +867,6 @@ public sealed partial class XboxBigScreenPage
             Width = AllGamesCardWidth,
             Height = AllGamesCardHeight,
             Margin = new Thickness(0, 0, AllGamesCardGapX, AllGamesCardGapY),
-            RenderTransformOrigin = new Point(0.5, 0.5),
-            RenderTransform = new CompositeTransform(),
             Content = coverBox
         };
         ToolTipService.SetToolTip(btn, game.DisplayName);

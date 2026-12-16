@@ -32,8 +32,8 @@ public enum GamepadButtons
     RightStickDown = 0x80000, // 右摇杆向下
     RightStickLeft = 0x100000,  // 右摇杆向左（阈值化，供系统小组件切换面板项用）
     RightStickRight = 0x200000, // 右摇杆向右
-    BackLeft = 0x400000,        // 左背键（ROG M2 / MSI M1 / GPD L4 / 一号本 M1 / 拯救者 Y1 / AYANEO LC / PC L4）
-    BackRight = 0x800000,       // 右背键（ROG M1 / MSI M2 / GPD R4 / 一号本 M2 / 拯救者 Y3 / AYANEO RC / PC R4）
+    BackLeft = 0x400000,        // 左背键（ROG M2 / MSI M2 / GPD L4 / 一号本 M1 / 拯救者 Y1 / AYANEO LC / PC L4）
+    BackRight = 0x800000,       // 右背键（ROG M1 / MSI M1 / GPD R4 / 一号本 M2 / 拯救者 Y3 / AYANEO RC / PC R4）
     BackLeft2 = 0x1000000,      // 左下背键（拯救者 Y2 / 精英手柄 L5）
     BackRight2 = 0x2000000,     // 右下背键（拯救者 M3 / 精英手柄 R5）
 }
@@ -68,7 +68,10 @@ public sealed class GamepadService : IDisposable
     private bool _disposed;
     private GamepadButtons _last;
     private volatile GamepadButtons _current;
-    private volatile GamepadButtons _externalHeld;
+    private GamepadButtons _externalHeld;
+    private GamepadButtons _polled;
+    private readonly Queue<GamepadButtons> _pendingStates = new();
+    private bool _dispatching;
     private readonly object _externalGate = new();
     private readonly Dictionary<GamepadButtons, long> _externalPulseVersion = [];
     private bool _hasGamepad;
@@ -292,7 +295,6 @@ public sealed class GamepadService : IDisposable
         }
 
         // 合并来自掌机背键 HID / 物理校准键的外部按住态（支持背键单按及与 XInput 键组合）
-        current |= _externalHeld;
         CommitState(current);
     }
 
@@ -302,17 +304,7 @@ public sealed class GamepadService : IDisposable
     /// </summary>
     internal void SetExternalButtonState(GamepadButtons button, bool down)
     {
-        if (button == GamepadButtons.None || _disposed) return;
-        GamepadButtons next;
-        lock (_externalGate)
-        {
-            var prevExternal = _externalHeld;
-            var nextExternal = down ? (prevExternal | button) : (prevExternal & ~button);
-            if (nextExternal == prevExternal) return;
-            _externalHeld = nextExternal;
-            next = (_current & ~BackButtonMask) | nextExternal;
-        }
-        CommitState(next);
+        if (button != GamepadButtons.None) CommitState(null, button, down);
     }
 
     /// <summary>
@@ -330,20 +322,59 @@ public sealed class GamepadService : IDisposable
         SetExternalButtonState(button, down: true);
         _ = Task.Delay(holdMs).ContinueWith(_ =>
         {
-            lock (_externalGate)
-            {
-                if (!_externalPulseVersion.TryGetValue(button, out var latest) || latest != ver) return;
-            }
-            SetExternalButtonState(button, down: false);
+            CommitState(null, button, down: false, pulse: ver);
         });
     }
 
-    private void CommitState(GamepadButtons current)
+    // XInput 轮询、键盘钩子和 HID 可能同时到达。锁内合并状态，锁外按顺序派发，
+    // 避免旧轮询覆盖刚按下的背键，或快速抬起时 ButtonUp 抢在 ButtonDown 前面。
+    private void CommitState(GamepadButtons? polled, GamepadButtons button = 0, bool down = false, long? pulse = null)
+    {
+        lock (_externalGate)
+        {
+            if (_disposed) return;
+            if (polled.HasValue) _polled = polled.Value;
+            else
+            {
+                if (pulse.HasValue && (!_externalPulseVersion.TryGetValue(button, out var version) || version != pulse)) return;
+                var next = down ? _externalHeld | button : _externalHeld & ~button;
+                if (_externalHeld == next) return;
+                _externalHeld = next;
+            }
+            _pendingStates.Enqueue(_polled | _externalHeld);
+            if (_dispatching) return;
+            _dispatching = true;
+        }
+        try
+        {
+            while (true)
+            {
+                GamepadButtons state;
+                lock (_externalGate)
+                {
+                    if (!_pendingStates.TryDequeue(out state))
+                    {
+                        _dispatching = false;
+                        return;
+                    }
+                }
+                DispatchState(state);
+            }
+        }
+        catch
+        {
+            lock (_externalGate) _dispatching = false;
+            throw;
+        }
+    }
+
+    private void DispatchState(GamepadButtons current)
     {
         GamepadButtons pressed, released;
         bool emitAllReleased;
         lock (_externalGate)
         {
+            if (_disposed) return;
             var last = _last;
             _current = current;
             released = last & ~current;
@@ -557,6 +588,10 @@ public sealed class GamepadService : IDisposable
             _disposed = true;
             _timer?.Dispose();
             _timer = null;
+        }
+        lock (_externalGate)
+        {
+            _pendingStates.Clear();
             heldBeforeDispose = _current;
             _current = GamepadButtons.None;
             _last = GamepadButtons.None;
@@ -568,7 +603,7 @@ public sealed class GamepadService : IDisposable
     /// <summary>组合键的界面描述（如 "LT+RT" 或 "左背键 M1"）</summary>
     public static string Describe(GamepadButtons combo) => Describe(combo, GamepadBrandProfiles.ResolveActive());
 
-    /// <summary>按指定掌机品牌生成按键描述（背键自动匹配各品牌命名，如 ROG M2/M1、MSI M1/M2、GPD L4/R4、拯救者 Y1/Y2/Y3/M3）</summary>
+    /// <summary>按指定掌机品牌生成按键描述（背键自动匹配各品牌命名，如 ROG M2/M1、MSI M2/M1、GPD L4/R4、拯救者 Y1/Y2/Y3/M3）</summary>
     internal static string Describe(GamepadButtons combo, GamepadDiagramBrand brand)
     {
         if (combo == GamepadButtons.None) return "未设置";

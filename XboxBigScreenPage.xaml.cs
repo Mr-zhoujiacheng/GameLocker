@@ -269,6 +269,7 @@ public sealed partial class XboxBigScreenPage : Page
         SetDetailExpanded(false, animate: false);
         UpdateFocusVisuals();
         Focus(FocusState.Programmatic);
+        DebugLog.Write($"[Xbox FSE] 大屏主页加载完成，游戏数={_allGames.Count}");
     }
 
     private double GetCollapsedDetailOffset()
@@ -1152,6 +1153,8 @@ public sealed partial class XboxBigScreenPage : Page
 
     private static void AnimateTileTransform(Button btn, double scale, double translateY, double opacity, bool animate)
     {
+        // WinUI 禁止在同一按钮上混用 RenderTransform 和 CenterPoint / Scale / Translation。
+        // 详情卡和全部游戏卡统一在这里设置缩放中心和位移。
         var state = TileTransformStates.GetOrCreateValue(btn);
         var unchanged = !double.IsNaN(state.Scale)
             && Math.Abs(state.Scale - scale) < 0.002

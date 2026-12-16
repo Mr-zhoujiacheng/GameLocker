@@ -58,22 +58,17 @@ public static class GamepadRemapService
     /// <summary>是否存在任一启用中的背键映射规则（用于按需启停掌机背键 HID / 键盘监听）</summary>
     internal static event Action? BackButtonDemandChanged;
 
-    internal static bool HasActiveBackButtonMappings
+    internal static GamepadButtons ActiveBackButtons
     {
         get
         {
-            if (GamepadService.HasBackButton(_library.Sources)) return true;
+            var sources = _library.Sources;
             lock (Gate)
             {
                 foreach (var item in Enabled.Values)
-                {
-                    foreach (var m in item.GamepadMappings)
-                    {
-                        if (GamepadService.HasBackButton(m.Source)) return true;
-                    }
-                }
+                    foreach (var m in item.GamepadMappings) sources |= m.Source;
             }
-            return false;
+            return sources & GamepadService.BackButtonMask;
         }
     }
 
@@ -180,6 +175,7 @@ public static class GamepadRemapService
         var current = App.Main?.Gamepad.Current ?? pressed;
         var launcherForeground = App.Main?.IsLauncherForeground == true;
         var blockExternal = IsLauncherBlockingExternalInjection();
+        var traceBack = DebugLog.Enabled && GamepadService.HasBackButton(pressed);
 
         List<(GamepadMapping Mapping, bool IsLibrary)> candidates = [];
         lock (Gate)
@@ -198,6 +194,7 @@ public static class GamepadRemapService
         // 启动器或侧边游戏卡包处于显示/接管手柄态时：不向背后游戏注入键鼠，仅处理启动器内部手柄目标
         if (blockExternal)
         {
+            if (traceBack) DebugLog.Write("[背键] 启动器或卡包正在接管输入，暂停向游戏发送键鼠");
             ReleaseAllHeld();
             if (!launcherForeground || candidates.Count == 0) return;
             foreach (var (m, _) in candidates)
@@ -217,6 +214,7 @@ public static class GamepadRemapService
         if ((pressed & library.Sources) != GamepadButtons.None)
         {
             var game = LaunchService.MatchUniqueLibraryGame(library.Games, window);
+            if (traceBack) DebugLog.Write($"[背键] 前台匹配游戏={game is not null} 游戏映射已启用={game is not null && library.ByGame.ContainsKey(game.Id)}");
             if (game is not null && library.ByGame.TryGetValue(game.Id, out var mappings))
             {
                 foreach (var mapping in mappings)
@@ -233,7 +231,11 @@ public static class GamepadRemapService
 
         // 过滤仅适用于前台应用的键鼠输出，并按组合键优先消除同次按下的子集单键误触
         candidates.RemoveAll(c => c.Mapping.TargetKind == MappingTargetKind.Pad);
-        if (candidates.Count == 0) return;
+        if (candidates.Count == 0)
+        {
+            if (traceBack) DebugLog.Write("[背键] 未命中可用的键鼠规则，请检查映射开关、组合键和前台游戏");
+            return;
+        }
 
         var resolved = candidates
             .Where(c => !candidates.Any(other => IsStrictSubset(c.Mapping.Source, other.Mapping.Source)))
@@ -248,6 +250,7 @@ public static class GamepadRemapService
             }
             if (isLibrary && mapping.TargetKind == MappingTargetKind.Mouse && !LaunchService.IsPointerOverWindowOfProcess(window))
                 continue;
+            if (traceBack) DebugLog.Write($"[背键] 派发 {mapping.TargetKind} 来源={(isLibrary ? "游戏" : "组件")}");
             PressOrTriggerExternal(mapping);
         }
     }

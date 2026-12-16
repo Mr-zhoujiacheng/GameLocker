@@ -549,6 +549,8 @@ public sealed partial class MainWindow : Window
             BringToForeground();
             HandheldButtons.EmitExternalButton(HandheldButtonService.MsiClawRightId);
         });
+        HandheldButtons.BackChanged += (id, button, down) =>
+            DispatcherQueue.TryEnqueue(() => OnHandheldBackChanged(id, button, down));
         HandheldButtons.ButtonPressed += id => DispatcherQueue.TryEnqueue(() => OnHandheldButtonPressed(id));
         SyncHandheldButtons();
         // 开始菜单模式：Win 键抬起 / 任务栏开始按钮点击 → 切换本启动器显隐
@@ -1836,7 +1838,7 @@ public sealed partial class MainWindow : Window
         KeyboardHook.SuppressWinG = suppressGameBar;
         KeyboardHook.SetBackButtonTriggers(
             BackButtonInputService.GetActiveKeyboardTriggers(s.BackButtonSignals),
-            swallowWhenActive: GamepadRemapService.HasActiveBackButtonMappings);
+            GamepadRemapService.ActiveBackButtons);
         GameBarSuppression.SetEnabled(suppressGameBar);
         SyncClawButton();
         SyncHandheldButtons();

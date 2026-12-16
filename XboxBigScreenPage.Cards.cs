@@ -123,8 +123,6 @@ public sealed partial class XboxBigScreenPage
             BorderThickness = new Thickness(1),
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Stretch,
-            RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5),
-            RenderTransform = new CompositeTransform(),
             IsTabStop = false,
             AllowFocusOnInteraction = false,
             Content = content
@@ -165,8 +163,6 @@ public sealed partial class XboxBigScreenPage
             BorderThickness = new Thickness(1),
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Stretch,
-            RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5),
-            RenderTransform = new CompositeTransform(),
             IsTabStop = false,
             AllowFocusOnInteraction = false,
             Content = content

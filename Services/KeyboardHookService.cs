@@ -161,14 +161,31 @@ public sealed class KeyboardHookService : IDisposable
     internal event Action<GamepadButtons, bool>? BackButtonStateChanged;
 
     private volatile BackButtonInputService.KeyTrigger[] _backKeyTriggers = [];
-    private volatile bool _swallowBackKeyTriggers;
+    private volatile GamepadButtons _activeBackButtons;
     private readonly Dictionary<int, (GamepadButtons Button, bool Swallowed)> _heldBackKeys = [];
-    private readonly Dictionary<int, GamepadButtons> _rawHeldBackKeys = [];
+    private readonly Dictionary<(nint Device, int Vk), GamepadButtons> _rawHeldBackKeys = [];
+    private readonly Dictionary<nint, string> _rawKeyDevices = [];
 
-    internal void SetBackButtonTriggers(BackButtonInputService.KeyTrigger[] triggers, bool swallowWhenActive)
+    private bool UseDeviceBackKeys => _activeBackButtons != 0 &&
+        HandheldButtonService.DetectedBrand is "MSI Claw" or "ROG" or "GPD" or "AYANEO";
+
+    private void ReleaseRawBackKeys(nint device = default)
+    {
+        foreach (var key in _rawHeldBackKeys.Keys.Where(k => device == 0 || k.Device == device).ToArray())
+        {
+            if (_rawHeldBackKeys.Remove(key, out var button) && !_heldBackKeys.ContainsKey(key.Vk))
+                BackButtonStateChanged?.Invoke(button, false);
+        }
+        if (device == 0) _rawKeyDevices.Clear();
+        else _rawKeyDevices.Remove(device);
+    }
+
+    internal void SetBackButtonTriggers(BackButtonInputService.KeyTrigger[] triggers, GamepadButtons activeButtons)
     {
         _backKeyTriggers = triggers ?? [];
-        _swallowBackKeyTriggers = swallowWhenActive;
+        if (_activeBackButtons != activeButtons)
+            DebugLog.Write($"[背键] 机型={HandheldButtonService.DetectedBrand} 启用={activeButtons} 键盘校准数={_backKeyTriggers.Length}");
+        _activeBackButtons = activeButtons;
         RefreshHotkeys();
     }
 
@@ -414,6 +431,12 @@ public sealed class KeyboardHookService : IDisposable
                 // 自己补发的 Win 事件直接放行，不能当成物理按键再次处理。
                 if (injected) return CallNextHookEx(_hook, nCode, wParam, lParam);
 
+                // 录制或暂停判定期间也要释放先前已按下的背键。
+                if (isUp && _heldBackKeys.Remove(vk, out var heldBack))
+                {
+                    BackButtonStateChanged?.Invoke(heldBack.Button, false);
+                    if (heldBack.Swallowed) return (IntPtr)1;
+                }
                 if (isUp ? _suppressedKeys.Remove(vk) : _suppressedKeys.Contains(vk)) return (IntPtr)1;
 
                 // 全局按键录制模式：直接抓取掌机模拟热键（含 Win+Ctrl+O / Win+G / F13-F24 / LaunchApp 等）并吞掉，避免系统抢先响应。
@@ -476,13 +499,6 @@ public sealed class KeyboardHookService : IDisposable
 
                 if (_suspended) return CallNextHookEx(_hook, nCode, wParam, lParam);
 
-                // 先处理物理背键校准键盘触发的抬起（无论修饰键是否已提前松开，保证干净释放）
-                if (isUp && _heldBackKeys.Remove(vk, out var heldBack))
-                {
-                    BackButtonStateChanged?.Invoke(heldBack.Button, false);
-                    if (heldBack.Swallowed) return (IntPtr)1;
-                }
-
                 // 先匹配呼出键（软件本体 / 游戏卡包），再补发系统组合键，避免 Win+G / Win+Ctrl+O 等呼出键泄漏给系统。
                 var currentMods = CurrentMods();
                 if (isDown && Key != 0 && vk == Key && currentMods == Mods)
@@ -508,7 +524,7 @@ public sealed class KeyboardHookService : IDisposable
                     {
                         if (trig.Vk == vk && trig.Mods == currentMods)
                         {
-                            var swallow = _swallowBackKeyTriggers;
+                            var swallow = (_activeBackButtons & trig.Button) != 0;
                             if (!_heldBackKeys.ContainsKey(vk))
                             {
                                 _heldBackKeys[vk] = (trig.Button, swallow);
@@ -644,14 +660,15 @@ public sealed class KeyboardHookService : IDisposable
         _libraryHotkeyRegistered = _libraryKey != 0 && (_libraryKey != _key || _libraryMods != _mods)
             && RegisterHotKey(_cover, HotkeyIdLibrary, ToWin32HotKeyMods(_libraryMods), (uint)_libraryKey);
 
-        var needRaw = _key != 0 || _libraryKey != 0 || _backKeyTriggers.Length > 0;
+        var needRaw = _key != 0 || _libraryKey != 0 || _backKeyTriggers.Length > 0 || UseDeviceBackKeys;
+        if (!UseDeviceBackKeys && _backKeyTriggers.Length == 0) ReleaseRawBackKeys();
         if (needRaw && !_rawKeyboardRegistered)
         {
             var dev = new RAWINPUTDEVICE
             {
                 usUsagePage = 0x01,
                 usUsage = 0x06, // Generic Desktop: Keyboard
-                dwFlags = RIDEV_INPUTSINK,
+                dwFlags = RIDEV_INPUTSINK | 0x2000, // RIDEV_DEVNOTIFY
                 hwndTarget = _cover
             };
             _rawKeyboardRegistered = RegisterRawInputDevices([dev], 1, (uint)Marshal.SizeOf<RAWINPUTDEVICE>());
@@ -666,6 +683,7 @@ public sealed class KeyboardHookService : IDisposable
     {
         if (!_rawKeyboardRegistered) return;
         _rawKeyboardRegistered = false;
+        ReleaseRawBackKeys();
         _rawDownMods.Clear();
         var dev = new RAWINPUTDEVICE
         {
@@ -704,7 +722,7 @@ public sealed class KeyboardHookService : IDisposable
             }
             if (isUp)
             {
-                if (_rawHeldBackKeys.Remove(vk, out var releasedBack) && !_heldBackKeys.ContainsKey(vk))
+                if (_rawHeldBackKeys.Remove((header.hDevice, vk), out var releasedBack) && !_heldBackKeys.ContainsKey(vk))
                     BackButtonStateChanged?.Invoke(releasedBack, false);
                 return;
             }
@@ -721,19 +739,40 @@ public sealed class KeyboardHookService : IDisposable
             mods |= CurrentMods();
 
             var backTriggers = _backKeyTriggers;
-            if (backTriggers.Length > 0 && !_heldBackKeys.ContainsKey(vk))
+            var sourceKey = (header.hDevice, vk);
+            var reserved = (vk == _key && mods == _mods) || (vk == _libraryKey && mods == _libraryMods);
+            if (!reserved && !_heldBackKeys.ContainsKey(vk) && !_rawHeldBackKeys.ContainsKey(sourceKey))
             {
                 foreach (var trig in backTriggers)
                 {
                     if (trig.Vk == vk && trig.Mods == mods)
                     {
-                        if (!_rawHeldBackKeys.ContainsKey(vk))
-                        {
-                            _rawHeldBackKeys[vk] = trig.Button;
-                            BackButtonStateChanged?.Invoke(trig.Button, true);
-                        }
+                        _rawHeldBackKeys[sourceKey] = trig.Button;
+                        BackButtonStateChanged?.Invoke(trig.Button, true);
                         break;
                     }
+                }
+            }
+
+            if (UseDeviceBackKeys && !reserved && header.hDevice != 0 &&
+                !_heldBackKeys.ContainsKey(vk) && !_rawHeldBackKeys.ContainsKey(sourceKey))
+            {
+                if (!_rawKeyDevices.TryGetValue(header.hDevice, out var path))
+                {
+                    path = HandheldBackReports.DevicePath(header.hDevice);
+                    _rawKeyDevices[header.hDevice] = path;
+                    if (HandheldBackReports.IsClawKeyboard(path))
+                        DebugLog.Write("[背键] 已收到 Claw 手柄键盘接口输入");
+                }
+                var brand = HandheldButtonService.DetectedBrand;
+                var physical = HandheldBackReports.FromKeyboard(brand, HandheldButtonService.Model,
+                    path, vk, mods, MsiBackProfile.Current);
+                var button = BackButtonInputService.AllowAutomatic(physical, SettingsService.Current.BackButtonSignals);
+                if ((button & _activeBackButtons) != 0)
+                {
+                    _rawHeldBackKeys[sourceKey] = button;
+                    DebugLog.Write($"[背键] {brand} 设备键盘 → {button}");
+                    BackButtonStateChanged?.Invoke(button, true);
                 }
             }
 
@@ -847,6 +886,9 @@ public sealed class KeyboardHookService : IDisposable
                         }
                     }
                 }
+                return IntPtr.Zero;
+            case 0x00FE: // WM_INPUT_DEVICE_CHANGE
+                if (wParam == 2) ReleaseRawBackKeys(lParam);
                 return IntPtr.Zero;
             case WM_INPUT:
                 HandleRawKeyboardInput(lParam);

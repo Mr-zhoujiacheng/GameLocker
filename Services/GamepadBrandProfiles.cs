@@ -9,7 +9,8 @@ public enum GamepadDiagramBrand
     Gpd,
     OneXPlayer,
     LegionGo,
-    Ayaneo
+    Ayaneo,
+    LegionGoS
 }
 
 /// <summary>图示上的单个交互热区定义（坐标基于各自品牌的逻辑画布尺寸）</summary>
@@ -143,7 +144,7 @@ internal static class GamepadBrandProfiles
                 viewX: 116, viewY: 76, menuX: 322, menuY: 76,
                 stickLeftCx: 64, stickLeftCy: 104, stickRightCx: 372, stickRightCy: 180,
                 dpadCx: 86, dpadCy: 174, abxyCx: 398, abxyCy: 104,
-                backLeftLabel: "M1", backRightLabel: "M2")),
+                backLeftLabel: "M2", backRightLabel: "M1")),
 
         [GamepadDiagramBrand.Gpd] = new(
             GamepadDiagramBrand.Gpd, "gpd", "GPD 掌机",
@@ -176,6 +177,16 @@ internal static class GamepadBrandProfiles
                 backLeftLabel: "Y1", backRightLabel: "Y3",
                 backLeft2Label: "Y2", backRight2Label: "M3")),
 
+        [GamepadDiagramBrand.LegionGoS] = new(
+            GamepadDiagramBrand.LegionGoS, "legions", "拯救者 Legion Go S",
+            "ms-appx:///Assets/gamepad-legion.png",
+            HandheldCanvasWidth, HandheldCanvasHeight, HandheldCanvasWidth, HandheldCanvasHeight, false,
+            BuildHandheldZones(
+                viewX: 152, viewY: 196, menuX: 286, menuY: 196,
+                stickLeftCx: 58, stickLeftCy: 102, stickRightCx: 376, stickRightCy: 178,
+                dpadCx: 76, dpadCy: 174, abxyCx: 400, abxyCy: 104,
+                backLeftLabel: "Y1", backRightLabel: "Y2")),
+
         [GamepadDiagramBrand.Ayaneo] = new(
             GamepadDiagramBrand.Ayaneo, "ayaneo", "AYANEO 掌机",
             "ms-appx:///Assets/gamepad-ayaneo.png",
@@ -198,6 +209,7 @@ internal static class GamepadBrandProfiles
         "GPD" => GamepadDiagramBrand.Gpd,
         "一号本" => GamepadDiagramBrand.OneXPlayer,
         "拯救者" => GamepadDiagramBrand.LegionGo,
+        "拯救者 Go S" => GamepadDiagramBrand.LegionGoS,
         "AYANEO" => GamepadDiagramBrand.Ayaneo,
         _ => GamepadDiagramBrand.GenericPc
     };
@@ -212,6 +224,7 @@ internal static class GamepadBrandProfiles
             "gpd" => GamepadDiagramBrand.Gpd,
             "onex" => GamepadDiagramBrand.OneXPlayer,
             "legion" => GamepadDiagramBrand.LegionGo,
+            "legions" => GamepadDiagramBrand.LegionGoS,
             "ayaneo" => GamepadDiagramBrand.Ayaneo,
             _ => FromDetectedBrand(detectedBrand)
         };
@@ -227,8 +240,8 @@ internal static class GamepadBrandProfiles
         (GamepadDiagramBrand.Rog, GamepadButtons.BackLeft2) => "M3",
         (GamepadDiagramBrand.Rog, GamepadButtons.BackRight2) => "M4",
 
-        (GamepadDiagramBrand.MsiClaw, GamepadButtons.BackLeft) => "M1",
-        (GamepadDiagramBrand.MsiClaw, GamepadButtons.BackRight) => "M2",
+        (GamepadDiagramBrand.MsiClaw, GamepadButtons.BackLeft) => "M2",
+        (GamepadDiagramBrand.MsiClaw, GamepadButtons.BackRight) => "M1",
         (GamepadDiagramBrand.MsiClaw, GamepadButtons.BackLeft2) => "M3",
         (GamepadDiagramBrand.MsiClaw, GamepadButtons.BackRight2) => "M4",
 
@@ -237,6 +250,8 @@ internal static class GamepadBrandProfiles
         (GamepadDiagramBrand.OneXPlayer, GamepadButtons.BackLeft2) => "M3",
         (GamepadDiagramBrand.OneXPlayer, GamepadButtons.BackRight2) => "M4",
 
+        (GamepadDiagramBrand.LegionGoS, GamepadButtons.BackLeft) => "Y1",
+        (GamepadDiagramBrand.LegionGoS, GamepadButtons.BackRight) => "Y2",
         (GamepadDiagramBrand.LegionGo, GamepadButtons.BackLeft) => "Y1",
         (GamepadDiagramBrand.LegionGo, GamepadButtons.BackLeft2) => "Y2",
         (GamepadDiagramBrand.LegionGo, GamepadButtons.BackRight) => "Y3",

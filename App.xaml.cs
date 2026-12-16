@@ -483,6 +483,10 @@ public partial class App : Application
     {
         try
         {
+            // 导出的运行日志不包含 crash.log；仅同步本次记录期间的大屏异常，避免带出历史日志。
+            if (DebugLog.Enabled && ex?.StackTrace?.Contains("GameLocker.XboxBigScreen", StringComparison.Ordinal) == true)
+                DebugLog.Write($"[Xbox FSE] {source} 0x{ex.HResult:X8}\n{ex}");
+
             var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GameLocker");
             Directory.CreateDirectory(dir);
             File.AppendAllText(Path.Combine(dir, "crash.log"),

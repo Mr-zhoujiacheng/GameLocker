@@ -90,7 +90,6 @@ public sealed partial class MainWindow
     internal void SyncBackButtonListeners()
     {
         if (_exiting) return;
-        SyncHandheldButtons();
         SyncKeyboardHook();
     }
 
@@ -104,8 +103,8 @@ public sealed partial class MainWindow
         var backHidIds = BackButtonInputService.GetRequiredHidIds(settings.BackButtonSignals);
         var needBackHid = BackButtonInputService.NeedsHidListener(
             settings.BackButtonSignals,
-            HandheldButtonService.DetectedBrand == "ROG",
-            GamepadRemapService.HasActiveBackButtonMappings);
+            HandheldButtonService.DetectedBrand,
+            GamepadRemapService.ActiveBackButtons != 0);
         var needHid = (!string.IsNullOrWhiteSpace(launcherId) && !HandheldButtonService.IsMsiClawButton(launcherId))
             || (!string.IsNullOrWhiteSpace(libraryId) && !HandheldButtonService.IsMsiClawButton(libraryId))
             || needBackHid;
@@ -115,6 +114,31 @@ public sealed partial class MainWindow
         var boundIds = new List<string>(2 + backHidIds.Length) { launcherId, libraryId };
         boundIds.AddRange(backHidIds);
         HandheldButtons.Sync(needHid, needMsiWmi, boundIds);
+    }
+
+    private readonly Dictionary<string, GamepadButtons> _heldHidBackButtons = new();
+
+    private void OnHandheldBackChanged(string id, GamepadButtons physical, bool down)
+    {
+        if (_exiting) return;
+        if (!down)
+        {
+            // 校准或设置可能在按住期间改变，必须释放按下时实际路由的键。
+            if (_heldHidBackButtons.Remove(id, out var held)) Gamepad.SetExternalButtonState(held, false);
+            return;
+        }
+        var s = SettingsService.Current;
+        var libraryId = s.GameLibraryEnabled || s.XboxBigScreenMode ? s.EffectiveGameLibraryHandheldButton : "";
+        if (string.Equals(id, s.LauncherHandheldButton, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(id, libraryId, StringComparison.OrdinalIgnoreCase))
+        {
+            OnHandheldButtonPressed(id);
+            return;
+        }
+        var button = BackButtonInputService.ResolveHidButton(id, s.BackButtonSignals, physical);
+        if (button == GamepadButtons.None || !_heldHidBackButtons.TryAdd(id, button)) return;
+        DebugLog.Write($"[背键] HID {id} → {button}");
+        Gamepad.SetExternalButtonState(button, true);
     }
 
     private void OnHandheldButtonPressed(string id)
@@ -131,7 +155,7 @@ public sealed partial class MainWindow
             var backButton = BackButtonInputService.ResolveHidButton(
                 id,
                 settings.BackButtonSignals,
-                HandheldButtonService.DetectedBrand == "ROG",
+                GamepadButtons.None,
                 settings.LauncherHandheldButton,
                 libraryId);
             if (backButton != GamepadButtons.None)

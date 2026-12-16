@@ -50,14 +50,20 @@ internal sealed class HandheldButtonService : IDisposable
         0x00E2, 0x00E9, 0x00EA // Mute / Volume Up / Volume Down
     ];
 
+    internal static readonly string Model = ReadModel();
     internal static readonly string DetectedBrand = DetectBrand();
+
+    private static string ReadModel()
+    {
+        try { return Registry.GetValue(@"HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\BIOS", "SystemProductName", "") as string ?? ""; }
+        catch { return ""; }
+    }
     internal static readonly bool IsMsiClawHardware = DetectedBrand == "MSI Claw";
 
     private readonly object _gate = new();
     private readonly Dictionary<string, long> _debounce = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<nint, DeviceState> _devices = [];
     private readonly HashSet<(uint Vid, uint Pid, ushort Page)> _boundEndpoints = [];
-    private readonly HashSet<string> _boundIds = new(StringComparer.OrdinalIgnoreCase);
     private volatile bool _running;
     private volatile bool _disposed;
     private volatile bool _wantsActive;
@@ -71,6 +77,9 @@ internal sealed class HandheldButtonService : IDisposable
     private CancellationTokenSource? _msiWmiCts;
 
     internal event Action<string>? ButtonPressed;
+    internal event Action<string, GamepadButtons, bool>? BackChanged;
+    private CancellationTokenSource? _profileRead;
+    private nint _profileDevice;
 
     private sealed class DeviceState
     {
@@ -78,6 +87,8 @@ internal sealed class HandheldButtonService : IDisposable
         public uint ProductId;
         public ushort UsagePage;
         public ushort Usage;
+        public HandheldBackReports.Protocol Protocol;
+        public GamepadButtons Held;
         public byte[]? LastPayload;
         public long WindowStartMs;
         public int WindowCount;
@@ -135,8 +146,8 @@ internal sealed class HandheldButtonService : IDisposable
                 {
                     0x0038 => "ROG 奥创键",
                     0x00A6 => "ROG 控制中心键",
-                    0x00A5 => "ROG M1 键",
-                    0x00A4 => "ROG M2 键",
+                    0x00A5 => "ROG 专用键 0xA5",
+                    0x00A4 => "ROG 专用键 0xA4",
                     _ => $"ROG 专用键 0x{code:X2}"
                 };
             }
@@ -174,15 +185,17 @@ internal sealed class HandheldButtonService : IDisposable
         var p = Compact(model);
         var b = Compact(board);
         var all = m + " " + p + " " + b;
-        if ((m.StartsWith("MICROSTAR", StringComparison.Ordinal) || m == "MSI") && (p.Contains("CLAW") || b is "MS1T41" or "MS1T42" or "MS1T52"))
+        if ((m.StartsWith("MICROSTAR", StringComparison.Ordinal) || m == "MSI") && (p.Contains("CLAW") || b is "MS1T41" or "MS1T42" or "MS1T52" or "MS1T8K" or "MS1T91"))
             return "MSI Claw";
-        if ((m.Contains("ASUS") || p.Contains("ROG")) && (p.Contains("ALLY") || p.Contains("RC71L") || p.Contains("RC72L") || p.Contains("FLOW")))
+        if ((m.Contains("ASUS") || p.Contains("ROG")) && (p.Contains("ALLY") || p.Contains("RC71L") || p.Contains("RC72L") || p.Contains("RC73")))
             return "ROG";
         if (m.Contains("GPD") || p.StartsWith("G161") || p.StartsWith("G162"))
             return "GPD";
         if (all.Contains("ONEXPLAYER") || all.Contains("ONENETBOOK") || all.Contains("ONEXFLY"))
             return "一号本";
-        if (m.Contains("LENOVO") && p.Contains("LEGION"))
+        if (m.Contains("LENOVO") && (p.Contains("LEGIONGOS") || p is "83L3" or "83N6" or "83Q2" or "83Q3"))
+            return "拯救者 Go S";
+        if (m.Contains("LENOVO") && (p.Contains("LEGIONGO") || p is "83E1" or "83N0" or "83N1"))
             return "拯救者";
         if (all.Contains("AYANEO"))
             return "AYANEO";
@@ -210,14 +223,12 @@ internal sealed class HandheldButtonService : IDisposable
         {
             _wantsActive = needHid;
             _wantsMsiWmi = needMsiWmi;
-            _boundIds.Clear();
             _boundEndpoints.Clear();
             if (boundIds is not null)
             {
                 foreach (var id in boundIds)
                 {
                     if (string.IsNullOrWhiteSpace(id)) continue;
-                    _boundIds.Add(id);
                     if (TryParseHidId(id, out var vid, out var pid, out var page, out _))
                         _boundEndpoints.Add((vid, pid, page));
                 }
@@ -263,7 +274,7 @@ internal sealed class HandheldButtonService : IDisposable
         var runHid = !_disposed && (_wantsActive || capturing);
         var runMsi = !_disposed && IsMsiClawHardware && (_wantsMsiWmi || capturing);
 
-        if (runHid && !_running)
+        if (runHid && !_running && _hidThread is null)
         {
             _running = true;
             _hidThread = new Thread(HidThreadProc) { IsBackground = true, Name = "GameLocker.HandheldHid" };
@@ -332,6 +343,8 @@ internal sealed class HandheldButtonService : IDisposable
                 DestroyWindow(_hwnd);
                 _hwnd = IntPtr.Zero;
                 UnregisterClass(_className, hInst);
+                foreach (var dev in _devices.Values) UpdateHeld(dev, 0);
+                StopProfileRead();
                 lock (_gate) _devices.Clear();
             }
         }
@@ -341,8 +354,15 @@ internal sealed class HandheldButtonService : IDisposable
         }
         finally
         {
-            _hidThreadId = 0;
-            _running = false;
+            lock (_gate)
+            {
+                // 校准结束后立即保存会重新请求监听，必须等旧窗口注销后才能重建。
+                bool restart = !_running && !_disposed && (_wantsActive || _captureCallback is not null);
+                _hidThreadId = 0;
+                _running = false;
+                _hidThread = null;
+                if (restart) UpdateWorkersLocked();
+            }
         }
     }
 
@@ -352,6 +372,7 @@ internal sealed class HandheldButtonService : IDisposable
         {
             (PageConsumer, UsageConsumerControl)
         };
+        if (IsMsiClawHardware) targets.Add((0xFFA0, 1)); // 仅用于监听手柄重新枚举
         if (DetectedBrand == "ROG")
         {
             targets.Add((PageAsusVendor, 0x0076));
@@ -375,10 +396,16 @@ internal sealed class HandheldButtonService : IDisposable
                             if (entry.dwType != RIM_TYPEHID) continue;
                             if (!TryReadHidDeviceInfo(entry.hDevice, out var vid, out var pid, out var page, out var usage))
                                 continue;
-                            if (page >= 0xFF00 && HandheldVendorIds.Contains(vid))
+                            if (IsMsiClawHardware && IsMsiVendorHidNoise(vid, page))
                             {
-                                // MSI Claw 的左/右键是固件 WMI 事件（MSI_Event），其 0x0DB0/0x1462 厂商 HID 通道均为手柄/EC/灯效遥测，绝不注册以免录制误触。
-                                if (IsMsiClawHardware && IsMsiVendorHidNoise(vid, page)) continue;
+                                if (vid == 0x0DB0 && pid == 0x1901 && page == 0xFFA0 && usage == 1)
+                                    ProbeClawProfile(entry.hDevice);
+                                continue;
+                            }
+                            var protocol = IdentifyBackInterface(entry.hDevice, vid, pid, page);
+                            if ((page >= 0xFF00 && HandheldVendorIds.Contains(vid)) ||
+                                (protocol != HandheldBackReports.Protocol.Unknown && page == 1 && usage is 4 or 5))
+                            {
                                 targets.Add((page, usage));
                                 lock (_gate)
                                 {
@@ -387,8 +414,11 @@ internal sealed class HandheldButtonService : IDisposable
                                         VendorId = vid,
                                         ProductId = pid,
                                         UsagePage = page,
-                                        Usage = usage
+                                        Usage = usage,
+                                        Protocol = protocol
                                     };
+                                    if (protocol != HandheldBackReports.Protocol.Unknown)
+                                        DebugLog.Write($"[背键] HID {vid:X4}:{pid:X4} 页={page:X4} 协议={protocol}");
                                 }
                             }
                         }
@@ -406,7 +436,7 @@ internal sealed class HandheldButtonService : IDisposable
             {
                 usUsagePage = page,
                 usUsage = usage,
-                dwFlags = RIDEV_INPUTSINK,
+                dwFlags = RIDEV_INPUTSINK | 0x2000, // RIDEV_DEVNOTIFY
                 hwndTarget = hwnd
             };
             if (RegisterRawInputDevices([dev], 1, (uint)Marshal.SizeOf<RAWINPUTDEVICE>()))
@@ -430,6 +460,17 @@ internal sealed class HandheldButtonService : IDisposable
 
     private nint HidWndProc(nint hwnd, uint msg, nint wParam, nint lParam)
     {
+        if (msg == 0x00FE && wParam == 1 && IsMsiClawHardware &&
+            TryReadHidDeviceInfo(lParam, out var vid, out var pid, out var page, out var usage) &&
+            vid == 0x0DB0 && pid == 0x1901 && page == 0xFFA0 && usage == 1)
+            ProbeClawProfile(lParam);
+        if (msg == 0x00FE && wParam == 2) // WM_INPUT_DEVICE_CHANGE / GIDC_REMOVAL
+        {
+            if (_profileDevice == lParam) StopProfileRead();
+            DeviceState? removed;
+            lock (_gate) _devices.Remove(lParam, out removed);
+            if (removed is not null) UpdateHeld(removed, 0);
+        }
         if (msg == WM_INPUT && _running)
         {
             try { HandleRawInput(lParam); }
@@ -454,7 +495,7 @@ internal sealed class HandheldButtonService : IDisposable
 
             var dwSizeHid = Marshal.ReadInt32(buf, (int)headerSize);
             var dwCount = Marshal.ReadInt32(buf, (int)headerSize + 4);
-            if (dwSizeHid <= 0 || dwSizeHid > 64 || dwCount <= 0) return;
+            if (dwSizeHid <= 0 || dwSizeHid > 65 || dwCount <= 0) return;
             var dataOffset = (int)headerSize + 8;
             if (dataOffset + dwSizeHid > (int)size) return;
 
@@ -467,13 +508,26 @@ internal sealed class HandheldButtonService : IDisposable
                 {
                     if (!TryReadHidDeviceInfo(header.hDevice, out var vid, out var pid, out var page, out var usage))
                         return;
-                    state = new DeviceState { VendorId = vid, ProductId = pid, UsagePage = page, Usage = usage };
+                    state = new DeviceState { VendorId = vid, ProductId = pid, UsagePage = page, Usage = usage, Protocol = IdentifyBackInterface(header.hDevice, vid, pid, page) };
                     _devices[header.hDevice] = state;
                 }
                 isBoundEndpoint = _boundEndpoints.Contains((state.VendorId, state.ProductId, state.UsagePage));
                 isCapturing = _captureCallback is not null;
             }
 
+            if (IsMsiClawHardware && IsMsiVendorHidNoise(state.VendorId, state.UsagePage)) return;
+            if (state.Protocol != HandheldBackReports.Protocol.Unknown)
+            {
+                // 连续状态帧中包含摇杆和传感器数据，不能走通用降噪和 300 ms 呼出键去抖。
+                var data = new byte[dwSizeHid];
+                var count = Math.Min(dwCount, ((int)size - dataOffset) / dwSizeHid);
+                for (int r = 0; r < count; r++)
+                {
+                    Marshal.Copy(buf + dataOffset + r * dwSizeHid, data, 0, dwSizeHid);
+                    UpdateHeld(state, HandheldBackReports.Decode(state.Protocol, data, state.Held));
+                }
+                return;
+            }
             if (!isBoundEndpoint && state.Noisy) return;
             var now = Environment.TickCount64;
             if (!isBoundEndpoint && state.UsagePage != PageAsusVendor && state.UsagePage != PageConsumer)
@@ -506,14 +560,81 @@ internal sealed class HandheldButtonService : IDisposable
     }
 
     /// <summary>从原始 HID 报告解析掌机专用按键 ID；松开/空闲/常规媒体键/遥测稳态包返回 null。</summary>
+    private static HandheldBackReports.Protocol IdentifyBackInterface(nint device, uint vid, uint pid, ushort page)
+    {
+        var protocol = HandheldBackReports.Identify(vid, pid, page, Model);
+        // Go S 的 IMU 与按键共用 VID/PID，只有接口 06 的 32 字节报告是手柄状态。
+        if (protocol == HandheldBackReports.Protocol.LegionS
+            && !HandheldBackReports.DevicePath(device).Contains("&MI_06", StringComparison.OrdinalIgnoreCase))
+            return HandheldBackReports.Protocol.Unknown;
+        return protocol;
+    }
+
+    private void StopProfileRead()
+    {
+        lock (_gate)
+        {
+            _profileRead?.Cancel();
+            _profileRead?.Dispose();
+            _profileRead = null;
+            _profileDevice = 0;
+            MsiBackProfile.Current = null;
+        }
+    }
+
+    private void ProbeClawProfile(nint device)
+    {
+        var info = new RID_DEVICE_INFO { cbSize = (uint)Marshal.SizeOf<RID_DEVICE_INFO>() };
+        var size = info.cbSize;
+        if (_profileRead is not null || GetRawInputDeviceInfo(device, RIDI_DEVICEINFO, ref info, ref size) == uint.MaxValue) return;
+        var path = HandheldBackReports.DevicePath(device);
+        var firmware = info.hid.dwVersionNumber;
+        DebugLog.Write($"[背键] Claw 0DB0:1901 固件={firmware:X4} 可查询={MsiBackProfile.HasKnownLayout(firmware)}");
+        _profileDevice = device;
+        _profileRead = new CancellationTokenSource();
+        var token = _profileRead.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var profile = await MsiBackProfile.ReadAsync(path, firmware, token);
+                lock (_gate)
+                    if (!token.IsCancellationRequested) MsiBackProfile.Current = profile;
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                DebugLog.Write($"[背键] Claw 配置查询未完成，保留键盘识别和校准：{ex.GetType().Name} 0x{ex.HResult:X8}");
+            }
+            catch (Exception) when (token.IsCancellationRequested) { }
+        });
+    }
+
+    private void UpdateHeld(DeviceState state, GamepadButtons next)
+    {
+        var changes = state.Held ^ next;
+        if (changes == 0) return;
+        state.Held = next;
+        foreach (var button in BackButtonInputService.AllBackButtons)
+        {
+            if ((button & changes) == 0) continue;
+            var down = (button & next) != 0;
+            var id = FormatHidId(state.VendorId, state.ProductId, state.UsagePage,
+                (ushort)(0xF000 + Array.IndexOf(BackButtonInputService.AllBackButtons, button)));
+            Action<string>? capture;
+            lock (_gate) capture = _captureCallback;
+            if (down && capture is not null) capture(id);
+            else BackChanged?.Invoke(id, button, down);
+        }
+    }
+
     internal static string? ParseHidReport(uint vid, uint pid, ushort usagePage, byte[] report, byte[]? previous, bool isMsiClawHardware = false)
     {
         if (report.Length == 0) return null;
 
-        // 0) MSI Claw 硬件上的 0x0DB0/0x1462 厂商 HID 通道为手柄/灯效/EC 遥测，真正按键走 WMI MSI_Event，直接屏蔽防止误录假键。
+        // Claw 前键走 WMI，背键走独立的键盘接口，配置通道回包不能拿来录制。
         if (isMsiClawHardware && IsMsiVendorHidNoise(vid, usagePage)) return null;
 
-        // 1) ASUS ROG Ally / Ally X 专用 HID 通道（0xFF31）：报告头 0x5A + 按键码（0x38 AC / 0xA6 CC / 0xA5 M1 / 0xA4 M2）
+        // 1) ASUS ROG Ally / Ally X 专用 HID 通道（0xFF31）：报告头 0x5A + 按键码（0x38 AC / 0xA6 CC / 0xA5、0xA4 只供显式校准）
         if (vid == VidAsus && usagePage == PageAsusVendor)
         {
             byte code = 0;

@@ -349,7 +349,8 @@ foreach (var brand in Enum.GetValues<GamepadDiagramBrand>())
 }
 Check(GamepadBrandProfiles.BackButtonShortLabel(GamepadDiagramBrand.Rog, GamepadButtons.BackLeft) == "M2"
     && GamepadBrandProfiles.BackButtonShortLabel(GamepadDiagramBrand.Rog, GamepadButtons.BackRight) == "M1"
-    && GamepadBrandProfiles.BackButtonShortLabel(GamepadDiagramBrand.MsiClaw, GamepadButtons.BackLeft) == "M1"
+    && GamepadBrandProfiles.BackButtonShortLabel(GamepadDiagramBrand.MsiClaw, GamepadButtons.BackLeft) == "M2"
+    && GamepadBrandProfiles.BackButtonShortLabel(GamepadDiagramBrand.MsiClaw, GamepadButtons.BackRight) == "M1"
     && GamepadBrandProfiles.BackButtonShortLabel(GamepadDiagramBrand.Gpd, GamepadButtons.BackLeft) == "L4"
     && GamepadBrandProfiles.BackButtonShortLabel(GamepadDiagramBrand.LegionGo, GamepadButtons.BackLeft2) == "Y2"
     && GamepadBrandProfiles.BackButtonShortLabel(GamepadDiagramBrand.LegionGo, GamepadButtons.BackRight2) == "M3"
@@ -359,23 +360,25 @@ Check(GamepadBrandProfiles.BackButtonShortLabel(GamepadDiagramBrand.Rog, Gamepad
 // 背键物理硬件信号解析与优先级校验
 var rogM2Hid = HandheldButtonService.FormatHidId(0x0B05, 0x1ABE, 0xFF31, 0x00A4);
 var rogM1Hid = HandheldButtonService.FormatHidId(0x0B05, 0x1ABE, 0xFF31, 0x00A5);
-Check(BackButtonInputService.ResolveHidButton(rogM2Hid, null, isRogHardware: true) == GamepadButtons.BackLeft
-    && BackButtonInputService.ResolveHidButton(rogM1Hid, null, isRogHardware: true) == GamepadButtons.BackRight,
-    "ROG Ally M2/M1 HID buttons auto-resolve to BackLeft/BackRight");
-Check(BackButtonInputService.ResolveHidButton(rogM1Hid, null, isRogHardware: true, reservedLibraryId: rogM1Hid) == GamepadButtons.None,
+Check(BackButtonInputService.ResolveHidButton(rogM2Hid, null, GamepadButtons.None) == GamepadButtons.None
+    && BackButtonInputService.ResolveHidButton(rogM1Hid, null, GamepadButtons.None) == GamepadButtons.None,
+    "ROG mode events do not automatically fire paddles");
+Check(BackButtonInputService.ResolveHidButton(rogM1Hid, null, GamepadButtons.BackRight, reservedLibraryId: rogM1Hid) == GamepadButtons.None,
     "summon hotkey reservation takes priority over built-in back button mapping");
 var customSignals = new Dictionary<string, string>
 {
     ["BackLeft"] = "hid:2F24:0135:FF00:0101",
     ["BackRight"] = BackButtonInputService.FormatKeySignal(0x7C, 0) // F13
 };
-Check(BackButtonInputService.ResolveHidButton("hid:2F24:0135:FF00:0101", customSignals, isRogHardware: false) == GamepadButtons.BackLeft,
+Check(BackButtonInputService.ResolveHidButton("hid:2F24:0135:FF00:0101", customSignals, GamepadButtons.None) == GamepadButtons.BackLeft,
     "calibrated HID signal resolves to configured back button");
 var keyTriggers = BackButtonInputService.GetActiveKeyboardTriggers(customSignals);
 Check(keyTriggers.Length == 1 && keyTriggers[0].Button == GamepadButtons.BackRight && keyTriggers[0].Vk == 0x7C && keyTriggers[0].Mods == 0,
     "calibrated keyboard back button signal parses into active keyboard trigger");
 Check(BackButtonInputService.GetRequiredHidIds(customSignals).SequenceEqual(["hid:2F24:0135:FF00:0101"]),
     "required HID listener list extracts only HID back button signals");
+
+BackReportTests.Run(Check);
 
 internal sealed class FakeGameBarRegistryStore : GameBarSuppression.IRegistryStore
 {
@@ -444,17 +447,9 @@ namespace GameLocker
 
 namespace GameLocker.Services
 {
-    [Flags]
-    public enum GamepadButtons
+    internal static class GameLibrarySummonSettings
     {
-        None = 0,
-        DPadUp = 0x0001, DPadDown = 0x0002, DPadLeft = 0x0004, DPadRight = 0x0008,
-        Menu = 0x0010, View = 0x0020, LeftThumb = 0x0040, RightThumb = 0x0080,
-        LeftShoulder = 0x0100, RightShoulder = 0x0200, Guide = 0x0400,
-        A = 0x1000, B = 0x2000, X = 0x4000, Y = 0x8000,
-        LeftTrigger = 0x10000, RightTrigger = 0x20000,
-        RightStickUp = 0x40000, RightStickDown = 0x80000, RightStickLeft = 0x100000, RightStickRight = 0x200000,
-        BackLeft = 0x400000, BackRight = 0x800000, BackLeft2 = 0x1000000, BackRight2 = 0x2000000
+        internal static bool GamepadConflict(params GamepadButtons[] combos) => false;
     }
 
     internal sealed class SettingsService
@@ -467,6 +462,7 @@ namespace GameLocker.Services
 
     internal static class KeySendService
     {
+        internal const int ModCtrl = 1, ModWin = 8;
         internal static int ModFlag(int vk) => 0;
         internal static string Describe(int vk, int mods) => $"VK 0x{vk:X2}";
     }

@@ -311,7 +311,7 @@ public static class KeySendService
     public static void SendKeyState(int vk, bool down)
     {
         if (vk <= 0 || vk >= 0xFF) return;
-        SendOne(vk, up: !down, ext: IsExtended(vk));
+        SendKeyOnly(vk, up: !down, WindowFocusService.InjectMarker);
     }
 
     /// <summary>获取修饰键标志对应的标准虚拟键码序列。</summary>

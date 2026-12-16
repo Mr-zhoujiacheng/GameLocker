@@ -4,7 +4,7 @@ namespace GameLocker.Services;
 
 /// <summary>
 /// 掌机与手柄物理背键信号管理与路由：
-/// - 支持内置免配置识别（如 ROG Ally / Ally X 的 ASUS 0xFF31 HID 通道 M2=0xA4 / M1=0xA5）；
+/// - 按设备识别连续 HID 报告和固件键盘输出；
 /// - 支持所有品牌（MSI Claw / GPD / 一号本 / 拯救者 / AYANEO / 精英手柄）通过“校准物理背键”绑定
 ///   Raw Input HID 信号（hid:VVVV:PPPP:UUUU:CCCC）或固件映射的键盘键（key:VK:MODS）；
 /// - 统一将物理背键按下/松开转成 GamepadButtons.BackLeft / BackRight / BackLeft2 / BackRight2，
@@ -13,11 +13,6 @@ namespace GameLocker.Services;
 internal static class BackButtonInputService
 {
     internal readonly record struct KeyTrigger(GamepadButtons Button, int Vk, int Mods);
-
-    private const uint VidAsus = 0x0B05;
-    private const ushort PageAsusVendor = 0xFF31;
-    private const ushort CodeRogM2 = 0x00A4;
-    private const ushort CodeRogM1 = 0x00A5;
 
     internal static readonly GamepadButtons[] AllBackButtons =
     [
@@ -117,12 +112,18 @@ internal static class BackButtonInputService
                 return $"已校准：{KeySendService.Describe(vk, mods)}";
             return $"已校准：{HandheldButtonService.Describe(configured)}";
         }
-        if (brand == GamepadDiagramBrand.Rog || HandheldButtonService.DetectedBrand == "ROG")
+        return brand switch
         {
-            if (button == GamepadButtons.BackLeft) return "自动识别：ROG M2 键（HID）";
-            if (button == GamepadButtons.BackRight) return "自动识别：ROG M1 键（HID）";
-        }
-        return "未校准（点击“校准物理背键”录入该背键信号）";
+            GamepadDiagramBrand.MsiClaw => button == GamepadButtons.BackLeft
+                ? "左背键 M2 · 在 MSI Center M 中设置为单键 [，再开启映射。其他键请校准。"
+                : "右背键 M1 · 在 MSI Center M 中设置为单键 ]，再开启映射。其他键请校准。",
+            GamepadDiagramBrand.Rog => "支持 Ally 键盘输出，左 F14 / 右 F15 或左 F17 / 右 F18。其他键请校准。",
+            GamepadDiagramBrand.LegionGo or GamepadDiagramBrand.LegionGoS => "支持 Go / Go 2 / Go S 背键报告。无响应时请校准独立键盘键。",
+            GamepadDiagramBrand.Gpd => "支持 Win 5 背键报告及部分机型的 F14 / F15 输出。其他键请校准。",
+            GamepadDiagramBrand.OneXPlayer => "支持 1A86:FE00 背键报告。串口机型请在原厂软件设为独立键后校准。",
+            GamepadDiagramBrand.Ayaneo => "支持部分机型的 LC / RC 组合键及 F21 / F22。其他键请校准。",
+            _ => "请将背键设为独立键盘键后校准。仅复制 ABXY 的背键无法单独区分。"
+        };
     }
 
     /// <summary>
@@ -131,7 +132,7 @@ internal static class BackButtonInputService
     internal static GamepadButtons ResolveHidButton(
         string hidId,
         IReadOnlyDictionary<string, string>? configuredSignals,
-        bool isRogHardware,
+        GamepadButtons automatic,
         string? reservedLauncherId = null,
         string? reservedLibraryId = null)
     {
@@ -150,16 +151,15 @@ internal static class BackButtonInputService
             }
         }
 
-        // ROG Ally / Ally X 内置免配置：ASUS 0xFF31 通道的 M2(0xA4) / M1(0xA5)
-        if (isRogHardware
-            && HandheldButtonService.TryParseHidId(hidId, out var vid, out _, out var page, out var code)
-            && vid == VidAsus && page == PageAsusVendor)
-        {
-            if (code == CodeRogM2) return GamepadButtons.BackLeft;
-            if (code == CodeRogM1) return GamepadButtons.BackRight;
-        }
+        // ROG 的 0xA4 也用于模式切换，不能无条件认作背键。
+        return AllowAutomatic(automatic, configuredSignals);
+    }
 
-        return GamepadButtons.None;
+    internal static GamepadButtons AllowAutomatic(GamepadButtons button, IReadOnlyDictionary<string, string>? signals)
+    {
+        if (KeyFor(button) is { } key && signals is not null && signals.TryGetValue(key, out var signal)
+            && IsValidSignal(signal)) return GamepadButtons.None;
+        return button;
     }
 
     internal static KeyTrigger[] GetActiveKeyboardTriggers(IReadOnlyDictionary<string, string>? configuredSignals)
@@ -186,9 +186,9 @@ internal static class BackButtonInputService
         return [.. list];
     }
 
-    internal static bool NeedsHidListener(IReadOnlyDictionary<string, string>? configuredSignals, bool isRogHardware, bool hasActiveBackMappings)
+    internal static bool NeedsHidListener(IReadOnlyDictionary<string, string>? configuredSignals, string brand, bool hasActiveBackMappings)
     {
         if (GetRequiredHidIds(configuredSignals).Length > 0) return true;
-        return isRogHardware && hasActiveBackMappings;
+        return hasActiveBackMappings && brand is "ROG" or "MSI Claw" or "拯救者" or "拯救者 Go S" or "一号本" or "GPD";
     }
 }

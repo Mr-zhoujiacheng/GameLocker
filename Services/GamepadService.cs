@@ -32,6 +32,10 @@ public enum GamepadButtons
     RightStickDown = 0x80000, // 右摇杆向下
     RightStickLeft = 0x100000,  // 右摇杆向左（阈值化，供系统小组件切换面板项用）
     RightStickRight = 0x200000, // 右摇杆向右
+    BackLeft = 0x400000,        // 左背键（ROG M2 / MSI M1 / GPD L4 / 一号本 M1 / 拯救者 Y1 / AYANEO LC / PC L4）
+    BackRight = 0x800000,       // 右背键（ROG M1 / MSI M2 / GPD R4 / 一号本 M2 / 拯救者 Y3 / AYANEO RC / PC R4）
+    BackLeft2 = 0x1000000,      // 左下背键（拯救者 Y2 / 精英手柄 L5）
+    BackRight2 = 0x2000000,     // 右下背键（拯救者 M3 / 精英手柄 R5）
 }
 
 /// <summary>
@@ -64,6 +68,9 @@ public sealed class GamepadService : IDisposable
     private bool _disposed;
     private GamepadButtons _last;
     private volatile GamepadButtons _current;
+    private volatile GamepadButtons _externalHeld;
+    private readonly object _externalGate = new();
+    private readonly Dictionary<GamepadButtons, long> _externalPulseVersion = [];
     private bool _hasGamepad;
     private readonly bool[] _slotConnected = new bool[MaxUsers];
     private readonly long[] _slotLastProbeMs = new long[MaxUsers];
@@ -89,6 +96,16 @@ public sealed class GamepadService : IDisposable
     internal const GamepadButtons DirectionMask =
         GamepadButtons.DPadUp | GamepadButtons.DPadDown |
         GamepadButtons.DPadLeft | GamepadButtons.DPadRight;
+
+    internal const GamepadButtons BackButtonMask =
+        GamepadButtons.BackLeft | GamepadButtons.BackRight |
+        GamepadButtons.BackLeft2 | GamepadButtons.BackRight2;
+
+    internal static bool HasBackButton(GamepadButtons buttons) => (buttons & BackButtonMask) != GamepadButtons.None;
+
+    internal static bool IsSingleBackButton(GamepadButtons button) =>
+        button is GamepadButtons.BackLeft or GamepadButtons.BackRight
+            or GamepadButtons.BackLeft2 or GamepadButtons.BackRight2;
     private GamepadButtons _heldDirs;
     private long _repeatNextMs;
 
@@ -274,15 +291,72 @@ public sealed class GamepadService : IDisposable
             ConnectionChanged?.Invoke(any);
         }
 
-        _current = current;
+        // 合并来自掌机背键 HID / 物理校准键的外部按住态（支持背键单按及与 XInput 键组合）
+        current |= _externalHeld;
+        CommitState(current);
+    }
+
+    /// <summary>
+    /// 外部输入通道（掌机背键 HID / 校准键盘键）写入某个背键的按下/抬起状态，立即触发边沿事件并同步到 Current。
+    /// 即使当前未连接传统 XInput 控制器或轮询处于低频空闲态也能零延迟生效。
+    /// </summary>
+    internal void SetExternalButtonState(GamepadButtons button, bool down)
+    {
+        if (button == GamepadButtons.None || _disposed) return;
+        GamepadButtons next;
+        lock (_externalGate)
+        {
+            var prevExternal = _externalHeld;
+            var nextExternal = down ? (prevExternal | button) : (prevExternal & ~button);
+            if (nextExternal == prevExternal) return;
+            _externalHeld = nextExternal;
+            next = (_current & ~BackButtonMask) | nextExternal;
+        }
+        CommitState(next);
+    }
+
+    /// <summary>
+    /// 脉冲型背键（如 ROG Ally 0xFF31 只上报按下包的 HID 事件）：立即触发按下并在短时后自动抬起，防止卡键。
+    /// </summary>
+    internal void PulseExternalButton(GamepadButtons button, int holdMs = 85)
+    {
+        if (button == GamepadButtons.None || _disposed) return;
+        long ver;
+        lock (_externalGate)
+        {
+            _externalPulseVersion.TryGetValue(button, out ver);
+            _externalPulseVersion[button] = ++ver;
+        }
+        SetExternalButtonState(button, down: true);
+        _ = Task.Delay(holdMs).ContinueWith(_ =>
+        {
+            lock (_externalGate)
+            {
+                if (!_externalPulseVersion.TryGetValue(button, out var latest) || latest != ver) return;
+            }
+            SetExternalButtonState(button, down: false);
+        });
+    }
+
+    private void CommitState(GamepadButtons current)
+    {
+        GamepadButtons pressed, released;
+        bool emitAllReleased;
+        lock (_externalGate)
+        {
+            var last = _last;
+            _current = current;
+            released = last & ~current;
+            pressed = current & ~last;
+            emitAllReleased = _routingEnabled && last != GamepadButtons.None && current == GamepadButtons.None;
+            _last = current;
+        }
 
         // 边沿松开先触发，确保同一帧换键时旧映射先干净抬起
-        var released = _last & ~current;
         if (released != GamepadButtons.None)
             ButtonUp?.Invoke(released, current);
 
         // 边沿：本帧按下且上一帧未按下
-        var pressed = current & ~_last;
         if (pressed != GamepadButtons.None)
         {
             ButtonDown?.Invoke(pressed); // 始终触发（手柄映射后台常驻）
@@ -311,7 +385,7 @@ public sealed class GamepadService : IDisposable
             _heldDirs = GamepadButtons.None;
         }
 
-        if (_routingEnabled && _last != GamepadButtons.None && current == GamepadButtons.None)
+        if (emitAllReleased)
             AllReleased?.Invoke();
 
         var libraryCombo = _librarySummonCombo;
@@ -397,8 +471,6 @@ public sealed class GamepadService : IDisposable
             _drawerHoldStartMs = 0;
             _drawerHoldFired = false;
         }
-
-        _last = current;
     }
 
     internal struct NavigationStickAxis
@@ -493,14 +565,21 @@ public sealed class GamepadService : IDisposable
             ButtonUp?.Invoke(heldBeforeDispose, GamepadButtons.None);
     }
 
-    /// <summary>组合键的界面描述（如 "LT+RT"）</summary>
-    public static string Describe(GamepadButtons combo)
+    /// <summary>组合键的界面描述（如 "LT+RT" 或 "左背键 M1"）</summary>
+    public static string Describe(GamepadButtons combo) => Describe(combo, GamepadBrandProfiles.ResolveActive());
+
+    /// <summary>按指定掌机品牌生成按键描述（背键自动匹配各品牌命名，如 ROG M2/M1、MSI M1/M2、GPD L4/R4、拯救者 Y1/Y2/Y3/M3）</summary>
+    internal static string Describe(GamepadButtons combo, GamepadDiagramBrand brand)
     {
         if (combo == GamepadButtons.None) return "未设置";
         var names = new (GamepadButtons Flag, string Name)[]
         {
             (GamepadButtons.LeftTrigger, "LT"), (GamepadButtons.RightTrigger, "RT"),
             (GamepadButtons.LeftShoulder, "LB"), (GamepadButtons.RightShoulder, "RB"),
+            (GamepadButtons.BackLeft, GamepadBrandProfiles.BackButtonLongLabel(brand, GamepadButtons.BackLeft)),
+            (GamepadButtons.BackRight, GamepadBrandProfiles.BackButtonLongLabel(brand, GamepadButtons.BackRight)),
+            (GamepadButtons.BackLeft2, GamepadBrandProfiles.BackButtonLongLabel(brand, GamepadButtons.BackLeft2)),
+            (GamepadButtons.BackRight2, GamepadBrandProfiles.BackButtonLongLabel(brand, GamepadButtons.BackRight2)),
             (GamepadButtons.A, "A"), (GamepadButtons.B, "B"),
             (GamepadButtons.X, "X"), (GamepadButtons.Y, "Y"),
             (GamepadButtons.Menu, "Start"), (GamepadButtons.View, "Select"),

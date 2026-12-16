@@ -35,7 +35,8 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
         var s = SettingsService.Current;
         AutoStartToggle.IsOn = s.AutoStart;
         HideAfterLaunchToggle.IsOn = s.HideAfterLaunch;
-        StartFullscreenToggle.IsOn = s.StartFullscreen;
+        XboxBigScreenToggle.IsOn = s.XboxBigScreenMode;
+        UpdateXboxBigScreenHint();
         AnimationToggle.IsOn = s.SummonAnimation;
         UiSoundToggle.IsOn = s.UiSoundEnabled;
         EdgeGestureToggle.IsOn = s.EdgeGestureSummon;
@@ -48,7 +49,7 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
         [
             (AutoStartRow, AutoStartToggle),
             (HideAfterLaunchRow, HideAfterLaunchToggle),
-            (StartFullscreenRow, StartFullscreenToggle),
+            (XboxBigScreenRow, XboxBigScreenToggle),
             (AnimationRow, AnimationToggle),
             (UiSoundRow, UiSoundToggle),
             (EdgeGestureRow, EdgeGestureToggle),
@@ -108,7 +109,7 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
     {
         var list = new List<Control>
         {
-            AutoStartRow, HideAfterLaunchRow, StartFullscreenRow,
+            AutoStartRow, HideAfterLaunchRow, XboxBigScreenRow,
             AnimationRow, UiSoundRow,
             EdgeGestureRow, TabletModeRow, StartMenuRow
         };
@@ -465,13 +466,48 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
     }
 
+    private void UpdateXboxBigScreenHint()
+    {
+        var error = App.Main?.XboxBigScreenError;
+        XboxBigScreenHint.Text = error ?? XboxFullScreenStartupService.BuildStatusSummary(XboxBigScreenToggle.IsOn);
+    }
+
+    /// <summary>开启/关闭 XBOX 大屏幕模式：注册为 Windows「Xbox 全屏体验」主页应用并切入真实系统级 Xbox 全屏模式</summary>
+    private async void OnXboxBigScreenChanged(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        var enabled = XboxBigScreenToggle.IsOn;
+        XboxBigScreenRow.IsEnabled = false;
+        XboxBigScreenHint.Text = enabled
+            ? "正在注册为 Windows「Xbox 全屏体验」主页应用（如需权限请通过 UAC）…"
+            : "正在恢复原 Xbox 全屏体验配置…";
+        try
+        {
+            if (App.Main != null)
+                await App.Main.SetXboxBigScreenModeEnabledAsync(enabled);
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write($"XBOX 大屏幕模式切换失败：{ex}");
+        }
+        finally
+        {
+            _ready = false;
+            XboxBigScreenToggle.IsOn = SettingsService.Current.XboxBigScreenMode;
+            _ready = true;
+            XboxBigScreenRow.IsEnabled = true;
+            UpdateXboxBigScreenHint();
+        }
+        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
+    }
+
     private void Persist()
     {
         SettingsService.Update(s =>
         {
             s.AutoStart = AutoStartToggle.IsOn;
             s.HideAfterLaunch = HideAfterLaunchToggle.IsOn;
-            s.StartFullscreen = StartFullscreenToggle.IsOn;
+            s.XboxBigScreenMode = XboxBigScreenToggle.IsOn;
             s.SummonAnimation = AnimationToggle.IsOn;
             s.StartMenuMode = StartMenuToggle.IsOn;
             s.SidebarSide = StartMenuToggle.IsOn ? DockSide.Center : _selectedDockSide;

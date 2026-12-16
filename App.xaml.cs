@@ -10,6 +10,7 @@ public partial class App : Application
     public static MainWindow? Main { get; private set; }
 
     private TrayHotkeyService? _tray;
+    private Window? _fseHomeWindow;
     private Mutex? _instanceMutex;
     private readonly CancellationTokenSource _startupCancellation = new();
     private Task _startupWork = Task.CompletedTask;
@@ -103,6 +104,34 @@ public partial class App : Application
                 }
             }
             finally { Exit(); }
+            return;
+        }
+
+        // 仅显示 XBOX 大屏幕模式预览（--xbox-big-screen-preview）：独立全屏预览新 PS5 风格游戏库主页，不启动常驻托盘。
+        if (Array.IndexOf(argv, XboxFullScreenStartupService.PreviewArgument) >= 0)
+        {
+            var preview = new Window { Title = "Game Locker · XBOX 大屏幕模式预览" };
+            preview.ExtendsContentIntoTitleBar = true;
+            if (preview.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
+            {
+                presenter.SetBorderAndTitleBar(false, false);
+                presenter.IsResizable = false;
+            }
+            var frame = new Frame();
+            LauncherPageTheme.Apply(frame, SettingsService.Current, SettingsService.Current.GlassEffect);
+            frame.NavigationFailed += (_, e) =>
+            {
+                LogCrash("XboxBigScreenPreview NavigationFailed", e.Exception);
+                e.Handled = true;
+            };
+            preview.Content = frame;
+            var ok = frame.Navigate(typeof(XboxBigScreenPage));
+            if (frame.Content is XboxBigScreenPage previewPage) previewPage.HostWindow = preview;
+            if (!ok) LogCrash("XboxBigScreenPreview Navigate returned false", null);
+            var bounds = Microsoft.UI.Windowing.DisplayArea.Primary.OuterBounds;
+            preview.AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(bounds.X, bounds.Y, bounds.Width, bounds.Height));
+            XboxBigScreenHomeWindow.ApplyBorderlessFullscreenStyle(WinRT.Interop.WindowNative.GetWindowHandle(preview));
+            preview.Activate();
             return;
         }
 
@@ -247,6 +276,19 @@ public partial class App : Application
             return;
         }
 
+        var xboxFseHelperIndex = Array.IndexOf(argv, XboxFullScreenStartupService.HelperArgument);
+        if (xboxFseHelperIndex >= 0)
+        {
+            var operation = xboxFseHelperIndex + 1 < argv.Length ? argv[xboxFseHelperIndex + 1] : "";
+            var validParent = xboxFseHelperIndex + 3 < argv.Length
+                && int.TryParse(argv[xboxFseHelperIndex + 2], out _)
+                && long.TryParse(argv[xboxFseHelperIndex + 3], out _);
+            Environment.Exit(validParent
+                ? XboxFullScreenStartupService.RunHelper(operation, int.Parse(argv[xboxFseHelperIndex + 2]), long.Parse(argv[xboxFseHelperIndex + 3]))
+                : 2);
+            return;
+        }
+
         var edgePolicyIndex = Array.IndexOf(argv, SystemEdgeSwipePolicy.HelperArgument);
         if (edgePolicyIndex >= 0)
         {
@@ -282,10 +324,48 @@ public partial class App : Application
         }
 
         var fromAutoStart = Array.IndexOf(argv, SettingsService.AutoStartArgument) >= 0;
-        if (!BeginDesktopSession(fromAutoStart)) return;
+        var fromXboxBigScreen = Array.IndexOf(argv, XboxFullScreenStartupService.Argument) >= 0;
+        var inSystemFse = XboxFullScreenStartupService.IsSystemFseActive();
+        var hasPkgIdentity = XboxFullScreenStartupService.HasPackageIdentity();
+
+        // 若由 Windows Xbox 全屏体验拉起本主页应用（或带 --xbox-big-screen 参数），
+        // 但后台桌面常驻实例已存在：唤醒现有主实例立刻展示全屏大屏主页并退出本辅助进程，
+        // 保证始终只有软件本体单实例运行（完整拥有右侧停靠主页、左侧卡包与全部录制按键）。
+        if ((fromXboxBigScreen || (inSystemFse && hasPkgIdentity)) && !AcquireSingleInstance(showDuplicateMessage: false))
+        {
+            if (XboxFullScreenStartupService.SignalRunningInstanceToActivateBigScreen())
+            {
+                Exit();
+                return;
+            }
+            _fseHomeWindow = new XboxBigScreenHomeWindow();
+            _fseHomeWindow.Activate();
+            return;
+        }
+
+        // 若上面 AcquireSingleInstance 已成功拿下互斥锁，标记拥有者；否则走正常单实例流程
+        if (_instanceMutex is not null)
+        {
+            TopTaskbarMode.SetRestoreOwner(true);
+            _ownsMainInstance = true;
+        }
+        else if (!BeginDesktopSession(fromAutoStart || fromXboxBigScreen))
+        {
+            return;
+        }
+
         MigrateLegacyConfig();
         var settings = SettingsService.Current;
-        DebugLog.Write($"启动：PID={Environment.ProcessId} 自启={fromAutoStart} 程序={Environment.ProcessPath}");
+        if (settings.XboxBigScreenMode && settings.SystemEnabled)
+        {
+            SettingsService.Update(s =>
+            {
+                s.XboxBigScreenSavedSystemEnabled ??= s.SystemEnabled;
+                s.SystemEnabled = false;
+            });
+        }
+        var launchXboxBigScreen = (fromXboxBigScreen || inSystemFse) && settings.XboxBigScreenMode;
+        DebugLog.Write($"启动：PID={Environment.ProcessId} 自启={fromAutoStart} 大屏={launchXboxBigScreen} FSE={inSystemFse} Pkg={hasPkgIdentity} 程序={Environment.ProcessPath}");
         Main = new MainWindow();
         Main.Closed += (_, _) => SystemKeyboardWatcher.Apply(false);
         var main = Main;
@@ -293,7 +373,14 @@ public partial class App : Application
         _tray = new TrayHotkeyService(
             () => main.DispatcherQueue.TryEnqueue(main.ShowLauncherFromTray),
             () => main.DispatcherQueue.TryEnqueue(main.ExitApp),
-            () => main.DispatcherQueue.TryEnqueue(main.OpenGamepadHelp));
+            () => main.DispatcherQueue.TryEnqueue(main.OpenGamepadHelp),
+            () => main.DispatcherQueue.TryEnqueue(main.EnterXboxBigScreenMode));
+
+        if (launchXboxBigScreen)
+        {
+            main.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+                main.EnterXboxBigScreenMode(requestSystemFse: !inSystemFse));
+        }
 
         var token = _startupCancellation.Token;
         _startupWork = Task.Run(() => InitializeBackground(token));
@@ -301,6 +388,7 @@ public partial class App : Application
         {
             if (token.IsCancellationRequested) return;
             SystemKeyboardWatcher.Apply(SettingsService.Current.TakeOverSystemKeyboard);
+            // 初始化底栏/顶栏宿主（大屏幕模式下 SystemEnabled 已自动关闭，不会弹出窗口，同时保证关闭大屏后可立即恢复）
             try { await DockHost.InitializeAsync(); }
             catch (Exception ex) { DebugLog.Write("底栏初始化失败：" + ex); }
             if (token.IsCancellationRequested) return;
@@ -372,7 +460,7 @@ public partial class App : Application
     {
         UnhandledException += (_, e) =>
         {
-            LogCrash("WinUI UnhandledException", e.Exception);
+            LogCrash($"WinUI UnhandledException ({e.Message})", e.Exception);
             e.Handled = true; // 记录后不闪退，便于连续复现
         };
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>

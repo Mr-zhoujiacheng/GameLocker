@@ -56,6 +56,10 @@ public sealed partial class GameLibraryPage : Page
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _detailRunStateTimer;
     private ContentDialog? _dialog;
     internal bool HasOpenDialog => _dialog is not null;
+    internal bool IsDialogHostOnly { get; set; }
+    private Window? _externalHostWindow;
+    private Action<string?>? _externalStatus;
+    private Action? _externalLibraryChanged;
     private CancellationTokenSource? _newsCts;
     private CancellationTokenSource? _achievementsCts;
     private CancellationTokenSource? _mediaCts;
@@ -143,6 +147,20 @@ public sealed partial class GameLibraryPage : Page
             : LaunchService.MatchUniqueLibraryGame(_games, foregroundWindow);
         if (running is null)
         {
+            // XBOX 大屏幕模式下未进游戏时唤出左侧卡包：直接打开大屏当前选中游戏的其他功能卡片（不含详情卡）
+            if (SettingsService.Current.XboxBigScreenMode
+                && App.Main?.XboxBigScreenSelectedGameId is { } selectedBigScreenId
+                && _games.Find(game => game.Id == selectedBigScreenId) is { } selectedBigScreenGame)
+            {
+                if (_game?.Id == selectedBigScreenGame.Id)
+                {
+                    SyncDetailSections();
+                    if (_detailCursor is null && !_detailCursorOnNavBar) FocusDetailContent();
+                    return true;
+                }
+                OpenGame(selectedBigScreenGame, animate: false, assumedRunning: false);
+                return true;
+            }
             // 未进入游戏时呼出卡包默认回到主页；若停留在已退出游戏的详情页上，直接切回主页。
             if (_game is not null && !IsDetailGameRunning(_game))
                 ResetDetailToLibraryHome();
@@ -186,6 +204,11 @@ public sealed partial class GameLibraryPage : Page
 
     private void OnPageLoaded(object sender, RoutedEventArgs e)
     {
+        if (IsDialogHostOnly)
+        {
+            ApplyThemeVisuals(SettingsService.Current.TileTheme);
+            return;
+        }
         GameLibrarySessions.PlaytimeUpdated -= OnGamePlaytimeUpdated;
         GameLibrarySessions.PlaytimeUpdated += OnGamePlaytimeUpdated;
         GameLibrarySessions.SaveBackupsChanged -= OnGameSaveBackupsChanged;
@@ -275,12 +298,127 @@ public sealed partial class GameLibraryPage : Page
         }
     }
 
+    internal void ApplyThemeForDialogHost()
+    {
+        if (IsDialogHostOnly)
+            ApplyThemeVisuals(SettingsService.Current.TileTheme);
+    }
+
+    internal void HandleHostedDialogGamepad(GamepadButtons buttons)
+    {
+        if (_dialog is not { } dialog) return;
+
+        if (buttons.HasFlag(GamepadButtons.B) || buttons.HasFlag(GamepadButtons.View))
+        {
+            var host = (DependencyObject?)_dialogBackgroundHost ?? dialog;
+            if (FindOpenComboBox(host) is { } openCombo)
+            {
+                HandleOpenComboGamepad(openCombo, buttons, inDialog: true);
+                if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Back);
+                return;
+            }
+            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Back);
+            try { dialog.Hide(); } catch { }
+            return;
+        }
+
+        if (SettingsService.Current.UiSoundEnabled)
+        {
+            if (buttons.HasFlag(GamepadButtons.A) || buttons.HasFlag(GamepadButtons.X))
+                UiSound.Play(UiSoundKind.Confirm);
+            else if ((buttons & GamepadService.DirectionMask) != GamepadButtons.None)
+                UiSound.Play(UiSoundKind.Move);
+        }
+
+        HandleDialogGamepad(dialog, buttons);
+    }
+
+    internal async Task OpenHostedAddDialogAsync(
+        IReadOnlyList<string>? droppedFiles,
+        Window? hostWindow,
+        Action<string?> onStatus,
+        Action onLibraryChanged)
+    {
+        if (_dialog is not null || XamlRoot is null) return;
+        _externalHostWindow = hostWindow;
+        _externalStatus = onStatus;
+        _externalLibraryChanged = onLibraryChanged;
+        ApplyThemeVisuals(SettingsService.Current.TileTheme);
+        try
+        {
+            _games = GameLibraryStore.Load();
+            await OpenAddAsync(droppedFiles);
+        }
+        finally
+        {
+            _externalHostWindow = null;
+            _externalStatus = null;
+            _externalLibraryChanged = null;
+        }
+    }
+
+    internal async Task OpenHostedManageDialogAsync(
+        GameLibraryEntry game,
+        Window? hostWindow,
+        Action<string?> onStatus,
+        Action onLibraryChanged)
+    {
+        if (_dialog is not null || XamlRoot is null) return;
+        _externalHostWindow = hostWindow;
+        _externalStatus = onStatus;
+        _externalLibraryChanged = onLibraryChanged;
+        ApplyThemeVisuals(SettingsService.Current.TileTheme);
+        try
+        {
+            _games = GameLibraryStore.Load();
+            var fresh = _games.Find(g => g.Id == game.Id) ?? game;
+            await OpenManageDialogAsync(fresh);
+        }
+        finally
+        {
+            _externalHostWindow = null;
+            _externalStatus = null;
+            _externalLibraryChanged = null;
+        }
+    }
+
+    internal async Task ShowHostedInfoDialogAsync(
+        string title,
+        string? subtitle,
+        string glyph,
+        UIElement content,
+        Window? hostWindow)
+    {
+        if (_dialog is not null || XamlRoot is null) return;
+        _externalHostWindow = hostWindow;
+        ApplyThemeVisuals(SettingsService.Current.TileTheme);
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                Title = CreateDialogHeader(title, subtitle, glyph),
+                Content = new ScrollViewer { Content = content, MaxHeight = DialogMaxScrollHeight(168) },
+                CloseButtonText = "关闭"
+            };
+            await ShowDialogAsync(dialog);
+        }
+        finally
+        {
+            _externalHostWindow = null;
+        }
+    }
+
     private void Reload()
     {
         try
         {
             _games = GameLibraryStore.Load();
             if (_game is not null) _game = _games.Find(game => game.Id == _game.Id);
+            if (IsDialogHostOnly)
+            {
+                _externalLibraryChanged?.Invoke();
+                return;
+            }
             RefreshLibrary();
         }
         catch (Exception error) { SetStatus($"无法读取仓库。{error.Message}"); }
@@ -527,6 +665,14 @@ public sealed partial class GameLibraryPage : Page
         if (panel.ItemWidth != itemWidth) panel.ItemWidth = itemWidth;
         if (panel.ItemHeight != side + verticalCoverMargin) panel.ItemHeight = side + verticalCoverMargin;
         if (panel.MaximumRowsOrColumns != columns) panel.MaximumRowsOrColumns = columns;
+    }
+
+    internal void OpenGameById(Guid id)
+    {
+        if (!IsLoaded) return;
+        Reload();
+        if (_games.Find(g => g.Id == id) is { } target)
+            OpenGame(target, animate: false);
     }
 
     private void OpenGame(GameLibraryEntry game, bool animate = true, bool assumedRunning = false)
@@ -3401,7 +3547,7 @@ public sealed partial class GameLibraryPage : Page
             else App.Main?.DismissGameLibrary(this, controllerBack);
             return;
         }
-        if (dismissWhileGameRunning && IsDetailGameRunning(_game))
+        if (dismissWhileGameRunning && (IsDetailGameRunning(_game) || SettingsService.Current.XboxBigScreenMode))
         {
             App.Main?.DismissGameLibrary(this, controllerBack);
             return;
@@ -3607,10 +3753,12 @@ public sealed partial class GameLibraryPage : Page
 
     private async void AddClicked(object sender, RoutedEventArgs e) => await OpenAddAsync();
 
-    private static FileOpenPicker Picker(params string[] extensions)
+    private FileOpenPicker Picker(params string[] extensions)
     {
         var picker = new FileOpenPicker();
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Main!));
+        var owner = _externalHostWindow ?? App.Main;
+        if (owner is not null)
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
         foreach (var extension in extensions) picker.FileTypeFilter.Add(extension);
         return picker;
     }
@@ -3702,7 +3850,20 @@ public sealed partial class GameLibraryPage : Page
                 tone: DialogTone.Danger,
                 detailNote: "仅移除 GameLocker 仓库条目，本地游戏文件与存档备份均会完整保留，可随时重新导入。") != ContentDialogResult.Primary)
             return;
-        try { GameLibraryStore.Remove(game.Id); GoBack(dismissWhileGameRunning: false); Reload(); GameLibrarySessions.Update(_games); FocusLibrary(); }
+        try
+        {
+            GameLibraryStore.Remove(game.Id);
+            if (IsDialogHostOnly)
+            {
+                Reload();
+                GameLibrarySessions.Update(_games);
+                return;
+            }
+            GoBack(dismissWhileGameRunning: false);
+            Reload();
+            GameLibrarySessions.Update(_games);
+            FocusLibrary();
+        }
         catch (Exception error) { SetStatus(error.Message); }
     }
 
@@ -3717,7 +3878,7 @@ public sealed partial class GameLibraryPage : Page
             }
             Reload();
             GameLibrarySessions.Update(_games);
-            RefreshDetailContent();
+            if (!IsDialogHostOnly) RefreshDetailContent();
             SetStatus(null);
             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
             return Task.FromResult(true);
@@ -3739,8 +3900,11 @@ public sealed partial class GameLibraryPage : Page
         _dialogOverrideResult = null;
         ApplyThemeToDialog(dialog);
         _dialog = dialog;
-        StopSpotlightVideo();
-        _detailGlow?.Hide();
+        if (!IsDialogHostOnly)
+        {
+            StopSpotlightVideo();
+            _detailGlow?.Hide();
+        }
         try
         {
             var result = await dialog.ShowAsync();
@@ -3751,10 +3915,13 @@ public sealed partial class GameLibraryPage : Page
             CleanupDialogGamepad(dialog);
             _dialogOverrideResult = null;
             _dialog = null;
-            if (_game is not null && _detailCursor is { IsLoaded: true } cursor)
-                _detailGlow?.Show(cursor);
-            else if (_game is null)
-                ResumeSpotlightForCurrentSelection();
+            if (!IsDialogHostOnly)
+            {
+                if (_game is not null && _detailCursor is { IsLoaded: true } cursor)
+                    _detailGlow?.Show(cursor);
+                else if (_game is null)
+                    ResumeSpotlightForCurrentSelection();
+            }
         }
     }
 
@@ -3785,6 +3952,11 @@ public sealed partial class GameLibraryPage : Page
 
     private void SetStatus(string? value)
     {
+        if (IsDialogHostOnly)
+        {
+            _externalStatus?.Invoke(value);
+            return;
+        }
         _statusToastTimer?.Stop();
         var text = string.IsNullOrWhiteSpace(value) ? "" : value.Trim();
         if (text.Length == 0)

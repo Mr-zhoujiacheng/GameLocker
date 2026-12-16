@@ -1,0 +1,1338 @@
+using GameLocker.Models;
+using GameLocker.Services;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
+using Windows.Foundation;
+using Windows.UI;
+
+namespace GameLocker;
+
+public sealed partial class XboxBigScreenPage
+{
+    private enum AllGamesSortMode { RecentlyPlayed, Name, Playtime }
+
+    private sealed class AllGamesCardSlot
+    {
+        public required GameLibraryEntry Game { get; init; }
+        public required Button Button { get; init; }
+        public required Border HaloBorder { get; init; }
+        public required Border FocusRing { get; init; }
+        public required Border RunningBadge { get; init; }
+        public required Border TitleOverlay { get; init; }
+        public bool IsPointerOver { get; set; }
+    }
+
+    private const double AllGamesCardWidth = 186.0;
+    private const double AllGamesCardHeight = 186.0;
+    private const double AllGamesCardGapX = 4.0;
+    private const double AllGamesCardGapY = 4.0;
+    private const double AllGamesTileSlotWidth = AllGamesCardWidth + AllGamesCardGapX;
+
+    private bool _allGamesOpen;
+    private bool _allGamesFilterFavorites;
+    private AllGamesSortMode _allGamesSortMode = AllGamesSortMode.RecentlyPlayed;
+    private bool _allGamesFocusInHeader;
+    private int _allGamesHeaderFocusIndex;
+    private int _allGamesFocusIndex;
+    private int _allGamesLastFocusedIndex = -1;
+    private Guid? _allGamesFocusedGameId;
+    private int _allGamesColumns = 6;
+    private readonly List<AllGamesCardSlot> _allGamesCards = [];
+    private readonly List<Button> _allGamesHeaderButtons = [];
+    private readonly List<Button> _allGamesPreviewButtons = [];
+    private int _allGamesPreviewActionIndex;
+    private Storyboard? _allGamesOverlayStoryboard;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _allGamesBackdropTimer;
+    private string? _allGamesBackdropSignature;
+
+    private GameLibraryEntry? _libraryDetailGame;
+    private bool _launchedFromLibraryDetail;
+
+    private void InitializeAllGamesControls()
+    {
+        _allGamesHeaderButtons.Clear();
+        _allGamesHeaderButtons.AddRange([
+            AllGamesBackButton,
+            AllGamesTabAllButton,
+            AllGamesTabFavButton,
+            AllGamesSortButton,
+            AllGamesSearchIconButton,
+            AllGamesAddIconButton
+        ]);
+
+        _allGamesPreviewButtons.Clear();
+        _allGamesPreviewButtons.AddRange([
+            OpenAllGamesPrimaryButton,
+            AllGamesPreviewAddButton
+        ]);
+
+        _allGamesBackdropTimer = DispatcherQueue.CreateTimer();
+        _allGamesBackdropTimer.Interval = TimeSpan.FromMilliseconds(90);
+        _allGamesBackdropTimer.IsRepeating = false;
+        _allGamesBackdropTimer.Tick += (_, _) => ApplyAllGamesBackdropNow();
+    }
+
+    // ---- 顶部条最右侧：PS5 风格「全部游戏」封面磁贴 ----
+
+    private StripTileSlot CreateAllGamesTile(int index, int totalCount)
+    {
+        var artHost = new Grid
+        {
+            Margin = new Thickness(7),
+            CornerRadius = new CornerRadius(20),
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(1, 1),
+                GradientStops =
+                {
+                    new GradientStop { Offset = 0.0, Color = Color.FromArgb(0xFF, 0x1A, 0x26, 0x3E) },
+                    new GradientStop { Offset = 0.55, Color = Color.FromArgb(0xFF, 0x10, 0x18, 0x2A) },
+                    new GradientStop { Offset = 1.0, Color = Color.FromArgb(0xFF, 0x09, 0x0E, 0x1A) }
+                }
+            }
+        };
+
+        // 顶部柔和环境微光，呼应 PS5 游戏库磁贴质感
+        artHost.Children.Add(new Border
+        {
+            IsHitTestVisible = false,
+            Background = new RadialGradientBrush
+            {
+                Center = new Point(0.3, 0.2),
+                GradientOrigin = new Point(0.3, 0.2),
+                RadiusX = 0.85,
+                RadiusY = 0.85,
+                GradientStops =
+                {
+                    new GradientStop { Offset = 0.0, Color = Color.FromArgb(0x36, 0x60, 0xC8, 0xFF) },
+                    new GradientStop { Offset = 1.0, Color = Color.FromArgb(0x00, 0x60, 0xC8, 0xFF) }
+                }
+            }
+        });
+
+        // PS5 标志性 2×2 圆角方块游戏库图标 + 标题 + 总数
+        var gridEmblem = new Grid
+        {
+            Width = 34,
+            Height = 34,
+            ColumnSpacing = 4.5,
+            RowSpacing = 4.5,
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        gridEmblem.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        gridEmblem.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        gridEmblem.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        gridEmblem.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        var squareColors = new[]
+        {
+            Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF),
+            Color.FromArgb(0xC8, 0xD8, 0xEC, 0xFF),
+            Color.FromArgb(0xC8, 0xD8, 0xEC, 0xFF),
+            Color.FromArgb(0xEE, 0x8C, 0xDA, 0xFF)
+        };
+        for (var i = 0; i < 4; i++)
+        {
+            var sq = new Border
+            {
+                CornerRadius = new CornerRadius(4),
+                Background = new SolidColorBrush(squareColors[i])
+            };
+            Grid.SetRow(sq, i / 2);
+            Grid.SetColumn(sq, i % 2);
+            gridEmblem.Children.Add(sq);
+        }
+
+        artHost.Children.Add(new StackPanel
+        {
+            Spacing = 7,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                gridEmblem,
+                new TextBlock
+                {
+                    Text = "全部游戏",
+                    FontSize = 13.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = PureWhiteBrush,
+                    HorizontalAlignment = HorizontalAlignment.Center
+                },
+                new TextBlock
+                {
+                    Text = $"共 {totalCount} 款",
+                    FontSize = 11.5,
+                    Foreground = new SolidColorBrush(Color.FromArgb(0xB8, 0xC8, 0xE2, 0xFA)),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Margin = new Thickness(0, -3, 0, 0)
+                }
+            }
+        });
+
+        var innerRim = new Border
+        {
+            CornerRadius = new CornerRadius(20),
+            BorderThickness = new Thickness(0.8),
+            IsHitTestVisible = false,
+            BorderBrush = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(0, 1),
+                GradientStops =
+                {
+                    new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x4C, 0xFF, 0xFF, 0xFF) },
+                    new GradientStop { Offset = 0.40, Color = Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF) },
+                    new GradientStop { Offset = 1.00, Color = Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF) }
+                }
+            }
+        };
+        artHost.Children.Add(innerRim);
+
+        var slot = WrapPs5TileShell(artHost, innerRim, index, StripTileKind.AllGames, gameId: null, runningBadge: null);
+        ToolTipService.SetToolTip(slot.Button, $"全部游戏（共 {totalCount} 款）");
+        slot.Button.Click += (_, _) =>
+        {
+            _focusZone = FocusZone.GameRow;
+            SelectStripIndex(index, scrollIntoView: true);
+            OpenAllGamesOverlay();
+        };
+        return slot;
+    }
+
+    // ---- 选中「全部游戏」封面时的 PS5 风格动态背景封面墙 ----
+
+    private void ShowAllGamesBackdrop(bool animate)
+    {
+        StopAmbientVideo();
+        _lastBackdropPath = null;
+        RebuildAllGamesBackdropWallIfNeeded();
+
+        AllGamesBackdropStage.Visibility = Visibility.Visible;
+        BackdropImageA.Opacity = 0;
+        BackdropImageB.Opacity = 0;
+        AllGamesBackdropStage.Opacity = 1.0;
+    }
+
+    private void HideAllGamesBackdrop(bool animate)
+    {
+        if (AllGamesBackdropStage.Visibility == Visibility.Collapsed && AllGamesBackdropStage.Opacity <= 0.001)
+            return;
+
+        AllGamesBackdropStage.Opacity = 0;
+        if (!animate)
+            AllGamesBackdropStage.Visibility = Visibility.Collapsed;
+    }
+
+    private void RebuildAllGamesBackdropWallIfNeeded()
+    {
+        var coverPaths = _filteredGames
+            .Select(g => g.CoverPath ?? g.HeroPath)
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(15)
+            .ToList();
+
+        // 若可用去重封面较少，则按全部游戏列表循环铺满 3×5 陈列墙，保证画面饱满
+        var tileSources = new List<string?>();
+        if (coverPaths.Count > 0)
+        {
+            for (var i = 0; i < 15; i++)
+                tileSources.Add(coverPaths[i % coverPaths.Count]);
+        }
+        else
+        {
+            for (var i = 0; i < 15; i++)
+                tileSources.Add(null);
+        }
+
+        var sig = string.Join("|", tileSources);
+        if (string.Equals(_allGamesBackdropSignature, sig, StringComparison.OrdinalIgnoreCase)
+            && AllGamesBackdropWall.Children.Count > 0)
+            return;
+
+        _allGamesBackdropSignature = sig;
+        AllGamesBackdropWall.Children.Clear();
+
+        var rowOffsets = new[] { 46.0, -34.0, 12.0 };
+        const int rows = 3;
+        const int cols = 5;
+        const double cardSize = 186.0;
+
+        for (var r = 0; r < rows; r++)
+        {
+            var rowPanel = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 16,
+                Margin = new Thickness(rowOffsets[r], 0, 0, 0)
+            };
+
+            for (var c = 0; c < cols; c++)
+            {
+                var idx = r * cols + c;
+                var path = tileSources[idx];
+                var card = new Grid
+                {
+                    Width = cardSize,
+                    Height = cardSize,
+                    CornerRadius = new CornerRadius(20),
+                    Background = new LinearGradientBrush
+                    {
+                        StartPoint = new Point(0, 0),
+                        EndPoint = new Point(1, 1),
+                        GradientStops =
+                        {
+                            new GradientStop { Offset = 0, Color = Color.FromArgb(0xCC, 0x1A, 0x2A, 0x48) },
+                            new GradientStop { Offset = 1, Color = Color.FromArgb(0xCC, 0x0B, 0x13, 0x24) }
+                        }
+                    }
+                };
+
+                if (!string.IsNullOrEmpty(path))
+                {
+                    var bmp = GameLibraryMediaCache.GetOrCreateBitmap(path, decodePixelWidth: 320);
+                    if (bmp is not null)
+                    {
+                        card.Children.Add(new Image
+                        {
+                            Source = bmp,
+                            Stretch = Stretch.UniformToFill,
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center
+                        });
+                    }
+                }
+                else
+                {
+                    card.Children.Add(new FontIcon
+                    {
+                        Glyph = "\uE7FC",
+                        FontSize = 36,
+                        Foreground = MutedInkBrush,
+                        Opacity = 0.28,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                }
+
+                // 轻薄玻璃描边与暗角，增加陈列墙层次感
+                card.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(20),
+                    BorderThickness = new Thickness(1),
+                    BorderBrush = new LinearGradientBrush
+                    {
+                        StartPoint = new Point(0, 0),
+                        EndPoint = new Point(0, 1),
+                        GradientStops =
+                        {
+                            new GradientStop { Offset = 0.0, Color = Color.FromArgb(0x46, 0xFF, 0xFF, 0xFF) },
+                            new GradientStop { Offset = 1.0, Color = Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF) }
+                        }
+                    },
+                    Background = new LinearGradientBrush
+                    {
+                        StartPoint = new Point(0, 0.55),
+                        EndPoint = new Point(0, 1),
+                        GradientStops =
+                        {
+                            new GradientStop { Offset = 0.0, Color = Color.FromArgb(0x00, 0x04, 0x08, 0x12) },
+                            new GradientStop { Offset = 1.0, Color = Color.FromArgb(0x48, 0x04, 0x08, 0x12) }
+                        }
+                    }
+                });
+
+                rowPanel.Children.Add(card);
+            }
+
+            AllGamesBackdropWall.Children.Add(rowPanel);
+        }
+    }
+
+    // ---- 选中「全部游戏」封面时的底部预览区 ----
+
+    private void UpdateAllGamesPreviewView()
+    {
+        var total = _filteredGames.Count;
+        var hiddenCount = Math.Max(0, total - _visibleGames.Count);
+        AllGamesPreviewTitle.Text = _topTab == TopTab.Favorites ? "全部喜欢的游戏" : "全部游戏";
+        AllGamesPreviewMetaLine.Text = $"共 {total} 款游戏  ·  顶部展示最近游玩前 {_visibleGames.Count} 款，另有 {hiddenCount} 款在此查看";
+        AllGamesPreviewSubtitle.Text = _topTab == TopTab.Favorites
+            ? "点击或按 A 进入全部喜欢的游戏列表，支持按最近游玩、名称或游玩时长浏览与搜索。"
+            : "点击或按 A 查看全部已收录游戏，支持按最近游玩、名称或游玩时长排序与快速搜索。";
+
+        AllGamesPreviewThumbsPanel.Children.Clear();
+        var overflowGames = _filteredGames.Skip(_visibleGames.Count).ToList();
+        const int maxThumbs = 8;
+        foreach (var g in overflowGames.Take(maxThumbs))
+        {
+            var thumb = new Grid
+            {
+                Width = 58,
+                Height = 58,
+                CornerRadius = new CornerRadius(12),
+                Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x12, 0x1A, 0x2C))
+            };
+            thumb.Children.Add(new FontIcon
+            {
+                Glyph = "\uE7FC",
+                FontSize = 18,
+                Foreground = MutedInkBrush,
+                Opacity = 0.45,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            if (!string.IsNullOrEmpty(g.CoverPath))
+            {
+                var bmp = GameLibraryMediaCache.GetOrCreateBitmap(g.CoverPath, decodePixelWidth: 160);
+                if (bmp is not null)
+                {
+                    thumb.Children.Add(new Image
+                    {
+                        Source = bmp,
+                        Stretch = Stretch.UniformToFill,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                }
+            }
+            thumb.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(12),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(0.8),
+                IsHitTestVisible = false
+            });
+
+            var gameRef = g;
+            var btn = new Button
+            {
+                Style = (Style)Resources["PsGameTileButtonStyle"],
+                Width = 58,
+                Height = 58,
+                Content = thumb
+            };
+            ToolTipService.SetToolTip(btn, g.DisplayName);
+            btn.Click += (_, _) => OpenAllGamesOverlay(initialFocusGameId: gameRef.Id);
+            AllGamesPreviewThumbsPanel.Children.Add(btn);
+        }
+
+        if (overflowGames.Count > maxThumbs)
+        {
+            var moreBadge = new Border
+            {
+                Width = 58,
+                Height = 58,
+                CornerRadius = new CornerRadius(12),
+                Background = new SolidColorBrush(Color.FromArgb(0x46, 0x16, 0x22, 0x38)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(1),
+                Child = new TextBlock
+                {
+                    Text = $"+{overflowGames.Count - maxThumbs}",
+                    FontSize = 14,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = PureWhiteBrush,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+            var moreBtn = new Button
+            {
+                Style = (Style)Resources["PsGameTileButtonStyle"],
+                Width = 58,
+                Height = 58,
+                Content = moreBadge
+            };
+            ToolTipService.SetToolTip(moreBtn, $"查看全部 {total} 款游戏");
+            moreBtn.Click += (_, _) => OpenAllGamesOverlay();
+            AllGamesPreviewThumbsPanel.Children.Add(moreBtn);
+        }
+    }
+
+    private void UpdateAllGamesPreviewActionVisuals()
+    {
+        for (var i = 0; i < _allGamesPreviewButtons.Count; i++)
+        {
+            var btn = _allGamesPreviewButtons[i];
+            var focused = _focusZone == FocusZone.AllGamesPreviewActions && i == _allGamesPreviewActionIndex;
+            var isPrimary = ReferenceEquals(btn, OpenAllGamesPrimaryButton);
+            btn.BorderBrush = focused
+                ? (isPrimary ? GetThemeAccentBrush() : FocusRingBrush)
+                : (isPrimary ? ClearBrush : SecondaryPillIdleBorder);
+            btn.BorderThickness = new Thickness(focused ? 2.5 : (isPrimary ? 0 : 1));
+        }
+    }
+
+    // ---- 打开 / 关闭「全部游戏」全屏视图 ----
+
+    private void OpenAllGamesOverlay(Guid? initialFocusGameId = null, bool preserveFilterState = false, bool playSound = true)
+    {
+        StopAmbientVideo();
+        SetDetailExpanded(false, animate: false);
+
+        if (!preserveFilterState)
+        {
+            _allGamesFilterFavorites = _topTab == TopTab.Favorites;
+            var topQuery = SearchBoxHost.Visibility == Visibility.Visible ? SearchBox.Text.Trim() : "";
+            if (!string.IsNullOrEmpty(topQuery))
+            {
+                AllGamesSearchHost.Visibility = Visibility.Visible;
+                AllGamesSearchBox.Text = topQuery;
+            }
+            else
+            {
+                AllGamesSearchBox.Text = "";
+                AllGamesSearchHost.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        if (initialFocusGameId is { } focusId)
+            _allGamesFocusedGameId = focusId;
+
+        _allGamesOpen = true;
+        _allGamesFocusInHeader = false;
+        _allGamesHeaderFocusIndex = 0;
+
+        AllGamesClockText.Text = DateTime.Now.ToString("HH:mm");
+        UpdateAllGamesHeaderTabVisuals();
+        UpdateAllGamesSortLabel();
+        RebuildAllGamesGrid(preserveSelection: initialFocusGameId.HasValue || preserveFilterState);
+
+        TopBar.Visibility = Visibility.Collapsed;
+        MainStage.Visibility = Visibility.Collapsed;
+        AllGamesOverlay.Visibility = Visibility.Visible;
+        _allGamesOverlayStoryboard?.Stop();
+        AllGamesOverlay.Opacity = 1.0;
+        AllGamesOverlayTransform.TranslateY = 0;
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var dur = new Duration(TimeSpan.FromMilliseconds(220));
+        var sb = new Storyboard { FillBehavior = FillBehavior.Stop };
+        AddAnim(sb, AllGamesOverlay, "Opacity", 1.0, dur, ease, from: 0.0);
+        AddAnim(sb, AllGamesOverlayTransform, "TranslateY", 0.0, dur, ease, from: 22.0);
+        _allGamesOverlayStoryboard = sb;
+        sb.Begin();
+
+        UpdateAllGamesFocusVisuals(scrollIntoView: true, animateCards: false);
+        UpdateAllGamesBackdrop(immediate: true);
+        if (playSound) PlayUiSound(UiSoundKind.Confirm);
+        Focus(FocusState.Programmatic);
+    }
+
+    private void CloseAllGamesOverlay(bool playSound = true)
+    {
+        if (!_allGamesOpen) return;
+        _allGamesOpen = false;
+        _allGamesBackdropTimer?.Stop();
+        _allGamesOverlayStoryboard?.Stop();
+        _allGamesOverlayStoryboard = null;
+        AllGamesOverlay.Visibility = Visibility.Collapsed;
+        AllGamesOverlay.Opacity = 0;
+        AllGamesOverlayTransform.TranslateY = 0;
+        TopBar.Visibility = Visibility.Visible;
+        MainStage.Visibility = Visibility.Visible;
+
+        if (playSound) PlayUiSound(UiSoundKind.Back);
+
+        if (_launchedFromLibraryDetail)
+        {
+            _launchedFromLibraryDetail = false;
+            ReloadAllData();
+        }
+        else
+        {
+            UpdateSelectionDisplay(scrollIntoView: false, animateTransition: false);
+            UpdateFocusVisuals();
+        }
+        Focus(FocusState.Programmatic);
+    }
+
+    // ---- 构建与刷新「全部游戏」网格 ----
+
+    private List<GameLibraryEntry> QueryAllGamesOverlayEntries()
+    {
+        var query = AllGamesSearchHost.Visibility == Visibility.Visible ? AllGamesSearchBox.Text.Trim() : "";
+        IEnumerable<GameLibraryEntry> filtered = _allGames.Where(g =>
+            (!_allGamesFilterFavorites || g.Favorite)
+            && (string.IsNullOrEmpty(query)
+                || g.DisplayName.Contains(query, StringComparison.CurrentCultureIgnoreCase)
+                || g.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase)
+                || (g.Metadata?.OriginalName?.Contains(query, StringComparison.CurrentCultureIgnoreCase) ?? false)));
+
+        filtered = _allGamesSortMode switch
+        {
+            AllGamesSortMode.Name => filtered
+                .OrderBy(g => g.DisplayName, StringComparer.CurrentCultureIgnoreCase),
+            AllGamesSortMode.Playtime => filtered
+                .OrderByDescending(g => GameLibraryPlatformDataService.GetPlaytime(g).TotalSeconds)
+                .ThenByDescending(g => g.LastLaunched ?? DateTimeOffset.MinValue)
+                .ThenBy(g => g.DisplayName, StringComparer.CurrentCultureIgnoreCase),
+            _ => filtered
+                .OrderByDescending(g => g.LastLaunched ?? DateTimeOffset.MinValue)
+                .ThenBy(g => g.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+        };
+
+        return filtered.ToList();
+    }
+
+    private void RebuildAllGamesGrid(bool preserveSelection = true)
+    {
+        var entries = QueryAllGamesOverlayEntries();
+        _allGamesCards.Clear();
+        _allGamesLastFocusedIndex = -1;
+        AllGamesGridPanel.Children.Clear();
+
+        var totalInScope = _allGamesFilterFavorites ? _allGames.Count(g => g.Favorite) : _allGames.Count;
+        var hasSearch = AllGamesSearchHost.Visibility == Visibility.Visible && !string.IsNullOrWhiteSpace(AllGamesSearchBox.Text);
+        AllGamesOverlayTitle.Text = _allGamesFilterFavorites ? "全部喜欢的游戏" : "全部游戏";
+        AllGamesCountText.Text = hasSearch ? $"{entries.Count} / {totalInScope} 款" : $"共 {entries.Count} 款";
+
+        if (entries.Count == 0)
+        {
+            AllGamesEmptyView.Visibility = Visibility.Visible;
+            AllGamesEmptyTitle.Text = hasSearch
+                ? "没有找到匹配的游戏"
+                : (_allGamesFilterFavorites ? "还没有喜欢的游戏" : "还没有收录游戏");
+            AllGamesEmptySubtitle.Text = hasSearch
+                ? "尝试更换搜索关键词，或清空搜索框查看全部游戏。"
+                : (_allGamesFilterFavorites ? "在任意游戏详情页点击「喜欢」即可加入收藏。" : "点击右上角 + 或按 X 添加与扫描本机游戏。");
+            _allGamesFocusIndex = 0;
+            _allGamesFocusInHeader = true;
+            UpdateAllGamesFocusVisuals(scrollIntoView: false);
+            return;
+        }
+
+        AllGamesEmptyView.Visibility = Visibility.Collapsed;
+
+        for (var i = 0; i < entries.Count; i++)
+        {
+            var slot = CreateAllGamesCard(entries[i], i);
+            _allGamesCards.Add(slot);
+            AllGamesGridPanel.Children.Add(slot.Button);
+        }
+
+        if (preserveSelection && _allGamesFocusedGameId is { } targetId)
+        {
+            var found = _allGamesCards.FindIndex(c => c.Game.Id == targetId);
+            _allGamesFocusIndex = found >= 0 ? found : Math.Clamp(_allGamesFocusIndex, 0, _allGamesCards.Count - 1);
+        }
+        else
+        {
+            _allGamesFocusIndex = 0;
+        }
+
+        if (_allGamesCards.Count > 0)
+            _allGamesFocusedGameId = _allGamesCards[_allGamesFocusIndex].Game.Id;
+
+        RecalculateAllGamesColumns();
+        UpdateAllGamesFocusVisuals(scrollIntoView: false, animateCards: false);
+    }
+
+    private AllGamesCardSlot CreateAllGamesCard(GameLibraryEntry game, int index)
+    {
+        var coverBox = new Grid
+        {
+            Width = AllGamesCardWidth,
+            Height = AllGamesCardHeight
+        };
+
+        var haloBorder = new Border
+        {
+            CornerRadius = new CornerRadius(22),
+            BorderBrush = HaloGlowBrush,
+            BorderThickness = new Thickness(2),
+            Opacity = 0,
+            IsHitTestVisible = false
+        };
+
+        var focusRing = new Border
+        {
+            Margin = new Thickness(1.5),
+            CornerRadius = new CornerRadius(20),
+            BorderBrush = ClearBrush,
+            BorderThickness = new Thickness(1.8),
+            IsHitTestVisible = false
+        };
+
+        var artHost = new Grid
+        {
+            Margin = new Thickness(4),
+            CornerRadius = new CornerRadius(16),
+            Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x11, 0x17, 0x26))
+        };
+
+        artHost.Children.Add(new Border
+        {
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(1, 1),
+                GradientStops =
+                {
+                    new GradientStop { Offset = 0, Color = Color.FromArgb(0xFF, 0x1E, 0x2B, 0x46) },
+                    new GradientStop { Offset = 1, Color = Color.FromArgb(0xFF, 0x0C, 0x11, 0x1D) }
+                }
+            }
+        });
+
+        artHost.Children.Add(new FontIcon
+        {
+            Glyph = "\uE7FC",
+            FontSize = 30,
+            Foreground = MutedInkBrush,
+            Opacity = 0.42,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+
+        if (!string.IsNullOrEmpty(game.CoverPath))
+        {
+            var bmp = GameLibraryMediaCache.GetOrCreateBitmap(game.CoverPath, decodePixelWidth: 360);
+            if (bmp is not null)
+            {
+                artHost.Children.Add(new Image
+                {
+                    Source = bmp,
+                    Stretch = Stretch.UniformToFill,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+        }
+
+        // 轻柔底边暗角 + 玻璃内描边
+        artHost.Children.Add(new Border
+        {
+            IsHitTestVisible = false,
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0.74),
+                EndPoint = new Point(0, 1),
+                GradientStops =
+                {
+                    new GradientStop { Offset = 0, Color = Color.FromArgb(0x00, 0x04, 0x07, 0x0E) },
+                    new GradientStop { Offset = 1, Color = Color.FromArgb(0x42, 0x04, 0x07, 0x0E) }
+                }
+            }
+        });
+
+        // 仅在选中当前游戏时，在封面内部底部渐显游戏标题与状态
+        var subline = BuildAllGamesCardSubline(game);
+        var metaRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 5,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        if (TryGetPlatformIconSource(game.Platform) is { } platformSvg)
+        {
+            metaRow.Children.Add(new Image
+            {
+                Source = platformSvg,
+                Width = 11.5,
+                Height = 11.5,
+                VerticalAlignment = VerticalAlignment.Center,
+                Opacity = 0.92
+            });
+        }
+        metaRow.Children.Add(new TextBlock
+        {
+            Text = subline,
+            FontSize = 11,
+            Foreground = new SolidColorBrush(Color.FromArgb(0xCC, 0xDC, 0xEA, 0xFA)),
+            MaxLines = 1,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+
+        var titleOverlay = new Border
+        {
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Padding = new Thickness(11, 26, 11, 10),
+            Opacity = 0,
+            IsHitTestVisible = false,
+            OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(160) },
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(0, 1),
+                GradientStops =
+                {
+                    new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x00, 0x04, 0x08, 0x12) },
+                    new GradientStop { Offset = 0.38, Color = Color.FromArgb(0xBA, 0x05, 0x09, 0x14) },
+                    new GradientStop { Offset = 1.00, Color = Color.FromArgb(0xF2, 0x04, 0x07, 0x10) }
+                }
+            },
+            Child = new StackPanel
+            {
+                Spacing = 2.5,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = game.DisplayName,
+                        FontSize = 13.5,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = PureWhiteBrush,
+                        TextWrapping = TextWrapping.Wrap,
+                        MaxLines = 2,
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    },
+                    metaRow
+                }
+            }
+        };
+        artHost.Children.Add(titleOverlay);
+
+        artHost.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(16),
+            BorderThickness = new Thickness(0.8),
+            IsHitTestVisible = false,
+            BorderBrush = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(0, 1),
+                GradientStops =
+                {
+                    new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF) },
+                    new GradientStop { Offset = 1.00, Color = Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF) }
+                }
+            }
+        });
+
+        // 运行中绿点
+        var runningBadge = new Border
+        {
+            Width = 20,
+            Height = 20,
+            CornerRadius = new CornerRadius(10),
+            Background = new SolidColorBrush(Color.FromArgb(0xC8, 0x07, 0x10, 0x14)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x70, 0x4C, 0xD9, 0x9A)),
+            BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(8, 8, 0, 0),
+            Visibility = _runningGameIds.Contains(game.Id) ? Visibility.Visible : Visibility.Collapsed,
+            IsHitTestVisible = false,
+            Child = new Microsoft.UI.Xaml.Shapes.Ellipse
+            {
+                Width = 8,
+                Height = 8,
+                Fill = RunningGreenBrush,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+        artHost.Children.Add(runningBadge);
+
+        if (game.Favorite)
+        {
+            artHost.Children.Add(new Border
+            {
+                Width = 24,
+                Height = 24,
+                CornerRadius = new CornerRadius(12),
+                Background = new SolidColorBrush(Color.FromArgb(0xB8, 0x08, 0x0C, 0x16)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(0.8),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 8, 8, 0),
+                IsHitTestVisible = false,
+                Child = new FontIcon
+                {
+                    Glyph = "\uEB52",
+                    FontSize = 10.5,
+                    Foreground = HeartPinkBrush,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            });
+        }
+
+        coverBox.Children.Add(haloBorder);
+        coverBox.Children.Add(focusRing);
+        coverBox.Children.Add(artHost);
+
+        var btn = new Button
+        {
+            Style = (Style)Resources["PsGameTileButtonStyle"],
+            Width = AllGamesCardWidth,
+            Height = AllGamesCardHeight,
+            Margin = new Thickness(0, 0, AllGamesCardGapX, AllGamesCardGapY),
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = new CompositeTransform(),
+            Content = coverBox
+        };
+        ToolTipService.SetToolTip(btn, game.DisplayName);
+
+        var slot = new AllGamesCardSlot
+        {
+            Game = game,
+            Button = btn,
+            HaloBorder = haloBorder,
+            FocusRing = focusRing,
+            RunningBadge = runningBadge,
+            TitleOverlay = titleOverlay
+        };
+
+        btn.PointerEntered += (_, _) =>
+        {
+            slot.IsPointerOver = true;
+            if (_allGamesFocusInHeader || _allGamesFocusIndex != index)
+            {
+                _allGamesFocusInHeader = false;
+                _allGamesFocusIndex = index;
+                _allGamesFocusedGameId = game.Id;
+                UpdateAllGamesFocusVisuals(scrollIntoView: false);
+                UpdateAllGamesBackdrop();
+            }
+            else
+            {
+                ApplyAllGamesCardState(slot, focused: true, animate: true);
+            }
+        };
+        btn.PointerExited += (_, _) =>
+        {
+            slot.IsPointerOver = false;
+            ApplyAllGamesCardState(slot, focused: !_allGamesFocusInHeader && index == _allGamesFocusIndex, animate: true);
+        };
+        btn.Click += (_, _) =>
+        {
+            _allGamesFocusInHeader = false;
+            _allGamesFocusIndex = index;
+            _allGamesFocusedGameId = game.Id;
+            PlayUiSound(UiSoundKind.Confirm);
+            OpenGameFromAllGames(game);
+        };
+
+        return slot;
+    }
+
+    private string BuildAllGamesCardSubline(GameLibraryEntry game)
+    {
+        var playtime = GameLibraryPlatformDataService.GetPlaytime(game);
+        if (_allGamesSortMode == AllGamesSortMode.Playtime)
+        {
+            return playtime.TotalSeconds >= 60
+                ? $"游玩 {GameLibraryPlatformDataService.FormatPlaytime(playtime.TotalSeconds)}"
+                : (game.Platform ?? "尚未游玩");
+        }
+
+        if (game.LastLaunched is { } dt)
+            return $"上次游玩 · {FormatRelativeTime(dt)}";
+
+        if (playtime.TotalSeconds >= 60)
+            return $"已玩 {GameLibraryPlatformDataService.FormatPlaytime(playtime.TotalSeconds)}";
+
+        return string.IsNullOrWhiteSpace(game.Platform) ? "尚未游玩" : game.Platform;
+    }
+
+    private void RecalculateAllGamesColumns()
+    {
+        var panelW = AllGamesGridPanel.ActualWidth;
+        if (panelW < AllGamesCardWidth)
+        {
+            var viewportW = AllGamesGridScroll.ActualWidth > 100
+                ? AllGamesGridScroll.ActualWidth
+                : (ActualWidth > 100 ? ActualWidth : 1280.0);
+            panelW = Math.Max(AllGamesCardWidth, viewportW - 88.0);
+        }
+        _allGamesColumns = Math.Max(1, (int)Math.Floor((panelW + 0.5) / AllGamesTileSlotWidth));
+    }
+
+    private void OnAllGamesGridSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        RecalculateAllGamesColumns();
+    }
+
+    private void UpdateAllGamesFocusVisuals(bool scrollIntoView, bool animateCards = true)
+    {
+        // Header 按钮焦点
+        for (var i = 0; i < _allGamesHeaderButtons.Count; i++)
+        {
+            var btn = _allGamesHeaderButtons[i];
+            var focused = _allGamesFocusInHeader && i == _allGamesHeaderFocusIndex;
+            if (ReferenceEquals(btn, AllGamesSortButton))
+            {
+                btn.BorderBrush = focused ? FocusRingBrush : SecondaryPillIdleBorder;
+                btn.BorderThickness = new Thickness(focused ? 2 : 1);
+            }
+            else
+            {
+                btn.BorderBrush = focused ? FocusRingBrush : ClearBrush;
+                btn.Background = focused ? TopBarFocusFill : ClearBrush;
+            }
+        }
+
+        // 仅差量更新旧焦点与新焦点两张卡片，避免每次移动重跑全部卡片动画
+        var nextFocused = _allGamesFocusInHeader ? -1 : _allGamesFocusIndex;
+        if (_allGamesLastFocusedIndex < 0 || !animateCards)
+        {
+            for (var i = 0; i < _allGamesCards.Count; i++)
+                ApplyAllGamesCardState(_allGamesCards[i], i == nextFocused, animate: animateCards);
+        }
+        else if (_allGamesLastFocusedIndex != nextFocused)
+        {
+            if (_allGamesLastFocusedIndex < _allGamesCards.Count)
+                ApplyAllGamesCardState(_allGamesCards[_allGamesLastFocusedIndex], focused: false, animate: true);
+            if (nextFocused >= 0 && nextFocused < _allGamesCards.Count)
+                ApplyAllGamesCardState(_allGamesCards[nextFocused], focused: true, animate: true);
+        }
+        _allGamesLastFocusedIndex = nextFocused;
+
+        if (scrollIntoView && !_allGamesFocusInHeader && _allGamesFocusIndex >= 0 && _allGamesFocusIndex < _allGamesCards.Count)
+            ScrollAllGamesCardIntoView(_allGamesFocusIndex);
+
+        HintConfirmLabel.Text = _allGamesFocusInHeader ? "确认" : "查看详情";
+    }
+
+    private static void ApplyAllGamesCardState(AllGamesCardSlot slot, bool focused, bool animate)
+    {
+        Canvas.SetZIndex(slot.Button, focused ? 10 : 1);
+        slot.FocusRing.BorderBrush = focused
+            ? FocusRingBrush
+            : (slot.IsPointerOver ? SoftFocusRingBrush : ClearBrush);
+        slot.HaloBorder.Opacity = focused ? 0.78 : 0;
+        slot.TitleOverlay.Opacity = focused ? 1.0 : 0.0;
+        var scale = focused ? 1.045 : (slot.IsPointerOver ? 1.018 : 1.0);
+        var ty = focused ? -3.0 : 0.0;
+        var opacity = focused || slot.IsPointerOver ? 1.0 : 0.94;
+        AnimateTileTransform(slot.Button, scale, ty, opacity, animate);
+    }
+
+    private void ScrollAllGamesCardIntoView(int index)
+    {
+        if (index < 0 || index >= _allGamesCards.Count) return;
+        try
+        {
+            var btn = _allGamesCards[index].Button;
+            var pt = btn.TransformToVisual(AllGamesGridPanel).TransformPoint(new Point(0, 0));
+            var viewTop = AllGamesGridScroll.VerticalOffset;
+            var viewH = AllGamesGridScroll.ViewportHeight > 60 ? AllGamesGridScroll.ViewportHeight : 540.0;
+            var cardTop = pt.Y;
+            var cardBottom = pt.Y + AllGamesCardHeight;
+
+            if (cardTop < viewTop + 16)
+                AllGamesGridScroll.ChangeView(null, Math.Max(0, cardTop - 20), null, disableAnimation: false);
+            else if (cardBottom > viewTop + viewH - 20)
+                AllGamesGridScroll.ChangeView(null, Math.Max(0, cardBottom - viewH + 28), null, disableAnimation: false);
+        }
+        catch { }
+    }
+
+    private void UpdateAllGamesBackdrop(bool immediate = false)
+    {
+        if (!_allGamesOpen) return;
+        if (immediate)
+        {
+            _allGamesBackdropTimer?.Stop();
+            ApplyAllGamesBackdropNow();
+            return;
+        }
+        _allGamesBackdropTimer?.Stop();
+        _allGamesBackdropTimer?.Start();
+    }
+
+    private void ApplyAllGamesBackdropNow()
+    {
+        if (!_allGamesOpen) return;
+        var focusedGame = _allGamesFocusIndex >= 0 && _allGamesFocusIndex < _allGamesCards.Count
+            ? _allGamesCards[_allGamesFocusIndex].Game
+            : null;
+        UpdateBackdropForGame(focusedGame, scheduleVideo: false, animateTransition: true);
+    }
+
+    private void RefreshAllGamesRunningState()
+    {
+        foreach (var slot in _allGamesCards)
+        {
+            slot.RunningBadge.Visibility = _runningGameIds.Contains(slot.Game.Id)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+    }
+
+    // ---- 从「全部游戏」进入游戏详情中心 & 返回 ----
+
+    private void OpenGameFromAllGames(GameLibraryEntry game)
+    {
+        _allGamesBackdropTimer?.Stop();
+        _allGamesFocusedGameId = game.Id;
+        _libraryDetailGame = game;
+        _selectedGameId = game.Id;
+        _allGamesOpen = false;
+
+        _allGamesOverlayStoryboard?.Stop();
+        _allGamesOverlayStoryboard = null;
+        AllGamesOverlay.Visibility = Visibility.Collapsed;
+        AllGamesOverlay.Opacity = 0;
+        TopBar.Visibility = Visibility.Visible;
+        MainStage.Visibility = Visibility.Visible;
+
+        BackToAllGamesButton.Visibility = Visibility.Visible;
+        EmptyLibraryView.Visibility = Visibility.Collapsed;
+        AllGamesPreviewView.Visibility = Visibility.Collapsed;
+        PeekBottomScrim.Visibility = Visibility.Collapsed;
+        GameDetailView.Visibility = Visibility.Visible;
+
+        UpdateGameDetailHeader(game);
+        UpdateBackdropForGame(game, scheduleVideo: true, animateTransition: true);
+        RenderBottomDetailOverview(game);
+
+        _focusZone = FocusZone.DetailActions;
+        _detailActionFocusIndex = 0;
+        SetDetailExpanded(true, animate: true);
+        UpdateFocusVisuals();
+        PlayGameSwitchTransition(1);
+        Focus(FocusState.Programmatic);
+    }
+
+    private void ReturnFromLibraryDetailToAllGames()
+    {
+        var returnGameId = _libraryDetailGame?.Id ?? _allGamesFocusedGameId;
+        _libraryDetailGame = null;
+        BackToAllGamesButton.Visibility = Visibility.Collapsed;
+        StopAmbientVideo();
+        SetDetailExpanded(false, animate: false);
+
+        if (_launchedFromLibraryDetail)
+        {
+            try { _allGames = GameLibraryStore.Load(); }
+            catch { }
+        }
+
+        OpenAllGamesOverlay(initialFocusGameId: returnGameId, preserveFilterState: true, playSound: false);
+    }
+
+    // ---- 「全部游戏」视图内手柄/键盘导航 ----
+
+    private void HandleAllGamesGamepad(GamepadButtons buttons)
+    {
+        if (buttons.HasFlag(GamepadButtons.LeftShoulder) || buttons.HasFlag(GamepadButtons.RightShoulder))
+        {
+            _allGamesFilterFavorites = !_allGamesFilterFavorites;
+            UpdateAllGamesHeaderTabVisuals();
+            RebuildAllGamesGrid(preserveSelection: false);
+            UpdateAllGamesBackdrop();
+            PlayUiSound(UiSoundKind.Select);
+            return;
+        }
+
+        if (buttons.HasFlag(GamepadButtons.Menu)) { PlayUiSound(UiSoundKind.Confirm); OnSettingsClicked(this, new RoutedEventArgs()); return; }
+        if (buttons.HasFlag(GamepadButtons.X)) { PlayUiSound(UiSoundKind.Confirm); _ = OpenAddGameMenuAsync(); return; }
+        if (buttons.HasFlag(GamepadButtons.Y)) { PlayUiSound(UiSoundKind.Select); ToggleAllGamesSearchBar(); return; }
+
+        if (buttons.HasFlag(GamepadButtons.B) || buttons.HasFlag(GamepadButtons.View))
+        {
+            if (AllGamesSearchHost.Visibility == Visibility.Visible)
+            {
+                PlayUiSound(UiSoundKind.Back);
+                CloseAllGamesSearchBar();
+            }
+            else
+            {
+                CloseAllGamesOverlay();
+            }
+            return;
+        }
+
+        if (_allGamesFocusInHeader)
+        {
+            if (buttons.HasFlag(GamepadButtons.DPadLeft))
+            {
+                _allGamesHeaderFocusIndex = (_allGamesHeaderFocusIndex - 1 + _allGamesHeaderButtons.Count) % _allGamesHeaderButtons.Count;
+                UpdateAllGamesFocusVisuals(scrollIntoView: false);
+                PlayUiSound(UiSoundKind.Move);
+            }
+            else if (buttons.HasFlag(GamepadButtons.DPadRight))
+            {
+                _allGamesHeaderFocusIndex = (_allGamesHeaderFocusIndex + 1) % _allGamesHeaderButtons.Count;
+                UpdateAllGamesFocusVisuals(scrollIntoView: false);
+                PlayUiSound(UiSoundKind.Move);
+            }
+            else if (buttons.HasFlag(GamepadButtons.DPadDown) && _allGamesCards.Count > 0)
+            {
+                _allGamesFocusInHeader = false;
+                _allGamesFocusIndex = Math.Clamp(_allGamesFocusIndex, 0, _allGamesCards.Count - 1);
+                UpdateAllGamesFocusVisuals(scrollIntoView: true);
+                PlayUiSound(UiSoundKind.Move);
+            }
+            else if (buttons.HasFlag(GamepadButtons.A))
+            {
+                PlayUiSound(UiSoundKind.Confirm);
+                ActivateAllGamesHeaderButton(_allGamesHeaderButtons[_allGamesHeaderFocusIndex]);
+            }
+            return;
+        }
+
+        if (_allGamesCards.Count == 0)
+        {
+            _allGamesFocusInHeader = true;
+            UpdateAllGamesFocusVisuals(scrollIntoView: false);
+            return;
+        }
+
+        RecalculateAllGamesColumns();
+        var prevIndex = _allGamesFocusIndex;
+
+        if (buttons.HasFlag(GamepadButtons.DPadLeft))
+        {
+            if (_allGamesFocusIndex > 0)
+                _allGamesFocusIndex--;
+        }
+        else if (buttons.HasFlag(GamepadButtons.DPadRight))
+        {
+            if (_allGamesFocusIndex < _allGamesCards.Count - 1)
+                _allGamesFocusIndex++;
+        }
+        else if (buttons.HasFlag(GamepadButtons.DPadDown))
+        {
+            var next = _allGamesFocusIndex + _allGamesColumns;
+            if (next < _allGamesCards.Count)
+            {
+                _allGamesFocusIndex = next;
+            }
+            else
+            {
+                var currentRow = _allGamesFocusIndex / _allGamesColumns;
+                var lastRow = (_allGamesCards.Count - 1) / _allGamesColumns;
+                if (currentRow < lastRow)
+                    _allGamesFocusIndex = _allGamesCards.Count - 1;
+            }
+        }
+        else if (buttons.HasFlag(GamepadButtons.DPadUp))
+        {
+            if (_allGamesFocusIndex >= _allGamesColumns)
+            {
+                _allGamesFocusIndex -= _allGamesColumns;
+            }
+            else
+            {
+                _allGamesFocusInHeader = true;
+                UpdateAllGamesFocusVisuals(scrollIntoView: false);
+                PlayUiSound(UiSoundKind.Move);
+                return;
+            }
+        }
+        else if (buttons.HasFlag(GamepadButtons.A))
+        {
+            if (_allGamesFocusIndex >= 0 && _allGamesFocusIndex < _allGamesCards.Count)
+            {
+                PlayUiSound(UiSoundKind.Confirm);
+                OpenGameFromAllGames(_allGamesCards[_allGamesFocusIndex].Game);
+            }
+            return;
+        }
+
+        if (_allGamesFocusIndex != prevIndex)
+        {
+            _allGamesFocusedGameId = _allGamesCards[_allGamesFocusIndex].Game.Id;
+            UpdateAllGamesFocusVisuals(scrollIntoView: true);
+            UpdateAllGamesBackdrop();
+            PlayUiSound(UiSoundKind.Move);
+        }
+    }
+
+    private void ActivateAllGamesHeaderButton(Button btn)
+    {
+        if (ReferenceEquals(btn, AllGamesBackButton)) CloseAllGamesOverlay();
+        else if (ReferenceEquals(btn, AllGamesTabAllButton)) OnAllGamesFilterTabClicked(btn, new RoutedEventArgs());
+        else if (ReferenceEquals(btn, AllGamesTabFavButton)) OnAllGamesFilterTabClicked(btn, new RoutedEventArgs());
+        else if (ReferenceEquals(btn, AllGamesSortButton)) OnAllGamesSortClicked(btn, new RoutedEventArgs());
+        else if (ReferenceEquals(btn, AllGamesSearchIconButton)) ToggleAllGamesSearchBar();
+        else if (ReferenceEquals(btn, AllGamesAddIconButton)) _ = OpenAddGameMenuAsync();
+    }
+
+    // ---- 「全部游戏」顶栏与按钮事件 ----
+
+    private void UpdateAllGamesHeaderTabVisuals()
+    {
+        StyleTopTab(AllGamesTabAllButton, AllGamesTabAllLabel, AllGamesTabAllIndicator, !_allGamesFilterFavorites);
+        StyleTopTab(AllGamesTabFavButton, AllGamesTabFavLabel, AllGamesTabFavIndicator, _allGamesFilterFavorites);
+    }
+
+    private void UpdateAllGamesSortLabel()
+    {
+        AllGamesSortLabel.Text = _allGamesSortMode switch
+        {
+            AllGamesSortMode.Name => "名称排序",
+            AllGamesSortMode.Playtime => "游玩时长",
+            _ => "最近游玩"
+        };
+    }
+
+    private void OnOpenAllGamesClicked(object sender, RoutedEventArgs e) => OpenAllGamesOverlay();
+
+    private void OnCloseAllGamesClicked(object sender, RoutedEventArgs e) => CloseAllGamesOverlay();
+
+    private void OnBackToAllGamesClicked(object sender, RoutedEventArgs e)
+    {
+        PlayUiSound(UiSoundKind.Back);
+        ReturnFromLibraryDetailToAllGames();
+    }
+
+    private void OnAllGamesFilterTabClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.Tag is not string tag) return;
+        _allGamesFilterFavorites = tag == "Favorites";
+        UpdateAllGamesHeaderTabVisuals();
+        RebuildAllGamesGrid(preserveSelection: false);
+        UpdateAllGamesBackdrop();
+        PlayUiSound(UiSoundKind.Select);
+    }
+
+    private void OnAllGamesSortClicked(object sender, RoutedEventArgs e)
+    {
+        _allGamesSortMode = _allGamesSortMode switch
+        {
+            AllGamesSortMode.RecentlyPlayed => AllGamesSortMode.Name,
+            AllGamesSortMode.Name => AllGamesSortMode.Playtime,
+            _ => AllGamesSortMode.RecentlyPlayed
+        };
+        UpdateAllGamesSortLabel();
+        RebuildAllGamesGrid(preserveSelection: true);
+        UpdateAllGamesBackdrop();
+        PlayUiSound(UiSoundKind.Select);
+    }
+
+    private void OnAllGamesSearchIconClicked(object sender, RoutedEventArgs e) => ToggleAllGamesSearchBar();
+
+    private void ToggleAllGamesSearchBar()
+    {
+        if (AllGamesSearchHost.Visibility == Visibility.Visible)
+        {
+            CloseAllGamesSearchBar();
+        }
+        else
+        {
+            AllGamesSearchHost.Visibility = Visibility.Visible;
+            AllGamesSearchBox.Focus(FocusState.Programmatic);
+        }
+    }
+
+    private void CloseAllGamesSearchBar()
+    {
+        AllGamesSearchBox.Text = "";
+        AllGamesSearchHost.Visibility = Visibility.Collapsed;
+        RebuildAllGamesGrid(preserveSelection: true);
+        UpdateAllGamesBackdrop();
+        Focus(FocusState.Programmatic);
+    }
+
+    private void OnAllGamesClearSearchClicked(object sender, RoutedEventArgs e) => CloseAllGamesSearchBar();
+
+    private void OnAllGamesSearchTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!_allGamesOpen) return;
+        RebuildAllGamesGrid(preserveSelection: false);
+        UpdateAllGamesBackdrop();
+    }
+}

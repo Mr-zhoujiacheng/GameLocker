@@ -29,6 +29,8 @@ internal static class GameLibraryMediaCache
 
     private static readonly object BitmapLock = new();
     private static readonly Dictionary<string, (BitmapImage Image, long Ticks)> BitmapCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, (BitmapImage Image, long VerifiedTicks)> FastPathBitmapCache = new(StringComparer.OrdinalIgnoreCase);
+    private const long FastPathVerifyTtlMs = 5000;
 
     private static readonly object HeroLock = new();
     private static readonly Dictionary<string, (LoadedImageSurface Surface, long Ticks)> HeroSurfaceCache = new(StringComparer.OrdinalIgnoreCase);
@@ -41,17 +43,28 @@ internal static class GameLibraryMediaCache
 
     internal static BitmapImage? GetOrCreateBitmap(string? filePath, int decodePixelWidth = 0)
     {
-        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return null;
+        if (string.IsNullOrWhiteSpace(filePath)) return null;
+        var fastKey = $"{filePath}|{decodePixelWidth}";
+        var now = Environment.TickCount64;
+        lock (BitmapLock)
+        {
+            if (FastPathBitmapCache.TryGetValue(fastKey, out var fastHit)
+                && now - fastHit.VerifiedTicks < FastPathVerifyTtlMs)
+            {
+                return fastHit.Image;
+            }
+        }
+        if (!File.Exists(filePath)) return null;
         try
         {
             var stamp = File.GetLastWriteTimeUtc(filePath).Ticks;
             var key = $"{filePath}|{decodePixelWidth}|{stamp}";
-            var now = Environment.TickCount64;
             lock (BitmapLock)
             {
                 if (BitmapCache.TryGetValue(key, out var hit))
                 {
                     BitmapCache[key] = (hit.Image, now);
+                    FastPathBitmapCache[fastKey] = (hit.Image, now);
                     return hit.Image;
                 }
             }
@@ -67,6 +80,9 @@ internal static class GameLibraryMediaCache
                     BitmapCache.Remove(oldestKey);
                 }
                 BitmapCache[key] = (bmp, now);
+                if (FastPathBitmapCache.Count >= MaxBitmapEntries * 2)
+                    FastPathBitmapCache.Clear();
+                FastPathBitmapCache[fastKey] = (bmp, now);
             }
             return bmp;
         }

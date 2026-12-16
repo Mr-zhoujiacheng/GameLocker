@@ -193,7 +193,7 @@ public static class SettingsService
             }
 
             ConfigurationFile.Write(FilePath, JsonSerializer.Serialize(settings, Options), original);
-            ApplyAutoStart(settings.AutoStart);
+            SyncStartupRegistrations(settings);
         }
     }
 
@@ -254,12 +254,20 @@ public static class SettingsService
         }
     }
 
+    internal static string? ResolveInstalledExecutablePath() => AutoStartExecutable();
+
+    private static void SyncStartupRegistrations(AppSettings settings)
+    {
+        ApplyAutoStart(settings.AutoStart || settings.XboxBigScreenMode);
+        XboxFullScreenStartupService.EnsureRegistrationSynced(settings.XboxBigScreenMode, AutoStartExecutable());
+    }
+
     /// <summary>在主实例启动时校正已启用的自启项。</summary>
     public static void EnsureAutoStartPath()
     {
         lock (Gate)
         {
-            if (!_useInMemorySettings) ApplyAutoStart(Current.AutoStart);
+            if (!_useInMemorySettings) SyncStartupRegistrations(Current);
         }
     }
 }

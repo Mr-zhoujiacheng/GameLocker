@@ -2096,8 +2096,8 @@
                                             <Border Style="{StaticResource SectionCardStyle}">
                                                 <StackPanel x:Name="GamepadMapFields" Spacing="10">
                                                     <TextBlock Text="按键与输出" Style="{StaticResource SectionTitleStyle}"/>
-                                                    <Viewbox Stretch="Uniform" HorizontalAlignment="Center" MaxWidth="680" StretchDirection="DownOnly">
-                                                        <Canvas x:Name="GamepadMapCanvas" Width="460" Height="311.6"/>
+                                                    <Viewbox Stretch="Uniform" HorizontalAlignment="Center" MaxWidth="720" StretchDirection="DownOnly">
+                                                        <Canvas x:Name="GamepadMapCanvas" Width="460" Height="296"/>
                                                     </Viewbox>
                                                 </StackPanel>
                                             </Border>
@@ -2136,6 +2136,22 @@
                                                                 <FontIcon Glyph="&#xE74D;" FontSize="16" Foreground="#FF7A6B"/>
                                                             </Button>
                                                         </StackPanel>
+                                                        <Border x:Name="GamepadMapBackCalibPanel" Visibility="Collapsed"
+                                                                Background="{StaticResource LauncherPageSurface}"
+                                                                BorderBrush="{StaticResource LauncherPageBorder}"
+                                                                BorderThickness="1" CornerRadius="8" Padding="10,8">
+                                                            <StackPanel Spacing="8">
+                                                                <TextBlock x:Name="GamepadMapBackSignalText" FontSize="12"
+                                                                           Foreground="{StaticResource LauncherPageMutedInk}"
+                                                                           TextWrapping="Wrap"/>
+                                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                                    <Button x:Name="GamepadMapBackCalibButton" Style="{StaticResource ChipButtonStyle}"
+                                                                            Content="校准物理背键…" Click="OnGamepadMapBackCalibClick"/>
+                                                                    <Button x:Name="GamepadMapBackClearButton" Style="{StaticResource ChipButtonStyle}"
+                                                                            Content="清除校准" Click="OnGamepadMapBackClearClick"/>
+                                                                </StackPanel>
+                                                            </StackPanel>
+                                                        </Border>
                                                         <Border x:Name="GamepadMapHintBox" Visibility="Collapsed"
                                                                 Background="#1FFFD166" BorderBrush="#40FFD166" BorderThickness="1"
                                                                 CornerRadius="8" Padding="10,8">

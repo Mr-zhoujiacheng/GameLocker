@@ -5,7 +5,7 @@
 ;       故打包统一取 build 产物，并排除 publish 与 *.pdb
 
 #define AppName "Game Locker"
-#define AppVersion "3.8.0"
+#define AppVersion "3.8.1"
 #define AppPublisher "Mr-zhoujiacheng"
 #define AppUrl "https://github.com/Mr-zhoujiacheng/GameLocker"
 #ifndef SrcDir
@@ -50,6 +50,8 @@ Source: "{#SrcDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs cre
 ; 小黄鸭的 XeSS/FSR/FSR4 接管后端已下线，升级安装时清掉旧版本残留
 Type: filesandordirs; Name: "{app}\XeSSFG"
 Type: filesandordirs; Name: "{app}\Mako"
+; 升级安装时清理旧版 Xbox FSE 同步的 resources.pri，防止加载过期 XBF 资源
+Type: files; Name: "{app}\resources.pri"
 
 [Registry]
 Root: HKCU; Subkey: "Software\GameLocker"; ValueType: string; ValueName: "InstallPath"; ValueData: "{app}\GameLocker.exe"; Flags: uninsdeletevalue uninsdeletekeyifempty

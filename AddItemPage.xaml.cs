@@ -201,7 +201,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     // ---- 映射小组件的按键捕获状态（实现 ISettingsGamepad，MainWindow 据此转发原始手柄按键） ----
 
     /// <summary>是否处于映射按键捕获模式</summary>
-    public bool IsCapturing => _mappingCapturing;
+    public bool IsCapturing => _mappingCapturing || _calibratingBackButton != GamepadButtons.None;
     private bool _mappingCapturing;
     /// <summary>本次捕获/编辑得到的手柄键（0=未映射手柄键）</summary>
     private int _pendingPad;
@@ -227,6 +227,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     private GamepadButtons _selectedMapSource = GamepadButtons.None;
 
     private readonly GamepadMapDiagram _gamepadMapDiagram;
+    private GamepadButtons _calibratingBackButton;
 
     /// <summary>卡片上边距，单分类时保留常规间距，也用于计算卡片最小高度</summary>
     private double _cardTopInset = 18;
@@ -330,10 +331,16 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         UpdateMonAlwaysOnVisual();
         _gamepadMapDiagram = new(GamepadMapCanvas);
         _gamepadMapDiagram.SourceSelected += SelectGamepadMapSource;
+        var mapLayoutQueued = false;
         GamepadMapFields.SizeChanged += (_, args) =>
         {
-            if (Math.Abs(args.NewSize.Width - args.PreviousSize.Width) >= 1)
-                RefreshGamepadMapLayout();
+            if (Math.Abs(args.NewSize.Width - args.PreviousSize.Width) < 1 || mapLayoutQueued) return;
+            mapLayoutQueued = true;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+            {
+                mapLayoutQueued = false;
+                if (GamepadMapFields.IsLoaded) RefreshGamepadMapLayout();
+            });
         };
         // 屏幕键盘·接管系统键盘是全局设置，从设置读取；回填期间不回写
         _syncingKbTakeOver = true;
@@ -642,7 +649,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             list.Add(Keep5Radio);
             list.Add(Keep10Radio);
         }
-        // 手柄映射小组件：手柄图上的每个按键热区；选中某个键后再加入其输出类型/捕获/删除
+        // 手柄映射小组件：手柄图上的每个按键/背键热区；选中某个键后再加入其输出类型/捕获/背键校准/删除
         if (GamepadMapRow.Visibility == vis)
         {
             foreach (var zone in _gamepadMapDiagram.Zones)
@@ -656,6 +663,11 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
                 // 输出类型为鼠标/手柄时该按钮收起，不纳入导航
                 if (GamepadMapKeyboardButton.Visibility == vis) list.Add(GamepadMapKeyboardButton);
                 list.Add(GamepadMapDeleteButton);
+                if (GamepadMapBackCalibPanel.Visibility == vis)
+                {
+                    list.Add(GamepadMapBackCalibButton);
+                    if (GamepadMapBackClearButton.IsEnabled) list.Add(GamepadMapBackClearButton);
+                }
             }
         }
         // OptiScaler 小组件：版本渠道 + 具体版本 / 注入 DLL 名 / 画质提升 / FSR4 独立分组（画质档、文件、具体版本）/ 本地包 / 一键还原与打开目录
@@ -3786,10 +3798,11 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         if (_pendingKey == vk) EndMappingCapture(); // 主键抬起即定格（此时修饰键仍按住，组合已记录）
     }
 
-    // ---- 手柄映射：可视化手柄图编辑（按键热区参考 YeManCC 的 GamepadVisualizer）----
+    // ---- 手柄映射：可视化手柄图编辑（自动按掌机品牌加载线稿与背键）----
 
     private void RefreshGamepadMapAll()
     {
+        _gamepadMapDiagram.SetBrand(GamepadBrandProfiles.ResolveActive());
         _gamepadMapDiagram.Update(MapFor, _selectedMapSource);
         RefreshGamepadMapLayout();
         RefreshGamepadMapEditor();
@@ -3831,6 +3844,18 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             ? Microsoft.UI.Xaml.Visibility.Visible
             : Microsoft.UI.Xaml.Visibility.Collapsed;
         GamepadMapDeleteButton.IsEnabled = m is not null;
+        var isBack = GamepadService.IsSingleBackButton(_selectedMapSource);
+        GamepadMapBackCalibPanel.Visibility = isBack ? Visibility.Visible : Visibility.Collapsed;
+        if (isBack)
+        {
+            var calibratingThis = _calibratingBackButton == _selectedMapSource;
+            GamepadMapBackSignalText.Text = calibratingThis
+                ? "请按下要绑定的物理背键（支持掌机原生 HID 背键或 F13–F24 等固件映射键，按 Esc 取消）…"
+                : BackButtonInputService.DescribeSignal(_selectedMapSource, _gamepadMapDiagram.Brand);
+            GamepadMapBackCalibButton.Content = calibratingThis ? "取消校准" : "校准物理背键…";
+            var hasConfigured = BackButtonInputService.GetConfiguredSignal(_selectedMapSource) is not null;
+            GamepadMapBackClearButton.IsEnabled = hasConfigured && !calibratingThis;
+        }
     }
 
     /// <summary>取某手柄键的映射（未设置返回 null）</summary>
@@ -3854,6 +3879,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     /// <summary>选中手柄图上的某个键：展开其输出编辑面板（映射在首次设置输出时才真正创建）</summary>
     private void SelectGamepadMapSource(GamepadButtons btn)
     {
+        if (_calibratingBackButton != GamepadButtons.None) StopBackButtonCalibration();
         _selectedMapSource = btn;
         GamepadMapHintBox.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
         RefreshGamepadMapAll();
@@ -3922,6 +3948,75 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         RefreshGamepadMapAll();
     }
 
+    private void OnGamepadMapBackCalibClick(object sender, RoutedEventArgs e)
+    {
+        if (!GamepadService.IsSingleBackButton(_selectedMapSource)) return;
+        if (_calibratingBackButton == _selectedMapSource)
+        {
+            StopBackButtonCalibration();
+            RefreshGamepadMapEditor();
+            RebuildFormControls();
+            return;
+        }
+        StartBackButtonCalibration(_selectedMapSource);
+    }
+
+    private void OnGamepadMapBackClearClick(object sender, RoutedEventArgs e)
+    {
+        if (!GamepadService.IsSingleBackButton(_selectedMapSource)) return;
+        StopBackButtonCalibration();
+        BackButtonInputService.SetConfiguredSignal(_selectedMapSource, null);
+        RefreshGamepadMapEditor();
+        RebuildFormControls();
+    }
+
+    private void StartBackButtonCalibration(GamepadButtons backButton)
+    {
+        StopBackButtonCalibration();
+        _calibratingBackButton = backButton;
+        if (App.Main is { } main)
+        {
+            main.HandheldButtons.BeginCapture(id => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_calibratingBackButton != backButton) return;
+                if (HandheldButtonService.IsMsiClawButton(id)) return;
+                StopBackButtonCalibration();
+                BackButtonInputService.SetConfiguredSignal(backButton, id);
+                RefreshGamepadMapEditor();
+                RebuildFormControls();
+            }));
+            main.KeyboardHook.BeginCapture(
+                (vk, mods) => DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_calibratingBackButton != backButton) return;
+                    StopBackButtonCalibration();
+                    BackButtonInputService.SetConfiguredSignal(backButton, BackButtonInputService.FormatKeySignal(vk, mods));
+                    RefreshGamepadMapEditor();
+                    RebuildFormControls();
+                }),
+                () => DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_calibratingBackButton != backButton) return;
+                    StopBackButtonCalibration();
+                    RefreshGamepadMapEditor();
+                    RebuildFormControls();
+                }));
+        }
+        RefreshGamepadMapEditor();
+        RebuildFormControls();
+    }
+
+    private void StopBackButtonCalibration()
+    {
+        if (_calibratingBackButton == GamepadButtons.None) return;
+        _calibratingBackButton = GamepadButtons.None;
+        if (App.Main is { } main)
+        {
+            main.HandheldButtons.EndCapture();
+            main.KeyboardHook.EndCapture();
+        }
+    }
+
 
     /// <remarks>切走页面时结束捕获，避免 MainWindow 仍向本页转发原始按键</remarks>
     protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -3932,6 +4027,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         CloseWidgetChoice(restoreFocus: false);
         SetCloudBackupActive(false);
         _optiCaptureUpdateCancellation?.Cancel();
+        StopBackButtonCalibration();
         _mappingCapturing = false;
         _captureMapping = null;
         _captureMode = CaptureMode.Mapping;

@@ -70,6 +70,7 @@ public sealed partial class GameLibraryPage
         GamepadButtons.A, GamepadButtons.B, GamepadButtons.X, GamepadButtons.Y,
         GamepadButtons.LeftShoulder, GamepadButtons.RightShoulder,
         GamepadButtons.LeftTrigger, GamepadButtons.RightTrigger,
+        GamepadButtons.BackLeft, GamepadButtons.BackRight, GamepadButtons.BackLeft2, GamepadButtons.BackRight2,
         GamepadButtons.LeftThumb, GamepadButtons.RightThumb,
         GamepadButtons.DPadUp, GamepadButtons.DPadDown, GamepadButtons.DPadLeft, GamepadButtons.DPadRight,
         GamepadButtons.View, GamepadButtons.Menu, GamepadButtons.Guide,
@@ -78,6 +79,7 @@ public sealed partial class GameLibraryPage
 
     private MapRuleCardVisual? _highlightedMapRuleCard;
     private bool _gamepadMapEditorOpen;
+    private bool _gamepadMapRebuildQueued;
     private GamepadButtons _selectedMapSource = GamepadButtons.A;
     private Guid? _userExplicitlyChoseOffGameId;
 
@@ -86,6 +88,7 @@ public sealed partial class GameLibraryPage
     private Action<GamepadButtons>? _previewMappingSource;
     private Action? _cancelMappingCapture;
     private GamepadButtons _pendingMappingSource;
+    private GamepadButtons _calibratingMapBackButton;
     private bool _listeningForMappingKey;
     private bool _captureHooksAttached;
     private int _capturedPrimaryKey;
@@ -97,7 +100,7 @@ public sealed partial class GameLibraryPage
     private Action<string>? _updateKeyCapturePreview;
     private Action<int, int>? _commitCapturedKey;
 
-    internal bool IsCapturing => _cancelMappingCapture is not null;
+    internal bool IsCapturing => _cancelMappingCapture is not null || _calibratingMapBackButton != GamepadButtons.None;
 
     internal void CaptureButtons(GamepadButtons buttons)
     {
@@ -128,6 +131,7 @@ public sealed partial class GameLibraryPage
         SetHighlightedMapRuleCard(null);
         _syncMapRunningVisual = null;
         _gamepadMapEditorOpen = false;
+        _gamepadMapRebuildQueued = false;
         _selectedMapSource = GamepadButtons.A;
     }
 
@@ -201,19 +205,35 @@ public sealed partial class GameLibraryPage
             _selectedMapSource = existing.Length > 0 ? existing[0].Source : GamepadButtons.A;
         }
         _gamepadMapEditorOpen = true;
-        RebuildGamepadMapSectionOnly(focusContent: true);
+        ScheduleRebuildGamepadMapSectionOnly(focusContent: true);
     }
 
-    private void CloseGamepadMapEditor()
+    private void CloseGamepadMapEditor(bool deferRebuild = false)
     {
         if (!_gamepadMapEditorOpen) return;
         StopGamepadMapCapture();
         _gamepadMapEditorOpen = false;
-        RebuildGamepadMapSectionOnly(focusContent: true);
+        if (deferRebuild)
+            ScheduleRebuildGamepadMapSectionOnly(focusContent: true);
+        else
+            RebuildGamepadMapSectionOnly(focusContent: true);
+    }
+
+    /// <summary>从按钮 Click 等交互事件触发重绘时延后到下一 UI 帧再替换视觉树，避免 WinUI 正在结束按钮点击/ToolTip 状态时因控件被同步移除抛 0x80070490。</summary>
+    private void ScheduleRebuildGamepadMapSectionOnly(bool focusContent = true)
+    {
+        if (_gamepadMapRebuildQueued) return;
+        _gamepadMapRebuildQueued = true;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+        {
+            _gamepadMapRebuildQueued = false;
+            RebuildGamepadMapSectionOnly(focusContent);
+        });
     }
 
     private void RebuildGamepadMapSectionOnly(bool focusContent = true)
     {
+        _gamepadMapRebuildQueued = false;
         var mapIndex = FindDetailSectionIndex(GameLibraryCardIds.GamepadMap);
         if (_game is not { } game || mapIndex < 0) return;
         StopGamepadMapCapture();
@@ -228,10 +248,10 @@ public sealed partial class GameLibraryPage
             Padding = new Thickness(0, 0, 0, DetailNavigation.Height + 24)
         };
         section.PrimaryFocusTarget = BuildGamepadMapSection(body, game);
-        section.View.Content = body;
         var currentTheme = SettingsService.Current.TileTheme;
         GameThemeVisuals.ApplyPanelDetailsTo(body, currentTheme);
         GameThemeVisuals.ApplyTypography(body, currentTheme);
+        section.View.Content = body;
         section.View.ChangeView(null, 0, null, disableAnimation: true);
         if (focusContent && _detailSection == mapIndex) FocusDetailContent();
     }
@@ -717,7 +737,7 @@ public sealed partial class GameLibraryPage
             Stretch = Stretch.Uniform,
             StretchDirection = StretchDirection.DownOnly,
             HorizontalAlignment = HorizontalAlignment.Center,
-            MaxWidth = 640
+            MaxWidth = 720
         };
 
         var stageStack = new StackPanel { Spacing = 8 };
@@ -741,7 +761,7 @@ public sealed partial class GameLibraryPage
                 },
                 new TextBlock
                 {
-                    Text = "手柄键位总览",
+                    Text = $"手柄键位总览 · {diagram.BrandDisplayName}",
                     FontSize = 12,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = new SolidColorBrush(Color.FromArgb(0xF0, 0xF1, 0xF5, 0xFB)),
@@ -751,7 +771,7 @@ public sealed partial class GameLibraryPage
         });
         var stageTip = new TextBlock
         {
-            Text = "点按图示按键可直接改键",
+            Text = "点按按键或背键可直接改键",
             FontSize = 10.5,
             Foreground = new SolidColorBrush(Color.FromArgb(0xB2, 0xC6, 0xD4, 0xE8)),
             VerticalAlignment = VerticalAlignment.Center
@@ -795,15 +815,28 @@ public sealed partial class GameLibraryPage
 
         var darkStage = CreateDarkDiagramStageBorder(stageStack);
         darkStage.Tag = "SkipDetailGamepadNav";
-        darkStage.Loaded += (_, _) =>
+        var overviewArrangeQueued = false;
+        var overviewPendingWidth = 420.0;
+        var overviewLastArrangedWidth = 420.0;
+        void QueueOverviewArrange(double rawWidth)
         {
-            var w = darkStage.ActualWidth > 28 ? darkStage.ActualWidth - 20 : 420;
-            diagram.Arrange(w, Find);
-        };
+            overviewPendingWidth = rawWidth > 28 ? rawWidth - 20 : 420;
+            if (Math.Abs(overviewPendingWidth - overviewLastArrangedWidth) < 1) return;
+            if (overviewArrangeQueued) return;
+            overviewArrangeQueued = true;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+            {
+                overviewArrangeQueued = false;
+                if (!darkStage.IsLoaded) return;
+                overviewLastArrangedWidth = overviewPendingWidth;
+                diagram.Arrange(overviewPendingWidth, Find);
+            });
+        }
+        darkStage.Loaded += (_, _) => QueueOverviewArrange(darkStage.ActualWidth);
         darkStage.SizeChanged += (_, e) =>
         {
             if (Math.Abs(e.NewSize.Width - e.PreviousSize.Width) >= 1)
-                diagram.Arrange(Math.Max(320, e.NewSize.Width - 20), Find);
+                QueueOverviewArrange(e.NewSize.Width);
         };
         diagram.Arrange(420, Find);
         return darkStage;
@@ -817,7 +850,7 @@ public sealed partial class GameLibraryPage
         {
             RequestedTheme = ElementTheme.Dark,
             CornerRadius = radius,
-            Padding = new Thickness(12, 10, 12, 10),
+            Padding = new Thickness(8, 10, 8, 10),
             BorderThickness = new Thickness(1),
             BorderBrush = new SolidColorBrush(Color.FromArgb(0x36, 0xAE, 0xC6, 0xE8)),
             Background = new LinearGradientBrush
@@ -912,7 +945,7 @@ public sealed partial class GameLibraryPage
             if (SaveLibraryMappingState(latest, nextRules, GetLibraryMappingMode(latest)) is not null)
             {
                 if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
-                RebuildGamepadMapSectionOnly(focusContent: true);
+                ScheduleRebuildGamepadMapSectionOnly(focusContent: true);
             }
         };
 
@@ -1028,7 +1061,7 @@ public sealed partial class GameLibraryPage
             VerticalAlignment = VerticalAlignment.Center
         };
         AutomationProperties.SetName(doneTopBtn, "完成映射编辑");
-        doneTopBtn.Click += (_, _) => CloseGamepadMapEditor();
+        doneTopBtn.Click += (_, _) => CloseGamepadMapEditor(deferRebuild: true);
         Grid.SetColumn(doneTopBtn, 1);
         topHeaderGrid.Children.Add(doneTopBtn);
         host.Children.Add(CreateDetailCard(topHeaderGrid));
@@ -1087,11 +1120,11 @@ public sealed partial class GameLibraryPage
             Stretch = Stretch.Uniform,
             StretchDirection = StretchDirection.DownOnly,
             HorizontalAlignment = HorizontalAlignment.Center,
-            MaxWidth = 640
+            MaxWidth = 720
         };
         var sourceHintText = new TextBlock
         {
-            Text = "点按手柄图上的按键，或点击「按手柄选键」按下单键 / 组合键。",
+            Text = "点按手柄图上的按键或背键，或点击「按手柄选键」按下单键 / 组合键。",
             FontSize = 11,
             Foreground = new SolidColorBrush(Color.FromArgb(0xC6, 0xD2, 0xDE, 0xF0)),
             TextAlignment = TextAlignment.Center,
@@ -1140,6 +1173,64 @@ public sealed partial class GameLibraryPage
         bindingHeader.Children.Add(bindingChipsHost);
         Grid.SetColumn(removeRuleBtn, 1);
         bindingHeader.Children.Add(removeRuleBtn);
+
+        var backCalibText = new TextBlock
+        {
+            FontSize = 11.5,
+            Foreground = LauncherPageTheme.MutedInk,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var backCalibBtnLabel = new TextBlock
+        {
+            Text = "校准物理背键",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Ink
+        };
+        var backCalibBtn = new Button
+        {
+            Content = backCalibBtnLabel,
+            MinHeight = 32,
+            Padding = new Thickness(10, 4, 10, 4),
+            CornerRadius = chipRadius,
+            Background = LauncherPageTheme.AccentTint,
+            BorderBrush = LauncherPageTheme.AccentBorder,
+            BorderThickness = new Thickness(1, 1, 1, 2)
+        };
+        var backCalibClearBtn = new Button
+        {
+            Content = new TextBlock { Text = "清除校准", FontSize = 12, Foreground = LauncherPageTheme.MutedInk },
+            MinHeight = 32,
+            Padding = new Thickness(9, 4, 9, 4),
+            CornerRadius = chipRadius,
+            Background = LauncherPageTheme.Surface,
+            BorderBrush = LauncherPageTheme.Border,
+            BorderThickness = new Thickness(1)
+        };
+        var backCalibBanner = new Border
+        {
+            CornerRadius = chipRadius,
+            Padding = new Thickness(10, 8, 10, 8),
+            Background = LauncherPageTheme.Surface,
+            BorderBrush = LauncherPageTheme.Border,
+            BorderThickness = new Thickness(1),
+            Visibility = Visibility.Collapsed,
+            Child = new StackPanel
+            {
+                Spacing = 8,
+                Children =
+                {
+                    backCalibText,
+                    new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Spacing = 8,
+                        Children = { backCalibBtn, backCalibClearBtn }
+                    }
+                }
+            }
+        };
 
         var captureStatusBanner = new Border
         {
@@ -1335,6 +1426,7 @@ public sealed partial class GameLibraryPage
             Children =
             {
                 bindingHeader,
+                backCalibBanner,
                 captureStatusBanner,
                 new Border { Height = 1, Background = LauncherPageTheme.Border, Opacity = 0.45 },
                 new TextBlock
@@ -1355,7 +1447,7 @@ public sealed partial class GameLibraryPage
         // 4) 底部返回按钮（与存档设置/Opti 设置风格统一）
         var backBottomBtn = SecondaryIconButton("完成并返回映射概览", "\uE72B", () =>
         {
-            CloseGamepadMapEditor();
+            CloseGamepadMapEditor(deferRebuild: true);
             return Task.CompletedTask;
         });
         backBottomBtn.HorizontalContentAlignment = HorizontalAlignment.Center;
@@ -1418,10 +1510,25 @@ public sealed partial class GameLibraryPage
             if (ReferenceEquals(_detailCursor, pickSourceBtn) || ReferenceEquals(_detailCursor, captureKeyBtn))
                 UpdateDetailActionHint(_detailCursor);
 
-            if (!capturingSource && !capturingKey)
+            if (!capturingSource && !capturingKey && _calibratingMapBackButton == GamepadButtons.None)
             {
                 captureStatusBanner.Visibility = Visibility.Collapsed;
-                sourceHintText.Text = "点按手柄图上的按键，或点击「按手柄选键」按下单键 / 组合键。";
+                sourceHintText.Text = "点按手柄图上的按键或背键，或点击「按手柄选键」按下单键 / 组合键。";
+            }
+
+            // 1.5) 选中背键时展示物理背键校准栏（ROG 自动免校准，其他掌机支持 HID / 键盘信号一键校准）
+            var isBack = GamepadService.IsSingleBackButton(_selectedMapSource);
+            backCalibBanner.Visibility = isBack ? Visibility.Visible : Visibility.Collapsed;
+            if (isBack)
+            {
+                var calibratingThis = _calibratingMapBackButton == _selectedMapSource;
+                backCalibText.Text = calibratingThis
+                    ? "请按下要绑定的物理背键（支持掌机 HID 背键或 F13–F24 等固件键，按 Esc 取消）…"
+                    : BackButtonInputService.DescribeSignal(_selectedMapSource, diagram.Brand);
+                backCalibBtnLabel.Text = calibratingThis ? "取消校准" : "校准物理背键";
+                var hasCustom = BackButtonInputService.GetConfiguredSignal(_selectedMapSource) is not null;
+                backCalibClearBtn.IsEnabled = hasCustom && !calibratingThis;
+                backCalibClearBtn.Opacity = backCalibClearBtn.IsEnabled ? 1.0 : 0.42;
             }
 
             // 2) 更新当前选中源按键与输出预览徽标
@@ -1478,22 +1585,61 @@ public sealed partial class GameLibraryPage
             }
 
             suppressExtraCombo = true;
-            extraCombo.Items.Clear();
             var selectedExtraIdx = -1;
-            for (var i = 0; i < extraList.Count; i++)
+            var sameKeys = extraCombo.Items.Count == extraList.Count;
+            if (sameKeys)
             {
-                var item = extraList[i];
-                var suffix = draft.TryGetValue(item.Source, out var bound)
-                    ? $" → {GamepadMapDiagram.TargetTextOf(bound)}"
-                    : "";
-                extraCombo.Items.Add(new ComboBoxItem
+                for (var i = 0; i < extraList.Count; i++)
                 {
-                    Content = item.Label + suffix,
-                    Tag = item.Source
-                });
-                if (item.Source == _selectedMapSource) selectedExtraIdx = i;
+                    if (extraCombo.Items[i] is not ComboBoxItem { Tag: GamepadButtons existingTag } || existingTag != extraList[i].Source)
+                    {
+                        sameKeys = false;
+                        break;
+                    }
+                }
             }
-            extraCombo.SelectedIndex = selectedExtraIdx;
+
+            if (sameKeys)
+            {
+                // 原地刷新文案，绝不销毁正在展示或刚选中的 ComboBoxItem（避免 WinUI ComboBox 抛 0x80070490）
+                for (var i = 0; i < extraList.Count; i++)
+                {
+                    var item = extraList[i];
+                    var suffix = draft.TryGetValue(item.Source, out var bound)
+                        ? $" → {GamepadMapDiagram.TargetTextOf(bound)}"
+                        : "";
+                    var text = item.Label + suffix;
+                    var comboItem = (ComboBoxItem)extraCombo.Items[i];
+                    if (!Equals(comboItem.Content, text)) comboItem.Content = text;
+                    if (item.Source == _selectedMapSource) selectedExtraIdx = i;
+                }
+            }
+            else if (!extraCombo.IsDropDownOpen)
+            {
+                // 仅当选项键集合确实变化且下拉未展开时才重建，先清 SelectedIndex 再 Clear
+                extraCombo.SelectedIndex = -1;
+                extraCombo.Items.Clear();
+                for (var i = 0; i < extraList.Count; i++)
+                {
+                    var item = extraList[i];
+                    var suffix = draft.TryGetValue(item.Source, out var bound)
+                        ? $" → {GamepadMapDiagram.TargetTextOf(bound)}"
+                        : "";
+                    extraCombo.Items.Add(new ComboBoxItem
+                    {
+                        Content = item.Label + suffix,
+                        Tag = item.Source
+                    });
+                    if (item.Source == _selectedMapSource) selectedExtraIdx = i;
+                }
+            }
+            else
+            {
+                for (var i = 0; i < extraList.Count; i++)
+                    if (extraList[i].Source == _selectedMapSource) selectedExtraIdx = i;
+            }
+            if (extraCombo.SelectedIndex != selectedExtraIdx && selectedExtraIdx < extraCombo.Items.Count)
+                extraCombo.SelectedIndex = selectedExtraIdx;
             suppressExtraCombo = false;
 
             // 5) 同步手柄图状态与引线
@@ -1503,7 +1649,7 @@ public sealed partial class GameLibraryPage
                 diagram.Arrange(CurrentDiagramWidth(), FindDraft);
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                 {
-                    if (_gamepadMapEditorOpen && !IsDetailTransitionActive)
+                    if (_gamepadMapEditorOpen && darkDiagramStage.IsLoaded && !IsDetailTransitionActive)
                         _detailGlow?.Refresh();
                 });
             }
@@ -1530,7 +1676,7 @@ public sealed partial class GameLibraryPage
 
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
-                if (!_gamepadMapEditorOpen || _selectedMapSource != source) return;
+                if (!_gamepadMapEditorOpen || _selectedMapSource != source || !captureKeyBtn.IsLoaded) return;
                 if (fromGamepadCapture)
                     SetDetailCursor(captureKeyBtn, scrollIntoView: true);
                 else
@@ -1549,26 +1695,106 @@ public sealed partial class GameLibraryPage
             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
         }
 
+        backCalibBtn.Click += (_, _) =>
+        {
+            if (!GamepadService.IsSingleBackButton(_selectedMapSource)) return;
+            var targetBack = _selectedMapSource;
+            if (_calibratingMapBackButton == targetBack)
+            {
+                StopGamepadMapCapture();
+                RefreshEditorVisuals(arrangeDiagram: false);
+                return;
+            }
+            StopGamepadMapCapture();
+            _calibratingMapBackButton = targetBack;
+            _cancelMappingCapture = () =>
+            {
+                StopGamepadMapCapture();
+                RefreshEditorVisuals(arrangeDiagram: false);
+            };
+            if (App.Main is { } main)
+            {
+                main.HandheldButtons.BeginCapture(id => DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_calibratingMapBackButton != targetBack) return;
+                    if (HandheldButtonService.IsMsiClawButton(id)) return;
+                    StopGamepadMapCapture();
+                    BackButtonInputService.SetConfiguredSignal(targetBack, id);
+                    if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
+                    RefreshEditorVisuals(arrangeDiagram: false);
+                }));
+                main.KeyboardHook.BeginCapture(
+                    (vk, mods) => DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (_calibratingMapBackButton != targetBack) return;
+                        StopGamepadMapCapture();
+                        BackButtonInputService.SetConfiguredSignal(targetBack, BackButtonInputService.FormatKeySignal(vk, mods));
+                        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
+                        RefreshEditorVisuals(arrangeDiagram: false);
+                    }),
+                    () => DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (_calibratingMapBackButton != targetBack) return;
+                        StopGamepadMapCapture();
+                        RefreshEditorVisuals(arrangeDiagram: false);
+                    }));
+            }
+            RefreshEditorVisuals(arrangeDiagram: false);
+        };
+
+        backCalibClearBtn.Click += (_, _) =>
+        {
+            if (!GamepadService.IsSingleBackButton(_selectedMapSource)) return;
+            StopGamepadMapCapture();
+            BackButtonInputService.SetConfiguredSignal(_selectedMapSource, null);
+            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
+            RefreshEditorVisuals(arrangeDiagram: false);
+        };
+
         diagram.SourceSelected += btn => SelectSource(btn, fromGamepadCapture: false);
 
-        darkDiagramStage.Loaded += (_, _) => diagram.Arrange(CurrentDiagramWidth(), FindDraft);
+        var editorArrangeQueued = false;
+        var editorPendingWidth = 420.0;
+        var editorLastArrangedWidth = 420.0;
+        void QueueEditorArrange(double rawWidth)
+        {
+            editorPendingWidth = rawWidth > 28 ? rawWidth - 20 : 420;
+            if (Math.Abs(editorPendingWidth - editorLastArrangedWidth) < 1) return;
+            if (editorArrangeQueued) return;
+            editorArrangeQueued = true;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+            {
+                editorArrangeQueued = false;
+                if (!_gamepadMapEditorOpen || !darkDiagramStage.IsLoaded) return;
+                editorLastArrangedWidth = editorPendingWidth;
+                diagram.Arrange(editorPendingWidth, FindDraft);
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                {
+                    if (_gamepadMapEditorOpen && darkDiagramStage.IsLoaded && !IsDetailTransitionActive)
+                        _detailGlow?.Refresh();
+                });
+            });
+        }
+
+        darkDiagramStage.Loaded += (_, _) => QueueEditorArrange(darkDiagramStage.ActualWidth);
         darkDiagramStage.SizeChanged += (_, e) =>
         {
             if (Math.Abs(e.NewSize.Width - e.PreviousSize.Width) >= 1)
-            {
-                diagram.Arrange(Math.Max(320, e.NewSize.Width - 20), FindDraft);
-                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-                {
-                    if (_gamepadMapEditorOpen) _detailGlow?.Refresh();
-                });
-            }
+                QueueEditorArrange(e.NewSize.Width);
         };
 
         extraCombo.SelectionChanged += (_, _) =>
         {
             if (suppressExtraCombo) return;
             if (extraCombo.SelectedItem is ComboBoxItem { Tag: GamepadButtons source })
-                SelectSource(source, fromGamepadCapture: false);
+            {
+                // 延后到下一 UI 帧再同步编辑态，让 WinUI ComboBox 先完整结束弹层关闭与选中态切换
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+                {
+                    if (_gamepadMapEditorOpen && extraCombo.IsLoaded)
+                        SelectSource(source, fromGamepadCapture: false);
+                });
+            }
         };
 
         pickSourceBtn.Click += (_, _) =>
@@ -1693,11 +1919,16 @@ public sealed partial class GameLibraryPage
             return row;
         }
 
+        var brand = GamepadBrandProfiles.ResolveActive();
         var parts = new List<(GamepadButtons Flag, string Name)>();
         (GamepadButtons Flag, string Name)[] names =
         [
             (GamepadButtons.LeftTrigger, "LT"), (GamepadButtons.RightTrigger, "RT"),
             (GamepadButtons.LeftShoulder, "LB"), (GamepadButtons.RightShoulder, "RB"),
+            (GamepadButtons.BackLeft, GamepadBrandProfiles.BackButtonLongLabel(brand, GamepadButtons.BackLeft)),
+            (GamepadButtons.BackRight, GamepadBrandProfiles.BackButtonLongLabel(brand, GamepadButtons.BackRight)),
+            (GamepadButtons.BackLeft2, GamepadBrandProfiles.BackButtonLongLabel(brand, GamepadButtons.BackLeft2)),
+            (GamepadButtons.BackRight2, GamepadBrandProfiles.BackButtonLongLabel(brand, GamepadButtons.BackRight2)),
             (GamepadButtons.A, "A"), (GamepadButtons.B, "B"),
             (GamepadButtons.X, "X"), (GamepadButtons.Y, "Y"),
             (GamepadButtons.Menu, "Start"), (GamepadButtons.View, "Select"),
@@ -1735,16 +1966,18 @@ public sealed partial class GameLibraryPage
         var light = LauncherAppearance.UsesLightPages(theme);
         var radius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 6));
 
+        var isBackButton = GamepadService.IsSingleBackButton(button);
         var tint = button switch
         {
             GamepadButtons.A => Color.FromArgb(0xFF, 0x34, 0xD3, 0x99),
             GamepadButtons.B => Color.FromArgb(0xFF, 0xFB, 0x71, 0x85),
             GamepadButtons.X => Color.FromArgb(0xFF, 0x60, 0xA5, 0xFA),
             GamepadButtons.Y => Color.FromArgb(0xFF, 0xFB, 0xBF, 0x24),
+            _ when isBackButton => Color.FromArgb(0xFF, 0x38, 0xBD, 0xF8),
             _ => LauncherPageTheme.Accent.Color
         };
 
-        var isFaceButton = button is GamepadButtons.A or GamepadButtons.B or GamepadButtons.X or GamepadButtons.Y;
+        var isFaceButton = button is GamepadButtons.A or GamepadButtons.B or GamepadButtons.X or GamepadButtons.Y || isBackButton;
         var bg = isFaceButton
             ? new SolidColorBrush(Color.FromArgb(light ? (byte)0x22 : (byte)0x2C, tint.R, tint.G, tint.B))
             : LauncherPageTheme.Surface;
@@ -1905,6 +2138,16 @@ public sealed partial class GameLibraryPage
     {
         if (_listeningForMappingKey)
             App.Main?.KeyboardHook.SetSuspended(false);
+
+        if (_calibratingMapBackButton != GamepadButtons.None)
+        {
+            _calibratingMapBackButton = GamepadButtons.None;
+            if (App.Main is { } main)
+            {
+                main.HandheldButtons.EndCapture();
+                main.KeyboardHook.EndCapture();
+            }
+        }
 
         OnScreenKeyboard.SetKeyCaptureCallback(null);
 

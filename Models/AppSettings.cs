@@ -155,8 +155,14 @@ public class AppSettings
     /// <summary>启动程序后自动隐藏到托盘</summary>
     public bool HideAfterLaunch { get; set; } = true;
 
-    /// <summary>启动时进入全屏</summary>
+    /// <summary>启动时进入全屏（旧版字段，兼容已有配置文件）</summary>
     public bool StartFullscreen { get; set; }
+
+    /// <summary>开启 Xbox 大屏幕模式：启用 PS5 风格游戏库+卡片大屏主页，并注册为 Xbox 全屏体验启动项</summary>
+    public bool XboxBigScreenMode { get; set; }
+
+    /// <summary>开启 Xbox 大屏幕模式前「设置→系统」的启用状态（关闭大屏幕模式后按此值恢复）</summary>
+    public bool? XboxBigScreenSavedSystemEnabled { get; set; }
 
     /// <summary>弹出/隐藏滑入滑出动画（关闭窗口时按停靠方向滑出）</summary>
     public bool SummonAnimation { get; set; } = true;
@@ -202,6 +208,12 @@ public class AppSettings
 
     /// <summary>呼出主页或卡包时暂停前台游戏。全局生效，需用户确认风险后开启。</summary>
     public bool PauseGameOnSummon { get; set; }
+
+    /// <summary>手柄映射图示样式（"" = 自动按本机掌机品牌识别；可选 pc / rog / msi / gpd / onex / legion / ayaneo）</summary>
+    public string GamepadDiagramStyle { get; set; } = "";
+
+    /// <summary>物理背键硬件信号校准表：键=背键名（BackLeft / BackRight / BackLeft2 / BackRight2），值=硬件信号 ID（hid:... 或 key:vk:mods）</summary>
+    public Dictionary<string, string>? BackButtonSignals { get; set; }
 
     /// <summary>游戏页卡包配置：按顺序保存已加入卡包的导航卡片 ID；null 表示使用默认卡包，仅卡包内的卡片会在游戏页显示</summary>
     public List<string>? GameLibraryCardPack { get; set; }

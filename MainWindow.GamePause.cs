@@ -5,14 +5,43 @@ namespace GameLocker;
 public sealed partial class MainWindow
 {
     private LaunchService.PauseTarget? _pauseTarget;
+    private nint _preferredSummonSource;
     private nint _onlineGameWindow;
     private int _onlineGamePid;
     private int _lastOnlineNotifiedPid;
     private int _summonVersion;
     private AutomaticGamePause? _resumingPause;
     private bool _awaitingPanelFocus;
+    private nint _summonSourceWindow;
+    private long _summonFocusProtectUntil;
+    private int _summonReclaimCount;
+    private const long SummonFocusProtectMs = 800;
+    private const int MaxSummonReclaims = 3;
 
     private enum SummonPage { Current, Launcher, Library }
+
+    private bool IsInSummonFocusProtection =>
+        _shown && !_exiting && _summonFocusProtectUntil > Environment.TickCount64;
+
+    /// <summary>
+    /// 呼出后的短时焦点保护：若在无法暂停的游戏中呼出软件或卡包后，原游戏窗口在保护期内自动抢回前台
+    /// （且用户并未点击鼠标切换窗口），允许立即将焦点抢回本窗口，确保优先获得焦点。
+    /// </summary>
+    private bool ShouldReclaimSummonFocus(nint foreground, bool pointerButtonDown)
+    {
+        if (!_shown || _exiting || pointerButtonDown) return false;
+        if (_summonReclaimCount >= MaxSummonReclaims) return false;
+        if (Environment.TickCount64 >= _summonFocusProtectUntil) return false;
+        if (foreground == _hwnd) return false;
+        return foreground == 0 || (_summonSourceWindow != 0 && foreground == _summonSourceWindow);
+    }
+
+    private void ClearSummonFocusProtection()
+    {
+        _summonSourceWindow = 0;
+        _summonFocusProtectUntil = 0;
+        _summonReclaimCount = 0;
+    }
 
     // B、返回按钮、反向滑回、专用键和录制组合键明确退出卡包时，共用恢复按钮的松键等待、会话校验和焦点恢复。
     private bool TryResumeOnLibraryBack(bool animate = false)
@@ -43,7 +72,13 @@ public sealed partial class MainWindow
     private bool PreparePanelInput(SummonPage page)
     {
         // 卡包导航、窗口重排都可能抢先改变前台。卡片选择和暂停必须使用呼出前的同一个窗口。
-        var source = GetForegroundWindow();
+        var preferredSource = _preferredSummonSource;
+        _preferredSummonSource = 0;
+        var currentForeground = GetForegroundWindow();
+        var source = preferredSource != 0 && preferredSource != _hwnd
+            && IsWindowVisibleForLaunch(preferredSource) && !IsIconic(preferredSource)
+            ? preferredSource
+            : currentForeground;
         LaunchService.PauseTarget? target = null;
         nint onlineWindow = 0;
         var onlinePid = 0;
@@ -71,6 +106,9 @@ public sealed partial class MainWindow
 
         ++_summonVersion;
         _awaitingPanelFocus = true;
+        _summonSourceWindow = source != _hwnd ? source : 0;
+        _summonFocusProtectUntil = Environment.TickCount64 + SummonFocusProtectMs;
+        _summonReclaimCount = 0;
         SetGamepadRouting(false);
         GamepadRemapService.ReleaseAllHeld();
         _pauseTarget = target;
@@ -174,6 +212,7 @@ public sealed partial class MainWindow
     {
         ++_summonVersion;
         _awaitingPanelFocus = false;
+        ClearSummonFocusProtection();
         _pauseTarget = null;
         _onlineGameWindow = 0;
         _onlineGamePid = 0;

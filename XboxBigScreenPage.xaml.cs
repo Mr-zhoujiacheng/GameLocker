@@ -1,0 +1,2264 @@
+using System.Net.NetworkInformation;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using GameLocker.Controls;
+using GameLocker.Models;
+using GameLocker.Services;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Media.Core;
+using Windows.Media.Playback;
+using Windows.Media.Streaming.Adaptive;
+using Windows.Storage.Pickers;
+using Windows.System;
+using Windows.UI;
+using WinRT.Interop;
+
+namespace GameLocker;
+
+/// <summary>
+/// XBOX 大屏幕模式全屏主页（PS5 主机风格，无边框无标题）：
+/// - 全出血动态游戏壁纸 + 预告视频背景；
+/// - 上方一排横向游戏封面卡片；
+/// - 下方专注呈现选中游戏的完整详情页面（简介、奖杯成就、最新资讯、游戏截图）；
+/// - 左侧由原生卡包（GameLibraryPage）贴左滑出显示其他卡片（自动去掉详情卡片）；
+/// - 右侧由原生软件主页（MainPage）固定靠右停靠滑出，不改变样式也不叠额外控件。
+/// </summary>
+public sealed partial class XboxBigScreenPage : Page
+{
+    private enum TopTab { Games, Favorites }
+    private enum StripTileKind { Game, AddGame, AllGames }
+    private enum FocusZone { TopBar, GameRow, AllGamesPreviewActions, DetailActions, DetailRow1, DetailRow2News, DetailRow3Media }
+
+    private static readonly SolidColorBrush AccentBrush = new(Color.FromArgb(0xFF, 0x60, 0xC8, 0xFF));
+    private static readonly SolidColorBrush ActiveTabInk = new(Color.FromArgb(0xFF, 0x0C, 0x18, 0x2A));
+    private static readonly SolidColorBrush FocusRingBrush = new(Color.FromArgb(0xF8, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush SoftFocusRingBrush = new(Color.FromArgb(0x72, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush HaloGlowBrush = new(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush TopBarFocusFill = new(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush InactiveTabInk = new(Color.FromArgb(0x8A, 0xE6, 0xEE, 0xFA));
+    private static readonly SolidColorBrush SecondaryPillIdleBorder = new(Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush MutedInkBrush = new(Color.FromArgb(0xA8, 0xDC, 0xE6, 0xF5));
+    private static readonly SolidColorBrush PureWhiteBrush = new(Color.FromArgb(0xFF, 0xF8, 0xFA, 0xFF));
+    private static readonly SolidColorBrush HeartPinkBrush = new(Color.FromArgb(0xFF, 0xFF, 0x5C, 0x77));
+    private static readonly SolidColorBrush RunningGreenBrush = new(Color.FromArgb(0xFF, 0x4C, 0xD9, 0x9A));
+    private static readonly SolidColorBrush ClearBrush = new(Microsoft.UI.Colors.Transparent);
+
+    // 原生 PS5 标志性正方形大圆角封面比例：固定 140×140 画布，未选中 GPU 缩放到 100×100，切换零触发布局重排
+    private const double UnselectedTileSize = 100.0;
+    private const double SelectedTileSize = 140.0;
+    private const double UnselectedTileScale = UnselectedTileSize / SelectedTileSize;
+    private const double StripTileSpacing = 4.0;
+    // 顶部横排最多展示最近游玩的 10 款游戏封面，超出时在最右侧显示 PS5 风格「全部游戏」封面
+    private const int MaxStripGames = 10;
+
+    // SvgImageSource 属于 DependencyObject，必须按页面实例隔离，避免跨窗口/重建复用引发原生 COM 异常。
+    private readonly Dictionary<string, SvgImageSource> _platformSvgCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private sealed class StripTileSlot
+    {
+        public required StripTileKind Kind { get; init; }
+        public required Button Button { get; init; }
+        public required Border HaloBorder { get; init; }
+        public required Border FocusRing { get; init; }
+        public required Border ShadowBackplate { get; init; }
+        public required Grid ArtHost { get; init; }
+        public required Border InnerRim { get; init; }
+        public Border? RunningBadge { get; init; }
+        public Guid? GameId { get; init; }
+        public Storyboard? HaloStoryboard { get; set; }
+        public bool TransitionsAttached { get; set; }
+        public bool IsPointerOver { get; set; }
+    }
+
+    private sealed class TileTransformState
+    {
+        public bool TransitionsAttached;
+        public double Scale = double.NaN;
+        public double TranslateY = double.NaN;
+        public double Opacity = double.NaN;
+    }
+
+    private static readonly ConditionalWeakTable<Button, TileTransformState> TileTransformStates = new();
+
+    private TopTab _topTab = TopTab.Games;
+    private FocusZone _focusZone = FocusZone.GameRow;
+
+    private List<GameLibraryEntry> _allGames = [];
+    private List<GameLibraryEntry> _filteredGames = [];
+    private List<GameLibraryEntry> _visibleGames = [];
+    private bool _hasOverflowGames;
+    private readonly List<Button> _stripButtons = [];
+    private readonly List<StripTileSlot> _stripSlots = [];
+    private readonly List<Button> _topBarButtons = [];
+    private readonly List<Button> _detailActionButtons = [];
+
+    private int _selectedStripIndex;
+    private Guid? _selectedGameId;
+    private int _topBarFocusIndex;
+    private int _detailActionFocusIndex;
+    private int _lastSwitchDirection = 1;
+    private long _pointerSoundVersion;
+
+    private bool _backdropUsingA = true;
+    private string? _lastBackdropPath;
+    private bool _videoMuted = true;
+    private MediaPlayer? _backdropPlayer;
+    private IMediaPlaybackSource? _backdropSource;
+    private CancellationTokenSource? _trailerCts;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _trailerDebounceTimer;
+    private Guid? _playingVideoGameId;
+
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _clockTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _runStateTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _toastTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _detailRebuildTimer;
+    private GameLibraryEntry? _pendingDetailGame;
+    private HashSet<Guid> _runningGameIds = [];
+    private int _runningScanBusy;
+    private Storyboard? _detailTransitionStoryboard;
+    private Storyboard? _expandStoryboard;
+    private bool _detailExpanded;
+    private bool _launching;
+    private bool _closingGame;
+    private bool _currentGameRunning;
+    private bool _gamepadConnected;
+
+    private CancellationTokenSource? _overviewLoadCts;
+
+    internal bool HasOpenDialog => LibraryDialogHost.HasOpenDialog;
+    internal Guid? SelectedGameId => SelectedGame?.Id ?? _selectedGameId;
+    internal Window? HostWindow { get; set; }
+    internal Action? HostOpenSettings { get; set; }
+    internal Action? HostHide { get; set; }
+
+    private StripTileSlot? SelectedStripSlot =>
+        _selectedStripIndex >= 0 && _selectedStripIndex < _stripSlots.Count
+            ? _stripSlots[_selectedStripIndex]
+            : null;
+
+    private GameLibraryEntry? StripSelectedGame =>
+        _selectedStripIndex >= 0 && _selectedStripIndex < _visibleGames.Count
+            ? _visibleGames[_selectedStripIndex]
+            : null;
+
+    private GameLibraryEntry? SelectedGame => _libraryDetailGame ?? StripSelectedGame;
+
+    public XboxBigScreenPage()
+    {
+        InitializeComponent();
+        LibraryDialogHost.IsDialogHostOnly = true;
+
+        _topBarButtons.AddRange([
+            GamesTabButton, FavoritesTabButton,
+            MuteVideoButton, SearchIconButton, SettingsIconButton
+        ]);
+        InitializeAllGamesControls();
+
+        _trailerDebounceTimer = DispatcherQueue.CreateTimer();
+        _trailerDebounceTimer.Interval = TimeSpan.FromMilliseconds(900);
+        _trailerDebounceTimer.IsRepeating = false;
+        _trailerDebounceTimer.Tick += (_, _) =>
+        {
+            if (SelectedGame is { } game && IsLoaded && !HasOpenDialog && !_allGamesOpen)
+                _ = LoadAmbientTrailerAsync(game);
+        };
+
+        _clockTimer = DispatcherQueue.CreateTimer();
+        _clockTimer.Interval = TimeSpan.FromSeconds(10);
+        _clockTimer.Tick += (_, _) => RefreshSystemStatus();
+
+        _runStateTimer = DispatcherQueue.CreateTimer();
+        _runStateTimer.Interval = TimeSpan.FromSeconds(3);
+        _runStateTimer.Tick += (_, _) => TriggerRunningStateScanAsync();
+
+        _detailRebuildTimer = DispatcherQueue.CreateTimer();
+        _detailRebuildTimer.Interval = TimeSpan.FromMilliseconds(95);
+        _detailRebuildTimer.IsRepeating = false;
+        _detailRebuildTimer.Tick += (_, _) =>
+        {
+            var pending = _pendingDetailGame;
+            _pendingDetailGame = null;
+            if (pending is not null && IsLoaded && !_allGamesOpen && SelectedGame?.Id == pending.Id)
+                RenderBottomDetailOverview(pending);
+        };
+
+        _toastTimer = DispatcherQueue.CreateTimer();
+        _toastTimer.Interval = TimeSpan.FromMilliseconds(2600);
+        _toastTimer.IsRepeating = false;
+        _toastTimer.Tick += (_, _) => HideToast();
+
+        // 恢复鼠标/触摸点击反馈音效（与 MainWindow 保持一致的去重机制）
+        RootGrid.AddHandler(UIElement.PointerPressedEvent,
+            new PointerEventHandler((_, _) => _pointerSoundVersion = UiSound.PlayVersion), handledEventsToo: true);
+        RootGrid.AddHandler(UIElement.TappedEvent,
+            new TappedEventHandler(OnRootTapped), handledEventsToo: true);
+
+        Loaded += OnPageLoaded;
+        Unloaded += OnPageUnloaded;
+    }
+
+    private void OnRootTapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (!SettingsService.Current.UiSoundEnabled || _pointerSoundVersion != UiSound.PlayVersion) return;
+        for (var cur = e.OriginalSource as DependencyObject; cur is not null; cur = VisualTreeHelper.GetParent(cur))
+        {
+            if (cur is Button)
+            {
+                UiSound.Play(UiSoundKind.Confirm);
+                return;
+            }
+        }
+    }
+
+    private static void PlayUiSound(UiSoundKind kind)
+    {
+        if (SettingsService.Current.UiSoundEnabled)
+            UiSound.Play(kind);
+    }
+
+    private static Brush GetThemeAccentBrush()
+    {
+        try { return LauncherPageTheme.Accent; }
+        catch { return AccentBrush; }
+    }
+
+    private static Brush GetThemeIdleBorderBrush()
+    {
+        try
+        {
+            var accent = LauncherPageTheme.Accent.Color;
+            return new SolidColorBrush(Color.FromArgb(0x6E, accent.R, accent.G, accent.B));
+        }
+        catch
+        {
+            return new SolidColorBrush(Color.FromArgb(0x55, 0x60, 0xC8, 0xFF));
+        }
+    }
+
+    private static Brush GetThemeSoftBorderBrush()
+    {
+        try
+        {
+            var border = LauncherPageTheme.AccentBorder.Color;
+            return new SolidColorBrush(Color.FromArgb(0xB8, border.R, border.G, border.B));
+        }
+        catch
+        {
+            return new SolidColorBrush(Color.FromArgb(0x88, 0x60, 0xC8, 0xFF));
+        }
+    }
+
+    private void OnPageLoaded(object sender, RoutedEventArgs e)
+    {
+        GameLibrarySessions.PlaytimeUpdated -= OnGamePlaytimeUpdated;
+        GameLibrarySessions.PlaytimeUpdated += OnGamePlaytimeUpdated;
+
+        BottomHintBarHost.Visibility = SettingsService.Current.TabletMode ? Visibility.Collapsed : Visibility.Visible;
+        LibraryDialogHost.ApplyThemeForDialogHost();
+        RefreshSystemStatus();
+        _clockTimer?.Start();
+        _runStateTimer?.Start();
+        ReloadAllData();
+        SetDetailExpanded(false, animate: false);
+        UpdateFocusVisuals();
+        Focus(FocusState.Programmatic);
+    }
+
+    private double GetCollapsedDetailOffset()
+    {
+        var stageH = MainStage.ActualHeight > 100 ? MainStage.ActualHeight : 684.0;
+        // 顶部留出大片壁纸呼吸空间，底部呈现完整标题+操作按钮 + 第一排「游戏详情/成就」约 86px 半遮盖露头
+        return Math.Clamp(Math.Round(stageH - 242.0), 190.0, 448.0);
+    }
+
+    private void OnMainStageSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        MainStage.Clip = new RectangleGeometry
+        {
+            Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height)
+        };
+        if (!_detailExpanded)
+            DetailStageTransform.TranslateY = GetCollapsedDetailOffset();
+    }
+
+    private void OnMainStagePointerWheelChanged(object sender, PointerRoutedEventArgs e)
+    {
+        if (_allGamesOpen || HasOpenDialog || SelectedGame is null) return;
+        var delta = e.GetCurrentPoint(MainStage).Properties.MouseWheelDelta;
+        if (!_detailExpanded && delta < 0)
+        {
+            _focusZone = FocusZone.DetailRow1;
+            SetDetailExpanded(true, animate: true);
+            UpdateFocusVisuals();
+            e.Handled = true;
+        }
+        else if (_detailExpanded && _libraryDetailGame is null && delta > 0 && DetailRowsScroll.VerticalOffset <= 2)
+        {
+            _focusZone = FocusZone.GameRow;
+            SetDetailExpanded(false, animate: true);
+            UpdateFocusVisuals();
+            e.Handled = true;
+        }
+    }
+
+    private void SetDetailExpanded(bool expanded, bool animate = true)
+    {
+        var wasExpanded = _detailExpanded;
+        _detailExpanded = expanded;
+        var targetDetailY = expanded ? 4.0 : GetCollapsedDetailOffset();
+        var targetTopRowY = expanded ? -170.0 : 0.0;
+        var targetTopRowOpacity = expanded ? 0.0 : 1.0;
+        var targetScrimOpacity = expanded ? 0.0 : 1.0;
+
+        TopRowStage.IsHitTestVisible = !expanded;
+        if (!expanded)
+            ScrollDetailSectionVertically(0);
+
+        // Stop 会恢复属性基值，先保留当前画面，让中途反向也能从当前位置接续。
+        var fromDetailY = DetailStageTransform.TranslateY;
+        var fromTopRowY = TopRowTransform.TranslateY;
+        var fromTopRowOpacity = TopRowStage.Opacity;
+        var fromScrimOpacity = PeekBottomScrim.Opacity;
+        _expandStoryboard?.Stop();
+        _expandStoryboard = null;
+
+        DetailStageTransform.TranslateY = targetDetailY;
+        TopRowTransform.TranslateY = targetTopRowY;
+        TopRowStage.Opacity = targetTopRowOpacity;
+        PeekBottomScrim.Opacity = targetScrimOpacity;
+        if (!animate || wasExpanded == expanded) return;
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var sb = new Storyboard { FillBehavior = FillBehavior.Stop };
+        var durDetail = new Duration(TimeSpan.FromMilliseconds(340));
+        var durTop = new Duration(TimeSpan.FromMilliseconds(260));
+        AddAnim(sb, DetailStageTransform, "TranslateY", targetDetailY, durDetail, ease, from: fromDetailY);
+        AddAnim(sb, TopRowTransform, "TranslateY", targetTopRowY, durTop, ease, from: fromTopRowY);
+        AddAnim(sb, TopRowStage, "Opacity", targetTopRowOpacity, durTop, ease, from: fromTopRowOpacity);
+        AddAnim(sb, PeekBottomScrim, "Opacity", targetScrimOpacity, new Duration(TimeSpan.FromMilliseconds(220)), ease, from: fromScrimOpacity);
+        _expandStoryboard = sb;
+        sb.Begin();
+    }
+
+    private void OnPageUnloaded(object sender, RoutedEventArgs e)
+    {
+        GameLibrarySessions.PlaytimeUpdated -= OnGamePlaytimeUpdated;
+        _clockTimer?.Stop();
+        _runStateTimer?.Stop();
+        _toastTimer?.Stop();
+        _trailerDebounceTimer?.Stop();
+        _detailRebuildTimer?.Stop();
+        _allGamesBackdropTimer?.Stop();
+        _allGamesOverlayStoryboard?.Stop();
+        _allGamesOverlayStoryboard = null;
+        StopAllTileAnimations();
+        CancelOverviewLoads();
+        DisposeBackdropPlayer();
+    }
+
+    private void StopAllTileAnimations()
+    {
+        foreach (var slot in _stripSlots)
+        {
+            slot.HaloStoryboard?.Stop();
+            slot.HaloStoryboard = null;
+        }
+    }
+
+    internal void SetGamepadConnected(bool connected)
+    {
+        _gamepadConnected = connected;
+        if (GamepadStatusIcon is not null)
+            GamepadStatusIcon.Foreground = connected ? RunningGreenBrush : MutedInkBrush;
+    }
+
+    internal void RefreshOnShow()
+    {
+        if (!IsLoaded) return;
+        BottomHintBarHost.Visibility = SettingsService.Current.TabletMode ? Visibility.Collapsed : Visibility.Visible;
+        LibraryDialogHost.ApplyThemeForDialogHost();
+        RefreshSystemStatus();
+        ReloadAllData();
+        if (_allGamesOpen)
+            UpdateAllGamesFocusVisuals(scrollIntoView: false);
+        else
+            UpdateFocusVisuals();
+        Focus(FocusState.Programmatic);
+    }
+
+    private void OnGamePlaytimeUpdated(Guid gameId)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!IsLoaded) return;
+            ReloadAllData();
+        });
+    }
+
+    private void RefreshSystemStatus()
+    {
+        ClockText.Text = DateTime.Now.ToString("HH:mm");
+        AllGamesClockText.Text = ClockText.Text;
+        GamepadStatusIcon.Foreground = _gamepadConnected ? RunningGreenBrush : MutedInkBrush;
+        try
+        {
+            if (NetworkService.IsWifiConnected())
+            {
+                NetworkStatusIcon.Glyph = "\uE701";
+                NetworkStatusIcon.Foreground = new SolidColorBrush(Color.FromArgb(0xDA, 0xEE, 0xF6, 0xFF));
+            }
+            else if (NetworkInterface.GetIsNetworkAvailable())
+            {
+                NetworkStatusIcon.Glyph = "\uE839";
+                NetworkStatusIcon.Foreground = new SolidColorBrush(Color.FromArgb(0xDA, 0xEE, 0xF6, 0xFF));
+            }
+            else
+            {
+                NetworkStatusIcon.Glyph = "\uE783";
+                NetworkStatusIcon.Foreground = MutedInkBrush;
+            }
+        }
+        catch
+        {
+            NetworkStatusIcon.Glyph = "\uE783";
+            NetworkStatusIcon.Foreground = MutedInkBrush;
+        }
+
+        try
+        {
+            var pct = BatteryService.GetPercent();
+            if (pct is { } level)
+            {
+                BatteryStatusPanel.Visibility = Visibility.Visible;
+                var clamped = Math.Clamp(level, 0, 100);
+                var onAc = BatteryService.GetOnAc() == true;
+                BatteryFillBar.Width = Math.Max(clamped > 0 ? 2.5 : 0.0, clamped / 100.0 * 19.6);
+                BatteryFillBar.Background = onAc
+                    ? new LinearGradientBrush
+                    {
+                        StartPoint = new Windows.Foundation.Point(0, 0),
+                        EndPoint = new Windows.Foundation.Point(1, 0),
+                        GradientStops =
+                        {
+                            new GradientStop { Offset = 0, Color = Color.FromArgb(0xFF, 0x38, 0xDF, 0x88) },
+                            new GradientStop { Offset = 1, Color = Color.FromArgb(0xFF, 0x62, 0xF5, 0xA8) }
+                        }
+                    }
+                    : clamped <= 15
+                        ? new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0x5A, 0x5F))
+                        : clamped <= 25
+                            ? new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xC8, 0x45))
+                            : new SolidColorBrush(Color.FromArgb(0xF4, 0xFF, 0xFF, 0xFF));
+                BatteryBoltIcon.Visibility = onAc ? Visibility.Visible : Visibility.Collapsed;
+                BatteryStatusText.Text = $"{clamped}%";
+            }
+            else
+            {
+                BatteryStatusPanel.Visibility = Visibility.Collapsed;
+            }
+        }
+        catch
+        {
+            BatteryStatusPanel.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void ReloadAllData()
+    {
+        try { _allGames = GameLibraryStore.Load(); }
+        catch (Exception ex)
+        {
+            _allGames = [];
+            ShowToast("无法读取游戏库：" + ex.Message, isWarning: true);
+        }
+
+        GameLibraryScraper.Enqueue(_allGames, () => DispatcherQueue.TryEnqueue(OnScrapeUpdated));
+        RebuildTopTabsVisual();
+        RebuildVisibleListAndStrip();
+        TriggerRunningStateScanAsync();
+    }
+
+    private void OnScrapeUpdated()
+    {
+        if (!IsLoaded) return;
+        var prevGame = SelectedGame;
+        var prevHero = prevGame?.HeroPath;
+        var prevCover = prevGame?.CoverPath;
+        try { _allGames = GameLibraryStore.Load(); }
+        catch { return; }
+
+        RebuildVisibleListAndStrip(preserveSelection: true);
+        if (!_allGamesOpen && SelectedGame is { } cur && cur.Id == prevGame?.Id
+            && (!string.Equals(prevHero, cur.HeroPath, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(prevCover, cur.CoverPath, StringComparison.OrdinalIgnoreCase)))
+        {
+            UpdateBackdropForGame(cur, scheduleVideo: false);
+            RenderBottomDetailOverview(cur);
+        }
+    }
+
+    private void RebuildTopTabsVisual()
+    {
+        StyleTopTab(GamesTabButton, GamesTabLabel, GamesTabIndicator, _topTab == TopTab.Games);
+        StyleTopTab(FavoritesTabButton, FavoritesTabLabel, FavoritesTabIndicator, _topTab == TopTab.Favorites);
+        UpdateTopBarFocus();
+    }
+
+    private static void StyleTopTab(Button btn, TextBlock label, Border indicator, bool active)
+    {
+        label.Foreground = active ? PureWhiteBrush : InactiveTabInk;
+        label.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+        indicator.Opacity = active ? 1.0 : 0.0;
+        btn.Foreground = active ? PureWhiteBrush : InactiveTabInk;
+    }
+
+    private void RebuildVisibleListAndStrip(bool preserveSelection = true)
+    {
+        var wasOnAllGamesTile = SelectedStripSlot?.Kind == StripTileKind.AllGames;
+        var wasOnAddGameTile = SelectedStripSlot?.Kind == StripTileKind.AddGame;
+        var query = SearchBoxHost.Visibility == Visibility.Visible ? SearchBox.Text.Trim() : "";
+
+        // PS5 风格排序：最近游玩排最前面，其次按名称排序；顶部封面最多展示 10 个，超出时最右侧追加「全部游戏」
+        _filteredGames = _allGames
+            .Where(g => (_topTab != TopTab.Favorites || g.Favorite)
+                && (string.IsNullOrEmpty(query)
+                    || g.DisplayName.Contains(query, StringComparison.CurrentCultureIgnoreCase)
+                    || g.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase)
+                    || (g.Metadata?.OriginalName?.Contains(query, StringComparison.CurrentCultureIgnoreCase) ?? false)))
+            .OrderByDescending(g => g.LastLaunched ?? DateTimeOffset.MinValue)
+            .ThenBy(g => g.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+
+        _hasOverflowGames = _filteredGames.Count > MaxStripGames;
+        _visibleGames = _hasOverflowGames
+            ? _filteredGames.Take(MaxStripGames).ToList()
+            : _filteredGames.ToList();
+
+        var totalStripSlots = _visibleGames.Count + 1;
+        if (preserveSelection && wasOnAllGamesTile && _hasOverflowGames)
+        {
+            _selectedStripIndex = _visibleGames.Count;
+        }
+        else if (preserveSelection && wasOnAddGameTile && !_hasOverflowGames)
+        {
+            _selectedStripIndex = _visibleGames.Count;
+        }
+        else if (preserveSelection && _selectedGameId is { } targetId)
+        {
+            var found = _visibleGames.FindIndex(g => g.Id == targetId);
+            if (found >= 0) _selectedStripIndex = found;
+            else _selectedStripIndex = 0;
+        }
+        else if (_selectedStripIndex < 0 || _selectedStripIndex >= totalStripSlots)
+        {
+            _selectedStripIndex = 0;
+        }
+
+        BuildGameStrip();
+
+        if (_allGamesOpen)
+        {
+            for (var i = 0; i < _stripSlots.Count; i++)
+                ApplyStripTileState(_stripSlots[i], i, selected: i == _selectedStripIndex, animate: false);
+            RebuildAllGamesGrid(preserveSelection: true);
+            UpdateAllGamesBackdrop(immediate: true);
+            return;
+        }
+
+        if (_libraryDetailGame is { } activeDetail)
+        {
+            for (var i = 0; i < _stripSlots.Count; i++)
+                ApplyStripTileState(_stripSlots[i], i, selected: i == _selectedStripIndex, animate: false);
+            var refreshed = _allGames.Find(g => g.Id == activeDetail.Id);
+            if (refreshed is not null)
+            {
+                _libraryDetailGame = refreshed;
+                UpdateGameDetailHeader(refreshed);
+            }
+            else
+            {
+                ReturnFromLibraryDetailToAllGames();
+            }
+            return;
+        }
+
+        UpdateSelectionDisplay(scrollIntoView: false);
+    }
+
+    private void BuildGameStrip()
+    {
+        StopAllTileAnimations();
+        _stripButtons.Clear();
+        _stripSlots.Clear();
+        GameStripPanel.Children.Clear();
+
+        for (var i = 0; i < _visibleGames.Count; i++)
+        {
+            var slot = CreatePs5GameTile(_visibleGames[i], i);
+            _stripSlots.Add(slot);
+            _stripButtons.Add(slot.Button);
+            GameStripPanel.Children.Add(slot.Button);
+        }
+
+        var tailSlot = _hasOverflowGames
+            ? CreateAllGamesTile(_visibleGames.Count, _filteredGames.Count)
+            : CreateAddGameTile(_visibleGames.Count);
+        _stripSlots.Add(tailSlot);
+        _stripButtons.Add(tailSlot.Button);
+        GameStripPanel.Children.Add(tailSlot.Button);
+
+        GameStripPanel.Width = _stripSlots.Count > 0
+            ? (_stripSlots.Count - 1) * (UnselectedTileSize + StripTileSpacing) + SelectedTileSize
+            : 0;
+
+        PrewarmStripHeroBitmaps();
+    }
+
+    private void PrewarmStripHeroBitmaps()
+    {
+        var paths = _visibleGames
+            .Select(g => g.HeroPath ?? g.CoverPath)
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (paths.Count == 0) return;
+
+        // 低优先级逐张预热顶部 10 款游戏背景图，避免左右快速切换封面时临时解码卡顿
+        var idx = 0;
+        void Step()
+        {
+            if (!IsLoaded || idx >= paths.Count) return;
+            _ = GameLibraryMediaCache.GetOrCreateBitmap(paths[idx++], decodePixelWidth: 1920);
+            if (idx < paths.Count)
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Step);
+        }
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Step);
+    }
+
+    private SvgImageSource? TryGetPlatformIconSource(string? platform)
+    {
+        if (string.IsNullOrWhiteSpace(platform)) return null;
+        var key = platform.Trim();
+        string? file = null;
+        if (key.Contains("steam", StringComparison.OrdinalIgnoreCase)) file = "steam";
+        else if (key.Contains("xbox", StringComparison.OrdinalIgnoreCase) || key.Contains("microsoft", StringComparison.OrdinalIgnoreCase)) file = "xbox";
+        else if (key.Contains("epic", StringComparison.OrdinalIgnoreCase)) file = "epicgames";
+        else if (key.Contains("gog", StringComparison.OrdinalIgnoreCase)) file = "gogdotcom";
+        else if (key.Contains("ubisoft", StringComparison.OrdinalIgnoreCase) || key.Contains("uplay", StringComparison.OrdinalIgnoreCase)) file = "ubisoft";
+        else if (key.Contains("ea", StringComparison.OrdinalIgnoreCase)) file = "ea";
+        else if (key.Contains("battle", StringComparison.OrdinalIgnoreCase)) file = "battledotnet";
+        else if (key.Contains("wegame", StringComparison.OrdinalIgnoreCase)) file = "wegame";
+        if (file is null) return null;
+
+        if (!_platformSvgCache.TryGetValue(file, out var svg))
+        {
+            svg = new SvgImageSource(new Uri($"ms-appx:///Assets/GameLibraryPlatforms/{file}.svg"));
+            _platformSvgCache[file] = svg;
+        }
+        return svg;
+    }
+
+    private StripTileSlot CreatePs5GameTile(GameLibraryEntry game, int index)
+    {
+        var artHost = new Grid
+        {
+            Margin = new Thickness(7),
+            CornerRadius = new CornerRadius(20),
+            Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x11, 0x17, 0x26))
+        };
+
+        artHost.Children.Add(new Border
+        {
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(1, 1),
+                GradientStops =
+                {
+                    new GradientStop { Offset = 0, Color = Color.FromArgb(0xFF, 0x1E, 0x2B, 0x46) },
+                    new GradientStop { Offset = 1, Color = Color.FromArgb(0xFF, 0x0C, 0x11, 0x1D) }
+                }
+            }
+        });
+        artHost.Children.Add(new FontIcon
+        {
+            Glyph = "\uE7FC",
+            FontSize = 26,
+            Foreground = MutedInkBrush,
+            Opacity = 0.44,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+
+        var coverPath = game.CoverPath;
+        if (!string.IsNullOrEmpty(coverPath))
+        {
+            var bmp = GameLibraryMediaCache.GetOrCreateBitmap(coverPath, decodePixelWidth: 360);
+            if (bmp is not null)
+            {
+                artHost.Children.Add(new Image
+                {
+                    Source = bmp,
+                    Stretch = Stretch.UniformToFill,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+        }
+
+        // 极轻底边柔暗角，让封面边缘自然沉入圆角并衬托立体感，同时保持主画面通透鲜艳
+        artHost.Children.Add(new Border
+        {
+            IsHitTestVisible = false,
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0.72),
+                EndPoint = new Windows.Foundation.Point(0, 1),
+                GradientStops =
+                {
+                    new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x00, 0x04, 0x07, 0x0E) },
+                    new GradientStop { Offset = 1.00, Color = Color.FromArgb(0x42, 0x04, 0x07, 0x0E) }
+                }
+            }
+        });
+
+        // 极细 0.8px 顶部微光玻璃内描边（无发灰斜雾，纯正 PS5 瓷釉质感）
+        var innerRim = new Border
+        {
+            CornerRadius = new CornerRadius(20),
+            BorderThickness = new Thickness(0.8),
+            IsHitTestVisible = false,
+            BorderBrush = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(0, 1),
+                GradientStops =
+                {
+                    new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x44, 0xFF, 0xFF, 0xFF) },
+                    new GradientStop { Offset = 0.35, Color = Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF) },
+                    new GradientStop { Offset = 1.00, Color = Color.FromArgb(0x0C, 0xFF, 0xFF, 0xFF) }
+                }
+            }
+        };
+        artHost.Children.Add(innerRim);
+
+        // 左上角运行中绿点指示
+        var runningBadge = new Border
+        {
+            Width = 18,
+            Height = 18,
+            CornerRadius = new CornerRadius(9),
+            Background = new SolidColorBrush(Color.FromArgb(0xC2, 0x07, 0x10, 0x14)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x68, 0x4C, 0xD9, 0x9A)),
+            BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(7, 7, 0, 0),
+            Visibility = _runningGameIds.Contains(game.Id) ? Visibility.Visible : Visibility.Collapsed,
+            IsHitTestVisible = false,
+            Child = new Microsoft.UI.Xaml.Shapes.Ellipse
+            {
+                Width = 7,
+                Height = 7,
+                Fill = RunningGreenBrush,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+        artHost.Children.Add(runningBadge);
+
+        if (game.Favorite)
+        {
+            artHost.Children.Add(new Border
+            {
+                Width = 22,
+                Height = 22,
+                CornerRadius = new CornerRadius(11),
+                Background = new SolidColorBrush(Color.FromArgb(0xB4, 0x08, 0x0C, 0x16)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(0.8),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 7, 7, 0),
+                IsHitTestVisible = false,
+                Child = new FontIcon
+                {
+                    Glyph = "\uEB52",
+                    FontSize = 10,
+                    Foreground = HeartPinkBrush,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            });
+        }
+
+        var slot = WrapPs5TileShell(artHost, innerRim, index, StripTileKind.Game, game.Id, runningBadge);
+        ToolTipService.SetToolTip(slot.Button, game.DisplayName);
+
+        slot.Button.Click += (_, _) =>
+        {
+            var wasSelected = _selectedStripIndex == index && _focusZone == FocusZone.GameRow;
+            _focusZone = FocusZone.GameRow;
+            SelectStripIndex(index, scrollIntoView: true);
+            if (wasSelected) _ = LaunchSelectedGameAsync();
+        };
+        slot.Button.DoubleTapped += (_, _) => _ = LaunchSelectedGameAsync();
+        return slot;
+    }
+
+    private StripTileSlot CreateAddGameTile(int index)
+    {
+        var artHost = new Grid
+        {
+            Margin = new Thickness(7),
+            CornerRadius = new CornerRadius(20),
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(0.3, 1),
+                GradientStops =
+                {
+                    new GradientStop { Offset = 0.0, Color = Color.FromArgb(0x66, 0x14, 0x1D, 0x30) },
+                    new GradientStop { Offset = 1.0, Color = Color.FromArgb(0x86, 0x09, 0x0E, 0x1A) }
+                }
+            }
+        };
+
+        artHost.Children.Add(new StackPanel
+        {
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new Border
+                {
+                    Width = 38,
+                    Height = 38,
+                    CornerRadius = new CornerRadius(19),
+                    Background = new SolidColorBrush(Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF)),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)),
+                    BorderThickness = new Thickness(1),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Child = new FontIcon
+                    {
+                        Glyph = "\uE710",
+                        FontSize = 16,
+                        Foreground = PureWhiteBrush,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                },
+                new TextBlock
+                {
+                    Text = "添加游戏",
+                    FontSize = 13,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = new SolidColorBrush(Color.FromArgb(0xC8, 0xE6, 0xF0, 0xFF)),
+                    HorizontalAlignment = HorizontalAlignment.Center
+                }
+            }
+        });
+
+        var innerRim = new Border
+        {
+            CornerRadius = new CornerRadius(20),
+            BorderThickness = new Thickness(0.8),
+            IsHitTestVisible = false,
+            BorderBrush = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(0, 1),
+                GradientStops =
+                {
+                    new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF) },
+                    new GradientStop { Offset = 1.00, Color = Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF) }
+                }
+            }
+        };
+        artHost.Children.Add(innerRim);
+
+        var slot = WrapPs5TileShell(artHost, innerRim, index, StripTileKind.AddGame, gameId: null, runningBadge: null);
+        slot.Button.Click += (_, _) =>
+        {
+            _focusZone = FocusZone.GameRow;
+            SelectStripIndex(index, scrollIntoView: true);
+            _ = OpenAddGameMenuAsync();
+        };
+        return slot;
+    }
+
+    private StripTileSlot WrapPs5TileShell(Grid artHost, Border innerRim, int index, StripTileKind kind, Guid? gameId, Border? runningBadge)
+    {
+        // PS5 标志性纤细同心大圆角光环：ArtHost(Margin=7, R=20) + 3.4px 呼吸留白 + FocusRing(Margin=2, T=1.6, R=25) + HaloBorder(Margin=0, T=2, R=27)
+        var haloBorder = new Border
+        {
+            CornerRadius = new CornerRadius(27),
+            BorderBrush = HaloGlowBrush,
+            BorderThickness = new Thickness(2),
+            Opacity = 0,
+            IsHitTestVisible = false
+        };
+        var focusRing = new Border
+        {
+            Margin = new Thickness(2),
+            CornerRadius = new CornerRadius(25),
+            BorderBrush = ClearBrush,
+            BorderThickness = new Thickness(1.6),
+            IsHitTestVisible = false
+        };
+
+        // 纯 XAML 底部柔影背板，赋予正方形瓷釉卡片自然悬浮层次
+        var shadowBackplate = new Border
+        {
+            Margin = new Thickness(6, 10, 6, 1),
+            CornerRadius = new CornerRadius(22),
+            Background = new SolidColorBrush(Color.FromArgb(0x60, 0x00, 0x00, 0x00)),
+            Opacity = 0.55,
+            IsHitTestVisible = false
+        };
+
+        var root = new Grid();
+        root.Children.Add(shadowBackplate);
+        root.Children.Add(haloBorder);
+        root.Children.Add(focusRing);
+        root.Children.Add(artHost);
+
+        var btn = new Button
+        {
+            Style = (Style)Resources["PsGameTileButtonStyle"],
+            Width = SelectedTileSize,
+            Height = SelectedTileSize,
+            VerticalAlignment = VerticalAlignment.Top,
+            CenterPoint = new Vector3(0f, 0f, 0f),
+            Scale = new Vector3((float)UnselectedTileScale, (float)UnselectedTileScale, 1f),
+            Content = root,
+            Tag = index
+        };
+
+        var slot = new StripTileSlot
+        {
+            Kind = kind,
+            Button = btn,
+            HaloBorder = haloBorder,
+            FocusRing = focusRing,
+            ShadowBackplate = shadowBackplate,
+            ArtHost = artHost,
+            InnerRim = innerRim,
+            RunningBadge = runningBadge,
+            GameId = gameId
+        };
+
+        btn.PointerEntered += (_, _) =>
+        {
+            slot.IsPointerOver = true;
+            if (index != _selectedStripIndex)
+                btn.Opacity = 1.0;
+        };
+        btn.PointerExited += (_, _) =>
+        {
+            slot.IsPointerOver = false;
+            if (index != _selectedStripIndex)
+                btn.Opacity = 0.90;
+        };
+
+        return slot;
+    }
+
+    private void SelectStripIndex(int index, bool scrollIntoView)
+    {
+        if (_stripSlots.Count == 0) return;
+        var next = Math.Clamp(index, 0, _stripSlots.Count - 1);
+        var changed = next != _selectedStripIndex;
+        if (changed)
+            _lastSwitchDirection = next > _selectedStripIndex ? 1 : -1;
+        _selectedStripIndex = next;
+        UpdateSelectionDisplay(scrollIntoView, animateTransition: changed);
+        UpdateFocusVisuals();
+        PlayUiSound(UiSoundKind.Move);
+    }
+
+    private void UpdateSelectionDisplay(bool scrollIntoView, bool animateTransition = false)
+    {
+        for (var i = 0; i < _stripSlots.Count; i++)
+        {
+            ApplyStripTileState(_stripSlots[i], i, selected: i == _selectedStripIndex, animate: animateTransition);
+        }
+
+        if (scrollIntoView && _selectedStripIndex >= 0 && _selectedStripIndex < _stripSlots.Count)
+        {
+            try
+            {
+                // 选中项左侧所有磁贴均为标准未选中尺寸，直接用确定性公式计算滚动位置，避免尺寸动画期间跳动。
+                var desired = Math.Max(0, _selectedStripIndex * (UnselectedTileSize + StripTileSpacing) - 120.0);
+                GameStripScroll.ChangeView(desired, null, null, disableAnimation: false);
+            }
+            catch { }
+        }
+
+        if (_visibleGames.Count == 0)
+        {
+            _detailRebuildTimer?.Stop();
+            _pendingDetailGame = null;
+            SetDetailExpanded(false, animate: false);
+            PeekBottomScrim.Visibility = Visibility.Collapsed;
+            GameDetailView.Visibility = Visibility.Collapsed;
+            AllGamesPreviewView.Visibility = Visibility.Collapsed;
+            EmptyLibraryView.Visibility = Visibility.Visible;
+            EmptyLibraryTitle.Text = _topTab == TopTab.Favorites ? "还没有喜欢的游戏" : "还没有收录游戏";
+            EmptyLibrarySubtitle.Text = _topTab == TopTab.Favorites
+                ? "在「游戏」页签中点击心形收藏，即可把常玩游戏固定到「喜欢」。"
+                : "一键自动扫描 Steam / Xbox / Epic / GOG 等已安装游戏，或直接拖入游戏 .exe / 快捷方式。";
+            UpdateBackdropForGame(null, scheduleVideo: false);
+            return;
+        }
+
+        var game = StripSelectedGame;
+        if (game is null)
+        {
+            _detailRebuildTimer?.Stop();
+            _pendingDetailGame = null;
+            SetDetailExpanded(false, animate: false);
+            PeekBottomScrim.Visibility = Visibility.Collapsed;
+            GameDetailView.Visibility = Visibility.Collapsed;
+            if (SelectedStripSlot?.Kind == StripTileKind.AllGames)
+            {
+                EmptyLibraryView.Visibility = Visibility.Collapsed;
+                AllGamesPreviewView.Visibility = Visibility.Visible;
+                UpdateAllGamesPreviewView();
+                ShowAllGamesBackdrop(animate: animateTransition);
+                return;
+            }
+            AllGamesPreviewView.Visibility = Visibility.Collapsed;
+            EmptyLibraryView.Visibility = Visibility.Visible;
+            EmptyLibraryTitle.Text = "添加更多游戏到游戏库";
+            EmptyLibrarySubtitle.Text = "按 A 或点击下方按钮扫描本机各平台游戏，或手动选择 .exe / 快捷方式。";
+            StopAmbientVideo();
+            return;
+        }
+
+        _selectedGameId = game.Id;
+        PeekBottomScrim.Visibility = Visibility.Visible;
+        EmptyLibraryView.Visibility = Visibility.Collapsed;
+        AllGamesPreviewView.Visibility = Visibility.Collapsed;
+        GameDetailView.Visibility = Visibility.Visible;
+
+        UpdateGameDetailHeader(game);
+        UpdateBackdropForGame(game, scheduleVideo: true, animateTransition: animateTransition);
+
+        if (animateTransition)
+        {
+            // 快速连按左右切封面时防抖重建下方三排详情流，避免连续创建/销毁视觉树造成掉帧
+            CancelOverviewLoads();
+            _pendingDetailGame = game;
+            _detailRebuildTimer?.Stop();
+            _detailRebuildTimer?.Start();
+            PlayGameSwitchTransition(_lastSwitchDirection);
+        }
+        else
+        {
+            _detailRebuildTimer?.Stop();
+            _pendingDetailGame = null;
+            RenderBottomDetailOverview(game);
+        }
+    }
+
+    private void ApplyStripTileState(StripTileSlot slot, int index, bool selected, bool animate)
+    {
+        var pitch = UnselectedTileSize + StripTileSpacing;
+        var extra = SelectedTileSize - UnselectedTileSize;
+        var targetX = (float)(index <= _selectedStripIndex ? index * pitch : index * pitch + extra);
+        // 选中项画心顶距 = 0 + 7 = 7px；未选中项画心顶距 = 2 + 7 * (100/140) = 7px，整排封面顶部精准齐平
+        var targetY = selected ? 0f : 2f;
+        var targetScale = selected ? 1f : (float)UnselectedTileScale;
+        var targetOpacity = selected ? 1.0 : (slot.IsPointerOver ? 1.0 : 0.90);
+
+        Canvas.SetZIndex(slot.Button, selected ? 12 : 1);
+        slot.ShadowBackplate.Opacity = selected ? 0.90 : 0.55;
+        UpdateStripSlotRing(slot, selected);
+
+        var btn = slot.Button;
+        if (!animate)
+        {
+            if (slot.TransitionsAttached)
+            {
+                btn.TranslationTransition = null;
+                btn.ScaleTransition = null;
+                btn.OpacityTransition = null;
+                slot.TransitionsAttached = false;
+            }
+            btn.Translation = new Vector3(targetX, targetY, 0f);
+            btn.Scale = new Vector3(targetScale, targetScale, 1f);
+            btn.Opacity = targetOpacity;
+            return;
+        }
+
+        // 原生 WinUI 3 GPU Composition 隐式过渡：零 Storyboard 分配、零布局重排、连按自动接续物理插值
+        if (!slot.TransitionsAttached)
+        {
+            btn.TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(200) };
+            btn.ScaleTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(200) };
+            btn.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(180) };
+            slot.TransitionsAttached = true;
+        }
+        btn.Translation = new Vector3(targetX, targetY, 0f);
+        btn.Scale = new Vector3(targetScale, targetScale, 1f);
+        btn.Opacity = targetOpacity;
+    }
+
+    private void UpdateStripSlotRing(StripTileSlot slot, bool selected)
+    {
+        var focusedInRow = selected && _focusZone == FocusZone.GameRow;
+        slot.FocusRing.BorderBrush = focusedInRow
+            ? FocusRingBrush
+            : (selected ? SoftFocusRingBrush : ClearBrush);
+
+        if (focusedInRow)
+        {
+            if (slot.HaloStoryboard is null)
+            {
+                slot.HaloBorder.Opacity = 0.86;
+                var pulse = new DoubleAnimation
+                {
+                    From = 0.88,
+                    To = 0.34,
+                    Duration = new Duration(TimeSpan.FromMilliseconds(1450)),
+                    AutoReverse = true,
+                    RepeatBehavior = RepeatBehavior.Forever,
+                    EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+                };
+                Storyboard.SetTarget(pulse, slot.HaloBorder);
+                Storyboard.SetTargetProperty(pulse, "Opacity");
+                var sb = new Storyboard();
+                sb.Children.Add(pulse);
+                slot.HaloStoryboard = sb;
+                sb.Begin();
+            }
+        }
+        else
+        {
+            slot.HaloStoryboard?.Stop();
+            slot.HaloStoryboard = null;
+            slot.HaloBorder.Opacity = 0;
+        }
+    }
+
+    private static void AnimateTileTransform(Button btn, double scale, double translateY, double opacity, bool animate)
+    {
+        var state = TileTransformStates.GetOrCreateValue(btn);
+        var unchanged = !double.IsNaN(state.Scale)
+            && Math.Abs(state.Scale - scale) < 0.002
+            && Math.Abs(state.TranslateY - translateY) < 0.2
+            && Math.Abs(state.Opacity - opacity) < 0.005;
+
+        var cw = (float)(btn.ActualWidth > 1 ? btn.ActualWidth : (double.IsNaN(btn.Width) ? 0 : btn.Width)) * 0.5f;
+        var ch = (float)(btn.ActualHeight > 1 ? btn.ActualHeight : (double.IsNaN(btn.Height) ? 0 : btn.Height)) * 0.5f;
+        btn.CenterPoint = new Vector3(cw, ch, 0f);
+
+        if (!animate)
+        {
+            if (state.TransitionsAttached)
+            {
+                btn.ScaleTransition = null;
+                btn.TranslationTransition = null;
+                btn.OpacityTransition = null;
+                state.TransitionsAttached = false;
+            }
+            btn.Scale = new Vector3((float)scale, (float)scale, 1f);
+            btn.Translation = new Vector3(0f, (float)translateY, 0f);
+            btn.Opacity = opacity;
+            state.Scale = scale;
+            state.TranslateY = translateY;
+            state.Opacity = opacity;
+            return;
+        }
+
+        if (unchanged) return;
+
+        if (!state.TransitionsAttached)
+        {
+            btn.ScaleTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(160) };
+            btn.TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(160) };
+            btn.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(160) };
+            state.TransitionsAttached = true;
+        }
+
+        state.Scale = scale;
+        state.TranslateY = translateY;
+        state.Opacity = opacity;
+        btn.Scale = new Vector3((float)scale, (float)scale, 1f);
+        btn.Translation = new Vector3(0f, (float)translateY, 0f);
+        btn.Opacity = opacity;
+    }
+
+    private void PlayGameSwitchTransition(int direction)
+    {
+        try
+        {
+            _detailTransitionStoryboard?.Stop();
+            var dir = direction >= 0 ? 1.0 : -1.0;
+
+            DetailHeaderTransform.TranslateX = dir * 26;
+            DetailHeaderStage.Opacity = 0;
+
+            DetailShelfTransform.TranslateX = dir * 22;
+            DetailShelfTransform.TranslateY = 14;
+            DetailShelfStage.Opacity = 0;
+
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var sb = new Storyboard();
+
+            var headerDur = new Duration(TimeSpan.FromMilliseconds(260));
+            AddAnim(sb, DetailHeaderTransform, "TranslateX", 0, headerDur, ease);
+            AddAnim(sb, DetailHeaderStage, "Opacity", 1.0, headerDur, ease);
+
+            var shelfDur = new Duration(TimeSpan.FromMilliseconds(320));
+            AddAnim(sb, DetailShelfTransform, "TranslateX", 0, shelfDur, ease, beginMs: 35);
+            AddAnim(sb, DetailShelfTransform, "TranslateY", 0, shelfDur, ease, beginMs: 35);
+            AddAnim(sb, DetailShelfStage, "Opacity", 1.0, shelfDur, ease, beginMs: 35);
+
+            _detailTransitionStoryboard = sb;
+            sb.Begin();
+        }
+        catch { }
+    }
+
+    private static void AddAnim(Storyboard sb, DependencyObject target, string prop, double to, Duration duration, EasingFunctionBase ease, double? from = null, int beginMs = 0, bool enableDependent = false)
+    {
+        var anim = new DoubleAnimation
+        {
+            To = to,
+            Duration = duration,
+            EasingFunction = ease,
+            BeginTime = beginMs > 0 ? TimeSpan.FromMilliseconds(beginMs) : TimeSpan.Zero,
+            EnableDependentAnimation = enableDependent
+        };
+        if (from.HasValue) anim.From = from.Value;
+        Storyboard.SetTarget(anim, target);
+        Storyboard.SetTargetProperty(anim, prop);
+        sb.Children.Add(anim);
+    }
+
+    private void UpdateGameDetailHeader(GameLibraryEntry game)
+    {
+        DetailGameTitle.Text = game.DisplayName;
+        DetailPlatformText.Text = string.IsNullOrWhiteSpace(game.Platform) ? "本地游戏" : game.Platform;
+        if (TryGetPlatformIconSource(game.Platform) is { } platformSvg)
+        {
+            DetailPlatformIcon.Source = platformSvg;
+            DetailPlatformIcon.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            DetailPlatformIcon.Source = null;
+            DetailPlatformIcon.Visibility = Visibility.Collapsed;
+        }
+
+        var metaParts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(game.Metadata?.Genre)) metaParts.Add(game.Metadata.Genre);
+        if (!string.IsNullOrWhiteSpace(game.Metadata?.Year)) metaParts.Add(game.Metadata.Year);
+        if (!string.IsNullOrWhiteSpace(game.Metadata?.Developer)) metaParts.Add(game.Metadata.Developer);
+        DetailMetaLine.Text = string.Join("  ·  ", metaParts);
+
+        var playtime = GameLibraryPlatformDataService.GetPlaytime(game);
+        StatsPlaytimeValue.Text = playtime.TotalSeconds >= 60
+            ? GameLibraryPlatformDataService.FormatPlaytime(playtime.TotalSeconds)
+            : "0 分钟";
+        StatsLastPlayedValue.Text = game.LastLaunched is { } dt
+            ? $"上次游玩 · {FormatRelativeTime(dt)}"
+            : "尚未游玩";
+
+        if (game.IsPlatformGame && GameLibraryPlatformDataService.TryGetCachedAchievements(game.Id, out var ach) && ach.TotalCount > 0)
+            StatsAchievementValue.Text = $"{ach.UnlockedCount}/{ach.TotalCount} ({ach.ProgressPercent:0}%)";
+        else
+            StatsAchievementValue.Text = game.IsPlatformGame ? "读取中…" : "本地";
+
+        if (GameLibraryPlatformDataService.TryGetCachedInstallSize(game.Id, out var sizeBytes) && sizeBytes is > 0)
+            StatsInstallSizeValue.Text = $"占用 {GameLibraryPlatformDataService.FormatFileSize(sizeBytes.Value)}";
+        else
+            StatsInstallSizeValue.Text = game.Platform ?? "本地目录";
+
+        FavoriteActionIcon.Glyph = game.Favorite ? "\uEB52" : "\uEB51";
+        FavoriteActionIcon.Foreground = game.Favorite ? HeartPinkBrush : PureWhiteBrush;
+        FavoriteActionLabel.Text = game.Favorite ? "已喜欢" : "喜欢";
+
+        ApplyCachedRunningState();
+        RebuildDetailActionButtonsList();
+    }
+
+    private void RebuildDetailActionButtonsList()
+    {
+        _detailActionButtons.Clear();
+        _detailActionButtons.Add(PlayPrimaryButton);
+        if (StopGameButton.Visibility == Visibility.Visible) _detailActionButtons.Add(StopGameButton);
+        _detailActionButtons.Add(FavoriteActionButton);
+        _detailActionButtons.Add(GameSettingsActionButton);
+        _detailActionFocusIndex = Math.Clamp(_detailActionFocusIndex, 0, Math.Max(0, _detailActionButtons.Count - 1));
+    }
+
+    private void ApplyCachedRunningState()
+    {
+        foreach (var slot in _stripSlots)
+        {
+            if (slot.RunningBadge is null || slot.GameId is not { } id) continue;
+            slot.RunningBadge.Visibility = _runningGameIds.Contains(id)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
+        if (_allGamesOpen)
+            RefreshAllGamesRunningState();
+
+        var game = SelectedGame;
+        if (game is null) return;
+        var running = _runningGameIds.Contains(game.Id);
+        _currentGameRunning = running;
+        DetailRunningBadge.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+        StopGameButton.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+        PlayPrimaryLabel.Text = running ? "继续游戏" : "开始游玩";
+        PlayPrimaryIcon.Glyph = "\uE768";
+        RebuildDetailActionButtonsList();
+    }
+
+    private void TriggerRunningStateScanAsync()
+    {
+        if (!IsLoaded) return;
+        if (Interlocked.CompareExchange(ref _runningScanBusy, 1, 0) != 0) return;
+
+        var candidates = new List<GameLibraryEntry>(_visibleGames.Count + 1);
+        candidates.AddRange(_visibleGames);
+        if (_libraryDetailGame is { } lib && !candidates.Any(g => g.Id == lib.Id))
+            candidates.Add(lib);
+        if (_allGamesOpen)
+        {
+            foreach (var card in _allGamesCards)
+                if (!candidates.Any(g => g.Id == card.Game.Id))
+                    candidates.Add(card.Game);
+        }
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var active = new HashSet<Guid>();
+                foreach (var entry in candidates)
+                {
+                    if (LaunchService.IsLibraryGameRunning(entry))
+                        active.Add(entry.Id);
+                }
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!IsLoaded) return;
+                    _runningGameIds = active;
+                    ApplyCachedRunningState();
+                });
+            }
+            catch { }
+            finally
+            {
+                Interlocked.Exchange(ref _runningScanBusy, 0);
+            }
+        });
+    }
+
+    private void UpdateBackdropForGame(GameLibraryEntry? game, bool scheduleVideo, bool animateTransition = true)
+    {
+        HideAllGamesBackdrop(animate: animateTransition);
+        if (game is null)
+        {
+            _lastBackdropPath = null;
+            BackdropImageA.Opacity = 0;
+            BackdropImageB.Opacity = 0;
+            StopAmbientVideo();
+            return;
+        }
+
+        var heroPath = game.HeroPath;
+        var backdropPath = heroPath ?? game.CoverPath;
+        if (heroPath is null)
+        {
+            var id = game.Id;
+            GameLibraryScraper.EnqueueHero(game, () => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!IsLoaded || SelectedGame?.Id != id) return;
+                var latest = GameLibraryStore.Load().Find(g => g.Id == id);
+                if (latest?.HeroPath is not null) UpdateBackdropForGame(latest, scheduleVideo: false, animateTransition: true);
+            }));
+        }
+
+        if (!string.Equals(_lastBackdropPath, backdropPath, StringComparison.OrdinalIgnoreCase))
+        {
+            _lastBackdropPath = backdropPath;
+            var bmp = !string.IsNullOrEmpty(backdropPath)
+                ? GameLibraryMediaCache.GetOrCreateBitmap(backdropPath, decodePixelWidth: 1920)
+                : null;
+
+            if (bmp is not null)
+            {
+                var target = _backdropUsingA ? BackdropImageB : BackdropImageA;
+                var other = _backdropUsingA ? BackdropImageA : BackdropImageB;
+                _backdropUsingA = !_backdropUsingA;
+                target.Source = bmp;
+                var targetOpacity = heroPath is not null ? 0.94 : 0.44;
+                // 原生 GPU OpacityTransition 交叉淡入淡出：连按零闪烁、零 Storyboard 创建
+                target.Opacity = targetOpacity;
+                other.Opacity = 0;
+            }
+            else
+            {
+                BackdropImageA.Opacity = 0;
+                BackdropImageB.Opacity = 0;
+            }
+        }
+
+        // 壁纸异步补齐时不要打断当前游戏正在等待或加载的预告片。
+        if (!scheduleVideo || _playingVideoGameId == game.Id) return;
+        StopAmbientVideo();
+        if (!HasOpenDialog)
+            _trailerDebounceTimer?.Start();
+    }
+
+    private async Task LoadAmbientTrailerAsync(GameLibraryEntry game)
+    {
+        StopAmbientVideo();
+        var cts = new CancellationTokenSource();
+        _trailerCts = cts;
+        var token = cts.Token;
+        _playingVideoGameId = game.Id;
+
+        try
+        {
+            Uri? playbackUri = null;
+            var isHls = false;
+
+            if (GameLibraryVideoCache.TryGetLocalPlayback(game.Id) is { } local)
+            {
+                playbackUri = local.PlaybackUri;
+                isHls = local.IsHls;
+            }
+            else
+            {
+                var info = await GameLibraryScraper.FetchTrailerAsync(game, token);
+                if (token.IsCancellationRequested || info is null || SelectedGame?.Id != game.Id) return;
+                if (!Uri.TryCreate(info.Url, UriKind.Absolute, out playbackUri)) return;
+                isHls = info.Url.Contains(".m3u8", StringComparison.OrdinalIgnoreCase);
+            }
+
+            if (token.IsCancellationRequested || playbackUri is null || SelectedGame?.Id != game.Id) return;
+
+            IMediaPlaybackSource? source;
+            if (isHls)
+            {
+                var adaptive = await AdaptiveMediaSource.CreateFromUriAsync(playbackUri);
+                if (token.IsCancellationRequested) return;
+                source = adaptive.Status == AdaptiveMediaSourceCreationStatus.Success
+                    ? MediaSource.CreateFromAdaptiveMediaSource(adaptive.MediaSource)
+                    : MediaSource.CreateFromUri(playbackUri);
+            }
+            else
+            {
+                source = MediaSource.CreateFromUri(playbackUri);
+            }
+
+            if (token.IsCancellationRequested || SelectedGame?.Id != game.Id)
+            {
+                (source as IDisposable)?.Dispose();
+                return;
+            }
+
+            if (_backdropPlayer is null)
+            {
+                _backdropPlayer = new MediaPlayer
+                {
+                    IsLoopingEnabled = true,
+                    IsMuted = _videoMuted,
+                    AutoPlay = true
+                };
+                _backdropPlayer.PlaybackSession.PlaybackStateChanged += OnBackdropPlaybackChanged;
+                BackdropVideo.SetMediaPlayer(_backdropPlayer);
+            }
+
+            _backdropSource = source;
+            _backdropPlayer.IsMuted = _videoMuted;
+            _backdropPlayer.Source = source;
+            _backdropPlayer.Play();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            DebugLog.Write($"[大屏幕] 加载游戏预告片失败：{ex.Message}");
+        }
+        finally
+        {
+            if (_trailerCts == cts && _backdropSource is null) StopAmbientVideo();
+        }
+    }
+
+    private void OnBackdropPlaybackChanged(MediaPlaybackSession session, object args)
+    {
+        // 播放器跨游戏复用。回调执行时以当前片源和当前选项为准。
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_backdropPlayer is null || _playingVideoGameId is not { } id || SelectedGame?.Id != id
+                || _backdropSource is null || _backdropPlayer.PlaybackSession.PlaybackState != MediaPlaybackState.Playing)
+                return;
+            BackdropVideoHost.Opacity = 0.78;
+            MuteVideoButton.Visibility = Visibility.Visible;
+            MuteVideoIcon.Glyph = _videoMuted ? "\uE74F" : "\uE767";
+        });
+    }
+
+    private void StopAmbientVideo()
+    {
+        _trailerDebounceTimer?.Stop();
+        _trailerCts?.Cancel();
+        _trailerCts?.Dispose();
+        _trailerCts = null;
+        _playingVideoGameId = null;
+        BackdropVideoHost.Opacity = 0;
+        MuteVideoButton.Visibility = Visibility.Collapsed;
+        if (_topBarButtons[_topBarFocusIndex] == MuteVideoButton)
+            MoveTopBarFocus(1);
+        if (_backdropSource is null && _backdropPlayer is null) return;
+        try
+        {
+            if (_backdropSource is not null)
+            {
+                if (_backdropPlayer is not null)
+                {
+                    _backdropPlayer.Pause();
+                    _backdropPlayer.Source = null;
+                }
+                (_backdropSource as IDisposable)?.Dispose();
+                _backdropSource = null;
+            }
+        }
+        catch { }
+    }
+
+    private void DisposeBackdropPlayer()
+    {
+        StopAmbientVideo();
+        try
+        {
+            BackdropVideo.SetMediaPlayer(null);
+            if (_backdropPlayer is not null)
+            {
+                _backdropPlayer.PlaybackSession.PlaybackStateChanged -= OnBackdropPlaybackChanged;
+                _backdropPlayer.Dispose();
+            }
+            _backdropPlayer = null;
+        }
+        catch { }
+    }
+
+    // ---- 手柄与键盘统一导航 ----
+
+    internal void HandleGamepad(GamepadButtons buttons)
+    {
+        if (!IsLoaded) return;
+        if (LibraryDialogHost.HasOpenDialog)
+        {
+            LibraryDialogHost.HandleHostedDialogGamepad(buttons);
+            return;
+        }
+
+        if (_allGamesOpen)
+        {
+            HandleAllGamesGamepad(buttons);
+            return;
+        }
+
+        // 全局主机快捷键：
+        // - LB / RB 切换「游戏 / 喜欢」分类
+        // - 不拦截 LT / RT，确保用户自己录制的左右呼出组合键（如 LT+RT、掌机键等）原样生效
+        if (buttons.HasFlag(GamepadButtons.LeftShoulder) || buttons.HasFlag(GamepadButtons.RightShoulder))
+        {
+            ToggleGamesFavoritesTab();
+            return;
+        }
+        if (buttons.HasFlag(GamepadButtons.Menu)) { PlayUiSound(UiSoundKind.Confirm); OnSettingsClicked(this, new RoutedEventArgs()); return; }
+        if (buttons.HasFlag(GamepadButtons.X)) { PlayUiSound(UiSoundKind.Confirm); _ = OpenAddGameMenuAsync(); return; }
+        if (buttons.HasFlag(GamepadButtons.Y)) { PlayUiSound(UiSoundKind.Select); ToggleSearchBar(); return; }
+
+        if (buttons.HasFlag(GamepadButtons.B) || buttons.HasFlag(GamepadButtons.View))
+        {
+            HandleBack(allowExit: !buttons.HasFlag(GamepadButtons.B));
+            return;
+        }
+
+        switch (_focusZone)
+        {
+            case FocusZone.TopBar:
+                if (buttons.HasFlag(GamepadButtons.DPadLeft) || buttons.HasFlag(GamepadButtons.DPadRight))
+                {
+                    MoveTopBarFocus(buttons.HasFlag(GamepadButtons.DPadLeft) ? -1 : 1);
+                    PlayUiSound(UiSoundKind.Move);
+                }
+                else if (buttons.HasFlag(GamepadButtons.DPadDown))
+                {
+                    _focusZone = FocusZone.GameRow;
+                    UpdateFocusVisuals();
+                    PlayUiSound(UiSoundKind.Move);
+                }
+                else if (buttons.HasFlag(GamepadButtons.A))
+                {
+                    PlayUiSound(UiSoundKind.Confirm);
+                    ActivateTopBarButton(_topBarButtons[_topBarFocusIndex]);
+                }
+                break;
+
+            case FocusZone.GameRow:
+                if (buttons.HasFlag(GamepadButtons.DPadLeft))
+                {
+                    if (_stripButtons.Count > 0)
+                        SelectStripIndex((_selectedStripIndex - 1 + _stripButtons.Count) % _stripButtons.Count, scrollIntoView: true);
+                }
+                else if (buttons.HasFlag(GamepadButtons.DPadRight))
+                {
+                    if (_stripButtons.Count > 0)
+                        SelectStripIndex((_selectedStripIndex + 1) % _stripButtons.Count, scrollIntoView: true);
+                }
+                else if (buttons.HasFlag(GamepadButtons.DPadUp))
+                {
+                    _focusZone = FocusZone.TopBar;
+                    _topBarFocusIndex = _topTab == TopTab.Games ? 0 : 1;
+                    UpdateFocusVisuals();
+                    PlayUiSound(UiSoundKind.Move);
+                }
+                else if (buttons.HasFlag(GamepadButtons.DPadDown))
+                {
+                    if (SelectedGame is not null)
+                    {
+                        _focusZone = FocusZone.DetailActions;
+                        _detailActionFocusIndex = 0;
+                        SetDetailExpanded(true, animate: true);
+                        UpdateFocusVisuals();
+                        PlayUiSound(UiSoundKind.Move);
+                    }
+                    else if (SelectedStripSlot?.Kind == StripTileKind.AllGames)
+                    {
+                        _focusZone = FocusZone.AllGamesPreviewActions;
+                        _allGamesPreviewActionIndex = 0;
+                        UpdateFocusVisuals();
+                        PlayUiSound(UiSoundKind.Move);
+                    }
+                }
+                else if (buttons.HasFlag(GamepadButtons.A))
+                {
+                    if (SelectedGame is not null)
+                        _ = LaunchSelectedGameAsync();
+                    else if (SelectedStripSlot?.Kind == StripTileKind.AllGames)
+                        OpenAllGamesOverlay();
+                    else
+                    {
+                        PlayUiSound(UiSoundKind.Confirm);
+                        _ = OpenAddGameMenuAsync();
+                    }
+                }
+                break;
+
+            case FocusZone.AllGamesPreviewActions:
+                if (buttons.HasFlag(GamepadButtons.DPadUp))
+                {
+                    _focusZone = FocusZone.GameRow;
+                    UpdateFocusVisuals();
+                    PlayUiSound(UiSoundKind.Move);
+                }
+                else if ((buttons.HasFlag(GamepadButtons.DPadLeft) || buttons.HasFlag(GamepadButtons.DPadRight)) && _allGamesPreviewButtons.Count > 1)
+                {
+                    _allGamesPreviewActionIndex = (_allGamesPreviewActionIndex + 1) % _allGamesPreviewButtons.Count;
+                    UpdateFocusVisuals();
+                    PlayUiSound(UiSoundKind.Move);
+                }
+                else if (buttons.HasFlag(GamepadButtons.A))
+                {
+                    if (_allGamesPreviewActionIndex == 0)
+                    {
+                        OpenAllGamesOverlay();
+                    }
+                    else
+                    {
+                        PlayUiSound(UiSoundKind.Confirm);
+                        _ = OpenAddGameMenuAsync();
+                    }
+                }
+                break;
+
+            case FocusZone.DetailActions:
+                if (buttons.HasFlag(GamepadButtons.DPadUp))
+                {
+                    if (_libraryDetailGame is not null)
+                    {
+                        PlayUiSound(UiSoundKind.Back);
+                        ReturnFromLibraryDetailToAllGames();
+                    }
+                    else
+                    {
+                        _focusZone = FocusZone.GameRow;
+                        SetDetailExpanded(false, animate: true);
+                        UpdateFocusVisuals();
+                        PlayUiSound(UiSoundKind.Move);
+                    }
+                }
+                else if (buttons.HasFlag(GamepadButtons.DPadDown))
+                {
+                    if (_row1Cards.Count > 0)
+                    {
+                        _focusZone = FocusZone.DetailRow1;
+                        _row1FocusIndex = Math.Clamp(_row1FocusIndex, 0, _row1Cards.Count - 1);
+                        UpdateFocusVisuals();
+                        PlayUiSound(UiSoundKind.Move);
+                    }
+                }
+                else if (buttons.HasFlag(GamepadButtons.DPadLeft) && _detailActionButtons.Count > 0)
+                {
+                    _detailActionFocusIndex = (_detailActionFocusIndex - 1 + _detailActionButtons.Count) % _detailActionButtons.Count;
+                    UpdateFocusVisuals();
+                    PlayUiSound(UiSoundKind.Move);
+                }
+                else if (buttons.HasFlag(GamepadButtons.DPadRight) && _detailActionButtons.Count > 0)
+                {
+                    _detailActionFocusIndex = (_detailActionFocusIndex + 1) % _detailActionButtons.Count;
+                    UpdateFocusVisuals();
+                    PlayUiSound(UiSoundKind.Move);
+                }
+                else if (buttons.HasFlag(GamepadButtons.A))
+                {
+                    PlayUiSound(UiSoundKind.Confirm);
+                    ActivateDetailAction(_detailActionButtons[_detailActionFocusIndex]);
+                }
+                break;
+
+            case FocusZone.DetailRow1:
+                if (buttons.HasFlag(GamepadButtons.DPadUp))
+                {
+                    _focusZone = FocusZone.DetailActions;
+                    ScrollDetailSectionVertically(0);
+                    UpdateFocusVisuals();
+                    PlayUiSound(UiSoundKind.Move);
+                }
+                else if (buttons.HasFlag(GamepadButtons.DPadDown))
+                {
+                    if (_row2NewsCards.Count > 0)
+                    {
+                        _focusZone = FocusZone.DetailRow2News;
+                        _row2FocusIndex = Math.Clamp(_row2FocusIndex, 0, _row2NewsCards.Count - 1);
+                        UpdateFocusVisuals();
+                        PlayUiSound(UiSoundKind.Move);
+                    }
+                }
+                else if ((buttons.HasFlag(GamepadButtons.DPadLeft) || buttons.HasFlag(GamepadButtons.DPadRight)) && _row1Cards.Count > 1)
+                {
+                    _row1FocusIndex = (_row1FocusIndex + 1) % _row1Cards.Count;
+                    UpdateFocusVisuals();
+                    PlayUiSound(UiSoundKind.Move);
+                }
+                else if (buttons.HasFlag(GamepadButtons.A) && _row1FocusIndex >= 0 && _row1FocusIndex < _row1Cards.Count)
+                {
+                    PlayUiSound(UiSoundKind.Confirm);
+                    _row1Cards[_row1FocusIndex].Activate();
+                }
+                break;
+
+            case FocusZone.DetailRow2News:
+                if (buttons.HasFlag(GamepadButtons.DPadUp))
+                {
+                    _focusZone = FocusZone.DetailRow1;
+                    UpdateFocusVisuals();
+                    PlayUiSound(UiSoundKind.Move);
+                }
+                else if (buttons.HasFlag(GamepadButtons.DPadDown))
+                {
+                    if (_row3MediaCards.Count > 0)
+                    {
+                        _focusZone = FocusZone.DetailRow3Media;
+                        _row3FocusIndex = Math.Clamp(_row3FocusIndex, 0, _row3MediaCards.Count - 1);
+                        UpdateFocusVisuals();
+                        PlayUiSound(UiSoundKind.Move);
+                    }
+                }
+                else if (buttons.HasFlag(GamepadButtons.DPadLeft) && _row2NewsCards.Count > 0)
+                {
+                    _row2FocusIndex = (_row2FocusIndex - 1 + _row2NewsCards.Count) % _row2NewsCards.Count;
+                    UpdateFocusVisuals();
+                    PlayUiSound(UiSoundKind.Move);
+                }
+                else if (buttons.HasFlag(GamepadButtons.DPadRight) && _row2NewsCards.Count > 0)
+                {
+                    _row2FocusIndex = (_row2FocusIndex + 1) % _row2NewsCards.Count;
+                    UpdateFocusVisuals();
+                    PlayUiSound(UiSoundKind.Move);
+                }
+                else if (buttons.HasFlag(GamepadButtons.A) && _row2FocusIndex >= 0 && _row2FocusIndex < _row2NewsCards.Count)
+                {
+                    PlayUiSound(UiSoundKind.Confirm);
+                    _row2NewsCards[_row2FocusIndex].Activate();
+                }
+                break;
+
+            case FocusZone.DetailRow3Media:
+                if (buttons.HasFlag(GamepadButtons.DPadUp))
+                {
+                    _focusZone = FocusZone.DetailRow2News;
+                    UpdateFocusVisuals();
+                    PlayUiSound(UiSoundKind.Move);
+                }
+                else if (buttons.HasFlag(GamepadButtons.DPadLeft) && _row3MediaCards.Count > 0)
+                {
+                    _row3FocusIndex = (_row3FocusIndex - 1 + _row3MediaCards.Count) % _row3MediaCards.Count;
+                    UpdateFocusVisuals();
+                    PlayUiSound(UiSoundKind.Move);
+                }
+                else if (buttons.HasFlag(GamepadButtons.DPadRight) && _row3MediaCards.Count > 0)
+                {
+                    _row3FocusIndex = (_row3FocusIndex + 1) % _row3MediaCards.Count;
+                    UpdateFocusVisuals();
+                    PlayUiSound(UiSoundKind.Move);
+                }
+                else if (buttons.HasFlag(GamepadButtons.A) && _row3FocusIndex >= 0 && _row3FocusIndex < _row3MediaCards.Count)
+                {
+                    PlayUiSound(UiSoundKind.Confirm);
+                    _row3MediaCards[_row3FocusIndex].Activate();
+                }
+                break;
+        }
+    }
+
+    private void OnPageKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (HasOpenDialog) return;
+        if (AllGamesSearchHost.Visibility == Visibility.Visible && AllGamesSearchBox.FocusState != FocusState.Unfocused)
+        {
+            if (e.Key == VirtualKey.Escape)
+            {
+                CloseAllGamesSearchBar();
+                e.Handled = true;
+            }
+            return;
+        }
+        if (SearchBoxHost.Visibility == Visibility.Visible && SearchBox.FocusState != FocusState.Unfocused)
+        {
+            if (e.Key == VirtualKey.Escape)
+            {
+                CloseSearchBar();
+                e.Handled = true;
+            }
+            return;
+        }
+
+        switch (e.Key)
+        {
+            case VirtualKey.Left: HandleGamepad(GamepadButtons.DPadLeft); e.Handled = true; break;
+            case VirtualKey.Right: HandleGamepad(GamepadButtons.DPadRight); e.Handled = true; break;
+            case VirtualKey.Up: HandleGamepad(GamepadButtons.DPadUp); e.Handled = true; break;
+            case VirtualKey.Down: HandleGamepad(GamepadButtons.DPadDown); e.Handled = true; break;
+            case VirtualKey.Enter:
+            case VirtualKey.Space:
+                HandleGamepad(GamepadButtons.A);
+                e.Handled = true;
+                break;
+            case VirtualKey.Escape:
+            case VirtualKey.Back:
+                if (_allGamesOpen)
+                    HandleGamepad(GamepadButtons.B);
+                else
+                    HandleBack(allowExit: e.Key == VirtualKey.Escape);
+                e.Handled = true;
+                break;
+            case VirtualKey.F:
+                if (_allGamesOpen) ToggleAllGamesSearchBar();
+                else ToggleSearchBar();
+                e.Handled = true;
+                break;
+        }
+    }
+
+    private void HandleBack(bool allowExit)
+    {
+        if (_libraryDetailGame is not null)
+        {
+            if (_focusZone is FocusZone.DetailRow1 or FocusZone.DetailRow2News or FocusZone.DetailRow3Media)
+            {
+                _focusZone = FocusZone.DetailActions;
+                ScrollDetailSectionVertically(0);
+                UpdateFocusVisuals();
+                PlayUiSound(UiSoundKind.Back);
+                return;
+            }
+            PlayUiSound(UiSoundKind.Back);
+            ReturnFromLibraryDetailToAllGames();
+            return;
+        }
+        if (SearchBoxHost.Visibility == Visibility.Visible)
+        {
+            PlayUiSound(UiSoundKind.Back);
+            CloseSearchBar();
+            return;
+        }
+        if (_focusZone != FocusZone.GameRow || _detailExpanded)
+        {
+            _focusZone = FocusZone.GameRow;
+            SetDetailExpanded(false, animate: true);
+            UpdateFocusVisuals();
+            PlayUiSound(UiSoundKind.Back);
+            return;
+        }
+        // B 在主页停留，只有 View / Esc 可从这里退出大屏幕模式。
+        if (!allowExit) return;
+        PlayUiSound(UiSoundKind.Back);
+        if (HostHide is not null) HostHide();
+        else App.Main?.ExitXboxBigScreenMode(showClassic: false, exitSystemFse: true);
+    }
+
+    private void ToggleGamesFavoritesTab()
+    {
+        _libraryDetailGame = null;
+        BackToAllGamesButton.Visibility = Visibility.Collapsed;
+        _topTab = _topTab == TopTab.Games ? TopTab.Favorites : TopTab.Games;
+        _selectedStripIndex = 0;
+        _focusZone = FocusZone.GameRow;
+        SetDetailExpanded(false, animate: true);
+        RebuildTopTabsVisual();
+        RebuildVisibleListAndStrip(preserveSelection: false);
+        UpdateFocusVisuals();
+        PlayUiSound(UiSoundKind.Select);
+    }
+
+    private void UpdateFocusVisuals()
+    {
+        UpdateTopBarFocus();
+
+        for (var i = 0; i < _stripSlots.Count; i++)
+        {
+            UpdateStripSlotRing(_stripSlots[i], selected: i == _selectedStripIndex);
+        }
+
+        for (var i = 0; i < _detailActionButtons.Count; i++)
+        {
+            var btn = _detailActionButtons[i];
+            var focused = _focusZone == FocusZone.DetailActions && i == _detailActionFocusIndex;
+            var isPrimary = ReferenceEquals(btn, PlayPrimaryButton);
+            btn.BorderBrush = focused
+                ? (isPrimary ? GetThemeAccentBrush() : FocusRingBrush)
+                : (isPrimary ? ClearBrush : SecondaryPillIdleBorder);
+            btn.BorderThickness = new Thickness(focused ? 2.5 : (isPrimary ? 0 : 1));
+        }
+
+        UpdateAllGamesPreviewActionVisuals();
+
+        var inDetailRow = _focusZone is FocusZone.DetailRow1 or FocusZone.DetailRow2News or FocusZone.DetailRow3Media;
+        UpdateDetailRowsFocusVisuals(scrollIntoView: inDetailRow);
+
+        var confirm = _focusZone switch
+        {
+            FocusZone.GameRow => SelectedStripSlot?.Kind switch
+            {
+                StripTileKind.AllGames => "查看全部游戏",
+                StripTileKind.AddGame => "添加游戏",
+                _ => SelectedGame is null ? "添加游戏" : (_currentGameRunning ? "继续游戏" : "开始游玩")
+            },
+            FocusZone.AllGamesPreviewActions => _allGamesPreviewActionIndex == 0 ? "查看全部游戏" : "添加游戏",
+            FocusZone.DetailRow1 or FocusZone.DetailRow2News or FocusZone.DetailRow3Media => "打开查看",
+            _ => "确认"
+        };
+        HintConfirmLabel.Text = confirm;
+    }
+
+    private void MoveTopBarFocus(int direction)
+    {
+        // 游戏、喜欢、搜索、设置始终可见；声音按钮随当前游戏的视频播放状态出现。
+        do
+        {
+            _topBarFocusIndex = (_topBarFocusIndex + direction + _topBarButtons.Count) % _topBarButtons.Count;
+        }
+        while (_topBarButtons[_topBarFocusIndex].Visibility != Visibility.Visible);
+        UpdateTopBarFocus();
+    }
+
+    private void UpdateTopBarFocus()
+    {
+        for (var i = 0; i < _topBarButtons.Count; i++)
+        {
+            var btn = _topBarButtons[i];
+            var focused = _focusZone == FocusZone.TopBar && i == _topBarFocusIndex;
+            btn.BorderBrush = focused ? FocusRingBrush : ClearBrush;
+            btn.Background = focused ? TopBarFocusFill : ClearBrush;
+            if (btn == MuteVideoButton || btn == SearchIconButton || btn == SettingsIconButton)
+                btn.Foreground = PureWhiteBrush;
+        }
+    }
+
+    private void ActivateTopBarButton(Button btn)
+    {
+        if (btn == GamesTabButton || btn == FavoritesTabButton) OnTopTabClicked(btn, new RoutedEventArgs());
+        else if (btn == MuteVideoButton) OnToggleMuteClicked(btn, new RoutedEventArgs());
+        else if (btn == SearchIconButton) OnSearchIconClicked(btn, new RoutedEventArgs());
+        else if (btn == SettingsIconButton) OnSettingsClicked(btn, new RoutedEventArgs());
+    }
+
+    private void ActivateDetailAction(Button btn)
+    {
+        if (ReferenceEquals(btn, PlayPrimaryButton)) _ = LaunchSelectedGameAsync();
+        else if (ReferenceEquals(btn, StopGameButton)) _ = StopSelectedGameAsync();
+        else if (ReferenceEquals(btn, FavoriteActionButton)) OnToggleFavoriteClicked(this, new RoutedEventArgs());
+        else if (ReferenceEquals(btn, GameSettingsActionButton)) OnGameSettingsActionClicked(this, new RoutedEventArgs());
+    }
+
+    // ---- 顶栏与基础操作事件 ----
+
+    private void OnTopTabClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.Tag is not string tag) return;
+        _libraryDetailGame = null;
+        BackToAllGamesButton.Visibility = Visibility.Collapsed;
+        _topTab = tag == "Favorites" ? TopTab.Favorites : TopTab.Games;
+        _selectedStripIndex = 0;
+        _focusZone = FocusZone.GameRow;
+        SetDetailExpanded(false, animate: true);
+        RebuildTopTabsVisual();
+        RebuildVisibleListAndStrip(preserveSelection: false);
+        UpdateFocusVisuals();
+        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
+    }
+
+    private void OnSearchIconClicked(object sender, RoutedEventArgs e) => ToggleSearchBar();
+
+    private void ToggleSearchBar()
+    {
+        if (_libraryDetailGame is not null)
+        {
+            if (_focusZone is FocusZone.DetailRow1 or FocusZone.DetailRow2News or FocusZone.DetailRow3Media)
+            {
+                _focusZone = FocusZone.DetailActions;
+                ScrollDetailSectionVertically(0);
+                UpdateFocusVisuals();
+                PlayUiSound(UiSoundKind.Back);
+                return;
+            }
+            PlayUiSound(UiSoundKind.Back);
+            ReturnFromLibraryDetailToAllGames();
+            return;
+        }
+        if (SearchBoxHost.Visibility == Visibility.Visible) CloseSearchBar();
+        else
+        {
+            SearchBoxHost.Visibility = Visibility.Visible;
+            SearchBox.Focus(FocusState.Programmatic);
+        }
+    }
+
+    private void CloseSearchBar()
+    {
+        SearchBox.Text = "";
+        SearchBoxHost.Visibility = Visibility.Collapsed;
+        RebuildVisibleListAndStrip(preserveSelection: true);
+        Focus(FocusState.Programmatic);
+    }
+
+    private void OnClearSearchClicked(object sender, RoutedEventArgs e) => CloseSearchBar();
+
+    private void OnSearchTextChanged(object sender, TextChangedEventArgs e) =>
+        RebuildVisibleListAndStrip(preserveSelection: false);
+
+    private void OnToggleMuteClicked(object sender, RoutedEventArgs e)
+    {
+        _videoMuted = !_videoMuted;
+        if (_backdropPlayer is not null) _backdropPlayer.IsMuted = _videoMuted;
+        MuteVideoIcon.Glyph = _videoMuted ? "\uE74F" : "\uE767";
+    }
+
+    private void OnSettingsClicked(object sender, RoutedEventArgs e)
+    {
+        if (HostOpenSettings is not null) HostOpenSettings();
+        else App.Main?.OpenSettingsFromXboxBigScreen();
+    }
+
+    private void OnToggleFavoriteClicked(object sender, RoutedEventArgs e)
+    {
+        if (SelectedGame is not { } game) return;
+        var nextFav = !game.Favorite;
+        try
+        {
+            GameLibraryStore.Update(game.Id, cur => cur with { Favorite = nextFav });
+            ReloadAllData();
+            ShowToast(nextFav ? $"已将「{game.DisplayName}」加入喜欢" : $"已取消喜欢「{game.DisplayName}」");
+            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
+        }
+        catch (Exception ex) { ShowToast("更新收藏失败：" + ex.Message, isWarning: true); }
+    }
+
+    private void OnGameSettingsActionClicked(object sender, RoutedEventArgs e)
+    {
+        if (SelectedGame is not { } game) return;
+        _ = OpenGameDetailSettingsAsync(game);
+    }
+
+    private async Task OpenGameDetailSettingsAsync(GameLibraryEntry game)
+    {
+        if (HasOpenDialog || XamlRoot is null) return;
+        await LibraryDialogHost.OpenHostedManageDialogAsync(
+            game,
+            HostWindow ?? App.Main,
+            msg =>
+            {
+                if (!string.IsNullOrWhiteSpace(msg))
+                    ShowToast(msg, isWarning: msg.Contains("失败") || msg.Contains("无法") || msg.Contains("不可用") || msg.Contains("移除"));
+            },
+            () => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!IsLoaded) return;
+                ReloadAllData();
+                if (SelectedGame is { } cur)
+                {
+                    UpdateBackdropForGame(cur, scheduleVideo: false);
+                    RenderBottomDetailOverview(cur);
+                }
+            }));
+    }
+
+    private void OnPlayPrimaryClicked(object sender, RoutedEventArgs e) => _ = LaunchSelectedGameAsync();
+    private void OnStopGameClicked(object sender, RoutedEventArgs e) => _ = StopSelectedGameAsync();
+    private void OnAddGameClicked(object sender, RoutedEventArgs e) => _ = OpenAddGameMenuAsync();
+
+    private async Task LaunchSelectedGameAsync()
+    {
+        if (_launching || SelectedGame is not { } game) return;
+        _launching = true;
+        try
+        {
+            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
+            ShowToast($"正在启动「{game.DisplayName}」…");
+            GameLibrarySessions.Arm(game.Id, performance: true);
+            var result = await LaunchService.LaunchLibraryGameAsync(game, CancellationToken.None);
+            if (!result.Success)
+            {
+                PlayUiSound(UiSoundKind.Error);
+                ShowToast($"启动失败：{result.Message}", isWarning: true);
+                return;
+            }
+            GameLibrarySessions.NotifyLaunched(game);
+            try { GameLibraryStore.Update(game.Id, cur => cur with { LastLaunched = DateTimeOffset.Now }); }
+            catch { }
+            _selectedGameId = game.Id;
+            if (_libraryDetailGame is not null)
+                _launchedFromLibraryDetail = true;
+
+            _runningGameIds.Add(game.Id);
+            ApplyCachedRunningState();
+            TriggerRunningStateScanAsync();
+            if (SettingsService.Current.HideAfterLaunch)
+                App.Main?.HideToTray(animate: false);
+        }
+        catch (Exception ex)
+        {
+            ShowToast("启动失败：" + ex.Message, isWarning: true);
+        }
+        finally
+        {
+            _launching = false;
+        }
+    }
+
+    private async Task StopSelectedGameAsync()
+    {
+        if (_closingGame || SelectedGame is not { } game) return;
+        _closingGame = true;
+        try
+        {
+            ShowToast($"正在关闭「{game.DisplayName}」…");
+            var stopped = await LaunchService.StopLibraryGameAsync(game);
+            ShowToast(stopped ? $"已关闭「{game.DisplayName}」" : "未能自动关闭游戏进程，请手动退出", isWarning: !stopped);
+            if (stopped) _runningGameIds.Remove(game.Id);
+            ApplyCachedRunningState();
+            TriggerRunningStateScanAsync();
+        }
+        catch (Exception ex) { ShowToast("关闭失败：" + ex.Message, isWarning: true); }
+        finally { _closingGame = false; }
+    }
+
+    private Task OpenAddGameMenuAsync(IReadOnlyList<string>? droppedFiles = null)
+    {
+        if (HasOpenDialog || XamlRoot is null) return Task.CompletedTask;
+        return LibraryDialogHost.OpenHostedAddDialogAsync(
+            droppedFiles,
+            HostWindow ?? App.Main,
+            msg =>
+            {
+                if (!string.IsNullOrWhiteSpace(msg))
+                    ShowToast(msg, isWarning: msg.Contains("失败") || msg.Contains("无法") || msg.Contains("未发现"));
+            },
+            () => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!IsLoaded) return;
+                _topTab = TopTab.Games;
+                if (_allGamesOpen)
+                {
+                    _allGamesFilterFavorites = false;
+                    UpdateAllGamesHeaderTabVisuals();
+                }
+                ReloadAllData();
+            }));
+    }
+
+    private void OnPageDragOver(object sender, DragEventArgs e)
+    {
+        if (e.DataView.Contains(StandardDataFormats.StorageItems))
+            e.AcceptedOperation = DataPackageOperation.Copy;
+    }
+
+    private async void OnPageDrop(object sender, DragEventArgs e)
+    {
+        if (HasOpenDialog || !e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        try
+        {
+            var items = await e.DataView.GetStorageItemsAsync();
+            var paths = items.Select(i => i.Path).Where(p => !string.IsNullOrWhiteSpace(p)).ToArray();
+            if (paths.Length == 0) return;
+            await OpenAddGameMenuAsync(paths);
+        }
+        catch (Exception ex) { ShowToast("拖入导入失败：" + ex.Message, isWarning: true); }
+    }
+
+    // ---- Toast 反馈 ----
+
+    internal void ShowToast(string message, bool isWarning = false)
+    {
+        StatusToastText.Text = message;
+        StatusToastIcon.Glyph = isWarning ? "\uE7BA" : "\uE946";
+        StatusToastIcon.Foreground = isWarning
+            ? new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xB3, 0x47))
+            : AccentBrush;
+        HintKeysRow.Visibility = Visibility.Collapsed;
+        StatusToastRow.Visibility = Visibility.Visible;
+        BottomHintBarHost.Visibility = Visibility.Visible;
+        _toastTimer?.Stop();
+        _toastTimer?.Start();
+    }
+
+    private void HideToast()
+    {
+        StatusToastRow.Visibility = Visibility.Collapsed;
+        HintKeysRow.Visibility = Visibility.Visible;
+        BottomHintBarHost.Visibility = SettingsService.Current.TabletMode ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private static string FormatRelativeTime(DateTimeOffset playedAt)
+    {
+        var diff = DateTimeOffset.Now - playedAt;
+        if (diff.TotalMinutes < 2) return "刚刚";
+        if (diff.TotalHours < 1) return $"{Math.Max(1, (int)diff.TotalMinutes)} 分钟前";
+        if (diff.TotalHours < 24) return $"{(int)diff.TotalHours} 小时前";
+        if (diff.TotalDays < 2) return "昨天";
+        if (diff.TotalDays < 7) return $"{(int)diff.TotalDays} 天前";
+        var local = playedAt.LocalDateTime;
+        return local.Year == DateTime.Now.Year ? $"{local.Month}月{local.Day}日" : $"{local:yyyy/M/d}";
+    }
+}

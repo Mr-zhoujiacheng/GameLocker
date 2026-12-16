@@ -27,7 +27,8 @@ namespace GameLocker
         private static bool IsIconic(nint _) => false;
         private static bool IsWindowVisibleForLaunch(nint _) => true;
         private bool IsLauncherForeground { get; set; }
-        private nint GetForegroundWindow() => IsLauncherForeground ? _hwnd : Services.GameLibrarySessions.Target?.Window ?? 0;
+        internal nint? SimulatedForeground { get; set; }
+        private nint GetForegroundWindow() => IsLauncherForeground ? _hwnd : SimulatedForeground ?? Services.GameLibrarySessions.Target?.Window ?? 0;
         internal nint CardSource { get; private set; }
         internal bool ActivateDuringNavigation { get; set; }
         internal bool NavigationFails { get; set; }
@@ -66,11 +67,15 @@ namespace GameLocker
         private static bool OwnsPauseWindow(Services.AutomaticGamePause pause) => pause.Window == Services.GameLibrarySessions.Target?.Window;
         private void SetForegroundWindow(nint window) => ReturnedFocus = window;
         internal bool WaitingForFocus => _awaitingPanelFocus;
+        internal bool InFocusProtection => IsInSummonFocusProtection;
+        internal bool CanReclaimFocus(nint foreground, bool pointerDown = false) => ShouldReclaimSummonFocus(foreground, pointerDown);
+        internal void RecordReclaimAttempt() => ++_summonReclaimCount;
         internal readonly TestPad Gamepad = new();
         internal sealed class TestPad { public Services.GamepadButtons Current; }
 
-        internal void Open(bool library = false)
+        internal void Open(bool library = false, nint preferredSource = 0)
         {
+            _preferredSummonSource = preferredSource;
             if (!PreparePanelInput(library ? SummonPage.Library : SummonPage.Launcher)) return;
             _shown = true;
             SyncPanelInput();

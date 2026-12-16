@@ -137,6 +137,14 @@ public sealed partial class GameLibraryPage
     private void SyncDetailSections()
     {
         var activeCards = GameLibraryCardCatalog.ResolveActiveCards(SettingsService.Current.GameLibraryCardPack);
+        // XBOX 大屏幕模式下方已直接显示详情页：左侧卡包去掉「详情 (Overview)」卡片，仅展示其他功能卡片
+        if (SettingsService.Current.XboxBigScreenMode)
+        {
+            var filtered = activeCards
+                .Where(c => !string.Equals(c.Id, GameLibraryCardIds.Overview, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (filtered.Count > 0) activeCards = filtered;
+        }
         var unchanged = _detailSections.Length == activeCards.Count;
         if (unchanged)
         {

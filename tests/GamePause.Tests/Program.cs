@@ -308,6 +308,42 @@ try
         "online game stays live and responsive while panel is focused");
     Check(panel.SwipeBackCard() && !panel.CardShown && panel.ReturnedFocus == window,
         "dismissing card pack returns focus to online game");
+
+    // 呼出来源优先句柄与未暂停游戏焦点保护：
+    // 1) 原厂覆盖层短暂抢到前台时，通过 preferredSource 锁定原游戏，不回抢游戏焦点；
+    // 2) 未暂停游戏自动抢回前台（非用户鼠标点击）时触发焦点保护，且有次数上限，收起后清除。
+    panel.SimulatedForeground = 0x9999;
+    panel.Focus(false);
+    panel.Open(library: true, preferredSource: window);
+    Check(panel.CardSource == window && panel.InFocusProtection,
+        "preferredSource preserves original game window without handing focus back to it");
+    Check(panel.CanReclaimFocus(window, pointerDown: false),
+        "post-summon focus protection reclaims focus when unpaused game steals it back");
+    Check(!panel.CanReclaimFocus(window, pointerDown: true),
+        "post-summon focus protection respects intentional user mouse clicks");
+    Check(!panel.CanReclaimFocus(0x8888, pointerDown: false),
+        "post-summon focus protection does not steal from unrelated windows");
+    for (var i = 0; i < 3; i++) panel.RecordReclaimAttempt();
+    Check(!panel.CanReclaimFocus(window, pointerDown: false),
+        "post-summon focus reclaim is strictly bounded");
+    panel.Hide();
+    Check(!panel.InFocusProtection && !panel.CanReclaimFocus(window, pointerDown: false),
+        "hiding panel clears post-summon focus protection");
+    panel.SimulatedForeground = null;
+
+    // 提权焦点协作通道：无助手在线时零等待返回；有助手在线时严格拒绝非父进程窗口。
+    ElevatedFocusAssist.InitializeClient();
+    var swNoServer = Stopwatch.StartNew();
+    Check(!ElevatedFocusAssist.TryAssistForeground(window, timeoutMs: 80) && swNoServer.ElapsedMilliseconds < 40,
+        "focus assist returns immediately when no elevated helper is attached");
+    using (var assistServer = ElevatedFocusAssist.StartServer(Environment.ProcessId))
+    {
+        await Task.Delay(50);
+        Check(!ElevatedFocusAssist.TryAssistForeground(window, timeoutMs: 200),
+            "focus assist rejects windows not owned by parent process");
+    }
+    ElevatedFocusAssist.ShutdownClient();
+
     GameLibrarySessions.Target = savedTarget;
 
     panel.Focus(false);

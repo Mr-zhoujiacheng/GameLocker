@@ -49,10 +49,33 @@ public static class GamepadRemapService
         }
         _library = new(games, byGame, sources);
         ReleaseAllHeld();
+        BackButtonDemandChanged?.Invoke();
     }
 
     /// <summary>开关状态变化（供磁贴刷新"映射开/关"显示；在 UI 线程触发）</summary>
     public static event Action? StateChanged;
+
+    /// <summary>是否存在任一启用中的背键映射规则（用于按需启停掌机背键 HID / 键盘监听）</summary>
+    internal static event Action? BackButtonDemandChanged;
+
+    internal static bool HasActiveBackButtonMappings
+    {
+        get
+        {
+            if (GamepadService.HasBackButton(_library.Sources)) return true;
+            lock (Gate)
+            {
+                foreach (var item in Enabled.Values)
+                {
+                    foreach (var m in item.GamepadMappings)
+                    {
+                        if (GamepadService.HasBackButton(m.Source)) return true;
+                    }
+                }
+            }
+            return false;
+        }
+    }
 
     /// <summary>订阅手柄按下/抬起与前台变化事件（进程内仅需一次；由 MainWindow 启动时调用）</summary>
     public static void Init()
@@ -80,6 +103,7 @@ public static class GamepadRemapService
         }
         if (disabled) ReleaseAllHeld();
         StateChanged?.Invoke();
+        BackButtonDemandChanged?.Invoke();
     }
 
     /// <summary>开启映射（已开启则刷新登记的磁贴引用）</summary>
@@ -87,6 +111,7 @@ public static class GamepadRemapService
     {
         lock (Gate) Enabled[item.Target] = item;
         StateChanged?.Invoke();
+        BackButtonDemandChanged?.Invoke();
     }
 
     /// <summary>关闭映射（长按）</summary>
@@ -98,6 +123,7 @@ public static class GamepadRemapService
         {
             ReleaseAllHeld();
             StateChanged?.Invoke();
+            BackButtonDemandChanged?.Invoke();
         }
     }
 
@@ -111,6 +137,7 @@ public static class GamepadRemapService
             if (active) Enabled[item.Target] = item;
         }
         if (active) ReleaseAllHeld();
+        BackButtonDemandChanged?.Invoke();
     }
 
     /// <summary>当前已开启映射的磁贴数量</summary>

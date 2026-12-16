@@ -154,6 +154,24 @@ public sealed class KeyboardHookService : IDisposable
     /// <summary>游戏卡包呼出键命中时触发（在钩子线程上，调用方需自行 marshal 到 UI 线程）</summary>
     public event Action? LibraryTriggered;
 
+    /// <summary>系统 WM_HOTKEY 到达并授予本进程前台激活权时触发（即使触发本身被 RawKeyboard 去抖，也可供 UI 线程立即补抢焦点）</summary>
+    public event Action? HotkeyForegroundGranted;
+
+    /// <summary>校准为键盘信号的物理背键按下/松开状态变更（参数：背键标志，是否按下）</summary>
+    internal event Action<GamepadButtons, bool>? BackButtonStateChanged;
+
+    private volatile BackButtonInputService.KeyTrigger[] _backKeyTriggers = [];
+    private volatile bool _swallowBackKeyTriggers;
+    private readonly Dictionary<int, (GamepadButtons Button, bool Swallowed)> _heldBackKeys = [];
+    private readonly Dictionary<int, GamepadButtons> _rawHeldBackKeys = [];
+
+    internal void SetBackButtonTriggers(BackButtonInputService.KeyTrigger[] triggers, bool swallowWhenActive)
+    {
+        _backKeyTriggers = triggers ?? [];
+        _swallowBackKeyTriggers = swallowWhenActive;
+        RefreshHotkeys();
+    }
+
     /// <summary>开始菜单模式：Win 键单击 / 开始按钮被点击（在钩子线程上，调用方需自行 marshal 到 UI 线程）</summary>
     public event Action? StartMenuToggle;
 
@@ -174,6 +192,8 @@ public sealed class KeyboardHookService : IDisposable
     private readonly HashSet<int> _suppressedKeys = new();
     private readonly HashSet<int> _rawDownMods = new();
     private bool _rawKeyboardRegistered;
+    private bool _launcherHotkeyRegistered;
+    private bool _libraryHotkeyRegistered;
     private long _lastLauncherTriggerMs;
     private long _lastLibraryTriggerMs;
     private uint _threadId;
@@ -187,8 +207,8 @@ public sealed class KeyboardHookService : IDisposable
     private WinEventProc? _winEventProc;
     private Thread? _thread;
 
-    /// <summary>标记自己注入的事件（写入 dwExtraInfo），钩子据此放行，避免补发的 Win 键被自己吞掉</summary>
-    private static readonly IntPtr InjectMarker = (IntPtr)0x474C4B53; // "GLKS"
+    /// <summary>标记自己注入的事件（写入 dwExtraInfo），钩子据此放行，避免补发的 Win / Alt 键被自己吞掉</summary>
+    internal static readonly IntPtr InjectMarker = WindowFocusService.InjectMarker;
 
     private readonly HashSet<int> _heldWinKeys = new();
     private readonly HashSet<int> _forwardedWinKeys = new();
@@ -339,8 +359,12 @@ public sealed class KeyboardHookService : IDisposable
         {
             UnregisterHotKey(_cover, HotkeyIdLauncher);
             UnregisterHotKey(_cover, HotkeyIdLibrary);
+            _launcherHotkeyRegistered = false;
+            _libraryHotkeyRegistered = false;
             UnregisterRawKeyboard();
             KillTimer(_cover, (uint)OemSweepTimerId);
+            KillTimer(_cover, (uint)RawLauncherTimerId);
+            KillTimer(_cover, (uint)RawLibraryTimerId);
             DestroyWindow(_cover);
             _cover = IntPtr.Zero;
         }
@@ -452,6 +476,13 @@ public sealed class KeyboardHookService : IDisposable
 
                 if (_suspended) return CallNextHookEx(_hook, nCode, wParam, lParam);
 
+                // 先处理物理背键校准键盘触发的抬起（无论修饰键是否已提前松开，保证干净释放）
+                if (isUp && _heldBackKeys.Remove(vk, out var heldBack))
+                {
+                    BackButtonStateChanged?.Invoke(heldBack.Button, false);
+                    if (heldBack.Swallowed) return (IntPtr)1;
+                }
+
                 // 先匹配呼出键（软件本体 / 游戏卡包），再补发系统组合键，避免 Win+G / Win+Ctrl+O 等呼出键泄漏给系统。
                 var currentMods = CurrentMods();
                 if (isDown && Key != 0 && vk == Key && currentMods == Mods)
@@ -469,6 +500,24 @@ public sealed class KeyboardHookService : IDisposable
                     else if ((LibraryMods & KeySendService.ModWin) != 0) KeySendService.SendKeyOnly(0xFC, up: false, InjectMarker);
                     FireLibraryTrigger("WH_KEYBOARD_LL");
                     return (IntPtr)1;
+                }
+                var backTriggers = _backKeyTriggers;
+                if (isDown && backTriggers.Length > 0)
+                {
+                    foreach (var trig in backTriggers)
+                    {
+                        if (trig.Vk == vk && trig.Mods == currentMods)
+                        {
+                            var swallow = _swallowBackKeyTriggers;
+                            if (!_heldBackKeys.ContainsKey(vk))
+                            {
+                                _heldBackKeys[vk] = (trig.Button, swallow);
+                                BackButtonStateChanged?.Invoke(trig.Button, true);
+                            }
+                            if (swallow) return (IntPtr)1;
+                            break;
+                        }
+                    }
                 }
                 if (isDown && _suppressWinG && vk == 0x47 && currentMods == KeySendService.ModWin)
                 {
@@ -536,26 +585,28 @@ public sealed class KeyboardHookService : IDisposable
         ApplyHotkeysAndRawKeyboard();
     }
 
-    private void FireLauncherTrigger(string source)
+    private bool FireLauncherTrigger(string source)
     {
         var now = Environment.TickCount64;
         var prev = Interlocked.Read(ref _lastLauncherTriggerMs);
-        if (now - prev < 220) return;
-        if (Interlocked.CompareExchange(ref _lastLauncherTriggerMs, now, prev) != prev) return;
+        if (now - prev < 220) return false;
+        if (Interlocked.CompareExchange(ref _lastLauncherTriggerMs, now, prev) != prev) return false;
         ArmOemGuardForHotkey(_key, _mods);
         DebugLog.Write($"[呼出键] 触发软件本体 source={source} vk=0x{_key:X2} mods={_mods}");
         Triggered?.Invoke();
+        return true;
     }
 
-    private void FireLibraryTrigger(string source)
+    private bool FireLibraryTrigger(string source)
     {
         var now = Environment.TickCount64;
         var prev = Interlocked.Read(ref _lastLibraryTriggerMs);
-        if (now - prev < 220) return;
-        if (Interlocked.CompareExchange(ref _lastLibraryTriggerMs, now, prev) != prev) return;
+        if (now - prev < 220) return false;
+        if (Interlocked.CompareExchange(ref _lastLibraryTriggerMs, now, prev) != prev) return false;
         ArmOemGuardForHotkey(_libraryKey, _libraryMods);
         DebugLog.Write($"[呼出键] 触发游戏卡包 source={source} vk=0x{_libraryKey:X2} mods={_libraryMods}");
         LibraryTriggered?.Invoke();
+        return true;
     }
 
     private void ArmOemGuardForHotkey(int vk, int mods)
@@ -586,12 +637,14 @@ public sealed class KeyboardHookService : IDisposable
         if (_cover == IntPtr.Zero) return;
         UnregisterHotKey(_cover, HotkeyIdLauncher);
         UnregisterHotKey(_cover, HotkeyIdLibrary);
-        if (_key != 0)
-            RegisterHotKey(_cover, HotkeyIdLauncher, ToWin32HotKeyMods(_mods), (uint)_key);
-        if (_libraryKey != 0 && (_libraryKey != _key || _libraryMods != _mods))
-            RegisterHotKey(_cover, HotkeyIdLibrary, ToWin32HotKeyMods(_libraryMods), (uint)_libraryKey);
+        KillTimer(_cover, (uint)RawLauncherTimerId);
+        KillTimer(_cover, (uint)RawLibraryTimerId);
+        _launcherHotkeyRegistered = _key != 0
+            && RegisterHotKey(_cover, HotkeyIdLauncher, ToWin32HotKeyMods(_mods), (uint)_key);
+        _libraryHotkeyRegistered = _libraryKey != 0 && (_libraryKey != _key || _libraryMods != _mods)
+            && RegisterHotKey(_cover, HotkeyIdLibrary, ToWin32HotKeyMods(_libraryMods), (uint)_libraryKey);
 
-        var needRaw = _key != 0 || _libraryKey != 0;
+        var needRaw = _key != 0 || _libraryKey != 0 || _backKeyTriggers.Length > 0;
         if (needRaw && !_rawKeyboardRegistered)
         {
             var dev = new RAWINPUTDEVICE
@@ -649,7 +702,13 @@ public sealed class KeyboardHookService : IDisposable
                 else _rawDownMods.Add(vk);
                 return;
             }
-            if (isUp || _suspended) return;
+            if (isUp)
+            {
+                if (_rawHeldBackKeys.Remove(vk, out var releasedBack) && !_heldBackKeys.ContainsKey(vk))
+                    BackButtonStateChanged?.Invoke(releasedBack, false);
+                return;
+            }
+            if (_suspended) return;
 
             lock (_captureLock)
             {
@@ -661,10 +720,39 @@ public sealed class KeyboardHookService : IDisposable
             // 同步校验普通权限下可读的修饰键状态，防止启动前已按住的修饰键未记录
             mods |= CurrentMods();
 
+            var backTriggers = _backKeyTriggers;
+            if (backTriggers.Length > 0 && !_heldBackKeys.ContainsKey(vk))
+            {
+                foreach (var trig in backTriggers)
+                {
+                    if (trig.Vk == vk && trig.Mods == mods)
+                    {
+                        if (!_rawHeldBackKeys.ContainsKey(vk))
+                        {
+                            _rawHeldBackKeys[vk] = trig.Button;
+                            BackButtonStateChanged?.Invoke(trig.Button, true);
+                        }
+                        break;
+                    }
+                }
+            }
+
             if (_key != 0 && vk == _key && mods == _mods)
-                FireLauncherTrigger("RawKeyboard");
+            {
+                // 若 RegisterHotKey 注册成功，让 WM_HOTKEY 先行 25ms（WM_HOTKEY 携带内核授予的前台激活权，
+                // 即使前台是管理员权限游戏也能直接抢到焦点）；若被高权限钩子吞掉再由定时器兜底。
+                if (_launcherHotkeyRegistered && _cover != IntPtr.Zero)
+                    SetTimer(_cover, (uint)RawLauncherTimerId, 25, IntPtr.Zero);
+                else
+                    FireLauncherTrigger("RawKeyboard");
+            }
             else if (_libraryKey != 0 && vk == _libraryKey && mods == _libraryMods)
-                FireLibraryTrigger("RawKeyboard");
+            {
+                if (_libraryHotkeyRegistered && _cover != IntPtr.Zero)
+                    SetTimer(_cover, (uint)RawLibraryTimerId, 25, IntPtr.Zero);
+                else
+                    FireLibraryTrigger("RawKeyboard");
+            }
         }
         finally { Marshal.FreeHGlobal(buf); }
     }
@@ -745,8 +833,18 @@ public sealed class KeyboardHookService : IDisposable
                     lock (_captureLock) capturing = _captureCallback is not null;
                     if (!capturing)
                     {
-                        if (wParam == (IntPtr)HotkeyIdLauncher) FireLauncherTrigger("WM_HOTKEY");
-                        else if (wParam == (IntPtr)HotkeyIdLibrary) FireLibraryTrigger("WM_HOTKEY");
+                        // WM_HOTKEY 到达瞬间由内核授予本进程前台激活权：立刻开放给 UI 线程使用。
+                        AllowSetForegroundWindow((uint)Environment.ProcessId);
+                        if (wParam == (IntPtr)HotkeyIdLauncher)
+                        {
+                            KillTimer(hwnd, (uint)RawLauncherTimerId);
+                            if (!FireLauncherTrigger("WM_HOTKEY")) HotkeyForegroundGranted?.Invoke();
+                        }
+                        else if (wParam == (IntPtr)HotkeyIdLibrary)
+                        {
+                            KillTimer(hwnd, (uint)RawLibraryTimerId);
+                            if (!FireLibraryTrigger("WM_HOTKEY")) HotkeyForegroundGranted?.Invoke();
+                        }
                     }
                 }
                 return IntPtr.Zero;
@@ -755,6 +853,16 @@ public sealed class KeyboardHookService : IDisposable
                 return IntPtr.Zero;
             case WM_TIMER:
                 if (wParam == CoverTimerId) ApplyCover();
+                else if (wParam == RawLauncherTimerId)
+                {
+                    KillTimer(hwnd, (uint)RawLauncherTimerId);
+                    if (!_suspended) FireLauncherTrigger("RawKeyboard");
+                }
+                else if (wParam == RawLibraryTimerId)
+                {
+                    KillTimer(hwnd, (uint)RawLibraryTimerId);
+                    if (!_suspended) FireLibraryTrigger("RawKeyboard");
+                }
                 else if (wParam == OemSweepTimerId)
                 {
                     var now = Environment.TickCount64;
@@ -1159,6 +1267,8 @@ public sealed class KeyboardHookService : IDisposable
     private const uint WM_POINTERCANCEL = 0x0248;
     private const int CoverTimerId = 1;
     private const int OemSweepTimerId = 2;
+    private const int RawLauncherTimerId = 3;
+    private const int RawLibraryTimerId = 4;
     private const int HotkeyIdLauncher = 0x474C;
     private const int HotkeyIdLibrary = 0x474D;
     private const uint MOD_ALT = 0x0001;
@@ -1427,4 +1537,7 @@ public sealed class KeyboardHookService : IDisposable
 
     [DllImport("user32.dll")]
     private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(uint dwProcessId);
 }

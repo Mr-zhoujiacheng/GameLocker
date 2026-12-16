@@ -16,7 +16,8 @@ internal sealed record GameNewsItem(
     DateTimeOffset? PublishedAt,
     Uri? Url,
     bool IsOfficial = false,
-    string? FullContent = null);
+    string? FullContent = null,
+    Uri? ImageUri = null);
 
 /// <summary>
 /// 多源免密钥中文游戏新闻聚合服务：
@@ -48,6 +49,7 @@ internal static partial class GameLibraryNewsService
         public string? Url { get; set; }
         public bool IsOfficial { get; set; }
         public string? FullContent { get; set; }
+        public string? ImageUrl { get; set; }
     }
 
     private sealed class DiskNewsEntryDto
@@ -149,7 +151,8 @@ internal static partial class GameLibraryNewsService
             var dto = JsonSerializer.Deserialize<DiskNewsEntryDto>(File.ReadAllText(path));
             if (dto is null) return false;
             var list = dto.Items.Select(i => new GameNewsItem(
-                i.Title, i.Summary, i.Source, i.PublishedAt, SafeHttpUri(i.Url), i.IsOfficial, i.FullContent)).ToList();
+                i.Title, i.Summary, i.Source, i.PublishedAt, SafeHttpUri(i.Url), i.IsOfficial, i.FullContent,
+                SafeHttpUri(i.ImageUrl))).ToList();
             entry = new CacheEntry(list, dto.CachedAtUtc);
             return true;
         }
@@ -173,7 +176,8 @@ internal static partial class GameLibraryNewsService
                     PublishedAt = i.PublishedAt,
                     Url = i.Url?.AbsoluteUri,
                     IsOfficial = i.IsOfficial,
-                    FullContent = i.FullContent
+                    FullContent = i.FullContent,
+                    ImageUrl = i.ImageUri?.AbsoluteUri
                 }).ToList()
             };
             var tmp = path + ".tmp";
@@ -276,6 +280,79 @@ internal static partial class GameLibraryNewsService
         return localized;
     }
 
+    internal static async Task<IReadOnlyList<GameNewsItem>> FetchCardNewsAsync(GameLibraryEntry game, CancellationToken token)
+    {
+        var items = await FetchAsync(game, token).ConfigureAwait(false);
+        if (!items.Any(i => i.IsOfficial && i.ImageUri is null)
+            || (game.IsPlatformGame && !string.Equals(game.Platform, "Steam", StringComparison.OrdinalIgnoreCase)))
+            return items;
+
+        // Steam 新闻正文可能只有文字。按同一游戏的公告发布时间匹配活动封面，旧缓存也可直接补图。
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(9));
+        try
+        {
+            var appId = await ResolveNewsAppIdAsync(game, timeout.Token).ConfigureAwait(false);
+            if (appId is null) return items;
+            var url = $"https://store.steampowered.com/events/ajaxgetadjacentpartnerevents/?appid={appId}&count_before=0&count_after=12&l=schinese";
+            using var response = await Http.GetAsync(url, timeout.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return items;
+            using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false),
+                cancellationToken: timeout.Token).ConfigureAwait(false);
+            if (!doc.RootElement.TryGetProperty("events", out var events) || events.ValueKind != JsonValueKind.Array)
+                return items;
+
+            var covers = new Dictionary<long, Uri>();
+            foreach (var ev in events.EnumerateArray())
+            {
+                if (ev.TryGetProperty("announcement_body", out var body) && body.ValueKind == JsonValueKind.Object
+                    && body.TryGetProperty("posttime", out var date) && long.TryParse(date.ToString(), out var time)
+                    && GetSteamEventCover(ev, body) is { } cover)
+                    covers[time] = cover;
+            }
+            if (covers.Count == 0) return items;
+            var cards = items.Select(item => item.IsOfficial && item.PublishedAt is { } date
+                && covers.TryGetValue(date.ToUnixTimeSeconds(), out var image)
+                    ? item with { ImageUri = image } : item).ToList();
+            token.ThrowIfCancellationRequested();
+            if (Cache.TryGetValue(game.Id, out var old) && ReferenceEquals(old.Items, items))
+            {
+                var updated = old with { Items = cards };
+                if (Cache.TryUpdate(game.Id, updated, old)) SaveDiskNews(game.Id, updated);
+            }
+            return cards;
+        }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            DebugLog.Write($"[游戏新闻] 加载活动封面失败：{error.Message}");
+            return items;
+        }
+    }
+
+    private static Uri? GetSteamEventCover(JsonElement ev, JsonElement body)
+    {
+        if (JsonString(ev, "jsondata") is { Length: > 0 } json && body.TryGetProperty("clanid", out var clan)
+            && uint.TryParse(clan.ToString(), out var clanId))
+        {
+            try
+            {
+                using var data = JsonDocument.Parse(json);
+                if (data.RootElement.ValueKind == JsonValueKind.Object
+                    && data.RootElement.TryGetProperty("localized_capsule_image", out var images) && images.ValueKind == JsonValueKind.Array)
+                {
+                    // 优先简中，其次英文，再取其他语言的可用封面。
+                    var name = images.GetArrayLength() > 6 && images[6].ValueKind == JsonValueKind.String ? images[6].GetString() : null;
+                    if (string.IsNullOrWhiteSpace(name))
+                        name = images.EnumerateArray().Where(i => i.ValueKind == JsonValueKind.String)
+                            .Select(i => i.GetString()).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
+                    if (name is not null && !name.Contains('/')) return SafeHttpUri($"{SteamClanImages}{clanId}/{name}");
+                }
+            }
+            catch (JsonException) { }
+        }
+        return ExtractInlineImage(JsonString(body, "body"));
+    }
+
     private static async Task<IReadOnlyList<GameNewsItem>> FetchPlatformNewsAsync(GameLibraryEntry game, CancellationToken fetchToken, CancellationToken outerToken)
     {
         try
@@ -295,11 +372,14 @@ internal static partial class GameLibraryNewsService
         }
     }
 
-    private static async Task<IReadOnlyList<GameNewsItem>> FetchSteamPlatformNewsAsync(GameLibraryEntry game, CancellationToken token)
-    {
-        var appId = !string.IsNullOrWhiteSpace(game.PlatformId) && uint.TryParse(game.PlatformId, out var id) && id > 0
+    private static async Task<string?> ResolveNewsAppIdAsync(GameLibraryEntry game, CancellationToken token) =>
+        uint.TryParse(game.PlatformId, out var id) && id > 0
             ? id.ToString(CultureInfo.InvariantCulture)
             : await GameLibraryScraper.ResolveSteamAppIdAsync(game, token).ConfigureAwait(false);
+
+    private static async Task<IReadOnlyList<GameNewsItem>> FetchSteamPlatformNewsAsync(GameLibraryEntry game, CancellationToken token)
+    {
+        var appId = await ResolveNewsAppIdAsync(game, token).ConfigureAwait(false);
         if (appId is null) return [];
         // 仅拉取 Steam 官方社区公告（不混入 PC Gamer / Eurogamer 等第三方资讯）
         return await FetchSteamNewsAsync(appId, officialOnly: true, token).ConfigureAwait(false);
@@ -381,7 +461,9 @@ internal static partial class GameLibraryNewsService
             }
 
             list.Add(new GameNewsItem(title, summary, "Epic 官方", published, SafeHttpUri(rawUrl), IsOfficial: true,
-                FullContent: fullContent.Length > 0 ? fullContent : summary));
+                FullContent: fullContent.Length > 0 ? fullContent : summary,
+                ImageUri: SafeHttpUri(JsonString(item, "trendingImage")) ?? SafeHttpUri(JsonString(item, "image"))
+                    ?? SafeHttpUri(JsonString(item, "featuredImage")) ?? ExtractInlineImage(rawContent)));
         }
         return list;
     }
@@ -662,7 +744,8 @@ internal static partial class GameLibraryNewsService
                 : null;
             var link = SafeHttpUri(JsonString(item, "url"));
             list.Add(new GameNewsItem(title, summary, source, published, link, isOfficial,
-                FullContent: fullContent.Length > 0 ? fullContent : summary));
+                FullContent: fullContent.Length > 0 ? fullContent : summary,
+                ImageUri: ExtractInlineImage(rawContents)));
         }
         return list;
     }
@@ -828,8 +911,14 @@ internal static partial class GameLibraryNewsService
             DateTimeOffset? pubDate = DateTimeOffset.TryParse(ElementValue(node, "pubDate"), CultureInfo.InvariantCulture,
                 DateTimeStyles.AllowWhiteSpaces, out var parsed) ? parsed : null;
             var link = SafeHttpUri(ElementValue(node, "link"));
+            var image = node.Descendants()
+                .Where(e => e.Name.LocalName is "thumbnail" or "content" or "enclosure")
+                .Where(e => e.Attribute("type") is not { } type || type.Value.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+                .Select(e => SafeHttpUri(e.Attribute("url")?.Value))
+                .FirstOrDefault(uri => uri is not null);
             list.Add(new GameNewsItem(title, summary, source, pubDate, link, IsOfficial: false,
-                FullContent: fullContent.Length > 0 ? fullContent : summary));
+                FullContent: fullContent.Length > 0 ? fullContent : summary,
+                ImageUri: image ?? ExtractInlineImage(rawDesc) ?? ExtractInlineImage(ElementValue(node, "encoded"))));
         }
         return list;
     }
@@ -872,6 +961,24 @@ internal static partial class GameLibraryNewsService
         && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp)
             ? uri
             : null;
+
+    private const string SteamClanImages = "https://cdn.fastly.steamstatic.com/steamcommunity/public/images/clans/";
+
+    private static Uri? ExtractInlineImage(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var text = WebUtility.HtmlDecode(raw).Replace("{STEAM_CLAN_IMAGE}/", SteamClanImages, StringComparison.OrdinalIgnoreCase);
+        foreach (Match match in InlineImage().Matches(text))
+        {
+            var url = match.Groups[1].Value;
+            if (url.StartsWith("//", StringComparison.Ordinal)) url = "https:" + url;
+            if (SafeHttpUri(url) is { } image) return image;
+        }
+        return null;
+    }
+
+    [GeneratedRegex(@"(?:\[img\b[^\]]*\]\s*|<img\b[^>]*?\b(?:data-)?src\s*=\s*[""']?)([^\s""'<>\[\]]+)", RegexOptions.IgnoreCase)]
+    private static partial Regex InlineImage();
 
     private static string CleanSteamContents(string? raw)
     {

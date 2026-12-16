@@ -140,6 +140,7 @@ internal sealed class MsiClawSession
         if (!Active()) return State.Off;
         var resume = view.ReadInt32(Resume);
         var ready = false;
+        using var focusAssist = ElevatedFocusAssist.StartServer(parent.Id);
         using var pressSignal = new AutoResetEvent(false);
         var guard = KeyboardHookService.CreateCenterGuard();
         using var button = new MsiClawButton(() =>
@@ -149,6 +150,7 @@ internal sealed class MsiClawSession
         }, rightPressed: () =>
         {
             if (!Volatile.Read(ref ready) || !Active()) return;
+            ElevatedFocusAssist.PreGrantForeground(parent.Id);
             MsiClawButton.NotifyParentRight(parent.Id);
         });
         MsiCenterTakeover? takeover = null;
@@ -209,8 +211,12 @@ internal sealed class MsiClawSession
                 var now = Environment.TickCount64;
                 if (ready && Active())
                 {
-                    // 按键到达时先复核原厂后台，避免在两次定时检查之间被重新拉起后同时响应。
-                    if (pressed) MsiClawButton.NotifyParent(parent.Id);
+                    // 按键到达时先提前让渡前台权并通知父进程，再复核原厂后台，避免在管理员游戏下丢焦点。
+                    if (pressed)
+                    {
+                        ElevatedFocusAssist.PreGrantForeground(parent.Id);
+                        MsiClawButton.NotifyParent(parent.Id);
+                    }
                     KeyboardHookService.CheckCenterWindows(guard, pressed, now);
                     view.Write(Suppressions, guard.SuppressionCount);
                 }

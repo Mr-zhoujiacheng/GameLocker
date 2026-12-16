@@ -54,6 +54,8 @@ internal static class MonitorHelperHost
         };
         watchdog.Start();
 
+        using var focusAssist = ElevatedFocusAssist.StartServer(parentPid);
+
         var interval = 500u;
         var timer = SetTimer(IntPtr.Zero, UIntPtr.Zero, interval, IntPtr.Zero);
         // 主进程每秒消费一次，助手 500ms 发布一次已足够；温度与功耗 1s 刷新并缓存上次读数

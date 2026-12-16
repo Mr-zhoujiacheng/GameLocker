@@ -35,7 +35,9 @@ public sealed partial class MainWindow : Window
     internal bool IsExiting => _exiting;
     private bool _fullscreen;
     private bool _inGameLibrary, _restoreFullscreenAfterGameLibrary;
-    private DockSide EffectiveSidebarSide => _inGameLibrary ? GameLibraryDockPosition.Side : SettingsService.Current.SidebarSide;
+    private DockSide EffectiveSidebarSide => _inGameLibrary
+        ? GameLibraryDockPosition.Side
+        : (SettingsService.Current.XboxBigScreenMode ? DockSide.Right : SettingsService.Current.SidebarSide);
     private EdgeGestureService? _edgeGesture;
 
     private readonly DispatcherTimer _foregroundFallback = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -155,7 +157,7 @@ public sealed partial class MainWindow : Window
 
     private void HideForMaximizedForeground(nint foreground)
     {
-        if (!_shown || _exiting || _summonPending || _animating) return;
+        if (!_shown || _exiting || _summonPending || _animating || _awaitingPanelFocus || IsInSummonFocusProtection) return;
         if (foreground == IntPtr.Zero || foreground == _hwnd || !IsZoomed(foreground)) return;
         GetWindowThreadProcessId(foreground, out var pid);
         if ((int)pid == OwnProcessId || foreground == _gameSwipeSource || IsActiveCaptureProcess(pid)) return;
@@ -322,6 +324,8 @@ public sealed partial class MainWindow : Window
 
     private SummonEdge CurrentSummonEdge()
     {
+        if (SettingsService.Current.XboxBigScreenMode)
+            return _inGameLibrary ? SummonEdge.Left : SummonEdge.Right;
         if (SettingsService.Current.StartMenuMode && !_inGameLibrary) return StartMenuEdge();
         // 全屏与居中都是"上方悬浮"形态，边缘手势统一走顶边
         if (_fullscreen || EffectiveSidebarSide == DockSide.Center) return SummonEdge.Top;
@@ -435,6 +439,7 @@ public sealed partial class MainWindow : Window
         Title = "Game Locker";
 
         _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        ElevatedFocusAssist.InitializeClient();
 
         // 标题栏/任务栏图标
         SetWindowIcon();
@@ -476,7 +481,7 @@ public sealed partial class MainWindow : Window
             if (IsCapturingNow()) return;
             _ = SummonDockAsync();
         });
-        Gamepad.GameLibrarySummonTriggered += () => DispatcherQueue.TryEnqueue(SummonGameLibrary);
+        Gamepad.GameLibrarySummonTriggered += () => DispatcherQueue.TryEnqueue(() => SummonGameLibrary());
         SyncGameLibraryGamepad();
         Gamepad.FullscreenCombo = SettingsService.Current.FullscreenCombo;
         Gamepad.FullscreenTriggered += () => DispatcherQueue.TryEnqueue(() =>
@@ -504,17 +509,31 @@ public sealed partial class MainWindow : Window
             });
         };
         GamepadRemapService.Init(); // 订阅原始手柄事件，托盘状态也生效
+        GamepadRemapService.BackButtonDemandChanged += () => DispatcherQueue.TryEnqueue(SyncBackButtonListeners);
         DispatcherQueue.TryEnqueue(GameLibrarySessions.Load);
         Gamepad.Start();
 
         // 键盘呼出键：命中即刻呼出（对比：手柄呼出键需长按 1 秒）
         SyncKeyboardHook();
-        KeyboardHook.Triggered += () => DispatcherQueue.TryEnqueue(SummonFromHotkey);
-        KeyboardHook.LibraryTriggered += () => DispatcherQueue.TryEnqueue(SummonGameLibrary);
+        KeyboardHook.BackButtonStateChanged += (btn, down) => Gamepad.SetExternalButtonState(btn, down);
+        KeyboardHook.Triggered += () => DispatcherQueue.TryEnqueue(() => SummonFromHotkey());
+        KeyboardHook.LibraryTriggered += () => DispatcherQueue.TryEnqueue(() => SummonGameLibrary());
+        KeyboardHook.HotkeyForegroundGranted += () => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_exiting || !_shown || IsLauncherForeground) return;
+            if (_awaitingPanelFocus || IsInSummonFocusProtection)
+            {
+                BringToForeground(aggressive: true);
+                SyncPanelInput();
+            }
+        });
         KeyboardHook.OemWindowSuppressed += () => DispatcherQueue.TryEnqueue(() =>
         {
-            if (!_exiting && _shown && GetForegroundWindow() != _hwnd)
-                BringToForeground();
+            if (!_exiting && _shown && !IsLauncherForeground)
+            {
+                BringToForeground(aggressive: true);
+                SyncPanelInput();
+            }
         });
         KeyboardHook.MsiClawLeftDetectedDuringCapture += () => DispatcherQueue.TryEnqueue(() =>
         {
@@ -638,12 +657,12 @@ public sealed partial class MainWindow : Window
                     return;
                 }
                 HideToTray();
-                _ = Task.Delay(120).ContinueWith(_ => DispatcherQueue.TryEnqueue(
-                    () => KeySendService.SendMouse(KeySendService.MouseRight)));
+                if (!IsInXboxBigScreen)
+                    _ = Task.Delay(120).ContinueWith(_ => DispatcherQueue.TryEnqueue(
+                        () => KeySendService.SendMouse(KeySendService.MouseRight)));
             }), handledEventsToo: true);
 
-        if (SettingsService.Current.StartFullscreen && !SettingsService.Current.StartMenuMode && !_fullscreen)
-            ToggleFullscreen();
+        StartXboxFseMonitoring();
 
         // 开始菜单模式：失焦后延迟自动收起（避免呼出瞬间的焦点抖动误收）
         _startMenuAutoHide.Tick += (_, _) =>
@@ -676,6 +695,21 @@ public sealed partial class MainWindow : Window
             }
             else
             {
+                if (_shown && !_summoning && ShouldReclaimSummonFocus(GetForegroundWindow(), WindowFocusService.IsPointerButtonDown()))
+                {
+                    ++_summonReclaimCount;
+                    var reclaimVersion = _summonVersion;
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (_exiting || !_shown || reclaimVersion != _summonVersion) return;
+                        if (!IsLauncherForeground && !WindowFocusService.IsPointerButtonDown())
+                        {
+                            BringToForeground(aggressive: true);
+                            SyncPanelInput();
+                        }
+                    });
+                    return;
+                }
                 SetGamepadRouting(false);
                 if (_shown && ForegroundWatcherService.AutomaticPause is not null && !IsPauseOverlayForeground)
                     RestoreCardAfterCenter(GetForegroundWindow());
@@ -710,6 +744,12 @@ public sealed partial class MainWindow : Window
         if (_exiting) return;
         var foreground = GetForegroundWindow();
         if (RestoreCardAfterCenter(foreground)) return;
+        if (!_summoning && ShouldReclaimSummonFocus(foreground, WindowFocusService.IsPointerButtonDown()))
+        {
+            ++_summonReclaimCount;
+            BringToForeground(aggressive: true);
+            foreground = GetForegroundWindow();
+        }
         if (!_summoning) SyncPanelInput();
         MonitorService.ObserveGameForeground(foreground);
         if (!fromEvent) RefreshClawButtonStatus();
@@ -1401,6 +1441,8 @@ public sealed partial class MainWindow : Window
     private const int SummonOutMs = 200;
     private EventHandler<object>? _renderHandler;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _animTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _focusRetryTimer;
+    private bool _summonOnScreenFocusTried;
     private long _animLastRenderTicks; // 渲染帧最近一次推进的 Stopwatch 时间戳
     private System.Diagnostics.Stopwatch? _animSw;
     private double _animFromX, _animFromY, _animToX, _animToY;
@@ -1549,6 +1591,16 @@ public sealed partial class MainWindow : Window
             _animLastY = nextY;
             MoveWindowTo(new Windows.Graphics.PointInt32(nextX, nextY));
         }
+        // 滑入动画把窗口带入屏幕可视区后，若此前在屏外未拿到前台，立即补抢一次焦点。
+        if (_shown && _awaitingPanelFocus && !_summonOnScreenFocusTried && t >= 0.12 && t < 1)
+        {
+            _summonOnScreenFocusTried = true;
+            if (!IsLauncherForeground)
+            {
+                BringToForeground(aggressive: true);
+                SyncPanelInput();
+            }
+        }
         if (t >= 1)
         {
             var done = _animDone;
@@ -1579,10 +1631,14 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void SetGamepadRouting(bool on)
     {
-        if (_routing == on) return;
+        if (_routing == on)
+        {
+            Gamepad.RoutingEnabled = on || IsXboxHomeAcceptingGamepad;
+            return;
+        }
         _routing = false;
         ResetPageInput();
-        Gamepad.RoutingEnabled = on;
+        Gamepad.RoutingEnabled = on || IsXboxHomeAcceptingGamepad;
         if (on && Gamepad.Current == GamepadButtons.None) _pageInputBlockedUntilRelease = false;
         _routing = on;
     }
@@ -1618,10 +1674,11 @@ public sealed partial class MainWindow : Window
 
     private void ShowFromTrayCore(bool switchingFromLibrary)
     {
+        _summonOnScreenFocusTried = false;
         if (!switchingFromLibrary && !_inGameLibrary && _shown && LosslessScalingService.ActiveOptiSession is not null
             && IsWindowVisibleForLaunch(_hwnd) && !IsIconic(_hwnd))
         {
-            if (!_animating && !_summonPending) BringToForeground();
+            if (!_animating && !_summonPending) BringToForeground(aggressive: true);
             return;
         }
         var wasVisibleForeground = _shown && IsWindowVisibleForLaunch(_hwnd) && !IsIconic(_hwnd) && IsLauncherForeground;
@@ -1666,8 +1723,8 @@ public sealed partial class MainWindow : Window
             // 所有呼出入口共用，避免系统开始菜单回调先显示启动器后，边缘事件被显隐门控跳过。
             if (SettingsService.Current.StartMenuMode && LosslessScalingService.ActiveOptiSession is null)
                 ShowSystemTaskbar();
-            // 所有显示模式均从呼出开始保持在任务栏上方。
-            BringToForeground();
+            // 所有显示模式均从呼出开始保持在任务栏上方，并优先抢占前台焦点。
+            BringToForeground(aggressive: true);
         }
         // 窗口已处于激活状态时 Activated 不会再触发，这里兜底启动滑入动画
         if (_summonPending)
@@ -1678,37 +1735,52 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            if (SettingsService.Current.StartMenuMode && !wasVisibleForeground) BringToForeground();
+            if (!wasVisibleForeground && !IsLauncherForeground) BringToForeground(aggressive: true);
             OnSummonDone();
         }
         if (Root.Content is GameLibraryPage library) library.FocusLibrary();
         else (Root.Content as MainPage)?.FocusGrid(deferLayout: deferWork);
     }
 
-    /// <summary>呼出后再补抢几次前台：系统第一次常以"后台进程"为由拒绝，重试能显著提高命中率</summary>
+    private static readonly int[] FocusRetryIntervalsMs = [40, 70, 150, 190, 300, 350, 400];
+    private int _focusRetryStep;
+    private int _focusRetryVersion;
+
+    /// <summary>呼出后快速递增补抢前台焦点：一旦拿到前台立刻停止并接管手柄输入。</summary>
     private void ScheduleForegroundRetries()
     {
-        var version = _summonVersion;
-        foreach (var delayMs in new[] { 260, 700, 1500 })
+        _focusRetryVersion = _summonVersion;
+        _focusRetryStep = 0;
+        if (_focusRetryTimer is null)
         {
-            var timer = DispatcherQueue.CreateTimer();
-            timer.Interval = TimeSpan.FromMilliseconds(delayMs);
-            timer.IsRepeating = false;
-            timer.Tick += (_, _) =>
-            {
-                timer.Stop();
-                if (_exiting || !_shown || version != _summonVersion) return;
-                if (!IsLauncherForeground) BringToForeground();
-                SyncPanelInput();
-                if (!_routing && delayMs == 1500)
-                {
-                    _awaitingPanelFocus = false;
-                    _pauseTarget = null;
-                    FloatingToastService.Show("面板未获得焦点，请点按面板后再用手柄操作", warning: true);
-                }
-            };
-            timer.Start();
+            _focusRetryTimer = DispatcherQueue.CreateTimer();
+            _focusRetryTimer.IsRepeating = false;
+            _focusRetryTimer.Tick += OnFocusRetryTick;
         }
+        _focusRetryTimer.Stop();
+        _focusRetryTimer.Interval = TimeSpan.FromMilliseconds(FocusRetryIntervalsMs[0]);
+        _focusRetryTimer.Start();
+    }
+
+    private void OnFocusRetryTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        sender.Stop();
+        if (_exiting || !_shown || _focusRetryVersion != _summonVersion) return;
+        if (!IsLauncherForeground) BringToForeground(aggressive: true);
+        SyncPanelInput();
+        if (_routing || IsLauncherForeground) return;
+
+        var next = ++_focusRetryStep;
+        if (next < FocusRetryIntervalsMs.Length)
+        {
+            sender.Interval = TimeSpan.FromMilliseconds(FocusRetryIntervalsMs[next]);
+            sender.Start();
+            return;
+        }
+
+        _awaitingPanelFocus = false;
+        _pauseTarget = null;
+        DebugLog.Write($"[焦点] 呼出后多次抢焦未获前台 fg=0x{GetForegroundWindow():X} hwnd=0x{_hwnd:X}");
     }
 
     /// <summary>滑入动画结束：恢复延后的页面工作、任务栏层级监视与前台焦点</summary>
@@ -1721,8 +1793,12 @@ public sealed partial class MainWindow : Window
         if (_inGameLibrary) (GameLibraryFrame.Content as GameLibraryPage)?.CompleteSummonWork();
         else (LauncherFrame.Content as MainPage)?.CompleteSummonWork();
         if (SettingsService.Current.StartMenuMode) SetAlwaysOnTop(true);
-        // 已经获得过焦点后用户主动切走，不再由动画结束回调抢回。
-        if (_awaitingPanelFocus) BringToForeground();
+        // 已经获得过焦点后用户主动切走，不再由动画结束回调抢回；若仍在等待焦点或呼出保护期内则立即补抢并同步输入。
+        if (_awaitingPanelFocus || (IsInSummonFocusProtection && !IsLauncherForeground && !WindowFocusService.IsPointerButtonDown()))
+        {
+            BringToForeground(aggressive: true);
+            SyncPanelInput();
+        }
     }
 
     /// <summary>外部应用启动前暂时降级层级，避免开始菜单模式的启动器盖住目标窗口。</summary>
@@ -1743,20 +1819,24 @@ public sealed partial class MainWindow : Window
     public void SyncKeyboardHook()
     {
         var s = SettingsService.Current;
+        var libraryActive = s.GameLibraryEnabled || s.XboxBigScreenMode;
         KeyboardHook.Key = string.IsNullOrWhiteSpace(s.LauncherHandheldButton) ? s.KeyboardSummonKey : 0;
         KeyboardHook.Mods = s.KeyboardSummonMods;
-        KeyboardHook.LibraryKey = s.GameLibraryEnabled && string.IsNullOrWhiteSpace(s.EffectiveGameLibraryHandheldButton)
+        KeyboardHook.LibraryKey = libraryActive && string.IsNullOrWhiteSpace(s.EffectiveGameLibraryHandheldButton)
             ? s.GameLibraryKey : 0;
         KeyboardHook.LibraryMods = s.GameLibraryMods;
-        KeyboardHook.StartMenuMode = s.StartMenuMode;
+        KeyboardHook.StartMenuMode = s.StartMenuMode && !s.XboxBigScreenMode;
         var launcherIsWinG = (KeyboardHook.Key == 0x47 && KeyboardHook.Mods == KeySendService.ModWin)
             || (MsiClawButton.Supported && KeyboardHook.Key == 0xFF);
         var libraryIsWinG = (KeyboardHook.LibraryKey == 0x47 && KeyboardHook.LibraryMods == KeySendService.ModWin)
             || (MsiClawButton.Supported && KeyboardHook.LibraryKey == 0xFF);
         var usesClawRight = HandheldButtonService.IsMsiClawRight(s.LauncherHandheldButton)
-            || (s.GameLibraryEnabled && HandheldButtonService.IsMsiClawRight(s.EffectiveGameLibraryHandheldButton));
+            || (libraryActive && HandheldButtonService.IsMsiClawRight(s.EffectiveGameLibraryHandheldButton));
         var suppressGameBar = launcherIsWinG || libraryIsWinG || usesClawRight;
         KeyboardHook.SuppressWinG = suppressGameBar;
+        KeyboardHook.SetBackButtonTriggers(
+            BackButtonInputService.GetActiveKeyboardTriggers(s.BackButtonSignals),
+            swallowWhenActive: GamepadRemapService.HasActiveBackButtonMappings);
         GameBarSuppression.SetEnabled(suppressGameBar);
         SyncClawButton();
         SyncHandheldButtons();
@@ -1854,7 +1934,7 @@ public sealed partial class MainWindow : Window
         if (now - _lastLauncherHotkeyMs < 350) return;
         _lastLauncherHotkeyMs = now;
         if (TryReturnFromLibrary()) return;
-        if (!_shown || GetForegroundWindow() != _hwnd) ShowLauncherFromTray();
+        if (!_shown || !IsLauncherForeground) ShowLauncherFromTray();
         else HideToTray();
     }
 
@@ -1933,34 +2013,12 @@ public sealed partial class MainWindow : Window
         BringToForeground();
     }
 
-    private void BringToForeground()
+    private void BringToForeground(bool aggressive = false)
     {
         if (_hwnd == IntPtr.Zero) return;
-        SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        if (GetForegroundWindow() == _hwnd)
-        {
-            RefreshRevealedTaskbar();
-            return;
-        }
-
-        var cur = GetCurrentThreadId();
-        var fgOwner = GetForegroundWindow();
-        var fgThread = fgOwner == IntPtr.Zero ? 0 : GetWindowThreadProcessId(fgOwner, out _);
-        // 与前台的线程挂接：只有挂上之后 SetForegroundWindow 才会被系统放行
-        var attached = fgThread != 0 && fgThread != cur && AttachThreadInput(fgThread, cur, true);
-        SetForegroundWindow(_hwnd);
-        SetActiveWindow(_hwnd);
-        BringWindowToTop(_hwnd);
-        if (attached) AttachThreadInput(fgThread, cur, false);
-        // 当前台是管理员权限游戏（如鸣潮、原神等反作弊游戏）时 AttachThreadInput 会被 UIPI 拒绝，
-        // 补用 SwitchToThisWindow + 重申 TOPMOST 确保面板可靠压到游戏之上并接管焦点。
-        if (GetForegroundWindow() != _hwnd)
-        {
-            SwitchToThisWindow(_hwnd, fUnknown: true);
-            SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-            SetForegroundWindow(_hwnd);
-        }
+        var result = WindowFocusService.ForceForeground(_hwnd, aggressive);
+        if (!result.Focused || result.Stage is not ("already" or "direct"))
+            DebugLog.Write($"[焦点] BringToForeground focused={result.Focused} stage={result.Stage} aggressive={aggressive}");
         RefreshRevealedTaskbar();
     }
 
@@ -1997,6 +2055,9 @@ public sealed partial class MainWindow : Window
             _startMenuAutoHide.Stop();
             _taskbarWatch.Stop();
             _foregroundFallback.Stop();
+            _focusRetryTimer?.Stop();
+            RunExitStep("关闭 Xbox FSE 监听", StopXboxFseMonitoring);
+            RunExitStep("关闭焦点协作通道", ElevatedFocusAssist.ShutdownClient);
             PowerResumeWatcher.Resumed -= ReconnectClawButton;
             KeyboardHook.CenterGuard.Cancel();
         KeyboardHook.OemGuard.Cancel();
@@ -2085,6 +2146,7 @@ public sealed partial class MainWindow : Window
         // 立刻停手柄路由：一旦决定隐藏，滑出动画期间就不该再响应手柄
         // （否则刚启动游戏后晃动/误触按键会把启动器上的操作（如 Y 关闭程序）打到已经看不见的界面上）
         _shown = false;
+        _focusRetryTimer?.Stop();
         (Root.Content as GameLibrarySettingsPage)?.CancelPauseDialog();
         SetGamepadRouting(false);
         ReturnPanelInput();
@@ -2114,11 +2176,12 @@ public sealed partial class MainWindow : Window
     {
         AppWindow.Hide();
         _captureOrder.Detach(_hwnd);
-        PowerModeService.SetEfficiencyMode(true);
+        PowerModeService.SetEfficiencyMode(!IsInXboxBigScreen);
         ReleaseTaskbar();
         if (_dismissingGameLibrary) SetGameLibraryActive(false);
         FlushPendingLibraryRelease();
         _edgeGesture?.SetStripVisible(true);
+        SyncXboxHomeGamepadRouting();
     }
 
     /// <summary>底栏窗口的物理上沿；底栏不可见时返回 0（调用方回退到工作区边缘）。</summary>
@@ -2154,7 +2217,7 @@ public sealed partial class MainWindow : Window
         var pct = Math.Clamp(SettingsService.Current.SidebarWidthPercent, 0.38, 0.5);
 
         int x, y, width, height;
-        if (SettingsService.Current.StartMenuMode && !_inGameLibrary)
+        if (SettingsService.Current.StartMenuMode && !_inGameLibrary && !SettingsService.Current.XboxBigScreenMode)
         {
             // 贴住和呼出手势相同的边缘，对面留边距。宽度沿用居中模式的倍率（38% ≈ 70% 屏宽）。
             var menuPct = Math.Min(pct / 0.38 * 0.70, 0.96);
@@ -2279,7 +2342,7 @@ public sealed partial class MainWindow : Window
     {
         if (_hwnd == IntPtr.Zero) return;
         var s = SettingsService.Current;
-        var round = !_fullscreen && !_inGameLibrary
+        var round = !_fullscreen && !_inGameLibrary && !SettingsService.Current.XboxBigScreenMode
             && !GameThemeVisuals.UsesSquareWindowCorners(s.TileTheme)
             && (s.StartMenuMode || EffectiveSidebarSide == DockSide.Center);
         var pref = round ? DWMWCP_ROUND : DWMWCP_DONOTROUND;
@@ -2477,7 +2540,7 @@ public sealed partial class MainWindow : Window
 
     /// <summary>启动器窗口当前是否在前台（手柄映射注入按键前判断：在前台时键盘/鼠标注入会打到启动器自己，需跳过；
     /// 手柄输出目标则相反，仅此时才有意义）</summary>
-    public bool IsLauncherForeground => GetForegroundWindow() == _hwnd;
+    public bool IsLauncherForeground => WindowFocusService.IsWindowForeground(_hwnd);
 
     internal bool OwnsPageGamepadInput
     {
@@ -2512,7 +2575,11 @@ public sealed partial class MainWindow : Window
     }
 
     private void OnGamepadConnection(bool connected) =>
-        DispatcherQueue.TryEnqueue(() => (Root.Content as MainPage)?.SetGamepadStatus(connected));
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            (Root.Content as MainPage)?.SetGamepadStatus(connected);
+            _xboxHomeWindow?.SetGamepadConnected(connected);
+        });
 
     private volatile bool _pageInputBlockedUntilRelease;
 
@@ -2533,6 +2600,15 @@ public sealed partial class MainWindow : Window
 
     private void OnGamepadButton(GamepadButtons buttons)
     {
+        if (!_shown && IsXboxHomeAcceptingGamepad)
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!_shown && _xboxHomeWindow is { IsClosed: false, IsWindowForeground: true } home)
+                    home.HandleGamepad(buttons);
+            });
+            return;
+        }
         // 切页前入队的输入不能落到切页后的新光标上。
         var version = Volatile.Read(ref _pageInputVersion);
         if (!CanDispatchPageInput) return;
@@ -2736,7 +2812,10 @@ public sealed partial class MainWindow : Window
             if (Root.Content is MainPage mp && mp.SelectedItem is { } item && !TileStyle.IsFixedTile(item))
                 Root.Navigate(typeof(AddItemPage), item);
         }
-        else if (buttons.HasFlag(GamepadButtons.B)) HideToTray();
+        else if (buttons.HasFlag(GamepadButtons.B))
+        {
+            HideToTray();
+        }
     }
 
     // ---- 双击 B = 直接最小化。B 单击原本是"返回上一级/收起"，若不做延迟，
@@ -3211,22 +3290,7 @@ public sealed partial class MainWindow : Window
     private static extern bool SetForegroundWindow(IntPtr hWnd);
 
     [DllImport("user32.dll")]
-    private static extern void SwitchToThisWindow(IntPtr hWnd, bool fUnknown);
-
-    [DllImport("user32.dll")]
-    private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
-
-    [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr SetActiveWindow(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    private static extern bool BringWindowToTop(IntPtr hWnd);
-
-    [DllImport("kernel32.dll")]
-    private static extern uint GetCurrentThreadId();
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();

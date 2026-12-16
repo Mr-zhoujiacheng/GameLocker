@@ -361,7 +361,7 @@ public sealed partial class GameLibraryPage
 
         browse.Click += async (_, _) =>
         {
-            if (App.Main is null) return;
+            if (_externalHostWindow is null && App.Main is null) return;
             await LoadCandidatesAsync(async () =>
             {
                 var files = await Picker(".exe", ".lnk", ".url").PickMultipleFilesAsync();
@@ -391,7 +391,7 @@ public sealed partial class GameLibraryPage
             var imported = GameLibraryStore.Import(selected);
             SetStatus($"已添加 {imported.Count} 款游戏，已有 {selected.Length - imported.Count} 款");
             Reload();
-            if (imported.FirstOrDefault() is { } first)
+            if (!IsDialogHostOnly && imported.FirstOrDefault() is { } first)
             {
                 if (_favoritesOnly) SelectLibraryTab(favoritesOnly: false);
                 GameGrid.SelectedItem = _games.Find(game => game.Id == first.Id);
@@ -635,7 +635,11 @@ public sealed partial class GameLibraryPage
             { SetStatus(null); return; }
             using var applyTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             var matched = await GameLibraryScraper.SaveAsync(game, entries[list.SelectedIndex], applyTimeout.Token);
-            if (matched) { Reload(); RefreshDetailContent(); }
+            if (matched)
+            {
+                Reload();
+                if (!IsDialogHostOnly) RefreshDetailContent();
+            }
             SetStatus(matched ? "已更新游戏资料" : "游戏记录已经变更，请返回后重试。");
         }
         catch (Exception error) { SetStatus($"查询失败。{error.Message}"); }

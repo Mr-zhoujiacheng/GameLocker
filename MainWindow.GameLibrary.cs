@@ -40,7 +40,9 @@ public sealed partial class MainWindow
     internal MsiClawButton.State ClawButtonStatus { get; private set; }
     private Frame Root => _inGameLibrary ? GameLibraryFrame : LauncherFrame;
 
-    private DockSide LauncherDockSideForLibrary => SettingsService.Current.StartMenuMode
+    private DockSide LauncherDockSideForLibrary => SettingsService.Current.XboxBigScreenMode
+        ? DockSide.Right
+        : SettingsService.Current.StartMenuMode
         ? StartMenuEdge() switch
         {
             SummonEdge.Left => DockSide.Left,
@@ -49,20 +51,24 @@ public sealed partial class MainWindow
         }
         : SettingsService.Current.SidebarSide;
 
-    internal (DockSide Side, bool Conflict) GameLibraryDockPosition => GameLibrarySummonSettings.ResolveSide(
-        SettingsService.Current.GameLibraryDockSide, LauncherDockSideForLibrary);
+    internal (DockSide Side, bool Conflict) GameLibraryDockPosition => SettingsService.Current.XboxBigScreenMode
+        ? (DockSide.Left, false)
+        : GameLibrarySummonSettings.ResolveSide(
+            SettingsService.Current.GameLibraryDockSide, LauncherDockSideForLibrary);
 
     internal bool IsGameLibrarySideAvailable(GameLibrarySide side) =>
         !GameLibrarySummonSettings.ResolveSide(side, LauncherDockSideForLibrary).Conflict;
 
     private static bool WantsGameLibraryEdge(AppSettings settings) =>
-        settings.GameLibraryEnabled && settings.GameLibraryEdgeSummon;
+        (settings.GameLibraryEnabled && settings.GameLibraryEdgeSummon)
+        || (settings.XboxBigScreenMode && (settings.GameLibraryEdgeSummon || settings.EdgeGestureSummon));
 
     internal bool GameLibraryEdgeAvailable => _edgePolicyReady && WantsGameLibraryEdge(SettingsService.Current)
         && !GameLibraryDockPosition.Conflict;
 
     private SummonEdge LauncherGestureEdge()
     {
+        if (SettingsService.Current.XboxBigScreenMode) return SummonEdge.Right;
         if (SettingsService.Current.StartMenuMode) return StartMenuEdge();
         if (_fullscreen || (_inGameLibrary && _restoreFullscreenAfterGameLibrary)) return SummonEdge.Top;
         return SettingsService.Current.SidebarSide switch
@@ -81,36 +87,66 @@ public sealed partial class MainWindow
         ApplyCardCombo();
     }
 
+    internal void SyncBackButtonListeners()
+    {
+        if (_exiting) return;
+        SyncHandheldButtons();
+        SyncKeyboardHook();
+    }
+
     internal void SyncHandheldButtons()
     {
         if (_exiting) return;
         var settings = SettingsService.Current;
+        var libraryActive = settings.GameLibraryEnabled || settings.XboxBigScreenMode;
         var launcherId = settings.LauncherHandheldButton;
-        var libraryId = settings.GameLibraryEnabled ? settings.EffectiveGameLibraryHandheldButton : "";
+        var libraryId = libraryActive ? settings.EffectiveGameLibraryHandheldButton : "";
+        var backHidIds = BackButtonInputService.GetRequiredHidIds(settings.BackButtonSignals);
+        var needBackHid = BackButtonInputService.NeedsHidListener(
+            settings.BackButtonSignals,
+            HandheldButtonService.DetectedBrand == "ROG",
+            GamepadRemapService.HasActiveBackButtonMappings);
         var needHid = (!string.IsNullOrWhiteSpace(launcherId) && !HandheldButtonService.IsMsiClawButton(launcherId))
-            || (!string.IsNullOrWhiteSpace(libraryId) && !HandheldButtonService.IsMsiClawButton(libraryId));
+            || (!string.IsNullOrWhiteSpace(libraryId) && !HandheldButtonService.IsMsiClawButton(libraryId))
+            || needBackHid;
         var clawHelperHandlesMsi = MsiClawButton.Supported && settings.DeviceButtonActive;
         var needMsiWmi = !clawHelperHandlesMsi && (HandheldButtonService.IsMsiClawButton(launcherId)
             || HandheldButtonService.IsMsiClawButton(libraryId));
-        HandheldButtons.Sync(needHid, needMsiWmi, [launcherId, libraryId]);
+        var boundIds = new List<string>(2 + backHidIds.Length) { launcherId, libraryId };
+        boundIds.AddRange(backHidIds);
+        HandheldButtons.Sync(needHid, needMsiWmi, boundIds);
     }
 
     private void OnHandheldButtonPressed(string id)
     {
-        if (_exiting || IsCapturingNow()) return;
+        if (_exiting) return;
         var settings = SettingsService.Current;
-        var matchesLibrary = settings.GameLibraryEnabled
-            && string.Equals(settings.EffectiveGameLibraryHandheldButton, id, StringComparison.OrdinalIgnoreCase);
+        var libraryActive = settings.GameLibraryEnabled || settings.XboxBigScreenMode;
+        var libraryId = libraryActive ? settings.EffectiveGameLibraryHandheldButton : "";
+        var matchesLibrary = libraryActive
+            && string.Equals(libraryId, id, StringComparison.OrdinalIgnoreCase);
         var matchesLauncher = string.Equals(settings.LauncherHandheldButton, id, StringComparison.OrdinalIgnoreCase);
-        if (!matchesLibrary && !matchesLauncher) return;
+        if (!matchesLibrary && !matchesLauncher)
+        {
+            var backButton = BackButtonInputService.ResolveHidButton(
+                id,
+                settings.BackButtonSignals,
+                HandheldButtonService.DetectedBrand == "ROG",
+                settings.LauncherHandheldButton,
+                libraryId);
+            if (backButton != GamepadButtons.None)
+                Gamepad.PulseExternalButton(backButton);
+            return;
+        }
+        if (IsCapturingNow()) return;
 
         // 立刻开启原厂覆盖层屏蔽期；若绑定 MSI 右键则同步屏蔽 Xbox Game Bar；
-        // 若原厂界面抢在按键回调前 500ms 内浮起，先还原原游戏前台再呼出
+        // 若原厂界面抢在按键回调前 500ms 内浮起，仅把原游戏句柄作为来源传入，不再 SetForegroundWindow(prior)
+        // 把焦点交回游戏，防止与随后抢占本窗口焦点产生竞态。
         var fg = GetForegroundWindow();
         var isClawRight = HandheldButtonService.IsMsiClawRight(id);
         var prior = KeyboardHook.ArmOemGuard(fg, includeGameBar: isClawRight);
-        if (prior != 0 && !_shown && IsWindowVisibleForLaunch(prior) && !IsIconic(prior))
-            SetForegroundWindow(prior);
+        _preferredSummonSource = !_shown ? prior : 0;
 
         if (matchesLibrary)
         {
@@ -128,8 +164,9 @@ public sealed partial class MainWindow
     private void ApplyCardCombo()
     {
         var settings = SettingsService.Current;
+        var libraryActive = settings.GameLibraryEnabled || settings.XboxBigScreenMode;
         var usesDevice = !string.IsNullOrWhiteSpace(settings.EffectiveGameLibraryHandheldButton) || settings.GameLibraryKey != 0;
-        Gamepad.SetGameLibrarySummonCombo(settings.GameLibraryEnabled && !usesDevice
+        Gamepad.SetGameLibrarySummonCombo(libraryActive && !usesDevice
             ? settings.GameLibrarySummonCombo : GamepadButtons.None);
     }
 
@@ -197,9 +234,8 @@ public sealed partial class MainWindow
         var prior = KeyboardHook.CenterGuard.Begin(foreground, now);
         var conflict = KeyboardHook.CenterGuard.TrySuppress(foreground, now);
         DebugLog.Write($"[Claw 键] 左键触发 前台={foreground} 原厂面板={conflict} 卡包={_inGameLibrary && _shown}");
-        if (conflict && prior != 0 && !_shown && IsWindowVisibleForLaunch(prior) && !IsIconic(prior))
-            SetForegroundWindow(prior);
-        if (settings.GameLibraryEnabled && HandheldButtonService.IsMsiClawLeft(settings.EffectiveGameLibraryHandheldButton))
+        _preferredSummonSource = conflict && !_shown ? prior : 0;
+        if ((settings.GameLibraryEnabled || settings.XboxBigScreenMode) && HandheldButtonService.IsMsiClawLeft(settings.EffectiveGameLibraryHandheldButton))
             SummonGameLibrary();
         else if (HandheldButtonService.IsMsiClawLeft(settings.LauncherHandheldButton))
             SummonFromHotkey();
@@ -223,9 +259,8 @@ public sealed partial class MainWindow
         var foreground = GetForegroundWindow();
         var prior = KeyboardHook.ArmOemGuard(foreground, includeGameBar: true);
         DebugLog.Write($"[Claw 键] 右键触发 前台={foreground} 卡包={_inGameLibrary && _shown}");
-        if (prior != 0 && !_shown && IsWindowVisibleForLaunch(prior) && !IsIconic(prior))
-            SetForegroundWindow(prior);
-        if (settings.GameLibraryEnabled && HandheldButtonService.IsMsiClawRight(settings.EffectiveGameLibraryHandheldButton))
+        _preferredSummonSource = !_shown ? prior : 0;
+        if ((settings.GameLibraryEnabled || settings.XboxBigScreenMode) && HandheldButtonService.IsMsiClawRight(settings.EffectiveGameLibraryHandheldButton))
             SummonGameLibrary();
         else if (HandheldButtonService.IsMsiClawRight(settings.LauncherHandheldButton))
             SummonFromHotkey();
@@ -235,7 +270,11 @@ public sealed partial class MainWindow
     {
         if (!_shown || !_inGameLibrary || _clawButton is null ||
             !KeyboardHook.CenterGuard.TrySuppress(foreground, Environment.TickCount64)) return false;
-        if (GetForegroundWindow() == foreground) SetForegroundWindow(_hwnd);
+        if (GetForegroundWindow() == foreground)
+        {
+            BringToForeground(aggressive: true);
+            SyncPanelInput();
+        }
         return true;
     }
 
@@ -258,7 +297,7 @@ public sealed partial class MainWindow
 
     internal void SummonGameLibrary()
     {
-        if (_exiting || !SettingsService.Current.GameLibraryEnabled || IsCapturingNow()) return;
+        if (_exiting || (!SettingsService.Current.GameLibraryEnabled && !SettingsService.Current.XboxBigScreenMode) || IsCapturingNow()) return;
         // 跨通道 350ms 防抖：避免 HID / WMI / 键盘钩子同时到达时瞬间呼出又立刻收起
         var now = Environment.TickCount64;
         if (now - _lastLibrarySummonMs < 350) return;

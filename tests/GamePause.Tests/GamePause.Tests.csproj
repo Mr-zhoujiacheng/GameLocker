@@ -12,6 +12,8 @@
     <Compile Include="../../Services/GameFrameSession.cs" Link="GameFrameSession.cs" />
     <Compile Include="../../Services/ForegroundWatcherService.cs" Link="ForegroundWatcherService.cs" />
     <Compile Include="../../Services/OnlineGameDetector.cs" Link="OnlineGameDetector.cs" />
+    <Compile Include="../../Services/WindowFocusService.cs" Link="WindowFocusService.cs" />
+    <Compile Include="../../Services/ElevatedFocusAssist.cs" Link="ElevatedFocusAssist.cs" />
     <Compile Include="../../MainWindow.GamePause.cs" Link="MainWindow.GamePause.cs" />
   </ItemGroup>
 </Project>

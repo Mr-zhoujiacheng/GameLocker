@@ -171,8 +171,16 @@ internal sealed class SelectionGlow
         double topMargin = 8, double bottomMargin = 8, bool disableAnimation = true)
     {
         var viewport = scroll.ViewportHeight;
-        if (viewport <= 0 || target.ActualHeight <= 0) return;
-        var top = target.TransformToVisual(scroll).TransformPoint(new Point(0, 0)).Y;
+        if (viewport <= 0 || target.ActualHeight <= 0 || !target.IsLoaded || !scroll.IsLoaded) return;
+        double top;
+        try
+        {
+            top = target.TransformToVisual(scroll).TransformPoint(new Point(0, 0)).Y;
+        }
+        catch (Exception)
+        {
+            return;
+        }
         var delta = target.ActualHeight + topMargin + bottomMargin > viewport || top < topMargin
             ? top - topMargin
             : Math.Max(0, top + target.ActualHeight - viewport + bottomMargin);

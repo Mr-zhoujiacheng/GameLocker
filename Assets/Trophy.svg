@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 200 200">
+  <defs>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="0.25">
+      <stop stop-color="#ac591a"/>
+      <stop offset=".22" stop-color="#ffcf62"/>
+      <stop offset=".40" stop-color="#fff4af"/>
+      <stop offset=".60" stop-color="#e89a2b"/>
+      <stop offset=".82" stop-color="#ba6319"/>
+      <stop offset="1" stop-color="#ffdb7c"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#ffa034" stop-opacity=".52"/>
+      <stop offset="1" stop-color="#ffa034" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <circle cx="100" cy="100" r="100" fill="url(#glow)"/>
+  <g fill="none" stroke="#ffc963">
+    <circle cx="100" cy="100" r="76" stroke-opacity=".26"/>
+    <circle cx="100" cy="100" r="85" stroke-opacity=".22" stroke-dasharray="1 6" stroke-width="2"/>
+    <path d="M69 64H40Q42 98 75 106M131 64H160Q158 98 125 106" stroke="#a35418" stroke-width="10"/>
+    <path d="M69 62H40Q42 96 75 104M131 62H160Q158 96 125 104" stroke="#ffda73" stroke-width="6"/>
+  </g>
+  <path fill="url(#gold)" d="M94 111H106Q105 138 122 140V146H78V140Q95 138 94 111Z"/>
+  <path fill="url(#gold)" d="M58 51H142Q139 114 100 120Q61 114 58 51Z"/>
+  <path fill="#fff6c6" opacity=".56" d="M66 56H75Q75 94 91 110Q71 100 66 56Z"/>
+  <path fill="#8b3f11" opacity=".38" d="M111 56H132Q128 101 104 113Q115 96 111 56Z"/>
+  <rect x="54" y="46" width="92" height="10" rx="5" fill="url(#gold)"/>
+  <path stroke="#fff2b6" stroke-width="2" stroke-linecap="round" d="M59 47H141M80 141H120"/>
+  <path fill="#a65519" stroke="#ffeb9d" stroke-width="1.6" d="M100 64L106 76L119 78L109 88L112 101L100 94L88 101L91 88L81 78L94 76Z"/>
+  <path fill="#291f28" stroke="#fbb549" stroke-width="2" d="M78 147H122L129 163H71Z"/>
+  <rect x="88" y="151" width="24" height="7" rx="2" fill="url(#gold)"/>
+  <g fill="#edb753">
+    <path d="M68 155Q47 156 38 141Q58 143 68 155M50 139Q31 137 25 121Q43 127 50 139M37 120Q19 114 19 98Q33 106 37 120M58 144Q44 134 49 119Q61 129 58 144M43 127Q32 117 37 104Q47 115 43 127"/>
+    <path d="M132 155Q153 156 162 141Q142 143 132 155M150 139Q169 137 175 121Q157 127 150 139M163 120Q181 114 181 98Q167 106 163 120M142 144Q156 134 151 119Q139 129 142 144M157 127Q168 117 163 104Q153 115 157 127"/>
+  </g>
+  <path fill="#fff1b6" d="M58 26L60 36L69 38L60 40L58 50L56 40L47 38L56 36ZM153 23L155 31L162 33L155 35L153 43L151 35L144 33L151 31ZM169 79L171 86L178 88L171 90L169 97L167 90L160 88L167 86Z"/>
+</svg>

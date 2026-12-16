@@ -168,8 +168,8 @@
                     </Grid>
                 </Button>
 
-                <!-- 启动全屏 -->
-                <Button x:Name="StartFullscreenRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick" Background="{StaticResource LauncherPageCard}">
+                <!-- 开启 XBOX 大屏幕模式 -->
+                <Button x:Name="XboxBigScreenRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick" Background="{StaticResource LauncherPageCard}">
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
@@ -180,17 +180,17 @@
                         <Border Width="3" Height="40" Background="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center"/>
                         <Border Grid.Column="1" Width="34" Height="34" Background="{StaticResource LauncherPageAccentTint}"
                                 BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE740;" FontSize="16"/>
+                            <FontIcon Glyph="&#xE7FC;" FontSize="16"/>
                         </Border>
                         <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="启动全屏" FontSize="15" FontWeight="SemiBold"/>
-                            <TextBlock Text="运行时直接进入全屏模式而非侧边栏" FontSize="11.5"
-                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="开启 XBOX 大屏幕模式" FontSize="15" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="XboxBigScreenHint" Text="开启 PS5 风格游戏库与卡片大屏主页，并注册为 Xbox 全屏模式开机启动项" FontSize="11.5"
+                                       Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
                         </StackPanel>
-                        <ToggleSwitch x:Name="StartFullscreenToggle" Grid.Column="3" Style="{StaticResource CleanToggleStyle}"
+                        <ToggleSwitch x:Name="XboxBigScreenToggle" Grid.Column="3" Style="{StaticResource CleanToggleStyle}"
                                       IsHitTestVisible="False" VerticalAlignment="Center"
                                       OnContent="" OffContent=""
-                                      Toggled="OnToggleChanged"/>
+                                      Toggled="OnXboxBigScreenChanged"/>
                     </Grid>
                 </Button>
 

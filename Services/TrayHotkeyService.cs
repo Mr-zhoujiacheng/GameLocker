@@ -22,7 +22,7 @@ public sealed class TrayHotkeyService : IDisposable
     private const uint MOD_ALT = 0x0001, MOD_CONTROL = 0x0002;
     private const uint VK_G = 0x47;
     private const int HOTKEY_ID = 0x1;
-    private const int IDM_SHOW = 0x2001, IDM_EXIT = 0x2002, IDM_GAMEPAD_HELP = 0x2003;
+    private const int IDM_SHOW = 0x2001, IDM_EXIT = 0x2002, IDM_GAMEPAD_HELP = 0x2003, IDM_XBOX_BIG_SCREEN = 0x2004;
     private const uint TPM_RETURNCMD = 0x0100;
     private const int NIM_ADD = 0x00, NIM_DELETE = 0x0002, NIM_MODIFY = 0x01;
     private const int NIF_MESSAGE = 0x01, NIF_ICON = 0x02, NIF_TIP = 0x04;
@@ -43,12 +43,14 @@ public sealed class TrayHotkeyService : IDisposable
     /// <summary>托盘菜单选择退出</summary>
     public event Action? ExitRequested;
     public event Action? GamepadHelpRequested;
+    public event Action? XboxBigScreenRequested;
 
-    public TrayHotkeyService(Action showRequested, Action exitRequested, Action gamepadHelpRequested)
+    public TrayHotkeyService(Action showRequested, Action exitRequested, Action gamepadHelpRequested, Action? xboxBigScreenRequested = null)
     {
         ShowRequested += showRequested;
         ExitRequested += exitRequested;
         GamepadHelpRequested += gamepadHelpRequested;
+        if (xboxBigScreenRequested is not null) XboxBigScreenRequested += xboxBigScreenRequested;
         _wndProc = WndProc;
         _thread = new Thread(Run) { IsBackground = true, Name = "TrayHotkey" };
         _thread.Start();
@@ -127,6 +129,7 @@ public sealed class TrayHotkeyService : IDisposable
             case WM_COMMAND:
                 var id = (wParam.ToInt32() & 0xFFFF);
                 if (id == IDM_SHOW) ShowRequested?.Invoke();
+                else if (id == IDM_XBOX_BIG_SCREEN) XboxBigScreenRequested?.Invoke();
                 else if (id == IDM_EXIT) ExitRequested?.Invoke();
                 else if (id == IDM_GAMEPAD_HELP) GamepadHelpRequested?.Invoke();
                 return 0;
@@ -144,6 +147,7 @@ public sealed class TrayHotkeyService : IDisposable
     {
         var hMenu = CreatePopupMenu();
         AppendMenu(hMenu, MF_STRING, IDM_SHOW, "显示启动器");
+        AppendMenu(hMenu, MF_STRING, IDM_XBOX_BIG_SCREEN, "XBOX 大屏幕模式");
         AppendMenu(hMenu, MF_STRING, IDM_GAMEPAD_HELP, "手柄帮助");
         AppendMenu(hMenu, MF_SEPARATOR, 0, null);
         AppendMenu(hMenu, MF_STRING, IDM_EXIT, "退出");
@@ -155,6 +159,7 @@ public sealed class TrayHotkeyService : IDisposable
         DestroyMenu(hMenu);
 
         if (cmd == IDM_SHOW) ShowRequested?.Invoke();
+        else if (cmd == IDM_XBOX_BIG_SCREEN) XboxBigScreenRequested?.Invoke();
         else if (cmd == IDM_EXIT) ExitRequested?.Invoke();
         else if (cmd == IDM_GAMEPAD_HELP) GamepadHelpRequested?.Invoke();
     }

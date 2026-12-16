@@ -472,6 +472,7 @@ internal static class CpuPowerService
             if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out uint serverPid))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
             if (serverPid != (uint)parentPid) throw new IOException("CPU 功耗管道不属于父进程");
+            using var focusAssist = ElevatedFocusAssist.StartServer(parentPid);
             reader = CreateReader(pipe);
             writer = pipe;
             backend = new CpuPowerBackend(installAmdDriverIfMissing: true, cancellationToken: lifetime.Token);

@@ -14,5 +14,9 @@
     <Compile Include="../../Services/HandheldButtonService.cs" Link="HandheldButtonService.cs" />
     <Compile Include="../../Services/HandheldOemGuard.cs" Link="HandheldOemGuard.cs" />
     <Compile Include="../../Services/GameBarSuppression.cs" Link="GameBarSuppression.cs" />
+    <Compile Include="../../Services/WindowFocusService.cs" Link="WindowFocusService.cs" />
+    <Compile Include="../../Services/ElevatedFocusAssist.cs" Link="ElevatedFocusAssist.cs" />
+    <Compile Include="../../Services/GamepadBrandProfiles.cs" Link="GamepadBrandProfiles.cs" />
+    <Compile Include="../../Services/BackButtonInputService.cs" Link="BackButtonInputService.cs" />
   </ItemGroup>
 </Project>

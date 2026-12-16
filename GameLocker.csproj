@@ -13,7 +13,7 @@
     <EnableMsixTooling>false</EnableMsixTooling>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>GameLocker</AssemblyName>
-    <Version>3.8.0</Version>
+    <Version>3.8.1</Version>
     <ApplicationIcon>Assets\GameLocker.ico</ApplicationIcon>
     <NoWarn>$(NoWarn);CA1416</NoWarn>
     <!-- dotnet CLI 构建时指向 VS BuildTools 的 AppxPackage 任务目录（生成 PRI 所需） -->
@@ -42,6 +42,8 @@
   <ItemGroup>
     <!-- 运行时加载托盘/窗口图标所需 -->
     <Content Include="Assets\GameLocker.ico" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Xbox 全屏体验（FSE）稀疏 MSIX 主页应用自定义能力描述符 -->
+    <Content Include="GameLocker.gamingHome.sccd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- 关于页展示的软件图标（ms-appx:///Assets/GameLocker-256.png） -->
     <Content Include="Assets\GameLocker-256.png" CopyToOutputDirectory="PreserveNewest" />
     <!-- 小黄鸭（OptiScaler）：编辑页下拉里的引擎图标 -->
@@ -49,8 +51,9 @@
     <!-- 小黄鸭（LSFG）：编辑页「插帧引擎」下拉里与 OptiScaler 图标同一风格 -->
     <Content Include="Assets\LosslessScaling.svg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\GameLibraryPlatforms\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <!-- 手柄映射编辑器的手柄底图（ms-appx:///Assets/gamepad-base.png） -->
-    <Content Include="Assets\gamepad-base.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Trophy.svg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- 手柄映射编辑器的手柄底图（PC 通用 + 各掌机品牌线稿） -->
+    <Content Include="Assets\gamepad-*.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- 像素街机主题字体（Fusion Pixel，OFL 授权，许可文本随字体一起分发） -->
     <Content Include="Assets\Fonts\*.ttf" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\Fonts\OFL-fusion-pixel.txt" CopyToOutputDirectory="PreserveNewest" />

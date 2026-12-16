@@ -47,6 +47,7 @@ internal sealed class XboxBigScreenHomeWindow : Window
 
     internal nint Hwnd => _hwnd;
     internal bool IsClosed => _closing;
+    internal bool IsHomePage => _frame.Content is XboxBigScreenPage;
     internal bool IsWindowForeground => !_closing && _hwnd != IntPtr.Zero && WindowFocusService.IsWindowForeground(_hwnd);
     internal Guid? SelectedGameId => (_frame.Content as XboxBigScreenPage)?.SelectedGameId;
 

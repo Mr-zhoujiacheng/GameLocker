@@ -69,8 +69,22 @@ public sealed partial class MainWindow
         return true;
     }
 
+    // 大屏窗口在游戏中仍会驻留。原厂面板抢焦点时，专用键也要检查按下前的窗口。
+    private bool BlockLibraryOnXboxHome()
+    {
+        if (_xboxHomeWindow is not { IsClosed: false, IsHomePage: true } home) return false;
+        if (!home.IsWindowForeground && (_preferredSummonSource == 0 || _preferredSummonSource != home.Hwnd))
+            return false;
+        _preferredSummonSource = 0;
+        return true;
+    }
+
     private bool PreparePanelInput(SummonPage page)
     {
+        // 边缘滑入和恢复上次页面也会直接走这里，必须在查找暂停目标和切换页面前拦截。
+        if ((page == SummonPage.Library || (page == SummonPage.Current && _inGameLibrary))
+            && BlockLibraryOnXboxHome()) return false;
+
         // 卡包导航、窗口重排都可能抢先改变前台。卡片选择和暂停必须使用呼出前的同一个窗口。
         var preferredSource = _preferredSummonSource;
         _preferredSummonSource = 0;

@@ -396,20 +396,4 @@ public sealed partial class MainWindow
         if (LauncherFrame.Content is not SettingsPage)
             LauncherFrame.Navigate(typeof(SettingsPage));
     }
-
-    /// <summary>从全屏大屏主页唤出左侧原生卡包（自动排除详情卡片，直接展示当前选中游戏的其他功能卡片）。</summary>
-    internal void SummonGameLibraryForBigScreen(Guid? gameId = null)
-    {
-        if (_exiting) return;
-        ShowFromTray(SummonPage.Library);
-        var targetId = gameId ?? XboxBigScreenSelectedGameId;
-        if (targetId is { } id)
-        {
-            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
-            {
-                if (GameLibraryFrame.Content is GameLibraryPage lib)
-                    lib.OpenGameById(id);
-            });
-        }
-    }
 }

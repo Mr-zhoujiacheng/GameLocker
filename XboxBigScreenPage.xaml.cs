@@ -27,7 +27,7 @@ namespace GameLocker;
 /// - 全出血动态游戏壁纸 + 预告视频背景；
 /// - 上方一排横向游戏封面卡片；
 /// - 下方专注呈现选中游戏的完整详情页面（简介、奖杯成就、最新资讯、游戏截图）；
-/// - 左侧由原生卡包（GameLibraryPage）贴左滑出显示其他卡片（自动去掉详情卡片）；
+/// - 大屏主页在前台时不呼出游戏卡包，切到游戏或其他窗口后可正常呼出；
 /// - 右侧由原生软件主页（MainPage）固定靠右停靠滑出，不改变样式也不叠额外控件。
 /// </summary>
 public sealed partial class XboxBigScreenPage : Page

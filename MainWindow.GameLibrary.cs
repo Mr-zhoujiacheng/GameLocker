@@ -332,6 +332,8 @@ public sealed partial class MainWindow
     internal void SummonGameLibrary()
     {
         if (_exiting || (!SettingsService.Current.GameLibraryEnabled && !SettingsService.Current.XboxBigScreenMode) || IsCapturingNow()) return;
+        // 大屏上按下的快捷键不占用进入游戏后的首次呼出。
+        if (BlockLibraryOnXboxHome()) return;
         // 跨通道 350ms 防抖：避免 HID / WMI / 键盘钩子同时到达时瞬间呼出又立刻收起
         var now = Environment.TickCount64;
         if (now - _lastLibrarySummonMs < 350) return;

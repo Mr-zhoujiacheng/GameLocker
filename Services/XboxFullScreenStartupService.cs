@@ -50,7 +50,8 @@ internal static class XboxFullScreenStartupService
         bool PackageRegistered,
         bool EnteredFse,
         string? Aumid,
-        string Message);
+        string Message,
+        bool OpenOnce = false);
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -425,19 +426,63 @@ internal static class XboxFullScreenStartupService
 
     // ---- 4. 稀疏 MSIX 主页应用注册（出现在 Windows 设置 → 游戏 → 全屏体验 → 选择主页应用） ----
 
-    internal static string? FindRegisteredHomeAumid()
+    internal static (string Aumid, string Directory)? FindReusableHome(string executablePath)
     {
         try
         {
             var pm = new PackageManager();
-            foreach (var pkg in pm.FindPackagesForUser(""))
+            foreach (var pkg in pm.FindPackagesForUser("", PackageIdentityName, PackagePublisher))
             {
-                if (string.Equals(pkg.Id.Name, PackageIdentityName, StringComparison.OrdinalIgnoreCase))
-                    return $"{pkg.Id.FamilyName}!{ApplicationId}";
+                if (!pkg.Status.VerifyIsOK()) continue;
+                var dir = pkg.InstalledPath;
+                var external = Path.TrimEndingDirectorySeparator(dir).Equals(PackageStagingDir, StringComparison.OrdinalIgnoreCase)
+                    ? pkg.EffectiveExternalPath : null;
+                if (MatchesHomeManifest(executablePath, dir, external))
+                    return ($"{pkg.Id.FamilyName}!{ApplicationId}", dir);
             }
         }
-        catch { }
+        catch (Exception ex) { DebugLog.Write($"[Xbox FSE] 查询主页包失败 0x{ex.HResult:X8} {ex.Message}"); }
         return null;
+    }
+
+    internal static bool MatchesHomeManifest(string executablePath, string directory, string? external)
+    {
+        var manifest = Path.Combine(directory, "AppxManifest.xml");
+        if (!File.Exists(manifest) || !File.Exists(executablePath)) return false;
+        var root = XDocument.Load(manifest).Root;
+        if (root is null) return false;
+        XNamespace ns = "http://schemas.microsoft.com/appx/manifest/foundation/windows10";
+        XNamespace uap10 = "http://schemas.microsoft.com/appx/manifest/uap/windows10/10";
+        XNamespace uap3 = "http://schemas.microsoft.com/appx/manifest/uap/windows10/3";
+        var identity = root.Element(ns + "Identity");
+        if ((string?)identity?.Attribute("Name") != PackageIdentityName ||
+            (string?)identity?.Attribute("Publisher") != PackagePublisher) return false;
+        var usesExternal = (string?)root.Element(ns + "Properties")?.Element(uap10 + "AllowExternalContent") == "true";
+        if (usesExternal != !string.IsNullOrWhiteSpace(external)) return false;
+        var app = root.Element(ns + "Applications")?.Elements(ns + "Application")
+            .FirstOrDefault(a => (string?)a.Attribute("Id") == ApplicationId);
+        if (app is null || (string?)app.Attribute(uap10 + "Parameters") != Argument ||
+            !app.Descendants(uap3 + "AppExtension").Any(e => (string?)e.Attribute("Name") == "windows.gamingApp"))
+            return false;
+        var exe = (string?)app.Attribute("Executable");
+        return string.Equals(exe, Path.GetFileName(executablePath), StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Path.GetFullPath(Path.Combine(usesExternal ? external! : directory, exe!)),
+                Path.GetFullPath(executablePath), StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal readonly record struct HomeRegistration(string? Aumid, string? Error = null, int HResult = 0)
+    {
+        // AppX 有时把 0x800701C0 包在 0x80073CF6 的错误描述中。
+        internal bool ProfilePathBlocked => HResult == unchecked((int)0x800701C0) ||
+            Error?.Contains("0x800701C0", StringComparison.OrdinalIgnoreCase) == true;
+
+        internal RegistrationResult? CheckStartup(Func<bool> hasLogonTask)
+        {
+            if (!string.IsNullOrWhiteSpace(Aumid)) return null;
+            if (!ProfilePathBlocked) return new(false, false, false, null, Error ?? "无法核实 Xbox 全屏主页的注册路径。");
+            if (hasLogonTask()) return null;
+            return new(false, false, false, null, "Windows 未能注册主页（0x800701C0），本次仅打开全屏游戏库。", OpenOnce: true);
+        }
     }
 
     internal static bool IsRegisteredAsGamingHomeApp()
@@ -472,13 +517,12 @@ internal static class XboxFullScreenStartupService
                         return new(false, false, false, null, dev.Message);
                 }
 
-                // 2) 生成稀疏 AppxManifest.xml + resources.pri + .sccd 并注册为 Windows 11 Gaming Home App
-                var (regOk, aumid, regErr) = await RegisterSparseHomePackageAsync(executablePath);
-                if (!regOk || string.IsNullOrWhiteSpace(aumid))
-                    return new(false, false, false, null, regErr ?? "注册 Xbox 全屏主页应用失败");
+                // 2) 优先复用现有主页包。仅对 AppContainer 路径错误使用已有的登录任务。
+                var registration = await RegisterSparseHomePackageAsync(executablePath);
+                if (registration.CheckStartup(HasLogonTask) is { } failure) return failure;
 
                 // 3) 写入系统 GamingConfiguration：设为主页应用 + 开启启动时进入全屏体验 + 桌面切换器显示
-                ApplyGamingConfigurationRegistry(enable: true, aumid);
+                ApplyGamingConfigurationRegistry(enable: true);
 
                 // 4) 调用原生 SetGamingFullScreenExperience(true) 真正切入 Windows 11 Xbox 全屏模式
                 var enteredFse = false;
@@ -490,10 +534,12 @@ internal static class XboxFullScreenStartupService
                         DebugLog.Write($"[Xbox FSE] 立即切入系统 FSE 失败 hr=0x{hr:X8}");
                 }
 
+                if (registration.ProfilePathBlocked)
+                    return new(true, false, enteredFse, null, "Windows 未能注册主页（0x800701C0），已改用登录任务启动全屏游戏库。");
                 var msg = enteredFse
                     ? "已注册为 Xbox 全屏体验启动项，并已切入系统级 Xbox 全屏模式"
                     : "已注册为 Windows「Xbox 全屏体验」开机启动项";
-                return new(true, true, enteredFse, aumid, msg);
+                return new(true, true, enteredFse, registration.Aumid, msg);
             }
             else
             {
@@ -501,7 +547,7 @@ internal static class XboxFullScreenStartupService
                 if (switchOsPostureNow && IsSystemFseActive() && CanSetSystemFse())
                     TrySetSystemFse(false);
 
-                ApplyGamingConfigurationRegistry(enable: false, aumid: null);
+                ApplyGamingConfigurationRegistry(enable: false);
                 await UnregisterSparseHomePackageAsync();
                 TryDeleteLogonTask();
 
@@ -525,8 +571,7 @@ internal static class XboxFullScreenStartupService
             return;
         try
         {
-            var aumid = FindRegisteredHomeAumid();
-            ApplyGamingConfigurationRegistry(enable: true, aumid);
+            ApplyGamingConfigurationRegistry(enable: true);
         }
         catch (Exception ex)
         {
@@ -534,11 +579,18 @@ internal static class XboxFullScreenStartupService
         }
     }
 
-    private static async Task<(bool Ok, string? Aumid, string? Error)> RegisterSparseHomePackageAsync(string executablePath)
+    private static async Task<HomeRegistration> RegisterSparseHomePackageAsync(string executablePath)
     {
         var appDir = Path.GetDirectoryName(executablePath)
             ?? throw new InvalidOperationException("无法确定安装目录");
         var exeName = Path.GetFileName(executablePath);
+        if (FindReusableHome(executablePath) is { } existing)
+        {
+            // 安装程序升级时会移除旧 resources.pri，即使复用注册也要补齐新资源。
+            CopyPriIfPresent(appDir, existing.Directory);
+            DebugLog.Write($"[Xbox FSE] 复用已注册主页包 {existing.Aumid}");
+            return new(existing.Aumid);
+        }
 
         // 优先直接在程序根目录生成 AppxManifest.xml + resources.pri（保证打包启动时 ms-appx:/// 能直接命中全部 XAML/PRI 资源）；
         // 若程序目录受只读权限保护（如 Program Files），回退到 LocalAppData 暂存目录 + ExternalLocation。
@@ -566,9 +618,7 @@ internal static class XboxFullScreenStartupService
 
         var pm = new PackageManager();
 
-        // 若此前已注册过旧路径，先移除避免冲突
-        await UnregisterSparseHomePackageAsync();
-
+        // 直接交由 Windows 注册或更新，避免先卸载触发 AppContainer 配置文件删除。
         var options = new RegisterPackageOptions
         {
             ExternalLocationUri = useAppDirDirectly ? null : new Uri(appDir + Path.DirectorySeparatorChar),
@@ -578,19 +628,30 @@ internal static class XboxFullScreenStartupService
             ForceUpdateFromAnyVersion = true
         };
 
-        var result = await pm.RegisterPackageByUriAsync(new Uri(manifestPath), options);
-        if (!result.IsRegistered)
+        try
         {
-            var errMsg = !string.IsNullOrWhiteSpace(result.ErrorText)
-                ? result.ErrorText
-                : $"RegisterPackageByUriAsync 失败 (hr=0x{result.ExtendedErrorCode?.HResult ?? 0:X8})";
-            DebugLog.Write("[Xbox FSE] 稀疏包注册失败：" + errMsg);
-            return (false, null, "注册 Xbox 全屏主页应用失败：" + errMsg);
+            var result = await pm.RegisterPackageByUriAsync(new Uri(manifestPath), options);
+            if (!result.IsRegistered)
+                return RegistrationFailure(executablePath, result.ExtendedErrorCode?.HResult ?? 0, result.ErrorText);
         }
-
-        var aumid = FindRegisteredHomeAumid();
+        catch (Exception ex)
+        {
+            return RegistrationFailure(executablePath, ex.HResult, ex.Message);
+        }
+        var aumid = FindReusableHome(executablePath)?.Aumid;
+        if (aumid == null) return new(null, "无法核实 Xbox 全屏主页的注册路径。");
         DebugLog.Write($"[Xbox FSE] 已成功注册系统级 Gaming Home 应用：{aumid}");
-        return (true, aumid, null);
+        return new(aumid);
+    }
+
+    private static HomeRegistration RegistrationFailure(string executablePath, int hr, string? message)
+    {
+        DebugLog.Write($"[Xbox FSE] 主页注册失败 0x{hr:X8} {message}");
+        if (FindReusableHome(executablePath) is { } existing) return new(existing.Aumid);
+        var failure = new HomeRegistration(null, $"注册 Xbox 全屏主页应用失败（0x{hr:X8}）{message}", hr);
+        if (failure.ProfilePathBlocked)
+            DebugLog.Write("[Xbox FSE] Windows 阻止访问 AppContainer 配置路径，改用兼容启动。");
+        return failure;
     }
 
     private static bool TryPrepareInAppDir(string appDir, string exeName, out string manifestPath)
@@ -644,8 +705,8 @@ internal static class XboxFullScreenStartupService
         try
         {
             var pm = new PackageManager();
-            var existing = pm.FindPackagesForUser("")
-                .Where(p => string.Equals(p.Id.Name, PackageIdentityName, StringComparison.OrdinalIgnoreCase))
+            var existing = pm.FindPackagesForUser("", PackageIdentityName, PackagePublisher)
+                .Where(p => p.IsDevelopmentMode)
                 .ToList();
             foreach (var pkg in existing)
             {
@@ -659,7 +720,7 @@ internal static class XboxFullScreenStartupService
         }
     }
 
-    private static void WriteSparseAppxManifest(string manifestPath, string exeName, string logoRelativePath, bool allowExternalContent)
+    internal static void WriteSparseAppxManifest(string manifestPath, string exeName, string logoRelativePath, bool allowExternalContent)
     {
         XNamespace ns = "http://schemas.microsoft.com/appx/manifest/foundation/windows10";
         XNamespace uap = "http://schemas.microsoft.com/appx/manifest/uap/windows10";
@@ -692,7 +753,7 @@ internal static class XboxFullScreenStartupService
                 new XElement(ns + "Identity",
                     new XAttribute("Name", PackageIdentityName),
                     new XAttribute("Publisher", PackagePublisher),
-                    new XAttribute("Version", "3.8.0.0"),
+                    new XAttribute("Version", typeof(XboxFullScreenStartupService).Assembly.GetName().Version!.ToString(4)),
                     new XAttribute("ProcessorArchitecture", "x64")),
 
                 properties,
@@ -779,7 +840,7 @@ internal static class XboxFullScreenStartupService
         bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
     }
 
-    private static void ApplyGamingConfigurationRegistry(bool enable, string? aumid)
+    private static void ApplyGamingConfigurationRegistry(bool enable)
     {
         using var key = Registry.CurrentUser.CreateSubKey(GamingConfigKey, writable: true);
         if (key is null) return;

@@ -57,6 +57,7 @@ public sealed partial class GameLibraryPage : Page
     private ContentDialog? _dialog;
     internal bool HasOpenDialog => _dialog is not null;
     internal bool IsDialogHostOnly { get; set; }
+    internal event Action? HostedDialogClosed;
     private Window? _externalHostWindow;
     private Action<string?>? _externalStatus;
     private Action? _externalLibraryChanged;
@@ -147,7 +148,7 @@ public sealed partial class GameLibraryPage : Page
             : LaunchService.MatchUniqueLibraryGame(_games, foregroundWindow);
         if (running is null)
         {
-            // XBOX 大屏幕模式下未进游戏时唤出左侧卡包：直接打开大屏当前选中游戏的其他功能卡片（不含详情卡）
+            // 全屏模式下没有匹配到前台游戏时，沿用大屏当前选中的游戏。
             if (SettingsService.Current.XboxBigScreenMode
                 && App.Main?.XboxBigScreenSelectedGameId is { } selectedBigScreenId
                 && _games.Find(game => game.Id == selectedBigScreenId) is { } selectedBigScreenGame)
@@ -3915,6 +3916,7 @@ public sealed partial class GameLibraryPage : Page
             CleanupDialogGamepad(dialog);
             _dialogOverrideResult = null;
             _dialog = null;
+            if (IsDialogHostOnly) HostedDialogClosed?.Invoke();
             if (!IsDialogHostOnly)
             {
                 if (_game is not null && _detailCursor is { IsLoaded: true } cursor)

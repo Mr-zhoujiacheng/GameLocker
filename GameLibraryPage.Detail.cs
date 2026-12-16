@@ -136,15 +136,8 @@ public sealed partial class GameLibraryPage
     /// <summary>按当前卡包配置同步详情页导航卡片；配置未变时不重建控件。</summary>
     private void SyncDetailSections()
     {
+        // 大屏主页在前台时已拦截卡包呼出，游戏内仍按用户配置展示完整卡包。
         var activeCards = GameLibraryCardCatalog.ResolveActiveCards(SettingsService.Current.GameLibraryCardPack);
-        // XBOX 大屏幕模式下方已直接显示详情页：左侧卡包去掉「详情 (Overview)」卡片，仅展示其他功能卡片
-        if (SettingsService.Current.XboxBigScreenMode)
-        {
-            var filtered = activeCards
-                .Where(c => !string.Equals(c.Id, GameLibraryCardIds.Overview, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            if (filtered.Count > 0) activeCards = filtered;
-        }
         var unchanged = _detailSections.Length == activeCards.Count;
         if (unchanged)
         {

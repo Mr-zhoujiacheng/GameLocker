@@ -25,18 +25,22 @@ public sealed partial class XboxBigScreenPage
     private int _row1FocusIndex;
     private int _row2FocusIndex;
     private int _row3FocusIndex;
+    private Task? _overviewWork;
+    private int _newsImageLoads;
 
     private void CancelOverviewLoads()
     {
         _overviewLoadCts?.Cancel();
         _overviewLoadCts?.Dispose();
         _overviewLoadCts = null;
+        _overviewWork = null;
     }
 
     // ---- 三排 PS5 详情流：第一排左详情右成就 | 第二排横滑游戏新闻 | 第三排横滑官方壁纸+截图相册 ----
 
     private void RenderBottomDetailOverview(GameLibraryEntry game)
     {
+        if (!_pageActive) { _pendingDetailGame = game; return; }
         _detailRebuildTimer?.Stop();
         _pendingDetailGame = null;
         DetailShelfStage.Opacity = 1;
@@ -104,7 +108,7 @@ public sealed partial class XboxBigScreenPage
 
         UpdateDetailRowsFocusVisuals(scrollIntoView: false);
 
-        _ = LoadOverviewAsyncData(
+        _overviewWork = LoadOverviewAsyncData(
             game,
             trophyBtn,
             coverBmp,
@@ -486,6 +490,7 @@ public sealed partial class XboxBigScreenPage
 
     private async Task LoadNewsImageAsync(Uri uri, BitmapImage image, CancellationToken token)
     {
+        ++_newsImageLoads;
         try
         {
             var bytes = await NewsImageClient.GetByteArrayAsync(uri, token);
@@ -501,6 +506,7 @@ public sealed partial class XboxBigScreenPage
         {
             DebugLog.Write($"[游戏新闻] 配图加载失败：{error.Message}");
         }
+        finally { --_newsImageLoads; }
     }
 
     private Grid BuildNewsPosterCard(GameNewsItem news, BitmapImage? art)
@@ -716,7 +722,7 @@ public sealed partial class XboxBigScreenPage
         Action<Action> updateTrophyAction)
     {
         // 1. 安装体积
-        _ = Task.Run(async () =>
+        var sizeTask = Task.Run(async () =>
         {
             try
             {
@@ -732,9 +738,10 @@ public sealed partial class XboxBigScreenPage
         }, token);
 
         // 2. 第一排右列：平台奖杯与成就图标墙
+        var trophiesTask = Task.CompletedTask;
         if (game.IsPlatformGame)
         {
-            _ = Task.Run(async () =>
+            trophiesTask = Task.Run(async () =>
             {
                 try
                 {
@@ -758,7 +765,7 @@ public sealed partial class XboxBigScreenPage
         }
 
         // 3. 第二排：游戏新闻（横滑卡片流）
-        _ = Task.Run(async () =>
+        var newsTask = Task.Run(async () =>
         {
             try
             {
@@ -801,7 +808,7 @@ public sealed partial class XboxBigScreenPage
         }, token);
 
         // 4. 第三排：官方壁纸（第一个） + 本地截图相册（紧跟在后，左右滑动）
-        _ = Task.Run(async () =>
+        var mediaTask = Task.Run(async () =>
         {
             try
             {
@@ -843,7 +850,8 @@ public sealed partial class XboxBigScreenPage
             catch { }
         }, token);
 
-        await Task.CompletedTask;
+        try { await Task.WhenAll(sizeTask, trophiesTask, newsTask, mediaTask); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
     // ---- 三排详情流焦点视觉、卡片抬起与纵/横平滑滚屏 ----

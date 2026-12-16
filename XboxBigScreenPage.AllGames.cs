@@ -1028,7 +1028,7 @@ public sealed partial class XboxBigScreenPage
 
     private void UpdateAllGamesBackdrop(bool immediate = false)
     {
-        if (!_allGamesOpen) return;
+        if (!_pageActive || !_allGamesOpen) return;
         if (immediate)
         {
             _allGamesBackdropTimer?.Stop();
@@ -1041,7 +1041,7 @@ public sealed partial class XboxBigScreenPage
 
     private void ApplyAllGamesBackdropNow()
     {
-        if (!_allGamesOpen) return;
+        if (!_pageActive || !_allGamesOpen) return;
         var focusedGame = _allGamesFocusIndex >= 0 && _allGamesFocusIndex < _allGamesCards.Count
             ? _allGamesCards[_allGamesFocusIndex].Game
             : null;

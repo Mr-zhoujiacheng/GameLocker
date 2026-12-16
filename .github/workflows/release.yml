@@ -9,7 +9,7 @@ on:
       release_tag:
         description: Release tag to publish
         required: true
-        default: v3.8.4
+        default: v3.8.5
         type: string
 
 permissions:
@@ -64,6 +64,8 @@ jobs:
       - name: Run tests
         shell: pwsh
         run: |
+          dotnet run --project tests/XboxHome.Tests/XboxHome.Tests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet run --project tests/SaveRestore.Tests/SaveRestore.Tests.csproj -c Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet run --project tests/DockTouch.Tests/DockTouch.Tests.csproj -c Release

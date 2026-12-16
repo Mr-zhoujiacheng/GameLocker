@@ -274,20 +274,8 @@ internal static class GameLibrarySessions
         _playtimeBusy = true;
         try
         {
-            var runningIds = await Task.Run(() =>
-            {
-                var set = new HashSet<Guid>();
-                foreach (var game in probeSnapshot)
-                {
-                    try
-                    {
-                        if (LaunchService.IsLibraryGameRunning(game))
-                            set.Add(game.Id);
-                    }
-                    catch { }
-                }
-                return set;
-            });
+            // 后台仍需统计时长和检测游戏退出。共用本轮快照，真正备份前仍实时复查。
+            var runningIds = await Task.Run(() => LaunchService.ScanRunningLibraryGames(probeSnapshot, static () => false));
 
             var now = DateTimeOffset.UtcNow;
             var toFlush = new List<Guid>();

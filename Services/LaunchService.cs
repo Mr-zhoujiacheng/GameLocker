@@ -401,7 +401,59 @@ public static class LaunchService
     internal static bool IsLibraryGameRunning(GameLibraryEntry game) =>
         FindRunningLibraryGamePids(game).Count > 0;
 
-    internal static HashSet<int> FindRunningLibraryGamePids(GameLibraryEntry game)
+    // 仅供同一轮状态查询复用。结束游戏、存档等操作仍用调用时的实时进程身份。
+    private sealed class LibraryScan : IDisposable
+    {
+        private readonly Dictionary<int, ProcessIdentity?> _identities = [];
+        private Process[]? _processes;
+        internal Process[] Processes => _processes ??= Process.GetProcesses();
+        internal readonly List<(nint Handle, ProcessIdentity Identity)> Windows = [];
+
+        internal LibraryScan()
+        {
+            foreach (var window in AppWindows.Enumerate())
+                if (ReadLibraryWindowIdentity(window.Handle) is { } actual)
+                    Windows.Add((window.Handle, actual));
+        }
+
+        internal ProcessIdentity? Identity(int pid)
+        {
+            if (!_identities.TryGetValue(pid, out var actual))
+                _identities[pid] = actual = ReadIdentity(pid);
+            return actual;
+        }
+
+        public void Dispose()
+        {
+            if (_processes != null)
+                foreach (var process in _processes) process.Dispose();
+        }
+    }
+
+    internal static HashSet<Guid> ScanRunningLibraryGames(IReadOnlyList<GameLibraryEntry> games, Func<bool> cancelled)
+    {
+        var active = new HashSet<Guid>();
+        if (games.Count == 0 || cancelled()) return active;
+        using var scan = new LibraryScan();
+        foreach (var game in games)
+        {
+            if (cancelled()) break;
+            try
+            {
+                if (FindRunningLibraryGamePids(game, scan).Count != 0) active.Add(game.Id);
+            }
+            catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException)
+            {
+                DebugLog.Write($"[游戏库] 跳过无法读取的游戏 {game.Id} {e.GetType().Name}");
+            }
+        }
+        return active;
+    }
+
+    internal static HashSet<int> FindRunningLibraryGamePids(GameLibraryEntry game) =>
+        FindRunningLibraryGamePids(game, null);
+
+    private static HashSet<int> FindRunningLibraryGamePids(GameLibraryEntry game, LibraryScan? scan)
     {
         var pids = new HashSet<int>();
         var key = "game-library:" + game.Id.ToString("N");
@@ -416,10 +468,21 @@ public static class LaunchService
             }
         }
 
-        foreach (var window in AppWindows.Enumerate())
+        if (scan != null)
         {
-            if (MatchesLibraryGame(game, window.Handle))
+            if (pids.Count != 0) return pids;
+            foreach (var (handle, identity) in scan.Windows)
             {
+                if (!MatchesLibraryGame(game, handle, identity, trackedOnly: false)) continue;
+                pids.Add(identity.Pid);
+                return pids;
+            }
+        }
+        else
+        {
+            foreach (var window in AppWindows.Enumerate())
+            {
+                if (!MatchesLibraryGame(game, window.Handle)) continue;
                 GetWindowThreadProcessId(window.Handle, out var wpid);
                 if (wpid != 0 && wpid != Environment.ProcessId)
                     pids.Add((int)wpid);
@@ -433,14 +496,14 @@ public static class LaunchService
             : null;
         if (!hasExe && directory is null) return pids;
 
-        var running = Process.GetProcesses();
+        var running = scan?.Processes ?? Process.GetProcesses();
         try
         {
             foreach (var process in running)
             {
                 var pid = process.Id;
                 if (pid == 0 || pid == Environment.ProcessId || pids.Contains(pid)) continue;
-                var actual = ReadIdentity(pid);
+                var actual = scan == null ? ReadIdentity(pid) : scan.Identity(pid);
                 if (actual is null) continue;
 
                 var exeMatch = MatchesKnownExecutable(game, actual.Path, excludeLauncher: false);
@@ -463,12 +526,17 @@ public static class LaunchService
                         }
                     }
                 }
-                if (!ownedByOther) pids.Add(pid);
+                if (!ownedByOther)
+                {
+                    pids.Add(pid);
+                    if (scan != null) break;
+                }
             }
         }
         finally
         {
-            foreach (var process in running) process.Dispose();
+            if (scan == null)
+                foreach (var process in running) process.Dispose();
         }
         return pids;
     }

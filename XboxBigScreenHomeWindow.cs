@@ -106,7 +106,6 @@ internal sealed class XboxBigScreenHomeWindow : Window
             if (active && _frame.Content is XboxBigScreenPage p)
             {
                 p.SetGamepadConnected(_embeddedInMain ? (App.Main?.Gamepad.HasGamepad ?? false) : (_standaloneGamepad?.HasGamepad ?? false));
-                p.RefreshOnShow();
             }
         };
 

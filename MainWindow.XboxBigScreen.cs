@@ -305,6 +305,7 @@ public sealed partial class MainWindow
         if (!result.Ok)
         {
             XboxBigScreenError = result.Message;
+            if (result.OpenOnce) EnterXboxBigScreenMode(requestSystemFse: false);
             FloatingToastService.Show(result.Message, warning: true);
             return;
         }
@@ -312,6 +313,11 @@ public sealed partial class MainWindow
         SettingsService.Update(s => s.XboxBigScreenMode = true);
         await SyncSystemFeatureForXboxBigScreenAsync(true);
         EnterXboxBigScreenMode(requestSystemFse: false);
+        if (!result.PackageRegistered)
+        {
+            XboxBigScreenError = result.Message;
+            FloatingToastService.Show(result.Message, warning: true);
+        }
         if (result.EnteredFse || XboxFullScreenStartupService.IsSystemFseActive())
             StartXboxFseForegroundGuard();
     }

@@ -21,6 +21,9 @@ internal sealed record GameLibraryEntry
     public Dictionary<string, int>? DailyPlaytimeSeconds { get; init; }
     public string? CustomName { get; init; }
     public string? CustomCover { get; init; }
+    public string? CustomSquareCover { get; init; }
+    public string? StoreSquareCover { get; init; }
+    public string? SteamSquareIcon { get; init; }
     public string? CustomHero { get; init; }
     public string? CustomDescription { get; init; }
     public GameLibraryMetadata? Metadata { get; init; }
@@ -36,15 +39,26 @@ internal sealed record GameLibraryEntry
     public string? Hero => CustomHero ?? Metadata?.Hero;
     public bool IsPlatformGame => !string.IsNullOrWhiteSpace(Platform);
 
-    public string? CoverPath
+    // 方形卡片单独选图，已有竖版海报仍用于游戏详情。
+    internal string? StoreSquareCoverPath => ArtworkPath(StoreSquareCover);
+    internal string? SteamSquareIconPath => ArtworkPath(SteamSquareIcon);
+    internal string? CustomSquareCoverPath => ArtworkPath(CustomSquareCover);
+    internal string? DefaultSquareCoverPath => StoreSquareCoverPath ?? SteamSquareIconPath ?? GameIconPath ?? ArtworkPath(Cover);
+    internal string? SquareCoverPath => CustomSquareCoverPath ?? DefaultSquareCoverPath;
+
+    private static string? ArtworkPath(string? fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName) || Path.GetFileName(fileName) != fileName) return null;
+        var path = Path.Combine(Services.GameLibraryStore.DirectoryPath, "game-library-covers", fileName);
+        return File.Exists(path) ? path : null;
+    }
+
+    public string? CoverPath => ArtworkPath(Cover) ?? GameIconPath;
+
+    private string? GameIconPath
     {
         get
         {
-            if (Cover is { Length: > 0 } cover && Path.GetFileName(cover) == cover)
-            {
-                var path = Path.Combine(Services.GameLibraryStore.DirectoryPath, "game-library-covers", cover);
-                if (File.Exists(path)) return path;
-            }
             var iconTarget = GameExecutable is { Length: > 0 } realExe && File.Exists(realExe)
                 ? realExe : Executable ?? Target;
             return Services.IconExtractService.CachedIconPath(iconTarget);
@@ -52,18 +66,7 @@ internal sealed record GameLibraryEntry
     }
 
     /// <summary>详情页专用宽屏长背景壁纸（绝不回退到竖版封面或程序图标）。</summary>
-    public string? HeroPath
-    {
-        get
-        {
-            if (Hero is { Length: > 0 } hero && Path.GetFileName(hero) == hero)
-            {
-                var path = Path.Combine(Services.GameLibraryStore.DirectoryPath, "game-library-covers", hero);
-                if (File.Exists(path)) return path;
-            }
-            return null;
-        }
-    }
+    public string? HeroPath => ArtworkPath(Hero);
 
     internal string UnavailableLabel => IsPlatformGame ? "入口失效" : "未找到程序";
 

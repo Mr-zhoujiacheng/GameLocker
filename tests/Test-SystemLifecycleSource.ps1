@@ -11,6 +11,8 @@ function Assert-SourcePattern {
     Write-Output "PASS: $Description"
 }
 
+Assert-SourcePattern 'XboxBigScreenPage.Activity.cs' 'CanPlayTrailer => _useVideoBackground && _pageActive.*?ResumeAmbientVideo\(\).*?if \(!CanPlayTrailer' 'returning to the home page cannot resume a trailer in image mode'
+Assert-SourcePattern 'XboxBigScreenPage.xaml.cs' 'ApplyBackgroundMode\(bool useVideo\).*?if \(!useVideo\).*?DisposeBackdropPlayer\(\);' 'image mode releases the backdrop player and cancels trailer loads'
 Assert-SourcePattern 'XboxBigScreenPage.Activity.cs' 'host.Activated \+= OnHostActivated;.*?host.VisibilityChanged \+= OnHostVisibilityChanged;.*?host.Activated -= OnHostActivated;.*?host.VisibilityChanged -= OnHostVisibilityChanged;' 'full-screen home tracks both window activation and visibility for the lifetime of the page'
 Assert-SourcePattern 'XboxBigScreenPage.Activity.cs' 'SetPageActive\(bool active\).*?_clockTimer\?\.Stop\(\);.*?_runStateTimer\?\.Stop\(\);.*?_trailerDebounceTimer\?\.Stop\(\);.*?PauseAmbientVideo\(\);.*?StopAllTileAnimations\(\);' 'background home suspends polling, playback and repeating cover effects'
 Assert-SourcePattern 'XboxBigScreenPage.Activity.cs' '_backdropPlayer.IsMuted = true;\s*_backdropPlayer.Pause\(\);.*?_releasePlayerTimer.IsRepeating = false;.*?if \(_pageActive \|\| !IsLoaded\) return;.*?DisposeBackdropPlayer\(\);' 'the delayed decoder release cannot tear down an active player'

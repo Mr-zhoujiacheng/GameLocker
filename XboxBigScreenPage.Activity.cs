@@ -13,7 +13,7 @@ public sealed partial class XboxBigScreenPage
     private int _prewarmGeneration;
     private DispatcherQueueTimer? _releasePlayerTimer;
     private (Guid Game, TimeSpan Position)? _resumePoint;
-    private bool CanPlayTrailer => _pageActive && IsLoaded && !_allGamesOpen && !HasOpenDialog;
+    private bool CanPlayTrailer => _useVideoBackground && _pageActive && IsLoaded && !_allGamesOpen && !HasOpenDialog;
 
     private void AttachHostActivity()
     {

@@ -112,6 +112,7 @@ public sealed partial class XboxBigScreenPage
             game,
             trophyBtn,
             coverBmp,
+            heroBmp ?? coverBmp,
             token,
             updatedAction => trophyAction = updatedAction);
     }
@@ -474,44 +475,58 @@ public sealed partial class XboxBigScreenPage
 
     private static readonly HttpClient NewsImageClient = new(new HttpClientHandler { MaxConnectionsPerServer = 6 })
     {
-        Timeout = TimeSpan.FromSeconds(15),
+        Timeout = TimeSpan.FromSeconds(8),
         MaxResponseContentBufferSize = 8 * 1024 * 1024
     };
     private readonly Dictionary<Uri, BitmapImage> _newsImages = [];
 
-    private BitmapImage? GetNewsImage(GameNewsItem news, CancellationToken token)
+    private async Task<BitmapImage?> LoadNewsImageAsync(Uri uri, CancellationToken token)
     {
-        if (news.ImageUri is not { } uri) return null;
         if (_newsImages.TryGetValue(uri, out var cached)) return cached;
-        var image = new BitmapImage { DecodePixelWidth = 672 };
-        _ = LoadNewsImageAsync(uri, image, token);
-        return image;
-    }
-
-    private async Task LoadNewsImageAsync(Uri uri, BitmapImage image, CancellationToken token)
-    {
         ++_newsImageLoads;
         try
         {
-            var bytes = await NewsImageClient.GetByteArrayAsync(uri, token);
-            token.ThrowIfCancellationRequested();
-            using var stream = new MemoryStream(bytes).AsRandomAccessStream();
-            await image.SetSourceAsync(stream);
-            if (token.IsCancellationRequested) return;
-            if (_newsImages.Count >= 24) _newsImages.Remove(_newsImages.Keys.First());
-            _newsImages[uri] = image;
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception error)
-        {
-            DebugLog.Write($"[游戏新闻] 配图加载失败：{error.Message}");
+            foreach (var source in SteamNewsImages.Sources(uri))
+            {
+                if (token.IsCancellationRequested) return null;
+                try
+                {
+                    var bytes = await NewsImageClient.GetByteArrayAsync(source, token);
+                    if (token.IsCancellationRequested) return null;
+                    using var stream = new MemoryStream(bytes).AsRandomAccessStream();
+                    var image = new BitmapImage { DecodePixelWidth = 672 };
+                    await image.SetSourceAsync(stream);
+                    if (token.IsCancellationRequested) return null;
+                    if (image.PixelWidth <= 0 || image.PixelHeight <= 0) continue;
+
+                    if (_newsImages.Count >= 24) _newsImages.Remove(_newsImages.Keys.First());
+                    _newsImages[uri] = image;
+                    return image;
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { return null; }
+                catch (Exception error)
+                {
+                    DebugLog.Write($"[游戏新闻] 配图加载失败 {source.Host}：{error.Message}");
+                }
+            }
+            return null;
         }
         finally { --_newsImageLoads; }
     }
 
-    private Grid BuildNewsPosterCard(GameNewsItem news, BitmapImage? art)
+    // 卡片与已打开的详情共用同一次加载。只在解码成功后替换卡片的本地壁纸。
+    private static async Task ShowNewsImageAsync(Image target, Task<BitmapImage?> loading)
     {
-        var root = CreateVisualCardCanvas(art, 0.94, cornerRadius: 15);
+        if (await loading is { } image)
+        {
+            target.Source = image;
+            target.Visibility = Visibility.Visible;
+        }
+    }
+
+    private Grid BuildNewsPosterCard(GameNewsItem news, Image poster)
+    {
+        var root = CreateVisualCardCanvas(null, 0, cornerRadius: 15, poster: poster);
         var overlay = new Grid { Padding = new Thickness(15, 13, 15, 14) };
         overlay.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         overlay.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -642,7 +657,8 @@ public sealed partial class XboxBigScreenPage
         return root;
     }
 
-    private static Grid CreateVisualCardCanvas(ImageSource? art, double artOpacity, bool lighterScrim = false, double cornerRadius = 16)
+    private static Grid CreateVisualCardCanvas(ImageSource? art, double artOpacity, bool lighterScrim = false,
+        double cornerRadius = 16, Image? poster = null)
     {
         var root = new Grid
         {
@@ -677,6 +693,7 @@ public sealed partial class XboxBigScreenPage
             });
         }
 
+        if (poster is not null) root.Children.Add(poster);
         root.Children.Add(new Border
         {
             IsHitTestVisible = false,
@@ -718,6 +735,7 @@ public sealed partial class XboxBigScreenPage
         GameLibraryEntry game,
         Button trophyButton,
         ImageSource? coverBmp,
+        ImageSource? newsFallback,
         CancellationToken token,
         Action<Action> updateTrophyAction)
     {
@@ -769,7 +787,7 @@ public sealed partial class XboxBigScreenPage
         {
             try
             {
-                var items = await GameLibraryNewsService.FetchCardNewsAsync(game, token);
+                var items = await GameLibraryNewsService.FetchAsync(game, token);
                 if (token.IsCancellationRequested) return;
                 _uiQueue.TryEnqueue(() =>
                 {
@@ -794,9 +812,11 @@ public sealed partial class XboxBigScreenPage
                         NewsSectionSubText.Text = $"左右滑动浏览 · {items.Count} 条动态";
                         foreach (var news in items.Take(6))
                         {
-                            var image = GetNewsImage(news, token);
-                            Action open = () => OpenNewsItem(news, image);
-                            var newsBtn = CreateHorizontalShelfCard(336, 188, BuildNewsPosterCard(news, image), FocusZone.DetailRow2News, open);
+                            var poster = new Image { Source = newsFallback, Stretch = Stretch.UniformToFill, Opacity = 0.94 };
+                            var loading = news.ImageUri is { } uri ? LoadNewsImageAsync(uri, token) : null;
+                            if (loading is not null) _ = ShowNewsImageAsync(poster, loading);
+                            Action open = () => _ = OpenNewsItemAsync(news, loading, token);
+                            var newsBtn = CreateHorizontalShelfCard(336, 188, BuildNewsPosterCard(news, poster), FocusZone.DetailRow2News, open);
                             NewsRowPanel.Children.Add(newsBtn);
                             _row2NewsCards.Add(new DetailShelfEntry(newsBtn, open));
                         }
@@ -983,23 +1003,30 @@ public sealed partial class XboxBigScreenPage
         _ = LibraryDialogHost.ShowHostedInfoDialogAsync(title, subtitle, "\uEB9F", img, HostWindow ?? App.Main);
     }
 
-    private void OpenNewsItem(GameNewsItem news, BitmapImage? art)
+    private async Task OpenNewsItemAsync(GameNewsItem news, Task<BitmapImage?>? loading, CancellationToken token)
     {
+        if (token.IsCancellationRequested || HasOpenDialog) return;
+        using var preview = CancellationTokenSource.CreateLinkedTokenSource(token);
         var stack = new StackPanel { Spacing = 12 };
-        if (art is not null)
+        if (loading is not null)
         {
-            stack.Children.Add(new Image { Source = art, Stretch = Stretch.Uniform, MaxHeight = 240 });
+            var art = new Image { Stretch = Stretch.Uniform, MaxHeight = 240, Visibility = Visibility.Collapsed };
+            stack.Children.Add(art);
+            _ = ShowNewsImageAsync(art, loading);
         }
         var bodyText = !string.IsNullOrWhiteSpace(news.FullContent)
             ? news.FullContent.Trim()
             : (!string.IsNullOrWhiteSpace(news.Summary) ? news.Summary.Trim() : "暂无详细正文内容。");
-        stack.Children.Add(new TextBlock
+        var body = new TextBlock
         {
             Text = bodyText,
             FontSize = 13.5,
             Foreground = LauncherPageTheme.Ink,
             TextWrapping = TextWrapping.Wrap
-        });
+        };
+        var hint = new TextBlock { Text = "正在翻译正文…", FontSize = 12, Foreground = LauncherPageTheme.Accent };
+        stack.Children.Add(hint);
+        stack.Children.Add(body);
         if (news.Url is { } url)
         {
             var openUrlBtn = new Button
@@ -1020,7 +1047,28 @@ public sealed partial class XboxBigScreenPage
             };
             stack.Children.Add(openUrlBtn);
         }
-        _ = LibraryDialogHost.ShowHostedInfoDialogAsync(news.Title, $"{news.Source} · {GameLibraryNewsService.FormatRelativeDate(news.PublishedAt)}", "\uE8A1", stack, HostWindow ?? App.Main);
+        var translation = TranslateBodyAsync(preview.Token);
+        try
+        {
+            await LibraryDialogHost.ShowHostedInfoDialogAsync(news.Title, $"{news.Source} · {GameLibraryNewsService.FormatRelativeDate(news.PublishedAt)}", "\uE8A1", stack, HostWindow ?? App.Main);
+        }
+        finally
+        {
+            preview.Cancel();
+            await translation;
+        }
+
+        async Task TranslateBodyAsync(CancellationToken ct)
+        {
+            try
+            {
+                var localized = await GameLibraryNewsService.GetLocalizedFullContentAsync(news, ct);
+                if (!ct.IsCancellationRequested && !string.IsNullOrWhiteSpace(localized)) body.Text = localized;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            catch (Exception ex) { DebugLog.Write("[游戏新闻] 正文翻译失败：" + ex.Message); }
+            finally { if (!ct.IsCancellationRequested) hint.Visibility = Visibility.Collapsed; }
+        }
     }
 
     private void ShowTrophySummaryDialog(GameLibraryEntry game, GameAchievementSummary? summary)

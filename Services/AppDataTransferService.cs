@@ -40,6 +40,7 @@ public static class AppDataTransferService
         "settings.json",
         "items.json",
         "game-library.json",
+        "game-library-background.json",
         "game-library-opti.json",
         "game-library-trainers.json",
         "trainer-map.json",

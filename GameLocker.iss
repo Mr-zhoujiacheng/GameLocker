@@ -5,7 +5,7 @@
 ;       故打包统一取 build 产物，并排除 publish 与 *.pdb
 
 #define AppName "Game Locker"
-#define AppVersion "3.8.5"
+#define AppVersion "3.8.6"
 #define AppPublisher "Mr-zhoujiacheng"
 #define AppUrl "https://github.com/Mr-zhoujiacheng/GameLocker"
 #ifndef SrcDir
@@ -67,6 +67,32 @@ Filename: "{app}\GameLocker.exe"; Description: "立即启动 {#AppName}"; Flags:
 Filename: "{app}\GameLocker.exe"; Flags: nowait skipifnotsilent
 
 [Code]
+const
+  Key = 'Software\Microsoft\Windows\CurrentVersion\GamingConfiguration';
+
+procedure RestoreGamingHome;
+var
+  DirectHome, CurrentHome, OriginalHome: string;
+  OriginalValue: Cardinal;
+begin
+  if not RegQueryStringValue(HKCU, Key, 'GameLocker.DirectHomeAttempt', DirectHome) then
+    Exit;
+  if RegQueryStringValue(HKCU, Key, 'GamingHomeApp', CurrentHome) and
+     (CompareText(CurrentHome, DirectHome) = 0) and
+     RegQueryStringValue(HKCU, Key, 'GameLocker.OriginalGamingHomeApp', OriginalHome) then
+  begin
+    RegWriteStringValue(HKCU, Key, 'GamingHomeApp', OriginalHome);
+    if RegQueryDWordValue(HKCU, Key, 'GameLocker.OriginalStartupToGamingHome', OriginalValue) then
+      RegWriteDWordValue(HKCU, Key, 'StartupToGamingHome', OriginalValue);
+    if RegQueryDWordValue(HKCU, Key, 'GameLocker.OriginalShowOnDesktopSwitcher', OriginalValue) then
+      RegWriteDWordValue(HKCU, Key, 'ShowOnDesktopSwitcher', OriginalValue);
+    RegDeleteValue(HKCU, Key, 'GameLocker.OriginalGamingHomeApp');
+    RegDeleteValue(HKCU, Key, 'GameLocker.OriginalStartupToGamingHome');
+    RegDeleteValue(HKCU, Key, 'GameLocker.OriginalShowOnDesktopSwitcher');
+  end;
+  RegDeleteValue(HKCU, Key, 'GameLocker.DirectHomeAttempt');
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Command, InstalledExe: string;
@@ -74,8 +100,12 @@ begin
   if CurUninstallStep <> usUninstall then
     Exit;
   InstalledExe := ExpandConstant('{app}\GameLocker.exe');
+  if RegQueryStringValue(HKCU, 'Software\GameLocker', 'InstallPath', Command) and
+     (CompareText(InstalledExe, Command) = 0) then
+    RestoreGamingHome;
   if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'GameLocker', Command) and
      ((CompareText(Trim(Command), '"' + InstalledExe + '"') = 0) or
+      (CompareText(Trim(Command), '"' + InstalledExe + '" --autostart') = 0) or
       (CompareText(Trim(Command), InstalledExe) = 0)) then
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'GameLocker');
 end;

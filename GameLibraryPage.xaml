@@ -334,8 +334,7 @@
                             </Grid>
 
                             <!-- 1:1 全出血正方形封面主图（通过 GameLibraryMediaCache 内存复用解码） -->
-                            <Image x:Name="PosterImage" Stretch="UniformToFill"
-                                   ImageFailed="PosterImageFailed" AutomationProperties.AccessibilityView="Raw"/>
+                            <Grid x:Name="PosterHost" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
 
                             <!-- 极细顶部层压高光（营造实体覆膜卡牌光泽） -->
                             <Border IsHitTestVisible="False">

@@ -21,20 +21,41 @@ public sealed partial class MainWindow
     internal bool IsXboxHomeAcceptingGamepad => !_shown && _xboxHomeWindow is { IsClosed: false, IsWindowForeground: true };
     internal string? XboxBigScreenError { get; private set; }
 
+    internal void CompleteXboxStartup(XboxBigScreenHomeWindow startupHome)
+    {
+        _xboxHomeWindow = startupHome;
+        try { EnterXboxBigScreenMode(requestSystemFse: true); }
+        catch (Exception ex)
+        {
+            DebugLog.Write("[Xbox FSE] 启动全屏游戏库失败：" + ex);
+            ExitXboxBigScreenMode(showClassic: true);
+        }
+    }
+
+    internal void ActivateXboxHomeOnStartup()
+    {
+        if (_exiting || !SettingsService.Current.XboxBigScreenMode) return;
+        if (_xboxHomeWindow is { IsClosed: false } home)
+        {
+            home.ActivateForeground();
+            return;
+        }
+
+        EnterXboxBigScreenMode(requestSystemFse: true);
+    }
+
     private void StartXboxFseMonitoring()
     {
         try
         {
-            _xboxActivateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, XboxFullScreenStartupService.ActivateEventName);
-            _xboxActivateWait = ThreadPool.RegisterWaitForSingleObject(_xboxActivateEvent, (_, _) =>
+            _xboxActivateEvent = XboxFullScreenStartupService.OpenActivationEvent();
+            if (_xboxActivateEvent is not null)
             {
-                if (_exiting) return;
-                DispatcherQueue.TryEnqueue(() =>
+                _xboxActivateWait = ThreadPool.RegisterWaitForSingleObject(_xboxActivateEvent, (_, _) =>
                 {
-                    if (_exiting) return;
-                    EnterXboxBigScreenMode(requestSystemFse: false);
-                });
-            }, null, -1, executeOnlyOnce: false);
+                    if (!_exiting) DispatcherQueue.TryEnqueue(ActivateXboxHomeOnStartup);
+                }, null, -1, executeOnlyOnce: false);
+            }
         }
         catch (Exception ex) { DebugLog.Write("[Xbox FSE] 唤醒事件注册失败：" + ex.Message); }
 
@@ -330,14 +351,14 @@ public sealed partial class MainWindow
         if (_exiting) return;
 
         var enteredFseNow = false;
-        if (requestSystemFse
-            && XboxFullScreenStartupService.IsSystemFseSupported()
-            && XboxFullScreenStartupService.CanSetSystemFse()
-            && !XboxFullScreenStartupService.IsSystemFseActive())
+        if (requestSystemFse && !XboxFullScreenStartupService.IsSystemFseActive())
         {
-            XboxFullScreenStartupService.EnsureRegistrationSynced(true, SettingsService.ResolveInstalledExecutablePath() ?? Environment.ProcessPath);
-            var (ok, _) = XboxFullScreenStartupService.TrySetSystemFse(true);
-            enteredFseNow = ok;
+            // 登录时主页配置可能尚未同步，先恢复配置再查询 Windows 是否允许切换。
+            if (SettingsService.Current.XboxBigScreenMode)
+                XboxFullScreenStartupService.EnsureRegistrationSynced(true, SettingsService.ResolveInstalledExecutablePath() ?? Environment.ProcessPath);
+            enteredFseNow = XboxFullScreenStartupService.TryEnterGamingHome();
+            if (!enteredFseNow)
+                DebugLog.Write("[Xbox FSE] 系统暂不可切换，打开全屏游戏库。");
         }
         if (SettingsService.Current.XboxBigScreenMode)
             XboxFullScreenStartupService.CloseDefaultXboxHomeProcesses();

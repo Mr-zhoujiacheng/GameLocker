@@ -76,7 +76,7 @@ public partial class App : Application
         return true;
     }
 
-    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
         // 提权监控助手模式（--monitor-helper <父进程PID>）：只跑 ETW 帧率采集并写共享内存，
         // 不创建主窗口，父进程退出或发出停止事件后自行结束。
@@ -124,14 +124,16 @@ public partial class App : Application
                 LogCrash("XboxBigScreenPreview NavigationFailed", e.Exception);
                 e.Handled = true;
             };
-            preview.Content = frame;
-            var ok = frame.Navigate(typeof(XboxBigScreenPage));
-            if (frame.Content is XboxBigScreenPage previewPage) previewPage.HostWindow = preview;
-            if (!ok) LogCrash("XboxBigScreenPreview Navigate returned false", null);
+            preview.Content = Controls.XboxStartupView.Wrap(frame);
             var bounds = Microsoft.UI.Windowing.DisplayArea.Primary.OuterBounds;
             preview.AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(bounds.X, bounds.Y, bounds.Width, bounds.Height));
             XboxBigScreenHomeWindow.ApplyBorderlessFullscreenStyle(WinRT.Interop.WindowNative.GetWindowHandle(preview));
             preview.Activate();
+            await Task.Delay(Array.IndexOf(argv, "--slow-start") >= 0 ? 3500 : 80);
+            if (!preview.Visible) return;
+            var ok = frame.Navigate(typeof(XboxBigScreenPage), null, new Microsoft.UI.Xaml.Media.Animation.SuppressNavigationTransitionInfo());
+            if (frame.Content is XboxBigScreenPage previewPage) previewPage.HostWindow = preview;
+            if (!ok) LogCrash("XboxBigScreenPreview Navigate returned false", null);
             return;
         }
 
@@ -328,12 +330,15 @@ public partial class App : Application
         var inSystemFse = XboxFullScreenStartupService.IsSystemFseActive();
         var hasPkgIdentity = XboxFullScreenStartupService.HasPackageIdentity();
 
+        // 在竞争单实例锁之前持有事件，直到 MainWindow 注册监听。登录任务抢在窗口初始化前发出的信号也能保留。
+        using var xboxActivation = XboxFullScreenStartupService.OpenActivationEvent();
+
         // 若由 Windows Xbox 全屏体验拉起本主页应用（或带 --xbox-big-screen 参数），
         // 但后台桌面常驻实例已存在：唤醒现有主实例立刻展示全屏大屏主页并退出本辅助进程，
         // 保证始终只有软件本体单实例运行（完整拥有右侧停靠主页、左侧卡包与全部录制按键）。
         if ((fromXboxBigScreen || (inSystemFse && hasPkgIdentity)) && !AcquireSingleInstance(showDuplicateMessage: false))
         {
-            if (XboxFullScreenStartupService.SignalRunningInstanceToActivateBigScreen())
+            if (xboxActivation?.Set() == true || !SettingsService.Current.XboxBigScreenMode)
             {
                 Exit();
                 return;
@@ -364,8 +369,18 @@ public partial class App : Application
                 s.SystemEnabled = false;
             });
         }
-        var launchXboxBigScreen = (fromXboxBigScreen || inSystemFse) && settings.XboxBigScreenMode;
-        DebugLog.Write($"启动：PID={Environment.ProcessId} 自启={fromAutoStart} 大屏={launchXboxBigScreen} FSE={inSystemFse} Pkg={hasPkgIdentity} 程序={Environment.ProcessPath}");
+        var launchXboxBigScreen = XboxFullScreenStartupService.ShouldLaunchBigScreen(
+            settings.XboxBigScreenMode, fromAutoStart, fromXboxBigScreen, inSystemFse);
+        DebugLog.Write($"启动：PID={Environment.ProcessId} 自启={fromAutoStart} 大屏参数={fromXboxBigScreen} 大屏={launchXboxBigScreen} FSE={inSystemFse} Pkg={hasPkgIdentity} 程序={Environment.ProcessPath}");
+        XboxBigScreenHomeWindow? startupHome = null;
+        if (launchXboxBigScreen)
+        {
+            // 先让合成器显示过渡动画，再初始化托盘、手柄、侧边栏和游戏库。
+            startupHome = new XboxBigScreenHomeWindow(embeddedInMain: true, showStartup: true);
+            startupHome.ActivateForeground();
+            await Task.Delay(80);
+            if (startupHome.IsClosed) return;
+        }
         Main = new MainWindow();
         Main.Closed += (_, _) => SystemKeyboardWatcher.Apply(false);
         var main = Main;
@@ -376,11 +391,8 @@ public partial class App : Application
             () => main.DispatcherQueue.TryEnqueue(main.OpenGamepadHelp),
             () => main.DispatcherQueue.TryEnqueue(main.EnterXboxBigScreenMode));
 
-        if (launchXboxBigScreen)
-        {
-            main.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
-                main.EnterXboxBigScreenMode(requestSystemFse: !inSystemFse));
-        }
+        if (startupHome != null)
+            main.CompleteXboxStartup(startupHome);
 
         var token = _startupCancellation.Token;
         _startupWork = Task.Run(() => InitializeBackground(token));

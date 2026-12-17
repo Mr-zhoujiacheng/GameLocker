@@ -1,5 +1,6 @@
 using GameLocker.Models;
 using GameLocker.Services;
+using System.Text.Json;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
@@ -14,6 +15,37 @@ static void Check(bool ok, string description)
 {
     if (!ok) throw new Exception(description);
     Console.WriteLine("PASS " + description);
+}
+
+using (var search = JsonDocument.Parse("""
+    {"Results":[{"Products":[
+      {"Title":"Dead Cells: Bundle","ProductId":"000000000001","Type":"Game"},
+      {"Title":"Dead Cells","ProductId":"000000000002","Type":"AddOn"},
+      {"Title":"Dead Cells®","ProductId":"000000000003","Type":"Game","Width":1080,"Height":1080,
+       "Icon":"//store-images.s-microsoft.com/image/cells","ImageType":"BoxArt"},
+      {"Title":"Valheim","ProductId":"000000000004","Type":"Game","Width":300,"Height":300,
+       "Icon":"//store-images.s-microsoft.com/image/logo","ImageType":"Logo"}]}]}
+    """))
+{
+    var cells = SquareCoverSources.FindGame(search.RootElement, "Dead Cells");
+    Check(cells?.Id == "000000000003" && cells.BoxArt?.AbsolutePath == "/image/cells",
+        "matches the exact game and skips bundles and DLC");
+    var valheim = SquareCoverSources.FindGame(search.RootElement, "Valheim");
+    Check(valheim is { BoxArt: null, Logo: not null }, "a store logo does not suppress the box art lookup");
+    Check(SquareCoverSources.FindGame(search.RootElement, "Dead") is null, "no prefix matches");
+    using var details = JsonDocument.Parse("""
+        {"Products":[{"ProductId":"000000000004","LocalizedProperties":[{"Images":[
+          {"ImagePurpose":"BoxArt","Width":720,"Height":1080,"Uri":"//store-images.s-microsoft.com/image/poster"},
+          {"ImagePurpose":"BoxArt","Width":600,"Height":600,"Uri":"https://example.org/image/fake"},
+          {"ImagePurpose":"BoxArt","Width":2160,"Height":2160,"Uri":"//store-images.s-microsoft.com/image/square"}]}]}]}
+        """);
+    Check(SquareCoverSources.FindBoxArt(details.RootElement, valheim!.Id)?.AbsolutePath == "/image/square",
+        "selects only native square box art from the expected image host");
+    var hash = new string('b', 40);
+    Check(SquareCoverSources.SteamIcon(["URL=steam://rungameid/12", @$"IconFile=C:\Steam\steam\games\{hash}.ico"]) == ("12", hash),
+        "matches the local Steam icon by app id and hash");
+    Check(SquareCoverSources.SteamIcon(["URL=steam://rungameid/12", @"IconFile=C:\other.ico"]) is null,
+        "rejects non-Steam icon filenames");
 }
 
 var root = Directory.CreateTempSubdirectory("GameLocker local ").FullName;
@@ -36,7 +68,30 @@ try
     var imported = GameLibraryImport.FromFile(shortcut)! with { Favorite = true, LocalPlaytimeSeconds = 420 };
     GameLibraryStore.Import([imported]);
     var game = GameLibraryStore.Load().Single();
+    Check(XboxBackgroundPreference.Load(), "existing users retain video backgrounds by default");
+    Check(XboxBackgroundPreference.Save(false) && !XboxBackgroundPreference.Load(),
+        "image-only mode survives reopening the library");
+    Check(XboxBackgroundPreference.Save(true) && XboxBackgroundPreference.Load()
+        && GameLibraryStore.Load().Single().Id == game.Id, "switching back to video preserves library data");
     var originalKeys = GameLibraryImport.CollectSearchCandidates(game);
+    Check(game.CustomSquareCover is null && game.SquareCoverPath == game.CoverPath,
+        "existing games fall back to their current cover");
+    var squareName = Guid.NewGuid().ToString("N") + ".png";
+    var storeName = Guid.NewGuid().ToString("N") + ".jpg";
+    var iconName = Guid.NewGuid().ToString("N") + ".png";
+    GameLibraryStore.Update(game.Id, g => g with
+        { CustomSquareCover = squareName, StoreSquareCover = storeName, SteamSquareIcon = iconName });
+    var square = GameLibraryStore.Load().Single();
+    Check(square.CustomSquareCover == squareName && square.Cover == game.Cover && square.Hero == game.Hero,
+        "square cover selection survives reload without changing the poster or wallpaper");
+    Check(square.SquareCoverPath == game.CoverPath && (square with { CustomSquareCover = exe }).SquareCoverPath == game.CoverPath,
+        "missing and out-of-library square images fall back to the poster");
+    GameLibraryStore.Update(game.Id, g => g with { CustomSquareCover = null });
+    var restored = GameLibraryStore.Load().Single();
+    Check(restored.CustomSquareCover is null && restored.StoreSquareCover == storeName && restored.SteamSquareIcon == iconName,
+        "resetting custom art preserves both automatic square sources");
+    Check(restored.StoreSquareCoverPath is null && restored.SteamSquareIconPath is null,
+        "deleted cache files can be fetched again");
     GameLibraryStore.Update(game.Id, g => g with { CustomName = "My Private Alias" });
     var renamed = GameLibraryStore.Load().Single();
     Check(renamed.DisplayName == "My Private Alias" && renamed.Name == game.Name && renamed.MatchName == game.MatchName,

@@ -500,7 +500,7 @@ public sealed partial class GameLibraryPage : Page
         {
             sb.Append(g.Id.ToString("N")).Append('|')
               .Append(g.DisplayName).Append('|')
-              .Append(g.CoverPath ?? "").Append('|')
+              .Append(g.SquareCoverPath ?? "").Append('|')
               .Append(g.HeroPath ?? "").Append('|')
               .Append(g.Favorite ? '1' : '0').Append('|')
               .Append(g.IsAvailable ? '1' : '0').Append('|')
@@ -566,11 +566,10 @@ public sealed partial class GameLibraryPage : Page
         AutomationProperties.SetName(cover, game.DisplayName);
         if (cover.FindName("CardTitleText") is TextBlock cardTitle)
             cardTitle.Text = game.DisplayName;
-        if (cover.FindName("PosterImage") is Image poster)
+        if (cover.FindName("PosterHost") is Grid poster)
         {
-            var bmp = GameLibraryMediaCache.GetOrCreateBitmap(game.CoverPath, decodePixelWidth: 360);
-            poster.Source = bmp;
-            poster.Visibility = bmp is not null ? Visibility.Visible : Visibility.Collapsed;
+            poster.Children.Clear();
+            SquareGameCover.AddTo(poster, game.SquareCoverPath);
         }
         if (cover.FindName("FavoriteBadge") is FrameworkElement favBadge)
             favBadge.Visibility = game.Favorite ? Visibility.Visible : Visibility.Collapsed;
@@ -601,11 +600,6 @@ public sealed partial class GameLibraryPage : Page
         ApplyCardThemeVisuals(cover, SettingsService.Current.TileTheme);
     }
 
-    private void PosterImageFailed(object sender, ExceptionRoutedEventArgs e)
-    {
-        if (sender is not Image image) return;
-        image.Visibility = Visibility.Collapsed;
-    }
 
     private static void BindSelectedVisibility(Grid root, string name, GridViewItem item)
     {
@@ -1227,7 +1221,7 @@ public sealed partial class GameLibraryPage : Page
         actionBar.Children.Add(favoriteBtn);
 
         var manageBtn = HeroGlassIconButton(
-            "\uE713",
+            "\uE9E9",
             "安装与管理",
             () => OpenManageDialogAsync(game),
             lightSurface: lightNoHero);
@@ -2137,10 +2131,7 @@ public sealed partial class GameLibraryPage : Page
         section.Children.Add(newsHost);
         parent.Children.Add(section);
 
-        if (GameLibraryNewsService.TryGetCached(game.Id, out var cached))
-            RenderNewsList(newsHost, game, cached);
-        else
-            _ = LoadNewsAsync(game, newsHost, forceRefresh: false);
+        _ = LoadNewsAsync(game, newsHost, forceRefresh: false);
     }
 
     private async Task LoadNewsAsync(GameLibraryEntry game, StackPanel host, bool forceRefresh)
@@ -3115,7 +3106,8 @@ public sealed partial class GameLibraryPage : Page
             ("编辑游戏资料", "名称、简介与启动项", "\uE70F", () => EditGameAsync(_games.Find(g => g.Id == game.Id) ?? game)),
             ("匹配资料壁纸", "在线搜索海报与简介", "\uE721", () => ScrapeManuallyAsync(_games.Find(g => g.Id == game.Id) ?? game)),
             ("选择背景壁纸", "自定义详情宽屏底图", "\uE91B", () => PickHeroAsync(_games.Find(g => g.Id == game.Id) ?? game)),
-            ("选择本地封面", "自定义卡片海报图", "\uEB9F", () => PickCoverAsync(_games.Find(g => g.Id == game.Id) ?? game)),
+            ("选择本地封面", "自定义游戏海报", "\uEB9F", () => PickCoverAsync(_games.Find(g => g.Id == game.Id) ?? game)),
+            ("方形封面", "选择方图或恢复默认", "\uE8B9", () => PickSquareCoverAsync(_games.Find(g => g.Id == game.Id) ?? game)),
             ("重新选择入口", "修复失效路径或更换启动程序", "\uE8DA", () => RepairAsync(_games.Find(g => g.Id == game.Id) ?? game))
         };
         for (var i = 0; i < items.Length; i++)
@@ -3135,7 +3127,7 @@ public sealed partial class GameLibraryPage : Page
         var sourceTag = string.IsNullOrWhiteSpace(game.Platform) ? "本地游戏" : ShortPlatformLabel(game.Platform);
         dialog = new ContentDialog
         {
-            Title = CreateDialogHeader("安装与管理", $"{game.DisplayName} · {sourceTag}", "\uE713"),
+            Title = CreateDialogHeader("安装与管理", $"{game.DisplayName} · {sourceTag}", "\uE9E9"),
             Content = new ScrollViewer { Content = stack, MaxHeight = DialogMaxScrollHeight(168) },
             CloseButtonText = "关闭"
         };

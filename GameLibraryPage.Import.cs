@@ -1,4 +1,5 @@
 using GameLocker.Models;
+using GameLocker.Controls;
 using GameLocker.Services;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -649,9 +650,96 @@ public sealed partial class GameLibraryPage
     {
         var file = await Picker(".png", ".jpg", ".jpeg", ".webp", ".bmp").PickSingleFileAsync();
         if (file is null) return;
-        if (await IconExtractService.ExtractAsync(file.Path) is not { } png) { SetStatus("无法读取这个图片"); return; }
-        var cover = await GameLibraryScraper.SaveManualCoverAsync(Path.Combine(Models.LaunchItem.IconsDir, png));
-        await ChangeGame(game, entry => entry with { CustomCover = cover });
+        if (await SavePickedCoverAsync(file.Path) is { } cover)
+            await ChangeGame(game, entry => entry with { CustomCover = cover });
+    }
+
+    private async Task<string?> SavePickedCoverAsync(string path)
+    {
+        if (await IconExtractService.ExtractAsync(path) is { } png)
+            return await GameLibraryScraper.SaveManualCoverAsync(Path.Combine(Models.LaunchItem.IconsDir, png));
+        SetStatus("无法读取这张图片");
+        return null;
+    }
+
+    private async Task PickSquareCoverAsync(GameLibraryEntry game)
+    {
+        string? pickedPath = null;
+        const string hint = "请选择 1:1 正方形图片，圆角会自动添加。恢复默认会优先使用商店方形封面，其次使用游戏图标。";
+        var message = new TextBlock { Text = hint, TextWrapping = TextWrapping.Wrap, Foreground = LauncherPageTheme.Ink };
+        var preview = new Grid
+        {
+            Width = 164, Height = 164, CornerRadius = new CornerRadius(24),
+            Background = LauncherPageTheme.Surface, HorizontalAlignment = HorizontalAlignment.Center
+        };
+        void ShowPreview(string? path)
+        {
+            preview.Children.Clear();
+            SquareGameCover.AddTo(preview, path);
+            preview.Children.Insert(0, new FontIcon { Glyph = "\uE7FC", FontSize = 36, Foreground = LauncherPageTheme.Ink });
+        }
+        ShowPreview(game.SquareCoverPath);
+        var buttons = new Grid { ColumnSpacing = 10 };
+        buttons.ColumnDefinitions.Add(new ColumnDefinition());
+        buttons.ColumnDefinitions.Add(new ColumnDefinition());
+        var dialog = new ContentDialog
+        {
+            Title = CreateDialogHeader("方形封面", game.DisplayName, "\uE8B9"),
+            Content = new StackPanel
+            {
+                Spacing = 16,
+                Children =
+                {
+                    preview,
+                    message,
+                    buttons
+                }
+            },
+            PrimaryButtonText = "应用", CloseButtonText = "取消",
+            IsPrimaryButtonEnabled = false
+        };
+        buttons.Children.Add(ActionButton("选择图片", async () =>
+        {
+            var file = await Picker(".png", ".jpg", ".jpeg", ".webp", ".bmp").PickSingleFileAsync();
+            if (file is null) return;
+            try
+            {
+                using var input = File.OpenRead(file.Path);
+                if (!await GameLibraryScraper.IsSquareImageAsync(input))
+                {
+                    message.Text = "这张图片不是正方形。请换一张宽高相同的图片，例如 600 × 600。";
+                    return;
+                }
+            }
+            catch
+            {
+                message.Text = "无法读取图片，请重新选择。";
+                return;
+            }
+            message.Text = hint;
+            pickedPath = file.Path;
+            ShowPreview(pickedPath);
+            dialog.IsPrimaryButtonEnabled = true;
+        }));
+        var reset = ActionButton("恢复默认", () =>
+        {
+            pickedPath = null;
+            message.Text = hint;
+            ShowPreview(game.DefaultSquareCoverPath);
+            dialog.IsPrimaryButtonEnabled = game.CustomSquareCover is not null;
+            return Task.CompletedTask;
+        });
+        Grid.SetColumn(reset, 1);
+        buttons.Children.Add(reset);
+        if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary) return;
+        string? cover = null;
+        if (pickedPath is not null)
+        {
+            cover = await SavePickedCoverAsync(pickedPath);
+            if (cover is null) return;
+        }
+        if (cover != game.CustomSquareCover)
+            await ChangeGame(game, entry => entry with { CustomSquareCover = cover });
     }
 
     private async Task PickHeroAsync(Models.GameLibraryEntry game)

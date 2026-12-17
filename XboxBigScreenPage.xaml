@@ -85,7 +85,7 @@
             </Setter>
         </Style>
 
-        <!-- PS5 顶部右侧纯图标圆钮（静音 / 搜索 / 设置） -->
+        <!-- PS5 顶部右侧纯图标圆钮（静音 / 背景 / 搜索 / 设置） -->
         <Style x:Key="PsTopIconButton" TargetType="Button">
             <Setter Property="Width" Value="40"/>
             <Setter Property="Height" Value="40"/>
@@ -432,12 +432,16 @@
                     </Grid>
                 </Border>
 
-                <!-- 右侧 PS5 纯净悬浮图标按钮（静音 / 搜索 / 设置） + 系统状态 + 大号极简时钟 -->
+                <!-- 右侧图标按钮和系统状态 -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                     <Button x:Name="MuteVideoButton" Style="{StaticResource PsTopIconButton}"
                             Visibility="Collapsed" Click="OnToggleMuteClicked" AutomationProperties.Name="切换预告视频声音"
                             ToolTipService.ToolTip="切换预告视频声音">
                         <FontIcon x:Name="MuteVideoIcon" Glyph="&#xE74F;" FontSize="17"/>
+                    </Button>
+                    <Button x:Name="BackgroundModeButton" Style="{StaticResource PsTopIconButton}"
+                            Click="OnBackgroundModeClicked">
+                        <FontIcon x:Name="BackgroundModeIcon" FontSize="18"/>
                     </Button>
                     <Button x:Name="SearchIconButton" Style="{StaticResource PsTopIconButton}"
                             Click="OnSearchIconClicked" AutomationProperties.Name="搜索游戏" ToolTipService.ToolTip="搜索游戏 (Y / F)">
@@ -579,8 +583,9 @@
                                     </Button>
 
                                     <Button x:Name="GameSettingsActionButton" Style="{StaticResource PsSecondaryPillButtonStyle}"
-                                            Padding="14,0" Click="OnGameSettingsActionClicked" ToolTipService.ToolTip="游戏设置（安装与管理）">
-                                        <FontIcon Glyph="&#xE713;" FontSize="14"/>
+                                            Padding="12,0" Click="OnGameSettingsActionClicked"
+                                            AutomationProperties.Name="游戏安装与管理" ToolTipService.ToolTip="游戏设置（安装与管理）">
+                                        <FontIcon Glyph="&#xE9E9;" FontSize="18"/>
                                     </Button>
                                 </StackPanel>
                             </StackPanel>

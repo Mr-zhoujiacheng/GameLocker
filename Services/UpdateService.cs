@@ -1,19 +1,7 @@
 using System.Diagnostics;
-using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace GameLocker.Services;
-
-/// <summary>GitHub 上找到的新版本信息</summary>
-public sealed record UpdateInfo(
-    Version Version,
-    string Tag,
-    string? Notes,
-    string ReleaseUrl,
-    Uri InstallerUri,
-    string InstallerName,
-    long Size,
-    string? Sha256);
 
 /// <summary>
 /// GitHub Releases 更新器：读取最新 release、比对程序集版本，
@@ -40,6 +28,7 @@ public static class UpdateService
     private static Task<string>? _downloadTask;
     private static UpdateInfo? _downloadingInfo;
     private static double _downloadProgress;
+    private static string _downloadStatus = "";
     private static string? _downloadError;
 
     /// <summary>安装包是否正在下载（下载跑在后台，切出关于页不会中断）</summary>
@@ -60,6 +49,12 @@ public static class UpdateService
         get { lock (DownloadGate) return _downloadProgress; }
     }
 
+    public static string DownloadStatus
+    {
+        get { lock (DownloadGate) return _downloadStatus; }
+        private set { lock (DownloadGate) _downloadStatus = value; }
+    }
+
     /// <summary>最近一次下载的失败原因；重新下载时会清空</summary>
     public static string? LastDownloadError
     {
@@ -78,8 +73,9 @@ public static class UpdateService
             if (_downloadTask is { IsCompleted: false } running) return running;
             _downloadingInfo = info;
             _downloadProgress = 0;
+            _downloadStatus = "正在连接";
             _downloadError = null;
-            _downloadTask = DownloadAndInstallCoreAsync(info);
+            _downloadTask = Task.Run(() => DownloadAndInstallCoreAsync(info));
             return _downloadTask;
         }
     }
@@ -89,7 +85,7 @@ public static class UpdateService
         try
         {
             var path = await DownloadAsync(info, new ProgressReporter());
-            lock (DownloadGate) _downloadProgress = 1;
+            DownloadStatus = "正在启动安装程序";
             await InstallAndExitAsync(path);
             return path;
         }
@@ -114,23 +110,27 @@ public static class UpdateService
     {
         var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("GameLocker-Updater/1.0");
-        http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return http;
     }
 
     /// <summary>启动时后台检查：任何异常都静默（网络不可用不影响启动）</summary>
     public static async Task AutoCheckAsync()
     {
-        try { LatestFound = await CheckAsync(); }
-        catch { LatestFound = null; }
-        finally { AutoChecked = true; }
+        try
+        {
+            LatestFound = await CheckAsync();
+            AutoChecked = true;
+        }
+        catch (Exception ex) { DebugLog.Write($"[更新] 检查失败：{ex.Message}"); }
     }
 
     /// <summary>查询最新 release；返回 null 表示已是最新。异常向上抛出，供手动检查显示原因</summary>
     public static async Task<UpdateInfo?> CheckAsync(CancellationToken ct = default)
     {
         var url = $"https://api.github.com/repos/{Owner}/{Repo}/releases/latest";
-        using var res = await Http.GetAsync(url, ct);
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Accept.ParseAdd("application/vnd.github+json");
+        using var res = await Http.SendAsync(request, ct);
         res.EnsureSuccessStatusCode();
         await using var stream = await res.Content.ReadAsStreamAsync(ct);
         using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
@@ -173,53 +173,10 @@ public static class UpdateService
     }
 
     /// <summary>下载安装包到临时目录（自动清理旧包），返回本地路径</summary>
-    public static async Task<string> DownloadAsync(
-        UpdateInfo info, IProgress<double>? progress, CancellationToken ct = default)
-    {
-        var dir = Path.Combine(Path.GetTempPath(), "GameLockerUpdate");
-        Directory.CreateDirectory(dir);
-        foreach (var old in Directory.EnumerateFiles(dir, "GameLocker-Setup*.exe"))
-        {
-            try { File.Delete(old); } catch { }
-        }
-
-        var path = Path.Combine(dir, info.InstallerName);
-        using (var res = await Http.GetAsync(info.InstallerUri, HttpCompletionOption.ResponseHeadersRead, ct))
-        {
-            res.EnsureSuccessStatusCode();
-            var total = res.Content.Headers.ContentLength ?? info.Size;
-            await using var input = await res.Content.ReadAsStreamAsync(ct);
-            await using var output = File.Create(path);
-            var buffer = new byte[81920];
-            long done = 0;
-            int read;
-            while ((read = await input.ReadAsync(buffer, ct)) > 0)
-            {
-                await output.WriteAsync(buffer.AsMemory(0, read), ct);
-                done += read;
-                if (total > 0) progress?.Report(Math.Clamp((double)done / total, 0, 1));
-            }
-        }
-
-        if (info.Size > 0 && new FileInfo(path).Length != info.Size)
-        {
-            File.Delete(path);
-            throw new IOException("安装包大小校验失败");
-        }
-        if (info.Sha256 is { Length: 64 } expected)
-        {
-            await using var fs = File.OpenRead(path);
-            var actual = Convert.ToHexString(await SHA256.HashDataAsync(fs, ct)).ToLowerInvariant();
-            if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
-            {
-                File.Delete(path);
-                throw new InvalidDataException("安装包校验失败（SHA256 不匹配）");
-            }
-        }
-
-        progress?.Report(1);
-        return path;
-    }
+    public static Task<string> DownloadAsync(
+        UpdateInfo info, IProgress<double>? progress, CancellationToken ct = default) =>
+        new UpdateDownloader(Http, Path.Combine(Path.GetTempPath(), "GameLockerUpdate"), s => DownloadStatus = s)
+            .DownloadAsync(info, progress, ct);
 
     private static Task InstallAndExitAsync(string path)
     {

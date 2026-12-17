@@ -6,6 +6,7 @@ using GameLocker.Models;
 using GameLocker.Services;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -109,6 +110,7 @@ public sealed partial class XboxBigScreenPage : Page
     private bool _backdropUsingA = true;
     private string? _lastBackdropPath;
     private bool _videoMuted = true;
+    private bool _useVideoBackground = true;
     private readonly Microsoft.UI.Dispatching.DispatcherQueue _uiQueue;
     private MediaPlayer? _backdropPlayer;
     private IMediaPlaybackSource? _backdropSource;
@@ -160,7 +162,7 @@ public sealed partial class XboxBigScreenPage : Page
 
         _topBarButtons.AddRange([
             GamesTabButton, FavoritesTabButton,
-            MuteVideoButton, SearchIconButton, SettingsIconButton
+            MuteVideoButton, BackgroundModeButton, SearchIconButton, SettingsIconButton
         ]);
         InitializeAllGamesControls();
 
@@ -364,6 +366,7 @@ public sealed partial class XboxBigScreenPage : Page
     internal void RefreshOnShow()
     {
         if (!IsLoaded || !_pageActive) return;
+        ApplyBackgroundMode(XboxBackgroundPreference.Load());
         BottomHintBarHost.Visibility = SettingsService.Current.TabletMode ? Visibility.Collapsed : Visibility.Visible;
         LibraryDialogHost.ApplyThemeForDialogHost();
         RefreshSystemStatus();
@@ -704,21 +707,7 @@ public sealed partial class XboxBigScreenPage : Page
             VerticalAlignment = VerticalAlignment.Center
         });
 
-        var coverPath = game.CoverPath;
-        if (!string.IsNullOrEmpty(coverPath))
-        {
-            var bmp = GameLibraryMediaCache.GetOrCreateBitmap(coverPath, decodePixelWidth: 360);
-            if (bmp is not null)
-            {
-                artHost.Children.Add(new Image
-                {
-                    Source = bmp,
-                    Stretch = Stretch.UniformToFill,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center
-                });
-            }
-        }
+        SquareGameCover.AddTo(artHost, game.SquareCoverPath);
 
         // 极轻底边柔暗角，让封面边缘自然沉入圆角并衬托立体感，同时保持主画面通透鲜艳
         artHost.Children.Add(new Border
@@ -1533,7 +1522,7 @@ public sealed partial class XboxBigScreenPage : Page
         // 播放状态由媒体线程回调。排队期间可能已切换片源，或页面已卸载。
         _uiQueue.TryEnqueue(() =>
         {
-            if (!IsLoaded || _backdropPlayer is null || _playingVideoGameId is not { } id ||
+            if (!IsLoaded || !_useVideoBackground || _backdropPlayer is null || _playingVideoGameId is not { } id ||
                 SelectedGame?.Id != id || _backdropSource is null) return;
             try
             {
@@ -2010,7 +1999,7 @@ public sealed partial class XboxBigScreenPage : Page
 
     private void MoveTopBarFocus(int direction)
     {
-        // 游戏、喜欢、搜索、设置始终可见；声音按钮随当前游戏的视频播放状态出现。
+        // 仅声音按钮随视频播放状态出现或隐藏。
         do
         {
             _topBarFocusIndex = (_topBarFocusIndex + direction + _topBarButtons.Count) % _topBarButtons.Count;
@@ -2027,7 +2016,7 @@ public sealed partial class XboxBigScreenPage : Page
             var focused = _focusZone == FocusZone.TopBar && i == _topBarFocusIndex;
             btn.BorderBrush = focused ? FocusRingBrush : ClearBrush;
             btn.Background = focused ? TopBarFocusFill : ClearBrush;
-            if (btn == MuteVideoButton || btn == SearchIconButton || btn == SettingsIconButton)
+            if (btn == MuteVideoButton || btn == BackgroundModeButton || btn == SearchIconButton || btn == SettingsIconButton)
                 btn.Foreground = PureWhiteBrush;
         }
     }
@@ -2036,6 +2025,7 @@ public sealed partial class XboxBigScreenPage : Page
     {
         if (btn == GamesTabButton || btn == FavoritesTabButton) OnTopTabClicked(btn, new RoutedEventArgs());
         else if (btn == MuteVideoButton) OnToggleMuteClicked(btn, new RoutedEventArgs());
+        else if (btn == BackgroundModeButton) OnBackgroundModeClicked(btn, new RoutedEventArgs());
         else if (btn == SearchIconButton) OnSearchIconClicked(btn, new RoutedEventArgs());
         else if (btn == SettingsIconButton) OnSettingsClicked(btn, new RoutedEventArgs());
     }
@@ -2103,6 +2093,33 @@ public sealed partial class XboxBigScreenPage : Page
 
     private void OnSearchTextChanged(object sender, TextChangedEventArgs e) =>
         RebuildVisibleListAndStrip(preserveSelection: false);
+
+    private void ApplyBackgroundMode(bool useVideo)
+    {
+        _useVideoBackground = useVideo;
+        BackgroundModeIcon.Glyph = useVideo ? "\uE714" : "\uE8B9";
+        var label = useVideo ? "当前为视频背景，切换到图片" : "当前为图片背景，切换到视频";
+        AutomationProperties.SetName(BackgroundModeButton, label);
+        ToolTipService.SetToolTip(BackgroundModeButton, label);
+        if (!useVideo)
+        {
+            _resumePoint = null;
+            DisposeBackdropPlayer();
+        }
+    }
+
+    private void OnBackgroundModeClicked(object sender, RoutedEventArgs e)
+    {
+        ApplyBackgroundMode(!_useVideoBackground);
+        if (CanPlayTrailer && SelectedGame is { } game)
+            _ = LoadAmbientTrailerAsync(game);
+        if (!XboxBackgroundPreference.Save(_useVideoBackground))
+        {
+            ShowToast("背景已切换，未能保存偏好", isWarning: true);
+            return;
+        }
+        ShowToast(_useVideoBackground ? "视频背景 · 无视频时显示图片" : "图片背景");
+    }
 
     private void OnToggleMuteClicked(object sender, RoutedEventArgs e)
     {

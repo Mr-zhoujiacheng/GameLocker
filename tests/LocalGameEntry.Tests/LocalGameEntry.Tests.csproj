@@ -9,6 +9,8 @@
     <Compile Include="../../Models/GameLibraryEntry.cs" Link="GameLibraryEntry.cs" />
     <Compile Include="../../Services/GameLibraryImport.cs" Link="GameLibraryImport.cs" />
     <Compile Include="../../Services/GameLibraryStore.cs" Link="GameLibraryStore.cs" />
+    <Compile Include="../../Services/SquareCoverSources.cs" Link="SquareCoverSources.cs" />
+    <Compile Include="../../Services/XboxBackgroundPreference.cs" Link="XboxBackgroundPreference.cs" />
     <Compile Include="../../Services/DropImportService.cs" Link="DropImportService.cs" />
   </ItemGroup>
 </Project>

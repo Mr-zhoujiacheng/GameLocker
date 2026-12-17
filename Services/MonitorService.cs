@@ -51,13 +51,13 @@ public sealed class MonitorSnapshot
     public double CpuMhz = double.NaN;
     /// <summary>CPU 温度（℃，NaN=不可用）</summary>
     public double CpuTemp = double.NaN;
-    /// <summary>CPU 封装功耗（W，NaN=不可用；来自 RAPL 性能计数器）</summary>
+    /// <summary>CPU 功耗（W，支持分项的 APU 取 CPU Power，其他平台取封装功耗）</summary>
     public double CpuPower = double.NaN;
     /// <summary>所选 GPU 最忙物理引擎占用率（%，NaN=不可用）</summary>
     public double GpuUsage = double.NaN;
     /// <summary>GPU 频率（MHz，NaN=不可用；来自 NVML，无 NVIDIA 显卡时为 NaN）</summary>
     public double GpuMhz = double.NaN;
-    /// <summary>GPU 功耗（W，NaN=不可用；来自 NVML）</summary>
+    /// <summary>GPU 功耗（W，NaN=不可用；来自 EnergyMeter / NVML / ADL / IGCL）</summary>
     public double GpuPower = double.NaN;
     /// <summary>GPU 温度（℃，NaN=不可用；来自 NVML / ADL / IGCL）</summary>
     public double GpuTemp = double.NaN;
@@ -138,6 +138,7 @@ public static class MonitorService
     private static uint _gpuLuidLow, _gpuLuidHigh;
     private static bool _gpuSensorsAligned;
     private static double _cpuPower = double.NaN;
+    private static MonitorPowerMeters? _apuMeters;
     private static double _cpuMhzFallback;
     private static double _acpiCpuTemp = double.NaN;
     private static long _acpiCpuTempTick;
@@ -184,7 +185,7 @@ public static class MonitorService
         if (_exiting || IsStopping || Interlocked.Exchange(ref _ticking, 1) == 1) return null;
         try
         {
-            var s = new MonitorSnapshot { CpuPower = ReadCpuPower(), CpuMhz = ReadCpuMhz() };
+            var s = new MonitorSnapshot { CpuMhz = ReadCpuMhz() };
             if (!double.IsFinite(s.CpuMhz)) s.CpuMhz = ReadCpuMhzWmi();
             _batteryRate = ReadBatteryRate();
             ReadBattery(s);
@@ -192,8 +193,6 @@ public static class MonitorService
             {
                 PawnIoMsr.EnsureReady();
                 s.CpuTemp = PawnIoMsr.ReadTemperature();
-                var msrPower = PawnIoMsr.ReadPackagePower();
-                if (double.IsFinite(msrPower)) s.CpuPower = msrPower;
             }
             else
             {
@@ -204,7 +203,6 @@ public static class MonitorService
                 if (shared is not null && TryReadHelperTemps(shared))
                 {
                     s.CpuTemp = _helperCpuTemp;
-                    if (double.IsFinite(_helperCpuPower)) s.CpuPower = _helperCpuPower;
                     if (IsRunning) s.CpuTemp = Current.CpuTemp;
                 }
                 else if (IsRunning)
@@ -216,7 +214,9 @@ public static class MonitorService
             if (!double.IsFinite(s.CpuTemp)) s.CpuTemp = ReadAcpiCpuTemp();
             ReadGpuUsage(); // 先确认适配器身份，再读对应厂商传感器。
             s.GpuTemp = ReadGpuTemp();
-            s.GpuPower = ReadGpuPower();
+            var meters = ReadApuMeters(cpu: true, gpu: true);
+            s.CpuPower = ReadCpuPower(meters);
+            s.GpuPower = ReadGpuPower(meters);
             s.GpuMhz = ReadGpuClock();
             return s;
         }
@@ -513,6 +513,7 @@ public static class MonitorService
         _lastIdle = _lastKernel = _lastUser = 0;
         LastError = "";
         _gpuUsage = _gpuVram = _cpuTemp = _cpuPower = _cpuMhzFallback = double.NaN;
+        _apuMeters = null;
         _helperCpuTemp = _helperCpuPower = _helperGpuTemp = double.NaN;
         // 若游戏状态/性能面板此前已拉起提权助手，直接沿用其存活状态，避免悬浮条首帧闪烁“需管理员”
         _helperAlive = _shared is not null && IsHelperRunning();
@@ -1061,20 +1062,23 @@ public static class MonitorService
         if (Want(MonitorMetric.Memory))
             (s.MemPercent, s.MemUsedGb, s.MemTotalGb) = ReadMemoryUsage();
         s.GpuMhz = Want(MonitorMetric.GpuFreq) ? ReadGpuClock() : double.NaN;
-        s.GpuPower = Want(MonitorMetric.GpuPower) ? ReadGpuPower() : double.NaN;
         s.GpuTemp = Want(MonitorMetric.GpuTemp) ? ReadGpuTemp() : double.NaN;
 
-        // CPU 温度与功耗每 2 秒刷新（启动热身阶段若仍为 NaN 则每秒即时补采，避免开屏等 5 秒才出数）
-        if (n == 1 || n % 2 == 0 || (Want(MonitorMetric.CpuTemp) && double.IsNaN(_cpuTemp))
-            || (Want(MonitorMetric.CpuPower) && double.IsNaN(_cpuPower)))
+        // CPU、核显分项共用同一批计量值。仅勾选 GPU 功耗时也必须采集。
+        var wantCpuPower = Want(MonitorMetric.CpuPower);
+        var wantGpuPower = Want(MonitorMetric.GpuPower);
+        if (n == 1 || n % 2 == 0 || (wantCpuPower && double.IsNaN(_cpuPower)))
         {
-            if (Want(MonitorMetric.CpuTemp))
-            {
-                // 硬件级真实封装温度：Intel 走 MSR，AMD 走 RyzenSMU SMN（提权直接读，否则由提权助手回传）
-                var hwTemp = IsElevated() ? PawnIoMsr.ReadTemperature() : _helperCpuTemp;
-                _cpuTemp = hwTemp is > 0 and < 130 ? Math.Round(hwTemp * 10) / 10 : double.NaN;
-            }
-            if (Want(MonitorMetric.CpuPower)) _cpuPower = ReadCpuPower();
+            _apuMeters = ReadApuMeters(wantCpuPower, wantGpuPower);
+            _cpuPower = wantCpuPower ? ReadCpuPower(_apuMeters) : double.NaN;
+        }
+        s.GpuPower = wantGpuPower ? ReadGpuPower(_apuMeters) : double.NaN;
+
+        // CPU 温度每 2 秒刷新，启动热身阶段若仍为 NaN 则每秒补采。
+        if (Want(MonitorMetric.CpuTemp) && (n == 1 || n % 2 == 0 || double.IsNaN(_cpuTemp)))
+        {
+            var hwTemp = IsElevated() ? PawnIoMsr.ReadTemperature() : _helperCpuTemp;
+            _cpuTemp = hwTemp is > 0 and < 130 ? Math.Round(hwTemp * 10) / 10 : double.NaN;
         }
         if (n == 1 || n % 5 == 0)
         {
@@ -1083,7 +1087,7 @@ public static class MonitorService
         s.GpuUsage = _gpuUsage;
         s.GpuVram = _gpuVram;
         s.CpuTemp = _cpuTemp;
-        s.CpuPower = _cpuPower;
+        s.CpuPower = wantCpuPower ? _cpuPower : double.NaN;
         if (Want(MonitorMetric.CpuFreq) && (double.IsNaN(s.CpuMhz) || s.CpuMhz <= 0))
             s.CpuMhz = _cpuMhzFallback;
 
@@ -2011,8 +2015,18 @@ public static class MonitorService
         public uint LuidLow, LuidHigh;
     }
 
-    private static double ReadGpuPower()
+    private static bool UseApuGpuPower(MonitorPowerMeters? meters)
     {
+        var hardware = _dxgiHardware;
+        if (meters == null || !_gpuSensorsAligned || _gpuVendorId != 0x1002) return false;
+        var selected = hardware.Find(gpu => gpu.AdapterKey == _gpuAdapterKey);
+        return meters.MatchesApuGpu(hardware.Count, selected.VendorId, selected.Description);
+    }
+
+    private static double ReadGpuPower(MonitorPowerMeters? meters)
+    {
+        if (UseApuGpuPower(meters)) return meters!.GpuWatts;
+
         // 放宽上限至 800 W 以兼容 RTX 4090 / 5090 瞬时峰值，仍过滤驱动异常大数
         var watts = ReadGpuPowerRaw();
         if (!double.IsFinite(watts) || watts is < 0 or > 800) return double.NaN;
@@ -2451,8 +2465,11 @@ public static class MonitorService
             sb.AppendLine($"PawnIO/MSR: {msrStatus} / temp={msrTemp} ℃ / 助手回传={_helperCpuTemp} ℃");
             sb.AppendLine($"厂商传感器(EC/WMI): {(_helperAlive ? "由提权助手采集（见日志末尾「厂商传感器」段）" : "监控未开启或助手未运行")}");
             foreach (var line in ThermalZoneDetails()) sb.AppendLine("  " + line);
-            sb.AppendLine($"CPU 功耗(RAPL): {ReadCpuPower()} W");
-            sb.AppendLine($"GPU 匹配后即时探测（非浮层快照）: clock={ReadGpuClock()} MHz, power={ReadGpuPower()} W, temp={ReadGpuTemp()} ℃");
+            var meterDetails = new List<string>();
+            var meters = ReadPowerMeters(meterDetails);
+            sb.AppendLine($"CPU 功耗({(meters.HasApuDomains ? "EnergyMeter CPU Power" : "封装")}): {ReadCpuPower(meters)} W");
+            sb.AppendLine($"GPU 匹配后即时探测（非浮层快照）: clock={ReadGpuClock()} MHz, power={ReadGpuPower(meters)} W, temp={ReadGpuTemp()} ℃");
+            sb.AppendLine($"GPU 功耗来源: {(UseApuGpuPower(meters) ? "EnergyMeter GPU Power" : "显卡驱动")}");
             try
             {
                 var frame = FrameLimitService.Read();
@@ -2471,7 +2488,7 @@ public static class MonitorService
             sb.AppendLine($"DXGI 候选: {_gpuDxgiCandidates}");
             sb.AppendLine($"DXGI 对齐: {_gpuAlignmentStatus}");
             sb.AppendLine($"NVML 旧驱动唯一卡回退: {_gpuNvmlFallbackStatus}");
-            foreach (var line in PowerSourceDetails()) sb.AppendLine("  " + line);
+            foreach (var line in meterDetails) sb.AppendLine("  " + line);
             sb.AppendLine($"电池功率: 放电={_batteryRate.Discharge} W / 充电={_batteryRate.Charge} W");
             // 直接把浮层当前显示的数值写进诊断：哪一项是"—"一目了然
             static string V(double v, string unit) => double.IsNaN(v) ? "—" : v.ToString("0.#") + unit;
@@ -2525,22 +2542,27 @@ public static class MonitorService
         return lines;
     }
 
-    /// <summary>诊断用：列出 RAPL 能耗计量器的每个条目（CPU 封装功耗的来源）</summary>
-    private static List<string> PowerSourceDetails()
+    private static MonitorPowerMeters ReadPowerMeters(List<string>? details = null)
     {
-        var lines = new List<string>();
+        var meters = new MonitorPowerMeters();
         try
         {
             using var searcher = new ManagementObjectSearcher(@"root\CIMV2",
                 "SELECT Name, Power FROM Win32_PerfFormattedData_PowerMeterCounter_EnergyMeter");
-            foreach (var o in searcher.Get())
+            using var readings = searcher.Get();
+            foreach (var o in readings)
             {
-                var power = o["Power"] is { } v ? $"{Convert.ToDouble(v) / 1000.0:0.##} W" : "空";
-                lines.Add($"[rapl] {o["Name"]} = {power}");
+                using (o)
+                {
+                    var name = o["Name"] as string ?? "";
+                    var mw = o["Power"] is { } v ? Convert.ToDouble(v) : double.NaN;
+                    meters.Add(name, mw);
+                    details?.Add($"[rapl] {name} = {mw / 1000.0:0.##} W");
+                }
             }
         }
-        catch (Exception ex) { lines.Add("[rapl] 不可用：" + ex.Message); }
-        return lines;
+        catch (Exception ex) { details?.Add("[rapl] 不可用：" + ex.Message); }
+        return meters;
     }
 
     /// <summary>
@@ -2849,40 +2871,25 @@ public static class MonitorService
 
     // ---- CPU 功耗 ----
 
-    /// <summary>
-    /// CPU 封装功耗（W）：
-    /// 1. 优先读取硬件级 PawnIO（Intel RAPL MSR 0x611 / AMD APU RyzenSMU PM Table），已提权直读、未提权由助手回传；
-    /// 2. 不可用时回退 Windows WMI EnergyMeter（RAPL_Package0_PKG / Package0 / _PKG）。
-    /// </summary>
-    private static double ReadCpuPower()
+    private static readonly bool AmdProcessor = Environment.GetEnvironmentVariable("PROCESSOR_IDENTIFIER")
+        ?.Contains("AuthenticAMD", StringComparison.OrdinalIgnoreCase) == true;
+
+    private static MonitorPowerMeters? ReadApuMeters(bool cpu, bool gpu)
     {
+        if (!cpu && !gpu) return null;
+        if (_gpuVendorId == 0x1002 || (cpu && AmdProcessor)) return ReadPowerMeters();
+        return null;
+    }
+
+    private static double ReadCpuPower(MonitorPowerMeters? meters)
+    {
+        // SMU 和助手返回的都是封装总功耗，不能覆盖 Windows 提供的 CPU 分项。
+        if (meters?.HasApuDomains == true) return meters.CpuWatts;
         var hwPower = IsElevated() ? PawnIoMsr.ReadPackagePower() : _helperCpuPower;
         if (double.IsFinite(hwPower) && hwPower is > 0 and < 500)
             return Math.Round(hwPower, 1);
 
-        try
-        {
-            double pkg = double.NaN;
-            double fallbackPkg = double.NaN;
-            using var searcher = new ManagementObjectSearcher(@"root\CIMV2",
-                "SELECT Name, Power FROM Win32_PerfFormattedData_PowerMeterCounter_EnergyMeter");
-            foreach (var o in searcher.Get())
-            {
-                var name = o["Name"] as string ?? "";
-                if (o["Power"] is not { } v) continue;
-                var mw = Convert.ToDouble(v);
-                if (!double.IsFinite(mw) || mw <= 0) continue;
-                if (name.Contains("RAPL_Package0_PKG", StringComparison.OrdinalIgnoreCase))
-                    pkg = mw;
-                else if (name.Contains("Package0", StringComparison.OrdinalIgnoreCase)
-                         || name.EndsWith("_PKG", StringComparison.OrdinalIgnoreCase))
-                    fallbackPkg = mw;
-            }
-            var chosen = double.IsFinite(pkg) ? pkg : fallbackPkg;
-            if (chosen > 0 && chosen < 500_000) return Math.Round(chosen / 1000.0, 1);
-        }
-        catch { }
-        return double.NaN;
+        return Math.Round((meters ?? ReadPowerMeters()).PackageWatts, 1);
     }
 
 }

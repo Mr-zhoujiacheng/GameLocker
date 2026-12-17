@@ -18,6 +18,7 @@ internal static class GameLibraryMediaCache
     internal sealed class ScrapeStateEntry
     {
         public DateTimeOffset? MetadataTriedUtc { get; set; }
+        public DateTimeOffset? SquareRetryAfterUtc { get; set; }
         public DateTimeOffset? HeroTriedUtc { get; set; }
         public DateTimeOffset? DetailsTriedUtc { get; set; }
         public DateTimeOffset? TrailerTriedUtc { get; set; }

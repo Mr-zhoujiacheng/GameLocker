@@ -36,6 +36,7 @@ internal static class XboxFullScreenStartupService
     private const string BackupHomeAppValue = "GameLocker.OriginalGamingHomeApp";
     private const string BackupStartupValue = "GameLocker.OriginalStartupToGamingHome";
     private const string BackupSwitcherValue = "GameLocker.OriginalShowOnDesktopSwitcher";
+    private const string DirectHomeValue = "GameLocker.DirectHomeAttempt";
     private const string DefaultXboxHomeApp = "Microsoft.GamingApp_8wekyb3d8bbwe!Microsoft.Xbox.App";
 
     private const string AppModelUnlockKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock";
@@ -82,6 +83,10 @@ internal static class XboxFullScreenStartupService
     private static GamingFseChangedCallback? _activeCallback;
     private static IntPtr _registrationHandle;
     private static Action<bool>? _onStateChanged;
+
+    // 登录任务和 HKCU Run 的执行顺序不固定，任一路径先启动都应按已保存的开关进入大屏。
+    internal static bool ShouldLaunchBigScreen(bool enabled, bool fromAutoStart, bool fromXboxBigScreen, bool inSystemFse) =>
+        enabled && (fromAutoStart || fromXboxBigScreen || inSystemFse);
 
     internal static string PackageStagingDir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -523,16 +528,10 @@ internal static class XboxFullScreenStartupService
 
                 // 3) 写入系统 GamingConfiguration：设为主页应用 + 开启启动时进入全屏体验 + 桌面切换器显示
                 ApplyGamingConfigurationRegistry(enable: true);
+                PreferRegisteredHome(registration.Aumid);
 
                 // 4) 调用原生 SetGamingFullScreenExperience(true) 真正切入 Windows 11 Xbox 全屏模式
-                var enteredFse = false;
-                if (switchOsPostureNow && IsSystemFseSupported() && CanSetSystemFse())
-                {
-                    var (ok, hr) = TrySetSystemFse(true);
-                    enteredFse = ok;
-                    if (!ok)
-                        DebugLog.Write($"[Xbox FSE] 立即切入系统 FSE 失败 hr=0x{hr:X8}");
-                }
+                var enteredFse = switchOsPostureNow && TryEnterGamingHome();
 
                 if (registration.ProfilePathBlocked)
                     return new(true, false, enteredFse, null, "Windows 未能注册主页（0x800701C0），已改用登录任务启动全屏游戏库。");
@@ -565,13 +564,19 @@ internal static class XboxFullScreenStartupService
         }
     }
 
-    internal static void EnsureRegistrationSynced(bool enabled, string? executablePath)
+    internal static void EnsureRegistrationSynced(bool enabled, string? executablePath, bool checkHomePackage = false)
     {
         if (!enabled || string.IsNullOrWhiteSpace(executablePath) || !File.Exists(executablePath))
             return;
         try
         {
             ApplyGamingConfigurationRegistry(enable: true);
+            // 已开启全屏的旧版用户在升级后首次启动时迁移。普通设置保存不枚举应用包。
+            if (checkHomePackage && FindReusableHome(executablePath) is { } registered)
+            {
+                CopyPriIfPresent(Path.GetDirectoryName(executablePath)!, registered.Directory);
+                PreferRegisteredHome(registered.Aumid);
+            }
         }
         catch (Exception ex)
         {
@@ -840,6 +845,67 @@ internal static class XboxFullScreenStartupService
         bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
     }
 
+    internal static bool ShouldPreferRegisteredHome(string? current, string? registered, string? attempted) =>
+        !string.IsNullOrWhiteSpace(registered)
+        && string.Equals(current, DefaultXboxHomeApp, StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(registered, attempted, StringComparison.OrdinalIgnoreCase);
+
+    private static void PreferRegisteredHome(string? registered)
+    {
+        // 仅替换原版 Xbox。系统拒绝该包或用户重新选择 Xbox 后，不在每次登录时反复覆盖。
+        if (registered is null || !IsSystemFseSupported() || !CanSetSystemFse()) return;
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(GamingConfigKey, writable: true);
+            if (key is null || !ShouldPreferRegisteredHome(key.GetValue(GamingHomeAppValue) as string,
+                registered, key.GetValue(DirectHomeValue) as string)) return;
+
+            key.SetValue(DirectHomeValue, registered);
+            key.SetValue(GamingHomeAppValue, registered);
+            if (!string.Equals(key.GetValue(GamingHomeAppValue) as string, registered, StringComparison.OrdinalIgnoreCase)
+                || !CanSetSystemFse())
+                RestoreXboxFallback();
+            else
+                DebugLog.Write($"[Xbox FSE] 已选择 Game Locker 主页 {registered}");
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write("[Xbox FSE] 无法选择 Game Locker 主页：" + ex.Message);
+            RestoreXboxFallback();
+        }
+    }
+
+    private static bool RestoreXboxFallback()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(GamingConfigKey, writable: true);
+            if (key?.GetValue(DirectHomeValue) is not string attempted) return false;
+            var current = key.GetValue(GamingHomeAppValue) as string;
+            if (!string.IsNullOrWhiteSpace(current) && !string.Equals(current, attempted, StringComparison.OrdinalIgnoreCase))
+                return false;
+            key.SetValue(GamingHomeAppValue, DefaultXboxHomeApp);
+            DebugLog.Write("[Xbox FSE] Windows 未能使用 Game Locker 主页，已恢复 Xbox 兼容启动");
+            return true;
+        }
+        catch (Exception ex) { DebugLog.Write("[Xbox FSE] 恢复 Xbox 主页失败：" + ex.Message); }
+        return false;
+    }
+
+    internal static bool TryEnterGamingHome() =>
+        TryEnterGamingHome(IsSystemFseActive, IsSystemFseSupported,
+            () => CanSetSystemFse() && TrySetSystemFse(true).Ok, RestoreXboxFallback);
+
+    internal static bool TryEnterGamingHome(Func<bool> active, Func<bool> supported,
+        Func<bool> enter, Func<bool> restoreFallback)
+    {
+        if (active()) return true;
+        if (!supported()) return false;
+        if (enter()) return true;
+        // 有的系统会在实际切换时才拒绝自定义主页，只在本程序设置的主页上回退一次。
+        return active() || (restoreFallback() && enter());
+    }
+
     private static void ApplyGamingConfigurationRegistry(bool enable)
     {
         using var key = Registry.CurrentUser.CreateSubKey(GamingConfigKey, writable: true);
@@ -861,9 +927,7 @@ internal static class XboxFullScreenStartupService
                 key.SetValue(BackupSwitcherValue, prevSwitcher, RegistryValueKind.DWord);
             }
 
-            // Windows 11 FSE 仅允许 Store 签名包留驻 GamingHomeApp（若置空会使 CanSetGamingFullScreenExperience 变 False）。
-            // 这里保证 GamingHomeApp 有效以维持系统级 FSE 能力，同时由本程序在切入 FSE 瞬间直接接管并关闭默认 Xbox 界面，
-            // 让每次进入 FSE 呈现的都是 Game Locker 本体。
+            // 先建立可用的兼容主页，再根据包验证结果尝试直接启动。
             if (string.IsNullOrWhiteSpace(prevHome))
                 key.SetValue(GamingHomeAppValue, DefaultXboxHomeApp, RegistryValueKind.String);
             key.SetValue(StartupToGamingHomeValue, 1, RegistryValueKind.DWord);
@@ -871,6 +935,7 @@ internal static class XboxFullScreenStartupService
         }
         else
         {
+            key.DeleteValue(DirectHomeValue, false);
             if (key.GetValue(BackupHomeAppValue) is string origHome)
             {
                 key.SetValue(GamingHomeAppValue, origHome, RegistryValueKind.String);
@@ -943,15 +1008,17 @@ internal static class XboxFullScreenStartupService
 
     // ---- 5. 单实例唤醒事件（从 Windows FSE / 托盘快速唤醒大屏窗口） ----
 
-    internal static bool SignalRunningInstanceToActivateBigScreen()
+    internal static EventWaitHandle? OpenActivationEvent(string name = ActivateEventName)
     {
         try
         {
-            using var ev = EventWaitHandle.OpenExisting(ActivateEventName);
-            ev.Set();
-            return true;
+            return new EventWaitHandle(false, EventResetMode.AutoReset, name);
         }
-        catch { return false; }
+        catch (Exception ex)
+        {
+            DebugLog.Write("[Xbox FSE] 打开唤醒事件失败：" + ex.Message);
+            return null;
+        }
     }
 
     internal static string BuildStatusSummary(bool enabled)

@@ -1,4 +1,5 @@
 using GameLocker.Models;
+using GameLocker.Controls;
 using GameLocker.Services;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -231,7 +232,7 @@ public sealed partial class XboxBigScreenPage
     private void RebuildAllGamesBackdropWallIfNeeded()
     {
         var coverPaths = _filteredGames
-            .Select(g => g.CoverPath ?? g.HeroPath)
+            .Select(g => g.SquareCoverPath)
             .Where(p => !string.IsNullOrWhiteSpace(p))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Take(15)
@@ -295,17 +296,7 @@ public sealed partial class XboxBigScreenPage
 
                 if (!string.IsNullOrEmpty(path))
                 {
-                    var bmp = GameLibraryMediaCache.GetOrCreateBitmap(path, decodePixelWidth: 320);
-                    if (bmp is not null)
-                    {
-                        card.Children.Add(new Image
-                        {
-                            Source = bmp,
-                            Stretch = Stretch.UniformToFill,
-                            HorizontalAlignment = HorizontalAlignment.Center,
-                            VerticalAlignment = VerticalAlignment.Center
-                        });
-                    }
+                    SquareGameCover.AddTo(card, path, 320);
                 }
                 else
                 {
@@ -387,20 +378,7 @@ public sealed partial class XboxBigScreenPage
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             });
-            if (!string.IsNullOrEmpty(g.CoverPath))
-            {
-                var bmp = GameLibraryMediaCache.GetOrCreateBitmap(g.CoverPath, decodePixelWidth: 160);
-                if (bmp is not null)
-                {
-                    thumb.Children.Add(new Image
-                    {
-                        Source = bmp,
-                        Stretch = Stretch.UniformToFill,
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                        VerticalAlignment = VerticalAlignment.Center
-                    });
-                }
-            }
+            SquareGameCover.AddTo(thumb, g.SquareCoverPath, 160);
             thumb.Children.Add(new Border
             {
                 CornerRadius = new CornerRadius(12),
@@ -691,20 +669,7 @@ public sealed partial class XboxBigScreenPage
             VerticalAlignment = VerticalAlignment.Center
         });
 
-        if (!string.IsNullOrEmpty(game.CoverPath))
-        {
-            var bmp = GameLibraryMediaCache.GetOrCreateBitmap(game.CoverPath, decodePixelWidth: 360);
-            if (bmp is not null)
-            {
-                artHost.Children.Add(new Image
-                {
-                    Source = bmp,
-                    Stretch = Stretch.UniformToFill,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center
-                });
-            }
-        }
+        SquareGameCover.AddTo(artHost, game.SquareCoverPath);
 
         // 轻柔底边暗角 + 玻璃内描边
         artHost.Children.Add(new Border

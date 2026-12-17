@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Net.Http;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
@@ -23,7 +24,7 @@ internal sealed record GameNewsItem(
 /// 多源免密钥中文游戏新闻聚合服务：
 /// 1. Steam 官方新闻接口（ISteamNews/GetNewsForApp/v2，优先官方公告与更新日志）；
 /// 2. 国内中文媒体 RSS（游研社、机核 GCORES）按游戏名精准匹配；
-/// 3. 对英文标题与摘要优先使用国内直连的 cn.bing.com 翻译会话批量译为简体中文（带会话与结果缓存）。
+/// 3. 优先采用 Steam 简体中文公告，缺少中文时批量翻译标题、摘要，打开详情后再翻译正文。
 /// </summary>
 internal static partial class GameLibraryNewsService
 {
@@ -55,6 +56,7 @@ internal static partial class GameLibraryNewsService
     private sealed class DiskNewsEntryDto
     {
         public DateTimeOffset CachedAtUtc { get; set; }
+        public DateTimeOffset LocalizationAttemptUtc { get; set; }
         public List<DiskNewsItemDto> Items { get; set; } = [];
     }
 
@@ -82,7 +84,8 @@ internal static partial class GameLibraryNewsService
         Timeout = TimeSpan.FromSeconds(10)
     };
 
-    private sealed record CacheEntry(IReadOnlyList<GameNewsItem> Items, DateTimeOffset CachedAtUtc);
+    private sealed record CacheEntry(IReadOnlyList<GameNewsItem> Items, DateTimeOffset CachedAtUtc,
+        DateTimeOffset LocalizationAttemptUtc = default);
     private sealed record FeedCache(IReadOnlyList<GameNewsItem> Items, long CachedAtMs);
     private sealed record BingSession(string Ig, string Iid, string Key, string Token, long FetchedAtMs);
 
@@ -113,21 +116,16 @@ internal static partial class GameLibraryNewsService
         return DateTimeOffset.UtcNow - entry.CachedAtUtc < ttl;
     }
 
-    internal static bool TryGetCached(Guid gameId, out IReadOnlyList<GameNewsItem> items)
+    private static CacheEntry? GetCached(Guid gameId)
     {
         if (Cache.TryGetValue(gameId, out var entry) && IsCacheFresh(entry))
-        {
-            items = entry.Items;
-            return true;
-        }
+            return entry;
         if (TryLoadDiskNews(gameId, out var diskEntry) && IsCacheFresh(diskEntry))
         {
             Cache[gameId] = diskEntry;
-            items = diskEntry.Items;
-            return true;
+            return diskEntry;
         }
-        items = [];
-        return false;
+        return null;
     }
 
     internal static void Invalidate(Guid gameId)
@@ -151,9 +149,10 @@ internal static partial class GameLibraryNewsService
             var dto = JsonSerializer.Deserialize<DiskNewsEntryDto>(File.ReadAllText(path));
             if (dto is null) return false;
             var list = dto.Items.Select(i => new GameNewsItem(
-                i.Title, i.Summary, i.Source, i.PublishedAt, SafeHttpUri(i.Url), i.IsOfficial, i.FullContent,
-                SafeHttpUri(i.ImageUrl))).ToList();
-            entry = new CacheEntry(list, dto.CachedAtUtc);
+                i.Title, StripEmbeddedMedia(i.Summary), i.Source, i.PublishedAt, SafeHttpUri(i.Url), i.IsOfficial,
+                i.FullContent is null ? null : StripEmbeddedMedia(i.FullContent),
+                SteamNewsImages.Normalize(SafeHttpUri(i.ImageUrl)))).ToList();
+            entry = new CacheEntry(list, dto.CachedAtUtc, dto.LocalizationAttemptUtc);
             return true;
         }
         catch { return false; }
@@ -168,6 +167,7 @@ internal static partial class GameLibraryNewsService
             var dto = new DiskNewsEntryDto
             {
                 CachedAtUtc = entry.CachedAtUtc,
+                LocalizationAttemptUtc = entry.LocalizationAttemptUtc,
                 Items = entry.Items.Select(i => new DiskNewsItemDto
                 {
                     Title = i.Title,
@@ -225,7 +225,19 @@ internal static partial class GameLibraryNewsService
 
     internal static async Task<IReadOnlyList<GameNewsItem>> FetchAsync(GameLibraryEntry game, CancellationToken token, bool forceRefresh = false)
     {
-        if (!forceRefresh && TryGetCached(game.Id, out var cached)) return cached;
+        if (!forceRefresh && GetCached(game.Id) is { } cached)
+        {
+            // 旧版缓存可能是整页英文。只补译，不刷新新闻本身的 24 小时有效期。
+            if (cached.Items.Count == 0 ||
+                DateTimeOffset.UtcNow - cached.LocalizationAttemptUtc < TimeSpan.FromMinutes(10) ||
+                (cached.LocalizationAttemptUtc != default && !cached.Items.Any(NeedsCardTranslation)))
+                return cached.Items;
+
+            var updatedItems = await LocalizeNewsAsync(game, cached.Items, token).ConfigureAwait(false);
+            var updated = cached with { Items = updatedItems, LocalizationAttemptUtc = DateTimeOffset.UtcNow };
+            if (Cache.TryUpdate(game.Id, updated, cached)) SaveDiskNews(game.Id, updated);
+            return updatedItems;
+        }
 
         // 限制 8 秒拉取窗口，且子源超时互不影响，避免单个慢 RSS 源拖垮已成功拉取的新闻
         using var fetchCts = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -264,11 +276,11 @@ internal static partial class GameLibraryNewsService
         }
 
         // 将英文新闻标题与摘要翻译为简体中文（翻译超时或失败时保留原文，绝不丢弃已拉取的新闻）
-        var localized = await TranslateNonChineseAsync(picked, token).ConfigureAwait(false);
+        var localized = await LocalizeNewsAsync(game, picked, token).ConfigureAwait(false);
 
         if (localized.Count > 0)
         {
-            var entry = new CacheEntry(localized, DateTimeOffset.UtcNow);
+            var entry = new CacheEntry(localized, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
             Cache[game.Id] = entry;
             SaveDiskNews(game.Id, entry);
         }
@@ -280,21 +292,32 @@ internal static partial class GameLibraryNewsService
         return localized;
     }
 
-    internal static async Task<IReadOnlyList<GameNewsItem>> FetchCardNewsAsync(GameLibraryEntry game, CancellationToken token)
+    private static bool NeedsCardTranslation(GameNewsItem item) =>
+        NeedsTranslation(item.Title) || NeedsTranslation(item.Summary);
+
+    private static async Task<IReadOnlyList<GameNewsItem>> LocalizeNewsAsync(
+        GameLibraryEntry game, IReadOnlyList<GameNewsItem> items, CancellationToken token)
     {
-        var items = await FetchAsync(game, token).ConfigureAwait(false);
-        if (!items.Any(i => i.IsOfficial && i.ImageUri is null)
+        items = await AddSteamAnnouncementsAsync(game, items, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return await TranslateNonChineseAsync(items, token).ConfigureAwait(false);
+    }
+
+    private static async Task<IReadOnlyList<GameNewsItem>> AddSteamAnnouncementsAsync(
+        GameLibraryEntry game, IReadOnlyList<GameNewsItem> items, CancellationToken token)
+    {
+        if (!items.Any(i => i.IsOfficial && (i.ImageUri is null || NeedsCardTranslation(i) || NeedsTranslation(i.FullContent)))
             || (game.IsPlatformGame && !string.Equals(game.Platform, "Steam", StringComparison.OrdinalIgnoreCase)))
             return items;
 
-        // Steam 新闻正文可能只有文字。按同一游戏的公告发布时间匹配活动封面，旧缓存也可直接补图。
+        // 仅 l=schinese 仍可能返回英文。lang_list 按简中(6)、英文(0)请求，同一游戏按公告发布时间匹配。
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(9));
+        timeout.CancelAfter(TimeSpan.FromSeconds(6));
         try
         {
             var appId = await ResolveNewsAppIdAsync(game, timeout.Token).ConfigureAwait(false);
             if (appId is null) return items;
-            var url = $"https://store.steampowered.com/events/ajaxgetadjacentpartnerevents/?appid={appId}&count_before=0&count_after=12&l=schinese";
+            var url = $"https://store.steampowered.com/events/ajaxgetadjacentpartnerevents/?appid={appId}&count_before=0&count_after=12&l=schinese&lang_list=6_0";
             using var response = await Http.GetAsync(url, timeout.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode) return items;
             using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false),
@@ -302,31 +325,39 @@ internal static partial class GameLibraryNewsService
             if (!doc.RootElement.TryGetProperty("events", out var events) || events.ValueKind != JsonValueKind.Array)
                 return items;
 
-            var covers = new Dictionary<long, Uri>();
-            foreach (var ev in events.EnumerateArray())
-            {
-                if (ev.TryGetProperty("announcement_body", out var body) && body.ValueKind == JsonValueKind.Object
-                    && body.TryGetProperty("posttime", out var date) && long.TryParse(date.ToString(), out var time)
-                    && GetSteamEventCover(ev, body) is { } cover)
-                    covers[time] = cover;
-            }
-            if (covers.Count == 0) return items;
-            var cards = items.Select(item => item.IsOfficial && item.PublishedAt is { } date
-                && covers.TryGetValue(date.ToUnixTimeSeconds(), out var image)
-                    ? item with { ImageUri = image } : item).ToList();
-            token.ThrowIfCancellationRequested();
-            if (Cache.TryGetValue(game.Id, out var old) && ReferenceEquals(old.Items, items))
-            {
-                var updated = old with { Items = cards };
-                if (Cache.TryUpdate(game.Id, updated, old)) SaveDiskNews(game.Id, updated);
-            }
-            return cards;
+            return MergeSteamAnnouncements(items, events);
         }
         catch (Exception error) when (!token.IsCancellationRequested)
         {
-            DebugLog.Write($"[游戏新闻] 加载活动封面失败：{error.Message}");
+            DebugLog.Write($"[游戏新闻] 加载中文公告和活动封面失败：{error.Message}");
             return items;
         }
+    }
+
+    internal static IReadOnlyList<GameNewsItem> MergeSteamAnnouncements(IReadOnlyList<GameNewsItem> items, JsonElement events)
+    {
+        var cards = items.ToArray();
+        foreach (var ev in events.EnumerateArray())
+        {
+            if (ev.ValueKind != JsonValueKind.Object || !ev.TryGetProperty("announcement_body", out var body)
+                || body.ValueKind != JsonValueKind.Object || !body.TryGetProperty("posttime", out var date)
+                || !long.TryParse(date.ToString(), out var time)) continue;
+            var index = Array.FindIndex(cards, i => i.IsOfficial && i.PublishedAt?.ToUnixTimeSeconds() == time);
+            if (index < 0) continue;
+            var item = cards[index];
+            var title = CleanText(JsonString(body, "headline"));
+            var raw = JsonString(body, "body");
+            var chinese = body.TryGetProperty("language", out var lang) && lang.ToString() == "6";
+            var text = chinese ? CleanSteamFullText(raw) : "";
+            cards[index] = item with
+            {
+                Title = chinese && HasChinese(title) ? title : item.Title,
+                Summary = HasChinese(text) ? CleanSteamContents(raw) : item.Summary,
+                FullContent = HasChinese(text) ? text : item.FullContent,
+                ImageUri = GetSteamEventCover(ev, body) ?? item.ImageUri
+            };
+        }
+        return cards;
     }
 
     private static Uri? GetSteamEventCover(JsonElement ev, JsonElement body)
@@ -345,7 +376,7 @@ internal static partial class GameLibraryNewsService
                     if (string.IsNullOrWhiteSpace(name))
                         name = images.EnumerateArray().Where(i => i.ValueKind == JsonValueKind.String)
                             .Select(i => i.GetString()).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
-                    if (name is not null && !name.Contains('/')) return SafeHttpUri($"{SteamClanImages}{clanId}/{name}");
+                    if (name is not null && !name.Contains('/')) return SafeHttpUri($"{SteamNewsImages.BaseUrl}{clanId}/{name}");
                 }
             }
             catch (JsonException) { }
@@ -517,12 +548,12 @@ internal static partial class GameLibraryNewsService
 
         for (var i = 0; i < items.Count; i++)
         {
-            if (!HasChinese(items[i].Title))
+            if (NeedsTranslation(items[i].Title))
             {
                 titleIndex[i] = lines.Count;
                 lines.Add(SingleLine(items[i].Title));
             }
-            if (!string.IsNullOrWhiteSpace(items[i].Summary) && !HasChinese(items[i].Summary))
+            if (NeedsTranslation(items[i].Summary))
             {
                 summaryIndex[i] = lines.Count;
                 lines.Add(SingleLine(items[i].Summary));
@@ -531,28 +562,7 @@ internal static partial class GameLibraryNewsService
 
         if (lines.Count == 0) return items;
 
-        using var translateCts = CancellationTokenSource.CreateLinkedTokenSource(token);
-        translateCts.CancelAfter(TimeSpan.FromSeconds(8));
-        var translateToken = translateCts.Token;
-
-        string?[]? translated = null;
-        try
-        {
-            // 优先走 cn.bing.com 翻译（故障冷却期内自动跳过），失败立即回退多引擎并发 TranslateService
-            translated = await TranslateViaBingCnAsync(lines, translateToken).ConfigureAwait(false);
-            if (translated is null || translated.All(string.IsNullOrWhiteSpace))
-            {
-                var fallback = await TranslateService.TranslateLinesAsync(lines, "free", null, null, "en", "zh", translateToken)
-                    .ConfigureAwait(false);
-                translated = fallback.ToArray();
-            }
-        }
-        catch (Exception error) when (!token.IsCancellationRequested)
-        {
-            DebugLog.Write($"[游戏新闻] 翻译超时或跳过：{error.GetType().Name}");
-        }
-
-        if (translated is null) return items;
+        var translated = await TranslateNewsLinesAsync(lines, token).ConfigureAwait(false);
 
         var result = new List<GameNewsItem>(items.Count);
         for (var i = 0; i < items.Count; i++)
@@ -565,6 +575,74 @@ internal static partial class GameLibraryNewsService
                 : items[i].Summary;
             result.Add(items[i] with { Title = title, Summary = summary });
         }
+        return result;
+    }
+
+    private static bool NeedsTranslation(string? text) =>
+        !string.IsNullOrWhiteSpace(text) && !HasChinese(text) && text.Any(char.IsAsciiLetter)
+        && !NewsLinkLine().IsMatch(text);
+
+    // 公告末尾的 Steam、Discord 等链接保留原样，避免中文正文仍弹出翻译提示。
+    [GeneratedRegex(@"^(?:[\w .-]{1,32}[:：]\s*)?https?://\S+$", RegexOptions.IgnoreCase)]
+    private static partial Regex NewsLinkLine();
+
+    // 新闻与屏幕 OCR 使用相同的免费翻译源。将短行合并到 400 字节以内，保留每一行的原始位置。
+    private static async Task<string?[]> TranslateNewsLinesAsync(IReadOnlyList<string> lines, CancellationToken token)
+    {
+        var result = new string?[lines.Count];
+        var batches = new List<List<int>>();
+        var size = 0;
+        for (int i = 0; i < lines.Count; i++)
+        {
+            if (!NeedsTranslation(lines[i])) continue;
+            var bytes = Encoding.UTF8.GetByteCount(lines[i]) + 1;
+            if (batches.Count == 0 || size + bytes > 400)
+            {
+                batches.Add([]);
+                size = 0;
+            }
+            batches[^1].Add(i);
+            size += bytes;
+        }
+        if (batches.Count == 0) return result;
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(7));
+        try
+        {
+            using var primary = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+            primary.CancelAfter(TimeSpan.FromSeconds(4));
+            try
+            {
+                await Parallel.ForEachAsync(batches, new ParallelOptions
+                {
+                    CancellationToken = primary.Token, MaxDegreeOfParallelism = 3
+                }, async (batch, ct) =>
+                {
+                    var joined = string.Join("\n", batch.Select(i => lines[i]));
+                    var value = await TranslateService.TranslateAsync(joined, "mymemory", null, null, "en", "zh", ct);
+                    var parts = value?.Replace("\r", "").Split('\n', StringSplitOptions.TrimEntries);
+                    if (parts?.Length != batch.Count) return;
+                    for (var i = 0; i < batch.Count; i++)
+                        if (HasChinese(parts[i])) result[batch[i]] = parts[i];
+                }).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!timeout.IsCancellationRequested) { }
+
+            var missing = batches.SelectMany(b => b).Where(i => result[i] is null).ToArray();
+            if (missing.Length > 0)
+            {
+                var extra = await TranslateService.TranslateLinesAsync(missing.Select(i => lines[i]).ToArray(),
+                    "free", null, null, "en", "zh", timeout.Token).ConfigureAwait(false);
+                for (var i = 0; i < missing.Length && i < extra.Count; i++)
+                    if (HasChinese(extra[i])) result[missing[i]] = extra[i];
+            }
+        }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            DebugLog.Write($"[游戏新闻] 保留未译部分的原文：{error.GetType().Name}");
+        }
+        token.ThrowIfCancellationRequested();
         return result;
     }
 
@@ -754,44 +832,19 @@ internal static partial class GameLibraryNewsService
     {
         var raw = string.IsNullOrWhiteSpace(item.FullContent) ? item.Summary : item.FullContent!;
         if (string.IsNullOrWhiteSpace(raw)) return "";
-        if (HasChinese(raw)) return raw;
+        var paragraphs = raw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .SelectMany(p => p.Length <= 1200 ? [p] : p.Chunk(1000).Select(chars => new string(chars)))
+            .ToArray();
+        if (!paragraphs.Any(NeedsTranslation)) return raw;
 
-        var cacheKey = item.Url?.AbsoluteUri ?? item.Title;
+        var cacheKey = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(raw)));
         EnsureFullContentLoaded();
         if (FullContentCache.TryGetValue(cacheKey, out var cached)) return cached;
 
-        var paragraphs = raw
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(p => p.Length > 0)
-            .Take(16)
-            .ToList();
-        if (paragraphs.Count == 0) return item.Summary;
-
-        var translated = await TranslateViaBingCnAsync(paragraphs, token).ConfigureAwait(false);
-        if (translated is null || translated.All(string.IsNullOrWhiteSpace))
-        {
-            try
-            {
-                using var fallbackCts = CancellationTokenSource.CreateLinkedTokenSource(token);
-                fallbackCts.CancelAfter(TimeSpan.FromSeconds(10));
-                var fallback = await TranslateService.TranslateLinesAsync(paragraphs, "free", null, null, "en", "zh", fallbackCts.Token)
-                    .ConfigureAwait(false);
-                translated = fallback.ToArray();
-            }
-            catch { }
-        }
-        if (translated is null || translated.All(string.IsNullOrWhiteSpace))
-            return string.IsNullOrWhiteSpace(item.Summary) ? raw : item.Summary;
-
-        var merged = new List<string>(paragraphs.Count);
-        for (var i = 0; i < paragraphs.Count; i++)
-        {
-            var line = i < translated.Length && !string.IsNullOrWhiteSpace(translated[i])
-                ? translated[i]!.Trim()
-                : paragraphs[i];
-            merged.Add(line);
-        }
-        var result = string.Join("\n\n", merged);
+        var translated = await TranslateNewsLinesAsync(paragraphs, token).ConfigureAwait(false);
+        if (translated.All(string.IsNullOrWhiteSpace)) return raw;
+        var result = string.Join("\n\n", paragraphs.Select((p, i) => translated[i] ?? p));
+        if (paragraphs.Where((p, i) => translated[i] is null).Any(NeedsTranslation)) return result;
         FullContentCache[cacheKey] = result;
         SaveFullContentDisk();
         return result;
@@ -962,17 +1015,15 @@ internal static partial class GameLibraryNewsService
             ? uri
             : null;
 
-    private const string SteamClanImages = "https://cdn.fastly.steamstatic.com/steamcommunity/public/images/clans/";
-
     private static Uri? ExtractInlineImage(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;
-        var text = WebUtility.HtmlDecode(raw).Replace("{STEAM_CLAN_IMAGE}/", SteamClanImages, StringComparison.OrdinalIgnoreCase);
+        var text = WebUtility.HtmlDecode(raw).Replace("{STEAM_CLAN_IMAGE}/", SteamNewsImages.BaseUrl, StringComparison.OrdinalIgnoreCase);
         foreach (Match match in InlineImage().Matches(text))
         {
             var url = match.Groups[1].Value;
             if (url.StartsWith("//", StringComparison.Ordinal)) url = "https:" + url;
-            if (SafeHttpUri(url) is { } image) return image;
+            if (SafeHttpUri(url) is { } image) return SteamNewsImages.Normalize(image);
         }
         return null;
     }
@@ -983,8 +1034,7 @@ internal static partial class GameLibraryNewsService
     private static string CleanSteamContents(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return "";
-        var text = SteamClanAsset().Replace(raw, " ");
-        text = SteamImgBlock().Replace(text, " ");
+        var text = StripEmbeddedMedia(raw);
         text = SteamUrlOpen().Replace(text, " ");
         text = SteamBbCode().Replace(text, " ");
         text = CleanText(text);
@@ -996,8 +1046,7 @@ internal static partial class GameLibraryNewsService
     {
         if (string.IsNullOrWhiteSpace(raw)) return "";
         var text = raw.Replace("\r\n", "\n").Replace("\r", "\n");
-        text = SteamClanAsset().Replace(text, "");
-        text = SteamImgBlock().Replace(text, "");
+        text = StripEmbeddedMedia(text);
         text = SteamUrlOpen().Replace(text, "");
         text = text.Replace("[*]", "\n• ", StringComparison.OrdinalIgnoreCase);
         text = SteamBlockBreak().Replace(text, "\n");
@@ -1051,8 +1100,11 @@ internal static partial class GameLibraryNewsService
     [GeneratedRegex(@"\{STEAM_CLAN_IMAGE\}/[^\s\]""']+")]
     private static partial Regex SteamClanAsset();
 
-    [GeneratedRegex(@"\[img\].*?\[/img\]", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
-    private static partial Regex SteamImgBlock();
+    private static string StripEmbeddedMedia(string text) =>
+        SteamClanAsset().Replace(SteamMediaBlock().Replace(text, " "), " ").Trim();
+
+    [GeneratedRegex(@"\[img\b[^\]]*\].*?\[/img\]|\[/?previewyoutube\b[^\]]*\]|\[img\s+[^\]]*\]", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex SteamMediaBlock();
 
     [GeneratedRegex(@"\[url=[^\]]*\]", RegexOptions.IgnoreCase)]
     private static partial Regex SteamUrlOpen();

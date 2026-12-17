@@ -234,8 +234,10 @@ public static class SettingsService
     {
         try
         {
-            using var run = Registry.CurrentUser.OpenSubKey(
-                @"Software\Microsoft\Windows\CurrentVersion\Run", writable: true);
+            const string runKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+            using var run = enable
+                ? Registry.CurrentUser.CreateSubKey(runKey, writable: true)
+                : Registry.CurrentUser.OpenSubKey(runKey, writable: true);
             if (run == null) return;
 
             if (enable)
@@ -256,10 +258,10 @@ public static class SettingsService
 
     internal static string? ResolveInstalledExecutablePath() => AutoStartExecutable();
 
-    private static void SyncStartupRegistrations(AppSettings settings)
+    private static void SyncStartupRegistrations(AppSettings settings, bool checkHomePackage = false)
     {
         ApplyAutoStart(settings.AutoStart || settings.XboxBigScreenMode);
-        XboxFullScreenStartupService.EnsureRegistrationSynced(settings.XboxBigScreenMode, AutoStartExecutable());
+        XboxFullScreenStartupService.EnsureRegistrationSynced(settings.XboxBigScreenMode, AutoStartExecutable(), checkHomePackage);
     }
 
     /// <summary>在主实例启动时校正已启用的自启项。</summary>
@@ -267,7 +269,7 @@ public static class SettingsService
     {
         lock (Gate)
         {
-            if (!_useInMemorySettings) SyncStartupRegistrations(Current);
+            if (!_useInMemorySettings) SyncStartupRegistrations(Current, checkHomePackage: true);
         }
     }
 }

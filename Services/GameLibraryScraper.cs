@@ -56,7 +56,9 @@ internal static partial class GameLibraryScraper
 
     internal static void Enqueue(IEnumerable<GameLibraryEntry> entries, Action notify)
     {
-        var added = entries.Where(entry => NeedsAutomaticMetadata(entry) && Pending.TryAdd(entry.Id, 0)).ToArray();
+        var games = entries.ToArray();
+        EnqueueSquareCovers(games, notify);
+        var added = games.Where(entry => NeedsAutomaticMetadata(entry) && Pending.TryAdd(entry.Id, 0)).ToArray();
         if (added.Length == 0) return;
         notify();
         _ = Task.Run(() => ProcessQueueAsync(added, notify));

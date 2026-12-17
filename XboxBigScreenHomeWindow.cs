@@ -51,7 +51,7 @@ internal sealed class XboxBigScreenHomeWindow : Window
     internal bool IsWindowForeground => !_closing && _hwnd != IntPtr.Zero && WindowFocusService.IsWindowForeground(_hwnd);
     internal Guid? SelectedGameId => (_frame.Content as XboxBigScreenPage)?.SelectedGameId;
 
-    internal XboxBigScreenHomeWindow(bool embeddedInMain = false)
+    internal XboxBigScreenHomeWindow(bool embeddedInMain = false, bool showStartup = false)
     {
         _embeddedInMain = embeddedInMain;
         Title = "Game Locker";
@@ -70,11 +70,8 @@ internal sealed class XboxBigScreenHomeWindow : Window
         ApplyBorderlessFullscreenStyle(_hwnd);
 
         _frame.Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x06, 0x09, 0x11));
-        Content = _frame;
-
-        _frame.Navigate(typeof(XboxBigScreenPage));
-        if (_frame.Content is XboxBigScreenPage page)
-            BindPageHost(page);
+        Content = showStartup ? Controls.XboxStartupView.Wrap(_frame) : _frame;
+        if (!showStartup) LoadHomePage();
 
         if (!_embeddedInMain)
         {
@@ -124,6 +121,14 @@ internal sealed class XboxBigScreenHomeWindow : Window
         };
     }
 
+    private void LoadHomePage()
+    {
+        if (!_frame.Navigate(typeof(XboxBigScreenPage), null, new Microsoft.UI.Xaml.Media.Animation.SuppressNavigationTransitionInfo())
+            || _frame.Content is not XboxBigScreenPage page)
+            throw new InvalidOperationException("无法加载全屏游戏库");
+        BindPageHost(page);
+    }
+
     internal static void ApplyBorderlessFullscreenStyle(nint hwnd)
     {
         if (hwnd == IntPtr.Zero) return;
@@ -161,6 +166,7 @@ internal sealed class XboxBigScreenHomeWindow : Window
     internal void RefreshOnShow()
     {
         if (_closing) return;
+        if (_frame.Content is null) LoadHomePage();
         var bounds = DisplayArea.Primary.OuterBounds;
         AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(bounds.X, bounds.Y, bounds.Width, bounds.Height));
         ApplyBorderlessFullscreenStyle(_hwnd);

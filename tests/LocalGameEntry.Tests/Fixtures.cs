@@ -3,10 +3,11 @@ namespace GameLocker.Services
 {
     internal static class ConfigurationFile
     {
-        private static string? _content;
-        internal static string? Read(string path) => _content;
-        internal static void Write(string path, string contents, string? original) => _content = contents;
+        private static readonly Dictionary<string, string> Files = new();
+        internal static string? Read(string path) => Files.GetValueOrDefault(path);
+        internal static void Write(string path, string contents, string? original) => Files[path] = contents;
     }
+    internal static class DebugLog { internal static void Write(string message) { } }
     internal static class IconExtractService { internal static string? CachedIconPath(string path) => null; }
     internal static class GameLibraryScraper { internal static bool IsPending(Guid id) => false; }
 }

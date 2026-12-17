@@ -394,10 +394,9 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
             _update = info;
             _busy = true;
             UpdateTitle.Text = $"正在下载 v{FormatVersion(info.Version)}";
-            UpdateProgress.Value = UpdateService.DownloadProgress * 100;
             UpdateProgress.IsIndeterminate = false;
             UpdateProgress.Visibility = Visibility.Visible;
-            UpdateSub.Text = $"正在下载… {UpdateService.DownloadProgress * 100:0}%";
+            ShowDownloadProgress();
             StartDownloadWatch();
             return;
         }
@@ -414,12 +413,18 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         _downloadWatch.Start();
     }
 
+    private void ShowDownloadProgress()
+    {
+        var percent = Math.Floor(UpdateService.DownloadProgress * 100);
+        UpdateProgress.Value = percent;
+        UpdateSub.Text = $"{UpdateService.DownloadStatus}… {percent:0}%";
+    }
+
     private void OnDownloadWatchTick(object? sender, object e)
     {
         if (UpdateService.IsDownloading)
         {
-            UpdateProgress.Value = UpdateService.DownloadProgress * 100;
-            UpdateSub.Text = $"正在下载… {UpdateService.DownloadProgress * 100:0}%";
+            ShowDownloadProgress();
             return;
         }
 

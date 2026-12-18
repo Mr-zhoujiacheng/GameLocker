@@ -343,8 +343,10 @@ public partial class App : Application
                 Exit();
                 return;
             }
-            _fseHomeWindow = new XboxBigScreenHomeWindow();
-            _fseHomeWindow.Activate();
+            var fseHome = new XboxBigScreenHomeWindow(embeddedInMain: false, showStartup: true, startupStatus: "正在进入大屏幕模式…");
+            _fseHomeWindow = fseHome;
+            fseHome.ActivateForeground();
+            fseHome.ScheduleHomeLoad();
             return;
         }
 
@@ -376,9 +378,9 @@ public partial class App : Application
         if (launchXboxBigScreen)
         {
             // 先让合成器显示过渡动画，再初始化托盘、手柄、侧边栏和游戏库。
-            startupHome = new XboxBigScreenHomeWindow(embeddedInMain: true, showStartup: true);
+            startupHome = new XboxBigScreenHomeWindow(embeddedInMain: true, showStartup: true, startupStatus: "正在启动大屏幕模式…");
             startupHome.ActivateForeground();
-            await Task.Delay(80);
+            await Task.Delay(60);
             if (startupHome.IsClosed) return;
         }
         Main = new MainWindow();

@@ -36,8 +36,10 @@ internal sealed partial record MsiBackProfile
     internal sealed record SetupPlan(string Path, uint Firmware, Slots Before, Slots? After, string Status, bool Restore);
 
     internal static bool CanConfigure(string model, uint firmware) =>
-        model.Contains("Claw 8 AI+", StringComparison.OrdinalIgnoreCase) &&
-        model.Contains("A2VM", StringComparison.OrdinalIgnoreCase) && firmware is 0x0217 or 0x0219;
+        (model.Contains("Claw 8 AI+", StringComparison.OrdinalIgnoreCase)
+            || model.Contains("Claw 7 AI+", StringComparison.OrdinalIgnoreCase)) &&
+        model.Contains("A2VM", StringComparison.OrdinalIgnoreCase) &&
+        firmware is >= 0x0217 and <= 0x04FF;
 
     private static async Task<T> WithController<T>(string path, CancellationToken token,
         Func<FileStream, CancellationToken, Task<T>> operation)
@@ -57,19 +59,26 @@ internal sealed partial record MsiBackProfile
     private static async Task<byte[]> ReadReply(Stream stream, ushort address, CancellationToken token)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(1000);
-        var buffer = new byte[64];
+        timeout.CancelAfter(1200);
+        var buffer = new byte[65];
         await stream.WriteAsync(Query(address), timeout.Token).ConfigureAwait(false);
-        while (await stream.ReadAsync(buffer, timeout.Token).ConfigureAwait(false) == 64)
-            if (IsReply(buffer, address)) return buffer;
-        throw new InvalidDataException("背键配置回包长度异常。");
+        for (var attempts = 0; attempts < 32; attempts++)
+        {
+            var read = await stream.ReadAsync(buffer, timeout.Token).ConfigureAwait(false);
+            if (read == 0) break;
+            if (read == 64 && IsReply(buffer.AsSpan(0, 64), address))
+                return buffer[..64];
+            if (read == 65 && buffer[0] == 0 && IsReply(buffer.AsSpan(1, 64), address))
+                return buffer[1..65];
+        }
+        throw new InvalidDataException("背键配置回包超时或长度异常。");
     }
 
     internal static async Task<Slots> ReadSlots(Stream stream, CancellationToken ct)
     {
         var mode = await ReadReply(stream, 0, ct);
-        if (mode[5] != 1 || mode[6] > 2)
-            throw new InvalidDataException("请先在 MSI Center M 中选择手柄模式（XInput）。");
+        if (mode[5] > 2 || mode[6] > 2)
+            throw new InvalidDataException($"当前手柄控制模式不支持读取（模式={mode[5]}，M键={mode[6]}），请在 MSI Center M 中切到自动或手柄模式。");
         async Task<string> ReadSlot(ushort address)
         {
             var bytes = await ReadReply(stream, address, ct);
@@ -109,8 +118,10 @@ internal sealed partial record MsiBackProfile
             var slots = await ReadSlots(stream, ct);
             Current = slots.Profile;
             var mode = slots.Function switch { 1 => "已禁用", 2 => "组合模式", _ => "宏模式" };
-            var status = $"固件 {fw:X4} · {mode} · " + (Current is { M1: > 0, M2: > 0 } p && p.M1 != p.M2
-                ? "已识别两个独立键" : "未识别到两个独立键");
+            var detail = Current is { M1: > 0, M2: > 0 } p && p.M1 != p.M2
+                ? $"已识别（左 M2={KeySendService.Describe(p.M2, 0)}，右 M1={KeySendService.Describe(p.M1, 0)}）"
+                : "未识别到两个独立键";
+            var status = $"固件 {fw:X4} · {mode} · {detail}";
             DebugLog.Write($"[背键] {status}");
             if (!CanConfigure(HandheldButtonService.Model, fw))
                 return new SetupPlan(path, fw, slots, null, status + "。此固件仅支持检测，请在 MSI Center M 设置。", false);

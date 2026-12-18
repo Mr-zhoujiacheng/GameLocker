@@ -40,18 +40,22 @@ internal sealed class XboxBigScreenHomeWindow : Window
     private const uint DwmwaColorNone = 0xFFFFFFFE;
 
     private readonly Frame _frame = new();
+    private readonly Controls.XboxStartupView? _startupCover;
     private readonly GamepadService? _standaloneGamepad;
     private readonly bool _embeddedInMain;
     private readonly nint _hwnd;
     private bool _closing;
+    private bool _isActivated;
+    private bool _homeLoadScheduled;
 
     internal nint Hwnd => _hwnd;
     internal bool IsClosed => _closing;
+    internal bool IsActivated => !_closing && _isActivated;
     internal bool IsHomePage => _frame.Content is XboxBigScreenPage;
     internal bool IsWindowForeground => !_closing && _hwnd != IntPtr.Zero && WindowFocusService.IsWindowForeground(_hwnd);
     internal Guid? SelectedGameId => (_frame.Content as XboxBigScreenPage)?.SelectedGameId;
 
-    internal XboxBigScreenHomeWindow(bool embeddedInMain = false, bool showStartup = false)
+    internal XboxBigScreenHomeWindow(bool embeddedInMain = false, bool showStartup = true, string? startupStatus = null)
     {
         _embeddedInMain = embeddedInMain;
         Title = "Game Locker";
@@ -70,8 +74,17 @@ internal sealed class XboxBigScreenHomeWindow : Window
         ApplyBorderlessFullscreenStyle(_hwnd);
 
         _frame.Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x06, 0x09, 0x11));
-        Content = showStartup ? Controls.XboxStartupView.Wrap(_frame) : _frame;
-        if (!showStartup) LoadHomePage();
+        if (showStartup)
+        {
+            var (root, cover) = Controls.XboxStartupView.WrapWithCover(_frame, startupStatus);
+            _startupCover = cover;
+            Content = root;
+        }
+        else
+        {
+            Content = _frame;
+            LoadHomePage();
+        }
 
         if (!_embeddedInMain)
         {
@@ -96,6 +109,7 @@ internal sealed class XboxBigScreenHomeWindow : Window
         Activated += (_, e) =>
         {
             var active = e.WindowActivationState != WindowActivationState.Deactivated;
+            _isActivated = active;
             if (_standaloneGamepad is not null)
                 _standaloneGamepad.RoutingEnabled = active;
             if (_embeddedInMain)
@@ -103,6 +117,7 @@ internal sealed class XboxBigScreenHomeWindow : Window
             if (active && _frame.Content is XboxBigScreenPage p)
             {
                 p.SetGamepadConnected(_embeddedInMain ? (App.Main?.Gamepad.HasGamepad ?? false) : (_standaloneGamepad?.HasGamepad ?? false));
+                p.NotifyHostForeground();
             }
         };
 
@@ -163,6 +178,26 @@ internal sealed class XboxBigScreenHomeWindow : Window
         });
     }
 
+    internal void SetStartupStatus(string text)
+    {
+        if (_closing || _startupCover is null) return;
+        _startupCover.SetStatus(text);
+    }
+
+    internal void ScheduleHomeLoad()
+    {
+        if (_closing || _homeLoadScheduled || _frame.Content is not null) return;
+        _homeLoadScheduled = true;
+        DispatcherQueue.TryEnqueue(async () =>
+        {
+            await Task.Delay(50);
+            if (_closing) return;
+            SetStartupStatus("正在加载游戏库…");
+            RefreshOnShow();
+            ActivateForeground();
+        });
+    }
+
     internal void RefreshOnShow()
     {
         if (_closing) return;
@@ -182,6 +217,8 @@ internal sealed class XboxBigScreenHomeWindow : Window
         if (_closing || _hwnd == IntPtr.Zero) return;
         Activate();
         SetForegroundWindow(_hwnd);
+        if (_frame.Content is XboxBigScreenPage page)
+            page.NotifyHostForeground();
     }
 
     internal void HandleGamepad(GamepadButtons buttons)

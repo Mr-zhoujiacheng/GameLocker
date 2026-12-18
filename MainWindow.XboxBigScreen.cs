@@ -15,6 +15,8 @@ public sealed partial class MainWindow
     private long _xboxFseGuardUntilMs;
     private long _xboxKillWindowStartMs;
     private int _xboxKillCountInWindow;
+    private int _xboxEnterSeq;
+    private bool _xboxEntering;
 
     internal bool IsInXboxBigScreen => _xboxHomeWindow is { IsClosed: false };
     internal Guid? XboxBigScreenSelectedGameId => _xboxHomeWindow is { IsClosed: false } w ? w.SelectedGameId : null;
@@ -24,7 +26,7 @@ public sealed partial class MainWindow
     internal void CompleteXboxStartup(XboxBigScreenHomeWindow startupHome)
     {
         _xboxHomeWindow = startupHome;
-        try { EnterXboxBigScreenMode(requestSystemFse: true); }
+        try { EnterXboxBigScreenMode(requestSystemFse: true, startupStatus: "正在加载游戏库…"); }
         catch (Exception ex)
         {
             DebugLog.Write("[Xbox FSE] 启动全屏游戏库失败：" + ex);
@@ -112,6 +114,8 @@ public sealed partial class MainWindow
     internal void OnXboxHomeWindowClosed(XboxBigScreenHomeWindow window)
     {
         if (!ReferenceEquals(_xboxHomeWindow, window)) return;
+        _xboxEnterSeq++;
+        _xboxEntering = false;
         _xboxHomeWindow = null;
         StopXboxFseForegroundGuard();
         SyncXboxHomeGamepadRouting();
@@ -121,6 +125,8 @@ public sealed partial class MainWindow
 
     private void CloseXboxHomeWindow()
     {
+        _xboxEnterSeq++;
+        _xboxEntering = false;
         var win = _xboxHomeWindow;
         _xboxHomeWindow = null;
         if (win is { IsClosed: false })
@@ -322,18 +328,29 @@ public sealed partial class MainWindow
             return;
         }
 
+        // 在开启系统级 FSE 之前先弹出全屏加载过渡动画，覆盖注册与切换姿态时的缓冲等待
+        if (_xboxHomeWindow is null || _xboxHomeWindow.IsClosed)
+            _xboxHomeWindow = new XboxBigScreenHomeWindow(embeddedInMain: true, showStartup: true, startupStatus: "正在开启大屏幕模式…");
+        else
+            _xboxHomeWindow.SetStartupStatus("正在开启大屏幕模式…");
+        _xboxHomeWindow.ActivateForeground();
+        await Task.Delay(50);
+
         var result = await XboxFullScreenStartupService.SetEnabledAsync(true, exePath, switchOsPostureNow: true);
         if (!result.Ok)
         {
             XboxBigScreenError = result.Message;
-            if (result.OpenOnce) EnterXboxBigScreenMode(requestSystemFse: false);
+            if (result.OpenOnce)
+                EnterXboxBigScreenMode(requestSystemFse: false, startupStatus: "正在加载游戏库…");
+            else
+                CloseXboxHomeWindow();
             FloatingToastService.Show(result.Message, warning: true);
             return;
         }
 
         SettingsService.Update(s => s.XboxBigScreenMode = true);
         await SyncSystemFeatureForXboxBigScreenAsync(true);
-        EnterXboxBigScreenMode(requestSystemFse: false);
+        EnterXboxBigScreenMode(requestSystemFse: false, startupStatus: "正在加载游戏库…");
         if (!result.PackageRegistered)
         {
             XboxBigScreenError = result.Message;
@@ -346,25 +363,30 @@ public sealed partial class MainWindow
     /// <summary>进入 XBOX 大屏幕模式：打开无边框全屏游戏库主页窗口，同时将主软件固定为右侧停靠、卡包固定为左侧停靠。</summary>
     public void EnterXboxBigScreenMode() => EnterXboxBigScreenMode(requestSystemFse: true);
 
-    internal void EnterXboxBigScreenMode(bool requestSystemFse)
+    internal void EnterXboxBigScreenMode(bool requestSystemFse, string? startupStatus = null)
     {
         if (_exiting) return;
 
-        var enteredFseNow = false;
-        if (requestSystemFse && !XboxFullScreenStartupService.IsSystemFseActive())
+        // 先立即拉起带过渡动画的全屏窗口，避免托盘进入 / 系统切换 / 页面初始化期间出现黑屏或卡顿等待。
+        var isFreshWindow = _xboxHomeWindow is null || _xboxHomeWindow.IsClosed;
+        if (isFreshWindow)
         {
-            // 登录时主页配置可能尚未同步，先恢复配置再查询 Windows 是否允许切换。
-            if (SettingsService.Current.XboxBigScreenMode)
-                XboxFullScreenStartupService.EnsureRegistrationSynced(true, SettingsService.ResolveInstalledExecutablePath() ?? Environment.ProcessPath);
-            enteredFseNow = XboxFullScreenStartupService.TryEnterGamingHome();
-            if (!enteredFseNow)
-                DebugLog.Write("[Xbox FSE] 系统暂不可切换，打开全屏游戏库。");
+            _xboxHomeWindow = new XboxBigScreenHomeWindow(
+                embeddedInMain: true,
+                showStartup: true,
+                startupStatus: startupStatus ?? "正在进入大屏幕模式…");
         }
-        if (SettingsService.Current.XboxBigScreenMode)
-            XboxFullScreenStartupService.CloseDefaultXboxHomeProcesses();
+        else if (!string.IsNullOrWhiteSpace(startupStatus))
+        {
+            _xboxHomeWindow!.SetStartupStatus(startupStatus);
+        }
 
-        if (SettingsService.Current.XboxBigScreenMode && SettingsService.Current.SystemEnabled)
-            _ = SyncSystemFeatureForXboxBigScreenAsync(true);
+        var home = _xboxHomeWindow!;
+        home.ActivateForeground();
+
+        // 若已在进入过渡流程中（例如 TryEnterGamingHome 触发了系统 FSE 状态回调），复用当前过渡窗口不重复启动。
+        if (_xboxEntering && !isFreshWindow)
+            return;
 
         // 确保主软件窗口恢复为标准侧边栏形态（右侧停靠主页 / 左侧停靠卡包），保持原生样式不变
         if (_fullscreen) _fullscreen = false;
@@ -376,17 +398,63 @@ public sealed partial class MainWindow
 
         SuspendDesktopShellOverlaysForFse(true);
         PowerModeService.SetEfficiencyMode(false);
-
-        if (_xboxHomeWindow is null || _xboxHomeWindow.IsClosed)
-            _xboxHomeWindow = new XboxBigScreenHomeWindow(embeddedInMain: true);
-
-        _xboxHomeWindow.RefreshOnShow();
-        _xboxHomeWindow.ActivateForeground();
         _edgeGesture?.SetStripVisible(true);
-        SyncXboxHomeGamepadRouting();
 
-        if (enteredFseNow || XboxFullScreenStartupService.IsSystemFseActive())
-            StartXboxFseForegroundGuard();
+        if (SettingsService.Current.XboxBigScreenMode && SettingsService.Current.SystemEnabled)
+            _ = SyncSystemFeatureForXboxBigScreenAsync(true);
+
+        var seq = ++_xboxEnterSeq;
+        _xboxEntering = true;
+        _ = ContinueEnterXboxBigScreenAsync(seq, home, requestSystemFse);
+    }
+
+    private async Task ContinueEnterXboxBigScreenAsync(int seq, XboxBigScreenHomeWindow home, bool requestSystemFse)
+    {
+        try
+        {
+            // 先让合成器渲染过渡动画首帧，避免耗时同步操作阻塞动画起播。
+            await Task.Delay(50);
+            if (_exiting || seq != _xboxEnterSeq || home.IsClosed) return;
+
+            var bigScreenEnabled = SettingsService.Current.XboxBigScreenMode;
+            var exePath = bigScreenEnabled ? (SettingsService.ResolveInstalledExecutablePath() ?? Environment.ProcessPath) : null;
+
+            var enteredFseNow = await Task.Run(() =>
+            {
+                var entered = false;
+                if (requestSystemFse && !XboxFullScreenStartupService.IsSystemFseActive())
+                {
+                    // 登录时主页配置可能尚未同步，先恢复配置再查询 Windows 是否允许切换。
+                    if (bigScreenEnabled)
+                        XboxFullScreenStartupService.EnsureRegistrationSynced(true, exePath);
+                    entered = XboxFullScreenStartupService.TryEnterGamingHome();
+                    if (!entered)
+                        DebugLog.Write("[Xbox FSE] 系统暂不可切换，打开全屏游戏库。");
+                }
+                if (bigScreenEnabled)
+                    XboxFullScreenStartupService.CloseDefaultXboxHomeProcesses();
+                return entered;
+            });
+
+            if (_exiting || seq != _xboxEnterSeq || home.IsClosed) return;
+
+            home.SetStartupStatus("正在加载游戏库…");
+            home.RefreshOnShow();
+            home.ActivateForeground();
+            SyncXboxHomeGamepadRouting();
+
+            if (enteredFseNow || XboxFullScreenStartupService.IsSystemFseActive())
+                StartXboxFseForegroundGuard();
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write("[Xbox FSE] 进入大屏幕模式失败：" + ex);
+        }
+        finally
+        {
+            if (seq == _xboxEnterSeq)
+                _xboxEntering = false;
+        }
     }
 
     /// <summary>退出 XBOX 大屏幕模式，若当前处于系统级 Xbox 全屏体验则同步切回 Windows 桌面。</summary>

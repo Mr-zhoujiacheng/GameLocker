@@ -3430,7 +3430,7 @@ public sealed partial class GameLibraryPage : Page
             SetStatus(null);
             _launchGraceUntilMs = Environment.TickCount64 + 6000;
             GameLibrarySessions.NotifyLaunched(game);
-            try { GameLibraryStore.Update(game.Id, item => item with { LastLaunched = DateTimeOffset.Now }); Reload(); }
+            try { GameLibraryStore.Update(game.Id, item => item.RecordLaunch(DateTimeOffset.Now)); Reload(); }
             catch (Exception error) { SetStatus($"游戏已启动，最近启动记录保存失败。{error.Message}"); }
             if (_game?.Id == game.Id) StartDetailRunStateMonitor(_game);
         }

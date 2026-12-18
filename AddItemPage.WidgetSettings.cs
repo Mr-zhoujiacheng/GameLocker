@@ -78,6 +78,7 @@ public sealed partial class AddItemPage
     private void UpdateEditCategoryTabs()
     {
         var visible = !_browsing && _visiblePages.Count > 1;
+        EditCategoryTabRail.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         EditCategoryTabs.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         if (!visible) return;
 
@@ -86,11 +87,10 @@ public sealed partial class AddItemPage
             EditCategoryTabs.Children.Clear();
             EditCategoryTabs.ColumnDefinitions.Clear();
             _editCategoryTabs.Clear();
+            var tabStyle = (Style)Resources["CategoryTabButtonStyle"];
             foreach (var page in _visiblePages)
             {
-                var tab = CreateWidgetSettingButton();
-                tab.Padding = new Thickness(8, 6, 8, 6);
-                tab.HorizontalContentAlignment = HorizontalAlignment.Center;
+                var tab = new Button { Style = tabStyle };
                 tab.Click += (_, _) => SwitchPage(page);
                 Grid.SetColumn(tab, _editCategoryTabs.Count);
                 EditCategoryTabs.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -101,10 +101,34 @@ public sealed partial class AddItemPage
 
         foreach (var (page, tab) in _editCategoryTabs)
         {
-            tab.Content = new TextBlock { Text = PageTitleOf(page), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center };
+            var selected = page == _pageIndex;
+            tab.Content = new TextBlock
+            {
+                Text = PageTitleOf(page),
+                FontSize = 13.5,
+                FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal,
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Center
+            };
             AutomationProperties.SetName(tab, PageTitleOf(page));
-            StyleWidgetSelection(tab, page == _pageIndex);
+            StyleCategoryTab(tab, selected);
         }
+    }
+
+    private static void StyleCategoryTab(Button button, bool selected)
+    {
+        button.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
+        if (selected)
+        {
+            button.Background = WidgetChoiceSelectedBackground;
+            button.Foreground = LauncherPageTheme.Ink;
+        }
+        else
+        {
+            button.ClearValue(Control.BackgroundProperty);
+            button.ClearValue(Control.ForegroundProperty);
+        }
+        AutomationProperties.SetItemStatus(button, selected ? "当前已选" : "");
     }
 
     private static void StyleWidgetSelection(Button button, bool selected)

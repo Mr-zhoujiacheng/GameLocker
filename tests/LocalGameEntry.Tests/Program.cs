@@ -125,10 +125,32 @@ try
     Check(game.CreateLaunchItem().WorkingDirectory == root, "missing working directory falls back to game folder");
     File.Move(exe, moved);
     Check(!game.IsAvailable && game.UnavailableLabel == "未找到程序", "both shortcut and executable missing");
+    var firstPlay = new DateTimeOffset(2026, 12, 10, 20, 0, 0, TimeSpan.FromHours(8));
+    var secondPlay = firstPlay.AddDays(2);
+    GameLibraryStore.Update(game.Id, g => g.RecordLaunch(firstPlay));
+    var afterFirst = GameLibraryStore.Load().Single();
+    Check(afterFirst.LaunchCount == 1 && afterFirst.FirstLaunched == firstPlay && afterFirst.LastLaunched == firstPlay,
+        "first launch sets LaunchCount, FirstLaunched and LastLaunched");
+    GameLibraryStore.Update(game.Id, g => g.RecordLaunch(secondPlay));
+    var afterSecond = GameLibraryStore.Load().Single();
+    Check(afterSecond.LaunchCount == 2 && afterSecond.FirstLaunched == firstPlay && afterSecond.LastLaunched == secondPlay,
+        "subsequent launch increments LaunchCount while preserving FirstLaunched");
+    var legacyPlayed = afterSecond with
+    {
+        LaunchCount = 0,
+        FirstLaunched = null,
+        LastLaunched = firstPlay,
+        DailyPlaytimeSeconds = new Dictionary<string, int> { ["2026-12-08"] = 600, ["2026-12-09"] = 900, ["2026-12-10"] = 1200 }
+    };
+    var upgradedPlay = legacyPlayed.RecordLaunch(secondPlay);
+    Check(upgradedPlay.LaunchCount == 4 && upgradedPlay.FirstLaunched == firstPlay && upgradedPlay.LastLaunched == secondPlay,
+        "legacy played game uses prior daily activity as launch count baseline");
+
     var replacement = GameLibraryImport.FromFile(moved)!;
     GameLibraryStore.Update(game.Id, g => g.WithLaunchEntry(replacement));
     var fixedGame = GameLibraryStore.Load().Single();
     Check(fixedGame.Id == imported.Id && fixedGame.Favorite && fixedGame.LocalPlaytimeSeconds == 420
+        && fixedGame.LaunchCount == 2 && fixedGame.FirstLaunched == firstPlay
         && fixedGame.ShortcutOptions == null && fixedGame.CreateLaunchItem().Target == moved && fixedGame.IsAvailable,
         "relink preserves history and clears old shortcut options");
     var local = fixedGame with { InstallDirectory = work, Arguments = arguments, WorkingDirectory = work };

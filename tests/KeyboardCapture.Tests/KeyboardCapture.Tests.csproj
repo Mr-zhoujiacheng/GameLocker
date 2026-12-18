@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Services/KeySendService.cs" Link="KeySendService.cs" />
+    <Compile Include="../../Services/KeyboardShortcuts.cs" Link="KeyboardShortcuts.cs" />
+    <Compile Include="../../Services/KeyboardHookService.cs" Link="KeyboardHookService.cs" />
+    <Compile Include="../../Services/MsiCenterGuard.cs" Link="MsiCenterGuard.cs" />
+    <Compile Include="../../Services/HandheldOemGuard.cs" Link="HandheldOemGuard.cs" />
+    <Compile Include="../../Services/WindowFocusService.cs" Link="WindowFocusService.cs" />
+    <Compile Include="../../Services/ElevatedFocusAssist.cs" Link="ElevatedFocusAssist.cs" />
+    <Compile Include="../../Services/GamepadService.cs" Link="GamepadService.cs" />
+    <Compile Include="../../Services/GamepadBrandProfiles.cs" Link="GamepadBrandProfiles.cs" />
+    <Compile Include="../../Services/BackButtonInputService.cs" Link="BackButtonInputService.cs" />
+    <Compile Include="../../Services/HandheldBackReports.cs" Link="HandheldBackReports.cs" />
+    <Compile Include="../../Services/MsiBackProfile.cs" Link="MsiBackProfile.cs" />
+    <Compile Include="../../Services/MsiBackSetup.cs" Link="MsiBackSetup.cs" />
+  </ItemGroup>
+</Project>

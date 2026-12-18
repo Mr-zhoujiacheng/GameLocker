@@ -17,13 +17,42 @@ internal sealed class GamepadMapDiagram
     private static SolidColorBrush MakeBrush(byte a, byte r, byte g, byte b) =>
         new(Color.FromArgb(a, r, g, b));
 
+    private static LinearGradientBrush MakeVerticalGradient(Color top, Color bottom) =>
+        new()
+        {
+            StartPoint = new Point(0.5, 0),
+            EndPoint = new Point(0.5, 1),
+            GradientStops =
+            {
+                new GradientStop { Offset = 0.0, Color = top },
+                new GradientStop { Offset = 1.0, Color = bottom }
+            }
+        };
+
+    private static RadialGradientBrush MakeStickCapGradient(Color center, Color rim) =>
+        new()
+        {
+            Center = new Point(0.42, 0.36),
+            GradientOrigin = new Point(0.42, 0.36),
+            RadiusX = 0.68,
+            RadiusY = 0.68,
+            GradientStops =
+            {
+                new GradientStop { Offset = 0.0, Color = center },
+                new GradientStop { Offset = 0.72, Color = rim },
+                new GradientStop { Offset = 1.0, Color = Color.FromArgb(0xFF, 0x0C, 0x10, 0x18) }
+            }
+        };
+
     /// <summary>手柄图上的一个可点击热区（对应一个手柄键或背键，既可点击也可用手柄 A 键确认）</summary>
     internal sealed class MapZoneUi
     {
         public GamepadButtons Button;
         public bool IsBackButton;
         public Button Hit = null!;
-        public Shape Visual = null!;
+        public Border Visual = null!;
+        public Border? InnerDetail;
+        public Ellipse? HighlightSheen;
         public TextBlock Label = null!;
         public Point Center;
     }
@@ -43,24 +72,38 @@ internal sealed class GamepadMapDiagram
     internal string BrandDisplayName => _profile.DisplayName;
     internal event Action<GamepadButtons>? SourceSelected;
 
-    private readonly SolidColorBrush MapGreenBrush = MakeBrush(0xA0, 0xE5, 0x9E);
-    private readonly SolidColorBrush MapRedBrush = MakeBrush(0xFF, 0x97, 0x97);
-    private readonly SolidColorBrush BackLabelBrush = MakeBrush(0xB8, 0xDB, 0xFF);
+    private readonly SolidColorBrush MapGreenBrush = MakeBrush(0x4A, 0xDE, 0x80);
+    private readonly SolidColorBrush MapRedBrush = MakeBrush(0xFB, 0x71, 0x85);
+    private readonly SolidColorBrush MapBlueBrush = MakeBrush(0x60, 0xA5, 0xFA);
+    private readonly SolidColorBrush MapYellowBrush = MakeBrush(0xFB, 0xBF, 0x24);
+    private readonly SolidColorBrush BackLabelBrush = MakeBrush(0xC8, 0xE6, 0xFF);
 
-    /// <summary>热区外的额外命中留白（顶部扳机/肩键用更小的值以免互相压盖）</summary>
-    private const double ZoneHitPadding = 10;
-    private const double ShoulderHitPadding = 4;
+    /// <summary>热区外的额外命中留白（顶部扳机/肩键与十字键用更小的值以免互相压盖）</summary>
+    private const double ZoneHitPadding = 8;
+    private const double ShoulderHitPadding = 3;
 
-    // 手柄图配色（底图冰蓝线稿 + 按键半透明填充：未映射=淡蓝灰、背键=靛青翼片、映射=强调蓝、当前选中=琥珀描边）。
-    private readonly SolidColorBrush ZoneFillBrush = MakeBrush(0xF0, 0x1B, 0x24, 0x31);
-    private readonly SolidColorBrush ZoneStrokeBrush = MakeBrush(0x93, 0xAA, 0xC6);
-    private readonly SolidColorBrush BackZoneFillBrush = MakeBrush(0xF0, 0x19, 0x28, 0x3E);
-    private readonly SolidColorBrush BackZoneStrokeBrush = MakeBrush(0x74, 0xB5, 0xEC);
-    private readonly SolidColorBrush MappedFillBrush = MakeBrush(0xE4, 0x2E, 0x6B, 0xE6);
-    private readonly SolidColorBrush MappedStrokeBrush = MakeBrush(0xBB, 0xD8, 0xFF);
+    // 实体感立体按键配色（深灰哑光键帽 / 金属拨片 / 霓虹映射态 / 琥珀选中光环）
+    private readonly LinearGradientBrush ZoneCapBrush = MakeVerticalGradient(
+        Color.FromArgb(0xF6, 0x30, 0x3A, 0x4C), Color.FromArgb(0xFA, 0x17, 0x1D, 0x28));
+    private readonly LinearGradientBrush ShoulderCapBrush = MakeVerticalGradient(
+        Color.FromArgb(0xF6, 0x3A, 0x45, 0x58), Color.FromArgb(0xFA, 0x1B, 0x22, 0x2F));
+    private readonly LinearGradientBrush BackPaddleBrush = MakeVerticalGradient(
+        Color.FromArgb(0xF6, 0x1E, 0x33, 0x52), Color.FromArgb(0xFA, 0x11, 0x1E, 0x33));
+    private readonly LinearGradientBrush MappedCapBrush = MakeVerticalGradient(
+        Color.FromArgb(0xF5, 0x3B, 0x82, 0xF6), Color.FromArgb(0xFA, 0x1D, 0x4E, 0xD8));
+    private readonly RadialGradientBrush StickCapBrush = MakeStickCapGradient(
+        Color.FromArgb(0xFF, 0x2F, 0x38, 0x48), Color.FromArgb(0xFF, 0x19, 0x1F, 0x2B));
+    private readonly RadialGradientBrush StickMappedBrush = MakeStickCapGradient(
+        Color.FromArgb(0xFF, 0x3B, 0x82, 0xF6), Color.FromArgb(0xFF, 0x1E, 0x40, 0xAF));
+
+    private readonly SolidColorBrush ZoneStrokeBrush = MakeBrush(0x98, 0x8E, 0xA8, 0xCA);
+    private readonly SolidColorBrush BackZoneStrokeBrush = MakeBrush(0xCC, 0x60, 0xB8, 0xFA);
+    private readonly SolidColorBrush MappedStrokeBrush = MakeBrush(0xE8, 0xBF, 0xDB, 0xFE);
     private readonly SolidColorBrush SelectedStrokeBrush = MakeBrush(0xFF, 0xD1, 0x66);
     private readonly SolidColorBrush LabelBrush = MakeBrush(0xEA, 0xF2, 0xFC);
     private readonly SolidColorBrush LabelMappedBrush = MakeBrush(0xFF, 0xFF, 0xFF);
+    private readonly SolidColorBrush CalloutPillBg = MakeBrush(0xDD, 0x10, 0x17, 0x24);
+    private readonly SolidColorBrush CalloutPillBorder = MakeBrush(0x55, 0x7A, 0xA8, 0xE6);
 
     private readonly SolidColorBrush BackWingStrokeBrush = MakeBrush(0x92, 0x82, 0xB8, 0xE8);
     private readonly SolidColorBrush BackCaptionBrush = MakeBrush(0xA8, 0xA8, 0xC4, 0xE4);
@@ -102,23 +145,84 @@ internal sealed class GamepadMapDiagram
 
         foreach (var spec in _profile.Zones)
         {
-            Shape visual = spec.Round
-                ? new Ellipse()
-                : new Rectangle
+            var isStick = spec.Button is GamepadButtons.LeftThumb or GamepadButtons.RightThumb;
+            var isFace = spec.Button is GamepadButtons.A or GamepadButtons.B or GamepadButtons.X or GamepadButtons.Y;
+            var isDpad = spec.Button is GamepadButtons.DPadUp or GamepadButtons.DPadDown or GamepadButtons.DPadLeft or GamepadButtons.DPadRight;
+
+            var innerGrid = new Grid();
+            Border? innerDetail = null;
+            Ellipse? sheen = null;
+
+            if (isStick)
+            {
+                // 3D 凹面橡胶摇杆帽内圈
+                innerDetail = new Border
                 {
-                    RadiusX = spec.IsBackButton ? 9 : 7,
-                    RadiusY = spec.IsBackButton ? 9 : 7
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    BorderBrush = MakeBrush(0x52, 0xC8, 0xDE, 0xFA),
+                    BorderThickness = new Thickness(1.2),
+                    Background = MakeVerticalGradient(
+                        Color.FromArgb(0xCC, 0x10, 0x15, 0x1F),
+                        Color.FromArgb(0xCC, 0x22, 0x2A, 0x38)),
+                    IsHitTestVisible = false
                 };
+                innerGrid.Children.Add(innerDetail);
+            }
+            else if (isFace)
+            {
+                // 动作键顶部微弧高光反射
+                sheen = new Ellipse
+                {
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Fill = MakeVerticalGradient(
+                        Color.FromArgb(0x46, 0xFF, 0xFF, 0xFF),
+                        Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF)),
+                    IsHitTestVisible = false
+                };
+                innerGrid.Children.Add(sheen);
+            }
+            else if (spec.IsBackButton)
+            {
+                // 背面拨片顶部金属装饰细条
+                innerDetail = new Border
+                {
+                    Height = 2.2,
+                    CornerRadius = new CornerRadius(1.1),
+                    Margin = new Thickness(10, 3, 10, 0),
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Background = MakeBrush(0x96, 0x60, 0xB8, 0xFA),
+                    IsHitTestVisible = false
+                };
+                innerGrid.Children.Add(innerDetail);
+            }
+
+            var labelText = spec.Label switch
+            {
+                "Select" => "⧉",
+                "Start" => "☰",
+                _ => spec.Label
+            };
             var label = new TextBlock
             {
-                Text = spec.Label is "Select" ? "↔" : spec.Label is "Start" ? "☰" : spec.Label,
-                FontWeight = FontWeights.SemiBold,
+                Text = labelText,
+                FontWeight = isFace || spec.IsBackButton ? FontWeights.Bold : FontWeights.SemiBold,
                 HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
             };
+            innerGrid.Children.Add(label);
+
+            var visual = new Border
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = innerGrid
+            };
+
             var content = new Grid();
             content.Children.Add(visual);
-            content.Children.Add(label);
 
             var hit = new Button
             {
@@ -136,6 +240,8 @@ internal sealed class GamepadMapDiagram
                 IsBackButton = spec.IsBackButton,
                 Hit = hit,
                 Visual = visual,
+                InnerDetail = innerDetail,
+                HighlightSheen = sheen,
                 Label = label
             };
             if (spec.IsBackButton)
@@ -143,11 +249,24 @@ internal sealed class GamepadMapDiagram
                 var backLabel = GamepadService.Describe(spec.Button, _profile.Brand);
                 ToolTipService.SetToolTip(hit, $"{backLabel}（背面自定义键）");
             }
+            else if (isDpad)
+            {
+                ToolTipService.SetToolTip(hit, GamepadService.Describe(spec.Button, _profile.Brand));
+            }
             hit.Click += (_, _) => SourceSelected?.Invoke(zone.Button);
             _canvas.Children.Add(hit);
             _mapZones.Add(zone);
         }
     }
+
+    private Color FaceAccentColor(GamepadButtons button) => button switch
+    {
+        GamepadButtons.A => MapGreenBrush.Color,
+        GamepadButtons.B => MapRedBrush.Color,
+        GamepadButtons.X => MapBlueBrush.Color,
+        GamepadButtons.Y => MapYellowBrush.Color,
+        _ => ZoneStrokeBrush.Color
+    };
 
     /// <summary>同步按键的选中样式和映射标签。</summary>
     internal void Update(Func<GamepadButtons, GamepadMapping?> findMapping, GamepadButtons selectedSource)
@@ -157,20 +276,79 @@ internal sealed class GamepadMapDiagram
             var mapping = findMapping(zone.Button);
             var mapped = HasTarget(mapping);
             var selected = zone.Button == selectedSource;
-            zone.Visual.Fill = mapped
-                ? MappedFillBrush
-                : zone.IsBackButton ? BackZoneFillBrush : ZoneFillBrush;
-            zone.Visual.Stroke = selected
-                ? SelectedStrokeBrush
-                : mapped ? MappedStrokeBrush
-                : zone.IsBackButton ? BackZoneStrokeBrush : ZoneStrokeBrush;
-            zone.Visual.StrokeThickness = selected ? 2.6 : zone.IsBackButton ? 1.8 : 1.5;
+            var isStick = zone.Button is GamepadButtons.LeftThumb or GamepadButtons.RightThumb;
+            var isFace = zone.Button is GamepadButtons.A or GamepadButtons.B or GamepadButtons.X or GamepadButtons.Y;
+            var isShoulder = zone.Button is GamepadButtons.LeftTrigger or GamepadButtons.RightTrigger
+                or GamepadButtons.LeftShoulder or GamepadButtons.RightShoulder;
+
+            if (isStick)
+            {
+                zone.Visual.Background = mapped ? StickMappedBrush : StickCapBrush;
+            }
+            else if (mapped)
+            {
+                zone.Visual.Background = MappedCapBrush;
+            }
+            else if (zone.IsBackButton)
+            {
+                zone.Visual.Background = BackPaddleBrush;
+            }
+            else if (isShoulder)
+            {
+                zone.Visual.Background = ShoulderCapBrush;
+            }
+            else if (isFace)
+            {
+                var tint = FaceAccentColor(zone.Button);
+                zone.Visual.Background = MakeVerticalGradient(
+                    Color.FromArgb(0xF6, (byte)(0x22 + tint.R / 10), (byte)(0x26 + tint.G / 10), (byte)(0x32 + tint.B / 10)),
+                    Color.FromArgb(0xFC, 0x13, 0x17, 0x21));
+            }
+            else
+            {
+                zone.Visual.Background = ZoneCapBrush;
+            }
+
+            if (selected)
+            {
+                zone.Visual.BorderBrush = SelectedStrokeBrush;
+                zone.Visual.BorderThickness = new Thickness(2.4);
+            }
+            else if (mapped)
+            {
+                zone.Visual.BorderBrush = MappedStrokeBrush;
+                zone.Visual.BorderThickness = new Thickness(1.6, 1.6, 1.6, 2.2);
+            }
+            else if (isFace)
+            {
+                var tint = FaceAccentColor(zone.Button);
+                zone.Visual.BorderBrush = MakeBrush(0xC8, tint.R, tint.G, tint.B);
+                zone.Visual.BorderThickness = new Thickness(1.5, 1.5, 1.5, 2.0);
+            }
+            else if (zone.IsBackButton)
+            {
+                zone.Visual.BorderBrush = BackZoneStrokeBrush;
+                zone.Visual.BorderThickness = new Thickness(1.4, 1.4, 1.4, 2.2);
+            }
+            else
+            {
+                zone.Visual.BorderBrush = ZoneStrokeBrush;
+                zone.Visual.BorderThickness = new Thickness(1.2, 1.2, 1.2, 1.8);
+            }
+
+            if (zone.IsBackButton && zone.InnerDetail is not null)
+            {
+                zone.InnerDetail.Background = selected
+                    ? SelectedStrokeBrush
+                    : mapped ? MakeBrush(0xE0, 0xBF, 0xDB, 0xFE) : MakeBrush(0x96, 0x60, 0xB8, 0xFA);
+            }
+
             zone.Label.Foreground = mapped ? LabelMappedBrush : zone.Button switch
             {
                 GamepadButtons.A => MapGreenBrush,
                 GamepadButtons.B => MapRedBrush,
-                GamepadButtons.X => MappedStrokeBrush,
-                GamepadButtons.Y => SelectedStrokeBrush,
+                GamepadButtons.X => MapBlueBrush,
+                GamepadButtons.Y => MapYellowBrush,
                 _ when zone.IsBackButton => BackLabelBrush,
                 _ => LabelBrush
             };
@@ -299,16 +477,54 @@ internal sealed class GamepadMapDiagram
                 Math.Max(Math.Abs(cx - other.X - other.Width / 2) - spec.Width / 2,
                          Math.Abs(cy - other.Y - other.Height / 2) - spec.Height / 2));
             var hitPad = spec.Button is GamepadButtons.LeftTrigger or GamepadButtons.RightTrigger
-                or GamepadButtons.LeftShoulder or GamepadButtons.RightShoulder ? ShoulderHitPadding : ZoneHitPadding;
+                or GamepadButtons.LeftShoulder or GamepadButtons.RightShoulder
+                or GamepadButtons.DPadUp or GamepadButtons.DPadDown
+                or GamepadButtons.DPadLeft or GamepadButtons.DPadRight ? ShoulderHitPadding : ZoneHitPadding;
             var padding = Math.Clamp(clearance * scale - 1, 0, hitPad);
 
-            zone.Visual.Width = spec.Width * scale;
-            zone.Visual.Height = spec.Height * scale;
-            zone.Label.FontSize = Math.Clamp(spec.Height * scale * (spec.IsBackButton ? 0.48 : 0.52), 9, 16);
+            var vw = spec.Width * scale;
+            var vh = spec.Height * scale;
+            zone.Visual.Width = vw;
+            zone.Visual.Height = vh;
+            zone.Visual.CornerRadius = spec.Button switch
+            {
+                GamepadButtons.DPadUp => new CornerRadius(Math.Max(4, vw * 0.28), Math.Max(4, vw * 0.28), 2, 2),
+                GamepadButtons.DPadDown => new CornerRadius(2, 2, Math.Max(4, vw * 0.28), Math.Max(4, vw * 0.28)),
+                GamepadButtons.DPadLeft => new CornerRadius(Math.Max(4, vh * 0.28), 2, 2, Math.Max(4, vh * 0.28)),
+                GamepadButtons.DPadRight => new CornerRadius(2, Math.Max(4, vh * 0.28), Math.Max(4, vh * 0.28), 2),
+                GamepadButtons.LeftTrigger or GamepadButtons.RightTrigger => new CornerRadius(Math.Max(6, vh * 0.42), Math.Max(6, vh * 0.42), 4, 4),
+                GamepadButtons.LeftShoulder or GamepadButtons.RightShoulder => new CornerRadius(Math.Max(5, vh * 0.34), Math.Max(5, vh * 0.34), 4, 4),
+                _ when spec.Round => new CornerRadius(Math.Min(vw, vh) / 2),
+                _ when spec.IsBackButton => new CornerRadius(Math.Max(7, vh * 0.34)),
+                _ => new CornerRadius(6)
+            };
+
+            if (zone.Button is GamepadButtons.LeftThumb or GamepadButtons.RightThumb && zone.InnerDetail is not null)
+            {
+                var cap = Math.Min(vw, vh) * 0.68;
+                zone.InnerDetail.Width = cap;
+                zone.InnerDetail.Height = cap;
+                zone.InnerDetail.CornerRadius = new CornerRadius(cap / 2);
+            }
+            else if (zone.HighlightSheen is not null)
+            {
+                zone.HighlightSheen.Width = vw * 0.64;
+                zone.HighlightSheen.Height = vh * 0.34;
+                zone.HighlightSheen.Margin = new Thickness(0, Math.Max(1.5, vh * 0.08), 0, 0);
+            }
+
+            var fontScale = spec.Button switch
+            {
+                GamepadButtons.DPadUp or GamepadButtons.DPadDown or GamepadButtons.DPadLeft or GamepadButtons.DPadRight => 0.44,
+                GamepadButtons.LeftThumb or GamepadButtons.RightThumb => 0.28,
+                _ when spec.IsBackButton => 0.46,
+                _ => 0.50
+            };
+            zone.Label.FontSize = Math.Clamp(Math.Min(vw, vh) * fontScale, 8.5, 15.5);
             var content = (Grid)zone.Hit.Content;
-            content.Width = zone.Hit.Width = zone.Visual.Width + padding * 2;
-            content.Height = zone.Hit.Height = zone.Visual.Height + padding * 2;
-            zone.Hit.CornerRadius = new CornerRadius(spec.Round ? zone.Hit.Width / 2 : spec.IsBackButton ? 8 : 5);
+            content.Width = zone.Hit.Width = vw + padding * 2;
+            content.Height = zone.Hit.Height = vh + padding * 2;
+            zone.Hit.CornerRadius = new CornerRadius(spec.Round ? zone.Hit.Width / 2 : spec.IsBackButton ? 9 : 6);
             Canvas.SetLeft(zone.Hit, zone.Center.X - zone.Hit.Width / 2);
             Canvas.SetTop(zone.Hit, zone.Center.Y - zone.Hit.Height / 2);
         }
@@ -351,12 +567,23 @@ internal sealed class GamepadMapDiagram
     private void AddMapCallout(MapCallout entry, double x, double y, params Point[] points)
     {
         var line = ControlHelp.CreateCalloutLine(points);
-        Canvas.SetLeft(entry.Label, double.IsFinite(x) ? x : 0);
-        Canvas.SetTop(entry.Label, double.IsFinite(y) ? y : 0);
+        UIElement badge = _forceDarkStageInk
+            ? new Border
+            {
+                Background = CalloutPillBg,
+                BorderBrush = CalloutPillBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(6, 2, 6, 2),
+                Child = entry.Label
+            }
+            : entry.Label;
+        Canvas.SetLeft(badge, double.IsFinite(x) ? x : 0);
+        Canvas.SetTop(badge, double.IsFinite(y) ? y : 0);
         _canvas.Children.Insert(Math.Min(1, _canvas.Children.Count), line);
-        _canvas.Children.Add(entry.Label);
+        _canvas.Children.Add(badge);
         _mapCallouts.Add(line);
-        _mapCallouts.Add(entry.Label);
+        _mapCallouts.Add(badge);
     }
 
     private Canvas BuildBrandArtLayer(GamepadBrandProfiles.BrandInfo info)
@@ -372,10 +599,42 @@ internal sealed class GamepadMapDiagram
             Source = new BitmapImage(new Uri(info.AssetUri)),
             Width = info.BaseImageWidth,
             Height = info.BaseImageHeight,
-            Opacity = _forceDarkStageInk ? 0.94 : 0.86,
+            Opacity = _forceDarkStageInk ? 0.98 : 0.92,
             Stretch = Stretch.Fill
         };
         layer.Children.Add(img);
+
+        // 十字键中心轴枢：连接四个非重叠方向键臂，消除难看的十字重叠网格
+        var up = info.Zones.FirstOrDefault(z => z.Button == GamepadButtons.DPadUp);
+        var down = info.Zones.FirstOrDefault(z => z.Button == GamepadButtons.DPadDown);
+        if (up.Width > 0 && down.Width > 0)
+        {
+            var hubCx = up.X + up.Width / 2;
+            var hubCy = (up.Y + up.Height + down.Y) / 2;
+            var hubSize = Math.Max(14, up.Width * 0.96);
+            var hub = new Border
+            {
+                Width = hubSize,
+                Height = hubSize,
+                CornerRadius = new CornerRadius(4),
+                Background = MakeVerticalGradient(
+                    Color.FromArgb(0xF5, 0x20, 0x27, 0x35),
+                    Color.FromArgb(0xFA, 0x13, 0x18, 0x22)),
+                BorderBrush = MakeBrush(0x5A, 0x8E, 0xA8, 0xCA),
+                BorderThickness = new Thickness(1),
+                Child = new Ellipse
+                {
+                    Width = Math.Max(5, hubSize * 0.34),
+                    Height = Math.Max(5, hubSize * 0.34),
+                    Fill = MakeBrush(0xCC, 0x0B, 0x0F, 0x16),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+            Canvas.SetLeft(hub, hubCx - hubSize / 2);
+            Canvas.SetTop(hub, hubCy - hubSize / 2);
+            layer.Children.Add(hub);
+        }
 
         if (info.Brand == GamepadDiagramBrand.GenericPc)
         {

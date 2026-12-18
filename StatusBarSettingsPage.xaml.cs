@@ -2,6 +2,7 @@ using GameLocker.Models;
 using GameLocker.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 
 namespace GameLocker;
@@ -30,6 +31,9 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
     /// <summary>录制阶段：0=空闲，1=5 秒录制窗口（窗口内按下的键会记录）</summary>
     private int _comboPhase;
     private int _comboSecondsLeft;
+    private int _liveKeyMods;
+    private long _captureStartedAtMs;
+    private string _captureModPreview = "";
     private DispatcherTimer? _comboTimer;
     private StackPanel? _topControlsPanel;
     private readonly List<ToggleSwitch> _topControlRows = [];
@@ -53,8 +57,11 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
     public StatusBarSettingsPage()
     {
         InitializeComponent();
+        IsTabStop = true;
         // 设置项行用手绘白框当光标：子控件拿到焦点时不再画系统焦点框
         FocusRing.Attach(this);
+        PreviewKeyDown += OnCapturePreviewKeyDown;
+        PreviewKeyUp += OnCapturePreviewKeyUp;
         if (Content is Panel root) _glow = SelectionGlow.Attach(root, themeBrush: LauncherPageTheme.Accent);
         Build();
         // 设置行会随窗口宽度在两列 / 一列之间重排（居中、开始菜单模式下窗口很宽）
@@ -360,19 +367,31 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         _comboPhase = 1;
         _comboSecondsLeft = 5;
         _capturedCombo = GamepadButtons.None;
+        _liveKeyMods = 0;
+        _captureModPreview = "";
+        _captureStartedAtMs = Environment.TickCount64;
         // 诊断：记录是"光标在这一行按 A"还是别处误触发（行内按钮已不参与焦点）
         DebugLog.Write($"[系统] 开始录制呼出组合键 cursor={_index}");
         if (_clearDockKey != null) _clearDockKey.Visibility = Visibility.Collapsed;
         App.Main?.KeyboardHook.BeginCapture(
-            (vk, mods) => DispatcherQueue.TryEnqueue(() =>
+            (vk, mods) => DispatcherQueue.TryEnqueue(() => CommitCapturedDockKey(vk, mods)),
+            () => DispatcherQueue.TryEnqueue(FinishComboCapture),
+            preview => DispatcherQueue.TryEnqueue(() =>
             {
                 if (!IsCapturing) return;
-                FinishComboCapture();
-                SaveDockKey(new(vk, mods));
-            }),
-            () => DispatcherQueue.TryEnqueue(FinishComboCapture));
+                _captureModPreview = preview;
+                UpdateComboText();
+            }));
+        OnScreenKeyboard.SetKeyCaptureCallback((vk, mods) =>
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!IsCapturing) return;
+                if (vk == 0x1B) FinishComboCapture();
+                else CommitCapturedDockKey(vk, mods);
+            }));
         UpdateComboText();
         if (_comboButton is not null) _comboButton.Content = "取消";
+        Focus(FocusState.Programmatic);
 
         _comboTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _comboTimer.Tick -= OnComboTick;
@@ -380,9 +399,74 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         _comboTimer.Start();
     }
 
+    private void CommitCapturedDockKey(int vk, int mods)
+    {
+        if (!IsCapturing || vk == 0) return;
+        FinishComboCapture();
+        SaveDockKey(new(vk, mods));
+    }
+
+    private void OnCapturePreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (!IsCapturing) return;
+        if (e.Key == Windows.System.VirtualKey.Escape)
+        {
+            FinishComboCapture();
+            e.Handled = true;
+            return;
+        }
+        if (!KeySendService.TryResolveCaptureKey((int)e.Key, e.KeyStatus.ScanCode, e.KeyStatus.IsExtendedKey, out var vk, out var extraMods))
+            return;
+        if (e.KeyStatus.WasKeyDown && vk is 0x0D or 0x20 && Environment.TickCount64 - _captureStartedAtMs < 400)
+        {
+            e.Handled = true;
+            return;
+        }
+        e.Handled = true;
+        var mod = KeySendService.ModFlag(vk);
+        if (mod != 0)
+        {
+            _liveKeyMods |= mod;
+            _captureModPreview = DescribeModsPreview(_liveKeyMods);
+            UpdateComboText();
+            return;
+        }
+        CommitCapturedDockKey(vk, _liveKeyMods | extraMods);
+    }
+
+    private void OnCapturePreviewKeyUp(object sender, KeyRoutedEventArgs e)
+    {
+        if (!IsCapturing) return;
+        if (!KeySendService.TryResolveCaptureKey((int)e.Key, e.KeyStatus.ScanCode, e.KeyStatus.IsExtendedKey, out var vk, out _))
+            return;
+        var mod = KeySendService.ModFlag(vk);
+        if (mod != 0)
+        {
+            _liveKeyMods &= ~mod;
+            _captureModPreview = DescribeModsPreview(_liveKeyMods);
+            UpdateComboText();
+            e.Handled = true;
+        }
+    }
+
+    private static string DescribeModsPreview(int mods)
+    {
+        var parts = new List<string>(4);
+        if ((mods & KeySendService.ModCtrl) != 0) parts.Add("Ctrl");
+        if ((mods & KeySendService.ModShift) != 0) parts.Add("Shift");
+        if ((mods & KeySendService.ModAlt) != 0) parts.Add("Alt");
+        if ((mods & KeySendService.ModWin) != 0) parts.Add("Win");
+        return parts.Count > 0 ? string.Join("+", parts) + " + …" : "";
+    }
+
     private void UpdateComboText()
     {
         if (_comboText is null) return;
+        if (!string.IsNullOrEmpty(_captureModPreview))
+        {
+            _comboText.Text = $"{_captureModPreview} · {_comboSecondsLeft} 秒\nEsc 取消";
+            return;
+        }
         _comboText.Text = _capturedCombo == GamepadButtons.None
             ? $"手柄或键盘 · {_comboSecondsLeft} 秒\nEsc 取消"
             : $"{FormatCombo(_capturedCombo)}（剩 {_comboSecondsLeft} 秒）";
@@ -419,10 +503,13 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
     private void FinishComboCapture()
     {
         if (!IsCapturing) return;
+        OnScreenKeyboard.SetKeyCaptureCallback(null);
         App.Main?.KeyboardHook.EndCapture();
         _comboTimer?.Stop();
         _comboPhase = 0;
         _comboSecondsLeft = 0;
+        _liveKeyMods = 0;
+        _captureModPreview = "";
         _capturedCombo = GamepadButtons.None;
         if (_comboButton is not null) _comboButton.Content = "录制";
         RefreshDockShortcut();

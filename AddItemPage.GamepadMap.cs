@@ -167,17 +167,18 @@ public sealed partial class AddItemPage
 
     private void BeginWidgetKeyCapture(bool showKeyboard)
     {
+        if (_mappingCapturing && _captureMode == CaptureMode.MapTargetKey && !showKeyboard)
+        {
+            CancelWidgetCapture();
+            return;
+        }
         var mapping = EnsureMap();
         if (mapping is null) return;
         StartCapture(CaptureMode.MapTargetKey, mapping);
-        void Commit(int vk, int mods)
+        if (showKeyboard)
         {
-            if (!_mappingCapturing || _captureMapping != mapping) return;
-            _pendingKey = vk;
-            _pendingMods = mods;
-            EndMappingCapture();
+            OnScreenKeyboard.ShowForKeyCapture(true, (vk, mods) =>
+                DispatcherQueue.TryEnqueue(() => CommitCapturedKeyboardKey(CaptureMode.MapTargetKey, mapping, vk, mods)));
         }
-        if (showKeyboard) OnScreenKeyboard.ShowForKeyCapture(true, Commit);
-        else OnScreenKeyboard.SetKeyCaptureCallback(Commit);
     }
 }

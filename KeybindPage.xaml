@@ -61,6 +61,7 @@
             <Setter Property="CornerRadius" Value="8"/>
             <Setter Property="Padding" Value="14,6"/>
             <Setter Property="IsTabStop" Value="False"/>
+            <Setter Property="AllowFocusOnInteraction" Value="False"/>
         </Style>
     </Page.Resources>
 

@@ -58,10 +58,10 @@ internal static class GamepadBrandProfiles
         new(GamepadButtons.Menu,          251.47, 123.75, 23.7, 23.4, "Start", true),
         new(GamepadButtons.LeftThumb,     74.13, 105.28, 61.1, 60.3, "L3", true),
         new(GamepadButtons.RightThumb,    257.42, 175.28, 67.2, 66.4, "R3", true),
-        new(GamepadButtons.DPadUp,        154.71, 170.44, 27.7, 38.81, "↑", false),
-        new(GamepadButtons.DPadDown,      154.71, 209.25, 27.7, 38.76, "↓", false),
-        new(GamepadButtons.DPadLeft,      125.03, 194.10, 43.54, 30.3, "←", false),
-        new(GamepadButtons.DPadRight,     168.57, 194.10, 43.54, 30.3, "→", false),
+        new(GamepadButtons.DPadUp,        156.50, 173.00, 24.0, 28.0, "▲", false),
+        new(GamepadButtons.DPadDown,      156.50, 217.00, 24.0, 28.0, "▼", false),
+        new(GamepadButtons.DPadLeft,      132.50, 197.00, 28.0, 24.0, "◀", false),
+        new(GamepadButtons.DPadRight,     176.50, 197.00, 28.0, 24.0, "▶", false),
         new(GamepadButtons.Y,             342.20, 93.18, 33.2, 32.8, "Y", true),
         new(GamepadButtons.B,             373.00, 120.57, 33.2, 32.8, "B", true),
         new(GamepadButtons.A,             342.20, 151.01, 33.2, 32.8, "A", true),
@@ -93,10 +93,10 @@ internal static class GamepadBrandProfiles
             new(GamepadButtons.Menu,          menuX, menuY, 22, 22, "Start", true),
             new(GamepadButtons.LeftThumb,     stickLeftCx - 24, stickLeftCy - 24, 48, 48, "L3", true),
             new(GamepadButtons.RightThumb,    stickRightCx - 24, stickRightCy - 24, 48, 48, "R3", true),
-            new(GamepadButtons.DPadUp,        dpadCx - 10, dpadCy - 28, 20, 28, "↑", false),
-            new(GamepadButtons.DPadDown,      dpadCx - 10, dpadCy,      20, 28, "↓", false),
-            new(GamepadButtons.DPadLeft,      dpadCx - 32, dpadCy - 10, 32, 20, "←", false),
-            new(GamepadButtons.DPadRight,     dpadCx,      dpadCy - 10, 32, 20, "→", false),
+            new(GamepadButtons.DPadUp,        dpadCx - 9,  dpadCy - 27, 18, 20, "▲", false),
+            new(GamepadButtons.DPadDown,      dpadCx - 9,  dpadCy + 7,  18, 20, "▼", false),
+            new(GamepadButtons.DPadLeft,      dpadCx - 27, dpadCy - 9,  20, 18, "◀", false),
+            new(GamepadButtons.DPadRight,     dpadCx + 7,  dpadCy - 9,  20, 18, "▶", false),
             new(GamepadButtons.Y,             abxyCx - 13, abxyCy - 38, 26, 26, "Y", true),
             new(GamepadButtons.B,             abxyCx + 13, abxyCy - 13, 26, 26, "B", true),
             new(GamepadButtons.A,             abxyCx - 13, abxyCy + 12, 26, 26, "A", true),
@@ -105,10 +105,10 @@ internal static class GamepadBrandProfiles
 
         if (backLeft2Label is not null && backRight2Label is not null)
         {
-            list.Add(new(GamepadButtons.BackLeft,   18, 254, 56, 28, backLeftLabel, false, IsBackButton: true));
-            list.Add(new(GamepadButtons.BackLeft2,  84, 254, 56, 28, backLeft2Label, false, IsBackButton: true));
-            list.Add(new(GamepadButtons.BackRight,  320, 254, 56, 28, backRightLabel, false, IsBackButton: true));
-            list.Add(new(GamepadButtons.BackRight2, 386, 254, 56, 28, backRight2Label, false, IsBackButton: true));
+            list.Add(new(GamepadButtons.BackLeft,   18, 254, 52, 28, backLeftLabel, false, IsBackButton: true));
+            list.Add(new(GamepadButtons.BackLeft2,  74, 254, 52, 28, backLeft2Label, false, IsBackButton: true));
+            list.Add(new(GamepadButtons.BackRight,  334, 254, 52, 28, backRightLabel, false, IsBackButton: true));
+            list.Add(new(GamepadButtons.BackRight2, 390, 254, 52, 28, backRight2Label, false, IsBackButton: true));
         }
         else
         {
@@ -179,7 +179,7 @@ internal static class GamepadBrandProfiles
 
         [GamepadDiagramBrand.LegionGoS] = new(
             GamepadDiagramBrand.LegionGoS, "legions", "拯救者 Legion Go S",
-            "ms-appx:///Assets/gamepad-legion.png",
+            "ms-appx:///Assets/gamepad-legions.png",
             HandheldCanvasWidth, HandheldCanvasHeight, HandheldCanvasWidth, HandheldCanvasHeight, false,
             BuildHandheldZones(
                 viewX: 152, viewY: 196, menuX: 286, menuY: 196,

@@ -120,12 +120,12 @@ internal static class MonitorHelperHost
                 capture?.Update(targetPid, outputPid, paused);
                 var etw = capture?.Etw;
                 var output = capture?.Output;
-                if (output is not null && tick % 10 == 0)
+                if (output is not null && DebugLog.Enabled && tick % 10 == 0)
                     Log($"[显示帧采集] game={targetPid} output={outputPid} fps={output?.GetFps(outputPid):0.##} {output?.Diagnostics}");
                 if (etw is not null)
                 {
                     (fps, frameMs, history) = etw.GetStats();
-                    if (targetPid != lastFramePid || (targetPid > 0 && tick % 10 == 0))
+                    if (targetPid != lastFramePid || (DebugLog.Enabled && targetPid > 0 && tick % 10 == 0))
                         Log($"[帧率] parent={parentPid} {capture!.Diagnostics} fps={fps:0.##} game={gamePid} paused={paused} output={outputPid} shown={output?.GetFps(outputPid):0.##}");
                     lastFramePid = targetPid;
                 }
@@ -167,6 +167,7 @@ internal static class MonitorHelperHost
 
     private static FrameCapture? StartEtw(MonitorShared shared, int parentPid)
     {
+        PresentEtwListener.DiagnosticsEnabled = DebugLog.Enabled;
         var capture = new FrameCapture(shared.PublishFrame);
         try
         {
@@ -178,14 +179,24 @@ internal static class MonitorHelperHost
         return null;
     }
 
-    /// <summary>助手诊断日志（%APPDATA%\GameLocker\monitor-helper.log）</summary>
+    private static bool _logTrimmed;
+
+    /// <summary>助手诊断日志（%APPDATA%\GameLocker\monitor-helper.log，启动时超 256KB 自动截断）</summary>
     private static void Log(string message)
     {
         try
         {
             var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GameLocker");
             Directory.CreateDirectory(dir);
-            File.AppendAllText(Path.Combine(dir, "monitor-helper.log"),
+            var path = Path.Combine(dir, "monitor-helper.log");
+            if (!_logTrimmed)
+            {
+                _logTrimmed = true;
+                var info = new FileInfo(path);
+                if (info.Exists && info.Length > 256 * 1024)
+                    File.WriteAllText(path, "");
+            }
+            File.AppendAllText(path,
                 $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}\n");
         }
         catch { }

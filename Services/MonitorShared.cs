@@ -52,6 +52,7 @@ internal sealed class MonitorShared : IDisposable
 
     private readonly MemoryMappedFile _mmf;
     private readonly MemoryMappedViewAccessor _view;
+    private volatile bool _disposed;
 
     private MonitorShared(MemoryMappedFile mmf, MemoryMappedViewAccessor view)
     {
@@ -110,50 +111,93 @@ internal sealed class MonitorShared : IDisposable
     /// <summary>主进程：每秒告诉助手当前要统计哪个进程（0=无目标）</summary>
     public void SetTargetPid(int pid)
     {
+        if (_disposed) return;
         try { _view.Write(OffTargetPid, pid); } catch { }
     }
 
-    internal void SetSampling(Sampling sampling) => _view.Write(OffSampling, (int)sampling);
-    internal Sampling ReadSampling() => (Sampling)_view.ReadInt32(OffSampling);
+    internal void SetSampling(Sampling sampling)
+    {
+        if (_disposed) return;
+        try { _view.Write(OffSampling, (int)sampling); } catch { }
+    }
+
+    internal Sampling ReadSampling()
+    {
+        if (_disposed) return 0;
+        try { return (Sampling)_view.ReadInt32(OffSampling); } catch { return 0; }
+    }
+
     internal void SetPanelDemandUntil(long tick)
     {
+        if (_disposed) return;
         try { _view.Write(OffPanelDemandUntil, tick); }
-        catch (ObjectDisposedException) { }
+        catch { }
     }
-    internal bool HasPanelDemand => _view.ReadInt64(OffPanelDemandUntil) > Environment.TickCount64;
+
+    internal bool HasPanelDemand
+    {
+        get
+        {
+            if (_disposed) return false;
+            try { return _view.ReadInt64(OffPanelDemandUntil) > Environment.TickCount64; }
+            catch { return false; }
+        }
+    }
 
     internal int GamePid
     {
-        get => _view.ReadInt32(OffGamePid);
-        set { try { _view.Write(OffGamePid, value); } catch (ObjectDisposedException) { } }
+        get
+        {
+            if (_disposed) return 0;
+            try { return _view.ReadInt32(OffGamePid); } catch { return 0; }
+        }
+        set
+        {
+            if (_disposed) return;
+            try { _view.Write(OffGamePid, value); } catch { }
+        }
     }
 
     internal int PausedPid
     {
-        get => _view.ReadInt32(OffPausedPid);
-        set { try { _view.Write(OffPausedPid, value); } catch (ObjectDisposedException) { } }
+        get
+        {
+            if (_disposed) return 0;
+            try { return _view.ReadInt32(OffPausedPid); } catch { return 0; }
+        }
+        set
+        {
+            if (_disposed) return;
+            try { _view.Write(OffPausedPid, value); } catch { }
+        }
     }
 
     // 帧事件单独传输。悬浮条每次发布的最近 180 帧会重叠，不能直接累加到历史统计。
     internal void PublishFrame(int pid, long end, int duration)
     {
-        if (GamePid != pid) return;
-        var number = _view.ReadInt64(OffFrameNumber) + 1;
-        var offset = OffFrames + number % FrameCapacity * FrameStride;
-        _view.Write(offset, 0L);
-        Thread.MemoryBarrier();
-        _view.Write(offset + 8, end);
-        _view.Write(offset + 16, duration);
-        _view.Write(offset + 20, pid);
-        Thread.MemoryBarrier();
-        _view.Write(offset, number);
-        _view.Write(OffFrameNumber, number);
+        if (_disposed || GamePid != pid) return;
+        try
+        {
+            var number = _view.ReadInt64(OffFrameNumber) + 1;
+            var offset = OffFrames + number % FrameCapacity * FrameStride;
+            _view.Write(offset, 0L);
+            Thread.MemoryBarrier();
+            _view.Write(offset + 8, end);
+            _view.Write(offset + 16, duration);
+            _view.Write(offset + 20, pid);
+            Thread.MemoryBarrier();
+            _view.Write(offset, number);
+            _view.Write(OffFrameNumber, number);
+        }
+        catch { }
     }
 
     internal void DrainFrames(GameFrameHistory history)
     {
+        if (_disposed) return;
         lock (_frameReadGate)
         {
+            if (_disposed) return;
             try
             {
                 var latest = _view.ReadInt64(OffFrameNumber);
@@ -171,28 +215,52 @@ internal sealed class MonitorShared : IDisposable
                     if (_view.ReadInt64(offset) == number) history.Record(pid, end, duration);
                 }
             }
-            catch (ObjectDisposedException) { }
+            catch { }
         }
     }
 
-    public void SetOutputTargetPid(int pid) => _view.Write(OffOutputTargetPid, pid);
-    public int ReadOutputTargetPid() => _view.ReadInt32(OffOutputTargetPid);
+    public void SetOutputTargetPid(int pid)
+    {
+        if (_disposed) return;
+        try { _view.Write(OffOutputTargetPid, pid); } catch { }
+    }
+
+    public int ReadOutputTargetPid()
+    {
+        if (_disposed) return 0;
+        try { return _view.ReadInt32(OffOutputTargetPid); } catch { return 0; }
+    }
+
     public double ReadOutputFps(int pid) => ReadDisplayRate(pid, OffOutputFps);
     public double ReadOutputOriginalFps(int pid) => ReadDisplayRate(pid, OffOutputOriginalFps);
     private double ReadDisplayRate(int pid, int offset)
     {
-        var seq = _view.ReadInt32(OffSeq);
-        if (seq == 0 || (seq & 1) != 0 || pid <= 0
-            || Environment.TickCount64 - _view.ReadInt64(OffTick) > FreshMs) return double.NaN;
-        var samplePid = _view.ReadInt32(OffOutputSamplePid);
-        var fps = _view.ReadDouble(offset);
-        return samplePid == pid && ReadOutputTargetPid() == pid && _view.ReadInt32(OffSeq) == seq
-            ? fps : double.NaN;
+        if (_disposed || pid <= 0) return double.NaN;
+        try
+        {
+            for (var attempt = 0; attempt < 4; attempt++)
+            {
+                var seq = _view.ReadInt32(OffSeq);
+                if (seq == 0) return double.NaN;
+                if ((seq & 1) != 0) { Thread.SpinWait(20); continue; }
+                Thread.MemoryBarrier();
+                if (Environment.TickCount64 - _view.ReadInt64(OffTick) > FreshMs) return double.NaN;
+                var samplePid = _view.ReadInt32(OffOutputSamplePid);
+                var fps = _view.ReadDouble(offset);
+                var target = _view.ReadInt32(OffOutputTargetPid);
+                Thread.MemoryBarrier();
+                if (_view.ReadInt32(OffSeq) != seq) { Thread.SpinWait(20); continue; }
+                return samplePid == pid && target == pid ? fps : double.NaN;
+            }
+        }
+        catch { }
+        return double.NaN;
     }
 
     /// <summary>助手：读取目标进程号</summary>
     public int ReadTargetPid()
     {
+        if (_disposed) return 0;
         try { return _view.ReadInt32(OffTargetPid); } catch { return 0; }
     }
 
@@ -224,7 +292,7 @@ internal sealed class MonitorShared : IDisposable
         catch { }
     }
 
-    /// <summary>主进程：读一帧统计数据；助手未运行/无数据/正在写入时返回 false</summary>
+    /// <summary>主进程：读一帧统计数据；助手未运行/无数据/持续撕裂时返回 false（写入中自动短自旋重试，避免误判离线闪烁）</summary>
     public bool TryRead(out double fps, out double frameMs, out double[] history, out double cpuTemp, out double gpuTemp, out double originalFps, out bool frameGenerationDetected, out double cpuPower)
     {
         fps = 0;
@@ -235,34 +303,50 @@ internal sealed class MonitorShared : IDisposable
         gpuTemp = double.NaN;
         cpuPower = double.NaN;
         history = [];
+        if (_disposed) return false;
         try
         {
-            var seq1 = _view.ReadInt32(OffSeq);
-            if (seq1 == 0 || (seq1 & 1) != 0) return false;
-            if (Environment.TickCount64 - _view.ReadInt64(OffTick) > FreshMs) return false;
-            var count = Math.Clamp(_view.ReadInt32(OffCount), 0, HistoryCapacity);
-            var values = new double[count];
-            for (var i = 0; i < count; i++)
-                values[i] = _view.ReadDouble(OffHistory + i * 8L);
-            var samplePid = _view.ReadInt32(OffSamplePid);
-            var f = _view.ReadDouble(OffFps);
-            var original = _view.ReadDouble(OffOriginalFps);
-            var generated = _view.ReadInt32(OffFrameGeneration) == 1;
-            var ms = _view.ReadDouble(OffFrameMs);
-            var temp = _view.ReadDouble(OffCpuTemp);
-            var gtemp = _view.ReadDouble(OffGpuTemp);
-            var cpwr = _view.ReadDouble(OffCpuPower);
-            if (_view.ReadInt32(OffSeq) != seq1) return false; // 读取期间被写入，丢弃
-            var sameTarget = samplePid == ReadTargetPid();
-            frameGenerationDetected = sameTarget && generated;
-            fps = sameTarget ? f : 0;
-            originalFps = sameTarget && double.IsFinite(original) && original > 0 ? original : double.NaN;
-            frameMs = sameTarget ? ms : 0;
-            cpuTemp = temp;
-            gpuTemp = gtemp;
-            cpuPower = cpwr;
-            history = sameTarget ? values : [];
-            return true;
+            for (var attempt = 0; attempt < 4; attempt++)
+            {
+                var seq1 = _view.ReadInt32(OffSeq);
+                if (seq1 == 0) return false;
+                if ((seq1 & 1) != 0)
+                {
+                    Thread.SpinWait(20);
+                    continue;
+                }
+                Thread.MemoryBarrier();
+                if (Environment.TickCount64 - _view.ReadInt64(OffTick) > FreshMs) return false;
+                var count = Math.Clamp(_view.ReadInt32(OffCount), 0, HistoryCapacity);
+                var values = count > 0 ? new double[count] : [];
+                for (var i = 0; i < count; i++)
+                    values[i] = _view.ReadDouble(OffHistory + i * 8L);
+                var samplePid = _view.ReadInt32(OffSamplePid);
+                var f = _view.ReadDouble(OffFps);
+                var original = _view.ReadDouble(OffOriginalFps);
+                var generated = _view.ReadInt32(OffFrameGeneration) == 1;
+                var ms = _view.ReadDouble(OffFrameMs);
+                var temp = _view.ReadDouble(OffCpuTemp);
+                var gtemp = _view.ReadDouble(OffGpuTemp);
+                var cpwr = _view.ReadDouble(OffCpuPower);
+                Thread.MemoryBarrier();
+                if (_view.ReadInt32(OffSeq) != seq1)
+                {
+                    Thread.SpinWait(20);
+                    continue;
+                }
+                var sameTarget = samplePid == ReadTargetPid();
+                frameGenerationDetected = sameTarget && generated;
+                fps = sameTarget ? f : 0;
+                originalFps = sameTarget && double.IsFinite(original) && original > 0 ? original : double.NaN;
+                frameMs = sameTarget ? ms : 0;
+                cpuTemp = temp;
+                gpuTemp = gtemp;
+                cpuPower = cpwr;
+                history = sameTarget ? values : [];
+                return true;
+            }
+            return false;
         }
         catch
         {
@@ -272,6 +356,8 @@ internal sealed class MonitorShared : IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         try { _view.Dispose(); } catch { }
         try { _mmf.Dispose(); } catch { }
     }

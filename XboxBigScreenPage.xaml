@@ -590,21 +590,141 @@
                                 </StackPanel>
                             </StackPanel>
 
-                            <!-- 右侧 PS5 风格极简进度卡（时长 + 奖杯成就 + 占用空间） -->
+                            <!-- 右侧主机级玻璃 HUD 进度卡（游玩时长 + 奖杯与成就 / 本地游戏自动切换为游戏回忆） -->
                             <Border x:Name="DetailStatsCard" Grid.Column="1" VerticalAlignment="Bottom"
-                                    MinWidth="252" CornerRadius="18" Padding="20,14"
-                                    Background="#6B0A101E" BorderBrush="#22FFFFFF" BorderThickness="1">
-                                <Grid ColumnDefinitions="Auto,Auto" ColumnSpacing="24">
-                                    <StackPanel Spacing="3">
-                                        <TextBlock Text="游玩时长" FontSize="11.5" Foreground="#9EC8D8F0"/>
-                                        <TextBlock x:Name="StatsPlaytimeValue" Text="0 分钟" FontSize="21" FontWeight="Bold" Foreground="#FFF6F9FF"/>
-                                        <TextBlock x:Name="StatsLastPlayedValue" Text="尚未游玩" FontSize="11.5" Foreground="#A8C8D8F0"/>
-                                    </StackPanel>
-                                    <StackPanel x:Name="StatsAchievementPanel" Grid.Column="1" Spacing="3">
-                                        <TextBlock Text="奖杯与成就" FontSize="11.5" Foreground="#9EC8D8F0"/>
-                                        <TextBlock x:Name="StatsAchievementValue" Text="--" FontSize="21" FontWeight="Bold" Foreground="#FFFFD166"/>
-                                        <TextBlock x:Name="StatsInstallSizeValue" Text="本地游戏" FontSize="11.5" Foreground="#A8C8D8F0"/>
-                                    </StackPanel>
+                                    MinWidth="332" CornerRadius="20" BorderThickness="1">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                        <GradientStop Offset="0.00" Color="#920D1528"/>
+                                        <GradientStop Offset="0.55" Color="#A0091020"/>
+                                        <GradientStop Offset="1.00" Color="#B4060B16"/>
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                                <Border.BorderBrush>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                        <GradientStop Offset="0.00" Color="#48FFFFFF"/>
+                                        <GradientStop Offset="0.45" Color="#1EFFFFFF"/>
+                                        <GradientStop Offset="1.00" Color="#10FFFFFF"/>
+                                    </LinearGradientBrush>
+                                </Border.BorderBrush>
+                                <Grid CornerRadius="19">
+                                    <!-- 左侧冷蓝微光 + 右侧动态金色/暖琥珀微光 -->
+                                    <Border IsHitTestVisible="False">
+                                        <Border.Background>
+                                            <RadialGradientBrush Center="0.16,0.12" GradientOrigin="0.16,0.12" RadiusX="0.62" RadiusY="0.95">
+                                                <GradientStop Offset="0.00" Color="#2260C8FF"/>
+                                                <GradientStop Offset="1.00" Color="#0060C8FF"/>
+                                            </RadialGradientBrush>
+                                        </Border.Background>
+                                    </Border>
+                                    <Border x:Name="StatsRightAmbientGlow" IsHitTestVisible="False">
+                                        <Border.Background>
+                                            <RadialGradientBrush Center="0.86,0.14" GradientOrigin="0.86,0.14" RadiusX="0.64" RadiusY="0.95">
+                                                <GradientStop Offset="0.00" Color="#26FFD166"/>
+                                                <GradientStop Offset="1.00" Color="#00FFD166"/>
+                                            </RadialGradientBrush>
+                                        </Border.Background>
+                                    </Border>
+                                    <!-- 顶部纤细玻璃高光边 -->
+                                    <Border Height="1" Margin="20,0,20,0" VerticalAlignment="Top" IsHitTestVisible="False">
+                                        <Border.Background>
+                                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                                <GradientStop Offset="0.00" Color="#00FFFFFF"/>
+                                                <GradientStop Offset="0.25" Color="#4AFFFFFF"/>
+                                                <GradientStop Offset="0.75" Color="#4AFFFFFF"/>
+                                                <GradientStop Offset="1.00" Color="#00FFFFFF"/>
+                                            </LinearGradientBrush>
+                                        </Border.Background>
+                                    </Border>
+
+                                    <Grid Padding="20,14,22,14" ColumnDefinitions="*,Auto,*" ColumnSpacing="18">
+                                        <!-- 左列：游玩时长 -->
+                                        <StackPanel Grid.Column="0" Spacing="4" MinWidth="126" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                                <Border Width="20" Height="20" CornerRadius="6"
+                                                        Background="#2460C8FF" BorderBrush="#3C70D2FF" BorderThickness="0.8">
+                                                    <FontIcon Glyph="&#xE823;" FontSize="10.5" Foreground="#FF7AD4FF"
+                                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Border>
+                                                <TextBlock Text="游玩时长" FontSize="11.5" FontWeight="SemiBold"
+                                                           Foreground="#B8D6ECFF" CharacterSpacing="22" VerticalAlignment="Center"/>
+                                            </StackPanel>
+
+                                            <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,1,0,0">
+                                                <TextBlock x:Name="StatsPlaytimeNumber" Text="0" FontSize="25" FontWeight="Bold"
+                                                           Foreground="#FFF8FAFF" LineHeight="28"/>
+                                                <TextBlock x:Name="StatsPlaytimeUnit" Text="分钟" FontSize="12.5" FontWeight="SemiBold"
+                                                           Foreground="#B2D2EAFF" VerticalAlignment="Bottom" Margin="0,0,0,3"/>
+                                            </StackPanel>
+
+                                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="0,1,0,0">
+                                                <Ellipse Width="4.5" Height="4.5" Fill="#CC60C8FF" VerticalAlignment="Center"/>
+                                                <TextBlock x:Name="StatsLastPlayedValue" Text="尚未游玩" FontSize="11.5"
+                                                           Foreground="#A4C4DAF2" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                                            </StackPanel>
+                                        </StackPanel>
+
+                                        <!-- 中央纤细渐变分隔线 -->
+                                        <Border Grid.Column="1" Width="1" Height="56" VerticalAlignment="Center">
+                                            <Border.Background>
+                                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                    <GradientStop Offset="0.00" Color="#00FFFFFF"/>
+                                                    <GradientStop Offset="0.24" Color="#34FFFFFF"/>
+                                                    <GradientStop Offset="0.76" Color="#34FFFFFF"/>
+                                                    <GradientStop Offset="1.00" Color="#00FFFFFF"/>
+                                                </LinearGradientBrush>
+                                            </Border.Background>
+                                        </Border>
+
+                                        <!-- 右列：平台成就或本地游戏回忆 -->
+                                        <StackPanel x:Name="StatsAchievementPanel" Grid.Column="2" Spacing="4" MinWidth="154" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                                <Border x:Name="StatsRightIconBadge" Width="20" Height="20" CornerRadius="6"
+                                                        Background="#26FFD166" BorderBrush="#44FFD878" BorderThickness="0.8">
+                                                    <FontIcon x:Name="StatsRightIcon" Glyph="&#xE734;" FontSize="10.5" Foreground="#FFFFD873"
+                                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Border>
+                                                <TextBlock x:Name="StatsRightLabel" Text="奖杯与成就" FontSize="11.5" FontWeight="SemiBold"
+                                                           Foreground="#B8D6ECFF" CharacterSpacing="22" VerticalAlignment="Center"/>
+                                            </StackPanel>
+
+                                            <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,1,0,0">
+                                                <TextBlock x:Name="StatsAchievementValue" Text="--" FontSize="25" FontWeight="Bold"
+                                                           Foreground="#FFFFDC80" LineHeight="28"/>
+                                                <TextBlock x:Name="StatsRightPrimaryUnit" Text="" FontSize="12.5" FontWeight="SemiBold"
+                                                           Foreground="#D8FFE4A2" VerticalAlignment="Bottom" Margin="0,0,0,3"/>
+                                                <Border x:Name="StatsRightBadge" CornerRadius="7" Padding="7,1.5"
+                                                        Background="#22FFD166" BorderBrush="#38FFD878" BorderThickness="0.8"
+                                                        VerticalAlignment="Bottom" Margin="3,0,0,3" Visibility="Collapsed">
+                                                    <TextBlock x:Name="StatsRightBadgeText" Text="" FontSize="10.5" FontWeight="SemiBold"
+                                                               Foreground="#FFFFE294"/>
+                                                </Border>
+                                            </StackPanel>
+
+                                            <!-- 成就进度微光细条（成就模式显示） -->
+                                            <Grid x:Name="StatsTrophyProgressTrack" Height="3.5" CornerRadius="2"
+                                                  Background="#24FFFFFF" Margin="0,1,0,1" Visibility="Collapsed">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition x:Name="StatsTrophyProgressFillCol" Width="0*"/>
+                                                    <ColumnDefinition x:Name="StatsTrophyProgressRestCol" Width="100*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Border x:Name="StatsTrophyProgressFill" Grid.Column="0" CornerRadius="2">
+                                                    <Border.Background>
+                                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                                            <GradientStop Offset="0.00" Color="#FFE49B34"/>
+                                                            <GradientStop Offset="1.00" Color="#FFFFE694"/>
+                                                        </LinearGradientBrush>
+                                                    </Border.Background>
+                                                </Border>
+                                            </Grid>
+
+                                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="0,1,0,0">
+                                                <Ellipse x:Name="StatsRightSubDot" Width="4.5" Height="4.5" Fill="#CCFFD166" VerticalAlignment="Center"/>
+                                                <TextBlock x:Name="StatsInstallSizeValue" Text="本地游戏" FontSize="11.5"
+                                                           Foreground="#A4C4DAF2" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Grid>
                                 </Grid>
                             </Border>
                         </Grid>

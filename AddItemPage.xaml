@@ -9,30 +9,31 @@
     <Page.Resources>
     <ResourceDictionary>
         <Style x:Key="EditFieldLabelStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontSize" Value="13"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageMutedInk}"/>
             <Setter Property="TextWrapping" Value="Wrap"/>
         </Style>
         <Style x:Key="EditFieldHelpStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontSize" Value="12.5"/>
             <Setter Property="Foreground" Value="{StaticResource LauncherPageMutedInk}"/>
+            <Setter Property="Opacity" Value="0.86"/>
             <Setter Property="TextWrapping" Value="Wrap"/>
             <Setter Property="LineHeight" Value="19"/>
             <Setter Property="LineStackingStrategy" Value="BlockLineHeight"/>
             <Setter Property="Margin" Value="0,2,0,0"/>
         </Style>
 
-        <!-- 输入框：整块重画模板，跟页面同一套玻璃卡片语言（深底 + 1px 高光边 + 10 圆角 + 左侧键盘图标） -->
+        <!-- 输入框：柔和色面为主 + 极淡轮廓，仅在聚焦时亮起强调色描边 -->
         <Style TargetType="TextBox">
             <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+            <Setter Property="BorderBrush" Value="#1E808898"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="CornerRadius" Value="11"/>
             <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
             <Setter Property="PlaceholderForeground" Value="{StaticResource LauncherPageMutedInk}"/>
             <Setter Property="SelectionHighlightColor" Value="{StaticResource LauncherPageAccentBorder}"/>
-            <Setter Property="MinHeight" Value="48"/>
+            <Setter Property="MinHeight" Value="46"/>
             <Setter Property="FontSize" Value="14.5"/>
             <Setter Property="Padding" Value="8,7,10,7"/>
             <Setter Property="Template">
@@ -45,9 +46,9 @@
                             </Grid.RowDefinitions>
                             <ContentPresenter x:Name="HeaderContentPresenter" Grid.Row="0"
                                               Content="{TemplateBinding Header}"
-                                              Foreground="{StaticResource LauncherPageInk}" FontSize="14" FontWeight="SemiBold"
-                                              Margin="2,0,2,3"/>
-                            <Border x:Name="BorderElement" Grid.Row="1" MinHeight="48"
+                                              Foreground="{StaticResource LauncherPageMutedInk}" FontSize="13" FontWeight="SemiBold"
+                                              Margin="2,0,2,5"/>
+                            <Border x:Name="BorderElement" Grid.Row="1" MinHeight="46"
                                     Background="{TemplateBinding Background}"
                                     BorderBrush="{TemplateBinding BorderBrush}"
                                     BorderThickness="{TemplateBinding BorderThickness}"
@@ -78,6 +79,7 @@
                                     <TextBlock x:Name="PlaceholderTextContentPresenter" Grid.Column="1"
                                                Margin="{TemplateBinding Padding}" VerticalAlignment="Center"
                                                Foreground="{TemplateBinding PlaceholderForeground}"
+                                               Opacity="0.72"
                                                IsHitTestVisible="False" Text="{TemplateBinding PlaceholderText}"/>
                                     <Button x:Name="DeleteButton" Grid.Column="2"
                                             Width="32" Height="32" MinWidth="0" MinHeight="0"
@@ -89,63 +91,22 @@
                                     </Button>
                                 </Grid>
                             </Border>
-                        </Grid>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style x:Key="SaveButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="{StaticResource LauncherPageMutedInk}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="12"/>
-            <Setter Property="Padding" Value="12,6"/>
-            <Setter Property="MinHeight" Value="44"/>
-            <Setter Property="HorizontalAlignment" Value="Stretch"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Grid x:Name="Root" Background="{TemplateBinding Background}"
-                              CornerRadius="{TemplateBinding CornerRadius}">
-                            <Border x:Name="Overlay" Background="Transparent"
-                                    BorderBrush="{TemplateBinding BorderBrush}"
-                                    BorderThickness="{TemplateBinding BorderThickness}"
-                                    CornerRadius="{TemplateBinding CornerRadius}"/>
-                            <ContentPresenter x:Name="Presenter"
-                                              Content="{TemplateBinding Content}"
-                                              ContentTemplate="{TemplateBinding ContentTemplate}"
-                                              Foreground="{TemplateBinding Foreground}"
-                                              Padding="{TemplateBinding Padding}"
-                                              HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
                             <VisualStateManager.VisualStateGroups>
                                 <VisualStateGroup x:Name="CommonStates">
                                     <VisualState x:Name="Normal"/>
                                     <VisualState x:Name="PointerOver">
                                         <VisualState.Setters>
-                                            <Setter Target="Overlay.Background" Value="{StaticResource LauncherPageSurface}"/>
-                                            <Setter Target="Overlay.BorderBrush" Value="{StaticResource LauncherPageAccent}"/>
+                                            <Setter Target="BorderElement.BorderBrush" Value="#34808898"/>
                                         </VisualState.Setters>
                                     </VisualState>
-                                    <VisualState x:Name="Pressed">
+                                    <VisualState x:Name="Focused">
                                         <VisualState.Setters>
-                                            <Setter Target="Overlay.Background" Value="{StaticResource LauncherPageSurface}"/>
-                                            <Setter Target="Overlay.BorderBrush" Value="{StaticResource LauncherPageAccent}"/>
+                                            <Setter Target="BorderElement.BorderBrush" Value="{StaticResource LauncherPageAccent}"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Disabled">
                                         <VisualState.Setters>
-                                            <Setter Target="Root.Opacity" Value="0.4"/>
-                                        </VisualState.Setters>
-                                    </VisualState>
-                                </VisualStateGroup>
-                                <VisualStateGroup x:Name="FocusStates">
-                                    <VisualState x:Name="Unfocused"/>
-                                    <VisualState x:Name="PointerFocused"/>
-                                    <VisualState x:Name="Focused">
-                                        <VisualState.Setters>
-                                            <Setter Target="Overlay.BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+                                            <Setter Target="BorderElement.Opacity" Value="0.5"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                 </VisualStateGroup>
@@ -156,16 +117,118 @@
             </Setter>
         </Style>
 
-        <!-- 手柄映射编辑面板·输出类型三选一：胶囊分段样式（未选=半透明白描边，选中=淡蓝底+浅蓝描边+白字）。
-             两个描边元素分工：CursorRing 绑定控件本地 BorderBrush（手柄光标白色高亮），
-             StateRing 表达选中/键盘焦点态——VisualState 的 Setter 优先级高于本地值，
-             若两者共用一个 Border，手柄光标就会被选中态覆盖而看不见（用户实测）。 -->
+        <!-- 顶部分段页签按钮：静默态无边框，仅选中项在一体化胶囊槽内浮起强调色底 -->
+        <Style x:Key="CategoryTabButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageMutedInk}"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="MinHeight" Value="38"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid x:Name="TabRoot" Background="{TemplateBinding Background}"
+                              CornerRadius="{TemplateBinding CornerRadius}">
+                            <Border x:Name="Interaction" CornerRadius="{TemplateBinding CornerRadius}"
+                                    Background="White" Opacity="0" IsHitTestVisible="False"/>
+                            <ContentPresenter Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              Foreground="{TemplateBinding Foreground}"
+                                              Padding="{TemplateBinding Padding}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="Center"/>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal"/>
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="Interaction.Opacity" Value="0.06"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="Interaction.Opacity" Value="0.12"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="TabRoot.Opacity" Value="0.4"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 底部紧凑胶囊保存主按钮：无硬外框，有修改时点亮主题实心强调色 -->
+        <Style x:Key="SaveButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageMutedInk}"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="11"/>
+            <Setter Property="Padding" Value="16,0"/>
+            <Setter Property="MinHeight" Value="38"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid x:Name="Root" Background="{TemplateBinding Background}"
+                              CornerRadius="{TemplateBinding CornerRadius}">
+                            <Border x:Name="Interaction" Background="White" Opacity="0"
+                                    CornerRadius="{TemplateBinding CornerRadius}" IsHitTestVisible="False"/>
+                            <Border x:Name="Overlay" Background="Transparent"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="{TemplateBinding CornerRadius}" IsHitTestVisible="False"/>
+                            <ContentPresenter x:Name="Presenter"
+                                              Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              Foreground="{TemplateBinding Foreground}"
+                                              Padding="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal"/>
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="Interaction.Opacity" Value="0.09"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="Root.Opacity" Value="0.82"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="Root.Opacity" Value="0.4"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 手柄映射编辑面板·输出类型三选一：静默态无硬边框，选中=淡蓝强调面，光标走 CursorRing -->
         <Style x:Key="ChipRadioStyle" TargetType="RadioButton">
             <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
             <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="1.5"/>
-            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="CornerRadius" Value="11"/>
             <Setter Property="Padding" Value="18,8"/>
             <Setter Property="MinWidth" Value="0"/>
             <Setter Property="MinHeight" Value="0"/>
@@ -243,9 +306,9 @@
         <Style x:Key="SysOptionChipStyle" TargetType="ToggleButton">
             <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
             <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="1.5"/>
-            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="CornerRadius" Value="11"/>
             <Setter Property="Padding" Value="14,10"/>
             <Setter Property="MinWidth" Value="0"/>
             <Setter Property="MinHeight" Value="0"/>
@@ -256,6 +319,8 @@
                     <ControlTemplate TargetType="ToggleButton">
                         <Grid x:Name="Root" Background="{TemplateBinding Background}"
                               CornerRadius="{TemplateBinding CornerRadius}">
+                            <Border x:Name="HoverOverlay" Background="White" Opacity="0"
+                                    CornerRadius="{TemplateBinding CornerRadius}" IsHitTestVisible="False"/>
                             <ContentPresenter x:Name="Presenter"
                                               Content="{TemplateBinding Content}"
                                               ContentTemplate="{TemplateBinding ContentTemplate}"
@@ -267,7 +332,22 @@
                             <Border x:Name="CursorRing"
                                     BorderBrush="{TemplateBinding BorderBrush}"
                                     BorderThickness="{TemplateBinding BorderThickness}"
-                                    CornerRadius="{TemplateBinding CornerRadius}"/>
+                                    CornerRadius="{TemplateBinding CornerRadius}" IsHitTestVisible="False"/>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal"/>
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="HoverOverlay.Opacity" Value="0.06"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="HoverOverlay.Opacity" Value="0.12"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
                         </Grid>
                     </ControlTemplate>
                 </Setter.Value>
@@ -450,26 +530,24 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <!-- ===== 分区卡（结构重排）：玻璃底 + 14 圆角，作为表单的分组底座 ===== -->
-
-
+        <!-- ===== 分区卡：轻柔色面底座 + 极淡轮廓（去重框），大圆角与留白自然分组 ===== -->
         <Style x:Key="SectionCardStyle" TargetType="Border">
             <Setter Property="Background" Value="{StaticResource LauncherPageCard}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+            <Setter Property="BorderBrush" Value="#1A808898"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="14"/>
-            <Setter Property="Padding" Value="16"/>
+            <Setter Property="CornerRadius" Value="16"/>
+            <Setter Property="Padding" Value="18,16"/>
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
         </Style>
 
         <Style x:Key="WidgetSettingButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
             <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="10"/>
-            <Setter Property="MinHeight" Value="48"/>
-            <Setter Property="Padding" Value="12,8"/>
+            <Setter Property="CornerRadius" Value="11"/>
+            <Setter Property="MinHeight" Value="46"/>
+            <Setter Property="Padding" Value="14,8"/>
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="Template">
@@ -511,33 +589,34 @@
 
         <Style x:Key="MonitorControlCardStyle" TargetType="Border">
             <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="10"/>
-            <Setter Property="Padding" Value="9,9,9,8"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="Padding" Value="12,10"/>
         </Style>
         <Style x:Key="MonitorStepperButtonStyle" TargetType="Button" BasedOn="{StaticResource WidgetSettingButtonStyle}">
             <Setter Property="MinHeight" Value="36"/>
             <Setter Property="MinWidth" Value="0"/>
             <Setter Property="Padding" Value="0"/>
-            <Setter Property="CornerRadius" Value="7"/>
+            <Setter Property="CornerRadius" Value="9"/>
             <Setter Property="FontSize" Value="18"/>
             <Setter Property="HorizontalContentAlignment" Value="Center"/>
         </Style>
 
         <Style x:Key="OptiGuideKeycapStyle" TargetType="Border">
             <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
-            <Setter Property="BorderBrush" Value="#32FFFFFF"/>
+            <Setter Property="BorderBrush" Value="#20FFFFFF"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="5"/>
-            <Setter Property="Padding" Value="5,2"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="6,2"/>
             <Setter Property="MinWidth" Value="21"/>
         </Style>
 
-        <!-- 分区标题：16 号 SemiBold + 3px 强调竖条，低于标题区 23 号主标题 -->
+        <!-- 分区标题：清晰克制，锚定当前卡片分组 -->
         <Style x:Key="SectionTitleStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="16"/>
+            <Setter Property="FontSize" Value="15"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="CharacterSpacing" Value="16"/>
             <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
@@ -549,17 +628,17 @@
         </Style>
 
 
-        <!-- ===== 触屏/手柄目标尺寸（Phase 3）：可点元素 ≥48dp ===== -->
+        <!-- ===== 触屏/手柄目标尺寸（Phase 3）：可点元素 ≥46dp，静默态无硬框 ===== -->
 
-        <!-- 选项卡单选：整卡可点、48 高；选中 = 强调色底 + 高光描边 + 左侧竖条 -->
+        <!-- 选项卡单选：整卡可点、静默态无边框色面，选中=柔和强调底+微光边+左竖条，手柄光标走外层 CursorRing -->
         <Style TargetType="RadioButton">
             <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
             <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="1.5"/>
-            <Setter Property="CornerRadius" Value="10"/>
-            <Setter Property="Padding" Value="16,0"/>
-            <Setter Property="MinHeight" Value="48"/>
+            <Setter Property="CornerRadius" Value="11"/>
+            <Setter Property="Padding" Value="14,0"/>
+            <Setter Property="MinHeight" Value="46"/>
             <Setter Property="MinWidth" Value="0"/>
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
             <Setter Property="HorizontalContentAlignment" Value="Left"/>
@@ -567,29 +646,34 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="Root" Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="{TemplateBinding CornerRadius}">
-                            <Grid>
-                                <Border x:Name="Accent" Width="3" MaxHeight="34" CornerRadius="1.5"
-                                        Background="{StaticResource LauncherPageAccent}" Margin="4,14,0,14" HorizontalAlignment="Left"
-                                        Visibility="Collapsed"/>
-                                <ContentPresenter Content="{TemplateBinding Content}" Margin="{TemplateBinding Padding}"
-                                                  ContentTemplate="{TemplateBinding ContentTemplate}"
-                                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
-                            </Grid>
+                        <Grid x:Name="Root" Background="{TemplateBinding Background}"
+                              CornerRadius="{TemplateBinding CornerRadius}">
+                            <Border x:Name="HoverOverlay" Background="White" Opacity="0"
+                                    CornerRadius="{TemplateBinding CornerRadius}" IsHitTestVisible="False"/>
+                            <Border x:Name="StateRing" Background="Transparent"
+                                    BorderBrush="Transparent" BorderThickness="1"
+                                    CornerRadius="{TemplateBinding CornerRadius}" IsHitTestVisible="False"/>
+                            <Border x:Name="Accent" Width="3" MaxHeight="26" CornerRadius="1.5"
+                                    Background="{StaticResource LauncherPageAccent}" Margin="4,12,0,12" HorizontalAlignment="Left"
+                                    Visibility="Collapsed" IsHitTestVisible="False"/>
+                            <ContentPresenter x:Name="Presenter" Content="{TemplateBinding Content}" Margin="{TemplateBinding Padding}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+                            <Border x:Name="CursorRing"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="{TemplateBinding CornerRadius}" IsHitTestVisible="False"/>
                             <VisualStateManager.VisualStateGroups>
                                 <VisualStateGroup x:Name="CommonStates">
                                     <VisualState x:Name="Normal"/>
                                     <VisualState x:Name="PointerOver">
                                         <VisualState.Setters>
-                                            <Setter Target="Root.Background" Value="{StaticResource LauncherPageSurface}"/>
+                                            <Setter Target="HoverOverlay.Opacity" Value="0.06"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Pressed">
                                         <VisualState.Setters>
-                                            <Setter Target="Root.Background" Value="{StaticResource LauncherPageSurface}"/>
+                                            <Setter Target="HoverOverlay.Opacity" Value="0.12"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Disabled">
@@ -604,34 +688,38 @@
                                     <VisualState x:Name="Checked">
                                         <VisualState.Setters>
                                             <Setter Target="Root.Background" Value="{StaticResource LauncherPageAccentTint}"/>
-                                            <Setter Target="Root.BorderBrush" Value="{StaticResource LauncherPageAccent}"/>
+                                            <Setter Target="StateRing.BorderBrush" Value="{StaticResource LauncherPageAccentBorder}"/>
                                             <Setter Target="Accent.Visibility" Value="Visible"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                 </VisualStateGroup>
                             </VisualStateManager.VisualStateGroups>
-                        </Border>
+                        </Grid>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
 
+        <!-- 色板色块：圆润纯色圆点 + 静默态无硬外框，选中时亮起柔和强调底与对勾 -->
         <Style x:Key="ColorSwatchStyle" TargetType="RadioButton">
             <Setter Property="Height" Value="42"/>
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
             <Setter Property="MinWidth" Value="0"/>
             <Setter Property="MinHeight" Value="0"/>
-            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontSize" Value="13.5"/>
             <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="1.5"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
-                        <Grid x:Name="Root" Background="{StaticResource LauncherPageSurface}" CornerRadius="8"
-                              BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}">
+                        <Grid x:Name="Root" Background="{StaticResource LauncherPageSurface}" CornerRadius="10">
+                            <Border x:Name="Interaction" CornerRadius="10" Background="White" Opacity="0" IsHitTestVisible="False"/>
+                            <Border x:Name="StateRing" CornerRadius="10" BorderThickness="1" BorderBrush="Transparent" IsHitTestVisible="False"/>
                             <Grid HorizontalAlignment="Center" VerticalAlignment="Center" ColumnDefinitions="Auto,Auto"
-                                  ColumnSpacing="5" Margin="3,0">
-                                <Border Width="20" Height="18" CornerRadius="4" Background="{TemplateBinding Background}"
-                                        BorderBrush="#38FFFFFF" BorderThickness="1"/>
+                                  ColumnSpacing="6" Margin="4,0">
+                                <Border Width="18" Height="18" CornerRadius="9" Background="{TemplateBinding Background}"
+                                        BorderBrush="#2CFFFFFF" BorderThickness="1"/>
                                 <ContentPresenter Grid.Column="1" Content="{TemplateBinding Content}"
                                                   FontSize="{TemplateBinding FontSize}" Foreground="{TemplateBinding Foreground}"
                                                   VerticalAlignment="Center"/>
@@ -639,18 +727,20 @@
                             <FontIcon x:Name="Badge" Glyph="&#xE73E;" FontSize="10" Foreground="{StaticResource LauncherPageAccent}"
                                       HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,4,5,0"
                                       Visibility="Collapsed" IsHitTestVisible="False"/>
-                            <Border x:Name="Interaction" CornerRadius="8" IsHitTestVisible="False"/>
+                            <Border x:Name="CursorRing" CornerRadius="10"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}" IsHitTestVisible="False"/>
                             <VisualStateManager.VisualStateGroups>
                                 <VisualStateGroup x:Name="CommonStates">
                                     <VisualState x:Name="Normal"/>
                                     <VisualState x:Name="PointerOver">
                                         <VisualState.Setters>
-                                            <Setter Target="Interaction.Background" Value="{StaticResource LauncherPageSurface}"/>
+                                            <Setter Target="Interaction.Opacity" Value="0.06"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Pressed">
                                         <VisualState.Setters>
-                                            <Setter Target="Interaction.Background" Value="#24FFFFFF"/>
+                                            <Setter Target="Interaction.Opacity" Value="0.14"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Disabled">
@@ -664,8 +754,8 @@
                                     <VisualState x:Name="Indeterminate"/>
                                     <VisualState x:Name="Checked">
                                         <VisualState.Setters>
-                                            <Setter Target="Root.BorderBrush" Value="{StaticResource LauncherPageAccent}"/>
-                                            <Setter Target="Root.Background" Value="#307AA7EB"/>
+                                            <Setter Target="StateRing.BorderBrush" Value="{StaticResource LauncherPageAccentBorder}"/>
+                                            <Setter Target="Root.Background" Value="{StaticResource LauncherPageAccentTint}"/>
                                             <Setter Target="Badge.Visibility" Value="Visible"/>
                                         </VisualState.Setters>
                                     </VisualState>
@@ -677,14 +767,14 @@
             </Setter>
         </Style>
 
-        <!-- 次级按钮：玻璃底 + 10 圆角 + 48 高（替换系统默认 32 高灰按钮） -->
+        <!-- 次级按钮：柔和色面 + 11 圆角 + 46 高，静默态无硬描边 -->
         <Style TargetType="Button">
             <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
-            <Setter Property="BorderBrush" Value="#29FFFFFF"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="CornerRadius" Value="11"/>
             <Setter Property="Padding" Value="16,0"/>
-            <Setter Property="MinHeight" Value="48"/>
+            <Setter Property="MinHeight" Value="46"/>
             <Setter Property="MinWidth" Value="0"/>
             <Setter Property="FontSize" Value="14"/>
             <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
@@ -695,9 +785,11 @@
                     <ControlTemplate TargetType="Button">
                         <Grid x:Name="Root" Background="{TemplateBinding Background}"
                               CornerRadius="{TemplateBinding CornerRadius}">
+                            <Border x:Name="HoverOverlay" Background="White" Opacity="0"
+                                    CornerRadius="{TemplateBinding CornerRadius}" IsHitTestVisible="False"/>
                             <Border x:Name="Ring" BorderBrush="{TemplateBinding BorderBrush}"
                                     BorderThickness="{TemplateBinding BorderThickness}"
-                                    CornerRadius="{TemplateBinding CornerRadius}"/>
+                                    CornerRadius="{TemplateBinding CornerRadius}" IsHitTestVisible="False"/>
                             <ContentPresenter Content="{TemplateBinding Content}"
                                               ContentTemplate="{TemplateBinding ContentTemplate}"
                                               Foreground="{TemplateBinding Foreground}"
@@ -709,13 +801,12 @@
                                     <VisualState x:Name="Normal"/>
                                     <VisualState x:Name="PointerOver">
                                         <VisualState.Setters>
-                                            <Setter Target="Root.Background" Value="{StaticResource LauncherPageSurface}"/>
-                                            <Setter Target="Ring.BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+                                            <Setter Target="HoverOverlay.Opacity" Value="0.07"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Pressed">
                                         <VisualState.Setters>
-                                            <Setter Target="Root.Background" Value="{StaticResource LauncherPageSurface}"/>
+                                            <Setter Target="HoverOverlay.Opacity" Value="0.14"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Disabled">
@@ -731,13 +822,13 @@
             </Setter>
         </Style>
 
-        <!-- 下拉：至少 48 高、8 圆角、14 号字（保留系统模板，避免影响输入法与触摸滚动） -->
+        <!-- 下拉：至少 46 高、11 圆角、极淡轮廓 -->
         <Style TargetType="ComboBox">
-            <Setter Property="MinHeight" Value="48"/>
+            <Setter Property="MinHeight" Value="46"/>
             <Setter Property="FontSize" Value="14"/>
-            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="CornerRadius" Value="11"/>
             <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
-            <Setter Property="BorderBrush" Value="#29FFFFFF"/>
+            <Setter Property="BorderBrush" Value="#1E808898"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Padding" Value="12,0"/>
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
@@ -814,7 +905,7 @@
         </ctl:PageHeaderPanel>
 
         <Grid x:Name="EditPageNavigation" Grid.Row="1" HorizontalAlignment="Center" ColumnSpacing="8"
-              Margin="24,0,24,4" Visibility="Collapsed">
+              Margin="24,0,24,8" Visibility="Collapsed">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
@@ -822,8 +913,11 @@
             </Grid.ColumnDefinitions>
             <Button x:Name="PrevCardButton" Content="LT" Style="{StaticResource LauncherPageTriggerStyle}"
                     AutomationProperties.Name="上一页" Click="OnPrevCardClick"/>
-            <Grid x:Name="EditCategoryTabs" Grid.Column="1" ColumnSpacing="8"
-                  Visibility="Collapsed" AutomationProperties.Name="编辑分类"/>
+            <Border x:Name="EditCategoryTabRail" Grid.Column="1" CornerRadius="14" Padding="4"
+                    Background="{StaticResource LauncherPageCard}" BorderBrush="#18808898" BorderThickness="1">
+                <Grid x:Name="EditCategoryTabs" ColumnSpacing="4"
+                      Visibility="Collapsed" AutomationProperties.Name="编辑分类"/>
+            </Border>
             <Button x:Name="NextCardButton" Grid.Column="2" Content="RT" Style="{StaticResource LauncherPageTriggerStyle}"
                     AutomationProperties.Name="下一页" Click="OnNextCardClick"/>
         </Grid>
@@ -831,24 +925,21 @@
         <!-- 表单状态（ScrollViewer 包裹：窄窗口下内容超出可滚动，控件不被遮盖）；
              内容放进一层 FormHost 里，由 AddItemPage.LayoutForm() 把它的宽度设为视口宽、表单限宽居中，
              这样在侧边栏 / 全屏 / 居中三种模式下排版一致（自动跟随窗口宽度变化） -->
-        <ScrollViewer x:Name="FormScroll" Grid.Row="2" Padding="24,8,24,0"
+        <ScrollViewer x:Name="FormScroll" Grid.Row="2" Padding="24,4,24,0"
                       HorizontalContentAlignment="Stretch"
                       VerticalScrollMode="Auto" HorizontalScrollMode="Disabled"
                       VerticalScrollBarVisibility="Hidden">
             <Grid x:Name="FormHost">
                 <!-- 表单内容限宽居中：窗口变宽（全屏/居中模式）时保持与侧边栏下一致的排版 -->
-                <StackPanel x:Name="FormPanel" Spacing="16" HorizontalAlignment="Center">
-                        <!-- 分类内容一次显示一张卡，通过顶部页签、LT/RT 或滑动切换。 -->
+                <StackPanel x:Name="FormPanel" Spacing="14" HorizontalAlignment="Center">
+                        <!-- 分类内容一次显示一张无框画布，内部卡片直接悬浮于背景之上，彻底消除“框套框”。 -->
                         <Grid x:Name="CardStack">
-                            <Border x:Name="CardFront" Background="{StaticResource LauncherPageCard}" Margin="0,18,0,0" Padding="16" CornerRadius="12,12,0,0"
-                                        BorderThickness="1,1,1,0" BorderBrush="{StaticResource LauncherPageBorder}" RenderTransformOrigin="0.5,0.5"
+                            <Border x:Name="CardFront" Background="Transparent" Margin="0,4,0,0" Padding="0,2,0,16"
+                                        BorderThickness="0" RenderTransformOrigin="0.5,0.5"
                                         ManipulationMode="System,TranslateX" ManipulationCompleted="OnCardSwipe">
                                 <Border.RenderTransform>
                                     <CompositeTransform x:Name="CardTransform"/>
                                 </Border.RenderTransform>
-                                    <Border.Shadow>
-                                            <ThemeShadow/>
-                                    </Border.Shadow>
                                     <StackPanel Spacing="14">
                                             <StackPanel x:Name="CardHeading" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                                 <Border Width="3" Height="16" CornerRadius="1.5" Background="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
@@ -987,8 +1078,8 @@
                                                 <Border x:Name="AppearancePreviewStage" Grid.Row="1"
                                                         Width="156" Height="156"
                                                         HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                        Padding="12" CornerRadius="12" BorderThickness="1"
-                                                        Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageAccentBorder}">
+                                                        Padding="12" CornerRadius="16" BorderThickness="0"
+                                                        Background="{StaticResource LauncherPageSurface}">
                                                     <Viewbox Stretch="Uniform">
                                                         <Grid x:Name="AppearancePreviewCanvas"/>
                                                     </Viewbox>
@@ -1113,7 +1204,7 @@
                                             <Border Style="{StaticResource SectionCardStyle}">
                                                 <StackPanel Spacing="10">
                                                     <TextBlock Text="壁纸预览与喜好" Style="{StaticResource SectionTitleStyle}"/>
-                                                    <Border CornerRadius="8" Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
+                                                    <Border CornerRadius="12" Background="{StaticResource LauncherPageSurface}" BorderThickness="0">
                                                         <Image x:Name="WpPreview" Height="150" Stretch="Uniform"/>
                                                     </Border>
                                                     <TextBlock x:Name="WpCurrentText" FontSize="12" Opacity="0.7" TextTrimming="CharacterEllipsis"
@@ -1224,8 +1315,8 @@
                                                             <StackPanel Spacing="6">
                                                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
                                                                     <TextBlock Text="监控条常开" Style="{StaticResource EditFieldLabelStyle}" VerticalAlignment="Center"/>
-                                                                    <Border x:Name="MonAlwaysOnBadge" Grid.Column="1" CornerRadius="9" Padding="6,1.5"
-                                                                            Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                                                    <Border x:Name="MonAlwaysOnBadge" Grid.Column="1" CornerRadius="9" Padding="7,2"
+                                                                            Background="{StaticResource LauncherPageSurface}" BorderThickness="0"
                                                                             VerticalAlignment="Center">
                                                                         <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                                                             <Ellipse x:Name="MonAlwaysOnDot" Width="5.5" Height="5.5" Fill="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center"/>
@@ -1593,7 +1684,7 @@
                                                         <RadioButton x:Name="KbDockLeft" Content="贴左侧" GroupName="KeyboardDock" IsChecked="True" Padding="6,8" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
                                                         <RadioButton x:Name="KbDockRight" Content="贴右侧" GroupName="KeyboardDock" Padding="6,8" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Grid.Column="1"/>
                                                     </Grid>
-                                                    <Border x:Name="KeyboardTakeOverCard" Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" CornerRadius="10" Padding="12,8" Tapped="OnWidgetToggleCardTapped">
+                                                    <Border x:Name="KeyboardTakeOverCard" Background="{StaticResource LauncherPageSurface}" BorderBrush="Transparent" BorderThickness="1" CornerRadius="12" Padding="14,10" Tapped="OnWidgetToggleCardTapped">
                                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                                             <StackPanel Spacing="3" VerticalAlignment="Center">
                                                                 <TextBlock Text="接管系统屏幕键盘" Style="{StaticResource EditFieldLabelStyle}"/>
@@ -1815,11 +1906,11 @@
                                                         <SolidColorBrush x:Key="LosslessOptOnFillBrush" Color="#1F4CC2FF"/>
                                                         <!-- 优化勾选项：圆角卡片 + 左侧方形勾选框，文字与勾选框垂直居中对齐 -->
                                                         <Style x:Key="LosslessOptCheckStyle" TargetType="CheckBox">
-                                                                        <Setter Property="MinHeight" Value="48"/>
+                                                                        <Setter Property="MinHeight" Value="46"/>
                                                             <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
-                                                            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+                                                            <Setter Property="BorderBrush" Value="Transparent"/>
                                                             <Setter Property="BorderThickness" Value="1"/>
-                                                            <Setter Property="CornerRadius" Value="10"/>
+                                                            <Setter Property="CornerRadius" Value="11"/>
                                                             <Setter Property="Padding" Value="12,9"/>
                                                             <Setter Property="MinWidth" Value="0"/>
                                                             <Setter Property="MinHeight" Value="0"/>
@@ -1840,7 +1931,7 @@
                                                                                     <ColumnDefinition Width="*"/>
                                                                                 </Grid.ColumnDefinitions>
                                                                                 <Border x:Name="Box" Width="18" Height="18" CornerRadius="5"
-                                                                                        Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}"
+                                                                                        Background="{StaticResource LauncherPageSurface}" BorderBrush="#40808898"
                                                                                         BorderThickness="1.2" VerticalAlignment="Center"/>
                                                                                 <FontIcon x:Name="Check" Glyph="&#xE73E;" FontSize="11"
                                                                                           Foreground="{StaticResource LauncherPageAccent}" Visibility="Collapsed"
@@ -2008,7 +2099,7 @@
                                                         </Grid>
                                                     </StackPanel>
                                                     <Border x:Name="CloudAccountCard" Background="{StaticResource LauncherPageSurface}"
-                                                            BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" CornerRadius="10" Padding="12">
+                                                            BorderBrush="Transparent" BorderThickness="1" CornerRadius="12" Padding="14">
                                                         <Grid x:Name="CloudAccountGrid" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnDefinitions="Auto,*,Auto"
                                                               SizeChanged="OnCloudAccountSizeChanged">
                                                             <Grid x:Name="CloudAccountHeading" Grid.ColumnSpan="2" ColumnDefinitions="Auto,*" ColumnSpacing="9" VerticalAlignment="Center">
@@ -2048,7 +2139,7 @@
                                                             </Button>
                                                             <Grid x:Name="CloudConnectionRow" Grid.Row="4" Grid.ColumnSpan="3" Margin="0,12,0,0"
                                                                   RowDefinitions="Auto,Auto" Visibility="Collapsed">
-                                                                <Rectangle Height="1" Fill="{StaticResource LauncherPageBorder}" IsHitTestVisible="False"/>
+                                                                <Rectangle Height="1" Fill="{StaticResource LauncherPageBorder}" Opacity="0.26" IsHitTestVisible="False"/>
                                                                 <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="10" Margin="0,8,0,0">
                                                                     <TextBlock x:Name="CloudConnectionStatus" Text="连接未检测" VerticalAlignment="Center"
                                                                                FontSize="13" Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"
@@ -2061,7 +2152,7 @@
                                                         </Grid>
                                                     </Border>
                                                     <Border x:Name="CloudDirectoryCard" Background="{StaticResource LauncherPageSurface}"
-                                                            BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" CornerRadius="10" Padding="12">
+                                                            BorderBrush="Transparent" BorderThickness="1" CornerRadius="12" Padding="14">
                                                         <StackPanel Spacing="6">
                                                             <TextBlock Text="云端目录名" Style="{StaticResource EditFieldLabelStyle}"/>
                                                             <Grid x:Name="CloudDirectoryFields" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" SizeChanged="OnCloudDirectorySizeChanged">
@@ -2332,7 +2423,7 @@
                                                             <RowDefinition Height="Auto"/>
                                                         </Grid.RowDefinitions>
                                                         <Border x:Name="OptiFrameGenCard" Grid.Row="0" Grid.ColumnSpan="2" Margin="0,0,0,8"
-                                                                Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                                                Background="{StaticResource LauncherPageSurface}" BorderBrush="Transparent" BorderThickness="1"
                                                                 CornerRadius="12" Padding="14,4" Tapped="OnWidgetToggleCardTapped">
                                                             <Grid ColumnSpacing="12">
                                                                 <Grid.ColumnDefinitions>
@@ -2587,7 +2678,7 @@
                                             <Border Style="{StaticResource SectionCardStyle}">
                                                 <StackPanel Spacing="10">
                                                     <TextBlock Text="全局性能设置" Style="{StaticResource SectionTitleStyle}"/>
-                                                    <Border x:Name="PerfSeparateCard" Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                                    <Border x:Name="PerfSeparateCard" Background="{StaticResource LauncherPageSurface}" BorderBrush="Transparent" BorderThickness="1"
                                                             CornerRadius="12" Padding="14,10" Margin="0,4,0,0"
                                                             Tapped="OnWidgetToggleCardTapped">
                                                         <Grid ColumnSpacing="12">
@@ -2777,7 +2868,7 @@
         <Grid x:Name="BrowsePanel" Grid.Row="2" Padding="20,4,20,8" Visibility="Collapsed"
               AllowDrop="True" DragOver="OnBrowseDragOver" Drop="OnBrowseDrop"
               MaxWidth="860" HorizontalAlignment="Stretch" VerticalAlignment="Center">
-            <Border x:Name="BrowseCard" Background="{StaticResource LauncherPageCard}" CornerRadius="16" BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}" Padding="16,14,16,8" RenderTransformOrigin="0.5,0.5">
+            <Border x:Name="BrowseCard" Background="{StaticResource LauncherPageCard}" CornerRadius="16" BorderThickness="1" BorderBrush="#1A808898" Padding="16,14,16,8" RenderTransformOrigin="0.5,0.5">
                 <Border.RenderTransform>
                     <CompositeTransform x:Name="BrowseCardTransform" TranslateY="0"/>
                 </Border.RenderTransform>
@@ -2869,51 +2960,53 @@
             </Border>
         </Grid>
 
-        <Border x:Name="FooterBar" Grid.Row="3" Padding="24,8,24,10" Background="{StaticResource LauncherPageSurface}"
-                BorderThickness="0,1,0,0" BorderBrush="{StaticResource LauncherPageBorder}">
-            <Grid x:Name="FooterSaveBar" HorizontalAlignment="Center">
-                <Button x:Name="SaveButton" Style="{StaticResource SaveButtonStyle}"
-                        Click="OnSaveClick" AutomationProperties.Name="保存" AutomationProperties.AcceleratorKey="X">
-                    <Grid ColumnSpacing="10">
+        <!-- 悬浮式无分割线底部操作胶囊：左侧状态指示，右侧紧凑主操作保存按钮 -->
+        <Border x:Name="FooterBar" Grid.Row="3" Padding="24,6,24,14" Background="Transparent" BorderThickness="0">
+            <Border x:Name="FooterSaveBar" HorizontalAlignment="Center" CornerRadius="16"
+                    Background="{StaticResource LauncherPageCard}" BorderBrush="#1A808898" BorderThickness="1"
+                    Padding="16,7,8,7">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid ColumnSpacing="7" VerticalAlignment="Center">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
-                        <Grid ColumnSpacing="6" VerticalAlignment="Center">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Ellipse x:Name="SaveStatusDot" Width="6" Height="6" VerticalAlignment="Center"
-                                     Visibility="Collapsed"/>
-                            <FontIcon x:Name="SaveStatusCheck" Glyph="&#xE73E;" FontSize="11"
-                                      Foreground="{StaticResource LauncherPageAccent}" VerticalAlignment="Center" Visibility="Collapsed"/>
-                            <TextBlock x:Name="SaveStatusText" Grid.Column="1" Text="暂无修改" FontSize="12"
-                                       TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Foreground" Value="{StaticResource LauncherPageMutedInk}"/>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
-                        </Grid>
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                        <Ellipse x:Name="SaveStatusDot" Width="7" Height="7" VerticalAlignment="Center"
+                                 Visibility="Collapsed"/>
+                        <FontIcon x:Name="SaveStatusCheck" Glyph="&#xE73E;" FontSize="12"
+                                  Foreground="{StaticResource LauncherPageAccent}" VerticalAlignment="Center" Visibility="Collapsed"/>
+                        <TextBlock x:Name="SaveStatusText" Grid.Column="1" Text="暂无修改" FontSize="13" FontWeight="Medium"
+                                   TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{StaticResource LauncherPageMutedInk}"/>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
+                    <Button x:Name="SaveButton" Grid.Column="1" Style="{StaticResource SaveButtonStyle}"
+                            Click="OnSaveClick" AutomationProperties.Name="保存" AutomationProperties.AcceleratorKey="X">
+                        <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
                             <FontIcon Glyph="&#xE74E;" FontSize="14" VerticalAlignment="Center"/>
                             <TextBlock Text="保存" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                            <Border CornerRadius="4" Background="{StaticResource LauncherPageSurface}" MinWidth="18"
-                                    Padding="3,1" VerticalAlignment="Center">
+                            <Border x:Name="SaveKeycapBadge" CornerRadius="5" Background="#22808898" MinWidth="19"
+                                    Padding="4,1" VerticalAlignment="Center">
                                 <TextBlock Text="X" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Center"/>
                             </Border>
                         </StackPanel>
-                    </Grid>
-                </Button>
-            </Grid>
+                    </Button>
+                </Grid>
+            </Border>
         </Border>
 
         <Grid x:Name="WidgetChoiceOverlay" Grid.RowSpan="4" Background="{StaticResource LauncherPopupMask}"
               Visibility="Collapsed" Padding="24,28" PreviewKeyDown="OnWidgetChoiceKeyDown">
             <Border MaxWidth="560" MaxHeight="560" HorizontalAlignment="Stretch" VerticalAlignment="Center"
-                    Background="{StaticResource ComboBoxDropDownBackground}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" CornerRadius="16" Padding="16">
+                    Background="{StaticResource ComboBoxDropDownBackground}" BorderBrush="#26808898" BorderThickness="1" CornerRadius="16" Padding="16">
                 <Grid RowSpacing="12" TabFocusNavigation="Cycle">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>

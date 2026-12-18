@@ -51,7 +51,8 @@ internal sealed partial record MsiBackProfile(int M1, int M2)
             0x65 => 0xBA, 0x66 => 0xDE, 0x67 or 0x8A => 0x0D,
             0x70 => 0xBC, 0x71 => 0xBE, 0x72 => 0xBF, 0x77 => 0x20,
             0x7A => 0x2D, 0x7B => 0x24, 0x7C => 0x21, 0x7D => 0x2E, 0x7E => 0x23, 0x7F => 0x22,
-            >= 0x8B and <= 0x94 => 0x60 + code - 0x8B, 0x9C => 0x86,
+            >= 0x8B and <= 0x94 => 0x60 + code - 0x8B,
+            >= 0x95 and <= 0x9D => 0x7F + code - 0x95, // F16–F24（含已验证的 0x9C -> F23）
             _ => 0
         };
     }
@@ -64,11 +65,12 @@ internal sealed partial record MsiBackProfile(int M1, int M2)
         {
             var mode = await ReadReply(stream, 0, ct);
             DebugLog.Write($"[背键] Claw 模式={mode[5]} M键功能={mode[6]}（0=宏，1=禁用，2=组合）");
-            if (mode[5] != 1 || mode[6] != 0) return null;
+            // 自动/桌面模式下（mode[5] 为 0/2）同样可读 XInput 槽位（packet[5]=1），避免切进游戏后背键未识别
+            if (mode[5] > 2 || mode[6] != 0) return null;
             var right = await ReadReply(stream, RightAddress, ct);
             var left = await ReadReply(stream, LeftAddress, ct);
             var profile = new MsiBackProfile(SingleVirtualKey(right), SingleVirtualKey(left));
-            DebugLog.Write($"[背键] Claw 单键输出 M1右={profile.M1 != 0} M2左={profile.M2 != 0} 同键冲突={profile.M1 != 0 && profile.M1 == profile.M2}");
+            DebugLog.Write($"[背键] Claw 单键输出 M1右={profile.M1:X2} M2左={profile.M2:X2} 同键冲突={profile.M1 != 0 && profile.M1 == profile.M2}");
             return profile;
         });
     }

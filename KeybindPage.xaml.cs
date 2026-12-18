@@ -19,10 +19,9 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
     private GamepadButtons _captured;
     private readonly DispatcherTimer _captureTimer = new() { Interval = TimeSpan.FromSeconds(10) };
 
-    // 键盘呼出键捕获状态：主键虚拟键码 + 快照的修饰键标志；_liveMods 累积当前按住的修饰键
-    private int _capturedKey;
-    private int _capturedMods;
+    // 键盘呼出键捕获状态：_liveMods 累积当前按住的修饰键（XAML 兜底路径使用）
     private int _liveMods;
+    private long _captureStartedAtMs;
 
     /// <summary>捕获目标：呼出键 / 键盘呼出键 / 全屏键</summary>
     private enum CaptureTarget { Summon, KeySummon, Fullscreen }
@@ -57,6 +56,8 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
         // 快捷映射四张卡：宽窗口两列，侧边栏窄窗口回成一列
         PageScroller.SizeChanged += (_, _) => LayoutCards();
         PageScroller.ViewChanged += (_, _) => _glow?.Refresh();
+        PreviewKeyDown += OnCapturePreviewKeyDown;
+        PreviewKeyUp += OnCapturePreviewKeyUp;
 
         // 布局完成后再复位：OnNavigatedTo 时元素尚未排列，滚动偏移不可用
         Loaded += (_, _) =>
@@ -159,14 +160,75 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
         else if (buttons.HasFlag(GamepadButtons.A)) ActivateCapture();
     }
 
-    /// <summary>键盘等价操作：方向键=整卡切换，Enter/空格=捕获当前卡片键位。
-    /// 全局钩子不可用时通过页面按键事件兜底。</summary>
+    /// <summary>录制态按键预览兜底（隧道阶段拦截，防止子按钮或 XYFocus 吞掉空格/回车/Tab/方向键，且兼容中文输入法 VK_PROCESSKEY）。</summary>
+    private void OnCapturePreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (!IsCapturing) return;
+        if (e.Key == Windows.System.VirtualKey.Escape)
+        {
+            CancelCapture();
+            e.Handled = true;
+            return;
+        }
+        var rawVk = (int)e.Key;
+        // 微星 Claw 按专用键时 EC 会伴随发一个无修饰的 vk=0xFF，交由 WMI / WinEvent 录为专用键
+        if (MsiClawButton.Supported && rawVk == 0xFF && _liveMods == 0)
+        {
+            e.Handled = true;
+            return;
+        }
+        if (!KeySendService.TryResolveCaptureKey(rawVk, e.KeyStatus.ScanCode, e.KeyStatus.IsExtendedKey, out var vk, out var extraMods))
+            return;
+        // 若用户刚用 Enter / 空格触发录制，忽略同一次长按产生的重复事件
+        if (e.KeyStatus.WasKeyDown && vk is 0x0D or 0x20 && Environment.TickCount64 - _captureStartedAtMs < 400)
+        {
+            e.Handled = true;
+            return;
+        }
+        e.Handled = true;
+        var mod = KeySendService.ModFlag(vk);
+        if (mod != 0)
+        {
+            _liveMods |= mod;
+            UpdateCaptureModifierPreview();
+            return;
+        }
+        FinishRawKeyboardCapture(vk, _liveMods | extraMods);
+    }
+
+    private void OnCapturePreviewKeyUp(object sender, KeyRoutedEventArgs e)
+    {
+        if (!IsCapturing) return;
+        if (!KeySendService.TryResolveCaptureKey((int)e.Key, e.KeyStatus.ScanCode, e.KeyStatus.IsExtendedKey, out var vk, out _))
+            return;
+        var mod = KeySendService.ModFlag(vk);
+        if (mod != 0)
+        {
+            _liveMods &= ~mod;
+            e.Handled = true;
+            UpdateCaptureModifierPreview();
+        }
+    }
+
+    private void UpdateCaptureModifierPreview()
+    {
+        if (!IsCapturing) return;
+        var parts = new List<string>(4);
+        if ((_liveMods & KeySendService.ModCtrl) != 0) parts.Add("Ctrl");
+        if ((_liveMods & KeySendService.ModShift) != 0) parts.Add("Shift");
+        if ((_liveMods & KeySendService.ModAlt) != 0) parts.Add("Alt");
+        if ((_liveMods & KeySendService.ModWin) != 0) parts.Add("Win");
+        SetCaptureText(parts.Count > 0
+            ? string.Join("+", parts) + " + …（Esc 取消）"
+            : (_target == CaptureTarget.KeySummon ? "按键盘或掌机键（Esc 取消）" : "按手柄或键盘键（Esc 取消）"));
+    }
+
+    /// <summary>键盘等价操作：方向键=整卡切换，Enter/空格=捕获当前卡片键位。</summary>
     protected override void OnKeyDown(KeyRoutedEventArgs e)
     {
         if (IsCapturing)
         {
-            if (e.Key == Windows.System.VirtualKey.Escape) { CancelCapture(); e.Handled = true; }
-            else if ((int)e.Key is < 0xC3 or > 0xDA) CaptureKeyDown(e);
+            e.Handled = true;
             return;
         }
         if (!_ready) return;
@@ -193,48 +255,6 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
                 ActivateCapture();
                 e.Handled = true;
                 break;
-        }
-    }
-
-    /// <summary>键盘呼出键捕获：修饰键累积，主键记录并在松开时保存</summary>
-    private void CaptureKeyDown(KeyRoutedEventArgs e)
-    {
-        var vk = (int)e.Key;
-        var mod = KeySendService.ModFlag(vk);
-        if (mod != 0)
-        {
-            // 修饰键：只累积，等主键按下时一并快照
-            _liveMods |= mod;
-            e.Handled = true;
-            return;
-        }
-        // 微星 Claw 按专用键时 EC 会伴随发一个无修饰的 vk=0xFF，交由 WMI / WinEvent 录为专用键
-        if (MsiClawButton.Supported && vk == 0xFF && _liveMods == 0)
-        {
-            e.Handled = true;
-            return;
-        }
-        _capturedKey = vk;
-        _capturedMods = _liveMods;
-        e.Handled = true;
-        SetCaptureText(KeySendService.Describe(_capturedKey, _capturedMods) + "（松开即保存）");
-    }
-
-    protected override void OnKeyUp(KeyRoutedEventArgs e)
-    {
-        if (!IsCapturing) return;
-        var vk = (int)e.Key;
-        var mod = KeySendService.ModFlag(vk);
-        if (mod != 0)
-        {
-            _liveMods &= ~mod;
-            e.Handled = true;
-            return;
-        }
-        if (vk == _capturedKey && _capturedKey != 0)
-        {
-            e.Handled = true;
-            FinishKeyboardCapture();
         }
     }
 
@@ -402,14 +422,26 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
         IsCapturing = true;
         _target = target;
         _captured = GamepadButtons.None;
-        _capturedKey = 0;
-        _capturedMods = 0;
         _liveMods = 0;
-        SetCaptureText(target == CaptureTarget.KeySummon
-            ? "按键盘或掌机键（Esc 取消）" : "按手柄或键盘键（Esc 取消）");
+        _captureStartedAtMs = Environment.TickCount64;
+        var idleHint = target == CaptureTarget.KeySummon
+            ? "按键盘或掌机键（Esc 取消）" : "按手柄或键盘键（Esc 取消）";
+        SetCaptureText(idleHint);
         App.Main?.KeyboardHook.BeginCapture(
             (vk, mods) => DispatcherQueue.TryEnqueue(() => FinishRawKeyboardCapture(vk, mods)),
-            () => DispatcherQueue.TryEnqueue(CancelCapture));
+            () => DispatcherQueue.TryEnqueue(CancelCapture),
+            preview => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!IsCapturing) return;
+                SetCaptureText(string.IsNullOrEmpty(preview) ? idleHint : $"{preview}（Esc 取消）");
+            }));
+        OnScreenKeyboard.SetKeyCaptureCallback((vk, mods) =>
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!IsCapturing) return;
+                if (vk == 0x1B) CancelCapture();
+                else FinishRawKeyboardCapture(vk, mods);
+            }));
         if (target != CaptureTarget.Fullscreen)
             App.Main?.HandheldButtons.BeginCapture(
                 id => DispatcherQueue.TryEnqueue(() => FinishHandheldCapture(id)));
@@ -421,7 +453,9 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
     {
         if (!IsCapturing) return;
         IsCapturing = false;
+        _liveMods = 0;
         _captureTimer.Stop();
+        OnScreenKeyboard.SetKeyCaptureCallback(null);
         App.Main?.KeyboardHook.EndCapture();
         App.Main?.HandheldButtons.EndCapture();
         RefreshShortcutLabels();
@@ -486,9 +520,6 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
             default: FsCaptureText.Text = text; break;
         }
     }
-
-    /// <summary>键盘呼出键捕获完成：保存并立即生效（XAML 兜底路径）</summary>
-    private void FinishKeyboardCapture() => FinishRawKeyboardCapture(_capturedKey, _capturedMods);
 
     /// <summary>捕获模式下累积按下的按键（MainWindow 转发边沿）；键盘呼出键不走此路径</summary>
     public void CaptureButtons(GamepadButtons pressed)

@@ -15,6 +15,8 @@ internal static class GameLibrarySessions
     private static readonly HashSet<Guid> ManualMapping = [];
     private static readonly Dictionary<Guid, DateTimeOffset> ActivePlaySessions = [];
     private static readonly Dictionary<Guid, int> PendingPlaySeconds = [];
+    private static readonly Dictionary<Guid, int> ActiveSessionSeconds = [];
+    private static readonly HashSet<Guid> CountedSessions = [];
     private static readonly Dictionary<Guid, (GameLibraryEntry Game, int MissedTicks)> ObservedRunningForAutoBackup = [];
     private static readonly HashSet<Guid> PendingAutoBackups = [];
     private static readonly SemaphoreSlim AutoBackupGate = new(1, 1);
@@ -145,6 +147,8 @@ internal static class GameLibrarySessions
         if (ShouldTrackLocalPlaytime(game))
         {
             ActivePlaySessions[game.Id] = DateTimeOffset.UtcNow;
+            ActiveSessionSeconds[game.Id] = 0;
+            CountedSessions.Add(game.Id);
             if (!_playtimeTracked.Any(item => item.Id == game.Id))
                 _playtimeTracked = [.. _playtimeTracked, game];
             EnsurePlaytimeTimer();
@@ -294,9 +298,14 @@ internal static class GameLibrarySessions
                         if (PendingPlaySeconds[id] >= 30) toFlush.Add(id);
                     }
                 }
+                else
+                {
+                    ActiveSessionSeconds[id] = 0;
+                }
                 ActivePlaySessions[id] = now;
             }
 
+            var endedSessions = new List<Guid>();
             foreach (var id in ActivePlaySessions.Keys.ToArray())
             {
                 if (runningIds.Contains(id)) continue;
@@ -305,11 +314,18 @@ internal static class GameLibrarySessions
                 // 给刚启动但窗口尚未出现的游戏留 20 秒缓冲，超过则判定为已退出
                 if (elapsed < 20 && !PendingPlaySeconds.ContainsKey(id)) continue;
                 ActivePlaySessions.Remove(id);
+                endedSessions.Add(id);
                 if (PendingPlaySeconds.GetValueOrDefault(id) > 0) toFlush.Add(id);
             }
 
             foreach (var id in toFlush.Distinct())
                 FlushPlaytime(id);
+
+            foreach (var id in endedSessions)
+            {
+                ActiveSessionSeconds.Remove(id);
+                CountedSessions.Remove(id);
+            }
 
             // 自动存档监听：开启时记录正在运行的库内游戏，待连续确认退出后自动触发备份
             if (autoBackupEnabled && !_shuttingDown)
@@ -411,10 +427,15 @@ internal static class GameLibrarySessions
     {
         if (!PendingPlaySeconds.TryGetValue(gameId, out var delta) || delta <= 0) return;
         PendingPlaySeconds.Remove(gameId);
+        var sessionTotal = ActiveSessionSeconds.GetValueOrDefault(gameId) + delta;
+        ActiveSessionSeconds[gameId] = sessionTotal;
+        var countExternalLaunch = !CountedSessions.Contains(gameId) && sessionTotal >= 30;
+        if (countExternalLaunch) CountedSessions.Add(gameId);
         try
         {
-            var todayKey = DateTime.Now.ToString("yyyy-MM-dd");
-            var cutoffKey = DateTime.Now.AddDays(-13).ToString("yyyy-MM-dd");
+            var now = DateTimeOffset.Now;
+            var todayKey = now.ToString("yyyy-MM-dd");
+            var cutoffKey = now.AddDays(-29).ToString("yyyy-MM-dd");
             if (GameLibraryStore.Update(gameId, item =>
             {
                 var daily = item.DailyPlaytimeSeconds is { } existing
@@ -423,9 +444,12 @@ internal static class GameLibrarySessions
                 daily[todayKey] = daily.GetValueOrDefault(todayKey) + delta;
                 foreach (var key in daily.Keys.Where(k => string.CompareOrdinal(k, cutoffKey) < 0).ToArray())
                     daily.Remove(key);
-                return item with
+                var updated = countExternalLaunch ? item.RecordLaunch(now) : item;
+                return updated with
                 {
-                    LocalPlaytimeSeconds = Math.Max(0, item.LocalPlaytimeSeconds) + delta,
+                    LocalPlaytimeSeconds = Math.Max(0, updated.LocalPlaytimeSeconds) + delta,
+                    LastSessionSeconds = sessionTotal,
+                    LongestSessionSeconds = Math.Max(updated.LongestSessionSeconds, sessionTotal),
                     DailyPlaytimeSeconds = daily
                 };
             }))
@@ -479,6 +503,8 @@ internal static class GameLibrarySessions
         foreach (var id in PendingPlaySeconds.Keys.ToArray())
             FlushPlaytime(id);
         ActivePlaySessions.Clear();
+        ActiveSessionSeconds.Clear();
+        CountedSessions.Clear();
         await ReleaseAsync();
     }
 }

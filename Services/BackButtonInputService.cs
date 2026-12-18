@@ -112,11 +112,20 @@ internal static class BackButtonInputService
                 return $"已校准：{KeySendService.Describe(vk, mods)}";
             return $"已校准：{HandheldButtonService.Describe(configured)}";
         }
+        if (brand == GamepadDiagramBrand.MsiClaw && MsiBackProfile.Current is { } msi)
+        {
+            var vk = button == GamepadButtons.BackLeft ? msi.M2 : button == GamepadButtons.BackRight ? msi.M1 : 0;
+            if (vk > 0 && msi.M1 != msi.M2)
+            {
+                var side = button == GamepadButtons.BackLeft ? "左背键 M2" : "右背键 M1";
+                return $"已自动识别：{side}（{KeySendService.Describe(vk, 0)}）";
+            }
+        }
         return brand switch
         {
             GamepadDiagramBrand.MsiClaw => button == GamepadButtons.BackLeft
-                ? "左背键 M2 · 可在 MSI Center M 中设为 [，其他独立键可手动校准。"
-                : "右背键 M1 · 可在 MSI Center M 中设为 ]，其他独立键可手动校准。",
+                ? "左背键 M2 · 点下方「检测微星背键」一键配置为 [，或在 MSI Center M 设为独立键后校准。"
+                : "右背键 M1 · 点下方「检测微星背键」一键配置为 ]，或在 MSI Center M 设为独立键后校准。",
             GamepadDiagramBrand.Rog => "支持 Ally 键盘输出，左 F14 / 右 F15 或左 F17 / 右 F18。其他键请校准。",
             GamepadDiagramBrand.LegionGo or GamepadDiagramBrand.LegionGoS => "支持 Go / Go 2 / Go S 背键报告。无响应时请校准独立键盘键。",
             GamepadDiagramBrand.Gpd => "支持 Win 5 背键报告及部分机型的 F14 / F15 输出。其他键请校准。",

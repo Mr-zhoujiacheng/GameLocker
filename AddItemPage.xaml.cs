@@ -211,6 +211,12 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     private int _pendingMods;
     /// <summary>捕获过程中实时累积的修饰键状态（键盘按键按住期间）</summary>
     private int _liveMods;
+    private int _soloModifierVk;
+    private int _soloModifierMods;
+    private int _savedMappingPad;
+    private int _savedMappingKey;
+    private int _savedMappingMods;
+    private long _captureStartedAtMs;
 
     // ---- 手柄映射小组件：可视化手柄编辑状态 ----
 
@@ -264,6 +270,8 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         Loaded += (_, _) => WireFieldKeyboardButtons();
         GotFocus += OnPageGotFocus;
         KeyDown += (_, _) => _suppressDirty = false;
+        PreviewKeyDown += OnCapturePreviewKeyDown;
+        PreviewKeyUp += OnCapturePreviewKeyUp;
         // 触屏滚动指示条：滚动与尺寸变化时重算；滚动停下后再把光标光晕贴一次
         FormScroll.ViewChanged += (_, _) => OnFormScrollChanged();
         HintBar.CanTapHeaderHint = key => _browsing || (_isWidget && key is "LB" or "RB");
@@ -940,15 +948,17 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
 
         if (_dirty)
         {
-            SaveButton.Background = WidgetChoiceSelectedBackground;
-            SaveButton.BorderBrush = WidgetChoiceSelectedBorder;
-            SaveButton.Foreground = SavedChangesBrush;
+            SaveButton.Background = LauncherPageTheme.Accent;
+            SaveButton.BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            SaveButton.Foreground = LauncherPageTheme.OnAccent;
+            SaveKeycapBadge.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(0x2E, 0x00, 0x00, 0x00));
         }
         else
         {
             SaveButton.ClearValue(Control.BackgroundProperty);
             SaveButton.ClearValue(Control.BorderBrushProperty);
             SaveButton.ClearValue(Control.ForegroundProperty);
+            SaveKeycapBadge.ClearValue(Border.BackgroundProperty);
         }
     }
 
@@ -1015,7 +1025,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         UpdateEditCategoryTabs();
         var showCategoryTabs = _visiblePages.Count > 1;
         CardHeading.Visibility = showCategoryTabs ? col : vis;
-        _cardTopInset = showCategoryTabs ? 0 : 18;
+        _cardTopInset = showCategoryTabs ? 4 : 6;
         CardFront.Margin = new Thickness(0, _cardTopInset, 0, 0);
         if (FormScroll.ViewportHeight > 120)
             CardFront.MinHeight = Math.Max(240, FormScroll.ViewportHeight - _cardTopInset);
@@ -1236,6 +1246,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         chip.Foreground = LauncherPageTheme.Ink;
         mark.Glyph = on ? "\uE73E" : "\uE711";
         mark.Foreground = on ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
+        mark.Opacity = on ? 1.0 : 0.42;
     }
 
     /// <summary>系统小组件：把勾选结果读成位掩码（0 = 一个都没勾）</summary>
@@ -3703,18 +3714,40 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     // ---- 按键捕获（键盘在页面 KeyDown/KeyUp 捕获，手柄由 MainWindow 转发到 CaptureButtons） ----
     // 同一套捕获状态服务两处：映射小组件（源可为手柄键或键盘键）与 手柄映射（源=手柄键，目标=键盘键/手柄键/鼠标键）
 
-    private void OnMappingCaptureClick(object sender, Microsoft.UI.Xaml.RoutedEventArgs e) => StartMappingCapture();
+    private void OnMappingCaptureClick(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    {
+        if (_mappingCapturing && _captureMode == CaptureMode.Mapping)
+        {
+            _pendingPad = _savedMappingPad;
+            _pendingKey = _savedMappingKey;
+            _pendingMods = _savedMappingMods;
+            EndMappingCapture();
+            return;
+        }
+        StartMappingCapture();
+    }
 
-    /// <summary>映射小组件：捕获键位旁边"显示键盘"→ 打开本程序的屏幕键盘（触屏输入用）</summary>
+    /// <summary>映射小组件：捕获键位旁边"显示键盘"→ 直接进入录制并打开本程序的屏幕键盘（触屏输入用）</summary>
     private void OnMappingKeyboardClick(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
-        => OnScreenKeyboard.ShowLast();
+    {
+        if (!_mappingCapturing || _captureMode != CaptureMode.Mapping)
+            StartMappingCapture();
+        OnScreenKeyboard.ShowForKeyCapture(true, (vk, mods) =>
+            DispatcherQueue.TryEnqueue(() => CommitCapturedKeyboardKey(CaptureMode.Mapping, null, vk, mods)));
+    }
 
     /// <summary>映射小组件的按键捕获入口（源：手柄键或键盘键，二选一）</summary>
     private void StartMappingCapture() => StartCapture(CaptureMode.Mapping);
 
-    /// <summary>进入按键捕获：清空待定缓冲，按模式给出提示，并把焦点收回页面以接收键盘事件</summary>
+    /// <summary>进入按键捕获：清空待定缓冲，按模式给出提示，并启用全局键盘钩子 + Raw Input + 页面隧道兜底</summary>
     private void StartCapture(CaptureMode mode, GamepadMapping? mapping = null)
     {
+        if (mode == CaptureMode.Mapping)
+        {
+            _savedMappingPad = _pendingPad;
+            _savedMappingKey = _pendingKey;
+            _savedMappingMods = _pendingMods;
+        }
         _captureMode = mode;
         _captureMapping = mapping;
         _mappingCapturing = true;
@@ -3722,13 +3755,16 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         _pendingKey = 0;
         _pendingMods = 0;
         _liveMods = 0;
+        _soloModifierVk = 0;
+        _soloModifierMods = 0;
+        _captureStartedAtMs = Environment.TickCount64;
         switch (mode)
         {
             case CaptureMode.Mapping:
-                MappingText.Text = "请按下手柄或键盘按键…";
+                MappingText.Text = "请按下手柄或键盘按键（支持独立 Shift/Ctrl/Alt 或组合键）…";
                 break;
             case CaptureMode.MapTargetKey:
-                GamepadMapHintText.Text = "请按下要输出的键盘按键…";
+                GamepadMapHintText.Text = "请按下要输出的键盘按键（支持独立 Shift/Ctrl/Alt 或组合键）…";
                 GamepadMapHintBox.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
                 break;
             case CaptureMode.MapTargetPad:
@@ -3736,9 +3772,50 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
                 GamepadMapHintBox.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
                 break;
         }
-        App.Main?.KeyboardHook.SetSuspended(mode != CaptureMode.MapSource);
-        if (mode == CaptureMode.MapSource) App.Main?.SetBackButtonPreview(true);
-        Focus(FocusState.Programmatic); // 键盘事件落到页面（否则可能被按钮/文本框吞掉）
+        if (mode is CaptureMode.Mapping or CaptureMode.MapTargetKey)
+        {
+            App.Main?.KeyboardHook.SetSuspended(false);
+            App.Main?.KeyboardHook.BeginCapture(
+                (vk, mods) => DispatcherQueue.TryEnqueue(() => CommitCapturedKeyboardKey(mode, mapping, vk, mods)),
+                onCancel: null,
+                onPreview: preview => DispatcherQueue.TryEnqueue(() => UpdateCapturePreviewText(mode, preview)),
+                allowStandaloneModifier: true,
+                escapeCancels: false,
+                armOemGuard: false);
+            OnScreenKeyboard.SetKeyCaptureCallback((vk, mods) =>
+                DispatcherQueue.TryEnqueue(() => CommitCapturedKeyboardKey(mode, mapping, vk, mods)));
+        }
+        else
+        {
+            App.Main?.KeyboardHook.EndCapture();
+            App.Main?.KeyboardHook.SetSuspended(mode == CaptureMode.MapTargetPad);
+            if (mode == CaptureMode.MapSource) App.Main?.SetBackButtonPreview(true);
+        }
+        Focus(FocusState.Programmatic); // 键盘事件落到页面（兜底路径避免被按钮/文本框吞掉）
+    }
+
+    private void CommitCapturedKeyboardKey(CaptureMode mode, GamepadMapping? mapping, int vk, int mods)
+    {
+        if (!_mappingCapturing || _captureMode != mode || vk == 0) return;
+        if (mode == CaptureMode.MapTargetKey && _captureMapping != mapping) return;
+        _pendingPad = 0;
+        _pendingKey = vk;
+        _pendingMods = mods & ~KeySendService.ModFlag(vk);
+        if (mode == CaptureMode.Mapping) MarkDirty();
+        EndMappingCapture();
+    }
+
+    private void UpdateCapturePreviewText(CaptureMode mode, string preview)
+    {
+        if (!_mappingCapturing || _captureMode != mode) return;
+        if (mode == CaptureMode.Mapping)
+            MappingText.Text = string.IsNullOrEmpty(preview)
+                ? "请按下手柄或键盘按键（支持独立 Shift/Ctrl/Alt 或组合键）…"
+                : preview;
+        else if (mode == CaptureMode.MapTargetKey)
+            GamepadMapHintText.Text = string.IsNullOrEmpty(preview)
+                ? "请按下要输出的键盘按键（支持独立 Shift/Ctrl/Alt 或组合键）…"
+                : preview;
     }
 
     /// <summary>捕获结束：按模式定格结果并交还焦点到表单</summary>
@@ -3749,12 +3826,16 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         _mappingCapturing = false;
         _captureMapping = null;
         _captureMode = CaptureMode.Mapping;
-        if (mode == CaptureMode.MapTargetKey) OnScreenKeyboard.SetKeyCaptureCallback(null);
+        _liveMods = 0;
+        _soloModifierVk = 0;
+        _soloModifierMods = 0;
+        OnScreenKeyboard.SetKeyCaptureCallback(null);
         if (mode == CaptureMode.MapSource)
         {
             App.Main?.SetBackButtonPreview(false);
             GamepadMapPick.Content = "按手柄选键";
         }
+        App.Main?.KeyboardHook.EndCapture();
         App.Main?.KeyboardHook.SetSuspended(false);
         switch (mode)
         {
@@ -3818,40 +3899,123 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         EndMappingCapture();
     }
 
-    /// <remarks>捕获期间吞掉按键事件，避免误触发表单操作；单独按修饰键只累积不结束</remarks>
-    protected override void OnKeyDown(KeyRoutedEventArgs e)
+    /// <summary>隧道阶段捕获键盘事件兜底：全局钩子不可用（如独立预览窗）时仍能完整录制键盘与中文输入法按键。</summary>
+    private void OnCapturePreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (!_mappingCapturing) { base.OnKeyDown(e); return; }
+        if (_calibratingBackButton != GamepadButtons.None)
+        {
+            var targetBack = _calibratingBackButton;
+            if ((int)e.Key == 0x1B)
+            {
+                e.Handled = true;
+                StopBackButtonCalibration();
+                RefreshGamepadMapEditor();
+                RebuildFormControls();
+                return;
+            }
+            if (!KeySendService.TryResolveCaptureKey((int)e.Key, e.KeyStatus.ScanCode, e.KeyStatus.IsExtendedKey, out var calibVk, out var calibExtra))
+                return;
+            if (e.KeyStatus.WasKeyDown && calibVk is 0x0D or 0x20 && Environment.TickCount64 - _captureStartedAtMs < 400)
+            {
+                e.Handled = true;
+                return;
+            }
+            e.Handled = true;
+            var calibMod = KeySendService.ModFlag(calibVk);
+            if (calibMod != 0)
+            {
+                _liveMods |= calibMod;
+                return;
+            }
+            StopBackButtonCalibration();
+            BackButtonInputService.SetConfiguredSignal(targetBack, BackButtonInputService.FormatKeySignal(calibVk, _liveMods | calibExtra));
+            RefreshGamepadMapEditor();
+            RebuildFormControls();
+            return;
+        }
+
+        if (!_mappingCapturing) return;
         if (_captureMode is CaptureMode.MapTargetPad or CaptureMode.MapSource)
         {
             if ((int)e.Key == 0x1B) CancelWidgetCapture();
             e.Handled = true;
             return;
         }
-        var vk = (int)e.Key;
-        if (KeySendService.IsModifier(vk))
+
+        if (!KeySendService.TryResolveCaptureKey((int)e.Key, e.KeyStatus.ScanCode, e.KeyStatus.IsExtendedKey, out var vk, out var extraMods))
+            return;
+        if (e.KeyStatus.WasKeyDown && vk is 0x0D or 0x20 && Environment.TickCount64 - _captureStartedAtMs < 400)
         {
-            _liveMods |= KeySendService.ModFlag(vk);
+            e.Handled = true;
+            return;
         }
-        else
+        e.Handled = true;
+
+        var modFlag = KeySendService.ModFlag(vk);
+        if (modFlag != 0)
         {
-            _pendingPad = 0;
-            _pendingKey = vk;
-            _pendingMods = _liveMods;
-            if (_captureMode == CaptureMode.Mapping)
-                MappingText.Text = KeySendService.Describe(vk, _liveMods);
-            else if (_captureMode == CaptureMode.MapTargetKey)
-                GamepadMapHintText.Text = KeySendService.Describe(vk, _liveMods);
+            _liveMods |= modFlag;
+            _soloModifierVk = KeySendService.NormalizeStandaloneModifierVk(vk);
+            _soloModifierMods = _liveMods & ~KeySendService.ModFlag(_soloModifierVk);
+            var preview = _soloModifierMods != 0
+                ? $"{KeySendService.Describe(_soloModifierVk, _soloModifierMods)}（松开即绑定，或继续按其它键组合）"
+                : $"{KeySendService.VkName(_soloModifierVk)}（松开即绑定 {KeySendService.VkName(_soloModifierVk)}，或继续按其它键组合）";
+            UpdateCapturePreviewText(_captureMode, preview);
+            return;
         }
+
+        _soloModifierVk = 0;
+        _soloModifierMods = 0;
+        CommitCapturedKeyboardKey(_captureMode, _captureMapping, vk, _liveMods | extraMods);
+    }
+
+    private void OnCapturePreviewKeyUp(object sender, KeyRoutedEventArgs e)
+    {
+        if (_calibratingBackButton != GamepadButtons.None)
+        {
+            if (KeySendService.TryResolveCaptureKey((int)e.Key, e.KeyStatus.ScanCode, e.KeyStatus.IsExtendedKey, out var calibVk, out _))
+            {
+                var calibMod = KeySendService.ModFlag(calibVk);
+                if (calibMod != 0) { _liveMods &= ~calibMod; e.Handled = true; }
+            }
+            return;
+        }
+
+        if (!_mappingCapturing) return;
+        if (_captureMode is CaptureMode.MapTargetPad or CaptureMode.MapSource) { e.Handled = true; return; }
+        e.Handled = true;
+        if (!KeySendService.TryResolveCaptureKey((int)e.Key, e.KeyStatus.ScanCode, e.KeyStatus.IsExtendedKey, out var vk, out _))
+            return;
+        var modFlag = KeySendService.ModFlag(vk);
+        if (modFlag != 0)
+        {
+            _liveMods &= ~modFlag;
+            if (_soloModifierVk != 0 && _liveMods == 0)
+            {
+                var soloVk = _soloModifierVk;
+                var soloMods = _soloModifierMods;
+                _soloModifierVk = 0;
+                _soloModifierMods = 0;
+                CommitCapturedKeyboardKey(_captureMode, _captureMapping, soloVk, soloMods);
+            }
+            else if (_liveMods == 0)
+            {
+                UpdateCapturePreviewText(_captureMode, "");
+            }
+        }
+    }
+
+    /// <remarks>捕获期间吞掉冒泡阶段按键事件，避免误触发表单操作。</remarks>
+    protected override void OnKeyDown(KeyRoutedEventArgs e)
+    {
+        if (IsCapturing) { e.Handled = true; return; }
+        base.OnKeyDown(e);
     }
 
     protected override void OnKeyUp(KeyRoutedEventArgs e)
     {
-        if (!_mappingCapturing) { base.OnKeyUp(e); return; }
-        if (_captureMode is CaptureMode.MapTargetPad or CaptureMode.MapSource) { e.Handled = true; return; }
-        var vk = (int)e.Key;
-        if (KeySendService.IsModifier(vk)) { _liveMods &= ~KeySendService.ModFlag(vk); return; }
-        if (_pendingKey == vk) EndMappingCapture(); // 主键抬起即定格（此时修饰键仍按住，组合已记录）
+        if (IsCapturing) { e.Handled = true; return; }
+        base.OnKeyUp(e);
     }
 
     // ---- 手柄映射：可视化手柄图编辑（自动按掌机品牌加载线稿与背键）----
@@ -4033,6 +4197,8 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     {
         StopBackButtonCalibration();
         _calibratingBackButton = backButton;
+        _liveMods = 0;
+        _captureStartedAtMs = Environment.TickCount64;
         if (App.Main is { } main)
         {
             main.HandheldButtons.BeginCapture(id => DispatcherQueue.TryEnqueue(() =>
@@ -4061,6 +4227,17 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
                     RebuildFormControls();
                 }));
         }
+        OnScreenKeyboard.SetKeyCaptureCallback((vk, mods) =>
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_calibratingBackButton != backButton) return;
+                StopBackButtonCalibration();
+                if (vk != 0x1B)
+                    BackButtonInputService.SetConfiguredSignal(backButton, BackButtonInputService.FormatKeySignal(vk, mods));
+                RefreshGamepadMapEditor();
+                RebuildFormControls();
+            }));
+        Focus(FocusState.Programmatic);
         RefreshGamepadMapEditor();
         RebuildFormControls();
     }
@@ -4069,6 +4246,8 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     {
         if (_calibratingBackButton == GamepadButtons.None) return;
         _calibratingBackButton = GamepadButtons.None;
+        _liveMods = 0;
+        OnScreenKeyboard.SetKeyCaptureCallback(null);
         if (App.Main is { } main)
         {
             main.HandheldButtons.EndCapture();
@@ -4087,12 +4266,16 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         SetCloudBackupActive(false);
         _optiCaptureUpdateCancellation?.Cancel();
         if (_captureMode == CaptureMode.MapSource) App.Main?.SetBackButtonPreview(false);
-        if (_captureMode == CaptureMode.MapTargetKey) OnScreenKeyboard.SetKeyCaptureCallback(null);
+        OnScreenKeyboard.SetKeyCaptureCallback(null);
         StopBackButtonCalibration();
         _mappingCapturing = false;
         _captureMapping = null;
         _captureMode = CaptureMode.Mapping;
+        _liveMods = 0;
+        _soloModifierVk = 0;
+        _soloModifierMods = 0;
         GamepadMapHintBox.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+        App.Main?.KeyboardHook.EndCapture();
         App.Main?.KeyboardHook.SetSuspended(false); // 捕获中途离开页面时恢复呼出键
     }
 

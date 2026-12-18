@@ -58,22 +58,25 @@ internal static class GamepadMapVisuals
     internal static Border CreateDarkDiagramStageBorder(UIElement child)
     {
         var theme = SettingsService.Current.TileTheme;
-        var radius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 10));
+        var radius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 12));
         return new Border
         {
             RequestedTheme = ElementTheme.Dark,
             CornerRadius = radius,
-            Padding = new Thickness(8, 10, 8, 10),
+            Padding = new Thickness(10, 12, 10, 12),
             BorderThickness = new Thickness(1),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x36, 0xAE, 0xC6, 0xE8)),
-            Background = new LinearGradientBrush
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x42, 0x9E, 0xC2, 0xF0)),
+            Background = new RadialGradientBrush
             {
-                StartPoint = new Point(0, 0),
-                EndPoint = new Point(0, 1),
+                Center = new Point(0.5, 0.44),
+                GradientOrigin = new Point(0.5, 0.44),
+                RadiusX = 0.72,
+                RadiusY = 0.78,
                 GradientStops =
                 {
-                    new GradientStop { Offset = 0.0, Color = Color.FromArgb(0xF6, 0x16, 0x1E, 0x2B) },
-                    new GradientStop { Offset = 1.0, Color = Color.FromArgb(0xFA, 0x0E, 0x14, 0x1E) }
+                    new GradientStop { Offset = 0.0, Color = Color.FromArgb(0xFA, 0x1D, 0x27, 0x3A) },
+                    new GradientStop { Offset = 0.62, Color = Color.FromArgb(0xFC, 0x12, 0x19, 0x26) },
+                    new GradientStop { Offset = 1.0, Color = Color.FromArgb(0xFE, 0x0B, 0x10, 0x19) }
                 }
             },
             Child = child

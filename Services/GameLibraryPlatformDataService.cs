@@ -32,6 +32,26 @@ internal sealed record GamePlaytimeInfo(
     bool FromPlatform,
     string SourceLabel);
 
+internal sealed record DailyPlayPoint(
+    DateOnly Date,
+    int Seconds,
+    bool IsToday);
+
+internal sealed record GameMemorySummary(
+    int TotalPlaytimeSeconds,
+    int RecentTwoWeeksSeconds,
+    int PlayCount,
+    bool PlayCountEstimated,
+    int ActiveDays,
+    DateTimeOffset? FirstPlayedAt,
+    DateTimeOffset? LastPlayedAt,
+    int LongestSessionSeconds,
+    int LastSessionSeconds,
+    int AverageSessionSeconds,
+    int CompanionDays,
+    string MilestoneTitle,
+    IReadOnlyList<DailyPlayPoint> Recent7Days);
+
 internal sealed record GameScreenshotItem(
     string FilePath,
     string ThumbnailPath,
@@ -131,6 +151,113 @@ internal static partial class GameLibraryPlatformDataService
                 sum += seconds;
         }
         return sum;
+    }
+
+    internal static bool SupportsLocalAchievements(GameLibraryEntry game) =>
+        game.IsPlatformGame && string.Equals(game.Platform, "Steam", StringComparison.OrdinalIgnoreCase);
+
+    internal static GameMemorySummary BuildGameMemories(GameLibraryEntry game, GamePlaytimeInfo? playtimeOverride = null)
+    {
+        var playtime = playtimeOverride ?? GetPlaytime(game);
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var daily = game.DailyPlaytimeSeconds;
+
+        var activeDailyDays = 0;
+        DateOnly? earliestDailyDate = null;
+        if (daily is { Count: > 0 })
+        {
+            foreach (var (key, secs) in daily)
+            {
+                if (secs <= 0) continue;
+                activeDailyDays++;
+                if (DateOnly.TryParseExact(key, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
+                    && (earliestDailyDate is null || d < earliestDailyDate.Value))
+                {
+                    earliestDailyDate = d;
+                }
+            }
+        }
+
+        var recent7 = new List<DailyPlayPoint>(7);
+        for (var offset = -6; offset <= 0; offset++)
+        {
+            var day = today.AddDays(offset);
+            var key = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var secs = daily is not null && daily.TryGetValue(key, out var val) && val > 0 ? val : 0;
+            recent7.Add(new DailyPlayPoint(day, secs, offset == 0));
+        }
+
+        var hasAnyPlayHistory = game.LaunchCount > 0
+            || game.LastLaunched.HasValue
+            || playtime.TotalSeconds >= 60
+            || activeDailyDays > 0;
+
+        var playCountEstimated = game.LaunchCount <= 0 && hasAnyPlayHistory;
+        var playCount = game.LaunchCount > 0
+            ? Math.Max(game.LaunchCount, activeDailyDays)
+            : (hasAnyPlayHistory ? Math.Max(activeDailyDays, 1) : 0);
+
+        var activeDays = activeDailyDays > 0
+            ? activeDailyDays
+            : (hasAnyPlayHistory ? 1 : 0);
+
+        DateTimeOffset? firstPlayedAt = game.FirstLaunched ?? game.LastLaunched;
+        if (earliestDailyDate is { } ed)
+        {
+            var earliestOffset = new DateTimeOffset(ed.ToDateTime(TimeOnly.MinValue));
+            if (firstPlayedAt is null || earliestOffset < firstPlayedAt.Value)
+                firstPlayedAt = earliestOffset;
+        }
+
+        var companionDays = firstPlayedAt is { } first
+            ? Math.Max(1, (today.DayNumber - DateOnly.FromDateTime(first.LocalDateTime).DayNumber) + 1)
+            : 0;
+
+        var longest = Math.Max(0, game.LongestSessionSeconds);
+        if (longest == 0 && playCount == 1 && playtime.TotalSeconds > 0)
+            longest = playtime.TotalSeconds;
+        var lastSession = Math.Max(0, game.LastSessionSeconds);
+        var avgSession = playCount > 0 && playtime.TotalSeconds > 0
+            ? playtime.TotalSeconds / playCount
+            : 0;
+
+        var milestone = ResolveMemoryMilestone(playtime.TotalSeconds, playCount);
+
+        return new GameMemorySummary(
+            playtime.TotalSeconds,
+            playtime.RecentTwoWeeksSeconds,
+            playCount,
+            playCountEstimated,
+            activeDays,
+            firstPlayedAt,
+            game.LastLaunched,
+            longest,
+            lastSession,
+            avgSession,
+            companionDays,
+            milestone,
+            recent7);
+    }
+
+    private static string ResolveMemoryMilestone(int totalSeconds, int playCount)
+    {
+        if (totalSeconds < 60 && playCount <= 0) return "等待启程";
+        if (totalSeconds >= 100 * 3600) return "百时传奇";
+        if (totalSeconds >= 30 * 3600) return "深度沉浸";
+        if (totalSeconds >= 10 * 3600) return "流连忘返";
+        if (totalSeconds >= 3600 || playCount >= 5) return "渐入佳境";
+        return "初次相遇";
+    }
+
+    internal static (string Number, string Unit) FormatPlaytimeParts(int totalSeconds)
+    {
+        if (totalSeconds <= 0) return ("0", "分钟");
+        if (totalSeconds < 60) return ("<1", "分钟");
+        if (totalSeconds < 3600) return ($"{totalSeconds / 60}", "分钟");
+        var hours = totalSeconds / 3600.0;
+        return hours >= 100
+            ? ($"{Math.Round(hours):0}", "小时")
+            : (hours.ToString("0.#", CultureInfo.InvariantCulture), "小时");
     }
 
     internal static string FormatPlaytime(int totalSeconds)

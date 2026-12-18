@@ -162,6 +162,32 @@ public sealed class KeyboardHookService : IDisposable
     private bool UseDeviceBackKeys => _activeBackButtons != 0 &&
         HandheldButtonService.DetectedBrand is "MSI Claw" or "ROG" or "GPD" or "AYANEO";
 
+    /// <summary>
+    /// 匹配校准后的键盘背键：允许游戏中同时按住 Shift/Ctrl/Alt 等修饰键时单键背键照常触发，
+    /// 若存在带修饰键的精确规则则优先命中修饰键更多的那一条。
+    /// </summary>
+    private static bool TryMatchBackKeyTrigger(
+        BackButtonInputService.KeyTrigger[] triggers,
+        int vk,
+        int mods,
+        out BackButtonInputService.KeyTrigger matched)
+    {
+        matched = default;
+        var bestScore = -1;
+        foreach (var trig in triggers)
+        {
+            if (trig.Vk != vk) continue;
+            if ((mods & trig.Mods) != trig.Mods) continue;
+            var score = System.Numerics.BitOperations.PopCount((uint)trig.Mods);
+            if (score > bestScore)
+            {
+                bestScore = score;
+                matched = trig;
+            }
+        }
+        return bestScore >= 0;
+    }
+
     private void ReleaseRawBackKeys(nint device = default)
     {
         foreach (var key in _rawHeldBackKeys.Keys.Where(k => device == 0 || k.Device == device).ToArray())
@@ -198,7 +224,17 @@ public sealed class KeyboardHookService : IDisposable
     private readonly object _captureLock = new();
     private Action<int, int>? _captureCallback;
     private Action? _captureCancel;
+    private Action<string>? _capturePreview;
+    private bool _captureAllowStandaloneModifier;
+    private bool _captureEscapeCancels = true;
+    private bool _captureArmOemGuard = true;
     private int _captureMods;
+    private int _captureSoloModVk;
+    private int _captureSoloModMods;
+    private readonly HashSet<int> _captureIgnoredHeldKeys = new();
+    private int _lastLlCaptureVk;
+    private bool _lastLlCaptureDown;
+    private long _lastLlCaptureTick;
     private readonly HashSet<int> _suppressedKeys = new();
     private readonly HashSet<int> _rawDownMods = new();
     private bool _rawKeyboardRegistered;
@@ -237,27 +273,263 @@ public sealed class KeyboardHookService : IDisposable
     public void SetSuspended(bool value) => _suspended = value;
 
     /// <summary>
-    /// 进入全局底层按键录制模式：直接经 WH_KEYBOARD_LL 捕获任意键盘键与掌机模拟热键
-    /// （如 Win+Ctrl+O、Win+G、Ctrl+Alt+F17、F13-F24、应用启动键等），录制时拦截该键防止系统/原厂软件抢先响应。
+    /// 进入全局底层按键录制模式：同时经 WH_KEYBOARD_LL 与 Raw Input（RIDEV_INPUTSINK）双通道捕获物理键盘键与掌机模拟热键
+    /// （如 Win+Ctrl+O、Win+G、Ctrl+Alt+F17、F13-F24、常规键盘单键/组合键、独立 Shift/Ctrl/Alt 等），
+    /// 录制时拦截该键防止系统、输入法或原厂软件抢先响应。
     /// </summary>
-    internal void BeginCapture(Action<int, int> onCaptured, Action? onCancel = null)
+    internal void BeginCapture(
+        Action<int, int> onCaptured,
+        Action? onCancel = null,
+        Action<string>? onPreview = null,
+        bool allowStandaloneModifier = false,
+        bool escapeCancels = true,
+        bool armOemGuard = true)
     {
         lock (_captureLock)
         {
             _captureCallback = onCaptured;
             _captureCancel = onCancel;
+            _capturePreview = onPreview;
+            _captureAllowStandaloneModifier = allowStandaloneModifier;
+            _captureEscapeCancels = escapeCancels;
+            _captureArmOemGuard = armOemGuard;
             _captureMods = 0;
+            _captureSoloModVk = 0;
+            _captureSoloModMods = 0;
+            _lastLlCaptureVk = 0;
+            _lastLlCaptureTick = 0;
+            _captureIgnoredHeldKeys.Clear();
+            // 若用户刚用键盘 Enter / 空格 触发"录制"按钮，放开前忽略它的自动重复，避免直接误录成 Enter/空格。
+            if (IsDown(0x0D)) _captureIgnoredHeldKeys.Add(0x0D);
+            if (IsDown(0x20)) _captureIgnoredHeldKeys.Add(0x20);
         }
+        RefreshHotkeys();
     }
 
     internal void EndCapture()
     {
+        bool hadCapture;
         lock (_captureLock)
         {
+            hadCapture = _captureCallback is not null;
             _captureCallback = null;
             _captureCancel = null;
+            _capturePreview = null;
+            _captureAllowStandaloneModifier = false;
+            _captureEscapeCancels = true;
+            _captureArmOemGuard = true;
             _captureMods = 0;
+            _captureSoloModVk = 0;
+            _captureSoloModMods = 0;
+            _captureIgnoredHeldKeys.Clear();
+            _lastLlCaptureVk = 0;
+            _lastLlCaptureTick = 0;
         }
+        if (hadCapture) RefreshHotkeys();
+    }
+
+    internal bool IsCapturingActive
+    {
+        get { lock (_captureLock) return _captureCallback is not null; }
+    }
+
+    private static string FormatCaptureModifierPreview(int mods, int soloModVk, int soloModMods, bool allowStandalone)
+    {
+        if (allowStandalone && soloModVk != 0)
+        {
+            return soloModMods != 0
+                ? $"{KeySendService.Describe(soloModVk, soloModMods)}（松开即绑定，或继续按其它键组合）"
+                : $"{KeySendService.VkName(soloModVk)}（松开即绑定 {KeySendService.VkName(soloModVk)}，或继续按其它键组合）";
+        }
+        var parts = new List<string>(4);
+        if ((mods & KeySendService.ModCtrl) != 0) parts.Add("Ctrl");
+        if ((mods & KeySendService.ModShift) != 0) parts.Add("Shift");
+        if ((mods & KeySendService.ModAlt) != 0) parts.Add("Alt");
+        if ((mods & KeySendService.ModWin) != 0) parts.Add("Win");
+        return parts.Count > 0 ? string.Join("+", parts) + " + …" : "";
+    }
+
+    /// <summary>
+    /// 统一处理录制态键盘事件（由 WH_KEYBOARD_LL 与 Raw Input 共用，带去重保护）。
+    /// 返回 true 表示当前处于录制态且已处理该事件；swallow 指示底层钩子是否应吞掉该按键。
+    /// </summary>
+    internal bool TryHandleCaptureKey(
+        int rawVk,
+        uint scanCode,
+        bool isExtended,
+        bool isDown,
+        bool fromRawInput,
+        out bool swallow,
+        Func<int>? currentModsProvider = null,
+        long? nowTickMs = null)
+    {
+        swallow = false;
+        var now = nowTickMs ?? Environment.TickCount64;
+
+        Action<int, int>? commitCallback = null;
+        Action? cancelCallback = null;
+        Action<string>? previewCallback = null;
+        string? previewText = null;
+        var commitVk = 0;
+        var commitMods = 0;
+        var shouldArmOem = false;
+        var shouldSendWinMask = false;
+        var shouldRefreshHotkeys = false;
+
+        lock (_captureLock)
+        {
+            if (_captureCallback is null) return false;
+
+            // 微星 Claw 8 AI+ 的左右专用键在 EC 层常伴随虚拟键 0xFF（未映射 OEM 键），
+            // 录制时跳过无修饰的 0xFF，交由 WMI（0x29/0x58）或原厂窗口识别为精确的 msi:claw-left / msi:claw-right。
+            if (!fromRawInput && rawVk == 0xFF && MsiClawButton.Supported)
+            {
+                var heldMods = _captureMods | (currentModsProvider?.Invoke() ?? CurrentMods());
+                if (heldMods == 0)
+                {
+                    if (isDown) _suppressedKeys.Add(rawVk);
+                    swallow = true;
+                    return true;
+                }
+            }
+
+            if (!KeySendService.TryResolveCaptureKey(rawVk, scanCode, isExtended, out var vk, out var extraMods))
+            {
+                swallow = !fromRawInput && isDown && rawVk == 0xE7;
+                return true;
+            }
+
+            var dedupVk = KeySendService.IsModifier(vk) ? KeySendService.NormalizeStandaloneModifierVk(vk) : vk;
+            if (fromRawInput)
+            {
+                // 同一次按键若已由 WH_KEYBOARD_LL 处理，则跳过紧随其后的 Raw Input，避免重复触发。
+                if (_lastLlCaptureVk == dedupVk && _lastLlCaptureDown == isDown && now - _lastLlCaptureTick < 80)
+                    return true;
+            }
+            else
+            {
+                _lastLlCaptureVk = dedupVk;
+                _lastLlCaptureDown = isDown;
+                _lastLlCaptureTick = now;
+            }
+
+            if (_captureIgnoredHeldKeys.Contains(vk))
+            {
+                if (!isDown) _captureIgnoredHeldKeys.Remove(vk);
+                swallow = !fromRawInput;
+                return true;
+            }
+
+            var modFlag = KeySendService.ModFlag(vk);
+            if (modFlag != 0)
+            {
+                if (isDown)
+                {
+                    _captureMods |= modFlag;
+                    if (_captureAllowStandaloneModifier)
+                    {
+                        var normMod = KeySendService.NormalizeStandaloneModifierVk(vk);
+                        _captureSoloModVk = normMod;
+                        _captureSoloModMods = _captureMods & ~KeySendService.ModFlag(normMod);
+                    }
+                    previewCallback = _capturePreview;
+                    previewText = FormatCaptureModifierPreview(_captureMods, _captureSoloModVk, _captureSoloModMods, _captureAllowStandaloneModifier);
+                }
+                else
+                {
+                    _captureMods &= ~modFlag;
+                    if (_captureAllowStandaloneModifier && _captureSoloModVk != 0 && _captureMods == 0)
+                    {
+                        commitCallback = _captureCallback;
+                        commitVk = _captureSoloModVk;
+                        commitMods = _captureSoloModMods;
+                        shouldArmOem = _captureArmOemGuard;
+                        _captureCallback = null;
+                        _captureCancel = null;
+                        _capturePreview = null;
+                        _captureMods = 0;
+                        _captureSoloModVk = 0;
+                        _captureSoloModMods = 0;
+                        _captureIgnoredHeldKeys.Clear();
+                        shouldRefreshHotkeys = true;
+                    }
+                    else
+                    {
+                        previewCallback = _capturePreview;
+                        previewText = FormatCaptureModifierPreview(_captureMods, _captureSoloModVk, _captureSoloModMods, _captureAllowStandaloneModifier);
+                    }
+                }
+
+                if (!fromRawInput && vk is VK_LWIN or VK_RWIN)
+                {
+                    if (isDown) _suppressedKeys.Add(vk);
+                    swallow = true;
+                }
+                else if (!fromRawInput && _captureAllowStandaloneModifier && vk is 0x12 or 0xA4 or 0xA5)
+                {
+                    // 游戏映射录制独立 Alt 时吞掉系统菜单激活，避免 Alt 抬起把焦点带走。
+                    if (isDown) _suppressedKeys.Add(vk);
+                    swallow = true;
+                }
+            }
+            else if (isDown)
+            {
+                if (!fromRawInput) _suppressedKeys.Add(rawVk);
+                swallow = !fromRawInput;
+
+                if (vk == 0x1B && _captureEscapeCancels)
+                {
+                    cancelCallback = _captureCancel;
+                    _captureCallback = null;
+                    _captureCancel = null;
+                    _capturePreview = null;
+                    _captureMods = 0;
+                    _captureSoloModVk = 0;
+                    _captureSoloModMods = 0;
+                    _captureIgnoredHeldKeys.Clear();
+                    shouldRefreshHotkeys = true;
+                }
+                else
+                {
+                    var mods = _captureMods | (currentModsProvider?.Invoke() ?? CurrentMods()) | extraMods;
+                    mods &= ~KeySendService.ModFlag(vk);
+                    commitCallback = _captureCallback;
+                    commitVk = vk;
+                    commitMods = mods;
+                    shouldArmOem = _captureArmOemGuard;
+                    shouldSendWinMask = !fromRawInput && (mods & KeySendService.ModWin) != 0;
+                    _captureCallback = null;
+                    _captureCancel = null;
+                    _capturePreview = null;
+                    _captureMods = 0;
+                    _captureSoloModVk = 0;
+                    _captureSoloModMods = 0;
+                    _captureIgnoredHeldKeys.Clear();
+                    shouldRefreshHotkeys = true;
+                }
+            }
+            else
+            {
+                swallow = !fromRawInput;
+            }
+        }
+
+        if (shouldRefreshHotkeys) RefreshHotkeys();
+        if (shouldSendWinMask) KeySendService.SendKeyOnly(0xFC, up: false, InjectMarker);
+        if (cancelCallback is not null)
+        {
+            cancelCallback();
+            return true;
+        }
+        if (commitCallback is not null)
+        {
+            if (shouldArmOem) ArmOemGuardForHotkey(commitVk, commitMods);
+            commitCallback(commitVk, commitMods);
+            return true;
+        }
+        if (previewCallback is not null && previewText is not null)
+            previewCallback(previewText);
+        return true;
     }
 
     public void Start()
@@ -426,68 +698,23 @@ public sealed class KeyboardHookService : IDisposable
                 }
                 if (isUp ? _suppressedKeys.Remove(vk) : _suppressedKeys.Contains(vk))
                 {
-                    // 录制时 Win 的抬起也会被拦截，松开后再按主键不能残留 Win 修饰符。
-                    if (isUp && vk is VK_LWIN or VK_RWIN)
+                    // 录制时 Win / Alt 等抬起也会被拦截，若处于录制态仍需把修饰键松开同步给录制状态机。
+                    if (isUp && KeySendService.IsModifier(vk) && IsCapturingActive)
+                    {
+                        var isExtSup = (data.flags & 0x01) != 0;
+                        TryHandleCaptureKey(vk, data.scanCode, isExtSup, isDown: false, fromRawInput: false, out _);
+                    }
+                    else if (isUp && vk is VK_LWIN or VK_RWIN)
                         lock (_captureLock) _captureMods &= ~KeySendService.ModWin;
                     return (IntPtr)1;
                 }
 
-                // 全局按键录制模式：直接抓取掌机模拟热键（含 Win+Ctrl+O / Win+G / F13-F24 / LaunchApp 等）并吞掉，避免系统抢先响应。
-                Action<int, int>? captureCallback;
-                Action? captureCancel;
-                lock (_captureLock)
+                // 全局按键录制模式：直接抓取键盘键、组合键与掌机模拟热键（含 Win+Ctrl+O / Win+G / F13-F24 / LaunchApp 等）并吞掉，避免系统/输入法抢先响应。
+                if (IsCapturingActive)
                 {
-                    captureCallback = _captureCallback;
-                    captureCancel = _captureCancel;
-                }
-                if (captureCallback is not null)
-                {
-                    var modFlag = KeySendService.ModFlag(vk);
-                    if (modFlag != 0)
-                    {
-                        lock (_captureLock)
-                        {
-                            if (isDown) _captureMods |= modFlag;
-                            else _captureMods &= ~modFlag;
-                        }
-                        if (vk is VK_LWIN or VK_RWIN)
-                        {
-                            if (isDown) _suppressedKeys.Add(vk);
-                            return (IntPtr)1;
-                        }
-                        return CallNextHookEx(_hook, nCode, wParam, lParam);
-                    }
-                    if (isDown)
-                    {
-                        _suppressedKeys.Add(vk);
-                        if (vk == 0x1B) // Esc 取消录制
-                        {
-                            EndCapture();
-                            captureCancel?.Invoke();
-                            return (IntPtr)1;
-                        }
-                        int mods;
-                        lock (_captureLock)
-                        {
-                            mods = _captureMods | CurrentMods();
-                        }
-                        // 微星 Claw 8 AI+ 的左右专用键在 EC 层常伴随虚拟键 0xFF（未映射 OEM 键），
-                        // 录制时跳过无修饰的 0xFF，交由 WMI（0x29/0x58）或原厂窗口识别为精确的 msi:claw-left / msi:claw-right。
-                        if (vk == 0xFF && mods == 0 && MsiClawButton.Supported)
-                            return (IntPtr)1;
-                        lock (_captureLock)
-                        {
-                            _captureCallback = null;
-                            _captureCancel = null;
-                            _captureMods = 0;
-                        }
-                        if ((mods & KeySendService.ModWin) != 0)
-                            KeySendService.SendKeyOnly(0xFC, up: false, InjectMarker);
-                        ArmOemGuardForHotkey(vk, mods);
-                        captureCallback(vk, mods);
-                        return (IntPtr)1;
-                    }
-                    return (IntPtr)1;
+                    var isExtended = (data.flags & 0x01) != 0;
+                    if (TryHandleCaptureKey(vk, data.scanCode, isExtended, isDown, fromRawInput: false, out var swallow))
+                        return swallow ? (IntPtr)1 : CallNextHookEx(_hook, nCode, wParam, lParam);
                 }
 
                 if (_suspended) return CallNextHookEx(_hook, nCode, wParam, lParam);
@@ -503,22 +730,15 @@ public sealed class KeyboardHookService : IDisposable
                     return (IntPtr)1;
                 }
                 var backTriggers = _backKeyTriggers;
-                if (isDown && backTriggers.Length > 0)
+                if (isDown && backTriggers.Length > 0 && TryMatchBackKeyTrigger(backTriggers, vk, currentMods, out var trig))
                 {
-                    foreach (var trig in backTriggers)
+                    var swallow = (_activeBackButtons & trig.Button) != 0;
+                    if (!_heldBackKeys.ContainsKey(vk))
                     {
-                        if (trig.Vk == vk && trig.Mods == currentMods)
-                        {
-                            var swallow = (_activeBackButtons & trig.Button) != 0;
-                            if (!_heldBackKeys.ContainsKey(vk))
-                            {
-                                _heldBackKeys[vk] = (trig.Button, swallow);
-                                BackButtonStateChanged?.Invoke(trig.Button, true);
-                            }
-                            if (swallow) return (IntPtr)1;
-                            break;
-                        }
+                        _heldBackKeys[vk] = (trig.Button, swallow);
+                        BackButtonStateChanged?.Invoke(trig.Button, true);
                     }
+                    if (swallow) return (IntPtr)1;
                 }
                 if (isDown && _suppressWinG && vk == 0x47 && currentMods == KeySendService.ModWin)
                 {
@@ -648,7 +868,10 @@ public sealed class KeyboardHookService : IDisposable
         if (_cover == IntPtr.Zero) return;
         UnregisterShortcuts();
         var shortcuts = _shortcuts;
-        var needRaw = _backKeyTriggers.Length > 0 || UseDeviceBackKeys;
+        var capturing = IsCapturingActive;
+        if (capturing && _running && _hook == IntPtr.Zero && _proc is not null)
+            _hook = SetWindowsHookEx(WH_KEYBOARD_LL, _proc, GetModuleHandle(null), 0);
+        var needRaw = capturing || _backKeyTriggers.Length > 0 || UseDeviceBackKeys;
         foreach (var action in KeyboardShortcuts.Actions)
         {
             var shortcut = shortcuts[action];
@@ -711,12 +934,24 @@ public sealed class KeyboardHookService : IDisposable
             var vk = (int)kb.VKey;
             if (vk is <= 0 or > 0xFF) return;
             var isUp = (kb.Flags & RI_KEY_BREAK) != 0;
+            var isExtended = (kb.Flags & RI_KEY_E0) != 0;
 
             var modFlag = KeySendService.ModFlag(vk);
             if (modFlag != 0)
             {
                 if (isUp) _rawDownMods.Remove(vk);
                 else _rawDownMods.Add(vk);
+                if (IsCapturingActive)
+                {
+                    TryHandleCaptureKey(vk, kb.MakeCode, isExtended, !isUp, fromRawInput: true, out _,
+                        currentModsProvider: RawAndAsyncMods);
+                }
+                return;
+            }
+            if (IsCapturingActive)
+            {
+                TryHandleCaptureKey(vk, kb.MakeCode, isExtended, !isUp, fromRawInput: true, out _,
+                    currentModsProvider: RawAndAsyncMods);
                 return;
             }
             if (isUp)
@@ -728,31 +963,17 @@ public sealed class KeyboardHookService : IDisposable
             }
             if (_suspended || _suppressedKeys.Contains(vk) || _rawHeldShortcuts.Contains(vk)) return;
 
-            lock (_captureLock)
-            {
-                if (_captureCallback is not null) return;
-            }
-
-            var mods = 0;
-            foreach (var mvk in _rawDownMods) mods |= KeySendService.ModFlag(mvk);
-            // 同步校验普通权限下可读的修饰键状态，防止启动前已按住的修饰键未记录
-            mods |= CurrentMods();
+            var mods = RawAndAsyncMods();
 
             var backTriggers = _backKeyTriggers;
             var sourceKey = (header.hDevice, vk);
             var shortcutAction = _shortcuts.Match(new(vk, mods));
             var reserved = shortcutAction.HasValue;
-            if (!reserved && !_heldBackKeys.ContainsKey(vk) && !_rawHeldBackKeys.ContainsKey(sourceKey))
+            if (!reserved && !_heldBackKeys.ContainsKey(vk) && !_rawHeldBackKeys.ContainsKey(sourceKey)
+                && TryMatchBackKeyTrigger(backTriggers, vk, mods, out var matchedTrig))
             {
-                foreach (var trig in backTriggers)
-                {
-                    if (trig.Vk == vk && trig.Mods == mods)
-                    {
-                        _rawHeldBackKeys[sourceKey] = trig.Button;
-                        BackButtonStateChanged?.Invoke(trig.Button, true);
-                        break;
-                    }
-                }
+                _rawHeldBackKeys[sourceKey] = matchedTrig.Button;
+                BackButtonStateChanged?.Invoke(matchedTrig.Button, true);
             }
 
             if (UseDeviceBackKeys && !reserved && header.hDevice != 0 &&
@@ -1244,6 +1465,14 @@ public sealed class KeyboardHookService : IDisposable
         return n > 0 ? buf.ToString(0, n) : "";
     }
 
+    private int RawAndAsyncMods()
+    {
+        var mods = 0;
+        foreach (var mvk in _rawDownMods) mods |= KeySendService.ModFlag(mvk);
+        // 同步校验普通权限下可读的修饰键状态，防止启动前已按住的修饰键未记录
+        return mods | CurrentMods();
+    }
+
     /// <summary>当前按住的修饰键（左/右任一）</summary>
     private int CurrentMods()
     {
@@ -1308,6 +1537,7 @@ public sealed class KeyboardHookService : IDisposable
     private const uint RIDEV_INPUTSINK = 0x00000100;
     private const uint RIDEV_REMOVE = 0x00000001;
     private const ushort RI_KEY_BREAK = 0x0001;
+    private const ushort RI_KEY_E0 = 0x0002;
     private const int WS_POPUP = unchecked((int)0x80000000);
     private const int WS_EX_TOOLWINDOW = 0x00000080;
     private const int WS_EX_LAYERED = 0x00080000;

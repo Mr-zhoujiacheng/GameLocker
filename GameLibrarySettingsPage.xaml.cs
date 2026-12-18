@@ -111,6 +111,8 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
     private bool _stackCardAssembly;
     private double _showcaseColumnWidth;
     private GamepadButtons _combo;
+    private int _liveKeyMods;
+    private long _captureStartedAtMs;
     private SelectionGlow? _glow;
 
     // 手柄/键盘卡包内排序态
@@ -139,6 +141,8 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
     {
         InitializeComponent();
         FocusRing.Attach(this);
+        PreviewKeyDown += OnCapturePreviewKeyDown;
+        PreviewKeyUp += OnCapturePreviewKeyUp;
         InitializeCardGallery();
         if (Content is Panel root) _glow = SelectionGlow.Attach(root, themeBrush: LauncherPageTheme.Accent);
 
@@ -2316,10 +2320,24 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         _reorderingCardId = null;
         IsCapturing = true;
         _combo = GamepadButtons.None;
+        _liveKeyMods = 0;
+        _captureStartedAtMs = Environment.TickCount64;
         _waitingForRelease = (App.Main?.Gamepad.Current ?? GamepadButtons.None) != GamepadButtons.None;
         App.Main?.KeyboardHook.BeginCapture(
             (vk, mods) => DispatcherQueue.TryEnqueue(() => OnCapturedKeyboardShortcut(vk, mods)),
-            () => DispatcherQueue.TryEnqueue(() => EndCapture()));
+            () => DispatcherQueue.TryEnqueue(() => EndCapture()),
+            preview => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!IsCapturing) return;
+                GamepadText.Text = string.IsNullOrEmpty(preview) ? "等待按键…" : preview;
+            }));
+        OnScreenKeyboard.SetKeyCaptureCallback((vk, mods) =>
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!IsCapturing) return;
+                if (vk == 0x1B) EndCapture();
+                else OnCapturedKeyboardShortcut(vk, mods);
+            }));
         App.Main?.HandheldButtons.BeginCapture(
             id => DispatcherQueue.TryEnqueue(() => OnCapturedHandheldButton(id)));
         SetNotice(null);
@@ -2333,6 +2351,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         GamepadHintText.Foreground = LauncherPageTheme.Accent;
         RecordPadButton.BorderBrush = LauncherPageTheme.Accent;
         _captureTimer.Start();
+        Focus(FocusState.Programmatic);
     }
 
     private void EndCapture(string? message = null)
@@ -2340,12 +2359,73 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         if (!IsCapturing) return;
         _captureTimer.Stop();
         IsCapturing = false;
+        _liveKeyMods = 0;
+        OnScreenKeyboard.SetKeyCaptureCallback(null);
         App.Main?.KeyboardHook.EndCapture();
         App.Main?.HandheldButtons.EndCapture();
         App.Main?.KeyboardHook.SetSuspended(false);
         Refresh();
         if (message is not null) SetNotice(message);
         SelectControl(RecordPadButton);
+    }
+
+    /// <summary>录制态 XAML 隧道兜底：防止全局钩子不可用或中文输入法 (VK_PROCESSKEY) 导致无法录制键盘按键。</summary>
+    private void OnCapturePreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (!IsCapturing) return;
+        if (e.Key == VirtualKey.Escape)
+        {
+            e.Handled = true;
+            EndCapture();
+            return;
+        }
+        var rawVk = (int)e.Key;
+        if (MsiClawButton.Supported && rawVk == 0xFF && _liveKeyMods == 0)
+        {
+            e.Handled = true;
+            return;
+        }
+        if (!KeySendService.TryResolveCaptureKey(rawVk, e.KeyStatus.ScanCode, e.KeyStatus.IsExtendedKey, out var vk, out var extraMods))
+            return;
+        if (e.KeyStatus.WasKeyDown && vk is 0x0D or 0x20 && Environment.TickCount64 - _captureStartedAtMs < 400)
+        {
+            e.Handled = true;
+            return;
+        }
+        e.Handled = true;
+        var mod = KeySendService.ModFlag(vk);
+        if (mod != 0)
+        {
+            _liveKeyMods |= mod;
+            UpdateCaptureModifierPreview();
+            return;
+        }
+        OnCapturedKeyboardShortcut(vk, _liveKeyMods | extraMods);
+    }
+
+    private void OnCapturePreviewKeyUp(object sender, KeyRoutedEventArgs e)
+    {
+        if (!IsCapturing) return;
+        if (!KeySendService.TryResolveCaptureKey((int)e.Key, e.KeyStatus.ScanCode, e.KeyStatus.IsExtendedKey, out var vk, out _))
+            return;
+        var mod = KeySendService.ModFlag(vk);
+        if (mod != 0)
+        {
+            _liveKeyMods &= ~mod;
+            UpdateCaptureModifierPreview();
+            e.Handled = true;
+        }
+    }
+
+    private void UpdateCaptureModifierPreview()
+    {
+        if (!IsCapturing) return;
+        var parts = new List<string>(4);
+        if ((_liveKeyMods & KeySendService.ModCtrl) != 0) parts.Add("Ctrl");
+        if ((_liveKeyMods & KeySendService.ModShift) != 0) parts.Add("Shift");
+        if ((_liveKeyMods & KeySendService.ModAlt) != 0) parts.Add("Alt");
+        if ((_liveKeyMods & KeySendService.ModWin) != 0) parts.Add("Win");
+        GamepadText.Text = parts.Count > 0 ? string.Join("+", parts) + " + …" : "等待按键…";
     }
 
     private void OnCapturedKeyboardShortcut(int vk, int mods)
@@ -2423,9 +2503,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         base.OnKeyDown(e);
         if (IsCapturing)
         {
-            if (e.Key != VirtualKey.Escape) return;
             e.Handled = true;
-            EndCapture();
             return;
         }
         if (!_ready || _busy) return;

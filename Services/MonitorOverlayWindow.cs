@@ -40,8 +40,10 @@ internal sealed class MonitorOverlayWindow : IDisposable
     private const int WM_POINTERDOWN = 0x0246;
     private const int WM_POINTERUP = 0x0247;
     private const int WM_POINTERCAPTURECHANGED = 0x024C;
+    private const int WM_DISPLAYCHANGE = 0x007E;
     private const int WM_DPICHANGED = 0x02E0;
     private const uint WM_APP_TOUCH = 0x8001;
+    private const uint WM_APP_REFRESH = 0x8002;
     private const uint PT_TOUCH = 2;
     private const int HTTRANSPARENT = -1;
     private const int HTCLIENT = 1;
@@ -61,7 +63,8 @@ internal sealed class MonitorOverlayWindow : IDisposable
     private const int SM_CYVIRTUALSCREEN = 79;
     private const int IDC_SIZEALL = 32646;
     private const int InteractionTimerId = 1;
-    private const uint InteractionTimerMs = 16;
+    private const uint InteractionTimerActiveMs = 16;
+    private const uint InteractionTimerIdleMs = 100;
     private const long LongPressMs = 450;
     private const long TouchLongPressMs = 380;
     private const long LongPressFeedbackDelayMs = 120;
@@ -89,9 +92,12 @@ internal sealed class MonitorOverlayWindow : IDisposable
 
     private IntPtr _hwnd;
     private IntPtr _instance;
+    private double _baseScale = 1;
     private double _scale = 1;
     private int _width;
     private int _height;
+    private int _lastScreenW;
+    private int _lastScreenH;
     private int _batteryWidth;
     private int _fpsWidth;
     private int _cpuWidth;
@@ -110,6 +116,26 @@ internal sealed class MonitorOverlayWindow : IDisposable
     private volatile bool _alwaysOn;
 
     private readonly object _renderGate = new();
+    private readonly object _refreshGate = new();
+    private int _windowThreadId;
+    private bool _refreshPosted;
+    private bool _pendingSettingsRelayout;
+    private bool? _pendingForeground;
+    private MonitorSnapshot? _pendingSnapshot;
+    private uint _interactionTimerInterval;
+
+    // 复用 GDI+ 分层离屏画布与测量画布（仅尺寸变更时重建，消除每秒 Bitmap/int[]/DIB 分配与托管预乘循环）
+    private IntPtr _surfaceMemDc;
+    private IntPtr _surfaceDib;
+    private IntPtr _surfaceOldBmp;
+    private IntPtr _surfaceBits;
+    private Bitmap? _surfaceBitmap;
+    private Graphics? _surfaceGraphics;
+    private int _surfaceW;
+    private int _surfaceH;
+    private Bitmap? _measureBitmap;
+    private Graphics? _measureGraphics;
+    private StringFormat? _measureFormat;
 
     private Font? _fontTag;
     private Font? _fontLabel;
@@ -135,6 +161,11 @@ internal sealed class MonitorOverlayWindow : IDisposable
     private bool _hasCustomPosition;
     private int _customX;
     private int _customY;
+    private int _customAnchorW;
+    private int _customAnchorH;
+    private double _customRelX;
+    private double _customRelY;
+    private bool _hasCustomRelative;
     private readonly Action<int, int>? _onPositionSaved;
     private volatile bool _dragMode;
     private volatile bool _isDragging;
@@ -155,7 +186,8 @@ internal sealed class MonitorOverlayWindow : IDisposable
     private IntPtr _sizeAllCursor;
 
     private static WndProcDelegate? _wndProc; // 防止回调被 GC
-    private static MonitorOverlayWindow? _activeInstance;
+    private static readonly ConcurrentDictionary<IntPtr, MonitorOverlayWindow> ActiveWindows = new();
+    [ThreadStatic] private static MonitorOverlayWindow? _creatingInstance;
     private static bool _registered;
 
     private enum MetricIcon
@@ -216,6 +248,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
     {
         try
         {
+            _windowThreadId = Environment.CurrentManagedThreadId;
             _instance = GetModuleHandle(null);
             if (!_registered)
             {
@@ -233,30 +266,40 @@ internal sealed class MonitorOverlayWindow : IDisposable
                 _registered = true;
             }
 
-            UpdateMetrics();
-            var width = _width;
-            var height = OuterHeight;
-
-            _activeInstance = this;
-            _hwnd = CreateWindowExW(
-                WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE,
-                ClassName, "GameLocker Monitor", WS_POPUP,
-                0, 0, width, height, IntPtr.Zero, IntPtr.Zero, _instance, IntPtr.Zero);
-            if (_hwnd == IntPtr.Zero)
-            {
-                if (ReferenceEquals(_activeInstance, this)) _activeInstance = null;
-                return false;
-            }
-
-            CreateFonts();
+            int width, height;
             lock (_renderGate)
             {
-                AdjustDynamicWidths(force: true);
-                FitToWorkArea();
+                UpdateMetricsLocked();
+                width = _width;
+                height = OuterHeight;
             }
-            PlaceWindow();
+
+            _creatingInstance = this;
+            try
+            {
+                _hwnd = CreateWindowExW(
+                    WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE,
+                    ClassName, "GameLocker Monitor", WS_POPUP,
+                    0, 0, width, height, IntPtr.Zero, IntPtr.Zero, _instance, IntPtr.Zero);
+                if (_hwnd != IntPtr.Zero)
+                    ActiveWindows[_hwnd] = this;
+            }
+            finally
+            {
+                _creatingInstance = null;
+            }
+            if (_hwnd == IntPtr.Zero) return false;
+
+            lock (_renderGate)
+            {
+                CreateFontsUnlocked();
+                AdjustDynamicWidths(force: true);
+                FitToWorkArea(allowGrow: false);
+                if (_hasCustomPosition) CaptureCustomAnchorLocked(_customX, _customY);
+                PlaceWindowLocked();
+            }
             _sizeAllCursor = LoadCursorW(IntPtr.Zero, new IntPtr(IDC_SIZEALL));
-            SetTimer(_hwnd, new IntPtr(InteractionTimerId), InteractionTimerMs, IntPtr.Zero);
+            UpdateInteractionTimer();
             AttachTouchHook();
             return true;
         }
@@ -273,29 +316,88 @@ internal sealed class MonitorOverlayWindow : IDisposable
     public void ApplySettings(MonitorPosition position, double userScale, MonitorMetric metrics, MonitorColorTheme color, bool alwaysOn,
         MonitorLayout layout = MonitorLayout.Horizontal)
     {
-        _position = position;
-        _layout = layout;
-        _userScale = Math.Clamp(userScale, 0.6, 1.8);
-        _metrics = metrics == MonitorMetric.None ? MonitorMetric.All : metrics;
-        _color = color;
-        _alwaysOn = alwaysOn;
+        lock (_renderGate)
+        {
+            _position = position;
+            _layout = layout;
+            _userScale = Math.Clamp(userScale, 0.6, 1.8);
+            _metrics = metrics == MonitorMetric.None ? MonitorMetric.All : metrics;
+            _color = color;
+            _alwaysOn = alwaysOn;
+        }
+        if (_hwnd == IntPtr.Zero) return;
+        if (Environment.CurrentManagedThreadId != _windowThreadId)
+        {
+            lock (_refreshGate)
+            {
+                if (_hwnd == IntPtr.Zero) return;
+                _pendingSettingsRelayout = true;
+                if (!_refreshPosted)
+                    _refreshPosted = PostMessageW(_hwnd, WM_APP_REFRESH, IntPtr.Zero, IntPtr.Zero);
+            }
+            return;
+        }
+        ApplySettingsRelayoutOnWindowThread();
+    }
+
+    private void ApplySettingsRelayoutOnWindowThread()
+    {
         if (_hwnd == IntPtr.Zero) return;
         try
         {
-            UpdateMetrics();
-            CreateFonts();
             lock (_renderGate)
             {
+                UpdateMetricsLocked();
+                CreateFontsUnlocked();
                 AdjustDynamicWidths(force: true);
-                FitToWorkArea();
+                FitToWorkArea(allowGrow: false);
+                PlaceWindowLocked();
             }
-            PlaceWindow();
+            UpdateInteractionTimer();
         }
         catch { }
     }
 
-    /// <summary>推送新数据并重绘（可从任意线程调用）</summary>
-    public void Update(MonitorSnapshot snapshot)
+    // 采样线程不能持绘制锁同步调整窗口。界面的交互定时器也需要这把锁。
+    // 界面繁忙时只保留最新数据和显隐状态，不积压逐帧重绘。
+    public void Update(MonitorSnapshot snapshot) => PostRefresh(snapshot, null);
+
+    private void PostRefresh(MonitorSnapshot? snapshot, bool? foreground)
+    {
+        lock (_refreshGate)
+        {
+            if (_hwnd == IntPtr.Zero) return;
+            if (snapshot != null) _pendingSnapshot = snapshot;
+            if (foreground.HasValue) _pendingForeground = foreground;
+            if (!_refreshPosted)
+                _refreshPosted = PostMessageW(_hwnd, WM_APP_REFRESH, IntPtr.Zero, IntPtr.Zero);
+        }
+    }
+
+    private void ProcessRefresh()
+    {
+        MonitorSnapshot? snapshot;
+        bool? foreground;
+        bool relayout;
+        lock (_refreshGate)
+        {
+            _refreshPosted = false;
+            snapshot = _pendingSnapshot;
+            foreground = _pendingForeground;
+            relayout = _pendingSettingsRelayout;
+            _pendingSnapshot = null;
+            _pendingForeground = null;
+            _pendingSettingsRelayout = false;
+        }
+        if (relayout) ApplySettingsRelayoutOnWindowThread();
+        if (foreground.HasValue) ApplyVisibility(foreground.Value);
+        if (snapshot == null) return;
+        RenderSnapshot(snapshot);
+        // 全屏切换可能使悬浮条失去置顶状态，随每秒采样在窗口线程恢复。
+        ReassertTopmost();
+    }
+
+    private void RenderSnapshot(MonitorSnapshot snapshot)
     {
         try
         {
@@ -303,10 +405,16 @@ internal sealed class MonitorOverlayWindow : IDisposable
             {
                 _snapshot = snapshot;
                 if (_hwnd == IntPtr.Zero || !_visible) return;
+                var displayChanged = EnsureDisplayMetricsLocked();
+                if (displayChanged)
+                {
+                    PlaceWindowLocked();
+                    return;
+                }
                 if (AdjustDynamicWidths(force: false))
                 {
-                    FitToWorkArea();
-                    PlaceWindow();
+                    FitToWorkArea(allowGrow: false);
+                    PlaceWindowLocked();
                 }
                 else
                 {
@@ -324,7 +432,20 @@ internal sealed class MonitorOverlayWindow : IDisposable
     /// </summary>
     public void SetForeground(bool appForeground, bool fullscreenVisible)
     {
-        var shouldShow = _alwaysOn || appForeground || fullscreenVisible || _dragMode;
+        var foreground = appForeground || fullscreenVisible;
+        if (Environment.CurrentManagedThreadId != _windowThreadId)
+        {
+            PostRefresh(null, foreground);
+            return;
+        }
+        // 初始化或手动修改设置时立即生效，覆盖尚未处理的旧显隐请求。
+        lock (_refreshGate) _pendingForeground = null;
+        ApplyVisibility(foreground);
+    }
+
+    private void ApplyVisibility(bool foreground)
+    {
+        var shouldShow = _alwaysOn || foreground || _dragMode;
         if (_hwnd == IntPtr.Zero || shouldShow == _visible) return;
         _visible = shouldShow;
         try
@@ -334,18 +455,46 @@ internal sealed class MonitorOverlayWindow : IDisposable
             {
                 lock (_renderGate)
                 {
-                    AdjustDynamicWidths(force: true);
-                    FitToWorkArea();
-                    PlaceWindow();
+                    if (!EnsureDisplayMetricsLocked())
+                    {
+                        AdjustDynamicWidths(force: true);
+                        FitToWorkArea(allowGrow: true);
+                    }
+                    PlaceWindowLocked();
                 }
                 ReassertTopmost();
             }
+            UpdateInteractionTimer();
+        }
+        catch { }
+    }
+
+    /// <summary>按状态动态调整交互定时器频率：隐藏时停用（0Hz），空闲时 100ms，长按蓄力或拖动时 16ms。</summary>
+    private void UpdateInteractionTimer()
+    {
+        var hwnd = _hwnd;
+        if (hwnd == IntPtr.Zero) return;
+        uint desired = (!_visible && !_dragMode)
+            ? 0u
+            : (_holdTracking || _dragMode) ? InteractionTimerActiveMs : InteractionTimerIdleMs;
+        if (desired == _interactionTimerInterval) return;
+        try
+        {
+            if (desired == 0)
+            {
+                KillTimer(hwnd, new IntPtr(InteractionTimerId));
+            }
+            else
+            {
+                SetTimer(hwnd, new IntPtr(InteractionTimerId), desired, IntPtr.Zero);
+            }
+            _interactionTimerInterval = desired;
         }
         catch { }
     }
 
     /// <summary>重新置顶并保持位置（全屏游戏切前后窗口可能被 DWM 降级到普通层）</summary>
-    public void ReassertTopmost()
+    private void ReassertTopmost()
     {
         if (_hwnd == IntPtr.Zero || !_visible) return;
         try
@@ -358,17 +507,28 @@ internal sealed class MonitorOverlayWindow : IDisposable
     public void Dispose()
     {
         DetachTouchHook();
-        if (_hwnd != IntPtr.Zero)
+        var hwnd = _hwnd;
+        if (hwnd != IntPtr.Zero)
         {
             if (_dragMode)
                 ExitDragMode(save: true, redraw: false);
-            try { KillTimer(_hwnd, new IntPtr(InteractionTimerId)); } catch { }
-            try { DestroyWindow(_hwnd); } catch { }
+            try { KillTimer(hwnd, new IntPtr(InteractionTimerId)); } catch { }
+            _interactionTimerInterval = 0;
+            ActiveWindows.TryRemove(hwnd, out _);
+            try { DestroyWindow(hwnd); } catch { }
             _hwnd = IntPtr.Zero;
         }
-        if (ReferenceEquals(_activeInstance, this)) _activeInstance = null;
+        lock (_refreshGate)
+        {
+            _refreshPosted = false;
+            _pendingSettingsRelayout = false;
+            _pendingForeground = null;
+            _pendingSnapshot = null;
+        }
         lock (_renderGate)
         {
+            DisposeSurfaceLocked();
+            DisposeMeasureResourcesLocked();
             DeleteFonts();
         }
     }
@@ -571,16 +731,31 @@ internal sealed class MonitorOverlayWindow : IDisposable
         return false;
     }
 
+    private void EnsureMeasureResourcesLocked()
+    {
+        if (_measureGraphics is not null && _measureFormat is not null) return;
+        _measureBitmap ??= new Bitmap(1, 1, PixelFormat.Format32bppPArgb);
+        _measureGraphics ??= Graphics.FromImage(_measureBitmap);
+        _measureGraphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        _measureFormat ??= CreateMeasureFormat();
+    }
+
+    private void DisposeMeasureResourcesLocked()
+    {
+        _measureFormat?.Dispose(); _measureFormat = null;
+        _measureGraphics?.Dispose(); _measureGraphics = null;
+        _measureBitmap?.Dispose(); _measureBitmap = null;
+    }
+
     /// <summary>按实际文字重新计算各指标块尺寸；变化时返回 true（调用方负责重设位置与重绘）</summary>
     private bool AdjustDynamicWidths(bool force = false)
     {
         if (_layout == MonitorLayout.Vertical)
             return AdjustVerticalSize(force);
 
-        using var measureBmp = new Bitmap(1, 1, PixelFormat.Format32bppArgb);
-        using var g = Graphics.FromImage(measureBmp);
-        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        using var fmt = CreateMeasureFormat();
+        EnsureMeasureResourcesLocked();
+        var g = _measureGraphics!;
+        var fmt = _measureFormat!;
 
         var changed = false;
         changed |= UpdateWidthWithHysteresis(ref _fpsWidth, MeasureFpsWidth(g, fmt), force);
@@ -676,17 +851,53 @@ internal sealed class MonitorOverlayWindow : IDisposable
     }
 
     /// <summary>
+    /// 按屏幕物理比例计算基准缩放：以 1920×1080 为 1.0 基准，按 min(W/1920, H/1080) 等比归一化，
+    /// 保证在 2560×1600 ↔ 1920×1200 ↔ 1280×800 / 1080p ↔ 720p ↔ 4K 等任意分辨率切换时，
+    /// 悬浮条占据屏幕的视觉比例始终一致，不再忽大忽小。
+    /// </summary>
+    internal static double ComputeBaseScale(int screenWidth, int screenHeight, double userScale)
+    {
+        var clampedUser = Math.Clamp(double.IsFinite(userScale) ? userScale : 1.0, 0.6, 1.8);
+        var refScale = screenWidth > 0 && screenHeight > 0
+            ? Math.Min(screenWidth / 1920.0, screenHeight / 1080.0)
+            : 1.0;
+        return Math.Clamp(Math.Clamp(refScale, 0.45, 3.0) * clampedUser, 0.45, 3.2);
+    }
+
+    /// <summary>
     /// 按工作区尺寸兜底：文字很长、勾选项目很多或大字号时整体等比缩小一次，
     /// 保证横条与竖栏都始终完整落在屏幕内，不会被裁掉一截。
+    /// 分辨率变大或内容明显变窄时会先恢复到基准比例 _baseScale，避免长期单向越缩越小。
     /// </summary>
-    private void FitToWorkArea()
+    private void FitToWorkArea(bool allowGrow = false)
     {
         var workW = _work.Right - _work.Left;
         var workH = _work.Bottom - _work.Top;
+        if (workW <= 0 || workH <= 0) return;
+
         var margin = Math.Max(4, Scaled(10));
         var vMargin = Math.Max(4, Scaled(6));
         var availW = workW - margin * 2;
         var availH = workH - vMargin * 2;
+
+        // 若此前因小屏/长文字临时缩小过，当屏幕恢复或内容显著变窄时先回到基准缩放再测一次
+        var shouldRestore = _scale < _baseScale - 0.005
+            && (allowGrow
+                || (_layout == MonitorLayout.Horizontal && availW > 0 && _width < availW * 0.82)
+                || (_layout == MonitorLayout.Vertical && availW > 0 && availH > 0 && _width < availW * 0.85 && _height < availH * 0.85));
+        if (shouldRestore)
+        {
+            _scale = _baseScale;
+            CreateFontsUnlocked();
+            if (_layout == MonitorLayout.Vertical)
+                AdjustVerticalSize(force: true);
+            else
+                ResetHorizontalWidthsForScaleLocked();
+            margin = Math.Max(4, Scaled(10));
+            vMargin = Math.Max(4, Scaled(6));
+            availW = workW - margin * 2;
+            availH = workH - vMargin * 2;
+        }
 
         if (_layout == MonitorLayout.Vertical)
         {
@@ -694,7 +905,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
             var factorH = availH > 0 && _height > availH ? (double)availH / _height : 1.0;
             var factor = Math.Min(factorW, factorH);
             if (factor >= 0.999) return;
-            _scale = Math.Max(0.45, _scale * factor);
+            _scale = Math.Max(0.42, _scale * factor);
             CreateFontsUnlocked();
             AdjustVerticalSize(force: true);
             return;
@@ -704,8 +915,13 @@ internal sealed class MonitorOverlayWindow : IDisposable
         var hFactor = (double)availW / _width;
         if (hFactor >= 0.999) return;
 
-        _scale = Math.Max(0.45, _scale * hFactor);
+        _scale = Math.Max(0.42, _scale * hFactor);
         CreateFontsUnlocked();
+        ResetHorizontalWidthsForScaleLocked();
+    }
+
+    private void ResetHorizontalWidthsForScaleLocked()
+    {
         _batteryWidth = Has(MonitorMetric.Battery) || Has(MonitorMetric.BatteryPercent) ? Scaled(ChipBattery) : 0;
         _fpsWidth = ShowFpsBlock() ? Scaled(ChipFps) : 0;
         _cpuWidth = HasVerticalCpuSection() ? Scaled(ChipCpu) : 0;
@@ -720,22 +936,30 @@ internal sealed class MonitorOverlayWindow : IDisposable
     private int Scaled(int v) => Math.Max(1, (int)Math.Round(v * _scale));
     private float ScaledF(float v) => Math.Max(0.5f, (float)(v * _scale));
 
-    /// <summary>获取完整主屏幕边界（包含任务栏区域），用于默认摆放与宽度兜底。</summary>
-    private static RECT GetScreenBounds() =>
-        new() { Left = 0, Top = 0, Right = GetSystemMetrics(0), Bottom = GetSystemMetrics(1) };
+    /// <summary>获取完整主屏幕边界（包含任务栏区域）；模式切换瞬态返回 0×0 时沿用上次有效值。</summary>
+    private RECT GetScreenBoundsSafe()
+    {
+        var w = GetSystemMetrics(0);
+        var h = GetSystemMetrics(1);
+        if (w > 0 && h > 0)
+            return new RECT { Left = 0, Top = 0, Right = w, Bottom = h };
+        if (_lastScreenW > 0 && _lastScreenH > 0)
+            return new RECT { Left = 0, Top = 0, Right = _lastScreenW, Bottom = _lastScreenH };
+        return new RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1080 };
+    }
 
     /// <summary>获取完整虚拟屏幕边界（支持多显示器自由拖动，单屏时与主屏一致）。</summary>
-    private static RECT GetVirtualScreenBounds()
+    private RECT GetVirtualScreenBounds()
     {
         var w = GetSystemMetrics(SM_CXVIRTUALSCREEN);
         var h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-        if (w <= 0 || h <= 0) return GetScreenBounds();
+        if (w <= 0 || h <= 0) return GetScreenBoundsSafe();
         var left = GetSystemMetrics(SM_XVIRTUALSCREEN);
         var top = GetSystemMetrics(SM_YVIRTUALSCREEN);
         return new RECT { Left = left, Top = top, Right = left + w, Bottom = top + h };
     }
 
-    private static (int X, int Y) ClampToBounds(int x, int y, int width, int height)
+    private (int X, int Y) ClampToBounds(int x, int y, int width, int height)
     {
         var bounds = GetVirtualScreenBounds();
         var maxX = Math.Max(bounds.Left, bounds.Right - width);
@@ -743,53 +967,94 @@ internal sealed class MonitorOverlayWindow : IDisposable
         return (Math.Clamp(x, bounds.Left, maxX), Math.Clamp(y, bounds.Top, maxY));
     }
 
-    /// <summary>摆放悬浮条：若已有用户拖动保存的坐标则恢复并钳制在屏幕内，否则按默认位置摆放。</summary>
-    private void PlaceWindow()
+    /// <summary>记录当前自定义位置对应的屏幕基准与相对比例，切换分辨率时按比例映射而不覆盖桌面保存坐标。</summary>
+    private void CaptureCustomAnchorLocked(int x, int y)
     {
-        lock (_renderGate)
+        var bounds = GetVirtualScreenBounds();
+        var bw = bounds.Right - bounds.Left;
+        var bh = bounds.Bottom - bounds.Top;
+        if (bw <= 0 || bh <= 0) return;
+        _customAnchorW = bw;
+        _customAnchorH = bh;
+        var maxX = Math.Max(1, bw - _width);
+        var maxY = Math.Max(1, bh - OuterHeight);
+        _customRelX = Math.Clamp((double)(x - bounds.Left) / maxX, 0.0, 1.0);
+        _customRelY = Math.Clamp((double)(y - bounds.Top) / maxY, 0.0, 1.0);
+        _hasCustomRelative = true;
+    }
+
+    /// <summary>检测主屏分辨率变化（涵盖游戏全屏切换不触发 WM_DISPLAYCHANGE 的情况），必要时重建缩放与字体。</summary>
+    private bool EnsureDisplayMetricsLocked()
+    {
+        var bounds = GetScreenBoundsSafe();
+        var w = bounds.Right - bounds.Left;
+        var h = bounds.Bottom - bounds.Top;
+        if (w == _lastScreenW && h == _lastScreenH) return false;
+        UpdateMetricsLocked(bounds);
+        CreateFontsUnlocked();
+        AdjustDynamicWidths(force: true);
+        FitToWorkArea(allowGrow: false);
+        return true;
+    }
+
+    /// <summary>摆放悬浮条（调用方已持有 _renderGate）。</summary>
+    private void PlaceWindowLocked()
+    {
+        if (_hwnd == IntPtr.Zero) return;
+        EnsureDisplayMetricsLocked();
+        AdjustDynamicWidths(force: false);
+        FitToWorkArea(allowGrow: false);
+        var h = OuterHeight;
+        int x, y;
+        if (_hasCustomPosition)
         {
-            _work = GetScreenBounds();
-            AdjustDynamicWidths(force: false);
-            FitToWorkArea();
-            var h = OuterHeight;
-            int x, y;
-            if (_hasCustomPosition)
+            var vBounds = GetVirtualScreenBounds();
+            var vw = vBounds.Right - vBounds.Left;
+            var vh = vBounds.Bottom - vBounds.Top;
+            if (_hasCustomRelative && (_customAnchorW != vw || _customAnchorH != vh))
+            {
+                // 分辨率临时改变时按相对位置等比映射，保留原桌面 _customX/_customY，退出游戏后精确复原
+                var mappedX = vBounds.Left + (int)Math.Round(_customRelX * Math.Max(0, vw - _width));
+                var mappedY = vBounds.Top + (int)Math.Round(_customRelY * Math.Max(0, vh - h));
+                (x, y) = ClampToBounds(mappedX, mappedY, _width, h);
+            }
+            else
             {
                 (x, y) = ClampToBounds(_customX, _customY, _width, h);
                 _customX = x;
                 _customY = y;
+                CaptureCustomAnchorLocked(x, y);
             }
-            else
-            {
-                var workW = _work.Right - _work.Left;
-                var margin = Math.Max(4, Scaled(8));
-                var vMargin = Math.Max(1, Scaled(2));
-                x = _position switch
-                {
-                    MonitorPosition.TopLeft or MonitorPosition.BottomLeft => _work.Left + margin,
-                    MonitorPosition.TopRight or MonitorPosition.BottomRight => _work.Right - _width - margin,
-                    _ => _work.Left + (workW - _width) / 2
-                };
-                y = _position is MonitorPosition.BottomLeft or MonitorPosition.BottomCenter or MonitorPosition.BottomRight
-                    ? _work.Bottom - h - vMargin
-                    : _work.Top + vMargin;
-            }
-            _x = x;
-            _y = y;
-            SetWindowPos(_hwnd, new IntPtr(-1), x, y, _width, h, SWP_NOACTIVATE);
-            RenderLayeredCore();
         }
+        else
+        {
+            var workW = _work.Right - _work.Left;
+            var margin = Math.Max(4, Scaled(8));
+            var vMargin = Math.Max(1, Scaled(2));
+            x = _position switch
+            {
+                MonitorPosition.TopLeft or MonitorPosition.BottomLeft => _work.Left + margin,
+                MonitorPosition.TopRight or MonitorPosition.BottomRight => _work.Right - _width - margin,
+                _ => _work.Left + (workW - _width) / 2
+            };
+            y = _position is MonitorPosition.BottomLeft or MonitorPosition.BottomCenter or MonitorPosition.BottomRight
+                ? _work.Bottom - h - vMargin
+                : _work.Top + vMargin;
+        }
+        _x = x;
+        _y = y;
+        SetWindowPos(_hwnd, new IntPtr(-1), x, y, _width, h, SWP_NOACTIVATE);
+        RenderLayeredCore();
     }
 
-    /// <summary>
-    /// 只按用户设定的百分比缩放（1.0 = 100%），不随屏幕分辨率 / DPI 自动变化，
-    /// 保证同一比例在不同分辨率下显示一致；仅当悬浮条总尺寸超出屏幕时由
-    /// <see cref="FitToWorkArea"/> 兜底等比缩小。
-    /// </summary>
-    private void UpdateMetrics()
+    private void UpdateMetricsLocked(RECT? overrideBounds = null)
     {
-        _work = GetScreenBounds();
-        _scale = Math.Clamp(_userScale, 0.7, 2.0);
+        var bounds = overrideBounds ?? GetScreenBoundsSafe();
+        _work = bounds;
+        _lastScreenW = bounds.Right - bounds.Left;
+        _lastScreenH = bounds.Bottom - bounds.Top;
+        _baseScale = ComputeBaseScale(_lastScreenW, _lastScreenH, _userScale);
+        _scale = _baseScale;
         if (_layout == MonitorLayout.Vertical)
         {
             _width = Scaled(VerticalCardWidth) + Scaled(FramePad) * 2;
@@ -852,63 +1117,16 @@ internal sealed class MonitorOverlayWindow : IDisposable
         if (hdc != IntPtr.Zero) EndPaint(_hwnd, ref ps);
     }
 
-    /// <summary>
-    /// 使用 GDI+ 绘制抗锯齿圆角暗玻底板、渐隐分隔线、柔光帧曲线与高对比对齐指标，
-    /// 再将像素预乘 alpha 写入 32 位 DIB 并通过 UpdateLayeredWindow 提交。
-    /// </summary>
-    private void RenderLayeredCore()
+    private bool EnsureSurfaceLocked(int w, int h, IntPtr screenDc)
     {
-        var w = _width;
-        var h = OuterHeight;
-        if (w <= 0 || h <= 0 || _hwnd == IntPtr.Zero) return;
-        if (_fontLabel is null) CreateFontsUnlocked();
+        if (_surfaceW == w && _surfaceH == h && _surfaceGraphics is not null && _surfaceMemDc != IntPtr.Zero)
+            return true;
 
-        using var plate = new Bitmap(w, h, PixelFormat.Format32bppArgb);
-        using (var g = Graphics.FromImage(plate))
-        {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            g.Clear(Color.Transparent);
+        DisposeSurfaceLocked();
 
-            if (_layout == MonitorLayout.Vertical)
-                DrawVerticalOverlay(g, w, h);
-            else if (TotalWidth() > Scaled(FramePad * 2 + PadH * 2))
-                DrawOverlay(g, w, h);
-        }
+        var mem = CreateCompatibleDC(screenDc);
+        if (mem == IntPtr.Zero) return false;
 
-        var count = w * h;
-        var pixels = new int[count];
-        var data = plate.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-        try
-        {
-            Marshal.Copy(data.Scan0, pixels, 0, count);
-        }
-        finally
-        {
-            plate.UnlockBits(data);
-        }
-
-        // 预乘 alpha（UpdateLayeredWindow ULW_ALPHA 要求）
-        for (var i = 0; i < count; i++)
-        {
-            var p = pixels[i];
-            var a = (p >> 24) & 0xFF;
-            if (a == 0)
-            {
-                pixels[i] = 0;
-                continue;
-            }
-            if (a == 255) continue;
-            var r = ((p >> 16) & 0xFF) * a / 255;
-            var gg = ((p >> 8) & 0xFF) * a / 255;
-            var b = (p & 0xFF) * a / 255;
-            pixels[i] = (a << 24) | (r << 16) | (gg << 8) | b;
-        }
-
-        var screen = GetDC(IntPtr.Zero);
-        var mem = CreateCompatibleDC(screen);
         var bmi = new BITMAPINFO
         {
             bmiHeader = new BITMAPINFOHEADER
@@ -919,35 +1137,102 @@ internal sealed class MonitorOverlayWindow : IDisposable
                 biPlanes = 1,
                 biBitCount = 32,
                 biCompression = 0,
-                biSizeImage = (uint)(count * 4)
+                biSizeImage = (uint)(w * h * 4)
             }
         };
-        var bits = IntPtr.Zero;
-        var dib = mem != IntPtr.Zero ? CreateDIBSection(mem, ref bmi, 0, out bits, IntPtr.Zero, 0) : IntPtr.Zero;
+        var dib = CreateDIBSection(mem, ref bmi, 0, out var bits, IntPtr.Zero, 0);
         if (dib == IntPtr.Zero || bits == IntPtr.Zero)
         {
             if (dib != IntPtr.Zero) DeleteObject(dib);
-            if (mem != IntPtr.Zero) DeleteDC(mem);
-            if (screen != IntPtr.Zero) ReleaseDC(IntPtr.Zero, screen);
-            return;
+            DeleteDC(mem);
+            return false;
         }
 
+        var oldBmp = SelectObject(mem, dib);
         try
         {
-            var oldBmp = SelectObject(mem, dib);
-            Marshal.Copy(pixels, 0, bits, count);
+            // 直接在 32bpp 预乘 DIB 内存上创建 GDI+ Bitmap，零托管 int[] 分配、零像素拷贝、零手工预乘循环
+            var bmp = new Bitmap(w, h, w * 4, PixelFormat.Format32bppPArgb, bits);
+            var g = Graphics.FromImage(bmp);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            g.CompositingMode = CompositingMode.SourceOver;
+
+            _surfaceMemDc = mem;
+            _surfaceDib = dib;
+            _surfaceOldBmp = oldBmp;
+            _surfaceBits = bits;
+            _surfaceBitmap = bmp;
+            _surfaceGraphics = g;
+            _surfaceW = w;
+            _surfaceH = h;
+            return true;
+        }
+        catch
+        {
+            SelectObject(mem, oldBmp);
+            DeleteObject(dib);
+            DeleteDC(mem);
+            return false;
+        }
+    }
+
+    private void DisposeSurfaceLocked()
+    {
+        _surfaceGraphics?.Dispose(); _surfaceGraphics = null;
+        _surfaceBitmap?.Dispose(); _surfaceBitmap = null;
+        if (_surfaceMemDc != IntPtr.Zero)
+        {
+            if (_surfaceOldBmp != IntPtr.Zero) SelectObject(_surfaceMemDc, _surfaceOldBmp);
+            if (_surfaceDib != IntPtr.Zero) DeleteObject(_surfaceDib);
+            DeleteDC(_surfaceMemDc);
+        }
+        _surfaceMemDc = IntPtr.Zero;
+        _surfaceDib = IntPtr.Zero;
+        _surfaceOldBmp = IntPtr.Zero;
+        _surfaceBits = IntPtr.Zero;
+        _surfaceW = 0;
+        _surfaceH = 0;
+    }
+
+    /// <summary>
+    /// 使用复用 32bpp 预乘 DIB + GDI+ 绘制抗锯齿圆角暗玻底板、渐隐分隔线、柔光帧曲线与高对比对齐指标，
+    /// 再直接通过 UpdateLayeredWindow 提交（零每帧位图/数组分配与像素预乘拷贝）。
+    /// </summary>
+    private void RenderLayeredCore()
+    {
+        var w = Math.Clamp(_width, 0, 8192);
+        var h = Math.Clamp(OuterHeight, 0, 8192);
+        if (w <= 4 || h <= 4 || _hwnd == IntPtr.Zero) return;
+        if (_fontLabel is null) CreateFontsUnlocked();
+
+        var screen = GetDC(IntPtr.Zero);
+        if (screen == IntPtr.Zero) return;
+        try
+        {
+            if (!EnsureSurfaceLocked(w, h, screen)) return;
+            var g = _surfaceGraphics!;
+            g.ResetClip();
+            g.Clear(Color.Transparent);
+
+            if (_layout == MonitorLayout.Vertical)
+                DrawVerticalOverlay(g, w, h);
+            else if (TotalWidth() > Scaled(FramePad * 2 + PadH * 2))
+                DrawOverlay(g, w, h);
+
+            g.Flush(FlushIntention.Sync);
+
             var dst = new POINT { X = _x, Y = _y };
             var src = new POINT();
             var size = new SIZE { CX = w, CY = h };
             var blend = new BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = 255, AlphaFormat = 1 };
-            UpdateLayeredWindow(_hwnd, screen, ref dst, ref size, mem, ref src, 0, ref blend, 2 /*ULW_ALPHA*/);
-            SelectObject(mem, oldBmp);
+            UpdateLayeredWindow(_hwnd, screen, ref dst, ref size, _surfaceMemDc, ref src, 0, ref blend, 2 /*ULW_ALPHA*/);
         }
         finally
         {
-            DeleteObject(dib);
-            DeleteDC(mem);
-            if (screen != IntPtr.Zero) ReleaseDC(IntPtr.Zero, screen);
+            ReleaseDC(IntPtr.Zero, screen);
         }
     }
 
@@ -1173,6 +1458,11 @@ internal sealed class MonitorOverlayWindow : IDisposable
 
     private void DrawThemedShellBackground(Graphics g, RectangleF body, float radius, MonitorThemeSpec t, bool vertical, out GraphicsPath bodyPath)
     {
+        if (body.Width < 2f || body.Height < 2f)
+        {
+            bodyPath = new GraphicsPath();
+            return;
+        }
         // 1. 外投影（极简透明态轻柔投影，亮色白瓷柔和环境阴影，深色主题双层立体阴影）
         if (!t.IsMinimal)
         {
@@ -1436,7 +1726,8 @@ internal sealed class MonitorOverlayWindow : IDisposable
         DrawThemedShellDecorations(g, body, radius, t, vertical: false);
 
         // 3. 模块化内容区
-        using var fmt = CreateMeasureFormat();
+        EnsureMeasureResourcesLocked();
+        var fmt = _measureFormat!;
         var cardTop = body.Top + ScaledF(t.DrawRacingStripe ? 5.5f : 4.5f);
         var cardH = Math.Max(16f, body.Height - ScaledF(t.DrawRacingStripe ? 9.5f : 9f));
         var gap = Scaled(ModuleGap);
@@ -1634,7 +1925,8 @@ internal sealed class MonitorOverlayWindow : IDisposable
 
         DrawThemedShellDecorations(g, body, radius, t, vertical: true);
 
-        using var fmt = CreateMeasureFormat();
+        EnsureMeasureResourcesLocked();
+        var fmt = _measureFormat!;
         var innerX = body.Left + ScaledF(VerticalPadX);
         var innerW = Math.Max(20f, body.Width - ScaledF(VerticalPadX) * 2f);
         var curY = body.Top + ScaledF(VerticalPadY);
@@ -2292,6 +2584,11 @@ internal sealed class MonitorOverlayWindow : IDisposable
 
     private void DrawHorizontalModuleShell(Graphics g, RectangleF card, Color accent, bool tintedHero, double? bottomLoadPercent, out GraphicsState clipState)
     {
+        if (card.Width < 2f || card.Height < 2f)
+        {
+            clipState = g.Save();
+            return;
+        }
         var t = Theme;
         var r = ScaledF(t.InnerRadius);
         using var path = CreateShapePath(card, t.ShellShape, r);
@@ -3285,6 +3582,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
                             _holdStartTick = now;
                             _holdStartPt = pt;
                             _holdProgress = 0f;
+                            UpdateInteractionTimer();
                         }
                     }
                     else
@@ -3312,6 +3610,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
                         {
                             _holdTracking = false;
                             _holdFromTouch = false;
+                            UpdateInteractionTimer();
                             if (_holdProgress > 0f)
                             {
                                 _holdProgress = 0f;
@@ -3330,6 +3629,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
                     {
                         _holdTracking = false;
                         _holdFromTouch = false;
+                        UpdateInteractionTimer();
                         if (_holdProgress > 0f)
                         {
                             _holdProgress = 0f;
@@ -3394,8 +3694,10 @@ internal sealed class MonitorOverlayWindow : IDisposable
             _hasCustomPosition = true;
             _customX = _x;
             _customY = _y;
+            CaptureCustomAnchorLocked(_x, _y);
         }
 
+        UpdateInteractionTimer();
         SetClickThrough(false);
         if (!fromTouch && _sizeAllCursor != IntPtr.Zero) SetCursor(_sizeAllCursor);
 
@@ -3438,6 +3740,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
             _hasCustomPosition = true;
             _customX = nx;
             _customY = ny;
+            CaptureCustomAnchorLocked(nx, ny);
         }
         _lastDragActivityTick = now;
         if (moved && _hwnd != IntPtr.Zero)
@@ -3481,6 +3784,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
             ReleaseCapture();
 
         SetClickThrough(true);
+        UpdateInteractionTimer();
 
         int saveX, saveY;
         bool hasPos;
@@ -3534,6 +3838,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
                 {
                     _holdTracking = false;
                     _holdFromTouch = false;
+                    UpdateInteractionTimer();
                     if (_holdProgress > 0f)
                     {
                         _holdProgress = 0f;
@@ -3574,6 +3879,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
                     _holdStartTick = now;
                     _holdStartPt = pt;
                     _holdProgress = 0f;
+                    UpdateInteractionTimer();
                 }
                 return;
             }
@@ -3583,6 +3889,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
                 || Math.Abs(pt.Y - _holdStartPt.Y) > LongPressMoveSlop)
             {
                 _holdTracking = false;
+                UpdateInteractionTimer();
                 if (_holdProgress > 0f)
                 {
                     _holdProgress = 0f;
@@ -3715,9 +4022,18 @@ internal sealed class MonitorOverlayWindow : IDisposable
 
     private static IntPtr StaticWndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
-        var inst = _activeInstance;
-        if (inst is not null && (inst._hwnd == hwnd || inst._hwnd == IntPtr.Zero))
-            return inst.WndProc(hwnd, msg, wParam, lParam);
+        try
+        {
+            if (ActiveWindows.TryGetValue(hwnd, out var inst))
+                return inst.WndProc(hwnd, msg, wParam, lParam);
+            var creating = _creatingInstance;
+            if (creating is not null)
+                return creating.WndProc(hwnd, msg, wParam, lParam);
+        }
+        catch (Exception ex)
+        {
+            try { DebugLog.Write($"[监控浮层] WndProc 异常 msg=0x{msg:X}: {ex.Message}"); } catch { }
+        }
         return DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 
@@ -3725,6 +4041,9 @@ internal sealed class MonitorOverlayWindow : IDisposable
     {
         switch (msg)
         {
+            case WM_APP_REFRESH:
+                ProcessRefresh();
+                return IntPtr.Zero;
             case WM_APP_TOUCH:
                 DrainTouchEvents();
                 return IntPtr.Zero;
@@ -3783,15 +4102,16 @@ internal sealed class MonitorOverlayWindow : IDisposable
                 if (_isDragging && !_dragFromTouch)
                     FinishActiveDrag(Environment.TickCount64);
                 return IntPtr.Zero;
+            case WM_DISPLAYCHANGE:
             case WM_DPICHANGED:
-                UpdateMetrics();
-                CreateFonts();
                 lock (_renderGate)
                 {
+                    UpdateMetricsLocked();
+                    CreateFontsUnlocked();
                     AdjustDynamicWidths(force: true);
-                    FitToWorkArea();
+                    FitToWorkArea(allowGrow: false);
+                    PlaceWindowLocked();
                 }
-                PlaceWindow();
                 return IntPtr.Zero;
         }
         return DefWindowProcW(hwnd, msg, wParam, lParam);

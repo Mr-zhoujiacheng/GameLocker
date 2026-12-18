@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Management;
@@ -138,7 +139,8 @@ public static class MonitorService
     private static bool _gpuSensorsAligned;
     private static double _cpuPower = double.NaN;
     private static MonitorPowerMeters? _apuMeters;
-    private static double _cpuMhzFallback;
+    private static double _cpuMhzFallback = double.NaN;
+    private static long _cpuMhzWmiTick;
     private static double _acpiCpuTemp = double.NaN;
     private static long _acpiCpuTempTick;
     /// <summary>面板拉起提权助手的下一次允许时间（助手退出/监控关闭后可自动重拉，避免一次失败后永久不采集）</summary>
@@ -449,31 +451,42 @@ public static class MonitorService
         return double.IsFinite(_helperCpuTemp);
     }
 
-    /// <summary>ACPI 热区温度（℃）：无管理员权限时 CPU 温度的兜底来源，缓存 3 秒</summary>
+    /// <summary>ACPI 热区温度（℃）：无管理员权限时 CPU 温度的兜底来源；优先走 PDH 零 WMI，缓存 2 秒</summary>
     private static double ReadAcpiCpuTemp()
     {
         var now = Environment.TickCount64;
-        if (now - _acpiCpuTempTick < 3000) return _acpiCpuTemp;
+        if (now - _acpiCpuTempTick < 2000) return _acpiCpuTemp;
         _acpiCpuTempTick = now;
+
+        if (TryReadAcpiCpuTempPdh(out var pdhTemp))
+        {
+            _acpiCpuTemp = pdhTemp;
+            return pdhTemp;
+        }
+
         var result = double.NaN;
         try
         {
             using var searcher = new ManagementObjectSearcher(@"root\CIMV2",
                 "SELECT Name, Temperature FROM Win32_PerfFormattedData_Counters_ThermalZoneInformation");
-            foreach (var o in searcher.Get())
+            using var readings = searcher.Get();
+            foreach (var o in readings)
             {
-                if (o["Temperature"] is not { } v) continue;
-                var celsius = Convert.ToDouble(v) - 273.15;
-                if (celsius is < 20 or > 120) continue;
-                var name = o["Name"]?.ToString() ?? "";
-                // 优先 CPU 热区（THRM/TZ00），其余热区只在没有更好来源时保留第一个合理值
-                if (name.Contains("THRM", StringComparison.OrdinalIgnoreCase)
-                    || name.Contains("TZ00", StringComparison.OrdinalIgnoreCase))
+                using (o)
                 {
-                    result = celsius;
-                    break;
+                    if (o["Temperature"] is not { } v) continue;
+                    var celsius = Convert.ToDouble(v) - 273.15;
+                    if (celsius is < 20 or > 120) continue;
+                    var name = o["Name"]?.ToString() ?? "";
+                    // 优先 CPU 热区（THRM/TZ00），其余热区只在没有更好来源时保留第一个合理值
+                    if (name.Contains("THRM", StringComparison.OrdinalIgnoreCase)
+                        || name.Contains("TZ00", StringComparison.OrdinalIgnoreCase))
+                    {
+                        result = celsius;
+                        break;
+                    }
+                    if (!double.IsFinite(result)) result = celsius;
                 }
-                if (!double.IsFinite(result)) result = celsius;
             }
         }
         catch { }
@@ -513,6 +526,7 @@ public static class MonitorService
         _lastIdle = _lastKernel = _lastUser = 0;
         LastError = "";
         _gpuUsage = _gpuVram = _cpuTemp = _cpuPower = _cpuMhzFallback = double.NaN;
+        _cpuMhzWmiTick = 0;
         _apuMeters = null;
         _helperCpuTemp = _helperCpuPower = _helperGpuTemp = double.NaN;
         // 若游戏状态/性能面板此前已拉起提权助手，直接沿用其存活状态，避免悬浮条首帧闪烁“需管理员”
@@ -524,8 +538,20 @@ public static class MonitorService
         _gpuSensorsAligned = false;
         _batteryRate = (double.NaN, double.NaN);
         _backgroundTick = 0;
-        if (_kmtAdapter == 0) _kmtTries = 0;
+        lock (KmtGate) { if (_kmtAdapter == 0) _kmtTries = 0; }
         lock (Gate) _snapshot = new MonitorSnapshot();
+
+        // 预先采集一次增量基线，使 250ms 后的首帧立刻得到真实的 CPU 使用率/频率与 GPU 占用率，避免首帧闪烁“—”
+        try { ReadCpuUsage(); } catch { }
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                if (Want(MonitorMetric.CpuFreq)) ReadCpuMhzPdh();
+                if (Want(MonitorMetric.GpuAny | MonitorMetric.GpuVram)) WarmupGpuPdh();
+            }
+            catch { }
+        });
 
         // 主页和底栏可分别放置监控组件，优先使用实际点击的那一项。
         widget ??= FindMonitorItem();
@@ -618,6 +644,7 @@ public static class MonitorService
     {
         try
         {
+            PresentEtwListener.DiagnosticsEnabled = DebugLog.Enabled;
             _etw = new FrameCapture(GameFrameHistory.Shared.Record);
             if (_etw.Start()) return;
             LastError = $"帧率会话启动失败（{_etw.Etw.StartError}）";
@@ -989,8 +1016,6 @@ public static class MonitorService
                 Interlocked.Exchange(ref _lastCpuSettingsRefresh, Environment.TickCount64);
                 _ = PerformanceService.RefreshCpuCacheAsync();
             }
-            // 每秒无激活重申置顶，确保悬浮条在任务栏（Shell_TrayWnd）与全屏游戏上方均不被压住
-            _overlay?.ReassertTopmost();
         }
         catch { }
         finally
@@ -1062,14 +1087,16 @@ public static class MonitorService
             }
         }
 
+        // 所有高频指标改用原生 PDH / NVML / ADL / IGCL / Win32 IOCTL（零 WMI 热路径），每秒实时刷新，消除 2~4 秒滞后。
         // 身份发现先于显存及厂商传感器；仅勾选传感器时也需要发现。
-        if (n == 1 || n % 2 == 0)
-        {
-            if (Want(MonitorMetric.GpuUsage | MonitorMetric.GpuVram | MonitorMetric.GpuFreq
-                | MonitorMetric.GpuPower | MonitorMetric.GpuTemp)) _gpuUsage = ReadGpuUsage();
-            if (Want(MonitorMetric.GpuVram)) _gpuVram = ReadGpuVram();
-            if (Want(MonitorMetric.Battery)) _batteryRate = ReadBatteryRate();
-        }
+        if (Want(MonitorMetric.GpuUsage | MonitorMetric.GpuVram | MonitorMetric.GpuFreq
+            | MonitorMetric.GpuPower | MonitorMetric.GpuTemp))
+            _gpuUsage = ReadGpuUsage();
+        if (Want(MonitorMetric.GpuVram))
+            _gpuVram = ReadGpuVram();
+        if (Want(MonitorMetric.Battery))
+            _batteryRate = ReadBatteryRate();
+
         var wantCpuUsage = Want(MonitorMetric.CpuUsage);
         s.CpuUsage = wantCpuUsage ? ReadCpuUsage() : double.NaN;
         s.CpuMhz = Want(MonitorMetric.CpuFreq) ? ReadCpuMhz() : double.NaN;
@@ -1078,33 +1105,40 @@ public static class MonitorService
         s.GpuMhz = Want(MonitorMetric.GpuFreq) ? ReadGpuClock() : double.NaN;
         s.GpuTemp = Want(MonitorMetric.GpuTemp) ? ReadGpuTemp() : double.NaN;
 
-        // CPU、核显分项共用同一批计量值。仅勾选 GPU 功耗时也必须采集。
+        // CPU、核显分项共用同一批计量值（优先走 PDH Energy Meter，零 WMI）。仅勾选 GPU 功耗时也必须采集。
         var wantCpuPower = Want(MonitorMetric.CpuPower);
         var wantGpuPower = Want(MonitorMetric.GpuPower);
-        if (n == 1 || n % 2 == 0 || (wantCpuPower && double.IsNaN(_cpuPower)))
+        if (wantCpuPower || wantGpuPower)
         {
             _apuMeters = ReadApuMeters(wantCpuPower, wantGpuPower);
             _cpuPower = wantCpuPower ? ReadCpuPower(_apuMeters) : double.NaN;
         }
         s.GpuPower = wantGpuPower ? ReadGpuPower(_apuMeters) : double.NaN;
 
-        // CPU 温度每 2 秒刷新，启动热身阶段若仍为 NaN 则每秒补采。
-        if (Want(MonitorMetric.CpuTemp) && (n == 1 || n % 2 == 0 || double.IsNaN(_cpuTemp)))
+        // CPU 温度每秒实时读取（内存共享/MSR 读数 <0.1ms，无额外开销）
+        if (Want(MonitorMetric.CpuTemp))
         {
             var hwTemp = IsElevated() ? PawnIoMsr.ReadTemperature() : _helperCpuTemp;
             _cpuTemp = hwTemp is > 0 and < 130 ? Math.Round(hwTemp * 10) / 10 : double.NaN;
         }
-        if (n == 1 || n % 5 == 0)
+
+        // 仅当 PDH 与 CallNtPowerInformation 均拿不到 CPU 频率时才按 10 秒间隔回退 WMI，彻底避免无意义 WMI 轮询
+        if (Want(MonitorMetric.CpuFreq) && (double.IsNaN(s.CpuMhz) || s.CpuMhz <= 0))
         {
-            if (Want(MonitorMetric.CpuFreq)) _cpuMhzFallback = ReadCpuMhzWmi();
+            var now = Environment.TickCount64;
+            if (now - _cpuMhzWmiTick >= 10_000 || double.IsNaN(_cpuMhzFallback))
+            {
+                _cpuMhzWmiTick = now;
+                _cpuMhzFallback = ReadCpuMhzWmi();
+            }
+            s.CpuMhz = _cpuMhzFallback;
         }
+
         s.GpuUsage = _gpuUsage;
         s.GpuVram = _gpuVram;
         s.CpuTemp = _cpuTemp;
         s.Apu = wantCpuPower && _apuMeters?.HasApuDomains == true ? _apuMeters : null;
         s.CpuPower = wantCpuPower ? _cpuPower : double.NaN;
-        if (Want(MonitorMetric.CpuFreq) && (double.IsNaN(s.CpuMhz) || s.CpuMhz <= 0))
-            s.CpuMhz = _cpuMhzFallback;
 
         if (Want(MonitorMetric.Battery) || Want(MonitorMetric.BatteryPercent)) ReadBattery(s);
 
@@ -1315,6 +1349,17 @@ public static class MonitorService
         public double DoubleValue;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PDH_FMT_COUNTERVALUE_ITEM
+    {
+        public IntPtr Name;
+        public PDH_FMT_COUNTERVALUE Value;
+    }
+
+    private const uint PdhFmtDouble = 0x00000200;
+    private const uint PdhFmtNoCap100 = 0x00008000;
+    private const int PdhMoreData = unchecked((int)0x800007D2);
+
     [DllImport("powrprof.dll")]
     private static extern uint CallNtPowerInformation(int informationLevel, IntPtr inputBuffer,
         uint inputBufferSize, IntPtr outputBuffer, uint outputBufferSize);
@@ -1330,6 +1375,200 @@ public static class MonitorService
 
     [DllImport("pdh.dll")]
     private static extern int PdhGetFormattedCounterValue(IntPtr counter, uint format, out uint type, out PDH_FMT_COUNTERVALUE value);
+
+    [DllImport("pdh.dll", CharSet = CharSet.Unicode)]
+    private static extern int PdhGetFormattedCounterArrayW(IntPtr counter, uint format, ref uint bufferSize, out uint itemCount, IntPtr itemBuffer);
+
+    [DllImport("pdh.dll")]
+    private static extern int PdhCloseQuery(IntPtr query);
+
+    // ---- 原生 PDH 数组缓冲区复用读取器（消除高频 WMI 查询、WmiPrvSE CPU 飙升与 COM 句柄泄漏） ----
+
+    private sealed class PdhArrayBuffer
+    {
+        public IntPtr Ptr;
+        public uint Size;
+
+        public bool TryRead(IntPtr counter, uint format, out uint itemCount, out IntPtr buffer)
+        {
+            itemCount = 0;
+            buffer = IntPtr.Zero;
+            if (counter == IntPtr.Zero) return false;
+
+            var bufSize = Size;
+            var status = PdhGetFormattedCounterArrayW(counter, format, ref bufSize, out var count, Ptr);
+            if (status == PdhMoreData && bufSize > 0)
+            {
+                var allocSize = Math.Max(bufSize + 4096u, Size > 0 ? Size * 2u : 8192u);
+                if (allocSize > 32u * 1024u * 1024u) allocSize = bufSize;
+                var next = Marshal.AllocHGlobal((int)allocSize);
+                if (Ptr != IntPtr.Zero) Marshal.FreeHGlobal(Ptr);
+                Ptr = next;
+                Size = allocSize;
+                bufSize = allocSize;
+                status = PdhGetFormattedCounterArrayW(counter, format, ref bufSize, out count, Ptr);
+            }
+            if (status != 0) return false;
+            itemCount = count;
+            buffer = Ptr;
+            return true;
+        }
+    }
+
+    private static readonly object GpuPdhGate = new();
+    private static bool _gpuPdhTried;
+    private static IntPtr _gpuPdhQuery;
+    private static IntPtr _gpuEngineCounter;
+    private static IntPtr _gpuDedMemCounter;
+    private static IntPtr _gpuSharedMemCounter;
+    private static long _gpuPdhLastCollectTick;
+    private static readonly PdhArrayBuffer _gpuPdhBuf = new();
+
+    private static readonly object PowerPdhGate = new();
+    private static bool _powerPdhTried;
+    private static IntPtr _powerPdhQuery;
+    private static IntPtr _powerMeterCounter;
+    private static readonly PdhArrayBuffer _powerPdhBuf = new();
+
+    private static readonly object ThermalPdhGate = new();
+    private static bool _thermalPdhTried;
+    private static IntPtr _thermalPdhQuery;
+    private static IntPtr _thermalZoneCounter;
+    private static readonly PdhArrayBuffer _thermalPdhBuf = new();
+
+    private static void EnsureGpuPdhLocked()
+    {
+        if (_gpuPdhTried) return;
+        _gpuPdhTried = true;
+        try
+        {
+            if (PdhOpenQueryW(IntPtr.Zero, IntPtr.Zero, out _gpuPdhQuery) != 0 || _gpuPdhQuery == IntPtr.Zero)
+            {
+                _gpuPdhQuery = IntPtr.Zero;
+                return;
+            }
+            if (PdhAddEnglishCounterW(_gpuPdhQuery, @"\GPU Engine(*)\Utilization Percentage", IntPtr.Zero, out _gpuEngineCounter) != 0)
+                _gpuEngineCounter = IntPtr.Zero;
+            if (PdhAddEnglishCounterW(_gpuPdhQuery, @"\GPU Adapter Memory(*)\Dedicated Usage", IntPtr.Zero, out _gpuDedMemCounter) != 0)
+                _gpuDedMemCounter = IntPtr.Zero;
+            if (PdhAddEnglishCounterW(_gpuPdhQuery, @"\GPU Adapter Memory(*)\Shared Usage", IntPtr.Zero, out _gpuSharedMemCounter) != 0)
+                _gpuSharedMemCounter = IntPtr.Zero;
+
+            if (_gpuEngineCounter == IntPtr.Zero && _gpuDedMemCounter == IntPtr.Zero && _gpuSharedMemCounter == IntPtr.Zero)
+            {
+                PdhCloseQuery(_gpuPdhQuery);
+                _gpuPdhQuery = IntPtr.Zero;
+                return;
+            }
+            PdhCollectQueryData(_gpuPdhQuery); // 首帧基线
+        }
+        catch
+        {
+            if (_gpuPdhQuery != IntPtr.Zero) { try { PdhCloseQuery(_gpuPdhQuery); } catch { } }
+            _gpuPdhQuery = _gpuEngineCounter = _gpuDedMemCounter = _gpuSharedMemCounter = IntPtr.Zero;
+        }
+    }
+
+    private static void WarmupGpuPdh()
+    {
+        lock (GpuPdhGate) EnsureGpuPdhLocked();
+    }
+
+    private static bool TryReadAcpiCpuTempPdh(out double result)
+    {
+        result = double.NaN;
+        lock (ThermalPdhGate)
+        {
+            if (!_thermalPdhTried)
+            {
+                _thermalPdhTried = true;
+                try
+                {
+                    if (PdhOpenQueryW(IntPtr.Zero, IntPtr.Zero, out _thermalPdhQuery) == 0 && _thermalPdhQuery != IntPtr.Zero)
+                    {
+                        if (PdhAddEnglishCounterW(_thermalPdhQuery, @"\Thermal Zone Information(*)\Temperature", IntPtr.Zero, out _thermalZoneCounter) != 0)
+                        {
+                            PdhCloseQuery(_thermalPdhQuery);
+                            _thermalPdhQuery = _thermalZoneCounter = IntPtr.Zero;
+                        }
+                    }
+                }
+                catch { _thermalPdhQuery = _thermalZoneCounter = IntPtr.Zero; }
+            }
+            if (_thermalPdhQuery == IntPtr.Zero || _thermalZoneCounter == IntPtr.Zero) return false;
+            try
+            {
+                if (PdhCollectQueryData(_thermalPdhQuery) != 0) return false;
+                if (!_thermalPdhBuf.TryRead(_thermalZoneCounter, PdhFmtDouble, out var count, out var buf) || count == 0)
+                    return false;
+                var stride = Marshal.SizeOf<PDH_FMT_COUNTERVALUE_ITEM>();
+                var found = double.NaN;
+                for (uint i = 0; i < count; i++)
+                {
+                    var item = Marshal.PtrToStructure<PDH_FMT_COUNTERVALUE_ITEM>(buf + (int)i * stride);
+                    if (item.Value.CStatus > 1 || !double.IsFinite(item.Value.DoubleValue)) continue;
+                    var celsius = item.Value.DoubleValue - 273.15;
+                    if (celsius is < 20 or > 120) continue;
+                    var name = item.Name != IntPtr.Zero ? Marshal.PtrToStringUni(item.Name) ?? "" : "";
+                    if (name.Contains("THRM", StringComparison.OrdinalIgnoreCase)
+                        || name.Contains("TZ00", StringComparison.OrdinalIgnoreCase))
+                    {
+                        result = celsius;
+                        return true;
+                    }
+                    if (!double.IsFinite(found)) found = celsius;
+                }
+                result = found;
+                return double.IsFinite(found);
+            }
+            catch { return false; }
+        }
+    }
+
+    private static bool TryReadPowerMetersPdh(MonitorPowerMeters meters, List<string>? details)
+    {
+        lock (PowerPdhGate)
+        {
+            if (!_powerPdhTried)
+            {
+                _powerPdhTried = true;
+                try
+                {
+                    if (PdhOpenQueryW(IntPtr.Zero, IntPtr.Zero, out _powerPdhQuery) == 0 && _powerPdhQuery != IntPtr.Zero)
+                    {
+                        if (PdhAddEnglishCounterW(_powerPdhQuery, @"\Energy Meter(*)\Power", IntPtr.Zero, out _powerMeterCounter) != 0)
+                        {
+                            PdhCloseQuery(_powerPdhQuery);
+                            _powerPdhQuery = _powerMeterCounter = IntPtr.Zero;
+                        }
+                    }
+                }
+                catch { _powerPdhQuery = _powerMeterCounter = IntPtr.Zero; }
+            }
+            if (_powerPdhQuery == IntPtr.Zero || _powerMeterCounter == IntPtr.Zero) return false;
+            try
+            {
+                if (PdhCollectQueryData(_powerPdhQuery) != 0) return false;
+                if (!_powerPdhBuf.TryRead(_powerMeterCounter, PdhFmtDouble | PdhFmtNoCap100, out var count, out var buf) || count == 0)
+                    return false;
+                var stride = Marshal.SizeOf<PDH_FMT_COUNTERVALUE_ITEM>();
+                var added = 0;
+                for (uint i = 0; i < count; i++)
+                {
+                    var item = Marshal.PtrToStructure<PDH_FMT_COUNTERVALUE_ITEM>(buf + (int)i * stride);
+                    if (item.Value.CStatus > 1 || !double.IsFinite(item.Value.DoubleValue)) continue;
+                    var name = item.Name != IntPtr.Zero ? Marshal.PtrToStringUni(item.Name) ?? "" : "";
+                    if (name.Length == 0) continue;
+                    var mw = item.Value.DoubleValue;
+                    meters.Add(name, mw);
+                    details?.Add($"[rapl] {name} = {mw / 1000.0:0.##} W");
+                    added++;
+                }
+                return added > 0;
+            }
+            catch { return false; }
+        }
+    }
 
     private static readonly object CpuPdhGate = new();
     private static bool _cpuPdhTried;
@@ -1365,7 +1604,6 @@ public static class MonitorService
             try
             {
                 if (PdhCollectQueryData(_cpuPdhQuery) != 0) return double.NaN;
-                const uint PdhFmtDouble = 0x00000200;
                 if (PdhGetFormattedCounterValue(_cpuPdhPerfCounter, PdhFmtDouble, out _, out var perfVal) != 0
                     || perfVal.CStatus > 1 || !double.IsFinite(perfVal.DoubleValue) || perfVal.DoubleValue <= 0)
                     return double.NaN;
@@ -1441,19 +1679,23 @@ public static class MonitorService
         catch { return double.NaN; }
     }
 
-    /// <summary>回退：WMI 报告的当前主频（CallNtPowerInformation 在部分设备返回 0）</summary>
+    /// <summary>回退：WMI 报告的当前主频（仅在 PDH 与 CallNtPowerInformation 均失败时调用）</summary>
     private static double ReadCpuMhzWmi()
     {
         try
         {
             using var searcher = new ManagementObjectSearcher(@"root\CIMV2",
                 "SELECT CurrentClockSpeed FROM Win32_Processor");
+            using var results = searcher.Get();
             var max = 0.0;
-            foreach (var o in searcher.Get())
+            foreach (var o in results)
             {
-                var v = o["CurrentClockSpeed"];
-                if (v is null) continue;
-                max = Math.Max(max, Convert.ToDouble(v));
+                using (o)
+                {
+                    var v = o["CurrentClockSpeed"];
+                    if (v is null) continue;
+                    max = Math.Max(max, Convert.ToDouble(v));
+                }
             }
             return max > 0 ? max : double.NaN;
         }
@@ -1528,21 +1770,241 @@ public static class MonitorService
         else if (!s.OnAc) s.BatteryPower = _batteryRate.Discharge;
     }
 
-    /// <summary>从 root\WMI BatteryStatus 取放电/充电功率（mW）</summary>
+    // ---- 原生 Win32 电池功率读取（IOCTL_BATTERY_QUERY_STATUS，零 WMI；接电源满电时直接跳过） ----
+
+    private const uint DIGCF_PRESENT = 0x00000002;
+    private const uint DIGCF_DEVICEINTERFACE = 0x00000010;
+    private const uint GENERIC_READ = 0x80000000;
+    private const uint FILE_SHARE_READ = 0x00000001;
+    private const uint FILE_SHARE_WRITE = 0x00000002;
+    private const uint OPEN_EXISTING = 3;
+    private const uint IOCTL_BATTERY_QUERY_TAG = 0x00294040;
+    private const uint IOCTL_BATTERY_QUERY_INFORMATION = 0x00294044;
+    private const uint IOCTL_BATTERY_QUERY_STATUS = 0x0029404C;
+    private const uint BATTERY_POWER_ON_LINE = 0x00000001;
+    private const uint BATTERY_DISCHARGING = 0x00000002;
+    private const uint BATTERY_CHARGING = 0x00000004;
+    private const uint BATTERY_CAPACITY_RELATIVE = 0x40000000;
+    private const int BATTERY_UNKNOWN_RATE = unchecked((int)0x80000000);
+    private static readonly Guid GuidDevClassBattery = new("72631E54-78A4-11D0-BCF7-00AA00B7B32A");
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SP_DEVICE_INTERFACE_DATA
+    {
+        public uint cbSize;
+        public Guid InterfaceClassGuid;
+        public uint Flags;
+        public UIntPtr Reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BATTERY_QUERY_INFORMATION
+    {
+        public uint BatteryTag;
+        public uint InformationLevel;
+        public int AtRate;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BATTERY_INFORMATION
+    {
+        public uint Capabilities;
+        public byte Technology;
+        public byte Reserved0, Reserved1, Reserved2;
+        public uint Chemistry;
+        public uint DesignedCapacity;
+        public uint FullChargedCapacity;
+        public uint DefaultAlert1;
+        public uint DefaultAlert2;
+        public uint CriticalBias;
+        public uint CycleCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BATTERY_WAIT_STATUS
+    {
+        public uint BatteryTag;
+        public uint Timeout;
+        public uint PowerState;
+        public uint LowCapacity;
+        public uint HighCapacity;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BATTERY_STATUS
+    {
+        public uint PowerState;
+        public uint Capacity;
+        public uint Voltage;
+        public int Rate;
+    }
+
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr SetupDiGetClassDevsW(ref Guid classGuid, IntPtr enumerator, IntPtr hwndParent, uint flags);
+
+    [DllImport("setupapi.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetupDiEnumDeviceInterfaces(IntPtr deviceInfoSet, IntPtr deviceInfoData, ref Guid interfaceClassGuid, uint memberIndex, ref SP_DEVICE_INTERFACE_DATA deviceInterfaceData);
+
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetupDiGetDeviceInterfaceDetailW(IntPtr deviceInfoSet, ref SP_DEVICE_INTERFACE_DATA deviceInterfaceData, IntPtr detailData, uint detailDataSize, out uint requiredSize, IntPtr deviceInfoData);
+
+    [DllImport("setupapi.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetupDiDestroyDeviceInfoList(IntPtr deviceInfoSet);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateFileW(string fileName, uint desiredAccess, uint shareMode, IntPtr securityAttributes, uint creationDisposition, uint flagsAndAttributes, IntPtr templateFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeviceIoControl(IntPtr device, uint ioControlCode, ref uint inBuffer, uint inBufferSize, out uint outBuffer, uint outBufferSize, out uint bytesReturned, IntPtr overlapped);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeviceIoControl(IntPtr device, uint ioControlCode, ref BATTERY_QUERY_INFORMATION inBuffer, uint inBufferSize, out BATTERY_INFORMATION outBuffer, uint outBufferSize, out uint bytesReturned, IntPtr overlapped);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeviceIoControl(IntPtr device, uint ioControlCode, ref BATTERY_WAIT_STATUS inBuffer, uint inBufferSize, out BATTERY_STATUS outBuffer, uint outBufferSize, out uint bytesReturned, IntPtr overlapped);
+
+    private static readonly object BatteryIoctlGate = new();
+    private static List<string>? _batteryDevicePaths;
+    private static long _batteryPathsTick;
+    private static long _batteryWmiFallbackTick;
+    private static (double Discharge, double Charge) _batteryWmiCache = (double.NaN, double.NaN);
+
+    private static List<string> EnumerateBatteryDevicePathsLocked()
+    {
+        var now = Environment.TickCount64;
+        if (_batteryDevicePaths is not null && now - _batteryPathsTick < 60_000)
+            return _batteryDevicePaths;
+        _batteryPathsTick = now;
+        var paths = new List<string>(2);
+        var guid = GuidDevClassBattery;
+        var hdev = SetupDiGetClassDevsW(ref guid, IntPtr.Zero, IntPtr.Zero, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+        if (hdev == IntPtr.Zero || hdev == new IntPtr(-1))
+        {
+            _batteryDevicePaths = paths;
+            return paths;
+        }
+        try
+        {
+            for (uint i = 0; i < 8; i++)
+            {
+                var did = new SP_DEVICE_INTERFACE_DATA { cbSize = (uint)Marshal.SizeOf<SP_DEVICE_INTERFACE_DATA>() };
+                if (!SetupDiEnumDeviceInterfaces(hdev, IntPtr.Zero, ref guid, i, ref did)) break;
+                SetupDiGetDeviceInterfaceDetailW(hdev, ref did, IntPtr.Zero, 0, out var required, IntPtr.Zero);
+                if (required <= 8 || required > 4096) continue;
+                var detailBuf = Marshal.AllocHGlobal((int)required);
+                try
+                {
+                    // x64 SP_DEVICE_INTERFACE_DETAIL_DATA_W.cbSize = 8 (4-byte cbSize + 2-byte char + 2-byte struct padding)
+                    Marshal.WriteInt32(detailBuf, 0, IntPtr.Size == 8 ? 8 : 6);
+                    if (SetupDiGetDeviceInterfaceDetailW(hdev, ref did, detailBuf, required, out _, IntPtr.Zero))
+                    {
+                        var path = Marshal.PtrToStringUni(detailBuf + 4);
+                        if (!string.IsNullOrEmpty(path)) paths.Add(path);
+                    }
+                }
+                finally { Marshal.FreeHGlobal(detailBuf); }
+            }
+        }
+        finally { SetupDiDestroyDeviceInfoList(hdev); }
+        _batteryDevicePaths = paths;
+        return paths;
+    }
+
+    private static bool TryReadBatteryRateIoctl(out double dischargeW, out double chargeW)
+    {
+        dischargeW = double.NaN;
+        chargeW = double.NaN;
+        lock (BatteryIoctlGate)
+        {
+            var paths = EnumerateBatteryDevicePathsLocked();
+            if (paths.Count == 0) return false;
+            double totalDischarge = 0, totalCharge = 0;
+            var anyRead = false;
+            foreach (var path in paths)
+            {
+                var handle = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero);
+                if (handle == IntPtr.Zero || handle == new IntPtr(-1)) continue;
+                try
+                {
+                    uint wait = 0;
+                    if (!DeviceIoControl(handle, IOCTL_BATTERY_QUERY_TAG, ref wait, 4, out var tag, 4, out _, IntPtr.Zero) || tag == 0)
+                        continue;
+
+                    var infoQuery = new BATTERY_QUERY_INFORMATION { BatteryTag = tag, InformationLevel = 0 };
+                    if (DeviceIoControl(handle, IOCTL_BATTERY_QUERY_INFORMATION,
+                            ref infoQuery, (uint)Marshal.SizeOf<BATTERY_QUERY_INFORMATION>(),
+                            out var info, (uint)Marshal.SizeOf<BATTERY_INFORMATION>(), out _, IntPtr.Zero)
+                        && (info.Capabilities & BATTERY_CAPACITY_RELATIVE) != 0)
+                        continue; // 相对单位非 mW，交回 WMI 兜底
+
+                    var waitStatus = new BATTERY_WAIT_STATUS { BatteryTag = tag };
+                    if (!DeviceIoControl(handle, IOCTL_BATTERY_QUERY_STATUS,
+                            ref waitStatus, (uint)Marshal.SizeOf<BATTERY_WAIT_STATUS>(),
+                            out var status, (uint)Marshal.SizeOf<BATTERY_STATUS>(), out _, IntPtr.Zero))
+                        continue;
+
+                    anyRead = true;
+                    if (status.Rate == BATTERY_UNKNOWN_RATE) continue;
+                    if ((status.PowerState & BATTERY_CHARGING) != 0 && status.Rate > 0)
+                        totalCharge += status.Rate;
+                    else if ((status.PowerState & BATTERY_DISCHARGING) != 0 && status.Rate < 0)
+                        totalDischarge += -(double)status.Rate;
+                    else if (status.Rate > 0)
+                        totalCharge += status.Rate;
+                    else if (status.Rate < 0)
+                        totalDischarge += -(double)status.Rate;
+                }
+                finally { CloseHandle(handle); }
+            }
+            if (!anyRead) return false;
+            dischargeW = totalDischarge > 0 ? totalDischarge / 1000.0 : double.NaN;
+            chargeW = totalCharge > 0 ? totalCharge / 1000.0 : double.NaN;
+            return true;
+        }
+    }
+
+    /// <summary>读取电池放电/充电功率（W）：接电源且未充电时直接跳过；优先原生 IOCTL，回退 WMI。</summary>
     private static (double Discharge, double Charge) ReadBatteryRate()
     {
+        if (GetSystemPowerStatus(out var st))
+        {
+            var onAc = st.ACLineStatus == 1;
+            var charging = (st.BatteryFlag & 0x08) != 0;
+            var noBattery = (st.BatteryFlag & 0x80) != 0 || st.BatteryLifePercent == 255;
+            if (noBattery || (onAc && !charging))
+                return (double.NaN, double.NaN);
+        }
+
+        if (TryReadBatteryRateIoctl(out var ioctlDischarge, out var ioctlCharge))
+            return (ioctlDischarge, ioctlCharge);
+
+        // WMI 兜底（限流 2 秒并确保释放 COM 对象）
+        var now = Environment.TickCount64;
+        if (now - _batteryWmiFallbackTick < 2000) return _batteryWmiCache;
+        _batteryWmiFallbackTick = now;
         try
         {
             using var searcher = new ManagementObjectSearcher(@"root\WMI",
                 "SELECT DischargeRate, ChargeRate FROM BatteryStatus");
+            using var results = searcher.Get();
             double discharge = 0, charge = 0;
-            foreach (var o in searcher.Get())
+            foreach (var o in results)
             {
-                if (o["DischargeRate"] is { } d) discharge += Convert.ToDouble(d);
-                if (o["ChargeRate"] is { } c) charge += Convert.ToDouble(c);
+                using (o)
+                {
+                    if (o["DischargeRate"] is { } d) discharge += Convert.ToDouble(d);
+                    if (o["ChargeRate"] is { } c) charge += Convert.ToDouble(c);
+                }
             }
-            return (discharge > 0 ? discharge / 1000.0 : double.NaN,
-                    charge > 0 ? charge / 1000.0 : double.NaN);
+            _batteryWmiCache = (discharge > 0 ? discharge / 1000.0 : double.NaN,
+                                charge > 0 ? charge / 1000.0 : double.NaN);
+            return _batteryWmiCache;
         }
         catch { return (double.NaN, double.NaN); }
     }
@@ -1559,81 +2021,242 @@ public static class MonitorService
     private static string _gpuDxgiCandidates = "未枚举";
     private static string _gpuAlignmentStatus = "未对齐";
     private static string _gpuNvmlFallbackStatus = "未尝试";
-    private static List<HardwareGpu> _dxgiHardware = [];
+    private static readonly object DxgiGate = new();
+    private static readonly ConcurrentDictionary<(uint High, uint Low, uint Phys), string> AdapterKeyCache = new();
+    private static volatile List<HardwareGpu> _dxgiHardware = [];
     private static long _dxgiHardwareTick;
     private const int DxgiErrorNotFound = unchecked((int)0x887A0002);
 
-    private static string? GpuAdapterKey(string name)
+    /// <summary>零正则 Span 解析 PDH/WMI 显卡实例名中的 LUID 键与引擎编号（复用字符串缓存，避免每秒数百次正则与分配）。</summary>
+    internal static bool TryParseGpuAdapterKey(ReadOnlySpan<char> name, out string adapterKey, out int engineId)
     {
-        var match = System.Text.RegularExpressions.Regex.Match(name,
-            @"(?:^|_)luid_0x([0-9a-f]+)_0x([0-9a-f]+)_phys_(\d+)(?:_|$)",
-            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        if (!match.Success
-            || !uint.TryParse(match.Groups[1].Value, System.Globalization.NumberStyles.HexNumber,
-                System.Globalization.CultureInfo.InvariantCulture, out var high)
-            || !uint.TryParse(match.Groups[2].Value, System.Globalization.NumberStyles.HexNumber,
-                System.Globalization.CultureInfo.InvariantCulture, out var low)
-            || !uint.TryParse(match.Groups[3].Value, System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture, out var phys)) return null;
-        return FormattableString.Invariant($"luid_0x{high:x8}_0x{low:x8}_phys_{phys}");
+        adapterKey = "";
+        engineId = -1;
+        var idx = name.IndexOf("luid_0x", StringComparison.OrdinalIgnoreCase);
+        if (idx < 0 || (idx > 0 && name[idx - 1] != '_')) return false;
+
+        var rest = name[(idx + 7)..]; // after "luid_0x"
+        var sep1 = rest.IndexOf('_');
+        if (sep1 <= 0) return false;
+        if (!uint.TryParse(rest[..sep1], System.Globalization.NumberStyles.HexNumber,
+                System.Globalization.CultureInfo.InvariantCulture, out var high))
+            return false;
+
+        rest = rest[(sep1 + 1)..];
+        if (rest.Length < 3 || rest[0] != '0' || (rest[1] != 'x' && rest[1] != 'X')) return false;
+        rest = rest[2..];
+        var sep2 = rest.IndexOf('_');
+        if (sep2 <= 0) return false;
+        if (!uint.TryParse(rest[..sep2], System.Globalization.NumberStyles.HexNumber,
+                System.Globalization.CultureInfo.InvariantCulture, out var low))
+            return false;
+
+        rest = rest[(sep2 + 1)..];
+        if (!rest.StartsWith("phys_", StringComparison.OrdinalIgnoreCase)) return false;
+        rest = rest[5..];
+        var sep3 = rest.IndexOf('_');
+        var physSpan = sep3 >= 0 ? rest[..sep3] : rest;
+        if (physSpan.IsEmpty || !uint.TryParse(physSpan, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var phys))
+            return false;
+
+        adapterKey = AdapterKeyCache.GetOrAdd((high, low, phys),
+            static k => FormattableString.Invariant($"luid_0x{k.High:x8}_0x{k.Low:x8}_phys_{k.Phys}"));
+
+        if (sep3 >= 0)
+        {
+            var tail = rest[sep3..];
+            var engIdx = tail.IndexOf("_eng_", StringComparison.OrdinalIgnoreCase);
+            if (engIdx >= 0)
+            {
+                var engRest = tail[(engIdx + 5)..];
+                var engSep = engRest.IndexOf('_');
+                var engSpan = engSep >= 0 ? engRest[..engSep] : engRest;
+                if (int.TryParse(engSpan, System.Globalization.NumberStyles.None,
+                        System.Globalization.CultureInfo.InvariantCulture, out var parsedEng))
+                    engineId = parsedEng;
+            }
+        }
+        return true;
     }
+
+    private static string? GpuAdapterKey(string name) =>
+        TryParseGpuAdapterKey(name.AsSpan(), out var key, out _) ? key : null;
 
     private static List<HardwareGpu> GetDxgiHardwareAdapters(bool forceRefresh = false)
     {
         var now = Environment.TickCount64;
-        if (!forceRefresh && _dxgiHardware.Count > 0 && now - _dxgiHardwareTick < 15_000)
-            return _dxgiHardware;
+        var cached = _dxgiHardware;
+        if (!forceRefresh && cached.Count > 0 && now - Volatile.Read(ref _dxgiHardwareTick) < 15_000)
+            return cached;
 
-        var candidates = new List<string>();
-        var list = new List<HardwareGpu>();
-        IntPtr factory = IntPtr.Zero;
-        try
+        lock (DxgiGate)
         {
-            var iid = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
-            var result = CreateDXGIFactory1(ref iid, out factory);
-            if (result < 0)
+            cached = _dxgiHardware;
+            if (!forceRefresh && cached.Count > 0 && now - _dxgiHardwareTick < 15_000)
+                return cached;
+
+            var candidates = new List<string>();
+            var list = new List<HardwareGpu>();
+            IntPtr factory = IntPtr.Zero;
+            try
             {
-                _gpuAlignmentStatus = $"创建 DXGI 工厂失败 0x{result:X8}";
-                return _dxgiHardware;
-            }
-            var enumerate = Marshal.GetDelegateForFunctionPointer<EnumAdaptersDelegate>(
-                Marshal.ReadIntPtr(Marshal.ReadIntPtr(factory), 12 * IntPtr.Size));
-            for (uint i = 0; ; i++)
-            {
-                result = enumerate(factory, i, out var adapter);
-                if (result == DxgiErrorNotFound) break;
-                if (result < 0) break;
-                try
+                var iid = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
+                var result = CreateDXGIFactory1(ref iid, out factory);
+                if (result < 0)
                 {
-                    var getDesc = Marshal.GetDelegateForFunctionPointer<GetAdapterDescDelegate>(
-                        Marshal.ReadIntPtr(Marshal.ReadIntPtr(adapter), 8 * IntPtr.Size));
-                    if (getDesc(adapter, out var desc) < 0) continue;
-                    var key = FormattableString.Invariant($"luid_0x{desc.LuidHigh:x8}_0x{desc.LuidLow:x8}_phys_0");
-                    var dedMb = desc.DedicatedVideoMemory.ToUInt64() / (1024UL * 1024UL);
-                    candidates.Add(FormattableString.Invariant($"{desc.Description} vendor=0x{desc.VendorId:x4} vram={dedMb}MB {key}"));
-                    // 仅保留三大硬件显卡（跳过 0x1414 Microsoft Basic Render Driver）
-                    if (desc.VendorId is 0x8086 or 0x1002 or 0x10de)
+                    _gpuAlignmentStatus = $"创建 DXGI 工厂失败 0x{result:X8}";
+                    return _dxgiHardware;
+                }
+                var enumerate = Marshal.GetDelegateForFunctionPointer<EnumAdaptersDelegate>(
+                    Marshal.ReadIntPtr(Marshal.ReadIntPtr(factory), 12 * IntPtr.Size));
+                for (uint i = 0; ; i++)
+                {
+                    result = enumerate(factory, i, out var adapter);
+                    if (result == DxgiErrorNotFound) break;
+                    if (result < 0) break;
+                    try
                     {
-                        if (!list.Any(g => string.Equals(g.AdapterKey, key, StringComparison.OrdinalIgnoreCase)))
-                            list.Add(new(key, desc.VendorId, desc.DeviceId, desc.Description ?? "",
-                                desc.DedicatedVideoMemory.ToUInt64(), desc.LuidLow, desc.LuidHigh));
+                        var getDesc = Marshal.GetDelegateForFunctionPointer<GetAdapterDescDelegate>(
+                            Marshal.ReadIntPtr(Marshal.ReadIntPtr(adapter), 8 * IntPtr.Size));
+                        if (getDesc(adapter, out var desc) < 0) continue;
+                        var key = AdapterKeyCache.GetOrAdd((desc.LuidHigh, desc.LuidLow, 0u),
+                            static k => FormattableString.Invariant($"luid_0x{k.High:x8}_0x{k.Low:x8}_phys_0"));
+                        var dedMb = desc.DedicatedVideoMemory.ToUInt64() / (1024UL * 1024UL);
+                        candidates.Add(FormattableString.Invariant($"{desc.Description} vendor=0x{desc.VendorId:x4} vram={dedMb}MB {key}"));
+                        // 仅保留三大硬件显卡（跳过 0x1414 Microsoft Basic Render Driver）
+                        if (desc.VendorId is 0x8086 or 0x1002 or 0x10de)
+                        {
+                            if (!list.Any(g => string.Equals(g.AdapterKey, key, StringComparison.OrdinalIgnoreCase)))
+                                list.Add(new(key, desc.VendorId, desc.DeviceId, desc.Description ?? "",
+                                    desc.DedicatedVideoMemory.ToUInt64(), desc.LuidLow, desc.LuidHigh));
+                        }
+                    }
+                    finally { Marshal.Release(adapter); }
+                }
+                if (list.Count > 0)
+                {
+                    _dxgiHardware = list;
+                    Volatile.Write(ref _dxgiHardwareTick, now);
+                }
+            }
+            catch (Exception ex) { _gpuAlignmentStatus = $"DXGI 异常 0x{ex.HResult:X8}: {ex.Message}"; }
+            finally
+            {
+                _gpuDxgiCandidates = candidates.Count == 0 ? "无" : string.Join("；", candidates);
+                if (factory != IntPtr.Zero) Marshal.Release(factory);
+            }
+            return _dxgiHardware;
+        }
+    }
+
+    private static bool TryReadGpuEnginePdh(
+        Dictionary<(string Adapter, int Engine), double> engines,
+        HashSet<string> adapters)
+    {
+        lock (GpuPdhGate)
+        {
+            EnsureGpuPdhLocked();
+            if (_gpuPdhQuery == IntPtr.Zero || _gpuEngineCounter == IntPtr.Zero) return false;
+            try
+            {
+                if (PdhCollectQueryData(_gpuPdhQuery) != 0) return false;
+                Volatile.Write(ref _gpuPdhLastCollectTick, Environment.TickCount64);
+                if (!_gpuPdhBuf.TryRead(_gpuEngineCounter, PdhFmtDouble | PdhFmtNoCap100, out var count, out var buf))
+                    return false;
+                var stride = Marshal.SizeOf<PDH_FMT_COUNTERVALUE_ITEM>();
+                var validCount = 0;
+                for (uint i = 0; i < count; i++)
+                {
+                    var item = Marshal.PtrToStructure<PDH_FMT_COUNTERVALUE_ITEM>(buf + (int)i * stride);
+                    if (item.Value.CStatus > 1 || item.Name == IntPtr.Zero) continue;
+                    var usage = item.Value.DoubleValue;
+                    if (!double.IsFinite(usage) || usage < 0) continue;
+                    var name = Marshal.PtrToStringUni(item.Name);
+                    if (string.IsNullOrEmpty(name) || !TryParseGpuAdapterKey(name.AsSpan(), out var adapter, out var engId))
+                        continue;
+                    adapters.Add(adapter);
+                    if (engId < 0) continue;
+                    validCount++;
+                    var key = (adapter, engId);
+                    engines.TryGetValue(key, out var sum);
+                    engines[key] = sum + usage;
+                }
+                _gpuEngineStatus = $"PDH 成功，适配器={adapters.Count}，引擎={engines.Count}（样本={validCount}）";
+                return adapters.Count > 0 || count > 0;
+            }
+            catch (Exception ex)
+            {
+                _gpuEngineStatus = $"PDH 错误 0x{ex.HResult:X8}: {ex.Message}";
+                return false;
+            }
+        }
+    }
+
+    private static bool TryReadGpuVramPdh(string adapterKey, bool includeShared, out double bytes)
+    {
+        bytes = double.NaN;
+        lock (GpuPdhGate)
+        {
+            EnsureGpuPdhLocked();
+            if (_gpuPdhQuery == IntPtr.Zero || _gpuDedMemCounter == IntPtr.Zero) return false;
+            try
+            {
+                // 若本轮 ReadGpuUsage 刚执行过 PdhCollectQueryData（<250ms），直接复用结果无需重复采集
+                if (Environment.TickCount64 - Volatile.Read(ref _gpuPdhLastCollectTick) >= 250)
+                {
+                    if (PdhCollectQueryData(_gpuPdhQuery) != 0) return false;
+                    Volatile.Write(ref _gpuPdhLastCollectTick, Environment.TickCount64);
+                }
+
+                var stride = Marshal.SizeOf<PDH_FMT_COUNTERVALUE_ITEM>();
+                var ded = double.NaN;
+                if (_gpuPdhBuf.TryRead(_gpuDedMemCounter, PdhFmtDouble | PdhFmtNoCap100, out var dedCount, out var dedBuf))
+                {
+                    for (uint i = 0; i < dedCount; i++)
+                    {
+                        var item = Marshal.PtrToStructure<PDH_FMT_COUNTERVALUE_ITEM>(dedBuf + (int)i * stride);
+                        if (item.Value.CStatus > 1 || item.Name == IntPtr.Zero) continue;
+                        var name = Marshal.PtrToStringUni(item.Name);
+                        if (string.IsNullOrEmpty(name) || !TryParseGpuAdapterKey(name.AsSpan(), out var key, out _)) continue;
+                        if (!string.Equals(key, adapterKey, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (double.IsFinite(item.Value.DoubleValue) && item.Value.DoubleValue >= 0)
+                        {
+                            ded = item.Value.DoubleValue;
+                            break;
+                        }
                     }
                 }
-                finally { Marshal.Release(adapter); }
+                if (!double.IsFinite(ded)) return false;
+
+                var total = ded;
+                if (includeShared && _gpuSharedMemCounter != IntPtr.Zero
+                    && _gpuPdhBuf.TryRead(_gpuSharedMemCounter, PdhFmtDouble | PdhFmtNoCap100, out var shCount, out var shBuf))
+                {
+                    for (uint i = 0; i < shCount; i++)
+                    {
+                        var item = Marshal.PtrToStructure<PDH_FMT_COUNTERVALUE_ITEM>(shBuf + (int)i * stride);
+                        if (item.Value.CStatus > 1 || item.Name == IntPtr.Zero) continue;
+                        var name = Marshal.PtrToStringUni(item.Name);
+                        if (string.IsNullOrEmpty(name) || !TryParseGpuAdapterKey(name.AsSpan(), out var key, out _)) continue;
+                        if (!string.Equals(key, adapterKey, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (double.IsFinite(item.Value.DoubleValue) && item.Value.DoubleValue >= 0)
+                        {
+                            total += item.Value.DoubleValue;
+                            break;
+                        }
+                    }
+                }
+                bytes = total;
+                _gpuVramStatus = $"PDH 匹配 {adapterKey}，口径={(includeShared ? "Dedicated+Shared（核显/Auto-UMA）" : "Dedicated")}，bytes={bytes:0}";
+                return true;
             }
-            if (list.Count > 0)
+            catch (Exception ex)
             {
-                _dxgiHardware = list;
-                _dxgiHardwareTick = now;
+                _gpuVramStatus = $"PDH 错误 0x{ex.HResult:X8}: {ex.Message}";
+                return false;
             }
         }
-        catch (Exception ex) { _gpuAlignmentStatus = $"DXGI 异常 0x{ex.HResult:X8}: {ex.Message}"; }
-        finally
-        {
-            _gpuDxgiCandidates = candidates.Count == 0 ? "无" : string.Join("；", candidates);
-            if (factory != IntPtr.Zero) Marshal.Release(factory);
-        }
-        return _dxgiHardware;
     }
 
     private static void SetSelectedHardwareGpu(HardwareGpu gpu, string reason)
@@ -1649,8 +2272,8 @@ public static class MonitorService
 
     /// <summary>
     /// 识别当前最活跃显卡并读取 GPU 占用率：
-    /// 1. 优先 WMI GPUEngine 跨进程求和，支持单卡及双卡（Optimus / 核显+独显）；
-    /// 2. WMI 故障或无数据时自动回退 NVML（NVIDIA）或 ADL2 PMLog（AMD），避免全项变“—”。
+    /// 1. 优先原生 PDH GPUEngine（零 WMI / 零正则）并融合 NVML / ADL 驱动利用率，多卡切换准确且无滞后；
+    /// 2. PDH 不可用时自动回退 WMI（完整释放 COM 对象）与厂商驱动直读。
     /// </summary>
     private static double ReadGpuUsage()
     {
@@ -1658,36 +2281,42 @@ public static class MonitorService
         var hwMap = new Dictionary<string, HardwareGpu>(StringComparer.OrdinalIgnoreCase);
         foreach (var g in hardware) hwMap[g.AdapterKey] = g;
 
-        var engines = new Dictionary<(string Adapter, string Engine), double>();
+        var engines = new Dictionary<(string Adapter, int Engine), double>();
         var adapters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        try
-        {
-            using var searcher = new ManagementObjectSearcher(@"root\CIMV2",
-                "SELECT Name, UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine");
-            foreach (var o in searcher.Get())
-            {
-                var name = o["Name"] as string ?? "";
-                var adapter = GpuAdapterKey(name);
-                if (adapter is null) continue;
-                adapters.Add(adapter);
-                var engine = System.Text.RegularExpressions.Regex.Match(name, @"(?:^|_)eng_(\d+)(?:_|$)",
-                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                if (!engine.Success || o["UtilizationPercentage"] is not { } v) continue;
-                var usage = Convert.ToDouble(v);
-                if (!double.IsFinite(usage) || usage < 0) continue;
-                var key = (adapter, engine.Groups[1].Value);
-                engines.TryGetValue(key, out var sum);
-                engines[key] = sum + usage;
-            }
-            _gpuEngineStatus = $"成功，适配器={adapters.Count}，引擎={engines.Count}";
-        }
-        catch (Exception ex)
+        if (!TryReadGpuEnginePdh(engines, adapters))
         {
             engines.Clear();
-            _gpuEngineStatus = $"错误 0x{ex.HResult:X8}: {ex.Message}";
+            adapters.Clear();
+            try
+            {
+                using var searcher = new ManagementObjectSearcher(@"root\CIMV2",
+                    "SELECT Name, UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine");
+                using var results = searcher.Get();
+                foreach (var o in results)
+                {
+                    using (o)
+                    {
+                        var name = o["Name"] as string ?? "";
+                        if (!TryParseGpuAdapterKey(name.AsSpan(), out var adapter, out var engId)) continue;
+                        adapters.Add(adapter);
+                        if (engId < 0 || o["UtilizationPercentage"] is not { } v) continue;
+                        var usage = Convert.ToDouble(v);
+                        if (!double.IsFinite(usage) || usage < 0) continue;
+                        var key = (adapter, engId);
+                        engines.TryGetValue(key, out var sum);
+                        engines[key] = sum + usage;
+                    }
+                }
+                _gpuEngineStatus = $"WMI 回退成功，适配器={adapters.Count}，引擎={engines.Count}";
+            }
+            catch (Exception ex)
+            {
+                engines.Clear();
+                _gpuEngineStatus = $"错误 0x{ex.HResult:X8}: {ex.Message}";
+            }
         }
 
-        // 计算每块硬件卡在 WMI 中的最高引擎占用率（排除软件渲染器）
+        // 计算每块硬件卡在性能计数器中的最高引擎占用率（排除软件渲染器）
         var usageByAdapter = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in engines)
         {
@@ -1695,6 +2324,38 @@ public static class MonitorService
             var clamped = Math.Clamp(entry.Value, 0, 100);
             if (!usageByAdapter.TryGetValue(entry.Key.Adapter, out var cur) || clamped > cur)
                 usageByAdapter[entry.Key.Adapter] = clamped;
+        }
+
+        // 融合厂商原生驱动利用率：
+        // - 单卡、PDH 无引擎数据、或该卡在 PDH 中已有活动时才查询 NVML/ADL，
+        //   避免 Optimus 双卡笔记本桌面空闲时每秒调用 NVML 唤醒休眠（D3cold）的独显，既省电又防 100ms+ 唤醒卡顿。
+        if (hardware.Count > 0)
+        {
+            var amdCount = 0;
+            foreach (var g in hardware) if (g.VendorId == 0x1002) amdCount++;
+            var pdhEmpty = engines.Count == 0;
+            foreach (var g in hardware)
+            {
+                usageByAdapter.TryGetValue(g.AdapterKey, out var pdhU);
+                var shouldProbeDriver = pdhEmpty || hardware.Count == 1 || pdhU > 0.5;
+                if (!shouldProbeDriver) continue;
+
+                var driverUsage = double.NaN;
+                if (g.VendorId == 0x10de)
+                {
+                    var dev = SelectNvmlDeviceForKey(g.AdapterKey, g.LuidHigh, g.LuidLow);
+                    if (dev != IntPtr.Zero) driverUsage = ReadNvmlUtilization(dev);
+                }
+                else if (g.VendorId == 0x1002 && amdCount == 1)
+                {
+                    driverUsage = ReadAdlSnapshot().Usage;
+                }
+                if (double.IsFinite(driverUsage) && driverUsage >= 0)
+                {
+                    if (!usageByAdapter.TryGetValue(g.AdapterKey, out var cur) || driverUsage > cur)
+                        usageByAdapter[g.AdapterKey] = Math.Clamp(driverUsage, 0, 100);
+                }
+            }
         }
 
         // 选卡策略：
@@ -1715,39 +2376,7 @@ public static class MonitorService
             }
         }
 
-        // 2) 若 WMI 全为 0 或异常：检查厂商驱动自身利用率（如游戏在独显跑但 WMI 计数器损坏）
-        if (picked is null && hardware.Count > 0)
-        {
-            foreach (var g in hardware)
-            {
-                if (g.VendorId != 0x10de) continue;
-                var dev = SelectNvmlDeviceForKey(g.AdapterKey, g.LuidHigh, g.LuidLow);
-                if (dev == IntPtr.Zero) continue;
-                var nvUsage = ReadNvmlUtilization(dev);
-                if (double.IsFinite(nvUsage) && nvUsage >= 2.0)
-                {
-                    picked = g;
-                    pickedUsage = nvUsage;
-                    break;
-                }
-            }
-        }
-        if (picked is null && hardware.Count > 0)
-        {
-            var amdSnap = ReadAdlSnapshot();
-            if (double.IsFinite(amdSnap.Usage) && amdSnap.Usage >= 2.0)
-            {
-                var amdGpu = hardware.Where(g => g.VendorId == 0x1002)
-                    .OrderByDescending(g => g.DedicatedBytes).FirstOrDefault();
-                if (amdGpu.VendorId == 0x1002)
-                {
-                    picked = amdGpu;
-                    pickedUsage = amdSnap.Usage;
-                }
-            }
-        }
-
-        // 3) 桌面完全空闲时：单卡直接选该卡；双卡优先保留上次选中的有效硬件卡，其次选最大显存/独显
+        // 2) 桌面完全空闲时：单卡直接选该卡；双卡优先保留上次选中的有效硬件卡，其次选最大显存/独显
         if (picked is null && hardware.Count > 0)
         {
             if (_gpuAdapterKey is not null && hwMap.TryGetValue(_gpuAdapterKey, out var prev))
@@ -1780,7 +2409,7 @@ public static class MonitorService
             return double.IsFinite(pickedUsage) ? Math.Clamp(pickedUsage, 0, 100) : double.NaN;
         }
 
-        // 极端情况：DXGI 枚举异常时回退旧 WMI 键
+        // 极端情况：DXGI 枚举异常时回退旧键
         _gpuSensorsAligned = false;
         _gpuVendorId = 0;
         var busiest = double.NaN;
@@ -1793,7 +2422,7 @@ public static class MonitorService
         return double.IsFinite(busiest) ? Math.Clamp(busiest, 0, 100) : double.NaN;
     }
 
-    /// <summary>所选适配器显存用量（GB）；Intel 核显及 AMD Auto-UMA 核显统计专用+共享，独显仅专用，WMI 异常时 NVIDIA 回退 NVML。</summary>
+    /// <summary>所选适配器显存用量（GB）；优先走原生 PDH（零 WMI），Intel 核显及 AMD Auto-UMA 统计专用+共享，独显仅专用，异常时 NVIDIA 回退 NVML。</summary>
     private static double ReadGpuVram()
     {
         var key = _gpuAdapterKey;
@@ -1802,36 +2431,14 @@ public static class MonitorService
             _gpuVramStatus = "未查询：无选中适配器";
             return double.NaN;
         }
-        try
-        {
-            using var searcher = new ManagementObjectSearcher(@"root\CIMV2",
-                "SELECT Name, DedicatedUsage, SharedUsage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory");
-            var matched = false;
-            foreach (var o in searcher.Get())
-            {
-                if (!string.Equals(GpuAdapterKey(o["Name"] as string ?? ""), key, StringComparison.OrdinalIgnoreCase)) continue;
-                matched = true;
-                if (o["DedicatedUsage"] is not { } d) continue;
-                var bytes = Convert.ToDouble(d);
-                // Intel 核显，或 AMD APU 处于 Auto-UMA（专用显存 <= 512MB）时，实际显存主要落在 SharedUsage
-                var isIntelIntegrated = _gpuVendorId == 0x8086 && (IntelGpuTemp.IsIntegratedAdapter(key) || _gpuDedicatedBytes <= 512UL * 1024 * 1024);
-                var isAmdAutoUma = _gpuVendorId == 0x1002 && _gpuDedicatedBytes <= 512UL * 1024 * 1024;
-                var includeShared = isIntelIntegrated || isAmdAutoUma;
-                var shared = includeShared && o["SharedUsage"] is { } s ? Convert.ToDouble(s) : double.NaN;
-                var valid = double.IsFinite(bytes) && bytes >= 0;
-                if (includeShared && double.IsFinite(shared) && shared >= 0)
-                    bytes += shared;
-                _gpuVramStatus = $"匹配 {key}，口径={(includeShared ? "Dedicated+Shared（核显/Auto-UMA）" : "Dedicated")}，有效={valid}，bytes={bytes:0}";
-                return valid ? bytes / 1024d / 1024d / 1024d : double.NaN;
-            }
-            _gpuVramStatus = matched ? $"匹配 {key}，缺少 DedicatedUsage" : $"无匹配实例：{key}";
-        }
-        catch (Exception ex)
-        {
-            _gpuVramStatus = $"错误 0x{ex.HResult:X8}: {ex.Message}";
-        }
+        var isIntelIntegrated = _gpuVendorId == 0x8086 && (IntelGpuTemp.IsIntegratedAdapter(key) || _gpuDedicatedBytes <= 512UL * 1024 * 1024);
+        var isAmdAutoUma = _gpuVendorId == 0x1002 && _gpuDedicatedBytes <= 512UL * 1024 * 1024;
+        var includeShared = isIntelIntegrated || isAmdAutoUma;
 
-        // NVIDIA WMI 显存计数器缺失/损坏时，直接回退 NVML 显存已用字节数
+        if (TryReadGpuVramPdh(key, includeShared, out var pdhBytes))
+            return pdhBytes / 1024d / 1024d / 1024d;
+
+        // NVIDIA 在 PDH 缺失时直接走 NVML（零 WMI，极快）
         if (_gpuVendorId == 0x10de)
         {
             var dev = SelectNvmlDevice();
@@ -1840,10 +2447,39 @@ public static class MonitorService
                 var nvVram = ReadNvmlMemoryUsedGb(dev);
                 if (double.IsFinite(nvVram))
                 {
-                    _gpuVramStatus += $"；回退 NVML={nvVram:0.##} GiB";
+                    _gpuVramStatus = $"NVML 直读={nvVram:0.##} GiB";
                     return nvVram;
                 }
             }
+        }
+
+        try
+        {
+            using var searcher = new ManagementObjectSearcher(@"root\CIMV2",
+                "SELECT Name, DedicatedUsage, SharedUsage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory");
+            using var results = searcher.Get();
+            var matched = false;
+            foreach (var o in results)
+            {
+                using (o)
+                {
+                    if (!string.Equals(GpuAdapterKey(o["Name"] as string ?? ""), key, StringComparison.OrdinalIgnoreCase)) continue;
+                    matched = true;
+                    if (o["DedicatedUsage"] is not { } d) continue;
+                    var bytes = Convert.ToDouble(d);
+                    var shared = includeShared && o["SharedUsage"] is { } s ? Convert.ToDouble(s) : double.NaN;
+                    var valid = double.IsFinite(bytes) && bytes >= 0;
+                    if (includeShared && double.IsFinite(shared) && shared >= 0)
+                        bytes += shared;
+                    _gpuVramStatus = $"WMI 匹配 {key}，口径={(includeShared ? "Dedicated+Shared（核显/Auto-UMA）" : "Dedicated")}，有效={valid}，bytes={bytes:0}";
+                    return valid ? bytes / 1024d / 1024d / 1024d : double.NaN;
+                }
+            }
+            _gpuVramStatus = matched ? $"匹配 {key}，缺少 DedicatedUsage" : $"无匹配实例：{key}";
+        }
+        catch (Exception ex)
+        {
+            _gpuVramStatus = $"错误 0x{ex.HResult:X8}: {ex.Message}";
         }
         return double.NaN;
     }
@@ -1875,10 +2511,12 @@ public static class MonitorService
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int NvmlDeviceGetUtilDelegate(IntPtr device, out NvmlUtilization utilization);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int NvmlDeviceGetMemDelegate(IntPtr device, out NvmlMemory memory);
 
+    private static readonly object NvmlGate = new();
     private static bool _nvmlTried;
     private static IntPtr _nvmlModule;
     private static string _nvmlPath = "未加载";
     private static readonly List<IntPtr> _nvmlDevices = [];
+    private static readonly Dictionary<string, IntPtr> _nvmlKeyCache = new(StringComparer.OrdinalIgnoreCase);
     private static NvmlDeviceGetLuidDelegate? _nvmlGetLuid;
     private static NvmlDeviceGetPowerUsageDelegate? _nvmlGetPower;
     private static NvmlDeviceGetClockInfoDelegate? _nvmlGetClock;
@@ -1896,46 +2534,49 @@ public static class MonitorService
 
     private static void EnsureNvml()
     {
-        if (_nvmlTried) return;
-        _nvmlTried = true;
-        try
+        lock (NvmlGate)
         {
-            string[] candidates =
-            [
-                Path.Combine(Environment.SystemDirectory, "nvml.dll"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NVIDIA Corporation", "NVSMI", "nvml.dll"),
-                "nvml.dll"
-            ];
-            foreach (var path in candidates)
+            if (_nvmlTried) return;
+            _nvmlTried = true;
+            try
             {
-                if (NativeLibrary.TryLoad(path, out _nvmlModule))
+                string[] candidates =
+                [
+                    Path.Combine(Environment.SystemDirectory, "nvml.dll"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NVIDIA Corporation", "NVSMI", "nvml.dll"),
+                    "nvml.dll"
+                ];
+                foreach (var path in candidates)
                 {
-                    _nvmlPath = path;
-                    break;
+                    if (NativeLibrary.TryLoad(path, out _nvmlModule))
+                    {
+                        _nvmlPath = path;
+                        break;
+                    }
+                }
+                if (_nvmlModule == IntPtr.Zero) return;
+
+                var init = TryGetExport<NvmlInitDelegate>(_nvmlModule, "nvmlInit_v2");
+                var getCount = TryGetExport<NvmlDeviceGetCountDelegate>(_nvmlModule, "nvmlDeviceGetCount_v2");
+                var getHandle = TryGetExport<NvmlDeviceGetHandleDelegate>(_nvmlModule, "nvmlDeviceGetHandleByIndex_v2");
+                _nvmlGetLuid = TryGetExport<NvmlDeviceGetLuidDelegate>(_nvmlModule, "nvmlDeviceGetLuid");
+                _nvmlGetPower = TryGetExport<NvmlDeviceGetPowerUsageDelegate>(_nvmlModule, "nvmlDeviceGetPowerUsage");
+                _nvmlGetClock = TryGetExport<NvmlDeviceGetClockInfoDelegate>(_nvmlModule, "nvmlDeviceGetClockInfo");
+                _nvmlGetTemp = TryGetExport<NvmlDeviceGetTempDelegate>(_nvmlModule, "nvmlDeviceGetTemperature");
+                _nvmlGetUtil = TryGetExport<NvmlDeviceGetUtilDelegate>(_nvmlModule, "nvmlDeviceGetUtilizationRates");
+                _nvmlGetMem = TryGetExport<NvmlDeviceGetMemDelegate>(_nvmlModule, "nvmlDeviceGetMemoryInfo");
+
+                if (init is null || getCount is null || getHandle is null) return;
+                if (init() != 0) return;
+                if (getCount(out var count) != 0) return;
+                for (uint i = 0; i < count; i++)
+                {
+                    if (getHandle(i, out var device) != 0) continue;
+                    _nvmlDevices.Add(device);
                 }
             }
-            if (_nvmlModule == IntPtr.Zero) return;
-
-            var init = TryGetExport<NvmlInitDelegate>(_nvmlModule, "nvmlInit_v2");
-            var getCount = TryGetExport<NvmlDeviceGetCountDelegate>(_nvmlModule, "nvmlDeviceGetCount_v2");
-            var getHandle = TryGetExport<NvmlDeviceGetHandleDelegate>(_nvmlModule, "nvmlDeviceGetHandleByIndex_v2");
-            _nvmlGetLuid = TryGetExport<NvmlDeviceGetLuidDelegate>(_nvmlModule, "nvmlDeviceGetLuid");
-            _nvmlGetPower = TryGetExport<NvmlDeviceGetPowerUsageDelegate>(_nvmlModule, "nvmlDeviceGetPowerUsage");
-            _nvmlGetClock = TryGetExport<NvmlDeviceGetClockInfoDelegate>(_nvmlModule, "nvmlDeviceGetClockInfo");
-            _nvmlGetTemp = TryGetExport<NvmlDeviceGetTempDelegate>(_nvmlModule, "nvmlDeviceGetTemperature");
-            _nvmlGetUtil = TryGetExport<NvmlDeviceGetUtilDelegate>(_nvmlModule, "nvmlDeviceGetUtilizationRates");
-            _nvmlGetMem = TryGetExport<NvmlDeviceGetMemDelegate>(_nvmlModule, "nvmlDeviceGetMemoryInfo");
-
-            if (init is null || getCount is null || getHandle is null) return;
-            if (init() != 0) return;
-            if (getCount(out var count) != 0) return;
-            for (uint i = 0; i < count; i++)
-            {
-                if (getHandle(i, out var device) != 0) continue;
-                _nvmlDevices.Add(device);
-            }
+            catch { }
         }
-        catch { }
     }
 
     private static IntPtr SelectNvmlDevice()
@@ -1947,36 +2588,45 @@ public static class MonitorService
     private static IntPtr SelectNvmlDeviceForKey(string? key, uint high, uint low)
     {
         EnsureNvml();
-        if (key is null || _nvmlDevices.Count == 0) return IntPtr.Zero;
-        uint phys = 0;
-        var parts = key.Split('_');
-        if (parts.Length == 5
-            && uint.TryParse(parts[1].AsSpan(2), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var parsedHigh)
-            && uint.TryParse(parts[2].AsSpan(2), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var parsedLow)
-            && uint.TryParse(parts[4], out var parsedPhys))
+        if (key is null) return IntPtr.Zero;
+        lock (NvmlGate)
         {
-            high = parsedHigh;
-            low = parsedLow;
-            phys = parsedPhys;
-        }
-        try
-        {
-            if (_nvmlGetLuid is not null)
+            if (_nvmlDevices.Count == 0) return IntPtr.Zero;
+            if (_nvmlKeyCache.TryGetValue(key, out var cached)) return cached;
+
+            uint phys = 0;
+            var parts = key.Split('_');
+            if (parts.Length == 5
+                && uint.TryParse(parts[1].AsSpan(2), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var parsedHigh)
+                && uint.TryParse(parts[2].AsSpan(2), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var parsedLow)
+                && uint.TryParse(parts[4], out var parsedPhys))
             {
-                var luid = new byte[8];
-                foreach (var device in _nvmlDevices)
-                {
-                    if (_nvmlGetLuid(device, luid, out var nodeMask) != 0) continue;
-                    if (BitConverter.ToUInt32(luid, 0) != low || BitConverter.ToUInt32(luid, 4) != high) continue;
-                    if (nodeMask != 0 && (phys >= 32 || (nodeMask & (1u << (int)phys)) == 0)) continue;
-                    return device;
-                }
+                high = parsedHigh;
+                low = parsedLow;
+                phys = parsedPhys;
             }
-            if (_nvmlDevices.Count == 1 && phys == 0 && IsUniqueNvidiaAdapter(high, low))
-                return _nvmlDevices[0];
+            IntPtr matched = IntPtr.Zero;
+            try
+            {
+                if (_nvmlGetLuid is not null)
+                {
+                    var luid = new byte[8];
+                    foreach (var device in _nvmlDevices)
+                    {
+                        if (_nvmlGetLuid(device, luid, out var nodeMask) != 0) continue;
+                        if (BitConverter.ToUInt32(luid, 0) != low || BitConverter.ToUInt32(luid, 4) != high) continue;
+                        if (nodeMask != 0 && (phys >= 32 || (nodeMask & (1u << (int)phys)) == 0)) continue;
+                        matched = device;
+                        break;
+                    }
+                }
+                if (matched == IntPtr.Zero && _nvmlDevices.Count == 1 && phys == 0 && IsUniqueNvidiaAdapter(high, low))
+                    matched = _nvmlDevices[0];
+            }
+            catch { }
+            _nvmlKeyCache[key] = matched;
+            return matched;
         }
-        catch { }
-        return IntPtr.Zero;
     }
 
     private static double ReadNvmlUtilization(IntPtr device)
@@ -2115,12 +2765,26 @@ public static class MonitorService
     }
 
     /// <summary>
-    /// GPU 温度（℃）：按所选显卡厂商路由 NVML / ADL / IGCL。
-    /// AMD 缺少可匹配的 ADL 温度时，按所选显卡 LUID 回退 WDDM。
-    /// Intel 核显驱动无温度时回退 MSI WMI 或 HWiNFO CPU GT。
+    /// GPU 温度（℃）：按所选显卡厂商路由 NVML / ADL / IGCL，并统一支持 WDDM(KMT) 按 LUID 回退。
+    /// Intel 核显驱动无温度时进一步回退 MSI WMI 或 HWiNFO CPU GT。
     /// </summary>
     private static double ReadGpuTemp()
     {
+        var adapterKey = _gpuAdapterKey;
+        var hardware = _dxgiHardware;
+        HardwareGpu? selected = null;
+        if (adapterKey is not null)
+        {
+            foreach (var g in hardware)
+            {
+                if (string.Equals(g.AdapterKey, adapterKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    selected = g;
+                    break;
+                }
+            }
+        }
+
         if (_gpuVendorId == 0x10de)
         {
             var device = SelectNvmlDevice();
@@ -2133,13 +2797,23 @@ public static class MonitorService
                 }
                 catch { }
             }
+            if (selected is { } nvAdapter)
+            {
+                var kmtTemp = ReadKmtTemp(nvAdapter);
+                if (double.IsFinite(kmtTemp)) return kmtTemp;
+            }
             return double.NaN;
         }
         if (_gpuVendorId == 0x8086)
         {
-            var temperature = IntelGpuTemp.Read(_gpuAdapterKey);
+            var temperature = IntelGpuTemp.Read(adapterKey);
             if (!double.IsNaN(temperature)) return temperature;
-            if (!IntelGpuTemp.IsIntegratedAdapter(_gpuAdapterKey)) return double.NaN;
+            if (selected is { } intelAdapter)
+            {
+                var kmtTemp = ReadKmtTemp(intelAdapter);
+                if (double.IsFinite(kmtTemp)) return kmtTemp;
+            }
+            if (!IntelGpuTemp.IsIntegratedAdapter(adapterKey)) return double.NaN;
             // 恢复旧版 MSI 固件参考温度；此热区未经确认为独立 GT 核心温度。
             if (_helperGpuTemp is > 0 and < 130) return _helperGpuTemp;
             var vendor = MsiWmiProbe.ReadGpuTemperature();
@@ -2147,10 +2821,7 @@ public static class MonitorService
         }
         if (_gpuVendorId == 0x1002)
         {
-            var adapterKey = _gpuAdapterKey;
-            var hardware = _dxgiHardware;
-            var adapter = hardware.Find(gpu => gpu.AdapterKey == adapterKey);
-            if (adapter.VendorId != 0x1002) return double.NaN;
+            if (selected is not { VendorId: 0x1002 } adapter) return double.NaN;
 
             // ADL 遥测使用首个可读索引，只有单块 AMD 卡时才能确定归属。
             if (hardware.Count(gpu => gpu.VendorId == 0x1002) == 1)
@@ -2225,13 +2896,14 @@ public static class MonitorService
 
     // ---- GPU 频率兜底：WDDM 节点性能数据（D3DKMTOpenAdapterFromLuid，按选中显卡精准打开） ----
 
+    private static readonly object KmtGate = new();
     private static int _kmtTries;
     private static uint _kmtAdapter;
     private static uint _kmtNode;
     private static uint _kmtLuidLow, _kmtLuidHigh;
     private static string _kmtDiag = "";
 
-    private static void EnsureKmt()
+    private static void EnsureKmtLocked()
     {
         var wantLow = _gpuLuidLow;
         var wantHigh = _gpuLuidHigh;
@@ -2311,34 +2983,45 @@ public static class MonitorService
     /// <summary>WDDM 节点时钟（Hz→MHz）；接口调用失败返回 NaN</summary>
     private static double ReadKmtClock()
     {
-        EnsureKmt();
-        if (_kmtAdapter == 0) return double.NaN;
-        var (ret, perf) = QueryNodePerf(_kmtAdapter, _kmtNode);
-        if (ret != 0) return double.NaN;
-        var mhz = perf.Frequency / 1_000_000.0;
-        return mhz is > 0 and < 6000 ? mhz : double.NaN;
+        lock (KmtGate)
+        {
+            EnsureKmtLocked();
+            if (_kmtAdapter == 0) return double.NaN;
+            var (ret, perf) = QueryNodePerf(_kmtAdapter, _kmtNode);
+            if (ret != 0) return double.NaN;
+            var mhz = perf.Frequency / 1_000_000.0;
+            return mhz is > 0 and < 6000 ? mhz : double.NaN;
+        }
     }
 
-    /// <summary>按所选适配器 LUID 读取 WDDM 主传感器温度（0.1℃ → ℃）。</summary>
+    /// <summary>按所选适配器 LUID 读取 WDDM 主传感器温度（0.1℃ → ℃）；同 LUID 复用句柄避免反复开关。</summary>
     private static double ReadKmtTemp(HardwareGpu adapter)
     {
         if (adapter.LuidLow == 0 && adapter.LuidHigh == 0) return double.NaN;
-        try
+        lock (KmtGate)
         {
-            var open = new KMT_OPEN_FROM_LUID { LuidLow = adapter.LuidLow, LuidHigh = adapter.LuidHigh };
-            if (D3DKMTOpenAdapterFromLuid(ref open) != 0 || open.hAdapter == 0) return double.NaN;
             try
             {
-                var (ret, perf) = QueryAdapterPerf(open.hAdapter);
-                return ret == 0 && perf.Temperature is > 0 and < 1500 ? perf.Temperature / 10.0 : double.NaN;
+                if (_kmtAdapter != 0 && _kmtLuidLow == adapter.LuidLow && _kmtLuidHigh == adapter.LuidHigh)
+                {
+                    var (ret, perf) = QueryAdapterPerf(_kmtAdapter);
+                    return ret == 0 && perf.Temperature is > 0 and < 1500 ? perf.Temperature / 10.0 : double.NaN;
+                }
+                var open = new KMT_OPEN_FROM_LUID { LuidLow = adapter.LuidLow, LuidHigh = adapter.LuidHigh };
+                if (D3DKMTOpenAdapterFromLuid(ref open) != 0 || open.hAdapter == 0) return double.NaN;
+                try
+                {
+                    var (ret, perf) = QueryAdapterPerf(open.hAdapter);
+                    return ret == 0 && perf.Temperature is > 0 and < 1500 ? perf.Temperature / 10.0 : double.NaN;
+                }
+                finally
+                {
+                    var close = new KMT_CLOSE_ADAPTER { hAdapter = open.hAdapter };
+                    D3DKMTCloseAdapter(ref close);
+                }
             }
-            finally
-            {
-                var close = new KMT_CLOSE_ADAPTER { hAdapter = open.hAdapter };
-                D3DKMTCloseAdapter(ref close);
-            }
+            catch { return double.NaN; }
         }
-        catch { return double.NaN; }
     }
 
     /// <summary>WDDM 适配器性能数据。Power 以 0.1% 为单位。</summary>
@@ -2442,8 +3125,12 @@ public static class MonitorService
             try
             {
                 using var searcher = new ManagementObjectSearcher("SELECT Name, DriverVersion FROM Win32_VideoController");
-                foreach (var o in searcher.Get())
-                    sb.AppendLine($"显卡: {o["Name"]} / 驱动 {o["DriverVersion"]}");
+                using var results = searcher.Get();
+                foreach (var o in results)
+                {
+                    using (o)
+                        sb.AppendLine($"显卡: {o["Name"]} / 驱动 {o["DriverVersion"]}");
+                }
             }
             catch (Exception ex) { sb.AppendLine("WMI 显卡枚举失败: " + ex.Message); }
             sb.AppendLine("[独立数据源探测：原始读数不代表已匹配浮层所选 GPU]");
@@ -2454,11 +3141,14 @@ public static class MonitorService
             sb.AppendLine($"NVML: path={_nvmlPath} devices={_nvmlDevices.Count} adapter={_gpuAdapterKey ?? "无"} matched={(SelectNvmlDevice() != IntPtr.Zero ? "是" : "否")}");
             var kmtClock = ReadKmtClock();
             sb.AppendLine($"WDDM(KMT): {(_kmtDiag.Length > 0 ? _kmtDiag : "未尝试")}, node={_kmtNode}, clock={kmtClock} MHz");
-            if (_kmtAdapter != 0)
+            lock (KmtGate)
             {
-                var (aret, aperf) = QueryAdapterPerf(_kmtAdapter);
-                sb.AppendLine($"WDDM 适配器: ret={aret} memFreq={aperf.MemoryFrequency} maxMem={aperf.MaxMemoryFrequency}"
-                    + $" power(0.1%)={aperf.Power} temp(0.1C)={aperf.Temperature} fan={aperf.FanRPM}");
+                if (_kmtAdapter != 0)
+                {
+                    var (aret, aperf) = QueryAdapterPerf(_kmtAdapter);
+                    sb.AppendLine($"WDDM 适配器: ret={aret} memFreq={aperf.MemoryFrequency} maxMem={aperf.MaxMemoryFrequency}"
+                        + $" power(0.1%)={aperf.Power} temp(0.1C)={aperf.Temperature} fan={aperf.FanRPM}");
+                }
             }
             // 注意先 Read() 再取 Status：Status 是初始化时写的，顺序反了会显示"未尝试"
             var igclTemp = IntelGpuTemp.Read();
@@ -2541,10 +3231,14 @@ public static class MonitorService
         {
             using var searcher = new ManagementObjectSearcher(@"root\CIMV2",
                 "SELECT Name, Temperature FROM Win32_PerfFormattedData_Counters_ThermalZoneInformation");
-            foreach (var o in searcher.Get())
+            using var results = searcher.Get();
+            foreach (var o in results)
             {
-                if (o["Temperature"] is not { } v) continue;
-                lines.Add($"[perf] {o["Name"]} = {Convert.ToDouble(v) - 273.15:0.##} ℃");
+                using (o)
+                {
+                    if (o["Temperature"] is not { } v) continue;
+                    lines.Add($"[perf] {o["Name"]} = {Convert.ToDouble(v) - 273.15:0.##} ℃");
+                }
             }
         }
         catch (Exception ex) { lines.Add("[perf] 不可用：" + ex.Message); }
@@ -2552,10 +3246,14 @@ public static class MonitorService
         {
             using var searcher = new ManagementObjectSearcher(@"root\WMI",
                 "SELECT InstanceName, CurrentTemperature FROM MSAcpi_ThermalZoneTemperature");
-            foreach (var o in searcher.Get())
+            using var results = searcher.Get();
+            foreach (var o in results)
             {
-                if (o["CurrentTemperature"] is not { } v) continue;
-                lines.Add($"[acpi] {o["InstanceName"]} = {Convert.ToDouble(v) / 10.0 - 273.15:0.##} ℃");
+                using (o)
+                {
+                    if (o["CurrentTemperature"] is not { } v) continue;
+                    lines.Add($"[acpi] {o["InstanceName"]} = {Convert.ToDouble(v) / 10.0 - 273.15:0.##} ℃");
+                }
             }
         }
         catch (Exception ex) { lines.Add("[acpi] 不可用：" + ex.Message); }
@@ -2565,6 +3263,8 @@ public static class MonitorService
     private static MonitorPowerMeters ReadPowerMeters(List<string>? details = null)
     {
         var meters = new MonitorPowerMeters();
+        if (TryReadPowerMetersPdh(meters, details))
+            return meters;
         try
         {
             using var searcher = new ManagementObjectSearcher(@"root\CIMV2",
@@ -2783,104 +3483,107 @@ public static class MonitorService
     private static AdlTelemetry ReadAdlSnapshot(bool force = false)
     {
         EnsureAdl();
-        if (!_adlReady || _adlAdapter < 0)
-            return new(double.NaN, double.NaN, double.NaN, double.NaN);
-
-        var now = Environment.TickCount64;
-        if (!force && now - _adlCacheTick < 450)
-            return _adlCache;
-
-        double clock = double.NaN, temp = double.NaN, power = double.NaN, usage = double.NaN;
-
-        // 1. 首选 PMLog（RDNA 1/2/3/3.5/4 & 现代 AMD 核显/掌机 APU）
-        if (_adlContext != IntPtr.Zero && TryReadAdlPmLog(_adlContext, _adlAdapter, out var pm))
+        lock (AdlGate)
         {
-            clock = pm.ClockMhz;
-            temp = pm.TempC;
-            power = pm.PowerW;
-            usage = pm.Usage;
-        }
+            if (!_adlReady || _adlAdapter < 0)
+                return new(double.NaN, double.NaN, double.NaN, double.NaN);
 
-        // 2. 缺失项补查 OverdriveN（RX 400/500 / Vega / 早期 APU）
-        if (_adlContext != IntPtr.Zero && (double.IsNaN(clock) || double.IsNaN(usage)) && _adl2OdnPerfGet is not null)
-        {
-            try
+            var now = Environment.TickCount64;
+            if (!force && now - _adlCacheTick < 450)
+                return _adlCache;
+
+            double clock = double.NaN, temp = double.NaN, power = double.NaN, usage = double.NaN;
+
+            // 1. 首选 PMLog（RDNA 1/2/3/3.5/4 & 现代 AMD 核显/掌机 APU）
+            if (_adlContext != IntPtr.Zero && TryReadAdlPmLog(_adlContext, _adlAdapter, out var pm))
             {
-                var st = new AdlOdnPerformanceStatus();
-                if (_adl2OdnPerfGet(_adlContext, _adlAdapter, ref st) == 0)
+                clock = pm.ClockMhz;
+                temp = pm.TempC;
+                power = pm.PowerW;
+                usage = pm.Usage;
+            }
+
+            // 2. 缺失项补查 OverdriveN（RX 400/500 / Vega / 早期 APU）
+            if (_adlContext != IntPtr.Zero && (double.IsNaN(clock) || double.IsNaN(usage)) && _adl2OdnPerfGet is not null)
+            {
+                try
                 {
-                    if (double.IsNaN(clock))
+                    var st = new AdlOdnPerformanceStatus();
+                    if (_adl2OdnPerfGet(_adlContext, _adlAdapter, ref st) == 0)
                     {
-                        var c = st.CoreClock > 0 ? st.CoreClock : st.GfxClock;
-                        if (c > 0) clock = c / 100.0;
+                        if (double.IsNaN(clock))
+                        {
+                            var c = st.CoreClock > 0 ? st.CoreClock : st.GfxClock;
+                            if (c > 0) clock = c / 1000.0 * 10.0; // 10kHz -> MHz
+                        }
+                        if (double.IsNaN(usage) && st.GpuActivityPercent is >= 0 and <= 100)
+                            usage = st.GpuActivityPercent;
                     }
-                    if (double.IsNaN(usage) && st.GpuActivityPercent is >= 0 and <= 100)
-                        usage = st.GpuActivityPercent;
                 }
+                catch { }
             }
-            catch { }
-        }
-        if (_adlContext != IntPtr.Zero && double.IsNaN(temp) && _adl2OdnTempGet is not null)
-        {
-            try
+            if (_adlContext != IntPtr.Zero && double.IsNaN(temp) && _adl2OdnTempGet is not null)
             {
-                if (_adl2OdnTempGet(_adlContext, _adlAdapter, 1, out var milli) == 0 && milli > 0)
+                try
                 {
-                    var c = milli / 1000.0;
-                    if (c is > 0 and < 150) temp = c;
+                    if (_adl2OdnTempGet(_adlContext, _adlAdapter, 1, out var milli) == 0 && milli > 0)
+                    {
+                        var c = milli / 1000.0;
+                        if (c is > 0 and < 150) temp = c;
+                    }
                 }
+                catch { }
             }
-            catch { }
-        }
 
-        // 3. 缺失项回退旧版 OD5/OD6
-        if (double.IsNaN(clock) && _adlOd5Activity is not null)
-        {
-            var buffer = Marshal.AllocHGlobal(160);
-            try
+            // 3. 缺失项回退旧版 OD5/OD6
+            if (double.IsNaN(clock) && _adlOd5Activity is not null)
             {
-                for (var off = 0; off < 160; off += 4) Marshal.WriteInt32(buffer, off, 0);
-                Marshal.WriteInt32(buffer, 0, _adlActivitySize);
-                if (_adlOd5Activity(_adlAdapter, buffer) == 0)
+                var buffer = Marshal.AllocHGlobal(160);
+                try
                 {
-                    var rawClk = Marshal.ReadInt32(buffer, 4);
-                    if (rawClk > 0) clock = rawClk / 100.0;
+                    for (var off = 0; off < 160; off += 4) Marshal.WriteInt32(buffer, off, 0);
+                    Marshal.WriteInt32(buffer, 0, _adlActivitySize);
+                    if (_adlOd5Activity(_adlAdapter, buffer) == 0)
+                    {
+                        var rawClk = Marshal.ReadInt32(buffer, 4);
+                        if (rawClk > 0) clock = rawClk / 100.0;
+                    }
                 }
+                catch { }
+                finally { Marshal.FreeHGlobal(buffer); }
             }
-            catch { }
-            finally { Marshal.FreeHGlobal(buffer); }
-        }
-        if (double.IsNaN(temp) && _adlOd5Temp is not null)
-        {
-            var buffer = Marshal.AllocHGlobal(8);
-            try
+            if (double.IsNaN(temp) && _adlOd5Temp is not null)
             {
-                Marshal.WriteInt32(buffer, 0, 8);
-                if (_adlOd5Temp(_adlAdapter, 0, buffer) == 0)
+                var buffer = Marshal.AllocHGlobal(8);
+                try
                 {
-                    var milli = Marshal.ReadInt32(buffer, 4);
-                    if (milli > 0 && milli / 1000.0 is > 0 and < 150) temp = milli / 1000.0;
+                    Marshal.WriteInt32(buffer, 0, 8);
+                    if (_adlOd5Temp(_adlAdapter, 0, buffer) == 0)
+                    {
+                        var milli = Marshal.ReadInt32(buffer, 4);
+                        if (milli > 0 && milli / 1000.0 is > 0 and < 150) temp = milli / 1000.0;
+                    }
                 }
+                catch { }
+                finally { Marshal.FreeHGlobal(buffer); }
             }
-            catch { }
-            finally { Marshal.FreeHGlobal(buffer); }
-        }
-        if (double.IsNaN(power) && _adlOd6Power is not null)
-        {
-            try
+            if (double.IsNaN(power) && _adlOd6Power is not null)
             {
-                if (_adlOd6Power(_adlAdapter, 0, out var rawPower) == 0)
+                try
                 {
-                    var watts = rawPower / 256.0;
-                    if (watts is > 0 and < 800) power = watts;
+                    if (_adlOd6Power(_adlAdapter, 0, out var rawPower) == 0)
+                    {
+                        var watts = rawPower / 256.0;
+                        if (watts is > 0 and < 800) power = watts;
+                    }
                 }
+                catch { }
             }
-            catch { }
-        }
 
-        _adlCache = new(clock, temp, power, usage);
-        _adlCacheTick = now;
-        return _adlCache;
+            _adlCache = new(clock, temp, power, usage);
+            _adlCacheTick = now;
+            return _adlCache;
+        }
     }
 
     /// <summary>AMD 核心频率（MHz）</summary>

@@ -15,8 +15,12 @@ internal sealed record GameLibraryEntry
     public string? Platform { get; init; }
     public string? PlatformId { get; init; }
     public bool Favorite { get; init; }
+    public DateTimeOffset? FirstLaunched { get; init; }
     public DateTimeOffset? LastLaunched { get; init; }
+    public int LaunchCount { get; init; }
     public int LocalPlaytimeSeconds { get; init; }
+    public int LongestSessionSeconds { get; init; }
+    public int LastSessionSeconds { get; init; }
     public int? PlatformPlaytimeMinutes { get; init; }
     public Dictionary<string, int>? DailyPlaytimeSeconds { get; init; }
     public string? CustomName { get; init; }
@@ -125,6 +129,18 @@ internal sealed record GameLibraryEntry
             Platform = replacement.Platform, PlatformId = replacement.PlatformId, InstallDirectory = replacement.InstallDirectory,
             Arguments = keepOptions ? Arguments : replacement.Arguments,
             WorkingDirectory = keepOptions && Directory.Exists(WorkingDirectory) ? WorkingDirectory : replacement.WorkingDirectory
+        };
+    }
+
+    internal GameLibraryEntry RecordLaunch(DateTimeOffset launchedAt)
+    {
+        var activeDailyDays = DailyPlaytimeSeconds?.Count(kv => kv.Value > 0) ?? 0;
+        var baselineCount = Math.Max(LaunchCount, Math.Max(activeDailyDays, LastLaunched.HasValue ? 1 : 0));
+        return this with
+        {
+            LastLaunched = launchedAt,
+            FirstLaunched = FirstLaunched ?? LastLaunched ?? launchedAt,
+            LaunchCount = baselineCount + 1
         };
     }
 

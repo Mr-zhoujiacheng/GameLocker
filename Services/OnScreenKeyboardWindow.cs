@@ -593,7 +593,7 @@ internal sealed partial class OnScreenKeyboardWindow : IDisposable
                     Hide();
                     return;
                 case KeyAction.Insert:
-                    if (TryMapCharToVirtualKey(key.Character, out var insertVk, out var insertMods))
+                    if (KeySendService.TryMapCharToVirtualKey(key.Character, out var insertVk, out var insertMods))
                         OnScreenKeyboard.DispatchCapturedKey(insertVk, insertMods);
                     return;
                 case KeyAction.NineDigit:
@@ -697,33 +697,6 @@ internal sealed partial class OnScreenKeyboardWindow : IDisposable
             case KeyAction.Escape:
                 KeySendService.Send(0x1B, 0);
                 break;
-        }
-    }
-
-    /// <summary>将屏幕键盘字符转换为标准虚拟键码与修饰位，供按键映射录入直接捕获真实键位（避免 UNICODE 产生 VK 0xE7）。</summary>
-    private static bool TryMapCharToVirtualKey(char ch, out int vk, out int mods)
-    {
-        mods = 0;
-        if (ch is >= 'a' and <= 'z') { vk = ch - 'a' + 0x41; return true; }
-        if (ch is >= 'A' and <= 'Z') { vk = ch; return true; }
-        if (ch is >= '0' and <= '9') { vk = ch; return true; }
-        switch (ch)
-        {
-            case ' ': vk = 0x20; return true;
-            case '.': vk = 0xBE; return true;
-            case ',': vk = 0xBC; return true;
-            case '-': vk = 0xBD; return true;
-            case '=': vk = 0xBB; return true;
-            case ';': vk = 0xBA; return true;
-            case '/': vk = 0xBF; return true;
-            case '`': vk = 0xC0; return true;
-            case '[': vk = 0xDB; return true;
-            case '\\': vk = 0xDC; return true;
-            case ']': vk = 0xDD; return true;
-            case '\'': vk = 0xDE; return true;
-            case '?': vk = 0xBF; mods = KeySendService.ModShift; return true;
-            case '!': vk = 0x31; mods = KeySendService.ModShift; return true;
-            default: vk = 0; return false;
         }
     }
 

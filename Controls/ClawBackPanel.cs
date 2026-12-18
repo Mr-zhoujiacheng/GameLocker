@@ -73,12 +73,14 @@ internal sealed class ClawBackPanel
                 if (!plan!.Restore && HasCalibration()) { _status.Text = CalibrationHint; return; }
                 await Task.Run(() => MsiBackProfile.ApplyConfirmedAsync(plan));
                 if (revision != _revision) return;
+                App.Main?.SyncBackButtonListeners();
                 _status.Text = plan.Restore ? "已恢复原背键设置。" :
                     "已设置左 M2 为 [、右 M1 为 ]。点「按手柄选键」后按背键验证。";
                 return;
             }
             var detected = await Task.Run(MsiBackProfile.InspectAsync);
             if (revision != _revision || !Root.IsLoaded) return;
+            App.Main?.SyncBackButtonListeners();
             _status.Text = detected.Status;
             if (detected.After == null) return;
             if (!detected.Restore && HasCalibration()) { _status.Text += "。" + CalibrationHint; return; }

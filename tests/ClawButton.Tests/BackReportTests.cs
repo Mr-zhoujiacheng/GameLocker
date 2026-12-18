@@ -98,15 +98,20 @@ internal static class BackReportTests
     internal static void Run(Action<bool,string> check)
     {
         const string claw = "MSI Claw", model = "Claw 8 AI+ A2VM";
-        check(MsiBackProfile.CanConfigure(model,0x217) && MsiBackProfile.CanConfigure(model,0x219)
-            && !MsiBackProfile.CanConfigure(model,0x211) && !MsiBackProfile.CanConfigure(model,0x220)
-            && !MsiBackProfile.CanConfigure("Claw A1M",0x219), "A2VM write allowlist");
+        check(MsiBackProfile.CanConfigure(model, 0x217) && MsiBackProfile.CanConfigure(model, 0x219)
+            && MsiBackProfile.CanConfigure(model, 0x221) && MsiBackProfile.CanConfigure(model, 0x224)
+            && MsiBackProfile.CanConfigure("Claw 7 AI+ A2VM", 0x224)
+            && !MsiBackProfile.CanConfigure(model, 0x211) && !MsiBackProfile.CanConfigure(model, 0x500)
+            && !MsiBackProfile.CanConfigure("Claw A1M", 0x219), "A2VM 258V write allowlist");
         CheckClawSetup(check).GetAwaiter().GetResult();
         const string path = @"\\?\HID#VID_0DB0&PID_1901&MI_02&Col01#fixture";
         check(HandheldButtonService.DetectBrandFromStrings("Micro-Star International Co., Ltd.", model, "MS-1T52") == claw
             && BackButtonInputService.NeedsHidListener(null, claw, true), "A2VM enables profile detection without a calibration");
         check(FromKeyboard(claw, model, path, 0xDD, 0) == BackRight && FromKeyboard(claw, model, path, 0xDB, 0) == BackLeft,
             "MSI M1 right and M2 left bracket output");
+        check(FromKeyboard(claw, model, path, 0x7D, 0) == BackLeft && FromKeyboard(claw, model, path, 0x7E, 0) == BackRight
+            && FromKeyboard(claw, model, path, 0x86, 0) == BackLeft && FromKeyboard(claw, model, path, 0x87, 0) == BackRight,
+            "MSI Center M F14/F15 and F23/F24 fallback output");
         check(FromKeyboard(claw, model, path, 0xBA, 0, new(0xDD,0xDB), 0x1A) == BackLeft &&
             FromKeyboard(claw, model, "VID_046D&PID_1901", 0xBA, 0, null, 0x1A) == None, "localized Claw keyboard scan code isolation");
         check(FromKeyboard(claw, model, path, 0xDD, 0, new(0,0x70)) == BackRight &&

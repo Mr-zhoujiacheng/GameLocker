@@ -80,6 +80,7 @@ internal sealed class HandheldButtonService : IDisposable
     internal event Action<string, GamepadButtons, bool>? BackChanged;
     private CancellationTokenSource? _profileRead;
     private nint _profileDevice;
+    private long _lastProfileProbeMs;
 
     private sealed class DeviceState
     {
@@ -619,26 +620,49 @@ internal sealed class HandheldButtonService : IDisposable
     {
         var info = new RID_DEVICE_INFO { cbSize = (uint)Marshal.SizeOf<RID_DEVICE_INFO>() };
         var size = info.cbSize;
-        if (_profileRead is not null || GetRawInputDeviceInfo(device, RIDI_DEVICEINFO, ref info, ref size) == uint.MaxValue) return;
+        var now = Environment.TickCount64;
+        lock (_gate)
+        {
+            if (_profileRead is not null) return;
+            if (MsiBackProfile.Current is not null && _profileDevice == device) return;
+            if (now - _lastProfileProbeMs < 5000) return;
+            _lastProfileProbeMs = now;
+        }
+        if (GetRawInputDeviceInfo(device, RIDI_DEVICEINFO, ref info, ref size) == uint.MaxValue) return;
         var path = HandheldBackReports.DevicePath(device);
         var firmware = info.hid.dwVersionNumber;
         DebugLog.Write($"[背键] Claw 0DB0:1901 固件={firmware:X4} 可查询={MsiBackProfile.HasKnownLayout(firmware)}");
-        _profileDevice = device;
-        _profileRead = new CancellationTokenSource();
-        var token = _profileRead.Token;
+        var cts = new CancellationTokenSource();
+        lock (_gate)
+        {
+            _profileDevice = device;
+            _profileRead = cts;
+        }
+        var token = cts.Token;
         _ = Task.Run(async () =>
         {
             try
             {
                 var profile = await MsiBackProfile.ReadAsync(path, firmware, token);
                 lock (_gate)
-                    if (!token.IsCancellationRequested) MsiBackProfile.Current = profile;
+                    if (!token.IsCancellationRequested && profile is not null) MsiBackProfile.Current = profile;
             }
             catch (Exception ex) when (!token.IsCancellationRequested)
             {
                 DebugLog.Write($"[背键] Claw 配置查询未完成，保留键盘识别和校准：{ex.GetType().Name} 0x{ex.HResult:X8}");
             }
             catch (Exception) when (token.IsCancellationRequested) { }
+            finally
+            {
+                lock (_gate)
+                {
+                    if (ReferenceEquals(_profileRead, cts))
+                    {
+                        _profileRead = null;
+                        cts.Dispose();
+                    }
+                }
+            }
         });
     }
 

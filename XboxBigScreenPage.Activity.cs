@@ -12,6 +12,8 @@ public sealed partial class XboxBigScreenPage
     private volatile int _activityGeneration;
     private int _prewarmGeneration;
     private DispatcherQueueTimer? _releasePlayerTimer;
+    private DispatcherQueueTimer? _foregroundRetryTimer;
+    private int _foregroundRetryCount;
     private (Guid Game, TimeSpan Position)? _resumePoint;
     private bool CanPlayTrailer => _useVideoBackground && _pageActive && IsLoaded && !_allGamesOpen && !HasOpenDialog;
 
@@ -23,17 +25,60 @@ public sealed partial class XboxBigScreenPage
             host.VisibilityChanged += OnHostVisibilityChanged;
             host.Closed += OnHostClosed;
         }
-        SetPageActive(HostWindow is null || HostIsForeground());
+        var shouldBeActive = HostWindow is null || IsHostEffectivelyActive();
+        SetPageActive(shouldBeActive);
+        if (!shouldBeActive)
+        {
+            // 进入系统 Xbox FSE 过渡期间前台可能短暂落在 ShellHost 上：先确保首屏游戏库已渲染，再短间隔复查前台激活状态。
+            EnsureInitialLibraryLoaded();
+            ScheduleForegroundRecheck();
+        }
     }
 
-    private bool HostIsForeground() => HostWindow is { Visible: true } host &&
-        WindowFocusService.IsWindowForeground(WindowNative.GetWindowHandle(host));
+    internal void NotifyHostForeground()
+    {
+        if (!IsLoaded) return;
+        if (HostWindow is null || IsHostEffectivelyActive())
+            SetPageActive(true);
+    }
+
+    private bool IsHostEffectivelyActive()
+    {
+        if (HostWindow is not { Visible: true } host) return false;
+        if (WindowFocusService.IsWindowForeground(WindowNative.GetWindowHandle(host))) return true;
+        return host is XboxBigScreenHomeWindow { IsActivated: true };
+    }
+
+    private void ScheduleForegroundRecheck()
+    {
+        if (_pageActive || !IsLoaded || HostWindow is not { Visible: true }) return;
+        _foregroundRetryCount = 0;
+        if (_foregroundRetryTimer is null)
+        {
+            _foregroundRetryTimer = DispatcherQueue.CreateTimer();
+            _foregroundRetryTimer.Interval = TimeSpan.FromMilliseconds(220);
+            _foregroundRetryTimer.Tick += (_, _) =>
+            {
+                if (_pageActive || !IsLoaded || HostWindow is not { Visible: true } || ++_foregroundRetryCount > 15)
+                {
+                    _foregroundRetryTimer?.Stop();
+                    return;
+                }
+                if (IsHostEffectivelyActive())
+                {
+                    _foregroundRetryTimer?.Stop();
+                    SetPageActive(true);
+                }
+            };
+        }
+        _foregroundRetryTimer.Start();
+    }
 
     private void OnHostActivated(object sender, WindowActivatedEventArgs args) =>
         SetPageActive(args.WindowActivationState != WindowActivationState.Deactivated && HostWindow?.Visible == true);
 
     private void OnHostVisibilityChanged(object sender, WindowVisibilityChangedEventArgs args) =>
-        SetPageActive(args.Visible && HostIsForeground());
+        SetPageActive(args.Visible && IsHostEffectivelyActive());
 
     private void OnHostClosed(object sender, WindowEventArgs args)
     {
@@ -52,6 +97,7 @@ public sealed partial class XboxBigScreenPage
         ++_activityGeneration;
         ++_prewarmGeneration;
         _releasePlayerTimer?.Stop();
+        _foregroundRetryTimer?.Stop();
         _resumePoint = null;
         GameLibrarySessions.PlaytimeUpdated -= OnGamePlaytimeUpdated;
         _clockTimer?.Stop();
@@ -78,6 +124,7 @@ public sealed partial class XboxBigScreenPage
         if (active)
         {
             _releasePlayerTimer?.Stop();
+            _foregroundRetryTimer?.Stop();
             _clockTimer?.Start();
             _runStateTimer?.Start();
             RefreshOnShow();

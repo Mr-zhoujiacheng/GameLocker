@@ -61,7 +61,9 @@ internal static class HandheldBackReports
 
     internal static bool IsClawKeyboard(string path) =>
         path.Contains("VID_0DB0&PID_1901", StringComparison.OrdinalIgnoreCase) ||
-        path.Contains("VID_0DB0&PID_1902", StringComparison.OrdinalIgnoreCase);
+        path.Contains("VID_0DB0&PID_1902", StringComparison.OrdinalIgnoreCase) ||
+        path.Contains("VID_0DB0&PID_1903", StringComparison.OrdinalIgnoreCase) ||
+        path.Contains("VID_0DB0&PID_1904", StringComparison.OrdinalIgnoreCase);
 
     internal static GamepadButtons FromKeyboard(string brand, string model, string path, int vk, int mods,
         MsiBackProfile? profile = null, int scanCode = 0)
@@ -76,12 +78,18 @@ internal static class HandheldBackReports
                 {
                     var match = profile.Match(key);
                     if (match != 0 || profile.M1 == profile.M2) return match;
-                    if (profile.M2 == 0 && key is 0xDB or 0x2E) return L;
-                    if (profile.M1 == 0 && key is 0xDD or 0x2D) return R;
+                    if (profile.M2 == 0 && key is 0xDB or 0x2E or 0x7D or 0x80 or 0x86) return L;
+                    if (profile.M1 == 0 && key is 0xDD or 0x2D or 0x7E or 0x81 or 0x87) return R;
                     return 0;
                 }
-                // InputPlumber 使用 [ / ]，Handheld Companion 的 XInput 配置使用 Delete / Insert。
-                return key switch { 0xDB or 0x2E => L, 0xDD or 0x2D => R, _ => 0 };
+                // InputPlumber 使用 [ / ]，Handheld Companion 使用 Delete / Insert，
+                // 同时兼容用户在 MSI Center M 中常绑定的 F14/F15、F17/F18、F23/F24 独立功能键。
+                return key switch
+                {
+                    0xDB or 0x2E or 0x7D or 0x80 or 0x86 => L,
+                    0xDD or 0x2D or 0x7E or 0x81 or 0x87 => R,
+                    _ => 0
+                };
             case "ROG" when Has("VID_0B05&PID_1ABE") || Has("VID_0B05&PID_1B4C"):
                 return vk switch { 0x7D or 0x80 => L, 0x7E or 0x81 => R, _ => 0 };
             case "GPD" when Has("VID_2F24&PID_0135&MI_01") || Has("VID_2F24&PID_0137"):

@@ -53,6 +53,7 @@ internal sealed class PresentEtwListener : IDisposable
 
     // ---- 帧率排障日志：%APPDATA%\GameLocker\fps-diag.txt，按秒记录目标进程的
     //      Present 开始(42)/结束(43) 事件数与相邻间隔，用于定位帧率翻倍来源 ----
+    internal static volatile bool DiagnosticsEnabled;
     private static readonly string DiagPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GameLocker", "fps-diag.txt");
     private readonly object _diagGate = new();
@@ -313,8 +314,10 @@ internal sealed class PresentEtwListener : IDisposable
             }
 
             _running = true;
-            DiagInit();
-            _traceThread = new Thread(TraceThread)
+            if (DiagnosticsEnabled) DiagInit();
+            var callback = _callback;
+            var traceHandle = _traceHandle;
+            _traceThread = new Thread(() => TraceThread(traceHandle, callback))
             {
                 IsBackground = true,
                 Name = "GameLocker.Monitor.ETW"
@@ -362,15 +365,20 @@ internal sealed class PresentEtwListener : IDisposable
         && Marshal.SizeOf<EVENT_FILTER_DESCRIPTOR>() == 16
         && Marshal.SizeOf<EVENT_RECORD>() == 112;
 
-    private void TraceThread()
+    private void TraceThread(ulong traceHandle, EventRecordCallback? callback)
     {
         try
         {
-            ProcessTraceError = (int)ProcessTrace([_traceHandle], 1, IntPtr.Zero, IntPtr.Zero);
+            ProcessTraceError = (int)ProcessTrace([traceHandle], 1, IntPtr.Zero, IntPtr.Zero);
         }
         catch (Exception ex)
         {
             ProcessTraceError = ex.HResult;
+        }
+        finally
+        {
+            // 保证回调委托在原生 ProcessTrace 完全退出前绝不被 GC 回收，杜绝 0xC0000005 / CallbackOnCollectedDelegate 崩溃
+            GC.KeepAlive(callback);
         }
     }
 
@@ -419,7 +427,7 @@ internal sealed class PresentEtwListener : IDisposable
                 RecordOriginalFrame(pid, targetVersion, frameId, record.EventHeader.TimeStamp);
                 return;
             }
-            if (isDxgi) DiagCount(record, id);
+            if (isDxgi && DiagnosticsEnabled) DiagCount(record, id);
             if (source != FrameSource.None) RecordFrame(pid, targetVersion, record.EventHeader.TimeStamp, source);
         }
         catch { Interlocked.Increment(ref _callbackErrors); }
@@ -578,8 +586,9 @@ internal sealed class PresentEtwListener : IDisposable
         {
             try { _traceThread.Join(800); } catch { }
         }
+        var exited = _traceThread is not { IsAlive: true };
         _traceThread = null;
-        _callback = null;
+        if (exited) _callback = null;
     }
 
     private void StopSession()

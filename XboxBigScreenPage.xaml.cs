@@ -132,6 +132,9 @@ public sealed partial class XboxBigScreenPage : Page
     private bool _closingGame;
     private bool _currentGameRunning;
     private bool _gamepadConnected;
+    private bool _headerStatsShowingMemory;
+    private GameMemorySummary? _headerMemorySummary;
+    private string? _headerInstallSizeLabel;
 
     private CancellationTokenSource? _overviewLoadCts;
 
@@ -463,9 +466,20 @@ public sealed partial class XboxBigScreenPage : Page
         }
     }
 
-    private void ReloadAllData(bool onlyIfChanged = false)
+    private void EnsureInitialLibraryLoaded()
     {
-        if (!_pageActive) return;
+        if (!IsLoaded || _stripSlots.Count > 0) return;
+        ApplyBackgroundMode(XboxBackgroundPreference.Load());
+        BottomHintBarHost.Visibility = SettingsService.Current.TabletMode ? Visibility.Collapsed : Visibility.Visible;
+        LibraryDialogHost.ApplyThemeForDialogHost();
+        RefreshSystemStatus();
+        ReloadAllData(onlyIfChanged: false, allowInactive: true);
+        UpdateFocusVisuals();
+    }
+
+    private void ReloadAllData(bool onlyIfChanged = false, bool allowInactive = false)
+    {
+        if (!_pageActive && !allowInactive) return;
         try
         {
             var games = GameLibraryStore.Load();
@@ -588,8 +602,13 @@ public sealed partial class XboxBigScreenPage : Page
             var refreshed = _allGames.Find(g => g.Id == activeDetail.Id);
             if (refreshed is not null)
             {
+                var statsChanged = refreshed.LocalPlaytimeSeconds != activeDetail.LocalPlaytimeSeconds
+                    || refreshed.LaunchCount != activeDetail.LaunchCount
+                    || refreshed.LastLaunched != activeDetail.LastLaunched;
                 _libraryDetailGame = refreshed;
                 UpdateGameDetailHeader(refreshed);
+                if (statsChanged)
+                    RenderBottomDetailOverview(refreshed);
             }
             else
             {
@@ -1280,22 +1299,37 @@ public sealed partial class XboxBigScreenPage : Page
         DetailMetaLine.Text = string.Join("  ·  ", metaParts);
 
         var playtime = GameLibraryPlatformDataService.GetPlaytime(game);
-        StatsPlaytimeValue.Text = playtime.TotalSeconds >= 60
-            ? GameLibraryPlatformDataService.FormatPlaytime(playtime.TotalSeconds)
-            : "0 分钟";
+        var (playNum, playUnit) = GameLibraryPlatformDataService.FormatPlaytimeParts(playtime.TotalSeconds);
+        StatsPlaytimeNumber.Text = playNum;
+        StatsPlaytimeUnit.Text = playUnit;
         StatsLastPlayedValue.Text = game.LastLaunched is { } dt
             ? $"上次游玩 · {FormatRelativeTime(dt)}"
-            : "尚未游玩";
+            : (playtime.RecentTwoWeeksSeconds >= 60
+                ? $"近两周 · {GameLibraryPlatformDataService.FormatPlaytime(playtime.RecentTwoWeeksSeconds)}"
+                : "尚未开启旅程");
 
-        if (game.IsPlatformGame && GameLibraryPlatformDataService.TryGetCachedAchievements(game.Id, out var ach) && ach.TotalCount > 0)
-            StatsAchievementValue.Text = $"{ach.UnlockedCount}/{ach.TotalCount} ({ach.ProgressPercent:0}%)";
-        else
-            StatsAchievementValue.Text = game.IsPlatformGame ? "读取中…" : "本地";
+        _headerInstallSizeLabel = GameLibraryPlatformDataService.TryGetCachedInstallSize(game.Id, out var sizeBytes) && sizeBytes is > 0
+            ? $"占用 {GameLibraryPlatformDataService.FormatFileSize(sizeBytes.Value)}"
+            : null;
 
-        if (GameLibraryPlatformDataService.TryGetCachedInstallSize(game.Id, out var sizeBytes) && sizeBytes is > 0)
-            StatsInstallSizeValue.Text = $"占用 {GameLibraryPlatformDataService.FormatFileSize(sizeBytes.Value)}";
+        if (GameLibraryPlatformDataService.SupportsLocalAchievements(game))
+        {
+            if (GameLibraryPlatformDataService.TryGetCachedAchievements(game.Id, out var ach))
+            {
+                if (ach.TotalCount > 0)
+                    ApplyHeaderStatsTrophyMode(game, ach);
+                else
+                    ApplyHeaderStatsMemoryMode(game, GameLibraryPlatformDataService.BuildGameMemories(game, playtime));
+            }
+            else
+            {
+                ApplyHeaderStatsTrophyMode(game, summary: null);
+            }
+        }
         else
-            StatsInstallSizeValue.Text = game.Platform ?? "本地目录";
+        {
+            ApplyHeaderStatsMemoryMode(game, GameLibraryPlatformDataService.BuildGameMemories(game, playtime));
+        }
 
         FavoriteActionIcon.Glyph = game.Favorite ? "\uEB52" : "\uEB51";
         FavoriteActionIcon.Foreground = game.Favorite ? HeartPinkBrush : PureWhiteBrush;
@@ -1303,6 +1337,140 @@ public sealed partial class XboxBigScreenPage : Page
 
         ApplyCachedRunningState();
         RebuildDetailActionButtonsList();
+    }
+
+    private void ApplyHeaderStatsTrophyMode(GameLibraryEntry game, GameAchievementSummary? summary)
+    {
+        _headerStatsShowingMemory = false;
+        _headerMemorySummary = null;
+
+        StatsRightIcon.Glyph = "\uE734";
+        StatsRightIcon.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xD8, 0x73));
+        StatsRightIconBadge.Background = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xD1, 0x66));
+        StatsRightIconBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x46, 0xFF, 0xD8, 0x78));
+        StatsRightLabel.Text = "奖杯与成就";
+        StatsRightSubDot.Fill = new SolidColorBrush(Color.FromArgb(0xCC, 0xFF, 0xD1, 0x66));
+        StatsRightAmbientGlow.Background = new RadialGradientBrush
+        {
+            Center = new Windows.Foundation.Point(0.86, 0.14),
+            GradientOrigin = new Windows.Foundation.Point(0.86, 0.14),
+            RadiusX = 0.64,
+            RadiusY = 0.95,
+            GradientStops =
+            {
+                new GradientStop { Offset = 0.0, Color = Color.FromArgb(0x28, 0xFF, 0xD1, 0x66) },
+                new GradientStop { Offset = 1.0, Color = Color.FromArgb(0x00, 0xFF, 0xD1, 0x66) }
+            }
+        };
+
+        StatsAchievementValue.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xDC, 0x80));
+        StatsRightPrimaryUnit.Foreground = new SolidColorBrush(Color.FromArgb(0xD8, 0xFF, 0xE4, 0xA2));
+        StatsRightBadge.Background = new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xD1, 0x66));
+        StatsRightBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x3C, 0xFF, 0xD8, 0x78));
+        StatsRightBadgeText.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xE5, 0x9C));
+
+        if (summary is null)
+        {
+            StatsAchievementValue.Text = "同步中";
+            StatsAchievementValue.FontSize = 18;
+            StatsRightPrimaryUnit.Text = "";
+            StatsRightBadge.Visibility = Visibility.Collapsed;
+            StatsTrophyProgressTrack.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            var pct = Math.Clamp(summary.ProgressPercent, 0, 100);
+            StatsAchievementValue.Text = $"{pct:0}";
+            StatsAchievementValue.FontSize = 25;
+            StatsRightPrimaryUnit.Text = "%";
+            StatsRightBadgeText.Text = $"{summary.UnlockedCount}/{summary.TotalCount}";
+            StatsRightBadge.Visibility = Visibility.Visible;
+            StatsTrophyProgressTrack.Visibility = Visibility.Visible;
+            StatsTrophyProgressFill.Visibility = pct > 0 ? Visibility.Visible : Visibility.Collapsed;
+            StatsTrophyProgressFillCol.Width = new GridLength(Math.Max(0.01, pct), GridUnitType.Star);
+            StatsTrophyProgressRestCol.Width = new GridLength(Math.Max(0.01, 100 - pct), GridUnitType.Star);
+        }
+
+        RefreshHeaderStatsSubCaption(game);
+    }
+
+    private void ApplyHeaderStatsMemoryMode(GameLibraryEntry game, GameMemorySummary memory)
+    {
+        _headerStatsShowingMemory = true;
+        _headerMemorySummary = memory;
+
+        StatsRightIcon.Glyph = "\uE81C";
+        StatsRightIcon.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xB8, 0x7A));
+        StatsRightIconBadge.Background = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0x9C, 0x64));
+        StatsRightIconBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x46, 0xFF, 0xB4, 0x7E));
+        StatsRightLabel.Text = "游戏回忆";
+        StatsRightSubDot.Fill = new SolidColorBrush(Color.FromArgb(0xCC, 0xFF, 0xAE, 0x72));
+        StatsRightAmbientGlow.Background = new RadialGradientBrush
+        {
+            Center = new Windows.Foundation.Point(0.86, 0.14),
+            GradientOrigin = new Windows.Foundation.Point(0.86, 0.14),
+            RadiusX = 0.64,
+            RadiusY = 0.95,
+            GradientStops =
+            {
+                new GradientStop { Offset = 0.0, Color = Color.FromArgb(0x28, 0xFF, 0x9E, 0x68) },
+                new GradientStop { Offset = 1.0, Color = Color.FromArgb(0x00, 0xFF, 0x9E, 0x68) }
+            }
+        };
+
+        StatsAchievementValue.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xCE, 0x9E));
+        StatsRightPrimaryUnit.Foreground = new SolidColorBrush(Color.FromArgb(0xD8, 0xFF, 0xDE, 0xBE));
+        StatsRightBadge.Background = new SolidColorBrush(Color.FromArgb(0x24, 0xFF, 0x9E, 0x68));
+        StatsRightBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x3E, 0xFF, 0xB6, 0x82));
+        StatsRightBadgeText.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xDF, 0xBF));
+        StatsTrophyProgressTrack.Visibility = Visibility.Collapsed;
+
+        if (memory.PlayCount > 0)
+        {
+            StatsAchievementValue.Text = memory.PlayCount.ToString();
+            StatsAchievementValue.FontSize = 25;
+            StatsRightPrimaryUnit.Text = "次游玩";
+            StatsRightBadgeText.Text = memory.MilestoneTitle;
+            StatsRightBadge.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            StatsAchievementValue.Text = "等待启程";
+            StatsAchievementValue.FontSize = 18;
+            StatsRightPrimaryUnit.Text = "";
+            StatsRightBadge.Visibility = Visibility.Collapsed;
+        }
+
+        RefreshHeaderStatsSubCaption(game);
+    }
+
+    private void UpdateHeaderInstallSize(GameLibraryEntry game, long bytes)
+    {
+        _headerInstallSizeLabel = $"占用 {GameLibraryPlatformDataService.FormatFileSize(bytes)}";
+        RefreshHeaderStatsSubCaption(game);
+    }
+
+    private void RefreshHeaderStatsSubCaption(GameLibraryEntry game)
+    {
+        if (_headerStatsShowingMemory)
+        {
+            var mem = _headerMemorySummary;
+            if (mem is { CompanionDays: > 0 } && !string.IsNullOrEmpty(_headerInstallSizeLabel))
+                StatsInstallSizeValue.Text = $"相伴 {mem.CompanionDays} 天 · {_headerInstallSizeLabel}";
+            else if (mem is { CompanionDays: > 0 })
+                StatsInstallSizeValue.Text = mem.ActiveDays > 1
+                    ? $"相伴 {mem.CompanionDays} 天 · 活跃 {mem.ActiveDays} 天"
+                    : $"已相伴 {mem.CompanionDays} 天";
+            else if (!string.IsNullOrEmpty(_headerInstallSizeLabel))
+                StatsInstallSizeValue.Text = _headerInstallSizeLabel;
+            else
+                StatsInstallSizeValue.Text = game.IsPlatformGame ? $"{game.Platform} · 自动记录回忆" : "本地珍藏 · 自动记录回忆";
+            return;
+        }
+
+        StatsInstallSizeValue.Text = !string.IsNullOrEmpty(_headerInstallSizeLabel)
+            ? _headerInstallSizeLabel
+            : $"{game.Platform ?? "平台"} 成就进度";
     }
 
     private void RebuildDetailActionButtonsList()
@@ -2198,7 +2366,7 @@ public sealed partial class XboxBigScreenPage : Page
                 return;
             }
             GameLibrarySessions.NotifyLaunched(game);
-            try { GameLibraryStore.Update(game.Id, cur => cur with { LastLaunched = DateTimeOffset.Now }); }
+            try { GameLibraryStore.Update(game.Id, cur => cur.RecordLaunch(DateTimeOffset.Now)); }
             catch { }
             _selectedGameId = game.Id;
             if (_libraryDetailGame is not null)

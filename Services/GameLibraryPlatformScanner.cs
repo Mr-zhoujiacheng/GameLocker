@@ -98,41 +98,61 @@ internal static partial class GameLibraryPlatformScanner
 
     private static IEnumerable<GameLibraryEntry> Epic(CancellationToken token)
     {
-        var manifests = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-            "Epic", "EpicGamesLauncher", "Data", "Manifests");
-        if (!Directory.Exists(manifests)) yield break;
-        foreach (var manifest in Directory.EnumerateFiles(manifests, "*.item"))
+        var common = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            token.ThrowIfCancellationRequested();
-            var entry = ReadEpic(manifest);
-            if (entry is not null) yield return entry;
+            Path.Combine(common, "Epic", "EpicGamesLauncher", "Data")
+        };
+        foreach (var key in new[] { @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Epic Games\EpicGamesLauncher",
+                     @"HKEY_LOCAL_MACHINE\SOFTWARE\Epic Games\EpicGamesLauncher" })
+        {
+            if (Registry.GetValue(key, "AppDataPath", null) is string path && Path.IsPathFullyQualified(path))
+                roots.Add(path);
+        }
+        foreach (var root in roots)
+        {
+            var manifests = Path.Combine(root, "Manifests");
+            if (!Directory.Exists(manifests)) continue;
+            foreach (var manifest in Directory.EnumerateFiles(manifests, "*.item"))
+            {
+                token.ThrowIfCancellationRequested();
+                if (ReadEpic(manifest) is { } entry) yield return entry;
+            }
         }
     }
 
-    private static GameLibraryEntry? ReadEpic(string manifest)
+    internal static GameLibraryEntry? ReadEpic(string manifest)
     {
         try
         {
-            using var json = JsonDocument.Parse(File.ReadAllBytes(manifest));
+            // Epic 清单可能带 BOM，直接解析原始字节会把有效清单当作非法 JSON。
+            using var json = JsonDocument.Parse(File.ReadAllText(manifest));
             var data = json.RootElement;
+            if (data.ValueKind != JsonValueKind.Object) return null;
             var name = Text(data, "DisplayName");
             var location = Text(data, "InstallLocation");
             var executable = Text(data, "LaunchExecutable");
             var appName = Text(data, "AppName");
             var ns = Text(data, "CatalogNamespace");
             var itemId = Text(data, "CatalogItemId");
-            if (new[] { name, location, executable, appName, ns, itemId }.Any(string.IsNullOrWhiteSpace)) return null;
+            if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(appName)
+                || string.IsNullOrWhiteSpace(location) || !Path.IsPathFullyQualified(location)
+                || !Directory.Exists(location) || string.IsNullOrWhiteSpace(executable)) return null;
             if (data.TryGetProperty("bIsIncompleteInstall", out var incomplete) && incomplete.ValueKind == JsonValueKind.True) return null;
-            if (Text(data, "MainGameAppName") is { Length: > 0 } main && main != appName) return null;
-            var exe = Path.GetFullPath(Path.Combine(location!, executable!));
+            if (Text(data, "MainGameAppName") is { Length: > 0 } main
+                && !main.Equals(appName, StringComparison.OrdinalIgnoreCase)) return null;
+            var exe = Path.GetFullPath(executable.Trim().Trim('"'), Path.GetFullPath(location));
             if (!File.Exists(exe)) return null;
-            var id = Uri.EscapeDataString($"{ns}:{itemId}:{appName}");
-            var entry = GameLibraryImport.FromPlatformUrl(name!, $"com.epicgames.launcher://apps/{id}?action=launch&silent=true");
+            // 老版清单没有完整的目录标识，Epic 仍支持只传 AppName 的协议链接。
+            var id = Uri.EscapeDataString(string.IsNullOrWhiteSpace(ns) || string.IsNullOrWhiteSpace(itemId)
+                ? appName : $"{ns}:{itemId}:{appName}");
+            var entry = GameLibraryImport.FromPlatformUrl(name, $"com.epicgames.launcher://apps/{id}?action=launch&silent=true");
             var realExe = GameLibraryImport.IsLauncherExecutable(exe) ? GameLibraryImport.TryFindRealGameExecutable(exe)?.Executable : null;
-            return entry is null ? null : entry with { Executable = exe, GameExecutable = realExe, InstallDirectory = Path.GetFullPath(location!) };
+            return entry is null ? null : entry with { Executable = exe, GameExecutable = realExe, InstallDirectory = Path.GetFullPath(location) };
         }
         catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException or ArgumentException)
         {
+            DebugLog.Write($"[游戏库] Epic 清单 {Path.GetFileName(manifest)} 读取失败：{error.Message}");
             return null;
         }
     }

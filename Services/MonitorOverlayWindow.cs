@@ -51,7 +51,6 @@ internal sealed class MonitorOverlayWindow : IDisposable
     private const uint SWP_NOMOVE = 0x0002;
     private const uint SWP_NOACTIVATE = 0x0010;
     private const uint SWP_FRAMECHANGED = 0x0020;
-    private const uint SWP_SHOWWINDOW = 0x0040;
     private const int VK_LBUTTON = 0x01;
     private const int VK_RBUTTON = 0x02;
     private const int VK_MBUTTON = 0x04;
@@ -108,7 +107,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
     private double _userScale;
     private MonitorMetric _metrics;
     private MonitorColorTheme _color = MonitorColorTheme.Default;
-    private bool _alwaysOn;
+    private volatile bool _alwaysOn;
 
     private readonly object _renderGate = new();
 
@@ -122,7 +121,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
     private Font? _fontSub;
 
     private MonitorSnapshot? _snapshot;
-    private bool _visible = true;
+    private volatile bool _visible;
 
     // 自由拖动位置与长按交互状态（同时支持鼠标与全局原始触屏输入）
     private enum TouchEventKind { Down, Move, Up, Cancel }
@@ -212,7 +211,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
     private int HorizontalOuterHeight => Scaled(BarHeight) + Scaled(FramePad) * 2;
     private int OuterHeight => _layout == MonitorLayout.Vertical ? Math.Max(Scaled(40), _height) : HorizontalOuterHeight;
 
-    /// <summary>创建并显示悬浮条；失败返回 false</summary>
+    /// <summary>创建悬浮条，交由 SetForeground 决定显隐；失败返回 false</summary>
     public bool Create()
     {
         try
@@ -256,7 +255,6 @@ internal sealed class MonitorOverlayWindow : IDisposable
                 FitToWorkArea();
             }
             PlaceWindow();
-            ShowWindow(_hwnd, SW_SHOWNOACTIVATE);
             _sizeAllCursor = LoadCursorW(IntPtr.Zero, new IntPtr(IDC_SIZEALL));
             SetTimer(_hwnd, new IntPtr(InteractionTimerId), InteractionTimerMs, IntPtr.Zero);
             AttachTouchHook();
@@ -292,12 +290,6 @@ internal sealed class MonitorOverlayWindow : IDisposable
                 FitToWorkArea();
             }
             PlaceWindow();
-            if (_alwaysOn && !_visible)
-            {
-                _visible = true;
-                ShowWindow(_hwnd, SW_SHOWNOACTIVATE);
-                ReassertTopmost();
-            }
         }
         catch { }
     }
@@ -355,7 +347,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
     /// <summary>重新置顶并保持位置（全屏游戏切前后窗口可能被 DWM 降级到普通层）</summary>
     public void ReassertTopmost()
     {
-        if (_hwnd == IntPtr.Zero) return;
+        if (_hwnd == IntPtr.Zero || !_visible) return;
         try
         {
             SetWindowPos(_hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // NOSIZE|NOMOVE|NOACTIVATE
@@ -784,7 +776,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
             }
             _x = x;
             _y = y;
-            SetWindowPos(_hwnd, new IntPtr(-1), x, y, _width, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            SetWindowPos(_hwnd, new IntPtr(-1), x, y, _width, h, SWP_NOACTIVATE);
             RenderLayeredCore();
         }
     }
@@ -1929,7 +1921,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
         if (Has(MonitorMetric.CpuTemp))
             list.Add(double.IsNaN(s.CpuTemp) ? new("温度", "—", Icon: MetricIcon.Temperature) : new("温度", $"{s.CpuTemp:0}", "°C", ThermalColor(s.CpuTemp), Icon: MetricIcon.Temperature));
         if (Has(MonitorMetric.CpuPower))
-            list.Add(double.IsNaN(s.CpuPower) ? new("功耗", "—", Icon: MetricIcon.Power) : new("功耗", $"{s.CpuPower:0.0}", "W", Icon: MetricIcon.Power));
+            AddCpuPowerFields(list, s);
         if (Has(MonitorMetric.TdpLimit))
         {
             var tdp = BuildTdpField();
@@ -3100,6 +3092,20 @@ internal sealed class MonitorOverlayWindow : IDisposable
         return null;
     }
 
+    private static void AddCpuPowerFields(List<MetricField> fields, MonitorSnapshot sample)
+    {
+        static MetricField Watts(string label, double value) => double.IsFinite(value)
+            ? new(label, $"{value:0.0}", "W", Icon: MetricIcon.Power)
+            : new(label, "—", Icon: MetricIcon.Power);
+
+        if (sample.Apu is { } apu)
+        {
+            fields.Add(Watts("APU", apu.ApuWatts));
+            fields.Add(Watts("核心", sample.CpuPower));
+        }
+        else fields.Add(Watts("功耗", sample.CpuPower));
+    }
+
     private List<MetricField> BuildCpuFields(MonitorSnapshot s)
     {
         var list = new List<MetricField>(4);
@@ -3110,7 +3116,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
         if (Has(MonitorMetric.CpuTemp))
             list.Add(double.IsNaN(s.CpuTemp) ? new("温度", "—", Icon: MetricIcon.Temperature) : new("温度", $"{s.CpuTemp:0}", "°C", ThermalColor(s.CpuTemp), Icon: MetricIcon.Temperature));
         if (Has(MonitorMetric.CpuPower))
-            list.Add(double.IsNaN(s.CpuPower) ? new("功耗", "—", Icon: MetricIcon.Power) : new("功耗", $"{s.CpuPower:0.0}", "W", Icon: MetricIcon.Power));
+            AddCpuPowerFields(list, s);
         return list;
     }
 

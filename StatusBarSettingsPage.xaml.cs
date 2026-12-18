@@ -24,7 +24,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
     private int _index;
     private bool _ready;
     private GamepadButtons _capturedCombo;
-    private GamepadButtons _comboBefore;
+    private Button? _clearDockKey;
     private TextBlock? _comboText;
     private Button? _comboButton;
     /// <summary>录制阶段：0=空闲，1=5 秒录制窗口（窗口内按下的键会记录）</summary>
@@ -81,6 +81,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         Unloaded += (_, _) =>
         {
             _ready = false;
+            FinishComboCapture();
             _applyDebounce.Stop();
         };
     }
@@ -105,6 +106,8 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
                     x.DockTaskbarMode = 0;
                 });
                 // 关闭「启用系统」后，下面所有设置项一起变灰且不可操作
+                if (!v) FinishComboCapture();
+                App.Main?.SyncKeyboardHook();
                 UpdateMasterGate(v);
                 if (SettingsService.Current.StartMenuMode) App.Main?.ApplySidebarLayout();
             }, fullWidth: true);   // 总开关独占整行
@@ -278,7 +281,8 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
     {
         _comboText = new TextBlock
         {
-            Text = FormatCombo(SettingsService.Current.DockSummonCombo),
+            MaxWidth = 135,
+            TextWrapping = TextWrapping.Wrap,
             FontSize = 12.5,
             Opacity = 0.75,
             VerticalAlignment = VerticalAlignment.Center
@@ -308,35 +312,65 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         };
         panel.Children.Add(_comboText);
         panel.Children.Add(_comboButton);
+        _clearDockKey = new Button
+        {
+            Content = "×", Padding = new Thickness(6, 2, 6, 2), IsTabStop = false, AllowFocusOnInteraction = false
+        };
+        ToolTipService.SetToolTip(_clearDockKey, "清除底栏键盘快捷键");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_clearDockKey, "清除底栏键盘快捷键");
+        _clearDockKey.Click += (_, _) => SaveDockKey(default);
+        panel.Children.Add(_clearDockKey);
+        RefreshDockShortcut();
 
-        AddRow("呼出组合键", "长按 1 秒呼出底栏；启动器页面显示时切换底栏/页面的手柄焦点，再次长按切回", "\uE7A7",
+        AddRow("呼出组合键", "手柄长按 1 秒，键盘即按即用。启动器显示时切换底栏与页面焦点。", "\uE7A7",
             panel, StartComboCapture);
     }
 
-    /// <summary>默认底栏呼出键：LS + RS（与 GamepadService 的初始值一致）</summary>
-    private const GamepadButtons DefaultDockCombo =
-        GamepadButtons.LeftThumb | GamepadButtons.RightThumb;
+    private void RefreshDockShortcut()
+    {
+        var settings = SettingsService.Current;
+        var key = settings.DockShortcut;
+        if (_comboText != null)
+            _comboText.Text = FormatCombo(settings.DockSummonCombo)
+                + (key.Key == 0 ? "" : "\n" + KeySendService.Describe(key.Key, key.Mods));
+        if (_clearDockKey != null)
+            _clearDockKey.Visibility = key.Key == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
 
-    /// <summary>
-    /// 点「录制」或在该行按 A：立刻进入 5 秒录制窗口。
-    /// 窗口内按下并松开任意组合就保存；5 秒到还没录到，就停在默认呼出键（LS+RS）。
-    /// </summary>
+    private void SaveDockKey(KeyboardShortcut key)
+    {
+        if (SettingsService.Current.GetKeyboardShortcuts(includeDisabled: true).Match(key, ShortcutAction.Dock) != null)
+        {
+            FloatingToastService.Show("该按键已用于其他快捷操作，请换一个按键", warning: true);
+            return;
+        }
+        SettingsService.Update(s => s.DockShortcut = key);
+        App.Main?.SyncKeyboardHook();
+        RefreshDockShortcut();
+    }
+
     private void StartComboCapture()
     {
         if (_comboPhase != 0)
         {
-            CancelComboCapture();
+            FinishComboCapture();
             return;
         }
 
-        _comboBefore = SettingsService.Current.DockSummonCombo;
         _comboPhase = 1;
         _comboSecondsLeft = 5;
         _capturedCombo = GamepadButtons.None;
         // 诊断：记录是"光标在这一行按 A"还是别处误触发（行内按钮已不参与焦点）
         DebugLog.Write($"[系统] 开始录制呼出组合键 cursor={_index}");
-        // 先恢复默认：5 秒内没录到组合键就停在默认呼出键
-        ApplyDockCombo(DefaultDockCombo);
+        if (_clearDockKey != null) _clearDockKey.Visibility = Visibility.Collapsed;
+        App.Main?.KeyboardHook.BeginCapture(
+            (vk, mods) => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!IsCapturing) return;
+                FinishComboCapture();
+                SaveDockKey(new(vk, mods));
+            }),
+            () => DispatcherQueue.TryEnqueue(FinishComboCapture));
         UpdateComboText();
         if (_comboButton is not null) _comboButton.Content = "取消";
 
@@ -350,7 +384,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
     {
         if (_comboText is null) return;
         _comboText.Text = _capturedCombo == GamepadButtons.None
-            ? $"5 秒内按下组合键…（剩 {_comboSecondsLeft} 秒）"
+            ? $"手柄或键盘 · {_comboSecondsLeft} 秒\nEsc 取消"
             : $"{FormatCombo(_capturedCombo)}（剩 {_comboSecondsLeft} 秒）";
     }
 
@@ -364,19 +398,14 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
             return;
         }
 
-        // 5 秒到：录到了就保存，没录到就保持刚刚恢复的默认键
-        _comboTimer?.Stop();
+        // 只有实际录到手柄键才保存，取消和超时均保留原绑定。
         var captured = _capturedCombo;
-        _comboPhase = 0;
-        _capturedCombo = GamepadButtons.None;
-        if (captured != GamepadButtons.None)
-        {
-            if (captured == SettingsService.Current.SummonCombo)
-                FloatingToastService.Show("该组合已是启动器呼出键，已恢复默认", warning: true);
-            else
-                ApplyDockCombo(captured);
-        }
         FinishComboCapture();
+        if (captured == GamepadButtons.None) return;
+        if (captured == SettingsService.Current.SummonCombo)
+            FloatingToastService.Show("该组合已是启动器呼出键，请重新录制", warning: true);
+        else
+            ApplyDockCombo(captured);
     }
 
     private void ApplyDockCombo(GamepadButtons combo)
@@ -387,23 +416,16 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         DebugLog.Write($"[系统] 底栏呼出组合键改为 {FormatCombo(combo)}");
     }
 
-    private void CancelComboCapture()
+    private void FinishComboCapture()
     {
+        if (!IsCapturing) return;
+        App.Main?.KeyboardHook.EndCapture();
         _comboTimer?.Stop();
         _comboPhase = 0;
         _comboSecondsLeft = 0;
         _capturedCombo = GamepadButtons.None;
-        ApplyDockCombo(_comboBefore);   // 取消：恢复点击前的组合键
-        FinishComboCapture();
-    }
-
-    private void FinishComboCapture()
-    {
-        _comboTimer?.Stop();
-        _comboPhase = 0;
-        _comboSecondsLeft = 0;
         if (_comboButton is not null) _comboButton.Content = "录制";
-        if (_comboText is not null) _comboText.Text = FormatCombo(SettingsService.Current.DockSummonCombo);
+        RefreshDockShortcut();
     }
 
     private void AddLink(string title, string subtitle, string glyph, Type page)

@@ -627,7 +627,7 @@
                                             <RowDefinition Height="Auto"/>
                                         </Grid.RowDefinitions>
                                         <StackPanel Spacing="3">
-                                            <TextBlock Text="CPU 功耗" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageMutedInk}"/>
+                                            <TextBlock x:Name="PerfTelemetryPowerLabel" Text="CPU 功耗" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageMutedInk}"/>
                                             <TextBlock x:Name="PerfTelemetryPower" Text="—" FontSize="14" FontWeight="SemiBold" FontFamily="Consolas"/>
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Spacing="3">
@@ -659,6 +659,8 @@
                                             <TextBlock x:Name="PerfTelemetryBatteryPower" Text="—" FontSize="14" FontWeight="SemiBold" FontFamily="Consolas"/>
                                         </StackPanel>
                                     </Grid>
+                                    <TextBlock x:Name="PerfTelemetryApuDetails" Visibility="Collapsed" FontSize="11"
+                                               Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="PerfTelemetryHint" Text="正在读取设备传感器…" FontSize="10" Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Border>

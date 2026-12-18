@@ -140,9 +140,9 @@
                             </StackPanel>
                             <Button x:Name="CaptureButton" Style="{StaticResource KeyCapStyle}"
                                     Click="OnCaptureClick" HorizontalAlignment="Left">
-                                <TextBlock x:Name="CaptureText" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
+                                <TextBlock x:Name="CaptureText" TextWrapping="Wrap" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
                             </Button>
-                            <TextBlock Text="长按 1 秒呼出或收起启动器" Style="{StaticResource RowDescStyle}"/>
+                            <TextBlock Text="手柄长按 1 秒，键盘与快捷呼出键同步。" Style="{StaticResource RowDescStyle}"/>
                         </StackPanel>
                     </Border>
 
@@ -171,12 +171,14 @@
                                     <FontIcon Glyph="&#xE740;" FontSize="11" Foreground="{StaticResource LauncherPageAccent}"/>
                                 </Border>
                                 <TextBlock Text="切换全屏" Style="{StaticResource CardTitleStyle}"/>
+                                <Button x:Name="ClearFullscreenKey" Content="清除键盘键" FontSize="11" Padding="6,2"
+                                        Visibility="Collapsed" Click="OnClearFullscreenKeyClick"/>
                             </StackPanel>
                             <Button x:Name="FsCaptureButton" Style="{StaticResource KeyCapStyle}"
                                     Click="OnFsCaptureClick" HorizontalAlignment="Left">
-                                <TextBlock x:Name="FsCaptureText" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
+                                <TextBlock x:Name="FsCaptureText" TextWrapping="Wrap" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
                             </Button>
-                            <TextBlock Text="长按 1 秒在全屏与侧边栏之间切换" Style="{StaticResource RowDescStyle}"/>
+                            <TextBlock Text="手柄长按 1 秒，键盘即按即切换" Style="{StaticResource RowDescStyle}"/>
                         </StackPanel>
                     </Border>
 

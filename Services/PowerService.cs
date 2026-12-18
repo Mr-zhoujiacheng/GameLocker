@@ -47,16 +47,8 @@ public static class PowerService
                         : (false, "注销失败：可能被系统策略阻止");
 
                 case PowerAction.Sleep:
-                    // hibernate=false → 睡眠；forceCritical=false 让驱动有机会拒绝不安全的睡眠
-                    return SetSuspendState(false, false, false)
-                        ? (true, "")
-                        : (false, "睡眠失败：当前设备不支持睡眠");
-
                 case PowerAction.Hibernate:
-                    if (!EnableShutdownPrivilege()) return (false, "休眠失败：权限不足");
-                    return SetSuspendState(true, false, false)
-                        ? (true, "")
-                        : (false, "休眠失败：系统可能未开启休眠（设置 → 系统 → 电源）");
+                    return Suspend(action, EnableShutdownPrivilege, SetSuspendState);
 
                 case PowerAction.Restart:
                     if (!EnableShutdownPrivilege()) return (false, "重启失败：权限不足");
@@ -64,11 +56,14 @@ public static class PowerService
                         ? (true, "正在重启…")
                         : (false, "重启失败：可能被系统策略阻止");
 
-                default:
+                case PowerAction.Shutdown:
                     if (!EnableShutdownPrivilege()) return (false, "关机失败：权限不足");
                     return ExitWindowsEx(EWX_POWEROFF | EWX_FORCEIFHUNG, 0)
                         ? (true, "正在关机…")
                         : (false, "关机失败：可能被系统策略阻止");
+
+                default:
+                    return (false, "未知电源操作");
             }
         }
         catch (Exception ex)
@@ -76,6 +71,23 @@ public static class PowerService
             Debug.WriteLine($"[Power] 电源操作失败 {ex.GetType().Name}: {ex.Message}");
             return (false, "电源操作失败：系统拒绝执行");
         }
+    }
+
+    internal static (bool Ok, string Message) Suspend(PowerAction action, Func<bool> enablePrivilege,
+        Func<bool, bool, bool, bool> setSuspendState)
+    {
+        if (action is not (PowerAction.Sleep or PowerAction.Hibernate)) return (false, "未知电源操作");
+        var hibernate = action == PowerAction.Hibernate;
+        var label = hibernate ? "休眠" : "睡眠";
+        if (!enablePrivilege()) return (false, $"{label}失败：权限不足");
+
+        // 两种请求均需 SeShutdownPrivilege。保留唤醒事件，失败时不切换到另一种电源状态。
+        DebugLog.Write($"[电源] 请求{label} SetSuspendState(hibernate={hibernate})");
+        if (setSuspendState(hibernate, false, false)) return (true, "");
+        var error = Marshal.GetLastWin32Error();
+        DebugLog.Write($"[电源] {label}失败 Win32={error}");
+        return (false, hibernate ? $"休眠失败，请检查系统是否已启用休眠（{error}）"
+            : $"睡眠失败，请检查设备支持和电源策略（{error}）");
     }
 
     // ---- P/Invoke ----
@@ -142,7 +154,7 @@ public static class PowerService
         [MarshalAs(UnmanagedType.U1)] bool forceCritical,
         [MarshalAs(UnmanagedType.U1)] bool disableWakeEvent);
 
-    /// <summary>临时启用当前进程的关机权限（退出/重启/休眠的前置条件）</summary>
+    /// <summary>临时启用当前进程的关机权限（睡眠/休眠/重启/关机的前置条件）</summary>
     private static bool EnableShutdownPrivilege()
     {
         if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, out var token))

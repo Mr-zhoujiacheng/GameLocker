@@ -223,11 +223,13 @@ public sealed partial class MainPage : Page
 
         // 电源菜单遮罩：点空白取消，点某一项直接执行对应电源操作
         PowerMask.Tapped += (_, _) => ClosePowerMenu();
-        _powerCards = [PowerSignOut, PowerSleep, PowerHibernate, PowerRestart, PowerShutdown];
+        _powerCards = [(PowerSignOut, PowerAction.SignOut), (PowerSleep, PowerAction.Sleep),
+            (PowerHibernate, PowerAction.Hibernate), (PowerRestart, PowerAction.Restart),
+            (PowerShutdown, PowerAction.Shutdown)];
         for (var i = 0; i < _powerCards.Length; i++)
         {
             var index = i;
-            _powerCards[i].Tapped += (_, e) => { e.Handled = true; ChoosePower(index); };
+            _powerCards[i].Card.Tapped += (_, e) => { e.Handled = true; ChoosePower(index); };
         }
 
         // 触屏：弹窗底部放大的提示图标可直接点按，走与手柄按键相同的处理入口
@@ -4819,7 +4821,7 @@ public sealed partial class MainPage : Page
         }
         else if (item.WidgetKind == WidgetKind.Monitor)
         {
-            _ = ChangeMonitoringAsync(stopOnly: false);
+            _ = ChangeMonitoringAsync(stopOnly: false, item);
         }
         else if (item.WidgetKind == WidgetKind.FileTransfer)
         {
@@ -5207,14 +5209,14 @@ public sealed partial class MainPage : Page
             CloseItem(item);
     }
 
-    private async Task ChangeMonitoringAsync(bool stopOnly)
+    private async Task ChangeMonitoringAsync(bool stopOnly, LaunchItem? widget = null)
     {
         if (App.Main?.IsExiting == true || MonitorService.IsStopping) return;
         try
         {
             if (MonitorService.IsRunning) await MonitorService.StopAsync();
             else if (stopOnly) return;
-            else MonitorService.Start();
+            else MonitorService.Start(widget: widget);
             if (App.Main?.IsExiting == true) return;
             RefreshMonitorTiles();
             if (!MonitorService.IsRunning)
@@ -5462,7 +5464,7 @@ public sealed partial class MainPage : Page
     private bool _powerBusy;   // 已确认某项、正在执行（防止重复触发）
     private int _powerIndex;
     private Storyboard? _powerIn;
-    private Border[] _powerCards = [];
+    private (Border Card, PowerAction Action)[] _powerCards = [];
 
     /// <summary>打开电源菜单：默认停在第一项（最温和的"注销"），A 才执行</summary>
     private void OpenPowerMenu()
@@ -5607,6 +5609,8 @@ public sealed partial class MainPage : Page
             block.Text = "—";
             block.Foreground = TelemetryDimBrush;
         }
+        PerfTelemetryPowerLabel.Text = "CPU 功耗";
+        PerfTelemetryApuDetails.Visibility = Visibility.Collapsed;
         PerfTelemetryBatteryLabel.Text = "电池功耗";
     }
 
@@ -5621,7 +5625,16 @@ public sealed partial class MainPage : Page
         {
             var sample = await Task.Run(MonitorService.ReadDeviceStatus);
             if (!_perfOpen || version != _perfTelemetryVersion || sample is null) return;
-            Stamp(PerfTelemetryPower, sample.CpuPower, "W", TelemetryCpuPowerBrush);
+            var power = sample.Apu?.ApuWatts ?? sample.CpuPower;
+            PerfTelemetryPowerLabel.Text = sample.Apu == null ? "CPU 功耗" : "APU 封装";
+            Stamp(PerfTelemetryPower, power, "W", TelemetryCpuPowerBrush);
+            PerfTelemetryApuDetails.Visibility = sample.Apu == null ? Visibility.Collapsed : Visibility.Visible;
+            if (sample.Apu is { } apu)
+            {
+                var cores = double.IsFinite(apu.CpuWatts) ? $"{apu.CpuWatts:0.0} W" : "—";
+                var system = double.IsFinite(apu.SystemWatts) ? $"  ·  系统 {apu.SystemWatts:0.0} W" : "";
+                PerfTelemetryApuDetails.Text = $"CPU 核心 {cores}{system}  ·  APU 封装已包含核心和核显";
+            }
             Stamp(PerfTelemetryCpuTemp, sample.CpuTemp, "°C", TelemetryCpuTempBrush);
             Stamp(PerfTelemetryGpuTemp, sample.GpuTemp, "°C", TelemetryGpuTempBrush);
             Stamp(PerfTelemetryCpuFreq, sample.CpuMhz / 1000, "GHz", TelemetryCpuFreqBrush);
@@ -5642,7 +5655,7 @@ public sealed partial class MainPage : Page
                 PerfTelemetryCores.Foreground = TelemetryDimBrush;
             }
             var missing = 0;
-            if (!double.IsFinite(sample.CpuPower)) missing++;
+            if (!double.IsFinite(power)) missing++;
             if (!double.IsFinite(sample.CpuTemp)) missing++;
             if (!double.IsFinite(sample.GpuTemp)) missing++;
             if (!double.IsFinite(sample.CpuMhz)) missing++;
@@ -5650,7 +5663,7 @@ public sealed partial class MainPage : Page
             if (!double.IsFinite(sample.GpuMhz)) missing++;
             if (!double.IsFinite(sample.BatteryPower)) missing++;
             PerfTelemetryHint.Text = missing == 0
-                ? $"更新于 {DateTime.Now:HH:mm:ss} · 每秒刷新"
+                ? $"更新于 {DateTime.Now:HH:mm:ss} · 每 3 秒刷新"
                 : $"更新于 {DateTime.Now:HH:mm:ss} · {missing} 项传感器不可用";
         }
         catch
@@ -7270,7 +7283,7 @@ public sealed partial class MainPage : Page
         for (var i = 0; i < _powerCards.Length; i++)
         {
             var on = i == _powerIndex;
-            LauncherPageTheme.SetPopupSelection(_powerCards[i], on);
+            LauncherPageTheme.SetPopupSelection(_powerCards[i].Card, on);
         }
     }
 
@@ -7281,7 +7294,7 @@ public sealed partial class MainPage : Page
         if (index < 0 || index >= _powerCards.Length) return;
         _powerBusy = true;
         ClosePowerMenu();
-        _ = RunPowerActionAsync((PowerAction)index);
+        _ = RunPowerActionAsync(_powerCards[index].Action);
     }
 
     private async Task RunPowerActionAsync(PowerAction action)

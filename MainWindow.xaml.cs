@@ -476,15 +476,16 @@ public sealed partial class MainWindow : Window
         });
         Gamepad.SummonCombo = SettingsService.Current.SummonCombo;
         Gamepad.DockSummonCombo = SettingsService.Current.DockSummonCombo;
-        Gamepad.DockSummonTriggered += () => DispatcherQueue.TryEnqueue(() =>
+        void RequestDock() => DispatcherQueue.TryEnqueue(() =>
         {
-            if (IsCapturingNow()) return;
-            _ = SummonDockAsync();
+            if (!IsCapturingNow()) _ = SummonDockAsync();
         });
+        Gamepad.DockSummonTriggered += RequestDock;
+        KeyboardHook.DockTriggered += RequestDock;
         Gamepad.GameLibrarySummonTriggered += () => DispatcherQueue.TryEnqueue(() => SummonGameLibrary());
         SyncGameLibraryGamepad();
         Gamepad.FullscreenCombo = SettingsService.Current.FullscreenCombo;
-        Gamepad.FullscreenTriggered += () => DispatcherQueue.TryEnqueue(() =>
+        void RequestFullscreen() => DispatcherQueue.TryEnqueue(() =>
         {
             if (_exiting || _inGameLibrary) return;
             // 正在捕获组合键时忽略（避免按住新键位 1 秒把全屏切了）
@@ -497,6 +498,8 @@ public sealed partial class MainWindow : Window
             }
             else ToggleFullscreen();
         });
+        Gamepad.FullscreenTriggered += RequestFullscreen;
+        KeyboardHook.FullscreenTriggered += RequestFullscreen;
         // 右摇杆持续上推 1 秒才呼出抽屉（防误触）；收起仍由页面按键/触屏立即处理
         Gamepad.DrawerSummonHeld += () =>
         {
@@ -1822,19 +1825,14 @@ public sealed partial class MainWindow : Window
     {
         var s = SettingsService.Current;
         var libraryActive = s.GameLibraryEnabled || s.XboxBigScreenMode;
-        KeyboardHook.Key = string.IsNullOrWhiteSpace(s.LauncherHandheldButton) ? s.KeyboardSummonKey : 0;
-        KeyboardHook.Mods = s.KeyboardSummonMods;
-        KeyboardHook.LibraryKey = libraryActive && string.IsNullOrWhiteSpace(s.EffectiveGameLibraryHandheldButton)
-            ? s.GameLibraryKey : 0;
-        KeyboardHook.LibraryMods = s.GameLibraryMods;
+        var shortcuts = s.GetKeyboardShortcuts();
+        KeyboardHook.SetShortcuts(shortcuts);
         KeyboardHook.StartMenuMode = s.StartMenuMode && !s.XboxBigScreenMode;
-        var launcherIsWinG = (KeyboardHook.Key == 0x47 && KeyboardHook.Mods == KeySendService.ModWin)
-            || (MsiClawButton.Supported && KeyboardHook.Key == 0xFF);
-        var libraryIsWinG = (KeyboardHook.LibraryKey == 0x47 && KeyboardHook.LibraryMods == KeySendService.ModWin)
-            || (MsiClawButton.Supported && KeyboardHook.LibraryKey == 0xFF);
+        var hasGameBarShortcut = shortcuts.Match(new(0x47, KeySendService.ModWin)) != null
+            || (MsiClawButton.Supported && KeyboardShortcuts.Actions.Any(action => shortcuts[action].Key == 0xFF));
         var usesClawRight = HandheldButtonService.IsMsiClawRight(s.LauncherHandheldButton)
             || (libraryActive && HandheldButtonService.IsMsiClawRight(s.EffectiveGameLibraryHandheldButton));
-        var suppressGameBar = launcherIsWinG || libraryIsWinG || usesClawRight;
+        var suppressGameBar = hasGameBarShortcut || usesClawRight;
         KeyboardHook.SuppressWinG = suppressGameBar;
         KeyboardHook.SetBackButtonTriggers(
             BackButtonInputService.GetActiveKeyboardTriggers(s.BackButtonSignals),

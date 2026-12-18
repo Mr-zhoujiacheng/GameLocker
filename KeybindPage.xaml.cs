@@ -17,6 +17,7 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
     /// <summary>是否处于呼出键位捕获模式（MainWindow 据此转发原始按键）</summary>
     public bool IsCapturing { get; private set; }
     private GamepadButtons _captured;
+    private readonly DispatcherTimer _captureTimer = new() { Interval = TimeSpan.FromSeconds(10) };
 
     // 键盘呼出键捕获状态：主键虚拟键码 + 快照的修饰键标志；_liveMods 累积当前按住的修饰键
     private int _capturedKey;
@@ -45,9 +46,8 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
         // 快捷映射卡片用手绘白框当光标：子控件（捕获按钮）拿到焦点时不再画系统焦点框
         FocusRing.Attach(this);
         if (Content is Panel root) _glow = SelectionGlow.Attach(root, viewport: PageScroller, themeBrush: LauncherPageTheme.Accent);
-        CaptureText.Text = GamepadService.Describe(SettingsService.Current.SummonCombo);
+        _captureTimer.Tick += (_, _) => CancelCapture();
         RefreshShortcutLabels();
-        FsCaptureText.Text = GamepadService.Describe(SettingsService.Current.FullscreenCombo);
 
         ControlHelp.DrawController(ControllerDiagram);
 
@@ -112,7 +112,15 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
 
     internal void RefreshShortcutLabels()
     {
+        if (IsCapturing) return;
         var s = SettingsService.Current;
+        CaptureText.Text = GamepadService.Describe(s.SummonCombo)
+            + (s.KeyboardSummonKey == 0 || !string.IsNullOrWhiteSpace(s.LauncherHandheldButton)
+                ? "" : " / " + KeySendService.Describe(s.KeyboardSummonKey, s.KeyboardSummonMods));
+        var fs = s.FullscreenShortcut;
+        FsCaptureText.Text = GamepadService.Describe(s.FullscreenCombo)
+            + (fs.Key == 0 ? "" : " / " + KeySendService.Describe(fs.Key, fs.Mods));
+        ClearFullscreenKey.Visibility = fs.Key == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (!string.IsNullOrWhiteSpace(s.LauncherHandheldButton))
         {
             KeyCaptureText.Text = HandheldButtonService.Describe(s.LauncherHandheldButton);
@@ -152,12 +160,13 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
     }
 
     /// <summary>键盘等价操作：方向键=整卡切换，Enter/空格=捕获当前卡片键位。
-    /// 捕获键盘呼出键时改由 OnKeyDown/OnKeyUp 直接记录按键（钩子已暂停，事件正常到达本页）。</summary>
+    /// 全局钩子不可用时通过页面按键事件兜底。</summary>
     protected override void OnKeyDown(KeyRoutedEventArgs e)
     {
         if (IsCapturing)
         {
-            if (_target == CaptureTarget.KeySummon) CaptureKeyDown(e);
+            if (e.Key == Windows.System.VirtualKey.Escape) { CancelCapture(); e.Handled = true; }
+            else if ((int)e.Key is < 0xC3 or > 0xDA) CaptureKeyDown(e);
             return;
         }
         if (!_ready) return;
@@ -208,12 +217,12 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
         _capturedKey = vk;
         _capturedMods = _liveMods;
         e.Handled = true;
-        KeyCaptureText.Text = KeySendService.Describe(_capturedKey, _capturedMods) + "（松开即保存）";
+        SetCaptureText(KeySendService.Describe(_capturedKey, _capturedMods) + "（松开即保存）");
     }
 
     protected override void OnKeyUp(KeyRoutedEventArgs e)
     {
-        if (!IsCapturing || _target != CaptureTarget.KeySummon) return;
+        if (!IsCapturing) return;
         var vk = (int)e.Key;
         var mod = KeySendService.ModFlag(vk);
         if (mod != 0)
@@ -352,14 +361,29 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
         ResetDefaults();
     }
 
+    private void OnClearFullscreenKeyClick(object sender, RoutedEventArgs e)
+    {
+        if (IsCapturing) return;
+        SettingsService.Update(s => s.FullscreenShortcut = default);
+        App.Main?.SyncKeyboardHook();
+        RefreshShortcutLabels();
+    }
+
     /// <summary>还原全部键位到初始值（呼出=LT+RT，键盘=F7，全屏=Start+Select），保存并立即生效</summary>
     private void ResetDefaults()
     {
         if (IsCapturing) return;
         var d = new GameLocker.Models.AppSettings();   // 直接取模型里的默认值，避免硬编码
+        if (SettingsService.Current.GetKeyboardShortcuts(includeDisabled: true)
+            .Match(new(d.KeyboardSummonKey, d.KeyboardSummonMods), ShortcutAction.Launcher) is ShortcutAction.Dock or ShortcutAction.Library)
+        {
+            FloatingToastService.Show("默认键 F7 已用于卡包或底栏，请先修改对应快捷键", warning: true);
+            return;
+        }
         SettingsService.Update(s =>
         {
             s.SummonCombo = d.SummonCombo;
+            s.FullscreenShortcut = default;
             s.FullscreenCombo = d.FullscreenCombo;
             s.KeyboardSummonKey = d.KeyboardSummonKey;
             s.KeyboardSummonMods = d.KeyboardSummonMods;
@@ -368,9 +392,7 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
         App.Main?.Gamepad.SetSummonCombo(d.SummonCombo);
         App.Main?.Gamepad.SetFullscreenCombo(d.FullscreenCombo);
         App.Main?.SyncKeyboardHook();
-        CaptureText.Text = GamepadService.Describe(d.SummonCombo);
         RefreshShortcutLabels();
-        FsCaptureText.Text = GamepadService.Describe(d.FullscreenCombo);
     }
 
     /// <summary>进入捕获模式：等待用户按下组合键、键盘键或掌机专用键。</summary>
@@ -383,66 +405,46 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
         _capturedKey = 0;
         _capturedMods = 0;
         _liveMods = 0;
-        if (target == CaptureTarget.KeySummon)
-        {
-            SetCaptureText("请按键盘或掌机专用键（Esc 取消）…");
-            App.Main?.KeyboardHook.BeginCapture(
-                (vk, mods) => DispatcherQueue.TryEnqueue(() => FinishRawKeyboardCapture(vk, mods)),
-                () => DispatcherQueue.TryEnqueue(CancelCapture));
+        SetCaptureText(target == CaptureTarget.KeySummon
+            ? "按键盘或掌机键（Esc 取消）" : "按手柄或键盘键（Esc 取消）");
+        App.Main?.KeyboardHook.BeginCapture(
+            (vk, mods) => DispatcherQueue.TryEnqueue(() => FinishRawKeyboardCapture(vk, mods)),
+            () => DispatcherQueue.TryEnqueue(CancelCapture));
+        if (target != CaptureTarget.Fullscreen)
             App.Main?.HandheldButtons.BeginCapture(
                 id => DispatcherQueue.TryEnqueue(() => FinishHandheldCapture(id)));
-            Focus(FocusState.Programmatic);
-        }
-        else
-        {
-            App.Main?.KeyboardHook.SetSuspended(true);
-            if (target == CaptureTarget.Summon)
-            {
-                // 在「呼出窗口」上按下掌机专用键时也直接适配并同步保存
-                App.Main?.HandheldButtons.BeginCapture(
-                    id => DispatcherQueue.TryEnqueue(() => FinishHandheldCapture(id)));
-            }
-            SetCaptureText("请按住组合键…");
-        }
+        _captureTimer.Start();
+        Focus(FocusState.Programmatic);
     }
 
     private void CancelCapture()
     {
-        if (!IsCapturing)
-        {
-            App.Main?.KeyboardHook.EndCapture();
-            App.Main?.HandheldButtons.EndCapture();
-            App.Main?.KeyboardHook.SetSuspended(false);
-            return;
-        }
+        if (!IsCapturing) return;
         IsCapturing = false;
+        _captureTimer.Stop();
         App.Main?.KeyboardHook.EndCapture();
         App.Main?.HandheldButtons.EndCapture();
-        App.Main?.KeyboardHook.SetSuspended(false);
-        CaptureText.Text = GamepadService.Describe(SettingsService.Current.SummonCombo);
-        FsCaptureText.Text = GamepadService.Describe(SettingsService.Current.FullscreenCombo);
         RefreshShortcutLabels();
     }
 
     private void FinishRawKeyboardCapture(int vk, int mods)
     {
-        if (!IsCapturing || _target != CaptureTarget.KeySummon || vk == 0) return;
-        IsCapturing = false;
-        if (vk == 0x47 && (mods & KeySendService.ModWin) != 0)
-            App.Main?.KeyboardHook.ArmOemGuard(0, includeGameBar: true);
-        App.Main?.KeyboardHook.EndCapture();
-        App.Main?.HandheldButtons.EndCapture();
-        App.Main?.KeyboardHook.SetSuspended(false);
-        var s = SettingsService.Current;
-        if (s.GameLibraryEnabled && string.IsNullOrWhiteSpace(s.EffectiveGameLibraryHandheldButton)
-            && s.GameLibraryKey == vk && s.GameLibraryMods == mods)
+        if (!IsCapturing || vk == 0) return;
+        CancelCapture();
+        var action = _target == CaptureTarget.Fullscreen ? ShortcutAction.Fullscreen : ShortcutAction.Launcher;
+        var key = new KeyboardShortcut(vk, mods);
+        if (SettingsService.Current.GetKeyboardShortcuts(includeDisabled: true).Match(key, action) != null)
         {
-            RefreshShortcutLabels();
-            KeyCaptureHint.Text = "该按键与卡包呼出键冲突，请换一个按键";
+            FloatingToastService.Show("该按键已用于其他快捷操作，请换一个按键", warning: true);
             return;
         }
         SettingsService.Update(cfg =>
         {
+            if (action == ShortcutAction.Fullscreen)
+            {
+                cfg.FullscreenShortcut = key;
+                return;
+            }
             cfg.KeyboardSummonKey = vk;
             cfg.KeyboardSummonMods = mods;
             cfg.LauncherHandheldButton = "";
@@ -455,12 +457,8 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
     private void FinishHandheldCapture(string id)
     {
         if (!IsCapturing || !HandheldButtonService.IsValidId(id)) return;
-        IsCapturing = false;
+        CancelCapture();
         App.Main?.KeyboardHook.ArmOemGuard(0, includeGameBar: HandheldButtonService.IsMsiClawRight(id));
-        App.Main?.KeyboardHook.EndCapture();
-        App.Main?.HandheldButtons.EndCapture();
-        App.Main?.KeyboardHook.SetSuspended(false);
-        CaptureText.Text = GamepadService.Describe(SettingsService.Current.SummonCombo);
         var s = SettingsService.Current;
         if (s.GameLibraryEnabled && string.Equals(s.EffectiveGameLibraryHandheldButton, id, StringComparison.OrdinalIgnoreCase))
         {
@@ -507,10 +505,7 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
         if (!IsCapturing || _target == CaptureTarget.KeySummon) return;
         if (_captured != GamepadButtons.None)
         {
-            IsCapturing = false;
-            App.Main?.HandheldButtons.EndCapture();
-            App.Main?.KeyboardHook.SetSuspended(false);
-            SetCaptureText(GamepadService.Describe(_captured));
+            CancelCapture();
             if (_target == CaptureTarget.Summon)
             {
                 App.Main?.Gamepad.SetSummonCombo(_captured);
@@ -521,6 +516,7 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
                 App.Main?.Gamepad.SetFullscreenCombo(_captured);
                 SettingsService.Update(s => s.FullscreenCombo = _captured);
             }
+            RefreshShortcutLabels();
         }
         // 若一个键都没捕获到（误触），保持捕获模式等待真正按键
     }

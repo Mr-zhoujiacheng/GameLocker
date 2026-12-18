@@ -7,6 +7,8 @@ namespace GameLocker.Services
         internal static string? Read(string path) => Files.GetValueOrDefault(path);
         internal static void Write(string path, string contents, string? original) => Files[path] = contents;
     }
+    internal sealed record SearchEntry(string Name, string Target);
+    internal static class AppSearchService { internal static SearchEntry[] EnumerateShellApps() => []; }
     internal static class DebugLog { internal static void Write(string message) { } }
     internal static class IconExtractService { internal static string? CachedIconPath(string path) => null; }
     internal static class GameLibraryScraper { internal static bool IsPending(Guid id) => false; }

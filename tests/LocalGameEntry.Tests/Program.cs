@@ -239,6 +239,32 @@ try
     Check(!string.Equals(hypStarRailEntry.GameExecutable, hypGenshinExe, StringComparison.OrdinalIgnoreCase)
         && !string.Equals(hypStarRailEntry.InstallDirectory, hypDir, StringComparison.OrdinalIgnoreCase),
         "HoYoPlay shortcut for another game does not cross-match Genshin or claim shared HoYoPlay root");
+
+    var manifest = Path.Combine(root, "game.item");
+    var data = new { DisplayName = "Epic 测试", InstallLocation = cpDir, LaunchExecutable = "bin/x64/Cyberpunk2077.exe",
+        AppName = "MyGame", CatalogNamespace = "sandbox", CatalogItemId = "item", bIsIncompleteInstall = false };
+    File.WriteAllText(manifest, JsonSerializer.Serialize(data), System.Text.Encoding.UTF8);
+    var epic = GameLibraryPlatformScanner.ReadEpic(manifest);
+    Check(epic is { Platform: "Epic", IsAvailable: true } && epic.Executable == cpGame
+        && epic.Target == "com.epicgames.launcher://apps/sandbox%3Aitem%3AMyGame?action=launch&silent=true",
+        "Epic UTF-8 BOM manifest keeps the launcher URI and local executable");
+    var epicUrl = Path.Combine(root, "Epic.url");
+    File.WriteAllText(epicUrl, $"[InternetShortcut]\r\nURL={epic!.Target}");
+    var epicLink = GameLibraryImport.FromFile(epicUrl);
+    Check(epicLink != null && GameLibraryStore.Import([epic, epicLink]).Count == 1
+        && GameLibraryStore.Load().Single(g => g.Platform == "Epic").CreateLaunchItem().Target == epic.Target,
+        "Epic scan and desktop shortcut import once and reload with a launchable URL");
+    File.WriteAllText(manifest, JsonSerializer.Serialize(data with { CatalogNamespace = "", CatalogItemId = "" }));
+    Check(GameLibraryPlatformScanner.ReadEpic(manifest)?.PlatformId == "MyGame", "legacy Epic app id");
+    File.WriteAllText(manifest, JsonSerializer.Serialize(data with { bIsIncompleteInstall = true }));
+    Check(GameLibraryPlatformScanner.ReadEpic(manifest) == null, "skip incomplete Epic installs");
+    File.WriteAllText(manifest, JsonSerializer.Serialize(data with { LaunchExecutable = "missing.exe" }));
+    Check(GameLibraryPlatformScanner.ReadEpic(manifest) == null, "skip missing Epic executable");
+    File.WriteAllText(manifest, JsonSerializer.Serialize(data with { AppName = "Game.2", LaunchExecutable = $"\"{cpGame}\"" }));
+    Check(GameLibraryPlatformScanner.ReadEpic(manifest)?.PlatformId == "sandbox:item:Game.2",
+        "Epic dotted app name and quoted absolute executable path");
+    File.WriteAllText(manifest, "[]");
+    Check(GameLibraryPlatformScanner.ReadEpic(manifest) == null, "ignore invalid Epic manifest root");
 }
 finally
 {

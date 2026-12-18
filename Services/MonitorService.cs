@@ -53,6 +53,8 @@ public sealed class MonitorSnapshot
     public double CpuTemp = double.NaN;
     /// <summary>CPU 功耗（W，支持分项的 APU 取 CPU Power，其他平台取封装功耗）</summary>
     public double CpuPower = double.NaN;
+    /// <summary>APU 封装（含核显）与系统计量，和 CPU 核心分项来自同一批采样。</summary>
+    internal MonitorPowerMeters? Apu;
     /// <summary>所选 GPU 最忙物理引擎占用率（%，NaN=不可用）</summary>
     public double GpuUsage = double.NaN;
     /// <summary>GPU 频率（MHz，NaN=不可用；来自 NVML，无 NVIDIA 显卡时为 NaN）</summary>
@@ -115,12 +117,9 @@ public static class MonitorService
     {
         var prev = Interlocked.Exchange(ref _appIsForeground, foreground ? 1 : 0);
         if (prev == (foreground ? 1 : 0)) return;
-        if (foreground)
-        {
-            _backgroundTick = 0;
-            // 重新切到前台立刻全功率采样一次，避免回来后看到的还是后台低频的旧数据
-            _timer?.Change(200, 1000);
-        }
+        if (foreground) _backgroundTick = 0;
+        // 切出时也尽快隐藏悬浮条，保留少量时间让前台窗口稳定。
+        _timer?.Change(200, 1000);
     }
 
     private static ulong _lastIdle, _lastKernel, _lastUser;
@@ -215,6 +214,7 @@ public static class MonitorService
             ReadGpuUsage(); // 先确认适配器身份，再读对应厂商传感器。
             s.GpuTemp = ReadGpuTemp();
             var meters = ReadApuMeters(cpu: true, gpu: true);
+            s.Apu = meters?.HasApuDomains == true ? meters : null;
             s.CpuPower = ReadCpuPower(meters);
             s.GpuPower = ReadGpuPower(meters);
             s.GpuMhz = ReadGpuClock();
@@ -496,9 +496,9 @@ public static class MonitorService
         StartCore(null, owner);
     }
 
-    public static void Start(LaunchItem? sessionSettings = null) => StartCore(sessionSettings, null);
+    public static void Start(LaunchItem? sessionSettings = null, LaunchItem? widget = null) => StartCore(sessionSettings, null, widget);
 
-    private static void StartCore(LaunchItem? sessionSettings, GameOverlayLifetime? gameOverlay)
+    private static void StartCore(LaunchItem? sessionSettings, GameOverlayLifetime? gameOverlay, LaunchItem? widget = null)
     {
         if (_exiting || IsRunning || IsStopping) return;
         _sessionSettings = sessionSettings;
@@ -527,7 +527,9 @@ public static class MonitorService
         if (_kmtAdapter == 0) _kmtTries = 0;
         lock (Gate) _snapshot = new MonitorSnapshot();
 
-        var item = sessionSettings ?? FindMonitorItem();
+        // 主页和底栏可分别放置监控组件，优先使用实际点击的那一项。
+        widget ??= FindMonitorItem();
+        var item = sessionSettings ?? widget;
         _metrics = NormalizeMetrics(item?.MonitorMetrics);
         // CPU 温度/功耗也需要初始化 PawnIO（Intel MSR / AMD RyzenSMU）或提权助手，不显示帧率时不启动本地 ETW。
         if (NeedsFrameStats() || Want(MonitorMetric.CpuTemp | MonitorMetric.CpuPower | MonitorMetric.GpuTemp)) StartFrameSource();
@@ -541,18 +543,19 @@ public static class MonitorService
                 item?.MonitorScale ?? 1.0,
                 _metrics,
                 item?.MonitorColor ?? MonitorColorTheme.Default,
-                item?.MonitorAlwaysOn ?? false,
+                widget?.MonitorAlwaysOn ?? false,
                 item?.MonitorLayout ?? MonitorLayout.Horizontal,
                 savedSettings.MonitorOverlayX,
                 savedSettings.MonitorOverlayY,
                 SaveOverlayPosition);
-            if (!_overlay.Create())
+            if (_overlay.Create()) RefreshOverlayVisibility();
+            else
             {
                 _overlay.Dispose();
                 _overlay = null;
             }
         }
-        catch { _overlay = null; }
+        catch { _overlay?.Dispose(); _overlay = null; }
 
         _timer = new Timer(Tick, gameOverlay, 250, 1000);
         StateChanged?.Invoke();
@@ -780,10 +783,10 @@ public static class MonitorService
     }
 
     /// <summary>把监控磁贴里保存的悬浮条设置（样式 / 大小 / 配色 / 常开）实时应用；未开启时忽略</summary>
-    public static void ApplySettings()
+    public static void ApplySettings(LaunchItem widget)
     {
         if (!IsRunning) return;
-        var item = _sessionSettings ?? FindMonitorItem();
+        var item = _sessionSettings ?? widget;
         _metrics = NormalizeMetrics(item?.MonitorMetrics);
         // 运行中才勾上帧率/硬件温度功耗指标：按需补开 ETW 或 PawnIO/助手
         if (NeedsFrameStats() || Want(MonitorMetric.CpuTemp | MonitorMetric.CpuPower | MonitorMetric.GpuTemp)) StartFrameSource();
@@ -799,8 +802,26 @@ public static class MonitorService
             item?.MonitorScale ?? 1.0,
             _metrics,
             item?.MonitorColor ?? MonitorColorTheme.Default,
-            item?.MonitorAlwaysOn ?? false,
+            widget.MonitorAlwaysOn,
             item?.MonitorLayout ?? MonitorLayout.Horizontal);
+        RefreshOverlayVisibility();
+    }
+
+    // 窗口滑出屏幕时未必收到 Deactivated，不能只看上一次激活事件。
+    private static bool RefreshOverlayVisibility()
+    {
+        var overlay = _overlay;
+        if (overlay is null) return false;
+        var launcher = App.Main is { IsShown: true, IsLauncherForeground: true };
+        var game = false;
+        if (!launcher && !overlay.AlwaysOn && FullscreenDetector.TryGet(out var hwnd, out _, out _)
+            && GetWindowThreadProcessId(hwnd, out var pid) != 0)
+        {
+            game = pid == Volatile.Read(ref _historyPid) || GameWindowDetector.IsFullscreenGame(hwnd, pid)
+                || GameWindowDetector.IsGameForSystemBars(hwnd, pid);
+        }
+        overlay.SetForeground(launcher, game);
+        return overlay.AlwaysOn || launcher || game;
     }
 
     /// <summary>从配置里找性能监控磁贴（可能被放进抽屉，故连同抽屉一起找）</summary>
@@ -943,14 +964,7 @@ public static class MonitorService
                 });
                 return;
             }
-            // 悬浮条显示策略：主窗口前台时永远显示；主窗口后台时只有全屏游戏才显示（避免白白消耗 GPU）；
-            // 用户勾选"常开"时后台也一直显示并保持 1 秒刷新
-            var appFg = Volatile.Read(ref _appIsForeground) == 1;
-            var fullscreen = FullscreenDetector.IsForegroundFullscreen();
-            var alwaysOn = _overlay?.AlwaysOn == true;
-            _overlay?.SetForeground(appFg, fullscreen);
-
-            var background = !appFg && !fullscreen && !alwaysOn && Volatile.Read(ref _historyPid) <= 0;
+            var background = !RefreshOverlayVisibility() && Volatile.Read(ref _historyPid) <= 0;
             UpdateHelperSampling(_shared, background);
             if (background)
             {
@@ -1087,6 +1101,7 @@ public static class MonitorService
         s.GpuUsage = _gpuUsage;
         s.GpuVram = _gpuVram;
         s.CpuTemp = _cpuTemp;
+        s.Apu = wantCpuPower && _apuMeters?.HasApuDomains == true ? _apuMeters : null;
         s.CpuPower = wantCpuPower ? _cpuPower : double.NaN;
         if (Want(MonitorMetric.CpuFreq) && (double.IsNaN(s.CpuMhz) || s.CpuMhz <= 0))
             s.CpuMhz = _cpuMhzFallback;
@@ -2467,7 +2482,10 @@ public static class MonitorService
             foreach (var line in ThermalZoneDetails()) sb.AppendLine("  " + line);
             var meterDetails = new List<string>();
             var meters = ReadPowerMeters(meterDetails);
-            sb.AppendLine($"CPU 功耗({(meters.HasApuDomains ? "EnergyMeter CPU Power" : "封装")}): {ReadCpuPower(meters)} W");
+            if (meters.HasApuDomains)
+                sb.AppendLine($"APU 封装（含核显）={V(meters.ApuWatts, "W")} / CPU 核心={V(meters.CpuWatts, "W")} / 系统计量={V(meters.SystemWatts, "W")}");
+            else
+                sb.AppendLine($"CPU 功耗(封装): {ReadCpuPower(meters)} W");
             sb.AppendLine($"GPU 匹配后即时探测（非浮层快照）: clock={ReadGpuClock()} MHz, power={ReadGpuPower(meters)} W, temp={ReadGpuTemp()} ℃");
             sb.AppendLine($"GPU 功耗来源: {(UseApuGpuPower(meters) ? "EnergyMeter GPU Power" : "显卡驱动")}");
             try
@@ -2495,7 +2513,9 @@ public static class MonitorService
             lock (Gate)
             {
                 var s = _snapshot;
-                sb.AppendLine($"浮层 CPU: 使用 {s.CpuUsage:0}% / 频率 {V(s.CpuMhz, "MHz")} / 温度 {V(s.CpuTemp, "℃")} / 功耗 {V(s.CpuPower, "W")}");
+                if (s.Apu is { } apu)
+                    sb.AppendLine($"浮层 APU 封装（含核显）={V(apu.ApuWatts, "W")} / 同批系统计量={V(apu.SystemWatts, "W")}");
+                sb.AppendLine($"浮层 CPU: 使用 {s.CpuUsage:0}% / 频率 {V(s.CpuMhz, "MHz")} / 温度 {V(s.CpuTemp, "℃")} / {(s.Apu != null ? "核心功耗" : "功耗")} {V(s.CpuPower, "W")}");
                 sb.AppendLine($"浮层 GPU 快照: 使用 {V(s.GpuUsage, "%")} / 频率 {V(s.GpuMhz, "MHz")} / 温度 {V(s.GpuTemp, "℃")} / 功耗 {V(s.GpuPower, "W")} / 显存 {V(s.GpuVram, "GB")}");
                 sb.AppendLine($"浮层 电池: 电量 {V(s.BatteryPercent, "%")} / 功率 {V(s.BatteryPower, "W")} / 充电={s.Charging} / 接电源={s.OnAc}");
             }

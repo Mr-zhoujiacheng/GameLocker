@@ -467,6 +467,17 @@ public class AppSettings
     /// <summary>键盘呼出键的修饰键标志（Ctrl=1/Shift=2/Alt=4/Win=8，见 KeySendService.Mod*）</summary>
     public int KeyboardSummonMods { get; set; }
 
+    // 键盘与手柄绑定独立，旧配置缺省为未绑定。
+    public KeyboardShortcut DockShortcut { get; set; }
+    public KeyboardShortcut FullscreenShortcut { get; set; }
+
+    internal KeyboardShortcuts GetKeyboardShortcuts(bool includeDisabled = false) => new(
+        string.IsNullOrWhiteSpace(LauncherHandheldButton) ? new(KeyboardSummonKey, KeyboardSummonMods) : default,
+        (includeDisabled || GameLibraryEnabled || XboxBigScreenMode) && string.IsNullOrWhiteSpace(EffectiveGameLibraryHandheldButton)
+            ? new(GameLibraryKey, GameLibraryMods) : default,
+        includeDisabled || SystemEnabled ? DockShortcut : default,
+        FullscreenShortcut);
+
     /// <summary>天翼云备份根目录（存档位于 /{该目录}/{游戏名}/）</summary>
     public string TianyiRootFolder { get; set; } = "GameLocker";
 

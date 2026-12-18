@@ -1930,7 +1930,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         MonAlwaysOnDot.Fill = on ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
         MonAlwaysOnBadgeText.Text = on ? "已开启" : "已关闭";
         MonAlwaysOnBadgeText.Foreground = on ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
-        MonAlwaysOnDescText.Text = on ? "切出仍置顶常驻" : "仅前台/游戏显示";
+        MonAlwaysOnDescText.Text = on ? "切出仍置顶常驻" : "仅前台或全屏游戏显示";
         MonAlwaysOnDescText.Foreground = on ? LauncherPageTheme.Ink : LauncherPageTheme.MutedInk;
     }
 
@@ -2623,12 +2623,16 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             : FolderRadio.IsChecked == true ? LaunchKind.Folder
             : LaunchKind.App;
         var items = ConfigService.Load();
+        LaunchItem? editedMonitor = null;
 
         if (_editing != null)
         {
             // 定位原项（按 Target + 名称，组只匹配组）；抽屉内层磁贴不在顶层列表，
             // 必须连同抽屉一起找，否则会报"未找到原快捷项"而改不动抽屉里的磁贴
-            var it = DrawerService.FindAnywhere(items, x => x.Target == _origTarget && x.Name == _origName)
+            var it = _editing.WidgetKind == WidgetKind.Monitor && _isWidget
+                ? DrawerService.FindAnywhere(items, x => x.Kind == LaunchKind.Widget && x.WidgetKind == WidgetKind.Monitor
+                    && x.LauncherHidden == _editing.LauncherHidden)
+                : DrawerService.FindAnywhere(items, x => x.Target == _origTarget && x.Name == _origName)
                   ?? DrawerService.FindAnywhere(items, x => x.Target == _origTarget && (!_isGroup || x.Kind == LaunchKind.Group));
             if (it is null) { PageTitle.Text = "未找到原快捷项"; return; }
 
@@ -2669,6 +2673,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
                     it.MonitorScale = SelectedMonitorScale();
                     it.MonitorColor = SelectedMonitorColor();
                     it.MonitorAlwaysOn = MonAlwaysOnToggle.IsOn;
+                    editedMonitor = it;
                     var mm = SelectedMonitorMetrics();
                     it.MonitorMetrics = mm == MonitorMetric.None ? MonitorMetric.All : mm;
                 }
@@ -2954,7 +2959,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         ConfigService.Save(items);
         _dirty = false;                 // 已落盘，离开时不再拦截
         UpdateSaveButtonState(saved: true);
-        MonitorService.ApplySettings(); // 监控正在运行时：位置/大小/透明度立即生效
+        if (editedMonitor != null) MonitorService.ApplySettings(editedMonitor);
         if (_dockAdd)
         {
             _ = DockHost.ApplyAsync();  // 从底栏添加后立刻重绘底栏图标

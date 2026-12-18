@@ -1235,7 +1235,7 @@
                                                                     </Border>
                                                                 </Grid>
                                                                 <Grid MinHeight="36" ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                                                    <TextBlock x:Name="MonAlwaysOnDescText" Text="仅前台/游戏显示" FontSize="12.5"
+                                                                    <TextBlock x:Name="MonAlwaysOnDescText" Text="仅前台或全屏游戏显示" FontSize="12.5"
                                                                                Foreground="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center"
                                                                                TextTrimming="CharacterEllipsis"/>
                                                                     <ToggleSwitch x:Name="MonAlwaysOnToggle" Grid.Column="1" MinWidth="0" MinHeight="28"
@@ -1479,7 +1479,8 @@
                                                                           HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                                             </Grid>
                                                         </ToggleButton>
-                                                        <ToggleButton x:Name="MonOptCpuPower" Grid.Row="1" Grid.Column="3" Style="{StaticResource SysOptionChipStyle}">
+                                                        <ToggleButton x:Name="MonOptCpuPower" Grid.Row="1" Grid.Column="3" Style="{StaticResource SysOptionChipStyle}"
+                                                                      ToolTipService.ToolTip="支持分项计量时同时显示 APU 封装和 CPU 核心功耗。封装已含核显。">
                                                             <Grid>
                                                                 <TextBlock Text="CPU 功耗" FontSize="14" Margin="0,0,22,0"/>
                                                                 <FontIcon x:Name="MonOptCpuPowerMark" Glyph="&#xE711;" FontSize="14"

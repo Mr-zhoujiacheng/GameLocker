@@ -2010,18 +2010,22 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
             GamepadHintText.Foreground = _gamepadConflict ? LauncherPageTheme.Warning : LauncherPageTheme.MutedInk;
             return;
         }
+        var combo = settings.GameLibrarySummonCombo;
+        var hasPad = combo != GamepadButtons.None;
+        var padConflict = GameLibrarySummonSettings.GamepadConflict(combo, settings.SummonCombo,
+            settings.DockSummonCombo, settings.FullscreenCombo);
         if (settings.GameLibraryKey != 0)
         {
-            _gamepadConflict = string.IsNullOrWhiteSpace(settings.LauncherHandheldButton)
-                && settings.GameLibraryKey == settings.KeyboardSummonKey
-                && settings.GameLibraryMods == settings.KeyboardSummonMods;
+            _gamepadConflict = padConflict || settings.GetKeyboardShortcuts(includeDisabled: true)
+                .Match(new(settings.GameLibraryKey, settings.GameLibraryMods), ShortcutAction.Library) != null;
             GamepadText.Text = KeySendService.Describe(settings.GameLibraryKey, settings.GameLibraryMods);
             GamepadText.Foreground = _gamepadConflict ? LauncherPageTheme.Warning : LauncherPageTheme.Ink;
-            GamepadHintText.Text = _gamepadConflict ? "与主窗口呼出键冲突，请重录" : "按下即刻呼出 · 点键帽重录";
+            GamepadHintText.Text = _gamepadConflict ? "与其他快捷键冲突，请重录"
+                : hasPad ? $"也可长按 {GamepadService.Describe(combo)} 呼出" : "按下即刻呼出 · 点键帽重录";
             GamepadHintText.Foreground = _gamepadConflict ? LauncherPageTheme.Warning : LauncherPageTheme.MutedInk;
             return;
         }
-        if (settings.GameLibrarySummonCombo == GamepadButtons.None)
+        if (!hasPad)
         {
             _gamepadConflict = false;
             GamepadText.Text = "录制";
@@ -2031,9 +2035,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
             return;
         }
 
-        _gamepadConflict = GameLibrarySummonSettings.GamepadConflict(
-            settings.GameLibrarySummonCombo, settings.SummonCombo,
-            settings.DockSummonCombo, settings.FullscreenCombo);
+        _gamepadConflict = padConflict;
         GamepadText.Text = GamepadService.Describe(settings.GameLibrarySummonCombo);
         GamepadText.Foreground = _gamepadConflict ? LauncherPageTheme.Warning : LauncherPageTheme.Ink;
         GamepadHintText.Text = _gamepadConflict ? "与现有组合键冲突，请重录" : "长按 1 秒呼出 · 点键帽重录";
@@ -2353,17 +2355,15 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         if (vk == 0x47 && (mods & KeySendService.ModWin) != 0)
             App.Main?.KeyboardHook.ArmOemGuard(0, includeGameBar: true);
         var settings = SettingsService.Current;
-        if (string.IsNullOrWhiteSpace(settings.LauncherHandheldButton)
-            && vk == settings.KeyboardSummonKey && mods == settings.KeyboardSummonMods)
+        if (settings.GetKeyboardShortcuts(includeDisabled: true).Match(new(vk, mods), ShortcutAction.Library) != null)
         {
-            SetNotice("该按键与主窗口呼出快捷键冲突，请换一个按键。");
+            SetNotice("该按键与主窗口、底栏或全屏快捷键冲突，请换一个按键。");
             return;
         }
         if (SaveSettings(s =>
         {
             s.GameLibraryKey = vk;
             s.GameLibraryMods = mods;
-            s.GameLibrarySummonCombo = GamepadButtons.None;
             s.GameLibraryHandheldButton = "";
             s.GameLibraryClawTakeover = false;
         }))
@@ -2491,8 +2491,6 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         if (SaveSettings(s =>
         {
             s.GameLibrarySummonCombo = combo;
-            s.GameLibraryKey = 0;
-            s.GameLibraryMods = 0;
             s.GameLibraryHandheldButton = "";
             s.GameLibraryClawTakeover = false;
         }))

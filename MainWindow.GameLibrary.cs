@@ -199,8 +199,7 @@ public sealed partial class MainWindow
     {
         var settings = SettingsService.Current;
         var libraryActive = settings.GameLibraryEnabled || settings.XboxBigScreenMode;
-        var usesDevice = !string.IsNullOrWhiteSpace(settings.EffectiveGameLibraryHandheldButton) || settings.GameLibraryKey != 0;
-        Gamepad.SetGameLibrarySummonCombo(libraryActive && !usesDevice
+        Gamepad.SetGameLibrarySummonCombo(libraryActive && string.IsNullOrWhiteSpace(settings.EffectiveGameLibraryHandheldButton)
             ? settings.GameLibrarySummonCombo : GamepadButtons.None);
     }
 

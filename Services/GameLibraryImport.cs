@@ -721,7 +721,7 @@ internal static partial class GameLibraryImport
         if (uri.Scheme == "com.epicgames.launcher" && uri.Host == "apps" && uri.AbsolutePath.Length > 1)
         {
             var id = Uri.UnescapeDataString(uri.AbsolutePath.Trim('/'));
-            if (!id.All(c => char.IsAsciiLetterOrDigit(c) || c is ':' or '-' or '_')
+            if (id.Length == 0 || !id.All(c => char.IsAsciiLetterOrDigit(c) || c is ':' or '-' or '_' or '.')
                 || !uri.Query.TrimStart('?').Split('&').Any(value => value.Equals("action=launch", StringComparison.OrdinalIgnoreCase)))
                 return null;
             return new() { Name = name, Platform = "Epic", PlatformId = id,

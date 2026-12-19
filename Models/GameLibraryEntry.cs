@@ -172,4 +172,66 @@ internal sealed record GameLibraryProfile
     public string? Upscaler { get; init; }
     public string? LosslessProfile { get; init; }
     public string? TranslationLanguage { get; init; }
+    public GameDisplayProfile? DisplayProfile { get; init; }
+}
+
+/// <summary>单游戏画面预设：显卡驱动级显示调整与进出游戏自动 HDR。</summary>
+internal sealed record GameDisplayProfile
+{
+    /// <summary>是否对该游戏启用画面调整（进入游戏自动应用，退出恢复原值）。</summary>
+    public bool Enabled { get; init; }
+    /// <summary>是否开启自动 HDR（进游戏时开启系统 HDR，关闭游戏时关闭 HDR）。</summary>
+    public bool AutoHdr { get; init; }
+    /// <summary>是否开启自动小黄鸭插帧（启动/进入此游戏时自动打开小黄鸭插帧）。</summary>
+    public bool AutoLossless { get; init; }
+    /// <summary>上次保存时使用的后端名称（用于范围提示；跨 GPU 时会自动夹取）。</summary>
+    public string? Backend { get; init; }
+    public int? Brightness { get; init; }
+    public int? Contrast { get; init; }
+    public int? Saturation { get; init; }
+    public int? Hue { get; init; }
+    public int? Temperature { get; init; }
+    public int? Sharpness { get; init; }
+    public int? Gamma { get; init; }
+
+    internal bool HasColorOverrides =>
+        Brightness.HasValue || Contrast.HasValue || Saturation.HasValue
+        || Hue.HasValue || Temperature.HasValue || Sharpness.HasValue || Gamma.HasValue;
+
+    internal bool HasAnyAutomation => AutoHdr || AutoLossless || HasColorOverrides;
+
+    internal int? GetValue(DisplayAdjustmentKind kind) => kind switch
+    {
+        DisplayAdjustmentKind.Brightness => Brightness,
+        DisplayAdjustmentKind.Contrast => Contrast,
+        DisplayAdjustmentKind.Saturation => Saturation,
+        DisplayAdjustmentKind.Hue => Hue,
+        DisplayAdjustmentKind.Temperature => Temperature,
+        DisplayAdjustmentKind.Sharpness => Sharpness,
+        DisplayAdjustmentKind.Gamma => Gamma,
+        _ => null
+    };
+
+    internal GameDisplayProfile WithValue(DisplayAdjustmentKind kind, int? value) => kind switch
+    {
+        DisplayAdjustmentKind.Brightness => this with { Brightness = value },
+        DisplayAdjustmentKind.Contrast => this with { Contrast = value },
+        DisplayAdjustmentKind.Saturation => this with { Saturation = value },
+        DisplayAdjustmentKind.Hue => this with { Hue = value },
+        DisplayAdjustmentKind.Temperature => this with { Temperature = value },
+        DisplayAdjustmentKind.Sharpness => this with { Sharpness = value },
+        DisplayAdjustmentKind.Gamma => this with { Gamma = value },
+        _ => this
+    };
+}
+
+internal enum DisplayAdjustmentKind
+{
+    Brightness,
+    Contrast,
+    Saturation,
+    Hue,
+    Temperature,
+    Sharpness,
+    Gamma
 }

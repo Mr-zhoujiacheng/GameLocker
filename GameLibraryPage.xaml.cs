@@ -245,6 +245,7 @@ public sealed partial class GameLibraryPage : Page
         CancelSaveListFetch();
         ResetTrainerViewState();
         ResetOptiViewState();
+        ResetDisplayViewState();
         ResetGamepadMapViewState();
         DisposeSpotlightPlayer();
         _activeSaveSettingsControl?.CancelPendingOperations();
@@ -680,6 +681,7 @@ public sealed partial class GameLibraryPage : Page
         ResetSaveViewState();
         ResetTrainerViewState();
         ResetOptiViewState();
+        ResetDisplayViewState();
         ResetGamepadMapViewState();
         SyncDetailSections();
         var rememberedIdx = LastDetailCardByGame.TryGetValue(game.Id, out var savedCardId)
@@ -3423,6 +3425,9 @@ public sealed partial class GameLibraryPage : Page
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         try
         {
+            // 先展开游戏壁纸过渡遮盖（不抢焦点），再收起启动器并启动游戏
+            GameLaunchTransitionService.Begin(game, WinRT.Interop.WindowNative.GetWindowHandle(main));
+            await Task.Delay(160, timeout.Token);
             if (hide) await main.HideForLaunchAsync(timeout.Token);
             else main.PrepareForExternalLaunch();
             var result = await Task.Run(() => LaunchService.LaunchLibraryGameAsync(game, timeout.Token));
@@ -3437,6 +3442,7 @@ public sealed partial class GameLibraryPage : Page
         catch (Exception error)
         {
             _launchGraceUntilMs = 0;
+            GameLaunchTransitionService.DismissFast();
             if (main.IsCurrentPage(this))
             {
                 if (hide) main.ShowFromTray();
@@ -3524,6 +3530,11 @@ public sealed partial class GameLibraryPage : Page
         if (_game is not null && CurrentDetailCardId == GameLibraryCardIds.OptiScaler && _optiSettingsOpen)
         {
             CloseOptiSettings();
+            return;
+        }
+        if (_game is not null && CurrentDetailCardId == GameLibraryCardIds.Display && _displayLosslessSettingsOpen)
+        {
+            CloseDisplayLosslessSettings();
             return;
         }
         if (_game is not null && CurrentDetailCardId == GameLibraryCardIds.GamepadMap && _gamepadMapEditorOpen)

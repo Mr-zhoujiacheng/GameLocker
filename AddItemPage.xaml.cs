@@ -233,7 +233,6 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
     private GamepadButtons _selectedMapSource = GamepadButtons.None;
 
     private readonly GamepadMapDiagram _gamepadMapDiagram;
-    private readonly ClawBackPanel _widgetClaw;
     private GamepadButtons _calibratingBackButton;
 
     /// <summary>卡片上边距，单分类时保留常规间距，也用于计算卡片最小高度</summary>
@@ -332,8 +331,8 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         MonAlwaysOnToggle.Toggled += (_, _) => UpdateMonAlwaysOnVisual();
         UpdateMonAlwaysOnVisual();
         _gamepadMapDiagram = new(_widgetMapCanvas, forceDarkStageInk: true);
-        _widgetClaw = new ClawBackPanel(CancelWidgetCapture, RebuildFormControls);
-        GamepadMapClawHost.Children.Add(_widgetClaw.Root);
+        HandheldBackTakeoverService.StateChanged += OnWidgetBackTakeoverStateChanged;
+        Unloaded += (_, _) => HandheldBackTakeoverService.StateChanged -= OnWidgetBackTakeoverStateChanged;
         InitializeWidgetMapping();
         _gamepadMapDiagram.SourceSelected += SelectGamepadMapSource;
         var mapLayoutQueued = false;
@@ -406,7 +405,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         LayoutProjectSettings(FormPanel.Width);
         EditPageNavigation.Width = FormPanel.Width;
         LayoutWidgetSettings(FormPanel.Width);
-        LayoutOptiCaptureOptions(FormPanel.Width - 34);
+        // LayoutWidgetSettings handles LosslessRow responsive grids.
         // 卡片底边统一"贴到底"：内容不够高时也撑满可视区（像外观页那样一直到底部），
         // 内容更多时卡片自然变高、交给外层滚动（MinHeight 不封顶）
         var viewport = FormScroll.ViewportHeight;
@@ -539,44 +538,31 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             list.Add(FtSendFolderButton);
             list.Add(FtRecvFolderButton);
         }
-        // 小黄鸭：插帧引擎 / 程序路径（选择 / 恢复自动检测）/ 配置下拉 / 新建配置 / 优化开关与逐项勾选
+        // 小黄鸭：打开本体 / 程序路径 / 同步配置 / 参数项
         if (LosslessRow.Visibility == vis)
         {
-            list.Add(LosslessEngineCombo);
-            if (OptiCaptureOptions.Visibility == vis)
-            {
-                list.Add(OptiCaptureFrameGenCombo);
-                list.Add(OptiCaptureUpscalerCombo);
-                list.Add(OptiCaptureVSyncCombo);
-                list.Add(OptiCaptureSharpnessCombo);
-                list.Add(OptiCaptureFpsOverlayCombo);
-                list.Add(OptiCaptureMenuScaleCombo);
-                list.Add(OptiCaptureMenuLanguageCombo);
-                list.Add(OptiCaptureUpdateButton);
-            }
-            if (LosslessPathPanel.Visibility == vis)
-            {
-                list.Add(LosslessBrowseButton);
-                list.Add(LosslessClearButton);
-            }
-            if (LosslessProfilePanel.Visibility == vis)
-            {
-                list.Add(LosslessProfileCombo);
-                list.Add(LosslessNewProfileButton);
-            }
-            if (LosslessOptimizeWrap.Visibility == vis)
-            {
-                list.Add(LosslessOptimizeSwitch);
-                if (LosslessOptimizePanel.Visibility == vis)
-                {
-                    list.Add(LosslessOptQueue);
-                    list.Add(LosslessOptFrameLatency);
-                    list.Add(LosslessOptWgc);
-                    list.Add(LosslessOptGsync);
-                    list.Add(LosslessOptFlowScale);
-                    list.Add(LosslessOptHideFps);
-                }
-            }
+            list.Add(LosslessOpenAppButton);
+            list.Add(LosslessBrowseButton);
+            list.Add(LosslessClearButton);
+            list.Add(LosslessProfileCombo);
+            list.Add(LosslessFgAlgoCombo);
+            list.Add(LosslessFgModeCombo);
+            if (LosslessFgMultPanel.Visibility == vis) list.Add(LosslessFgMultSlider);
+            if (LosslessFgTargetPanel.Visibility == vis) list.Add(LosslessFgTargetSlider);
+            list.Add(LosslessFlowScaleSlider);
+            list.Add(LosslessFgPerfSwitch);
+            list.Add(LosslessScalingTypeCombo);
+            list.Add(LosslessScalingModeCombo);
+            list.Add(LosslessSharpnessSlider);
+            list.Add(LosslessCaptureApiCombo);
+            list.Add(LosslessSyncModeCombo);
+            list.Add(LosslessQueueTargetCombo);
+            list.Add(LosslessMaxLatencyCombo);
+            list.Add(LosslessHdrSwitch);
+            list.Add(LosslessGsyncSwitch);
+            list.Add(LosslessDrawFpsSwitch);
+            list.Add(LosslessClipCursorSwitch);
+            list.Add(LosslessMultiDisplaySwitch);
         }
         // 小猫咪：订阅链接 / 代理模式 / 本地代理端口 / 内核版本与更新 / 节点下拉
         if (ProxyRow.Visibility == vis)
@@ -676,7 +662,6 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
                 if (GamepadMapDeleteButton.IsEnabled) list.Add(GamepadMapDeleteButton);
                 if (GamepadMapBackCalibPanel.Visibility == vis)
                 {
-                    list.AddRange(_widgetClaw.Actions);
                     list.Add(GamepadMapBackCalibButton);
                     if (GamepadMapBackClearButton.IsEnabled) list.Add(GamepadMapBackClearButton);
                 }
@@ -1402,32 +1387,14 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
                 FtRecvFolderText.Text = string.IsNullOrWhiteSpace(item.FileTransferRecvFolder)
                     ? "未设置（默认：下载文件夹）" : item.FileTransferRecvFolder!;
             }
-            // 小黄鸭：大小、颜色 + 程序路径 / 补帧热键 / 自动补帧（磁贴固定显示"小黄鸭"，无需自定义名称）
+            // 小黄鸭：纯小黄鸭（LSFG）参数设置与本体 Settings.xml 同步
             var isLossless = item.WidgetKind == WidgetKind.LosslessScaling;
             LosslessRow.Visibility = isLossless ? Microsoft.UI.Xaml.Visibility.Visible : w;
             if (isLossless)
             {
                 if (string.IsNullOrWhiteSpace(NameBox.Text)) NameBox.Text = "小黄鸭";
                 NameBox.Visibility = w;
-                _pendingLosslessPath = item.LosslessPath;
-                _pickingLosslessPath = false;
-                SelectComboByTag(OptiCaptureFrameGenCombo, OptiCaptureProfile.NormalizeFrameGeneration(item.OptiCaptureFrameGeneration));
-                SelectComboByTag(OptiCaptureUpscalerCombo, OptiCaptureProfile.NormalizeUpscaler(item.OptiCaptureUpscaler));
-                LoadOptiCaptureOptions(item);
-                ResetOptiCaptureUpdateUi();
-                SelectFrameGenEngine(item.FrameGenEngine);
-                LosslessPathText.Text = string.IsNullOrWhiteSpace(item.LosslessPath)
-                    ? "自动检测（Steam 库）" : item.LosslessPath!;
-                ReloadLosslessProfiles(item.LosslessProfile);
-                LosslessOptimizeSwitch.IsOn = item.LosslessOptimize;
-                LosslessOptQueue.IsChecked = item.LosslessOptQueue;
-                LosslessOptFrameLatency.IsChecked = item.LosslessOptFrameLatency;
-                LosslessOptWgc.IsChecked = item.LosslessOptWgc;
-                LosslessOptGsync.IsChecked = item.LosslessOptGsync;
-                LosslessOptFlowScale.IsChecked = item.LosslessOptFlowScale;
-                LosslessOptHideFps.IsChecked = item.LosslessOptHideFps;
-                // The panel visibility was set by SelectFrameGenEngine; keep LSFG controls hidden for OptiScaler.
-                UpdateLosslessEnginePanels();
+                LoadLosslessSettings(item);
             }
             // 小猫咪：订阅链接 / 代理模式 / 本地代理端口 / 节点下拉（磁贴固定显示 "Clash"，不允许改名）
             var isProxy = item.WidgetKind == WidgetKind.Clash;
@@ -1677,14 +1644,6 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             _pendingLosslessPath = null;
             _pickingLosslessPath = false;
             LosslessPathText.Text = "自动检测（Steam 库）";
-            LosslessOptimizeSwitch.IsOn = false;
-            LosslessOptQueue.IsChecked = true;
-            LosslessOptFrameLatency.IsChecked = true;
-            LosslessOptWgc.IsChecked = true;
-            LosslessOptGsync.IsChecked = false;
-            LosslessOptFlowScale.IsChecked = true;
-            LosslessOptHideFps.IsChecked = false;
-            LosslessOptimizePanel.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
             DrawerRow.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
             _pendingDrawers = [];
             _drawerCursor = 0;
@@ -1774,8 +1733,24 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
 
         if (b.HasFlag(GamepadButtons.DPadUp)) MoveRow(-1);
         else if (b.HasFlag(GamepadButtons.DPadDown)) MoveRow(1);
-        else if (b.HasFlag(GamepadButtons.DPadLeft)) MoveCol(-1);
-        else if (b.HasFlag(GamepadButtons.DPadRight)) MoveCol(1);
+        else if (b.HasFlag(GamepadButtons.DPadLeft) || b.HasFlag(GamepadButtons.DPadRight))
+        {
+            var delta = b.HasFlag(GamepadButtons.DPadRight) ? 1 : -1;
+            if (_formIndex >= 0 && _formIndex < _formControls.Length && _formControls[_formIndex] is Slider slider && slider.IsEnabled)
+            {
+                var step = slider.StepFrequency > 0 ? slider.StepFrequency : (slider.SmallChange > 0 ? slider.SmallChange : 1.0);
+                var next = Math.Clamp(Math.Round((slider.Value + delta * step) / step) * step, slider.Minimum, slider.Maximum);
+                if (Math.Abs(next - slider.Value) > 0.0001)
+                {
+                    slider.Value = next;
+                    if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Move);
+                }
+            }
+            else
+            {
+                MoveCol(delta);
+            }
+        }
 
         if (b.HasFlag(GamepadButtons.A)) ActivateForm();
         else if (b.HasFlag(GamepadButtons.X)) _ = SaveAsync();
@@ -2319,8 +2294,8 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             case Button btn when ReferenceEquals(btn, ProxyNodeRefreshButton):
                 _ = LoadProxyNodesAsync();
                 break;
-            case Button btn when ReferenceEquals(btn, OptiCaptureUpdateButton):
-                OnOptiCaptureUpdateClick(btn, new RoutedEventArgs());
+            case Button btn when ReferenceEquals(btn, LosslessOpenAppButton):
+                OnLosslessNewProfileClick(btn, new RoutedEventArgs());
                 break;
             // 小猫咪：检查并更新内核版本
             case Button btn when ReferenceEquals(btn, ProxyCoreUpdateButton):
@@ -2712,24 +2687,8 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
                 }
                 else if (it.WidgetKind == WidgetKind.LosslessScaling)
                 {
-                    // 小黄鸭：改大小、颜色、程序路径与要应用的配置
-                    it.Size = SelectedSize();
-                    it.TileColor = SelectedColor();
-                    it.LosslessPath = string.IsNullOrWhiteSpace(_pendingLosslessPath) ? null : _pendingLosslessPath.Trim();
-                    it.FrameGenEngine = SelectedFrameGenEngine();
-                    it.OptiCaptureFrameGeneration = OptiCaptureProfile.NormalizeFrameGeneration(ComboTag(OptiCaptureFrameGenCombo, "xefg"));
-                    it.OptiCaptureUpscaler = OptiCaptureProfile.NormalizeUpscaler(ComboTag(OptiCaptureUpscalerCombo, "ffx"));
-                    SaveOptiCaptureOptions(it);
-                    var profile = CurrentLosslessProfile();
-                    it.LosslessProfile = string.IsNullOrWhiteSpace(profile) ? null : profile;
-                    it.LosslessOptimize = LosslessOptimizeSwitch.IsOn;
-                    it.LosslessOptQueue = LosslessOptQueue.IsChecked == true;
-                    it.LosslessOptFrameLatency = LosslessOptFrameLatency.IsChecked == true;
-                    it.LosslessOptWgc = LosslessOptWgc.IsChecked == true;
-                    it.LosslessOptGsync = LosslessOptGsync.IsChecked == true;
-                    it.LosslessOptFlowScale = LosslessOptFlowScale.IsChecked == true;
-                    it.LosslessOptHideFps = LosslessOptHideFps.IsChecked == true;
-                    LosslessScalingService.InvalidateCache(); // 路径变化后让磁贴状态立即重新检测
+                    // 小黄鸭：保存路径与配置并把参数写回小黄鸭本体 Settings.xml
+                    SaveLosslessSettings(it);
                 }
                 else if (it.WidgetKind == WidgetKind.DownloadMode)
                 {
@@ -3163,45 +3122,6 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         LosslessPathText.Text = "自动检测（Steam 库）";
     }
 
-    /// <summary>小黄鸭「优化」总开关：打开后展开逐项优化勾选，并同步表单导航序列</summary>
-    private void OnLosslessOptimizeToggled(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
-    {
-        LosslessOptimizePanel.Visibility = LosslessOptimizeSwitch.IsOn
-            ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
-        RebuildFormControls();
-    }
-
-    /// <summary>当前选中的插帧引擎（LSFG / OPTISCALER）</summary>
-    private string SelectedFrameGenEngine() =>
-        LosslessScalingService.NormalizeFrameGenEngine((LosslessEngineCombo.SelectedItem as ComboBoxItem)?.Tag as string);
-
-    private void SelectFrameGenEngine(string? engine)
-    {
-        SelectComboByTag(LosslessEngineCombo, LosslessScalingService.NormalizeFrameGenEngine(engine));
-        UpdateLosslessEnginePanels();
-    }
-
-    private void OnLosslessEngineChanged(object sender, Microsoft.UI.Xaml.Controls.SelectionChangedEventArgs e)
-    {
-        UpdateLosslessEnginePanels();
-        RebuildFormControls();
-    }
-
-    /// <summary>LSFG 与 OptiScaler 配置面板互斥。</summary>
-    private void UpdateLosslessEnginePanels()
-    {
-        var isLsfg = SelectedFrameGenEngine() == LosslessScalingService.EngineLsfg;
-        OptiCaptureOptions.Visibility = isLsfg ? Microsoft.UI.Xaml.Visibility.Collapsed : Microsoft.UI.Xaml.Visibility.Visible;
-        var vis = isLsfg ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
-        LosslessPathAndProfile.Visibility = vis;
-        LosslessPathPanel.Visibility = vis;
-        LosslessProfilePanel.Visibility = vis;
-        LosslessOptimizeWrap.Visibility = vis;
-        LosslessEngineHint.Visibility = vis;
-        LosslessOptimizePanel.Visibility = isLsfg && LosslessOptimizeSwitch.IsOn
-            ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
-    }
-
     private static string ComboTag(ComboBox combo, string fallback) =>
         (combo.SelectedItem as ComboBoxItem)?.Tag as string ?? fallback;
 
@@ -3237,7 +3157,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         {
             _losslessProfileSignature = signature;
             LosslessProfileCombo.Items.Clear();
-            LosslessProfileCombo.Items.Add(new ComboBoxItem { Content = "不指定（跟随小黄鸭）", Tag = "" });
+            LosslessProfileCombo.Items.Add(new ComboBoxItem { Content = "默认配置（跟随本体默认）", Tag = "" });
             foreach (var p in profiles)
             {
                 var file = string.IsNullOrWhiteSpace(p.Path) ? "" : Path.GetFileName(p.Path.Replace('/', '\\'));
@@ -4091,11 +4011,19 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         return m;
     }
 
+    private void OnWidgetBackTakeoverStateChanged()
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (IsLoaded && GamepadMapEditor.Visibility == Visibility.Visible && GamepadService.IsSingleBackButton(_selectedMapSource))
+                RefreshGamepadMapEditor();
+        });
+    }
+
     /// <summary>选中手柄图上的某个键：展开其输出编辑面板（映射在首次设置输出时才真正创建）</summary>
     private void SelectGamepadMapSource(GamepadButtons btn)
     {
         CancelWidgetCapture();
-        _widgetClaw.Reset();
         _selectedMapSource = btn;
         _widgetOutputKind = MapFor(btn)?.TargetKind ?? MappingTargetKind.Key;
         GamepadMapHintBox.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
@@ -4264,7 +4192,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         SlideshowService.CurrentChanged -= OnAppearancePhotoChanged;
         CloseWidgetChoice(restoreFocus: false);
         SetCloudBackupActive(false);
-        _optiCaptureUpdateCancellation?.Cancel();
+        // Clean up any pending lossless operations on unload.
         if (_captureMode == CaptureMode.MapSource) App.Main?.SetBackButtonPreview(false);
         OnScreenKeyboard.SetKeyCaptureCallback(null);
         StopBackButtonCalibration();

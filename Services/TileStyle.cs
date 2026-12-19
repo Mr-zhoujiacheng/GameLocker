@@ -2236,13 +2236,13 @@ public static class TileStyle
             };
         }
 
-        var refs = new LosslessTileRefs { ShowsOptiScalerIcon = LosslessScalingService.UsesOptiScaler(item) };
+        var refs = new LosslessTileRefs();
 
         ContentControl IconHost(double size)
         {
             var host = new ContentControl
             {
-                Content = refs.ShowsOptiScalerIcon ? OptiScalerIcon(size) : Duck(size),
+                Content = Duck(size),
                 IsHitTestVisible = false,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -2381,34 +2381,19 @@ public static class TileStyle
     }
 
     private static string EngineTitle(LaunchItem item) =>
-        LosslessScalingService.UsesOptiScaler(item) ? "OptiScaler"
-        : string.IsNullOrWhiteSpace(item.Name) ? "小黄鸭" : item.Name;
-
-    internal static Image OptiScalerIcon(double size) => new()
-    {
-        Source = new Microsoft.UI.Xaml.Media.Imaging.SvgImageSource(new Uri("ms-appx:///Assets/OptiScaler.svg")),
-        Width = size,
-        Height = size,
-        HorizontalAlignment = HorizontalAlignment.Center,
-        VerticalAlignment = VerticalAlignment.Center,
-        IsHitTestVisible = false
-    };
+        string.IsNullOrWhiteSpace(item.Name) ? "小黄鸭" : item.Name;
 
     /// <summary>把安装/运行状态、插帧状态与操作摘要写入磁贴引用</summary>
     public static void FillLosslessState(LosslessTileRefs refs, LaunchItem item)
     {
-        var optiScaler = LosslessScalingService.UsesOptiScaler(item);
-        var starting = optiScaler && LosslessScalingService.IsOptiScalerStarting;
-        var installed = optiScaler ? LosslessScalingService.IsOptiScalerInstalled : LosslessScalingService.IsInstalled(item);
-        var running = optiScaler ? LosslessScalingService.IsOptiScalerRunning : installed && LosslessScalingService.IsRunning;
-        var scaling = optiScaler ? LosslessScalingService.IsOptiScalerScaling : running && LosslessScalingService.IsLsfgScaling;
-        var engineName = optiScaler ? "OptiScaler" : "LSFG";
+        var installed = LosslessScalingService.IsInstalled(item);
+        var running = installed && LosslessScalingService.IsRunning;
+        var scaling = running && LosslessScalingService.IsLsfgScaling;
 
-        // 编辑页切换引擎后，磁贴可能只做状态刷新，这里同步图标与标题
-        if (refs.ShowsOptiScalerIcon != optiScaler && refs.Icon is not null && refs.DuckFactory is not null)
+        if (refs.ShowsOptiScalerIcon && refs.Icon is not null && refs.DuckFactory is not null)
         {
-            refs.Icon.Content = optiScaler ? OptiScalerIcon(refs.IconSize) : refs.DuckFactory(refs.IconSize);
-            refs.ShowsOptiScalerIcon = optiScaler;
+            refs.Icon.Content = refs.DuckFactory(refs.IconSize);
+            refs.ShowsOptiScalerIcon = false;
         }
         if (refs.Title is not null) refs.Title.Text = EngineTitle(item);
 
@@ -2418,17 +2403,15 @@ public static class TileStyle
             : running ? Windows.UI.Color.FromArgb(0xFF, 0x4C, 0xC2, 0xFF)     // 蓝：运行中未插帧
             : Windows.UI.Color.FromArgb(0xFF, 0xF5, 0xC5, 0x42));             // 黄：已安装未运行
         refs.Status.Text = !installed ? "未安装"
-            : starting ? "启动中"
             : scaling ? "插帧中"
-            : running ? (optiScaler ? "宿主运行中" : "运行中")
+            : running ? "运行中"
             : "未运行";
 
         if (refs.Summary.Visibility == Visibility.Collapsed) return;
         refs.Summary.Text = !installed
-            ? (optiScaler ? "缺少运行库" : "R3:编辑 · 指定程序")
-            : starting ? "A:取消启动"
-            : scaling || (optiScaler && running) ? $"A:关闭{engineName}"
-            : $"A:开启{engineName}";
+            ? "R3:编辑 · 指定程序"
+            : scaling ? "A:关闭插帧"
+            : "A:开启插帧";
     }
 
     /// <summary>屏幕翻译磁贴的可刷新元素引用（开关状态变化时只改文字/状态点，不重建磁贴）</summary>

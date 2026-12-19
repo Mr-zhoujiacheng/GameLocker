@@ -1043,11 +1043,6 @@ public sealed partial class DockWindow : Window
 				VerticalAlignment = VerticalAlignment.Center
 			});
 		}
-		else if (item.Kind == LaunchKind.Widget && item.WidgetKind == WidgetKind.LosslessScaling
-			&& LosslessScalingService.UsesOptiScaler(item))
-		{
-			iconGrid.Children.Add(TileStyle.OptiScalerIcon(_iconSize * 0.56));
-		}
 		else if (item.Kind == LaunchKind.Widget)
 		{
 			// 和开始图标同一风格：同样的深色圆角底盘，中间只放一个纯色图形。

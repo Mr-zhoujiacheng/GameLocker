@@ -1571,7 +1571,7 @@
                                                             </Grid>
                                                         </ToggleButton>
                                                         <ToggleButton x:Name="MonOptCpuPower" Grid.Row="1" Grid.Column="3" Style="{StaticResource SysOptionChipStyle}"
-                                                                      ToolTipService.ToolTip="支持分项计量时同时显示 APU 封装和 CPU 核心功耗。封装已含核显。">
+                                                                      ToolTipService.ToolTip="支持分项计量时同时显示总功耗和 CPU 核心功耗。总功耗已含核显。">
                                                             <Grid>
                                                                 <TextBlock Text="CPU 功耗" FontSize="14" Margin="0,0,22,0"/>
                                                                 <FontIcon x:Name="MonOptCpuPowerMark" Glyph="&#xE711;" FontSize="14"
@@ -1723,125 +1723,46 @@
                                                 </StackPanel>
                                             </Border>
                                         </Grid>
-                                        <!-- 小黄鸭小组件：程序路径 / 补帧热键 / 自动补帧（仅小黄鸭编辑时显示） -->
+                                        <!-- 小黄鸭小组件：纯小黄鸭（LSFG）参数设置与本体 Settings.xml 双向同步 + 一键开关插帧 -->
                                         <StackPanel x:Name="LosslessRow" Spacing="12" Visibility="Collapsed">
+                                            <!-- 1. 顶部小黄鸭总览 -->
                                             <Border Style="{StaticResource SectionCardStyle}">
-                                                <StackPanel Spacing="10">
-                                                    <StackPanel Spacing="4">
-                                                        <TextBlock Text="插帧引擎" Style="{StaticResource SectionTitleStyle}"/>
-                                                        <ComboBox x:Name="LosslessEngineCombo" HorizontalAlignment="Stretch"
-                                                                  SelectionChanged="OnLosslessEngineChanged">
-                                                            <!-- 小黄鸭（LSFG）与 OptiScaler 都用 SVG 图标，和磁贴上的引擎图标风格一致 -->
-                                                            <ComboBoxItem Tag="LSFG">
-                                                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                                                    <Image Width="20" Height="20">
-                                                                        <Image.Source>
-                                                                            <SvgImageSource UriSource="ms-appx:///Assets/LosslessScaling.svg"/>
-                                                                        </Image.Source>
-                                                                    </Image>
-                                                                    <TextBlock Text="LSFG" VerticalAlignment="Center"/>
-                                                                </StackPanel>
-                                                            </ComboBoxItem>
-                                                            <ComboBoxItem Tag="OPTISCALER">
-                                                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                                                    <Image Width="20" Height="20">
-                                                                        <Image.Source>
-                                                                            <SvgImageSource UriSource="ms-appx:///Assets/OptiScaler.svg"/>
-                                                                        </Image.Source>
-                                                                    </Image>
-                                                                    <TextBlock Text="OptiScaler" VerticalAlignment="Center"/>
-                                                                </StackPanel>
-                                                            </ComboBoxItem>
-                                                        </ComboBox>
-                                                        <TextBlock x:Name="LosslessEngineHint" Style="{StaticResource EditFieldHelpStyle}"
-                                                                   Text="游戏需使用无边框窗口。在磁贴上按 A 会打开小黄鸭并发送 Ctrl+Alt+S。"/>
-                                                    </StackPanel>
-                                                </StackPanel>
-                                            </Border>
-                                            <StackPanel x:Name="OptiCaptureOptions" Spacing="14" Visibility="Collapsed">
-                                                <Grid x:Name="OptiCaptureColumns" ColumnSpacing="16" RowSpacing="14">
+                                                <Grid x:Name="LosslessHeroGrid" ColumnSpacing="12" RowSpacing="10">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*"/>
-                                                        <ColumnDefinition x:Name="OptiCaptureRightColumn" Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
                                                     </Grid.ColumnDefinitions>
-                                                    <Grid.RowDefinitions>
-                                                        <RowDefinition Height="Auto"/>
-                                                        <RowDefinition Height="Auto"/>
-                                                    </Grid.RowDefinitions>
-                                                    <Border Style="{StaticResource SectionCardStyle}">
-                                                        <StackPanel Spacing="10">
-                                                            <TextBlock Text="画面与插帧" Style="{StaticResource SectionTitleStyle}"/>
-                                                            <ComboBox x:Name="OptiCaptureFrameGenCombo" Header="帧生成" HorizontalAlignment="Stretch">
-                                                                <ComboBoxItem Content="XeFG 2×" Tag="xefg"/>
-                                                                <ComboBoxItem Content="FSR FG" Tag="fsrfg"/>
-                                                                <ComboBoxItem Content="DLSS FG" Tag="dlssg"/>
-                                                                <ComboBoxItem Content="关闭" Tag="nofg"/>
-                                                            </ComboBox>
-                                                            <ComboBox x:Name="OptiCaptureUpscalerCombo" Header="超分后端" HorizontalAlignment="Stretch">
-                                                                <ComboBoxItem Content="AMD FSR（自动版本）" Tag="ffx"/>
-                                                                <ComboBoxItem Content="AMD FSR 3.1" Tag="fsr3"/>
-                                                                <ComboBoxItem Content="Intel XeSS" Tag="xess"/>
-                                                                <ComboBoxItem Content="NVIDIA DLSS" Tag="dlss"/>
-                                                            </ComboBox>
-                                                            <ComboBox x:Name="OptiCaptureVSyncCombo" Header="宿主垂直同步" HorizontalAlignment="Stretch">
-                                                                <ComboBoxItem Content="沿用当前配置" Tag="inherit"/>
-                                                                <ComboBoxItem Content="开启" Tag="on"/>
-                                                                <ComboBoxItem Content="关闭" Tag="off"/>
-                                                            </ComboBox>
-                                                            <ComboBox x:Name="OptiCaptureSharpnessCombo" Header="锐化覆盖" HorizontalAlignment="Stretch">
-                                                                <ComboBoxItem Content="沿用当前配置" Tag="inherit"/>
-                                                                <ComboBoxItem Content="关闭锐化覆盖" Tag="off"/>
-                                                                <ComboBoxItem Content="低（30%）" Tag="0.3"/>
-                                                                <ComboBoxItem Content="中（60%）" Tag="0.6"/>
-                                                                <ComboBoxItem Content="高（90%）" Tag="0.9"/>
-                                                            </ComboBox>
+                                                    <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                                        <Border Width="42" Height="42" CornerRadius="10"
+                                                                Background="{StaticResource LauncherPageAccentTint}"
+                                                                BorderBrush="{StaticResource LauncherPageAccentBorder}"
+                                                                BorderThickness="1">
+                                                            <Image Width="26" Height="26" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                                <Image.Source>
+                                                                    <SvgImageSource UriSource="ms-appx:///Assets/LosslessScaling.svg"/>
+                                                                </Image.Source>
+                                                            </Image>
+                                                        </Border>
+                                                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                                                            <TextBlock Text="小黄鸭（Lossless Scaling）" Style="{StaticResource SectionTitleStyle}"/>
+                                                            <TextBlock x:Name="LosslessSyncStatusText" FontSize="12"
+                                                                       Foreground="{StaticResource LauncherPageMutedInk}"
+                                                                       Text="保存时自动同步到小黄鸭本体 Settings.xml" TextWrapping="Wrap"/>
                                                         </StackPanel>
-                                                    </Border>
-                                                    <Border x:Name="OptiCaptureOverlayColumn" Grid.Column="1" Style="{StaticResource SectionCardStyle}">
-                                                        <StackPanel Spacing="10">
-                                                            <TextBlock Text="浮层与菜单" Style="{StaticResource SectionTitleStyle}"/>
-                                                            <ComboBox x:Name="OptiCaptureFpsOverlayCombo" Header="帧率浮层" HorizontalAlignment="Stretch">
-                                                                <ComboBoxItem Content="沿用当前配置" Tag="inherit"/>
-                                                                <ComboBoxItem Content="显示" Tag="on"/>
-                                                                <ComboBoxItem Content="隐藏" Tag="off"/>
-                                                            </ComboBox>
-                                                            <ComboBox x:Name="OptiCaptureMenuScaleCombo" Header="菜单缩放" HorizontalAlignment="Stretch">
-                                                                <ComboBoxItem Content="沿用当前配置" Tag="inherit"/>
-                                                                <ComboBoxItem Content="75%" Tag="0.75"/>
-                                                                <ComboBoxItem Content="100%" Tag="1.0"/>
-                                                                <ComboBoxItem Content="125%" Tag="1.25"/>
-                                                                <ComboBoxItem Content="150%" Tag="1.5"/>
-                                                                <ComboBoxItem Content="200%" Tag="2.0"/>
-                                                            </ComboBox>
-                                                            <ComboBox x:Name="OptiCaptureMenuLanguageCombo" Header="游戏内菜单语言" HorizontalAlignment="Stretch">
-                                                                <ComboBoxItem Content="简体中文（兼容版本）" Tag="zh-CN"/>
-                                                                <ComboBoxItem Content="English（原版）" Tag="en"/>
-                                                            </ComboBox>
-                                                            <TextBlock x:Name="OptiCaptureLanguageStatus" FontSize="12" Opacity="0.7" TextWrapping="Wrap"/>
+                                                    </StackPanel>
+                                                    <Button x:Name="LosslessOpenAppButton" Grid.Column="1" MinHeight="42" Padding="12,6"
+                                                            VerticalAlignment="Center"
+                                                            Click="OnLosslessNewProfileClick"
+                                                            AutomationProperties.Name="打开小黄鸭主程序">
+                                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                                            <FontIcon Glyph="&#xE8A7;" FontSize="13"/>
+                                                            <TextBlock Text="打开本体"/>
                                                         </StackPanel>
-                                                    </Border>
+                                                    </Button>
                                                 </Grid>
-                                                <Border Style="{StaticResource SectionCardStyle}">
-                                                    <Grid ColumnSpacing="12" RowSpacing="6">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="*"/>
-                                                            <ColumnDefinition Width="Auto"/>
-                                                        </Grid.ColumnDefinitions>
-                                                        <Grid.RowDefinitions>
-                                                            <RowDefinition Height="Auto"/>
-                                                            <RowDefinition Height="Auto"/>
-                                                        </Grid.RowDefinitions>
-                                                        <StackPanel Spacing="3" VerticalAlignment="Center">
-                                                            <TextBlock Text="OptiCaptureHost 组件" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                                            <TextBlock x:Name="OptiCaptureVersionText" FontSize="12" Opacity="0.75" TextWrapping="Wrap"
-                                                                       AutomationProperties.LiveSetting="Polite"/>
-                                                        </StackPanel>
-                                                        <Button x:Name="OptiCaptureUpdateButton" Grid.Column="1" VerticalAlignment="Center"
-                                                                Content="检查更新" Click="OnOptiCaptureUpdateClick"/>
-                                                        <ProgressBar x:Name="OptiCaptureUpdateProgress" Grid.Row="1" Grid.ColumnSpan="2" Maximum="100" Visibility="Collapsed"/>
-                                                    </Grid>
-                                                </Border>
-                                            </StackPanel>
+                                            </Border>
+
+                                            <!-- 2. 程序路径与目标配置 -->
                                             <Grid x:Name="LosslessPathAndProfile" ColumnSpacing="12" RowSpacing="12">
                                                 <Border x:Name="LosslessPathPanel" Style="{StaticResource SectionCardStyle}">
                                                     <StackPanel Spacing="10">
@@ -1871,176 +1792,237 @@
                                                                 </StackPanel>
                                                             </Button>
                                                         </Grid>
-                                                        <TextBlock Text="留空时从 Steam 库查找。也可手动指定 LosslessScaling.exe。"
+                                                        <TextBlock Text="留空时自动从 Steam 库查找，也可手动指定 LosslessScaling.exe。"
                                                                    Style="{StaticResource EditFieldHelpStyle}"/>
                                                     </StackPanel>
                                                 </Border>
                                                 <Border x:Name="LosslessProfilePanel" Style="{StaticResource SectionCardStyle}">
                                                     <StackPanel Spacing="10">
-                                                        <TextBlock Text="游戏配置" Style="{StaticResource SectionTitleStyle}"/>
+                                                        <TextBlock Text="同步配置（Game Profile）" Style="{StaticResource SectionTitleStyle}"/>
+                                                        <ComboBox x:Name="LosslessProfileCombo" HorizontalAlignment="Stretch"
+                                                                  SelectionChanged="OnLosslessProfileSelectionChanged"/>
+                                                        <TextBlock x:Name="LosslessProfileHint" Style="{StaticResource EditFieldHelpStyle}"
+                                                                   Text="切换配置后自动载入小黄鸭 Settings.xml 中对应参数；保存时直接写回本体。"/>
+                                                    </StackPanel>
+                                                </Border>
+                                            </Grid>
+
+                                            <!-- 3. 帧生成参数（Frame Generation） -->
+                                            <Border Style="{StaticResource SectionCardStyle}">
+                                                <StackPanel Spacing="12">
+                                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                                        <TextBlock Text="帧生成（LSFG）" Style="{StaticResource SectionTitleStyle}"/>
+                                                        <TextBlock Text="游戏需使用无边框窗口，热键 Ctrl+Alt+S" FontSize="12"
+                                                                   Foreground="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                    <Grid x:Name="LosslessFgGrid" ColumnSpacing="12" RowSpacing="10">
+                                                        <StackPanel>
+                                                            <ComboBox x:Name="LosslessFgAlgoCombo" HorizontalAlignment="Stretch"
+                                                                      SelectionChanged="OnLosslessFgOptionChanged">
+                                                                <ComboBoxItem Content="LSFG 3.1" Tag="LSFG3"/>
+                                                                <ComboBoxItem Content="LSFG 2.3" Tag="LSFG2"/>
+                                                                <ComboBoxItem Content="LSFG 1.1" Tag="LSFG1"/>
+                                                                <ComboBoxItem Content="关闭帧生成" Tag="Off"/>
+                                                            </ComboBox>
+                                                        </StackPanel>
+                                                        <StackPanel>
+                                                            <ComboBox x:Name="LosslessFgModeCombo" HorizontalAlignment="Stretch"
+                                                                      SelectionChanged="OnLosslessFgOptionChanged">
+                                                                <ComboBoxItem Content="固定倍率（Fixed）" Tag="Fixed"/>
+                                                                <ComboBoxItem Content="自适应目标帧率（Adaptive）" Tag="Adaptive"/>
+                                                            </ComboBox>
+                                                        </StackPanel>
+                                                        <Grid>
+                                                            <!-- 固定倍率滑块 -->
+                                                            <Border x:Name="LosslessFgMultPanel" Background="{StaticResource LauncherPageSurface}"
+                                                                    BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                                                    CornerRadius="10" Padding="12,8">
+                                                                <StackPanel Spacing="2">
+                                                                    <Grid>
+                                                                        <TextBlock Text="帧率倍率（Multiplier）" FontSize="13" FontWeight="SemiBold"/>
+                                                                        <TextBlock x:Name="LosslessFgMultValue" Text="×2" FontSize="13" FontWeight="Bold"
+                                                                                   Foreground="{StaticResource LauncherPageAccent}" HorizontalAlignment="Right"/>
+                                                                    </Grid>
+                                                                    <Slider x:Name="LosslessFgMultSlider" Maximum="10" Minimum="2" StepFrequency="1"
+                                                                            SmallChange="1" LargeChange="2" Value="2" IsThumbToolTipEnabled="False"
+                                                                            ValueChanged="OnLosslessSliderChanged"
+                                                                            AutomationProperties.Name="帧率倍率"/>
+                                                                </StackPanel>
+                                                            </Border>
+                                                            <!-- 自适应目标帧率滑块 -->
+                                                            <Border x:Name="LosslessFgTargetPanel" Background="{StaticResource LauncherPageSurface}"
+                                                                    BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                                                    CornerRadius="10" Padding="12,8" Visibility="Collapsed">
+                                                                <StackPanel Spacing="2">
+                                                                    <Grid>
+                                                                        <TextBlock Text="目标帧率（Target FPS）" FontSize="13" FontWeight="SemiBold"/>
+                                                                        <TextBlock x:Name="LosslessFgTargetValue" Text="120 FPS" FontSize="13" FontWeight="Bold"
+                                                                                   Foreground="{StaticResource LauncherPageAccent}" HorizontalAlignment="Right"/>
+                                                                    </Grid>
+                                                                    <Slider x:Name="LosslessFgTargetSlider" Maximum="240" Minimum="30" StepFrequency="5"
+                                                                            SmallChange="5" LargeChange="20" Value="120" IsThumbToolTipEnabled="False"
+                                                                            ValueChanged="OnLosslessSliderChanged"
+                                                                            AutomationProperties.Name="目标帧率"/>
+                                                                </StackPanel>
+                                                            </Border>
+                                                        </Grid>
+                                                        <!-- 流缩放 Flow Scale 滑块 -->
+                                                        <Border Background="{StaticResource LauncherPageSurface}"
+                                                                BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                                                CornerRadius="10" Padding="12,8">
+                                                            <StackPanel Spacing="2">
+                                                                <Grid>
+                                                                    <TextBlock Text="流缩放（Flow Scale）" FontSize="13" FontWeight="SemiBold"/>
+                                                                    <TextBlock x:Name="LosslessFlowScaleValue" Text="75%" FontSize="13" FontWeight="Bold"
+                                                                               Foreground="{StaticResource LauncherPageAccent}" HorizontalAlignment="Right"/>
+                                                                </Grid>
+                                                                <Slider x:Name="LosslessFlowScaleSlider" Maximum="100" Minimum="25" StepFrequency="5"
+                                                                        SmallChange="5" LargeChange="15" Value="75" IsThumbToolTipEnabled="False"
+                                                                        ValueChanged="OnLosslessSliderChanged"
+                                                                        AutomationProperties.Name="流缩放"/>
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </Grid>
+                                                    <!-- 性能模式开关 -->
+                                                    <Border Background="{StaticResource LauncherPageSurface}"
+                                                            BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                                            CornerRadius="10" Padding="12,8">
                                                         <Grid ColumnSpacing="8">
                                                             <Grid.ColumnDefinitions>
                                                                 <ColumnDefinition Width="*"/>
                                                                 <ColumnDefinition Width="Auto"/>
                                                             </Grid.ColumnDefinitions>
-                                                            <ComboBox x:Name="LosslessProfileCombo" Grid.Column="0" HorizontalAlignment="Stretch"/>
-                                                            <Button x:Name="LosslessNewProfileButton" Grid.Column="1" MinHeight="48"
-                                                                    Click="OnLosslessNewProfileClick">
-                                                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                                                    <FontIcon Glyph="&#xE710;" FontSize="14"/>
-                                                                    <TextBlock Text="新建配置"/>
-                                                                </StackPanel>
-                                                            </Button>
+                                                            <StackPanel Spacing="1" VerticalAlignment="Center">
+                                                                <TextBlock Text="性能模式（Performance）" FontSize="13" FontWeight="SemiBold"/>
+                                                                <TextBlock Text="降低插帧显存与 GPU 负载，掌机推荐" FontSize="11"
+                                                                           Foreground="{StaticResource LauncherPageMutedInk}"/>
+                                                            </StackPanel>
+                                                            <ToggleSwitch x:Name="LosslessFgPerfSwitch" Grid.Column="1" MinWidth="0"
+                                                                          OnContent="" OffContent="" VerticalAlignment="Center"
+                                                                          Toggled="OnLosslessParamToggled"
+                                                                          AutomationProperties.Name="性能模式"/>
                                                         </Grid>
-                                                        <TextBlock x:Name="LosslessProfileHint" Style="{StaticResource EditFieldHelpStyle}"
-                                                                   Text="「新建配置」会打开小黄鸭。建好后返回，打开「小黄鸭配置」即可刷新。"/>
+                                                    </Border>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <!-- 4. 画面缩放 + 捕获与同步（双列卡片） -->
+                                            <Grid x:Name="LosslessRenderGrid" ColumnSpacing="12" RowSpacing="12">
+                                                <Border Style="{StaticResource SectionCardStyle}">
+                                                    <StackPanel Spacing="10">
+                                                        <TextBlock Text="画面缩放（Scaling）" Style="{StaticResource SectionTitleStyle}"/>
+                                                        <ComboBox x:Name="LosslessScalingTypeCombo" HorizontalAlignment="Stretch"
+                                                                  SelectionChanged="OnLosslessScalingTypeChanged">
+                                                            <ComboBoxItem Content="关闭（Off）" Tag="Off"/>
+                                                            <ComboBoxItem Content="LS1" Tag="LS1"/>
+                                                            <ComboBoxItem Content="AMD FSR" Tag="FSR"/>
+                                                            <ComboBoxItem Content="NVIDIA NIS" Tag="NIS"/>
+                                                            <ComboBoxItem Content="SGSR" Tag="SGSR"/>
+                                                            <ComboBoxItem Content="BCAS" Tag="BCAS"/>
+                                                            <ComboBoxItem Content="Anime4K" Tag="Anime4K"/>
+                                                            <ComboBoxItem Content="xBR" Tag="xBR"/>
+                                                            <ComboBoxItem Content="整数缩放（Integer）" Tag="Integer"/>
+                                                            <ComboBoxItem Content="最近邻（Nearest）" Tag="Nearest"/>
+                                                        </ComboBox>
+                                                        <ComboBox x:Name="LosslessScalingModeCombo" HorizontalAlignment="Stretch"
+                                                                  SelectionChanged="OnLosslessComboDirtyChanged">
+                                                            <ComboBoxItem Content="自动（Auto）" Tag="Auto"/>
+                                                            <ComboBoxItem Content="自定义（Custom）" Tag="Custom"/>
+                                                        </ComboBox>
+                                                        <Border x:Name="LosslessSharpnessPanel" Background="{StaticResource LauncherPageSurface}"
+                                                                BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                                                CornerRadius="10" Padding="12,8">
+                                                            <StackPanel Spacing="2">
+                                                                <Grid>
+                                                                    <TextBlock Text="锐化强度（Sharpness）" FontSize="13" FontWeight="SemiBold"/>
+                                                                    <TextBlock x:Name="LosslessSharpnessValue" Text="0" FontSize="13" FontWeight="Bold"
+                                                                               Foreground="{StaticResource LauncherPageAccent}" HorizontalAlignment="Right"/>
+                                                                </Grid>
+                                                                <Slider x:Name="LosslessSharpnessSlider" Maximum="10" Minimum="0" StepFrequency="1"
+                                                                        SmallChange="1" LargeChange="2" Value="0" IsThumbToolTipEnabled="False"
+                                                                        ValueChanged="OnLosslessSliderChanged"
+                                                                        AutomationProperties.Name="锐化强度"/>
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </StackPanel>
+                                                </Border>
+                                                <Border Style="{StaticResource SectionCardStyle}">
+                                                    <StackPanel Spacing="10">
+                                                        <TextBlock Text="捕获与同步（Capture &amp; Sync）" Style="{StaticResource SectionTitleStyle}"/>
+                                                        <ComboBox x:Name="LosslessCaptureApiCombo" HorizontalAlignment="Stretch"
+                                                                  SelectionChanged="OnLosslessComboDirtyChanged">
+                                                            <ComboBoxItem Content="DXGI（通用推荐）" Tag="DXGI"/>
+                                                            <ComboBoxItem Content="WGC（Win11 24H2+ 推荐）" Tag="WGC"/>
+                                                            <ComboBoxItem Content="GDI（兼容模式）" Tag="GDI"/>
+                                                        </ComboBox>
+                                                        <ComboBox x:Name="LosslessSyncModeCombo" HorizontalAlignment="Stretch"
+                                                                  SelectionChanged="OnLosslessComboDirtyChanged">
+                                                            <ComboBoxItem Content="默认（Default）" Tag="Default"/>
+                                                            <ComboBoxItem Content="关闭 · 允许撕裂（低延迟）" Tag="Off"/>
+                                                            <ComboBoxItem Content="垂直同步（VSync）" Tag="Vsync"/>
+                                                            <ComboBoxItem Content="1/2 刷新率同步" Tag="VsyncHalf"/>
+                                                            <ComboBoxItem Content="1/3 刷新率同步" Tag="VsyncThird"/>
+                                                            <ComboBoxItem Content="1/4 刷新率同步" Tag="VsyncQuarter"/>
+                                                        </ComboBox>
+                                                        <ComboBox x:Name="LosslessQueueTargetCombo" HorizontalAlignment="Stretch"
+                                                                  SelectionChanged="OnLosslessComboDirtyChanged">
+                                                            <ComboBoxItem Content="0 · 最低延迟" Tag="0"/>
+                                                            <ComboBoxItem Content="1 · 均衡推荐" Tag="1"/>
+                                                            <ComboBoxItem Content="2 · 更稳防抖" Tag="2"/>
+                                                        </ComboBox>
+                                                        <ComboBox x:Name="LosslessMaxLatencyCombo" HorizontalAlignment="Stretch"
+                                                                  SelectionChanged="OnLosslessComboDirtyChanged">
+                                                            <ComboBoxItem Content="1" Tag="1"/>
+                                                            <ComboBoxItem Content="2" Tag="2"/>
+                                                            <ComboBoxItem Content="3（推荐）" Tag="3"/>
+                                                            <ComboBoxItem Content="4" Tag="4"/>
+                                                            <ComboBoxItem Content="5" Tag="5"/>
+                                                            <ComboBoxItem Content="10" Tag="10"/>
+                                                        </ComboBox>
                                                     </StackPanel>
                                                 </Border>
                                             </Grid>
-                                            <Border x:Name="LosslessOptimizeWrap" Style="{StaticResource SectionCardStyle}">
+
+                                            <!-- 5. 显示与辅助开关 -->
+                                            <Border Style="{StaticResource SectionCardStyle}">
                                                 <StackPanel Spacing="10">
-                                                    <StackPanel.Resources>
-                                                        <SolidColorBrush x:Key="LosslessOptHoverBrush" Color="#1AFFFFFF"/>
-                                                        <SolidColorBrush x:Key="LosslessOptPressedBrush" Color="#26FFFFFF"/>
-                                                        <SolidColorBrush x:Key="LosslessOptOnBorderBrush" Color="#4CC2FF"/>
-                                                        <SolidColorBrush x:Key="LosslessOptOnFillBrush" Color="#1F4CC2FF"/>
-                                                        <!-- 优化勾选项：圆角卡片 + 左侧方形勾选框，文字与勾选框垂直居中对齐 -->
-                                                        <Style x:Key="LosslessOptCheckStyle" TargetType="CheckBox">
-                                                                        <Setter Property="MinHeight" Value="46"/>
-                                                            <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
-                                                            <Setter Property="BorderBrush" Value="Transparent"/>
-                                                            <Setter Property="BorderThickness" Value="1"/>
-                                                            <Setter Property="CornerRadius" Value="11"/>
-                                                            <Setter Property="Padding" Value="12,9"/>
-                                                            <Setter Property="MinWidth" Value="0"/>
-                                                            <Setter Property="MinHeight" Value="0"/>
-                                                            <Setter Property="HorizontalAlignment" Value="Stretch"/>
-                                                            <Setter Property="VerticalAlignment" Value="Stretch"/>
-                                                            <Setter Property="Template">
-                                                                <Setter.Value>
-                                                                    <ControlTemplate TargetType="CheckBox">
-                                                                        <Border x:Name="Root"
-                                                                                Background="{TemplateBinding Background}"
-                                                                                BorderBrush="{TemplateBinding BorderBrush}"
-                                                                                BorderThickness="{TemplateBinding BorderThickness}"
-                                                                                CornerRadius="{TemplateBinding CornerRadius}"
-                                                                                Padding="{TemplateBinding Padding}">
-                                                                            <Grid ColumnSpacing="10">
-                                                                                <Grid.ColumnDefinitions>
-                                                                                    <ColumnDefinition Width="Auto"/>
-                                                                                    <ColumnDefinition Width="*"/>
-                                                                                </Grid.ColumnDefinitions>
-                                                                                <Border x:Name="Box" Width="18" Height="18" CornerRadius="5"
-                                                                                        Background="{StaticResource LauncherPageSurface}" BorderBrush="#40808898"
-                                                                                        BorderThickness="1.2" VerticalAlignment="Center"/>
-                                                                                <FontIcon x:Name="Check" Glyph="&#xE73E;" FontSize="11"
-                                                                                          Foreground="{StaticResource LauncherPageAccent}" Visibility="Collapsed"
-                                                                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                                                <ContentPresenter Grid.Column="1" Margin="0,0,2,0"
-                                                                                                  VerticalAlignment="Center"
-                                                                                                  HorizontalAlignment="Left"
-                                                                                                  Content="{TemplateBinding Content}"
-                                                                                                  ContentTemplate="{TemplateBinding ContentTemplate}"
-                                                                                                  Foreground="{TemplateBinding Foreground}"/>
-                                                                                <!-- 命中/焦点目标：放在最上层，点卡片任意位置都能切换 -->
-                                                                                <Grid x:Name="HitArea" Grid.ColumnSpan="2" Background="Transparent"
-                                                                                      Control.IsTemplateFocusTarget="True"/>
-                                                                            </Grid>
-                                                                        <VisualStateManager.VisualStateGroups>
-                                                                            <VisualStateGroup x:Name="CommonStates">
-                                                                                <VisualState x:Name="Normal"/>
-                                                                                <VisualState x:Name="PointerOver">
-                                                                                    <Storyboard>
-                                                                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="Root"
-                                                                                                                       Storyboard.TargetProperty="Background">
-                                                                                            <DiscreteObjectKeyFrame KeyTime="0"
-                                                                                                                    Value="{StaticResource LosslessOptHoverBrush}"/>
-                                                                                        </ObjectAnimationUsingKeyFrames>
-                                                                                    </Storyboard>
-                                                                                </VisualState>
-                                                                                <VisualState x:Name="Pressed">
-                                                                                    <Storyboard>
-                                                                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="Root"
-                                                                                                                       Storyboard.TargetProperty="Background">
-                                                                                            <DiscreteObjectKeyFrame KeyTime="0"
-                                                                                                                    Value="{StaticResource LosslessOptPressedBrush}"/>
-                                                                                        </ObjectAnimationUsingKeyFrames>
-                                                                                    </Storyboard>
-                                                                                </VisualState>
-                                                                                <VisualState x:Name="Disabled">
-                                                                                    <Storyboard>
-                                                                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="Root"
-                                                                                                                       Storyboard.TargetProperty="Opacity">
-                                                                                            <DiscreteObjectKeyFrame KeyTime="0" Value="0.5"/>
-                                                                                        </ObjectAnimationUsingKeyFrames>
-                                                                                    </Storyboard>
-                                                                                </VisualState>
-                                                                            </VisualStateGroup>
-                                                                            <VisualStateGroup x:Name="CheckStates">
-                                                                                <VisualState x:Name="Unchecked"/>
-                                                                                <VisualState x:Name="Indeterminate"/>
-                                                                                <VisualState x:Name="Checked">
-                                                                                    <Storyboard>
-                                                                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="Check"
-                                                                                                                       Storyboard.TargetProperty="Visibility">
-                                                                                            <DiscreteObjectKeyFrame KeyTime="0" Value="Visible"/>
-                                                                                        </ObjectAnimationUsingKeyFrames>
-                                                                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="Box"
-                                                                                                                       Storyboard.TargetProperty="BorderBrush">
-                                                                                            <DiscreteObjectKeyFrame KeyTime="0"
-                                                                                                                    Value="{StaticResource LosslessOptOnBorderBrush}"/>
-                                                                                        </ObjectAnimationUsingKeyFrames>
-                                                                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="Box"
-                                                                                                                       Storyboard.TargetProperty="Background">
-                                                                                            <DiscreteObjectKeyFrame KeyTime="0"
-                                                                                                                    Value="{StaticResource LosslessOptOnFillBrush}"/>
-                                                                                        </ObjectAnimationUsingKeyFrames>
-                                                                                    </Storyboard>
-                                                                                </VisualState>
-                                                                            </VisualStateGroup>
-                                                                        </VisualStateManager.VisualStateGroups>
-                                                                        </Border>
-                                                                    </ControlTemplate>
-                                                                </Setter.Value>
-                                                            </Setter>
-                                                        </Style>
-                                                    </StackPanel.Resources>
-                                                    <TextBlock Text="优化设置" Style="{StaticResource SectionTitleStyle}"/>
-                                                    <ToggleSwitch x:Name="LosslessOptimizeSwitch" Header="应用优化配置"
-                                                                  OnContent="已开启" OffContent="关闭"
-                                                                  Toggled="OnLosslessOptimizeToggled"
-                                                                  MinHeight="48"/>
-                                                    <TextBlock Style="{StaticResource EditFieldHelpStyle}"
-                                                               Text="自动写入小黄鸭的配置文件（Settings.xml）。小黄鸭已在运行时不会重读，需重启后生效。"/>
-                                                    <Grid x:Name="LosslessOptimizePanel" ColumnSpacing="10" RowSpacing="8"
-                                                          Visibility="Collapsed">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="*"/>
-                                                            <ColumnDefinition Width="*"/>
-                                                        </Grid.ColumnDefinitions>
-                                                        <Grid.RowDefinitions>
-                                                            <RowDefinition Height="Auto"/>
-                                                            <RowDefinition Height="Auto"/>
-                                                            <RowDefinition Height="Auto"/>
-                                                        </Grid.RowDefinitions>
-                                                        <CheckBox x:Name="LosslessOptQueue" Grid.Row="0" Grid.Column="0"
-                                                                  Style="{StaticResource LosslessOptCheckStyle}"
-                                                                  Content="稳定缓冲（QueueTarget 1）"/>
-                                                        <CheckBox x:Name="LosslessOptFrameLatency" Grid.Row="0" Grid.Column="1"
-                                                                  Style="{StaticResource LosslessOptCheckStyle}"
-                                                                  Content="帧延迟 3（MaxFrameLatency）"/>
-                                                        <CheckBox x:Name="LosslessOptWgc" Grid.Row="1" Grid.Column="0"
-                                                                  Style="{StaticResource LosslessOptCheckStyle}"
-                                                                  Content="WGC 捕获（24H2+）"/>
-                                                        <CheckBox x:Name="LosslessOptGsync" Grid.Row="1" Grid.Column="1"
-                                                                  Style="{StaticResource LosslessOptCheckStyle}"
-                                                                  Content="G-Sync / VRR"/>
-                                                        <CheckBox x:Name="LosslessOptFlowScale" Grid.Row="2" Grid.Column="0"
-                                                                  Style="{StaticResource LosslessOptCheckStyle}"
-                                                                  Content="自动 FlowScale"/>
-                                                        <CheckBox x:Name="LosslessOptHideFps" Grid.Row="2" Grid.Column="1"
-                                                                  Style="{StaticResource LosslessOptCheckStyle}"
-                                                                  Content="关闭 FPS 计数器"/>
+                                                    <TextBlock Text="显示与辅助选项" Style="{StaticResource SectionTitleStyle}"/>
+                                                    <Grid x:Name="LosslessFlagsGrid" ColumnSpacing="10" RowSpacing="8">
+                                                        <Border Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" CornerRadius="10" Padding="12,8">
+                                                            <Grid ColumnSpacing="8">
+                                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                                <TextBlock Text="HDR 支持（HdrSupport）" FontSize="13" VerticalAlignment="Center"/>
+                                                                <ToggleSwitch x:Name="LosslessHdrSwitch" Grid.Column="1" MinWidth="0" OnContent="" OffContent="" Toggled="OnLosslessParamToggled" AutomationProperties.Name="HDR 支持"/>
+                                                            </Grid>
+                                                        </Border>
+                                                        <Border Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" CornerRadius="10" Padding="12,8">
+                                                            <Grid ColumnSpacing="8">
+                                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                                <TextBlock Text="G-Sync / VRR 支持" FontSize="13" VerticalAlignment="Center"/>
+                                                                <ToggleSwitch x:Name="LosslessGsyncSwitch" Grid.Column="1" MinWidth="0" OnContent="" OffContent="" Toggled="OnLosslessParamToggled" AutomationProperties.Name="G-Sync 支持"/>
+                                                            </Grid>
+                                                        </Border>
+                                                        <Border Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" CornerRadius="10" Padding="12,8">
+                                                            <Grid ColumnSpacing="8">
+                                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                                <TextBlock Text="显示 FPS 计数器（DrawFps）" FontSize="13" VerticalAlignment="Center"/>
+                                                                <ToggleSwitch x:Name="LosslessDrawFpsSwitch" Grid.Column="1" MinWidth="0" OnContent="" OffContent="" Toggled="OnLosslessParamToggled" AutomationProperties.Name="显示 FPS 计数器"/>
+                                                            </Grid>
+                                                        </Border>
+                                                        <Border Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" CornerRadius="10" Padding="12,8">
+                                                            <Grid ColumnSpacing="8">
+                                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                                <TextBlock Text="限制鼠标在窗口内（ClipCursor）" FontSize="13" VerticalAlignment="Center"/>
+                                                                <ToggleSwitch x:Name="LosslessClipCursorSwitch" Grid.Column="1" MinWidth="0" OnContent="" OffContent="" Toggled="OnLosslessParamToggled" AutomationProperties.Name="限制鼠标在窗口内"/>
+                                                            </Grid>
+                                                        </Border>
+                                                        <Border Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" CornerRadius="10" Padding="12,8">
+                                                            <Grid ColumnSpacing="8">
+                                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                                <TextBlock Text="多显示器模式（MultiDisplay）" FontSize="13" VerticalAlignment="Center"/>
+                                                                <ToggleSwitch x:Name="LosslessMultiDisplaySwitch" Grid.Column="1" MinWidth="0" OnContent="" OffContent="" Toggled="OnLosslessParamToggled" AutomationProperties.Name="多显示器模式"/>
+                                                            </Grid>
+                                                        </Border>
                                                     </Grid>
                                                 </StackPanel>
                                             </Border>
@@ -2245,7 +2227,6 @@
                                                                 <TextBlock x:Name="GamepadMapBackSignalText" FontSize="12"
                                                                            Foreground="{StaticResource LauncherPageMutedInk}"
                                                                            TextWrapping="Wrap"/>
-                                                                <StackPanel x:Name="GamepadMapClawHost"/>
                                                                 <StackPanel x:Name="GamepadMapCalibrationActions" Orientation="Horizontal" Spacing="8">
                                                                     <Button x:Name="GamepadMapBackCalibButton" Style="{StaticResource ChipButtonStyle}"
                                                                             Content="校准物理背键…" Click="OnGamepadMapBackCalibClick"/>

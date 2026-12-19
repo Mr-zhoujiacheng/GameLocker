@@ -35,11 +35,11 @@ internal sealed partial record MsiBackProfile
 
     internal sealed record SetupPlan(string Path, uint Firmware, Slots Before, Slots? After, string Status, bool Restore);
 
+    internal enum AutoTakeoverResult { NativeReady, TakenOver, Unsupported }
+
     internal static bool CanConfigure(string model, uint firmware) =>
-        (model.Contains("Claw 8 AI+", StringComparison.OrdinalIgnoreCase)
-            || model.Contains("Claw 7 AI+", StringComparison.OrdinalIgnoreCase)) &&
-        model.Contains("A2VM", StringComparison.OrdinalIgnoreCase) &&
-        firmware is >= 0x0217 and <= 0x04FF;
+        model.Contains("Claw", StringComparison.OrdinalIgnoreCase) &&
+        HasKnownLayout(firmware);
 
     private static async Task<T> WithController<T>(string path, CancellationToken token,
         Func<FileStream, CancellationToken, Task<T>> operation)
@@ -88,11 +88,169 @@ internal sealed partial record MsiBackProfile
         return new(mode[6], await ReadSlot(RightAddress), await ReadSlot(LeftAddress));
     }
 
+    private static string BackupDirectory =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GameLocker");
+
     private static string BackupPath(string path, uint firmware)
     {
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())))[..16];
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "GameLocker", $"Claw-{firmware:X4}-{hash}.bak");
+        return Path.Combine(BackupDirectory, $"Claw-{firmware:X4}-{hash}.bak");
+    }
+
+    internal static bool HasPendingBackup()
+    {
+        try
+        {
+            var dir = BackupDirectory;
+            return Directory.Exists(dir) && Directory.EnumerateFiles(dir, "Claw-*.bak").Any();
+        }
+        catch { return false; }
+    }
+
+    private static void WriteBackupFile(string file, Slots slots)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        var mode = slots.Function.ToString();
+        var content = $"{mode}\n{slots.Right}\n{slots.Left}\n{Checksum(mode, slots.Right, slots.Left)}";
+        using var output = new FileStream(file, FileMode.Create, FileAccess.Write, FileShare.None);
+        output.Write(Encoding.ASCII.GetBytes(content));
+        output.Flush(true);
+    }
+
+    internal static async Task<AutoTakeoverResult> EnsureAutoTakeoverOnStreamAsync(
+        Stream stream, string backupFile, CancellationToken ct)
+    {
+        var slots = await ReadSlots(stream, ct).ConfigureAwait(false);
+        Current = slots.Profile;
+
+        if (File.Exists(backupFile))
+        {
+            var backup = ReadBackup(backupFile);
+            if (slots == Independent)
+            {
+                Current = Independent.Profile;
+                return AutoTakeoverResult.TakenOver;
+            }
+            if (slots.IsPartialUpdateOf(backup))
+            {
+                await ProgramWithRollbackAsync(stream, slots, Independent, backup, ct).ConfigureAwait(false);
+                Current = Independent.Profile;
+                return AutoTakeoverResult.TakenOver;
+            }
+            // 用户在原厂软件里改成了新的有效独立键，清理过期备份，不再接管。
+            if (slots.Profile is { M1: > 0, M2: > 0 } ext && ext.M1 != ext.M2)
+            {
+                TryDeleteFile(backupFile);
+                Current = ext;
+                return AutoTakeoverResult.NativeReady;
+            }
+            WriteBackupFile(backupFile, slots);
+            await ProgramWithRollbackAsync(stream, slots, Independent, slots, ct).ConfigureAwait(false);
+            Current = Independent.Profile;
+            return AutoTakeoverResult.TakenOver;
+        }
+
+        // 两个背键已配置为不同的独立单键，直接识别无需接管。
+        if (slots.Profile is { M1: > 0, M2: > 0 } ready && ready.M1 != ready.M2)
+        {
+            Current = ready;
+            return AutoTakeoverResult.NativeReady;
+        }
+
+        WriteBackupFile(backupFile, slots);
+        try
+        {
+            await ProgramWithRollbackAsync(stream, slots, Independent, slots, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            TryDeleteFile(backupFile);
+            throw;
+        }
+        Current = Independent.Profile;
+        return AutoTakeoverResult.TakenOver;
+    }
+
+    internal static async Task<bool> RestoreAutoTakeoverOnStreamAsync(
+        Stream stream, string backupFile, CancellationToken ct)
+    {
+        if (!File.Exists(backupFile)) return false;
+        var backup = ReadBackup(backupFile);
+        var current = await ReadSlots(stream, ct).ConfigureAwait(false);
+        if (current == backup)
+        {
+            TryDeleteFile(backupFile);
+            Current = backup.Profile;
+            return true;
+        }
+        if (!current.IsPartialUpdateOf(backup))
+        {
+            DebugLog.Write("[背键] Claw 配置已被原厂工具修改，跳过覆盖并清理旧备份");
+            TryDeleteFile(backupFile);
+            Current = current.Profile;
+            return false;
+        }
+        await ProgramSlots(stream, current, backup, ct).ConfigureAwait(false);
+        Current = backup.Profile;
+        TryDeleteFile(backupFile);
+        return true;
+    }
+
+    private static async Task ProgramWithRollbackAsync(Stream stream, Slots from, Slots to, Slots backup, CancellationToken ct)
+    {
+        try
+        {
+            await ProgramSlots(stream, from, to, ct).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            Current = null;
+            DebugLog.Write($"[背键] Claw 自动写入未完成 {error.GetType().Name}，尝试回滚");
+            try
+            {
+                using var rollback = new CancellationTokenSource(6000);
+                var actual = await ReadSlots(stream, rollback.Token).ConfigureAwait(false);
+                if (actual != from && actual.IsPartialUpdateOf(backup))
+                    await ProgramSlots(stream, actual, from, rollback.Token).ConfigureAwait(false);
+            }
+            catch { }
+            throw;
+        }
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); }
+        catch { }
+    }
+
+    internal static async Task<AutoTakeoverResult> EnsureAutoTakeoverAsync(CancellationToken ct)
+    {
+        var (path, fw) = HandheldButtonService.FindClawController();
+        if (!CanConfigure(HandheldButtonService.Model, fw))
+            return AutoTakeoverResult.Unsupported;
+        var file = BackupPath(path, fw);
+        return await WithController(path, ct, async (stream, innerCt) =>
+        {
+            var result = await EnsureAutoTakeoverOnStreamAsync(stream, file, innerCt).ConfigureAwait(false);
+            DebugLog.Write($"[背键] Claw 自动接管结果={result} 固件={fw:X4}");
+            return result;
+        }).ConfigureAwait(false);
+    }
+
+    internal static async Task<bool> RestoreAutoTakeoverAsync(CancellationToken ct)
+    {
+        if (!HasPendingBackup()) return false;
+        var (path, fw) = HandheldButtonService.FindClawController();
+        if (!HasKnownLayout(fw)) return false;
+        var file = BackupPath(path, fw);
+        if (!File.Exists(file)) return false;
+        return await WithController(path, ct, async (stream, innerCt) =>
+        {
+            var restored = await RestoreAutoTakeoverOnStreamAsync(stream, file, innerCt).ConfigureAwait(false);
+            DebugLog.Write($"[背键] Claw 自动恢复原背键设置={restored} 固件={fw:X4}");
+            return restored;
+        }).ConfigureAwait(false);
     }
 
     private static Slots ReadBackup(string file)

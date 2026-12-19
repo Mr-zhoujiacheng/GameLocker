@@ -287,6 +287,70 @@ try
         "Epic dotted app name and quoted absolute executable path");
     File.WriteAllText(manifest, "[]");
     Check(GameLibraryPlatformScanner.ReadEpic(manifest) == null, "ignore invalid Epic manifest root");
+
+    // Epic Games Launcher v2 (com.epicgames.eglv2): installations.jsonl + catalog/library cache
+    var eglV2Root = Path.Combine(root, "com.epicgames.eglv2");
+    var eglV2Prod = Path.Combine(eglV2Root, "cache", "prod");
+    var eglV2Acc = Path.Combine(eglV2Prod, "account", "acct1");
+    Directory.CreateDirectory(eglV2Acc);
+    var sandrockDir = Path.Combine(root, "EpicGames", "MyTimeAtSandrock");
+    Directory.CreateDirectory(sandrockDir);
+    var sandrockExe = Path.Combine(sandrockDir, "Sandrock.exe");
+    File.WriteAllText(sandrockExe, "");
+    var removedDir = Path.Combine(root, "EpicGames", "RemovedGame");
+    Directory.CreateDirectory(removedDir);
+    File.WriteAllText(Path.Combine(removedDir, "Removed.exe"), "");
+    var dlcDir = Path.Combine(root, "EpicGames", "SandrockDlc");
+    Directory.CreateDirectory(dlcDir);
+    File.WriteAllText(Path.Combine(dlcDir, "Dlc.exe"), "");
+    var libOnlyDir = Path.Combine(root, "EpicGames", "LibOnlyGame");
+    Directory.CreateDirectory(libOnlyDir);
+    var libOnlyExe = Path.Combine(libOnlyDir, "Game.exe");
+    File.WriteAllText(libOnlyExe, "");
+
+    File.WriteAllLines(Path.Combine(eglV2Root, "installations.jsonl"), [
+        """{"version":1,"writtenAt":"2026-12-19T04:00:34Z","entries":0}""",
+        JsonSerializer.Serialize(new { installationId = "ID1", complete = false, dir = sandrockDir, @namespace = "ns1", itemId = "item1", artifactId = "art1", launchExecutable = "Sandrock.exe" }),
+        JsonSerializer.Serialize(new { installationId = "ID1", complete = true, dir = sandrockDir, @namespace = "ns1", itemId = "item1", artifactId = "art1", launchExecutable = "Sandrock.exe" }),
+        JsonSerializer.Serialize(new { installationId = "ID2", complete = true, dir = removedDir, @namespace = "ns2", itemId = "item2", artifactId = "art2", launchExecutable = "Removed.exe" }),
+        JsonSerializer.Serialize(new { installationId = "ID2", complete = true, removed = true, dir = removedDir, @namespace = "ns2", itemId = "item2", artifactId = "art2", launchExecutable = "Removed.exe" }),
+        JsonSerializer.Serialize(new { installationId = "ID3", complete = true, dir = dlcDir, @namespace = "ns1", itemId = "dlc1", artifactId = "artDlc", launchExecutable = "Dlc.exe" }),
+        JsonSerializer.Serialize(new { installationId = "ID4", complete = true, dir = libOnlyDir, @namespace = "ns4", itemId = "item4", artifactId = "art4", launchExecutable = "Game.exe" }),
+        JsonSerializer.Serialize(new { installationId = "ID5", complete = true, dir = sandrockDir, @namespace = "ue", itemId = "ue5", artifactId = "UE_5.5", launchExecutable = "Sandrock.exe" })
+    ]);
+    File.WriteAllText(Path.Combine(eglV2Prod, "catalog-cache.json"), """
+    {"items":{
+      "item1":{"item":{"id":"item1","namespace":"ns1","title":"My Time at Sandrock","categories":[{"path":"games"}],"mainGameItem":null}},
+      "dlc1":{"item":{"id":"dlc1","namespace":"ns1","title":"Sandrock DLC","categories":[{"path":"addons"}],"mainGameItem":{"id":"item1"}}}
+    }}
+    """);
+    File.WriteAllText(Path.Combine(eglV2Acc, "library-cache.json"), """
+    {"items":[
+      {"appId":{"namespaceId":"ns4","itemId":"item4","appName":"art4"},"recordType":"APPLICATION","title":"Library Cached Game"}
+    ]}
+    """);
+    var v2Games = GameLibraryPlatformScanner.ReadEpicV2Installations(eglV2Root);
+    Check(v2Games.Count == 2
+        && v2Games.Any(g => g.Name == "My Time at Sandrock" && g.Platform == "Epic" && g.Executable == sandrockExe
+            && g.Target == "com.epicgames.launcher://apps/ns1%3Aitem1%3Aart1?action=launch&silent=true")
+        && v2Games.Any(g => g.Name == "Library Cached Game" && g.Executable == libOnlyExe),
+        "Epic v2 installations.jsonl replays latest state, resolves catalog/library titles, and skips removed/DLC/UE items");
+
+    // 非游戏工具排除：壁纸引擎 / 小黄鸭 / 系统工具等不进入游戏库，正常游戏不受影响
+    Check(GameLibraryPlatformScanner.IsNonGameTool("Steam", "431960", "Wallpaper Engine")
+        && GameLibraryPlatformScanner.IsNonGameTool("Steam", "993090", "Lossless Scaling")
+        && GameLibraryPlatformScanner.IsNonGameTool("Steam", "228980", "Steamworks Common Redistributables")
+        && GameLibraryPlatformScanner.IsNonGameTool("Steam", "250820", "SteamVR")
+        && GameLibraryPlatformScanner.IsNonGameTool(null, null, "小黄鸭补帧工具")
+        && GameLibraryPlatformScanner.IsNonGameTool(null, null, "Lively Wallpaper", @"C:\Apps\Lively Wallpaper")
+        && GameLibraryPlatformScanner.IsNonGameTool(null, null, "自定义名称", @"D:\Tools\wallpaper_engine", @"D:\Tools\wallpaper_engine\wallpaper64.exe")
+        && GameLibraryPlatformScanner.IsNonGameTool("Steam", "1905180", "OBS Studio")
+        && GameLibraryPlatformScanner.IsNonGameTool("Steam", "1366800", "Crosshair X")
+        && !GameLibraryPlatformScanner.IsNonGameTool("Steam", "588650", "Dead Cells")
+        && !GameLibraryPlatformScanner.IsNonGameTool("Steam", "892970", "Valheim")
+        && !GameLibraryPlatformScanner.IsNonGameTool("Epic", "ns:item:art", "My Time at Sandrock")
+        && !GameLibraryPlatformScanner.IsNonGameTool(null, null, "黑神话：悟空", @"D:\Games\Black Myth Wukong"),
+        "non-game tools like Wallpaper Engine and Lossless Scaling are excluded without affecting real games");
 }
 finally
 {

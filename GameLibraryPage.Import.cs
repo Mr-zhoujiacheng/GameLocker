@@ -325,12 +325,15 @@ public sealed partial class GameLibraryPage
             if (paths.Count == 0 || token.IsCancellationRequested) return;
             ShowStatus("正在读取游戏文件…");
             var games = await Task.Run(() => paths.Select(GameLibraryImport.FromFile).OfType<GameLibraryEntry>().ToList(), token);
+            var toolsSkipped = games.RemoveAll(GameLibraryPlatformScanner.IsNonGameTool);
             token.ThrowIfCancellationRequested();
             AddCandidates(games);
             var skipped = paths.Count - games.Count;
-            ShowStatus(games.Count == 0 ? "没有可添加的入口。请选择游戏主程序、有效快捷方式或支持的平台链接。"
-                : skipped > 0 ? $"识别到 {games.Count} 个游戏入口，另有 {skipped} 个文件无法识别。"
-                : $"识别到 {games.Count} 个游戏入口。");
+            ShowStatus(games.Count == 0
+                ? (toolsSkipped > 0 ? $"已过滤 {toolsSkipped} 个非游戏工具（如壁纸/缩放软件），没有可添加的游戏入口。" : "没有可添加的入口。请选择游戏主程序、有效快捷方式或支持的平台链接。")
+                : skipped > 0
+                    ? (toolsSkipped > 0 ? $"识别到 {games.Count} 个游戏入口，已跳过 {toolsSkipped} 个工具和 {skipped - toolsSkipped} 个无效文件。" : $"识别到 {games.Count} 个游戏入口，另有 {skipped} 个文件无法识别。")
+                    : $"识别到 {games.Count} 个游戏入口。");
         }
 
         for (var i = 0; i < GameLibraryPlatformScanner.Platforms.Length; i++)

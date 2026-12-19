@@ -411,6 +411,7 @@ public sealed partial class GameLibraryPage
                 GameLibraryCardIds.Performance => BuildPerformanceSection(body, game),
                 GameLibraryCardIds.Trainer => BuildTrainerSection(body, game),
                 GameLibraryCardIds.OptiScaler => BuildOptiSection(body, game),
+                GameLibraryCardIds.Display => BuildDisplaySection(body, game),
                 GameLibraryCardIds.GamepadMap => BuildGamepadMapSection(body, game),
                 _ => null
             };
@@ -489,6 +490,11 @@ public sealed partial class GameLibraryPage
             _optiSettingsOpen = false;
             RebuildOptiSectionOnly(focusContent: false);
         }
+        if (CurrentDetailCardId == GameLibraryCardIds.Display && _displayLosslessSettingsOpen)
+        {
+            _displayLosslessSettingsOpen = false;
+            RebuildDisplaySectionOnly(focusContent: false);
+        }
         if (CurrentDetailCardId == GameLibraryCardIds.GamepadMap && _gamepadMapEditorOpen)
         {
             StopGamepadMapCapture();
@@ -552,6 +558,8 @@ public sealed partial class GameLibraryPage
         _activePerformanceControl?.SetActive(CurrentDetailCardId == GameLibraryCardIds.Performance);
         if (CurrentDetailCardId == GameLibraryCardIds.OptiScaler)
             OnOptiSectionActivated();
+        if (CurrentDetailCardId == GameLibraryCardIds.Display)
+            OnDisplaySectionActivated();
         UpdateLibraryStatusVisibility();
     }
 
@@ -1340,6 +1348,7 @@ public sealed partial class GameLibraryPage
         _game is not null && (
             (CurrentDetailCardId == GameLibraryCardIds.Save && _saveSettingsOpen)
             || (CurrentDetailCardId == GameLibraryCardIds.OptiScaler && _optiSettingsOpen)
+            || (CurrentDetailCardId == GameLibraryCardIds.Display && _displayLosslessSettingsOpen)
             || (CurrentDetailCardId == GameLibraryCardIds.GamepadMap && _gamepadMapEditorOpen));
 
     private void UpdateDetailBackHint()
@@ -1695,6 +1704,11 @@ public sealed partial class GameLibraryPage
         if (CurrentDetailCardId == GameLibraryCardIds.Performance && _activePerformanceControl is not null)
         {
             _activePerformanceControl.StepSlider(slider, delta);
+            return;
+        }
+        if (CurrentDetailCardId == GameLibraryCardIds.Display && _displaySliderSteppers.TryGetValue(slider, out var stepper))
+        {
+            stepper(delta);
             return;
         }
         if (!slider.IsEnabled) return;

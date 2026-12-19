@@ -513,7 +513,12 @@ public sealed partial class MainWindow : Window
         };
         GamepadRemapService.Init(); // 订阅原始手柄事件，托盘状态也生效
         GamepadRemapService.BackButtonDemandChanged += () => DispatcherQueue.TryEnqueue(SyncBackButtonListeners);
-        DispatcherQueue.TryEnqueue(GameLibrarySessions.Load);
+        PowerResumeWatcher.Resumed += HandheldBackTakeoverService.ReapplyAfterResume;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            GameLibrarySessions.Load();
+            HandheldBackTakeoverService.RecoverOrphanedOnStartup();
+        });
         Gamepad.Start();
 
         // 键盘呼出键：命中即刻呼出（对比：手柄呼出键需长按 1 秒）
@@ -661,6 +666,7 @@ public sealed partial class MainWindow : Window
                     TryReturnFromLibrary(animate: true);
                     return;
                 }
+                if (TryResumeOnLauncherBack(animate: true)) return;
                 HideToTray();
                 if (!IsInXboxBigScreen)
                     _ = Task.Delay(120).ContinueWith(_ => DispatcherQueue.TryEnqueue(
@@ -1854,7 +1860,10 @@ public sealed partial class MainWindow : Window
         _lastStartMenuToggle = now;
         DebugLog.Write($"开始菜单: 切换 shown={_shown}");
         KeyboardHook.BeginStartUiBlockWatch();
-        if (_shown && !_inGameLibrary) HideToTray();
+        if (_shown && !_inGameLibrary)
+        {
+            if (!TryResumeOnLauncherBack(animate: true)) HideToTray();
+        }
         else ShowLauncherFromTray();
     }
 
@@ -1935,7 +1944,7 @@ public sealed partial class MainWindow : Window
         _lastLauncherHotkeyMs = now;
         if (TryReturnFromLibrary()) return;
         if (!_shown || !IsLauncherForeground) ShowLauncherFromTray();
-        else HideToTray();
+        else if (!TryResumeOnLauncherBack(animate: true)) HideToTray();
     }
 
     /// <summary>底栏呼出组合键：启动器显示时切换页面/底栏手柄焦点；启动器隐藏时展开底栏。</summary>
@@ -2080,6 +2089,7 @@ public sealed partial class MainWindow : Window
             RunExitStep("关闭掌机专用键", HandheldButtons.Dispose);
             RunExitStep("关闭手柄", Gamepad.Dispose);
             RunExitStep("关闭边缘手势", () => _edgeGesture?.Dispose());
+            RunExitStep("关闭启动过渡", GameLaunchTransitionService.Shutdown);
             RunExitStep("关闭屏幕翻译", ScreenTranslateService.Stop);
             RunExitStep("停止文件传输", FileTransferService.Stop);
             RunExitStep("关闭音效", () => { UiSound.Muted = true; UiSound.Close(); });
@@ -2087,10 +2097,11 @@ public sealed partial class MainWindow : Window
             var proxy = RunExitStepAsync("停止代理", ProxyService.ShutdownAsync);
             var capture = RunExitStepAsync("停止捕获助手", LosslessScalingService.StopOptiScalerForExitAsync);
             await RunExitStepAsync("恢复仓库组件", GameLibrarySessions.ShutdownAsync);
+            var backRestore = RunExitStepAsync("恢复掌机背键", HandheldBackTakeoverService.ShutdownAsync);
             var monitor = RunExitStepAsync("停止监控", MonitorService.ShutdownAsync);
             await RunExitStepAsync("停止供电监听", app.StopBackgroundWorkAsync);
             await RunExitStepAsync("恢复下载模式", () => Task.Run(DownloadModeService.Exit));
-            await Task.WhenAll(proxy, capture, monitor, clawRestore,
+            await Task.WhenAll(proxy, capture, monitor, clawRestore, backRestore,
                 RunExitStepAsync("关闭功耗助手", CpuPowerService.ShutdownAsync),
                 RunExitStepAsync("恢复游戏 CPU 核心设置", () => Task.Run(GameCpuService.Shutdown)),
                 RunExitStepAsync("恢复冻结进程", () => Task.Run(ForegroundWatcherService.ResumeFrozenOnExit)));
@@ -2444,6 +2455,16 @@ public sealed partial class MainWindow : Window
 
         ShowMainPage();
         NavigateSettings(typeof(KeybindPage));
+    }
+
+    /// <summary>从游戏详情页画面卡片打开小黄鸭组件设置（复用主页编辑页 AddItemPage）。</summary>
+    internal void OpenLosslessWidgetSettings()
+    {
+        if (_exiting) return;
+        if (_inGameLibrary || !_shown || !IsLauncherForeground) ShowLauncherFromTray();
+        var item = ConfigService.EnsureLosslessWidget();
+        ShowMainPage();
+        NavigateEditItem(item);
     }
 
     /// <summary>设置子页 → 返回设置主页</summary>
@@ -2814,7 +2835,7 @@ public sealed partial class MainWindow : Window
         }
         else if (buttons.HasFlag(GamepadButtons.B))
         {
-            HideToTray();
+            if (!TryResumeOnLauncherBack(animate: true)) HideToTray();
         }
     }
 
@@ -2835,7 +2856,7 @@ public sealed partial class MainWindow : Window
             _bPending = false;
             _bTimer?.Stop();
             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Back);
-            if (!TryResumeOnLibraryBack()) HideToTray();
+            if (!TryResumeOnLibraryBack() && !TryResumeOnLauncherBack(animate: true)) HideToTray();
             return true;
         }
         _bPending = true;
@@ -3195,13 +3216,16 @@ public sealed partial class MainWindow : Window
             TryReturnFromLibrary(animate: true);
             return;
         }
-        HideToTray();
+        if (!TryResumeOnLauncherBack(animate: true)) HideToTray();
     }
 
     /// <summary>向下滑：返回上一级；已在主页（无上一级）则改用最小化</summary>
     private void BackOneLevel()
     {
-        if (Root.Content is MainPage) HideToTray();
+        if (Root.Content is MainPage)
+        {
+            if (!TryResumeOnLauncherBack(animate: true)) HideToTray();
+        }
         else if (Root.CanGoBack) Root.GoBack();
     }
 

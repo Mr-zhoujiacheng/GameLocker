@@ -192,9 +192,21 @@ internal sealed class XboxBigScreenHomeWindow : Window
         {
             await Task.Delay(50);
             if (_closing) return;
-            SetStartupStatus("正在加载游戏库…");
-            RefreshOnShow();
-            ActivateForeground();
+            try
+            {
+                SetStartupStatus("正在加载游戏库…");
+                RefreshOnShow();
+                ActivateForeground();
+            }
+            catch (Exception ex)
+            {
+                DebugLog.Write("[Xbox FSE] 独立大屏加载游戏库失败：" + ex);
+                if (!_closing)
+                {
+                    _closing = true;
+                    Close();
+                }
+            }
         });
     }
 

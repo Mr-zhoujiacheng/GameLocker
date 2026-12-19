@@ -11,6 +11,118 @@ internal static partial class GameLibraryPlatformScanner
     internal static readonly string[] Platforms =
         ["Steam", "Epic", "Xbox / Microsoft Store", "GOG", "Ubisoft Connect", "EA app", "Battle.net", "WeGame"];
 
+    // 常见非游戏工具的 Steam AppID（运行库、VR 工具、壁纸引擎、小黄鸭/缩放、录屏、音频、准星、手柄映射等）。
+    private static readonly HashSet<string> ExcludedSteamAppIds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "228980",  // Steamworks Common Redistributables
+        "250820",  // SteamVR
+        "365670",  // Blender
+        "382110",  // Virtual Desktop Classic
+        "400040",  // ShareX
+        "404790",  // Godot Engine
+        "431730",  // Aseprite
+        "431960",  // Wallpaper Engine
+        "629520",  // Soundpad
+        "908520",  // fpsVR
+        "966610",  // FPS Monitor
+        "993090",  // Lossless Scaling（小黄鸭）
+        "1009850", // OVR Advanced Settings
+        "1068820", // OVR Toolkit
+        "1366800", // Crosshair X
+        "1494460", // Desktop+
+        "1812620", // DSX
+        "1905180", // OBS Studio
+        "2250040", // Crosshair V2
+    };
+
+    // 常见非游戏工具名称关键字（跨平台与手动导入通用，避免误伤正常游戏）。
+    private static readonly string[] ExcludedToolNameTokens =
+    [
+        "wallpaper engine", "lively wallpaper", "desktophut", "壁纸引擎", "动态壁纸", "小红车",
+        "lossless scaling", "小黄鸭", "optiscaler",
+        "steamworks common redistributables", "steam linux runtime",
+        "fps monitor", "rivatuner", "msi afterburner", "hwinfo",
+        "crosshair x", "crosshair v2", "borderless gaming",
+        "soundpad", "voicemeeter", "obs studio", "sharex",
+        "dualsensex", "ds4windows", "rewasd", "hidhide", "joytokey", "xpadder", "antimicro",
+        "rainmeter", "translucenttb", "3dmark", "cinebench", "furmark",
+        "unigine heaven", "unigine superposition", "unigine valley",
+        "aseprite", "blender", "steamvr"
+    ];
+
+    private static readonly HashSet<string> ExcludedToolExeStems = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "wallpaper32", "wallpaper64", "wallpaper_engine", "lively",
+        "losslessscaling", "borderlessgaming", "fpsmonitor",
+        "rtss", "msiafterburner", "hwinfo", "hwinfo64",
+        "soundpad", "obs64", "obs32", "sharex",
+        "dsx", "dualsensex", "ds4windows", "rewasd", "joytokey", "xpadder",
+        "rainmeter", "translucenttb", "aseprite", "blender",
+        "3dmark", "cinebench", "furmark"
+    };
+
+    private static readonly HashSet<string> ExcludedToolExactNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "DSX", "RTSS", "Magpie", "Special K", "HWiNFO", "HWiNFO64", "Playnite"
+    };
+
+    internal static bool IsNonGameTool(
+        string? platform,
+        string? platformId,
+        string? name,
+        string? installDir = null,
+        string? exePath = null)
+    {
+        if (string.Equals(platform, "Steam", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(platformId)
+            && ExcludedSteamAppIds.Contains(platformId.Trim()))
+            return true;
+
+        var trimmedName = name?.Trim();
+        if (!string.IsNullOrEmpty(trimmedName))
+        {
+            if (ExcludedToolExactNames.Contains(trimmedName)) return true;
+            if (trimmedName.StartsWith("Proton ", StringComparison.OrdinalIgnoreCase)
+                || trimmedName.Equals("Proton", StringComparison.OrdinalIgnoreCase))
+                return true;
+            foreach (var token in ExcludedToolNameTokens)
+            {
+                if (trimmedName.Contains(token, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(installDir))
+        {
+            var folder = Path.GetFileName(Path.TrimEndingDirectorySeparator(installDir.Trim()));
+            if (!string.IsNullOrEmpty(folder))
+            {
+                foreach (var token in ExcludedToolNameTokens)
+                {
+                    if (folder.Contains(token, StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
+                if (folder.Equals("wallpaper_engine", StringComparison.OrdinalIgnoreCase)
+                    || folder.Equals("Lossless Scaling", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(exePath))
+        {
+            var stem = Path.GetFileNameWithoutExtension(exePath).Trim();
+            if (stem.Length > 0 && ExcludedToolExeStems.Contains(stem))
+                return true;
+        }
+
+        return false;
+    }
+
+    internal static bool IsNonGameTool(GameLibraryEntry entry) =>
+        IsNonGameTool(entry.Platform, entry.PlatformId, entry.DisplayName, entry.InstallDirectory, entry.GameExecutable ?? entry.Executable)
+        || (!string.Equals(entry.Name, entry.DisplayName, StringComparison.OrdinalIgnoreCase)
+            && IsNonGameTool(entry.Platform, entry.PlatformId, entry.Name, entry.InstallDirectory, entry.GameExecutable ?? entry.Executable));
+
     internal sealed record ScanResult(string Platform, List<GameLibraryEntry> Games, string? Error = null);
 
     internal static async Task<IReadOnlyList<ScanResult>> ScanAsync(IEnumerable<string> platforms, CancellationToken token)
@@ -37,6 +149,11 @@ internal static partial class GameLibraryPlatformScanner
             foreach (var game in candidates)
             {
                 token.ThrowIfCancellationRequested();
+                if (IsNonGameTool(game))
+                {
+                    DebugLog.Write($"[游戏库] 跳过非游戏工具：{game.DisplayName}（{platform}）");
+                    continue;
+                }
                 entries.Add(game);
             }
             return new(platform, entries.DistinctBy(game => game.PlatformId ?? game.Executable ?? game.Target, StringComparer.OrdinalIgnoreCase).ToList());
@@ -77,7 +194,8 @@ internal static partial class GameLibraryPlatformScanner
                 if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(folder) || folder is "." or ".."
                     || Path.GetFileName(folder) != folder
                     || !Directory.Exists(Path.Combine(steamApps, "common", folder))) continue;
-                if (id is "228980" or "250820" || (uint.TryParse(fields["StateFlags"].FirstOrDefault(), out var flags) && (flags & 4) == 0)) continue;
+                if (IsNonGameTool("Steam", id, name, folder)
+                    || (uint.TryParse(fields["StateFlags"].FirstOrDefault(), out var flags) && (flags & 4) == 0)) continue;
                 if (GameLibraryImport.FromPlatformUrl(name, $"steam://rungameid/{id}") is { } entry)
                     yield return entry with { InstallDirectory = Path.GetFullPath(Path.Combine(steamApps, "common", folder)) };
             }
@@ -99,11 +217,14 @@ internal static partial class GameLibraryPlatformScanner
     private static IEnumerable<GameLibraryEntry> Epic(CancellationToken token)
     {
         var common = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            Path.Combine(common, "Epic", "EpicGamesLauncher", "Data")
+            Path.Combine(common, "Epic", "EpicGamesLauncher", "Data"),
+            Path.Combine(local, "com.epicgames.eglv2")
         };
-        foreach (var key in new[] { @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Epic Games\EpicGamesLauncher",
+        foreach (var key in new[] { @"HKEY_CURRENT_USER\SOFTWARE\Epic Games\EpicGamesLauncher",
+                     @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Epic Games\EpicGamesLauncher",
                      @"HKEY_LOCAL_MACHINE\SOFTWARE\Epic Games\EpicGamesLauncher" })
         {
             if (Registry.GetValue(key, "AppDataPath", null) is string path && Path.IsPathFullyQualified(path))
@@ -112,14 +233,280 @@ internal static partial class GameLibraryPlatformScanner
         foreach (var root in roots)
         {
             var manifests = Path.Combine(root, "Manifests");
-            if (!Directory.Exists(manifests)) continue;
-            foreach (var manifest in Directory.EnumerateFiles(manifests, "*.item"))
+            if (Directory.Exists(manifests))
             {
-                token.ThrowIfCancellationRequested();
-                if (ReadEpic(manifest) is { } entry) yield return entry;
+                foreach (var manifest in Directory.EnumerateFiles(manifests, "*.item"))
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (ReadEpic(manifest) is { } entry) yield return entry;
+                }
+            }
+
+            // 新版 Epic Games Launcher v2（com.epicgames.eglv2）改用追加日志 installations.jsonl 记录已安装游戏。
+            var v2Journal = Path.Combine(root, "installations.jsonl");
+            if (File.Exists(v2Journal))
+            {
+                foreach (var entry in ReadEpicV2Installations(root, token))
+                    yield return entry;
             }
         }
     }
+
+    private sealed record EpicV2InstallRecord(
+        string InstallationId,
+        bool Complete,
+        bool Removed,
+        string? Dir,
+        string? Namespace,
+        string? ItemId,
+        string? ArtifactId,
+        string? LaunchExecutable,
+        string? DisplayName);
+
+    private sealed class EpicV2Metadata
+    {
+        public string? Title;
+        public bool IsAddOn;
+        public bool IsEngineOrTool;
+    }
+
+    internal static IReadOnlyList<GameLibraryEntry> ReadEpicV2Installations(string root, CancellationToken token = default)
+    {
+        var journal = Path.Combine(root, "installations.jsonl");
+        if (!File.Exists(journal)) return [];
+
+        var latestById = new Dictionary<string, EpicV2InstallRecord>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (var rawLine in File.ReadLines(journal))
+            {
+                token.ThrowIfCancellationRequested();
+                var line = rawLine.Trim();
+                if (line.Length == 0 || line[0] != '{') continue;
+                try
+                {
+                    using var doc = JsonDocument.Parse(line);
+                    var data = doc.RootElement;
+                    if (data.ValueKind != JsonValueKind.Object) continue;
+                    var installId = Text(data, "installationId");
+                    if (string.IsNullOrWhiteSpace(installId)) continue;
+
+                    var complete = Bool(data, "complete");
+                    var removed = Bool(data, "removed") || Bool(data, "deleted")
+                        || Bool(data, "uninstalled") || Bool(data, "tombstone")
+                        || (Text(data, "action") is { } action && action is "remove" or "uninstall" or "delete");
+                    latestById[installId] = new EpicV2InstallRecord(
+                        installId,
+                        complete,
+                        removed,
+                        Text(data, "dir"),
+                        Text(data, "namespace"),
+                        Text(data, "itemId"),
+                        Text(data, "artifactId") ?? Text(data, "appName"),
+                        Text(data, "launchExecutable"),
+                        Text(data, "displayName") ?? Text(data, "title"));
+                }
+                catch (JsonException) { }
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            DebugLog.Write($"[游戏库] Epic v2 安装日志读取失败：{error.Message}");
+            return [];
+        }
+
+        if (latestById.Count == 0) return [];
+
+        var valid = new List<(EpicV2InstallRecord Record, string FullDir, string ExePath)>();
+        foreach (var rec in latestById.Values)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!rec.Complete || rec.Removed) continue;
+            if (string.IsNullOrWhiteSpace(rec.ArtifactId) || string.IsNullOrWhiteSpace(rec.Dir)
+                || !Path.IsPathFullyQualified(rec.Dir) || !Directory.Exists(rec.Dir)
+                || string.IsNullOrWhiteSpace(rec.LaunchExecutable))
+                continue;
+            if (string.Equals(rec.Namespace, "ue", StringComparison.OrdinalIgnoreCase)
+                || rec.ArtifactId.StartsWith("UE_", StringComparison.OrdinalIgnoreCase))
+                continue;
+            try
+            {
+                var fullDir = Path.GetFullPath(rec.Dir);
+                var exe = Path.GetFullPath(rec.LaunchExecutable.Trim().Trim('"'), fullDir);
+                if (!File.Exists(exe)) continue;
+                valid.Add((rec, fullDir, exe));
+            }
+            catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException) { }
+        }
+
+        if (valid.Count == 0) return [];
+
+        var metadata = LoadEpicV2Metadata(root, token);
+        var results = new List<GameLibraryEntry>(valid.Count);
+        foreach (var (rec, fullDir, exe) in valid)
+        {
+            token.ThrowIfCancellationRequested();
+            EpicV2Metadata? meta = null;
+            if (!string.IsNullOrWhiteSpace(rec.ItemId))
+                metadata.TryGetValue(rec.ItemId, out meta);
+            if (meta is null && !string.IsNullOrWhiteSpace(rec.ArtifactId))
+                metadata.TryGetValue(rec.ArtifactId, out meta);
+
+            if (meta is { IsAddOn: true } or { IsEngineOrTool: true }) continue;
+
+            var name = !string.IsNullOrWhiteSpace(rec.DisplayName) ? rec.DisplayName
+                : !string.IsNullOrWhiteSpace(meta?.Title) ? meta!.Title!
+                : Path.GetFileName(Path.TrimEndingDirectorySeparator(fullDir));
+            if (string.IsNullOrWhiteSpace(name)) continue;
+
+            var id = Uri.EscapeDataString(string.IsNullOrWhiteSpace(rec.Namespace) || string.IsNullOrWhiteSpace(rec.ItemId)
+                ? rec.ArtifactId!
+                : $"{rec.Namespace}:{rec.ItemId}:{rec.ArtifactId}");
+            var entry = GameLibraryImport.FromPlatformUrl(name, $"com.epicgames.launcher://apps/{id}?action=launch&silent=true");
+            if (entry is null) continue;
+            var realExe = GameLibraryImport.IsLauncherExecutable(exe) ? GameLibraryImport.TryFindRealGameExecutable(exe)?.Executable : null;
+            results.Add(entry with { Executable = exe, GameExecutable = realExe, InstallDirectory = fullDir });
+        }
+
+        return results;
+    }
+
+    private static Dictionary<string, EpicV2Metadata> LoadEpicV2Metadata(string root, CancellationToken token)
+    {
+        var map = new Dictionary<string, EpicV2Metadata>(StringComparer.OrdinalIgnoreCase);
+        var cacheRoot = Path.Combine(root, "cache");
+        if (!Directory.Exists(cacheRoot)) return map;
+
+        var envDirs = new List<string>();
+        var prodDir = Path.Combine(cacheRoot, "prod");
+        if (Directory.Exists(prodDir)) envDirs.Add(prodDir);
+        try
+        {
+            foreach (var dir in Directory.EnumerateDirectories(cacheRoot))
+            {
+                if (!envDirs.Contains(dir, StringComparer.OrdinalIgnoreCase))
+                    envDirs.Add(dir);
+            }
+        }
+        catch { }
+
+        foreach (var envDir in envDirs)
+        {
+            token.ThrowIfCancellationRequested();
+            var catalogPath = Path.Combine(envDir, "catalog-cache.json");
+            if (File.Exists(catalogPath))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(catalogPath));
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object
+                        && doc.RootElement.TryGetProperty("items", out var items)
+                        && items.ValueKind == JsonValueKind.Object)
+                    {
+                        foreach (var prop in items.EnumerateObject())
+                        {
+                            token.ThrowIfCancellationRequested();
+                            var itemObj = prop.Value.ValueKind == JsonValueKind.Object
+                                && prop.Value.TryGetProperty("item", out var inner)
+                                && inner.ValueKind == JsonValueKind.Object
+                                ? inner : prop.Value;
+                            if (itemObj.ValueKind != JsonValueKind.Object) continue;
+
+                            var meta = new EpicV2Metadata
+                            {
+                                Title = Text(itemObj, "title"),
+                                IsAddOn = itemObj.TryGetProperty("mainGameItem", out var mainGame)
+                                    && mainGame.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)
+                                    && (mainGame.ValueKind != JsonValueKind.String || !string.IsNullOrWhiteSpace(mainGame.GetString()))
+                            };
+                            if (string.Equals(Text(itemObj, "namespace"), "ue", StringComparison.OrdinalIgnoreCase))
+                                meta.IsEngineOrTool = true;
+                            if (itemObj.TryGetProperty("categories", out var cats) && cats.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (var cat in cats.EnumerateArray())
+                                {
+                                    var path = Text(cat, "path");
+                                    if (path is not null && (path.Equals("engines", StringComparison.OrdinalIgnoreCase)
+                                        || path.StartsWith("engines/", StringComparison.OrdinalIgnoreCase)
+                                        || path.Equals("plugins", StringComparison.OrdinalIgnoreCase)))
+                                    {
+                                        meta.IsEngineOrTool = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            map[prop.Name] = meta;
+                            if (itemObj.TryGetProperty("releaseInfo", out var rels) && rels.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (var rel in rels.EnumerateArray())
+                                {
+                                    var appId = Text(rel, "appId");
+                                    if (!string.IsNullOrWhiteSpace(appId))
+                                        map.TryAdd(appId, meta);
+                                }
+                            }
+                        }
+                    }
+                }
+                catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException)
+                {
+                    DebugLog.Write($"[游戏库] Epic v2 目录缓存读取失败：{error.Message}");
+                }
+            }
+
+            var accountRoot = Path.Combine(envDir, "account");
+            if (!Directory.Exists(accountRoot)) continue;
+            try
+            {
+                foreach (var accountDir in Directory.EnumerateDirectories(accountRoot))
+                {
+                    token.ThrowIfCancellationRequested();
+                    var libPath = Path.Combine(accountDir, "library-cache.json");
+                    if (!File.Exists(libPath)) continue;
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(File.ReadAllText(libPath));
+                        if (doc.RootElement.ValueKind != JsonValueKind.Object
+                            || !doc.RootElement.TryGetProperty("items", out var items)
+                            || items.ValueKind != JsonValueKind.Array) continue;
+                        foreach (var item in items.EnumerateArray())
+                        {
+                            if (item.ValueKind != JsonValueKind.Object) continue;
+                            var title = Text(item, "title");
+                            if (string.IsNullOrWhiteSpace(title)) continue;
+                            var recordType = Text(item, "recordType");
+                            var isAddOn = !string.IsNullOrWhiteSpace(recordType)
+                                && !recordType.Equals("APPLICATION", StringComparison.OrdinalIgnoreCase);
+
+                            string? itemId = null, appName = null;
+                            if (item.TryGetProperty("appId", out var appIdObj) && appIdObj.ValueKind == JsonValueKind.Object)
+                            {
+                                itemId = Text(appIdObj, "itemId");
+                                appName = Text(appIdObj, "appName");
+                            }
+                            void Upsert(string? key)
+                            {
+                                if (string.IsNullOrWhiteSpace(key)) return;
+                                if (!map.TryGetValue(key, out var existing))
+                                    map[key] = new EpicV2Metadata { Title = title, IsAddOn = isAddOn };
+                                else if (string.IsNullOrWhiteSpace(existing.Title))
+                                    existing.Title = title;
+                            }
+                            Upsert(itemId);
+                            Upsert(appName);
+                        }
+                    }
+                    catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException) { }
+                }
+            }
+            catch { }
+        }
+
+        return map;
+    }
+
+    private static bool Bool(JsonElement element, string key) =>
+        element.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.True;
 
     internal static GameLibraryEntry? ReadEpic(string manifest)
     {

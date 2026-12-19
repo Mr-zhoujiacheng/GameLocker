@@ -16,13 +16,9 @@ public static partial class LosslessScalingService
     private static bool _optiExiting;
     private static OptiSession? _optiSession;
 
-    internal static string NormalizeFrameGenEngine(string? engine) => engine?.Trim().ToUpperInvariant() switch
-    {
-        EngineOptiScaler or EngineXess or EngineFsr3 => EngineOptiScaler,
-        _ => EngineLsfg
-    };
+    internal static string NormalizeFrameGenEngine(string? engine) => EngineLsfg;
 
-    internal static bool UsesOptiScaler(LaunchItem item) => NormalizeFrameGenEngine(item.FrameGenEngine) == EngineOptiScaler;
+    internal static bool UsesOptiScaler(LaunchItem item) => false;
     internal static OptiCaptureHostUpdateService OptiCaptureUpdates { get; } = new();
     internal static bool IsOptiScalerInstalled => OptiCaptureUpdates.GetInstalledDirectory() is not null;
     private static bool _optiInstalling;

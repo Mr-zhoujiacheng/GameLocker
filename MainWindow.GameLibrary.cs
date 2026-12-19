@@ -94,13 +94,21 @@ public sealed partial class MainWindow
     {
         if (_previewBackButtons == enabled) return;
         _previewBackButtons = enabled;
-        SyncBackButtonListeners();
+        SyncBackButtonListeners(immediateRestore: false);
     }
 
-    internal void SyncBackButtonListeners()
+    internal void SyncBackButtonListeners() => SyncBackButtonListeners(immediateRestore: true);
+
+    private void SyncBackButtonListeners(bool immediateRestore)
     {
         if (_exiting) return;
         SyncKeyboardHook();
+        var active = _previewBackButtons ? GamepadService.BackButtonMask : GamepadRemapService.ActiveBackButtons;
+        HandheldBackTakeoverService.SyncDemand(
+            wantActive: active != GamepadButtons.None,
+            activeBackButtons: active,
+            configuredSignals: SettingsService.Current.BackButtonSignals,
+            immediateRestore: immediateRestore);
     }
 
     internal void SyncHandheldButtons()

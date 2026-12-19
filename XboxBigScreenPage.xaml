@@ -796,33 +796,126 @@
 
                 <!-- 全部游戏封面选中时的 PS5 风格预览区 -->
                 <Grid x:Name="AllGamesPreviewView" Visibility="Collapsed"
-                      Margin="52,172,52,32" VerticalAlignment="Bottom">
-                    <StackPanel Spacing="12" MaxWidth="820" HorizontalAlignment="Left">
+                      Margin="52,164,52,26" VerticalAlignment="Bottom">
+                    <StackPanel Spacing="10" MaxWidth="620" HorizontalAlignment="Left">
+                        <!-- 眉标行：精致分类胶囊 + 简短说明 -->
                         <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                            <Border CornerRadius="8" Padding="9,3.5"
-                                    Background="#2AFFFFFF" BorderBrush="#24FFFFFF" BorderThickness="0.8">
+                            <Border x:Name="AllGamesPreviewEyebrowBadge" CornerRadius="10" Padding="10,3.5"
+                                    Background="#2638BDF8" BorderBrush="#4460C8FF" BorderThickness="0.8">
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                    <FontIcon Glyph="&#xF0E2;" FontSize="11.5" Foreground="#F2F7FF" VerticalAlignment="Center"/>
-                                    <TextBlock Text="游戏库" FontSize="11.5" FontWeight="SemiBold"
-                                               Foreground="#F2F7FF" VerticalAlignment="Center"/>
+                                    <FontIcon x:Name="AllGamesPreviewEyebrowIcon" Glyph="&#xF0E2;" FontSize="11"
+                                              Foreground="#FF8CD8FF" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="AllGamesPreviewEyebrowText" Text="游戏库" FontSize="11.5"
+                                               FontWeight="SemiBold" Foreground="#EEF6FF" CharacterSpacing="18"
+                                               VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Border>
-                            <TextBlock x:Name="AllGamesPreviewMetaLine" Text="" FontSize="13.5" Foreground="#D4DCE8F8"
+                            <Ellipse Width="3.5" Height="3.5" Fill="#66B8D8FA" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="AllGamesPreviewMetaLine" Text="完整收藏" FontSize="12.5"
+                                       FontWeight="Medium" Foreground="#B8D4F0FF" CharacterSpacing="10"
                                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
 
-                        <TextBlock x:Name="AllGamesPreviewTitle" Text="全部游戏" FontSize="38" FontWeight="Bold"
-                                   Foreground="#FFF8FAFF" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                        <!-- 主标题与精炼副标题 -->
+                        <StackPanel Spacing="3">
+                            <TextBlock x:Name="AllGamesPreviewTitle" Text="全部游戏" FontSize="42" FontWeight="Bold"
+                                       Foreground="#FFF8FAFF" CharacterSpacing="12" LineHeight="48"
+                                       TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                            <TextBlock x:Name="AllGamesPreviewSubtitle"
+                                       Text="按最近游玩、名称或时长浏览与检索全部已收录游戏"
+                                       FontSize="14" Foreground="#B4CFE6FF" TextWrapping="Wrap" MaxLines="2"/>
+                        </StackPanel>
 
-                        <TextBlock x:Name="AllGamesPreviewSubtitle"
-                                   Text="查看已收录的全部游戏，支持按最近游玩、名称或游玩时长浏览与搜索。"
-                                   FontSize="14" Foreground="#C8DCE8F8" TextWrapping="Wrap"/>
+                        <!-- 轻量毛玻璃统计条 -->
+                        <Border x:Name="AllGamesPreviewStatsCard" HorizontalAlignment="Left" CornerRadius="16"
+                                BorderThickness="1" Margin="0,4,0,2">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                    <GradientStop Offset="0.00" Color="#96111D34"/>
+                                    <GradientStop Offset="1.00" Color="#A6070D1A"/>
+                                </LinearGradientBrush>
+                            </Border.Background>
+                            <Border.BorderBrush>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                    <GradientStop Offset="0.00" Color="#3CFFFFFF"/>
+                                    <GradientStop Offset="1.00" Color="#12FFFFFF"/>
+                                </LinearGradientBrush>
+                            </Border.BorderBrush>
+                            <Grid Padding="20,10,20,10" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="20">
+                                <StackPanel Grid.Column="0" Spacing="1" MinWidth="74">
+                                    <TextBlock x:Name="AllGamesStat1Label" Text="已收录" FontSize="11"
+                                               FontWeight="SemiBold" Foreground="#98BED9F5" CharacterSpacing="18"/>
+                                    <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Bottom">
+                                        <TextBlock x:Name="AllGamesStat1Value" Text="0" FontSize="22"
+                                                   FontWeight="Bold" Foreground="#FFF8FAFF" LineHeight="26"/>
+                                        <TextBlock x:Name="AllGamesStat1Unit" Text="款" FontSize="11.5"
+                                                   FontWeight="SemiBold" Foreground="#A8CAE5FA"
+                                                   VerticalAlignment="Bottom" Margin="0,0,0,2.5"/>
+                                    </StackPanel>
+                                </StackPanel>
 
-                        <!-- 更多游戏的缩略封面预览排 -->
-                        <StackPanel x:Name="AllGamesPreviewThumbsPanel" Orientation="Horizontal" Spacing="10"
-                                    Margin="0,4,0,2"/>
+                                <Border Grid.Column="1" Width="1" Height="34" VerticalAlignment="Center">
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                            <GradientStop Offset="0.00" Color="#00FFFFFF"/>
+                                            <GradientStop Offset="0.50" Color="#36FFFFFF"/>
+                                            <GradientStop Offset="1.00" Color="#00FFFFFF"/>
+                                        </LinearGradientBrush>
+                                    </Border.Background>
+                                </Border>
 
-                        <StackPanel x:Name="AllGamesPreviewActionsRow" Orientation="Horizontal" Spacing="12" Margin="0,4,0,0">
+                                <StackPanel Grid.Column="2" Spacing="1" MinWidth="82">
+                                    <TextBlock x:Name="AllGamesStat2Label" Text="累计游玩" FontSize="11"
+                                               FontWeight="SemiBold" Foreground="#98BED9F5" CharacterSpacing="18"/>
+                                    <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Bottom">
+                                        <TextBlock x:Name="AllGamesStat2Value" Text="--" FontSize="22"
+                                                   FontWeight="Bold" Foreground="#FF8AD8FF" LineHeight="26"/>
+                                        <TextBlock x:Name="AllGamesStat2Unit" Text="" FontSize="11.5"
+                                                   FontWeight="SemiBold" Foreground="#A8CAE5FA"
+                                                   VerticalAlignment="Bottom" Margin="0,0,0,2.5"/>
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <Border Grid.Column="3" Width="1" Height="34" VerticalAlignment="Center">
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                            <GradientStop Offset="0.00" Color="#00FFFFFF"/>
+                                            <GradientStop Offset="0.50" Color="#36FFFFFF"/>
+                                            <GradientStop Offset="1.00" Color="#00FFFFFF"/>
+                                        </LinearGradientBrush>
+                                    </Border.Background>
+                                </Border>
+
+                                <StackPanel Grid.Column="4" Spacing="1" MinWidth="74">
+                                    <TextBlock x:Name="AllGamesStat3Label" Text="已喜欢" FontSize="11"
+                                               FontWeight="SemiBold" Foreground="#98BED9F5" CharacterSpacing="18"/>
+                                    <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Bottom">
+                                        <TextBlock x:Name="AllGamesStat3Value" Text="0" FontSize="22"
+                                                   FontWeight="Bold" Foreground="#FFF8FAFF" LineHeight="26"/>
+                                        <TextBlock x:Name="AllGamesStat3Unit" Text="款" FontSize="11.5"
+                                                   FontWeight="SemiBold" Foreground="#A8CAE5FA"
+                                                   VerticalAlignment="Bottom" Margin="0,0,0,2.5"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- 更多游戏的缩略封面预览排（无溢出时自动收起） -->
+                        <StackPanel x:Name="AllGamesPreviewThumbsSection" Spacing="7" Margin="0,2,0,2" Visibility="Collapsed">
+                            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                <TextBlock x:Name="AllGamesPreviewThumbsCaption" Text="未在顶栏展示" FontSize="11.5"
+                                           FontWeight="SemiBold" Foreground="#A4C4E2F8" CharacterSpacing="14"
+                                           VerticalAlignment="Center"/>
+                                <Border CornerRadius="8" Padding="7,1.5" Background="#20FFFFFF"
+                                        BorderBrush="#28FFFFFF" BorderThickness="0.8" VerticalAlignment="Center">
+                                    <TextBlock x:Name="AllGamesPreviewThumbsCount" Text="+0" FontSize="10.5"
+                                               FontWeight="SemiBold" Foreground="#DCEEFF"/>
+                                </Border>
+                            </StackPanel>
+                            <StackPanel x:Name="AllGamesPreviewThumbsPanel" Orientation="Horizontal" Spacing="9"/>
+                        </StackPanel>
+
+                        <StackPanel x:Name="AllGamesPreviewActionsRow" Orientation="Horizontal" Spacing="12" Margin="0,6,0,0">
                             <Button x:Name="OpenAllGamesPrimaryButton" Style="{StaticResource PsPrimaryPillButtonStyle}"
                                     Click="OnOpenAllGamesClicked">
                                 <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
@@ -984,7 +1077,9 @@
                                   HorizontalScrollMode="Disabled"
                                   HorizontalScrollBarVisibility="Disabled"
                                   SizeChanged="OnAllGamesGridSizeChanged">
-                        <controls:GameLibraryWrapPanel x:Name="AllGamesGridPanel" Margin="52,12,36,28"/>
+                        <Grid x:Name="AllGamesGridPanel" Margin="48,12,48,28"
+                              ColumnSpacing="4" RowSpacing="4"
+                              HorizontalAlignment="Stretch" VerticalAlignment="Top"/>
                     </ScrollViewer>
 
                     <Border x:Name="AllGamesEmptyView" Visibility="Collapsed"

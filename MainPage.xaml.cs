@@ -4868,23 +4868,13 @@ public sealed partial class MainPage : Page
     /// <summary>小黄鸭一键补帧：按结果给出提示，并刷新磁贴状态</summary>
     private async Task ActivateLosslessAsync(LaunchItem item)
     {
-        var optiScaler = LosslessScalingService.UsesOptiScaler(item);
-        var engineName = optiScaler ? "OptiScaler" : "LSFG";
-        if (LosslessScalingService.IsActivating)
-        {
-            if (optiScaler && LosslessScalingService.IsOptiScalerStarting)
-            {
-                LosslessScalingService.CancelOptiScalerStart();
-                FloatingToastService.Show("正在取消 OptiScaler 启动…");
-            }
-            return;
-        }
+        if (LosslessScalingService.IsActivating) return;
         var activation = LosslessScalingService.ActivateAsync(item);
         RefreshLosslessTiles();
         var result = await activation;
         RefreshLosslessTiles();
         // 小黄鸭以管理员身份运行时，普通权限的启动器无法收起它的窗口，提示里说明一下
-        var minSuffix = !optiScaler && LosslessScalingService.MinimizeBlocked ? "（小黄鸭以管理员运行，窗口无法最小化）" : "";
+        var minSuffix = LosslessScalingService.MinimizeBlocked ? "（小黄鸭以管理员运行，窗口无法最小化）" : "";
         var minKind = minSuffix.Length > 0 ? ToastKind.Warning : ToastKind.Success;
         // 游戏里按 A 时启动器已收进托盘，页面内的提示根本看不见，改用独立悬浮提示。
         void Report(string text, ToastKind kind = ToastKind.Success, UiSoundKind? sound = null)
@@ -4897,42 +4887,25 @@ public sealed partial class MainPage : Page
         switch (result)
         {
             case LosslessScalingService.ScaleResult.NotInstalled:
-                Report(optiScaler
-                    ? $"OptiScaler 运行库未就绪：{LosslessScalingService.OptiFailureReason}"
-                    : "未检测到小黄鸭：请先安装，或按 R3 指定程序", ToastKind.Warning);
+                Report("未检测到小黄鸭：请先安装，或按 R3 指定程序", ToastKind.Warning);
                 break;
             case LosslessScalingService.ScaleResult.LaunchFailed:
-                Report(optiScaler
-                    ? $"OptiScaler 启动失败：{LosslessScalingService.OptiFailureReason}"
-                    : "小黄鸭启动失败", ToastKind.Warning);
+                Report("小黄鸭启动失败", ToastKind.Warning);
                 break;
             case LosslessScalingService.ScaleResult.NoGame:
-                Report(optiScaler
-                    ? "未识别到有效游戏窗口，请将游戏切到窗口化或无边框并重试"
-                    : "未检测到游戏：小黄鸭已打开并最小化，进入游戏后再按 A 开启 LSFG 插帧", ToastKind.Warning);
+                Report("未检测到游戏：小黄鸭已打开并最小化，进入游戏后再按 A 开启插帧", ToastKind.Warning);
                 break;
             case LosslessScalingService.ScaleResult.FocusFailed:
                 Report("切不回游戏窗口：请进入游戏后再按 A", ToastKind.Warning);
                 break;
             case LosslessScalingService.ScaleResult.FrameGenOn:
-                Report($"已开启 {engineName} 插帧" + minSuffix, minKind, UiSoundKind.Select);
+                Report("已开启小黄鸭插帧" + minSuffix, minKind, UiSoundKind.Select);
                 break;
             case LosslessScalingService.ScaleResult.FrameGenOff:
-                Report($"已关闭 {engineName} 插帧" + minSuffix, minKind, UiSoundKind.Select);
-                break;
-            case LosslessScalingService.ScaleResult.HostRunning:
-                if (OptiCaptureProfile.NormalizeFrameGeneration(item.OptiCaptureFrameGeneration) == "nofg")
-                    Report("OptiScaler 已启动，帧生成关闭", ToastKind.Success);
-                else
-                    Report("OptiScaler 宿主运行中，尚未检测到插帧", ToastKind.Warning);
-                break;
-            case LosslessScalingService.ScaleResult.BusyWithOtherEngine:
-                Report("请先关闭另一种插帧引擎", ToastKind.Warning);
+                Report("已关闭小黄鸭插帧" + minSuffix, minKind, UiSoundKind.Select);
                 break;
             case LosslessScalingService.ScaleResult.ToggleFailed:
-                Report(optiScaler
-                    ? "未能关闭 OptiScaler 宿主，请查看日志后重试"
-                    : "未能切换 LSFG 插帧：请在小黄鸭里按 Ctrl+Alt+S 确认热键", ToastKind.Warning);
+                Report("未能切换小黄鸭插帧：请在小黄鸭里按 Ctrl+Alt+S 确认热键", ToastKind.Warning);
                 break;
         }
     }
@@ -5626,14 +5599,14 @@ public sealed partial class MainPage : Page
             var sample = await Task.Run(MonitorService.ReadDeviceStatus);
             if (!_perfOpen || version != _perfTelemetryVersion || sample is null) return;
             var power = sample.Apu?.ApuWatts ?? sample.CpuPower;
-            PerfTelemetryPowerLabel.Text = sample.Apu == null ? "CPU 功耗" : "APU 封装";
+            PerfTelemetryPowerLabel.Text = sample.Apu == null ? "CPU 功耗" : "功耗";
             Stamp(PerfTelemetryPower, power, "W", TelemetryCpuPowerBrush);
             PerfTelemetryApuDetails.Visibility = sample.Apu == null ? Visibility.Collapsed : Visibility.Visible;
             if (sample.Apu is { } apu)
             {
                 var cores = double.IsFinite(apu.CpuWatts) ? $"{apu.CpuWatts:0.0} W" : "—";
                 var system = double.IsFinite(apu.SystemWatts) ? $"  ·  系统 {apu.SystemWatts:0.0} W" : "";
-                PerfTelemetryApuDetails.Text = $"CPU 核心 {cores}{system}  ·  APU 封装已包含核心和核显";
+                PerfTelemetryApuDetails.Text = $"CPU 核心 {cores}{system}  ·  总功耗已包含核心和核显";
             }
             Stamp(PerfTelemetryCpuTemp, sample.CpuTemp, "°C", TelemetryCpuTempBrush);
             Stamp(PerfTelemetryGpuTemp, sample.GpuTemp, "°C", TelemetryGpuTempBrush);

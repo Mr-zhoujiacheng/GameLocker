@@ -17,7 +17,8 @@ internal static class GameLibrarySessions
     private static readonly Dictionary<Guid, int> PendingPlaySeconds = [];
     private static readonly Dictionary<Guid, int> ActiveSessionSeconds = [];
     private static readonly HashSet<Guid> CountedSessions = [];
-    private static readonly Dictionary<Guid, (GameLibraryEntry Game, int MissedTicks)> ObservedRunningForAutoBackup = [];
+    private sealed record AutoBackupObservation(GameLibraryEntry Game, int MissedTicks, bool IsOnline, string? OnlineReason);
+    private static readonly Dictionary<Guid, AutoBackupObservation> ObservedRunningForAutoBackup = [];
     private static readonly HashSet<Guid> PendingAutoBackups = [];
     private static readonly SemaphoreSlim AutoBackupGate = new(1, 1);
     private static nint _gameWindow;
@@ -124,6 +125,7 @@ internal static class GameLibrarySessions
             game.Profile.AutoApplyMappings || IsMappingEnabledForSession(game.Id)));
         _configured = list.Where(game => game.Profile.AutoApplyPerformance
             || (game.Profile.UseCustomPerformance && game.Profile.CustomPerformance is not null)
+            || GameDisplaySession.NeedsDisplayMonitoring(game)
             || ManualPerformance.Contains(game.Id)).ToArray();
 
         // 非平台导入游戏由 GameLocker 自主记录游玩时长；非 Steam 平台也保留本地计时兜底
@@ -132,7 +134,9 @@ internal static class GameLibrarySessions
         if (_configured.Length == 0 && _active is null) _timer?.Stop();
         else EnsureOverlayTimer();
 
+        var hasAutoHdr = list.Any(game => game.Profile.DisplayProfile is { AutoHdr: true } or { AutoLossless: true });
         var needMonitor = _playtimeTracked.Length > 0 || ActivePlaySessions.Count > 0
+            || hasAutoHdr || GameDisplaySession.HasActiveOrPendingHdr
             || (SettingsService.Current.GameLibraryAutoBackup && _allGames.Length > 0);
         if (!needMonitor) _playtimeTimer?.Stop();
         else EnsurePlaytimeTimer();
@@ -144,6 +148,11 @@ internal static class GameLibrarySessions
         GameLibraryPlatformDataService.InvalidateAchievements(game.Id);
         if (!_allGames.Any(item => item.Id == game.Id))
             _allGames = [.. _allGames, game];
+        if (game.Profile.DisplayProfile is { AutoHdr: true } or { AutoLossless: true })
+        {
+            GameDisplaySession.NotifyGameLaunched(game);
+            EnsurePlaytimeTimer();
+        }
         if (ShouldTrackLocalPlaytime(game))
         {
             ActivePlaySessions[game.Id] = DateTimeOffset.UtcNow;
@@ -254,6 +263,7 @@ internal static class GameLibrarySessions
                     MonitorService.Start(_monitorSettings);
                 }
             }
+            await GameDisplaySession.SyncForegroundGameAsync(matching, window);
         }
         catch (Exception error) { DebugLog.Write($"[游戏库] 切换组件配置失败：{error}"); }
         finally
@@ -267,8 +277,9 @@ internal static class GameLibrarySessions
     {
         if (_playtimeBusy || _shuttingDown) return;
         var autoBackupEnabled = SettingsService.Current.GameLibraryAutoBackup;
+        var hasAutoHdr = _allGames.Any(g => g.Profile.DisplayProfile is { AutoHdr: true } or { AutoLossless: true }) || GameDisplaySession.HasActiveOrPendingHdr;
         var playtimeSnapshot = _playtimeTracked;
-        var probeSnapshot = autoBackupEnabled ? _allGames : playtimeSnapshot;
+        var probeSnapshot = (autoBackupEnabled || hasAutoHdr) ? _allGames : playtimeSnapshot;
         if (probeSnapshot.Length == 0 && ActivePlaySessions.Count == 0 && ObservedRunningForAutoBackup.Count == 0)
         {
             _playtimeTimer?.Stop();
@@ -280,6 +291,8 @@ internal static class GameLibrarySessions
         {
             // 后台仍需统计时长和检测游戏退出。共用本轮快照，真正备份前仍实时复查。
             var runningIds = await Task.Run(() => LaunchService.ScanRunningLibraryGames(probeSnapshot, static () => false));
+            if (hasAutoHdr && !_shuttingDown)
+                await GameDisplaySession.TickRunningGamesAsync(runningIds, probeSnapshot);
 
             var now = DateTimeOffset.UtcNow;
             var toFlush = new List<Guid>();
@@ -327,14 +340,26 @@ internal static class GameLibrarySessions
                 CountedSessions.Remove(id);
             }
 
-            // 自动存档监听：开启时记录正在运行的库内游戏，待连续确认退出后自动触发备份
+            // 自动存档监听：开启时记录正在运行的库内单机游戏，联网游戏自动跳过，待连续确认退出后自动触发备份
             if (autoBackupEnabled && !_shuttingDown)
             {
                 var lookup = probeSnapshot.ToDictionary(g => g.Id);
                 foreach (var id in runningIds)
                 {
-                    if (lookup.TryGetValue(id, out var runningGame))
-                        ObservedRunningForAutoBackup[id] = (runningGame, 0);
+                    if (!lookup.TryGetValue(id, out var runningGame)) continue;
+                    ObservedRunningForAutoBackup.TryGetValue(id, out var prev);
+                    var isOnline = prev?.IsOnline ?? false;
+                    var reason = prev?.OnlineReason;
+                    if (!isOnline)
+                    {
+                        var detected = DetectOnlineForAutoBackup(runningGame);
+                        if (detected.IsOnline)
+                        {
+                            isOnline = true;
+                            reason = detected.Reason;
+                        }
+                    }
+                    ObservedRunningForAutoBackup[id] = new AutoBackupObservation(runningGame, 0, isOnline, reason);
                 }
 
                 foreach (var (id, state) in ObservedRunningForAutoBackup.ToArray())
@@ -343,10 +368,15 @@ internal static class GameLibrarySessions
                     // 留一次轮询缓冲（约 5 秒），等待启动器交接或游戏落盘存档
                     if (state.MissedTicks == 0)
                     {
-                        ObservedRunningForAutoBackup[id] = (state.Game, 1);
+                        ObservedRunningForAutoBackup[id] = state with { MissedTicks = 1 };
                         continue;
                     }
                     ObservedRunningForAutoBackup.Remove(id);
+                    if (state.IsOnline)
+                    {
+                        DebugLog.Write($"[游戏库] 跳过联网游戏自动存档：{state.Game.DisplayName}（{state.OnlineReason ?? "检测到联网特征"}）");
+                        continue;
+                    }
                     EnqueueAutoBackup(state.Game);
                 }
             }
@@ -363,6 +393,8 @@ internal static class GameLibrarySessions
         {
             _playtimeBusy = false;
             var keepRunning = _playtimeTracked.Length > 0 || ActivePlaySessions.Count > 0
+                || _allGames.Any(g => g.Profile.DisplayProfile is { AutoHdr: true } or { AutoLossless: true })
+                || GameDisplaySession.HasActiveOrPendingHdr
                 || (SettingsService.Current.GameLibraryAutoBackup && _allGames.Length > 0);
             if (!keepRunning) _playtimeTimer?.Stop();
         }
@@ -375,6 +407,30 @@ internal static class GameLibrarySessions
             if (!PendingAutoBackups.Add(game.Id)) return;
         }
         _ = RunAutoBackupAsync(game);
+    }
+
+    internal static OnlineGameDetector.DetectionResult DetectOnlineForAutoBackup(GameLibraryEntry game)
+    {
+        var exe = game.GameExecutable ?? game.Executable;
+        var genre = game.Metadata?.Genre;
+        var staticHit = OnlineGameDetector.DetectByStaticHints(exe, game.DisplayName, game.InstallDirectory, genre);
+        if (staticHit.IsOnline) return staticHit;
+        if (!string.Equals(game.MatchName, game.DisplayName, StringComparison.OrdinalIgnoreCase))
+        {
+            staticHit = OnlineGameDetector.DetectByStaticHints(exe, game.MatchName, game.InstallDirectory, genre);
+            if (staticHit.IsOnline) return staticHit;
+        }
+        try
+        {
+            var pids = LaunchService.FindRunningLibraryGamePids(game);
+            foreach (var pid in pids)
+            {
+                var live = OnlineGameDetector.Detect(pid, exe, game.DisplayName, game.InstallDirectory, genre);
+                if (live.IsOnline) return live;
+            }
+        }
+        catch { }
+        return new(false, null);
     }
 
     private static async Task RunAutoBackupAsync(GameLibraryEntry snapshot)
@@ -394,6 +450,25 @@ internal static class GameLibrarySessions
                 catch { }
 
                 if (LaunchService.IsLibraryGameRunning(latest)) return;
+
+                var staticOnline = OnlineGameDetector.DetectByStaticHints(
+                    latest.GameExecutable ?? latest.Executable,
+                    latest.DisplayName,
+                    latest.InstallDirectory,
+                    latest.Metadata?.Genre);
+                if (!staticOnline.IsOnline && !string.Equals(latest.MatchName, latest.DisplayName, StringComparison.OrdinalIgnoreCase))
+                {
+                    staticOnline = OnlineGameDetector.DetectByStaticHints(
+                        latest.GameExecutable ?? latest.Executable,
+                        latest.MatchName,
+                        latest.InstallDirectory,
+                        latest.Metadata?.Genre);
+                }
+                if (staticOnline.IsOnline)
+                {
+                    DebugLog.Write($"[游戏库] 跳过联网游戏自动存档：{latest.DisplayName}（{staticOnline.Reason}）");
+                    return;
+                }
 
                 DebugLog.Write($"[游戏库] 自动存档开始：{latest.DisplayName}");
                 var result = await SaveBackupService.BackupLibraryGameAsync(latest, isAuto: true);
@@ -486,6 +561,7 @@ internal static class GameLibrarySessions
             _monitorSettings = null;
             await MonitorService.StopSessionAsync(settings);
         }
+        await GameDisplaySession.RestoreColorAsync();
     }
 
     internal static async Task ShutdownAsync()
@@ -506,5 +582,6 @@ internal static class GameLibrarySessions
         ActiveSessionSeconds.Clear();
         CountedSessions.Clear();
         await ReleaseAsync();
+        await GameDisplaySession.ShutdownAsync();
     }
 }

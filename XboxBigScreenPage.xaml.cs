@@ -2357,10 +2357,13 @@ public sealed partial class XboxBigScreenPage : Page
         {
             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
             ShowToast($"正在启动「{game.DisplayName}」…");
+            GameLaunchTransitionService.Begin(game);
+            await Task.Delay(160);
             GameLibrarySessions.Arm(game.Id, performance: true);
             var result = await LaunchService.LaunchLibraryGameAsync(game, CancellationToken.None);
             if (!result.Success)
             {
+                GameLaunchTransitionService.DismissFast();
                 PlayUiSound(UiSoundKind.Error);
                 ShowToast($"启动失败：{result.Message}", isWarning: true);
                 return;
@@ -2380,6 +2383,7 @@ public sealed partial class XboxBigScreenPage : Page
         }
         catch (Exception ex)
         {
+            GameLaunchTransitionService.DismissFast();
             ShowToast("启动失败：" + ex.Message, isWarning: true);
         }
         finally

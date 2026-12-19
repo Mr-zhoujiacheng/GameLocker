@@ -740,6 +740,22 @@ public sealed class KeyboardHookService : IDisposable
                     }
                     if (swallow) return (IntPtr)1;
                 }
+                if (isDown && UseDeviceBackKeys)
+                {
+                    var brand = HandheldButtonService.DetectedBrand;
+                    var hookPhysical = HandheldBackReports.FromKeyboardHook(brand, HandheldButtonService.Model, vk, currentMods);
+                    var hookButton = BackButtonInputService.AllowAutomatic(hookPhysical, SettingsService.Current.BackButtonSignals);
+                    if ((hookButton & _activeBackButtons) != 0)
+                    {
+                        HandheldBackTakeoverService.NotifyNativeBackInput(brand);
+                        if (!_heldBackKeys.ContainsKey(vk))
+                        {
+                            _heldBackKeys[vk] = (hookButton, true);
+                            BackButtonStateChanged?.Invoke(hookButton, true);
+                        }
+                        return (IntPtr)1;
+                    }
+                }
                 if (isDown && _suppressWinG && vk == 0x47 && currentMods == KeySendService.ModWin)
                 {
                     _suppressedKeys.Add(vk);
@@ -990,6 +1006,7 @@ public sealed class KeyboardHookService : IDisposable
                 var physical = HandheldBackReports.FromKeyboard(brand, HandheldButtonService.Model,
                     path, vk, mods, MsiBackProfile.Current, kb.MakeCode);
                 var button = BackButtonInputService.AllowAutomatic(physical, SettingsService.Current.BackButtonSignals);
+                if (physical != 0) HandheldBackTakeoverService.NotifyNativeBackInput(brand);
                 if ((button & _activeBackButtons) != 0)
                 {
                     _rawHeldBackKeys[sourceKey] = button;

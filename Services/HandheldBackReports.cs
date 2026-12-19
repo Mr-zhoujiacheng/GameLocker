@@ -105,4 +105,21 @@ internal static class HandheldBackReports
                 return 0;
         }
     }
+
+    /// <summary>
+    /// 供 WH_KEYBOARD_LL 在映射开启期间拦截不会误伤日常打字的掌机固件功能键（F14-F22 / AYANEO 组合键），
+    /// 避免映射开启时原厂快捷功能同时触发；映射关闭时自动放行恢复原厂行为。
+    /// </summary>
+    internal static GamepadButtons FromKeyboardHook(string brand, string model, int vk, int mods) => brand switch
+    {
+        "ROG" when mods == 0 => vk switch { 0x7D or 0x80 => L, 0x7E or 0x81 => R, _ => 0 },
+        "GPD" when mods == 0 => vk switch { 0x7D or 0x83 => L, 0x7E or 0x84 => R, _ => 0 },
+        "AYANEO" when mods == 0 && (model.Contains("FLIP 1S", StringComparison.OrdinalIgnoreCase)
+            || model.Equals("AYANEO 3", StringComparison.OrdinalIgnoreCase)) => vk switch { 0x84 => L, 0x85 => R, _ => 0 },
+        "AYANEO" when mods == (KeySendService.ModCtrl | KeySendService.ModWin) =>
+            (model.Equals("AIR", StringComparison.OrdinalIgnoreCase) || model.Equals("AIR Pro", StringComparison.OrdinalIgnoreCase))
+                ? (vk switch { 0x7A => L, 0x79 => R, _ => 0 })
+                : (vk switch { 0x7E => L, 0x7F => R, _ => 0 }),
+        _ => 0
+    };
 }

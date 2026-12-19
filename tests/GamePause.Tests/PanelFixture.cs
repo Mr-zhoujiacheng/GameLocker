@@ -13,6 +13,7 @@ namespace GameLocker
         internal bool ReopenCurrent() => PreparePanelInput(SummonPage.Current);
         internal bool HasPreferredSource => _preferredSummonSource != 0;
         internal bool TryLibraryBack(bool animate = false) => TryResumeOnLibraryBack(animate);
+        internal bool TryLauncherBack(bool animate = true) => TryResumeOnLauncherBack(animate);
         internal bool SwipeBackCard() => TryReturnFromLibrary(animate: true);
 
         private void CloseLibraryPanel(bool animate)

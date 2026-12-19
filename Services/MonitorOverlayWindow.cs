@@ -3397,7 +3397,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
 
         if (sample.Apu is { } apu)
         {
-            fields.Add(Watts("APU", apu.ApuWatts));
+            fields.Add(Watts("功耗", apu.ApuWatts));
             fields.Add(Watts("核心", sample.CpuPower));
         }
         else fields.Add(Watts("功耗", sample.CpuPower));

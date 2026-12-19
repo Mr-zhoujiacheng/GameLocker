@@ -262,6 +262,18 @@ try
     panel.Gamepad.Current = GamepadButtons.None;
     panel.ResumePausedGame(launcherPause!);
     Check(ForegroundWatcherService.AutomaticPause is null, "explicit resume after launcher dismissal");
+    // 主软件明确返回/收回时自动恢复非手动暂停，并把焦点交回原游戏
+    panel.Focus(false);
+    panel.Open();
+    panel.Focus(true);
+    Check(!panel.TryLibraryBack() && ForegroundWatcherService.AutomaticPause is { FromDetail: false }, "launcher pause ready for launcher back");
+    child.StandardInput.WriteLine("ping");
+    var launcherBackResponse = child.StandardOutput.ReadLineAsync();
+    Check(panel.TryLauncherBack(animate: true), "launcher back initiates resume");
+    Check(await launcherBackResponse.WaitAsync(TimeSpan.FromSeconds(3)) == "pong", "launcher back resumes suspended child");
+    await Task.Delay(100);
+    Check(panel.Overlay is null && !panel.Routing && panel.ReturnedFocus == window && ForegroundWatcherService.AutomaticPause is null,
+        "launcher back clears overlay, hides launcher, and restores game focus");
     SettingsService.Current.PauseGameOnSummon = false;
     panel.Open(library: true);
     panel.Focus(true);

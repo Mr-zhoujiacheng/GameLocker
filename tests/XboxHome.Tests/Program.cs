@@ -36,6 +36,11 @@ Check(!Home.ShouldLaunchBigScreen(true, false, false, false), "manual desktop la
 Check(!Home.ShouldLaunchBigScreen(false, true, false, false), "ordinary autostart stays in the tray when disabled");
 Check(!Home.ShouldLaunchBigScreen(false, false, true, true), "stale task and active Windows Xbox mode respect disabled setting");
 
+Check(Home.ShouldSuppressDefaultXboxHome(true, false, false), "suppress default Xbox when setting is enabled");
+Check(Home.ShouldSuppressDefaultXboxHome(false, true, false), "suppress default Xbox when actively in big screen from tray");
+Check(Home.ShouldSuppressDefaultXboxHome(false, false, true), "suppress default Xbox while entering big screen from tray");
+Check(!Home.ShouldSuppressDefaultXboxHome(false, false, false), "do not hijack manual Windows Xbox mode when disabled and inactive");
+
 const string xbox = "Microsoft.GamingApp_8wekyb3d8bbwe!Microsoft.Xbox.App";
 const string locker = "GameLocker.XboxHome_example!GameLocker.XboxBigScreen";
 Check(Home.ShouldPreferRegisteredHome(xbox, locker, null), "prefer a verified home over the default Xbox app");
@@ -89,6 +94,17 @@ try
     Check(Home.MatchesHomeManifest(exe, staging, dir.FullName), "external registration matches");
     Check(!Home.MatchesHomeManifest(exe, staging, null), "missing external path");
     Check(!Home.MatchesHomeManifest(exe, staging, staging), "different installation location");
+
+    var priDir = dir.CreateSubdirectory("pri").FullName;
+    var gamePri = Path.Combine(priDir, "GameLocker.pri");
+    var resPri = Path.Combine(priDir, "resources.pri");
+    File.WriteAllText(gamePri, "fresh-pri-content");
+    Home.SyncResourcesPriInAppDir(priDir);
+    Check(!File.Exists(resPri), "do not create resources.pri when absent");
+    File.WriteAllText(resPri, "old");
+    File.SetLastWriteTimeUtc(resPri, DateTime.UtcNow.AddDays(-1));
+    Home.SyncResourcesPriInAppDir(priDir);
+    Check(File.ReadAllText(resPri) == "fresh-pri-content", "sync stale resources.pri from GameLocker.pri");
 }
 finally { dir.Delete(recursive: true); }
 

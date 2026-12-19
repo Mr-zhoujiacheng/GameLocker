@@ -18,6 +18,7 @@ public partial class App : Application
 
     public App()
     {
+        XboxFullScreenStartupService.SyncResourcesPriInAppDir();
         InstallCrashLogging();
         InitializeComponent();
         // 兜底：即使退出路径没有走到 MainWindow.Closed，也把「任务栏隐藏」恢复

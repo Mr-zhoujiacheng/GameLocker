@@ -10,6 +10,7 @@ internal static class GameLibraryCardIds
     public const string Performance = "performance";
     public const string Trainer = "trainer";
     public const string OptiScaler = "optiscaler";
+    public const string Display = "display";
     public const string GamepadMap = "gamepad-map";
     public const string Mod = "mod";
 }
@@ -63,6 +64,13 @@ internal static class GameLibraryCardCatalog
             "\uE8C8",
             "一键注入 OptiScaler 并面板直调画质与帧生成",
             Color.FromArgb(0xFF, 0x38, 0xBD, 0xF8),
+            DefaultInPack: true),
+        new(
+            GameLibraryCardIds.Display,
+            "画面",
+            "\uE7F4",
+            "显卡驱动画面调整与进出游戏自动 HDR",
+            Color.FromArgb(0xFF, 0x22, 0xD3, 0xEE),
             DefaultInPack: true),
         new(
             GameLibraryCardIds.GamepadMap,

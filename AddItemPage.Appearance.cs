@@ -241,7 +241,7 @@ public sealed partial class AddItemPage
                 return WithPreviewState(TileStyle.BuildMonitorTile(item, width, height, accent, noColor),
                     refs => TileStyle.FillMonitorState(refs, item));
             case WidgetKind.LosslessScaling:
-                item.FrameGenEngine = SelectedFrameGenEngine();
+                item.FrameGenEngine = LosslessScalingService.EngineLsfg;
                 item.LosslessPath = _pendingLosslessPath;
                 return WithPreviewState(TileStyle.BuildLosslessTile(item, width, height, accent, noColor),
                     refs => TileStyle.FillLosslessState(refs, item));

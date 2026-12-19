@@ -186,16 +186,13 @@ public static partial class LosslessScalingService
 
     /// <summary>
     /// 把选中的配置参数应用到当前游戏：优先写进与游戏 exe/标题匹配的配置，
-    /// 没有匹配项则写进「默认」配置。Title/Path 保留目标自己的，AutoScale 系列也不复制，
+    /// 没有匹配项则写进「默认 / Default」配置。Title/Path 保留目标自己的，AutoScale 系列也不复制，
     /// 避免小黄鸭在发送热键前就自动开启缩放（那样 A 键反而会把它关掉）。
-    /// 勾选了「优化」时再按开关写入 QueueTarget / MaxFrameLatency / CaptureApi 等；
     /// 写文件须在小黄鸭启动前完成，运行中的实例不会重读配置。
     /// </summary>
     public static bool ApplyProfile(string? title, ForegroundWatcherService.ForegroundApp? app, LaunchItem? item = null)
     {
-        if (app is null) return false;
-        var optimize = item is { LosslessOptimize: true };
-        if (string.IsNullOrWhiteSpace(title) && !optimize) return false;
+        if (app is null || string.IsNullOrWhiteSpace(title)) return false;
         try
         {
             if (!File.Exists(SettingsPath)) return false;
@@ -203,21 +200,16 @@ public static partial class LosslessScalingService
             var profiles = doc.Root?.Element("GameProfiles")?.Elements("Profile").ToList();
             if (profiles is null || profiles.Count == 0) return false;
 
-            XElement? selected = null;
-            if (!string.IsNullOrWhiteSpace(title))
-            {
-                selected = profiles.FirstOrDefault(p => string.Equals(
-                    ((string?)p.Element("Title"))?.Trim(), title, StringComparison.OrdinalIgnoreCase));
-                if (selected is null) return false; // 配置已在小黄鸭里被删除
-            }
+            var selected = profiles.FirstOrDefault(p => string.Equals(
+                ((string?)p.Element("Title"))?.Trim(), title, StringComparison.OrdinalIgnoreCase));
+            if (selected is null) return false; // 配置已在小黄鸭里被删除
 
             var target = FindProfileForGame(profiles, app)
-                ?? profiles.FirstOrDefault(p => string.Equals(
-                    ((string?)p.Element("Title"))?.Trim(), "默认", StringComparison.OrdinalIgnoreCase));
+                ?? ResolveTargetProfile(profiles, null);
             if (target is null) return false;
 
             var changed = false;
-            if (selected is not null && !ReferenceEquals(target, selected))
+            if (!ReferenceEquals(target, selected))
             {
                 // 目标配置的 Title/Path/AutoScale 保持原样，其余参数整体替换为选中配置的
                 var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -231,13 +223,10 @@ public static partial class LosslessScalingService
                 changed = true;
             }
 
-            if (optimize && item is not null) changed |= ApplyOptimizations(target, item);
-
             if (changed)
             {
                 SaveSettings(doc);
-                DebugLog.Write($"小黄鸭: 应用配置「{title}」→「{(string?)target.Element("Title")}」" +
-                               $"（游戏={app.ProcessName}，优化={(optimize ? "开" : "关")}）");
+                DebugLog.Write($"小黄鸭: 应用配置「{title}」→「{(string?)target.Element("Title")}」（游戏={app.ProcessName}）");
             }
             return true;
         }
@@ -246,43 +235,6 @@ public static partial class LosslessScalingService
             DebugLog.Write($"小黄鸭: 应用配置失败「{title}」：{ex.Message}");
             return false;
         }
-    }
-
-    /// <summary>把小黄鸭「优化」勾选项写进目标配置；返回 XML 是否真的发生变化</summary>
-    private static bool ApplyOptimizations(XElement profile, LaunchItem item)
-    {
-        var changed = false;
-        if (item.LosslessOptQueue) changed |= SetProfileValue(profile, "QueueTarget", "1");
-        if (item.LosslessOptFrameLatency) changed |= SetProfileValue(profile, "MaxFrameLatency", "3");
-        // WGC 仅 Windows 11 24H2+ 提供，旧系统保持 DXGI
-        if (item.LosslessOptWgc && Environment.OSVersion.Version.Build >= 26100)
-            changed |= SetProfileValue(profile, "CaptureApi", "WGC");
-        if (item.LosslessOptGsync) changed |= SetProfileValue(profile, "GsyncSupport", "true");
-        if (item.LosslessOptFlowScale)
-            changed |= SetProfileValue(profile, "LSFGFlowScale", FlowScaleForDisplay().ToString());
-        if (item.LosslessOptHideFps) changed |= SetProfileValue(profile, "DrawFps", "false");
-        return changed;
-    }
-
-    /// <summary>FlowScale 按主显示器纵向分辨率取档（1080p=90 / 1440p=70 / 4K=45）</summary>
-    private static int FlowScaleForDisplay()
-    {
-        var height = FrameLimitService.ReadDisplayHeight();
-        return height >= 2000 ? 45 : height >= 1300 ? 70 : 90;
-    }
-
-    /// <summary>写入配置项（不存在则新建）；返回值表示值是否发生变化</summary>
-    private static bool SetProfileValue(XElement profile, string name, string value)
-    {
-        var node = profile.Element(name);
-        if (node is null)
-        {
-            profile.Add(new XElement(name, value));
-            return true;
-        }
-        if (string.Equals(node.Value, value, StringComparison.OrdinalIgnoreCase)) return false;
-        node.Value = value;
-        return true;
     }
 
     /// <summary>找出与前台游戏匹配的配置：Path 可是完整路径、exe 文件名或窗口标题（与小黄鸭自身规则一致）</summary>
@@ -371,8 +323,6 @@ public static partial class LosslessScalingService
             return IsLsfgScaling ? ScaleResult.FrameGenOn : ScaleResult.FrameGenOff;
         try
         {
-            if (UsesOptiScaler(item)) return await ActivateOptiScalerAsync(item, acceptsTarget);
-            if (IsOptiScalerRunning) return ScaleResult.BusyWithOtherEngine;
             if (!IsInstalled(item)) return ScaleResult.NotInstalled;
 
             // 刚切换完的一瞬间再按 A：GPU 计数还停留在旧值上，此时切换方向会算错，
@@ -390,12 +340,19 @@ public static partial class LosslessScalingService
             var target = FindTargetGameWindow(app, out var targetName);
             if (acceptsTarget is not null && (!acceptsTarget(target)
                 || (IsLsfgScaling && _scalingWindow != target))) return ScaleResult.NoGame;
+
+            // 若刚同步过 Settings.xml 且小黄鸭正处于后台空闲，先温和关闭使其启动时重读最新参数
+            if (_pendingXmlReload && IsRunning && !IsLsfgScaling)
+            {
+                TryCloseIdleProcess();
+                _pendingXmlReload = false;
+            }
+
             var running = IsRunning;
             var hasGame = target != IntPtr.Zero && IsWindow(target);
 
             // 选中的配置要在小黄鸭启动前写进 Settings.xml；已在运行时它不会重读，留待下次启动生效。
-            // 只开了「优化」没选配置时也要写，目标为游戏匹配项或「默认」。
-            if (!running && hasGame && (!string.IsNullOrWhiteSpace(item.LosslessProfile) || item.LosslessOptimize))
+            if (!running && hasGame && !string.IsNullOrWhiteSpace(item.LosslessProfile))
                 ApplyProfile(item.LosslessProfile, app, item);
 
             if (!running)

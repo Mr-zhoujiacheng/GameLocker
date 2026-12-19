@@ -52,6 +52,16 @@ public sealed partial class MainWindow
         return true;
     }
 
+    // 主软件明确返回/收起时（B、热键切换、开始菜单切换、反向滑/下滑、右键空白收起），自动暂停同步恢复游戏；
+    // 失焦、切窗或从游戏详情页手动发起的暂停（FromDetail: true）仍保留暂停状态。
+    private bool TryResumeOnLauncherBack(bool animate = true)
+    {
+        if (!_shown || _inGameLibrary ||
+            ForegroundWatcherService.AutomaticPause is not { FromDetail: false } pause) return false;
+        ResumePausedGame(pause, animate);
+        return true;
+    }
+
     // 重复呼出或反向滑回时退出当前卡包，自动暂停同步恢复游戏；若为联网游戏未挂起，则收起卡包并将焦点交回游戏。
     private bool TryReturnFromLibrary(bool animate = false)
     {

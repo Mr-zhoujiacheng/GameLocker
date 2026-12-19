@@ -143,7 +143,7 @@ public static class ConfigService
         return changed;
     }
 
-    /// <summary>仅迁移 FGHost 的两个旧引擎值，保留其余配置字段。</summary>
+    /// <summary>小黄鸭组件已移除 OptiScaler / FGHost 引擎选项，统一迁移回 LSFG。</summary>
     private static bool MigrateLegacyFrameGenEngines(List<LaunchItem> items)
     {
         var changed = false;
@@ -152,10 +152,9 @@ public static class ConfigService
             if (item.Kind != LaunchKind.Widget || item.WidgetKind != WidgetKind.LosslessScaling)
                 continue;
             var engine = item.FrameGenEngine?.Trim();
-            if (!string.Equals(engine, "XESS", StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(engine, "FSR3", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(engine, LosslessScalingService.EngineLsfg, StringComparison.OrdinalIgnoreCase))
                 continue;
-            item.FrameGenEngine = LosslessScalingService.EngineOptiScaler;
+            item.FrameGenEngine = LosslessScalingService.EngineLsfg;
             changed = true;
         }
         return changed;
@@ -219,6 +218,62 @@ public static class ConfigService
                 foreach (var drawer in drawers) changed |= RemoveLegacyGameLibraryTiles(drawer.Items);
         }
         return changed;
+    }
+
+    /// <summary>查找配置中已有的小黄鸭（Lossless Scaling）组件条目（含抽屉内）。</summary>
+    public static LaunchItem? FindLosslessWidget()
+    {
+        var items = Load();
+        return AllItems(items).FirstOrDefault(it => it.Kind == LaunchKind.Widget && it.WidgetKind == WidgetKind.LosslessScaling);
+    }
+
+    /// <summary>获取小黄鸭组件设置条目；若主页尚未添加，则创建并保存一个隐藏条目供画面卡片设置复用。</summary>
+    public static LaunchItem EnsureLosslessWidget()
+    {
+        lock (Gate)
+        {
+            var items = Load();
+            var existing = AllItems(items).FirstOrDefault(it => it.Kind == LaunchKind.Widget && it.WidgetKind == WidgetKind.LosslessScaling);
+            if (existing is not null) return existing;
+            var created = new LaunchItem
+            {
+                Kind = LaunchKind.Widget,
+                WidgetKind = WidgetKind.LosslessScaling,
+                Name = "小黄鸭",
+                Size = TileSize.Large,
+                LauncherHidden = true,
+                DockHidden = true
+            };
+            items.Add(created);
+            Save(items);
+            return created;
+        }
+    }
+
+    /// <summary>更新小黄鸭组件的路径/同步配置并落盘（若不存在则自动创建隐藏条目）。</summary>
+    public static LaunchItem UpdateLosslessWidget(Action<LaunchItem> edit)
+    {
+        lock (Gate)
+        {
+            var items = Load();
+            var target = AllItems(items).FirstOrDefault(it => it.Kind == LaunchKind.Widget && it.WidgetKind == WidgetKind.LosslessScaling);
+            if (target is null)
+            {
+                target = new LaunchItem
+                {
+                    Kind = LaunchKind.Widget,
+                    WidgetKind = WidgetKind.LosslessScaling,
+                    Name = "小黄鸭",
+                    Size = TileSize.Large,
+                    LauncherHidden = true,
+                    DockHidden = true
+                };
+                items.Add(target);
+            }
+            edit(target);
+            Save(items);
+            return target;
+        }
     }
 
     public static void Save(List<LaunchItem> items)

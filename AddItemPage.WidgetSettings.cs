@@ -36,16 +36,20 @@ public sealed partial class AddItemPage
 
         var hosts = FindWidgetChoiceHosts(SectionExtraBody).Concat(FindWidgetChoiceHosts(SectionAdvancedBody))
             .ToDictionary(pair => pair.Source, pair => pair.Host);
-        InstallInlineWidgetChoice(LosslessEngineCombo, hosts[LosslessEngineCombo], "插帧引擎");
         InstallInlineWidgetChoice(PerfFrameLimitBackendCombo, hosts[PerfFrameLimitBackendCombo], "全局锁帧技术");
         InstallInlineWidgetChoice(TranslateEngineCombo, hosts[TranslateEngineCombo], "翻译引擎");
 
         (ComboBox Source, string Title)[] choices =
         [
-            (OptiCaptureFrameGenCombo, "帧生成"), (OptiCaptureUpscalerCombo, "超分后端"),
-            (OptiCaptureVSyncCombo, "宿主垂直同步"), (OptiCaptureSharpnessCombo, "锐化覆盖"),
-            (OptiCaptureFpsOverlayCombo, "帧率浮层"), (OptiCaptureMenuScaleCombo, "菜单缩放"),
-            (OptiCaptureMenuLanguageCombo, "游戏内菜单语言"), (LosslessProfileCombo, "小黄鸭配置"),
+            (LosslessProfileCombo, "同步配置"),
+            (LosslessFgAlgoCombo, "帧生成算法"),
+            (LosslessFgModeCombo, "生成模式"),
+            (LosslessScalingTypeCombo, "缩放算法"),
+            (LosslessScalingModeCombo, "缩放模式"),
+            (LosslessCaptureApiCombo, "捕获 API"),
+            (LosslessSyncModeCombo, "同步模式"),
+            (LosslessQueueTargetCombo, "队列目标"),
+            (LosslessMaxLatencyCombo, "最大帧延迟"),
             (OptiVersionCombo, "OptiScaler 版本"), (OptiVersionTagCombo, "具体版本"),
             (OptiDllCombo, "注入 DLL 名"), (OptiUpscalerCombo, "画质提升"),
             (OptiFsr4PresetCombo, "FSR4 画质档"), (OptiFsr4FilesCombo, "FSR4 文件"),
@@ -481,7 +485,9 @@ public sealed partial class AddItemPage
         if (LosslessRow.Visibility == Visibility.Visible)
         {
             LayoutOptionGrid(LosslessPathAndProfile, contentWidth >= 720 ? 2 : 1);
-            LayoutOptionGrid(LosslessOptimizePanel, contentWidth >= 510 ? 2 : 1);
+            LayoutOptionGrid(LosslessFgGrid, contentWidth >= 620 ? 2 : 1);
+            LayoutOptionGrid(LosslessRenderGrid, contentWidth >= 720 ? 2 : 1);
+            LayoutOptionGrid(LosslessFlagsGrid, contentWidth >= 560 ? 2 : 1);
         }
         if (BackupRow.Visibility == Visibility.Visible && _backupSettingsSplit != splitSections)
         {

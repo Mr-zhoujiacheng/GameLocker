@@ -26,11 +26,11 @@ public sealed partial class XboxBigScreenPage
         public bool IsPointerOver { get; set; }
     }
 
-    private const double AllGamesCardWidth = 186.0;
-    private const double AllGamesCardHeight = 186.0;
+    private const double AllGamesTargetCardWidth = 190.0;
     private const double AllGamesCardGapX = 4.0;
     private const double AllGamesCardGapY = 4.0;
-    private const double AllGamesTileSlotWidth = AllGamesCardWidth + AllGamesCardGapX;
+    private const double AllGamesGridDesktopEdgeMargin = 48.0;
+    private const double AllGamesGridCompactEdgeMargin = 28.0;
 
     private bool _allGamesOpen;
     private bool _allGamesFilterFavorites;
@@ -41,6 +41,9 @@ public sealed partial class XboxBigScreenPage
     private int _allGamesLastFocusedIndex = -1;
     private Guid? _allGamesFocusedGameId;
     private int _allGamesColumns = 6;
+    private int _allGamesAppliedColumns = -1;
+    private int _allGamesAppliedCardCount = -1;
+    private double _allGamesCardSize = AllGamesTargetCardWidth;
     private readonly List<AllGamesCardSlot> _allGamesCards = [];
     private readonly List<Button> _allGamesHeaderButtons = [];
     private readonly List<Button> _allGamesPreviewButtons = [];
@@ -349,30 +352,98 @@ public sealed partial class XboxBigScreenPage
 
     private void UpdateAllGamesPreviewView()
     {
+        var isFav = _topTab == TopTab.Favorites;
         var total = _filteredGames.Count;
         var hiddenCount = Math.Max(0, total - _visibleGames.Count);
-        AllGamesPreviewTitle.Text = _topTab == TopTab.Favorites ? "全部喜欢的游戏" : "全部游戏";
-        AllGamesPreviewMetaLine.Text = $"共 {total} 款游戏  ·  顶部展示最近游玩前 {_visibleGames.Count} 款，另有 {hiddenCount} 款在此查看";
-        AllGamesPreviewSubtitle.Text = _topTab == TopTab.Favorites
-            ? "点击或按 A 进入全部喜欢的游戏列表，支持按最近游玩、名称或游玩时长浏览与搜索。"
-            : "点击或按 A 查看全部已收录游戏，支持按最近游玩、名称或游玩时长排序与快速搜索。";
+        var totalSeconds = _filteredGames.Sum(g => GameLibraryPlatformDataService.GetPlaytime(g).TotalSeconds);
+        var favoriteCount = _filteredGames.Count(g => g.Favorite);
+
+        AllGamesPreviewEyebrowIcon.Glyph = isFav ? "\uEB52" : "\uF0E2";
+        AllGamesPreviewEyebrowIcon.Foreground = isFav ? HeartPinkBrush : new SolidColorBrush(Color.FromArgb(0xFF, 0x8C, 0xD8, 0xFF));
+        AllGamesPreviewEyebrowText.Text = isFav ? "收藏夹" : "游戏库";
+        AllGamesPreviewTitle.Text = isFav ? "全部喜欢" : "全部游戏";
+        AllGamesPreviewMetaLine.Text = hiddenCount > 0
+            ? $"顶栏已展示 {_visibleGames.Count} 款"
+            : (total > 0 ? "已全部在顶栏展示" : "暂无游戏");
+        AllGamesPreviewSubtitle.Text = isFav
+            ? "集中浏览与管理你标记喜欢的游戏收藏"
+            : "按最近游玩、名称或时长浏览与检索全部已收录游戏";
+
+        // 统计卡片 1：总数
+        AllGamesStat1Label.Text = isFav ? "已喜欢" : "已收录";
+        AllGamesStat1Value.Text = total.ToString();
+        AllGamesStat1Unit.Text = "款";
+
+        // 统计卡片 2：累计游玩时长
+        AllGamesStat2Label.Text = "累计游玩";
+        if (totalSeconds >= 3600)
+        {
+            AllGamesStat2Value.Text = (totalSeconds / 3600.0).ToString(totalSeconds >= 36000 ? "0" : "0.0");
+            AllGamesStat2Unit.Text = "小时";
+        }
+        else if (totalSeconds >= 60)
+        {
+            AllGamesStat2Value.Text = Math.Max(1, (int)Math.Round(totalSeconds / 60.0)).ToString();
+            AllGamesStat2Unit.Text = "分钟";
+        }
+        else
+        {
+            AllGamesStat2Value.Text = "--";
+            AllGamesStat2Unit.Text = "";
+        }
+
+        // 统计卡片 3：顶栏外数量（或已喜欢数 / 平台数）
+        if (isFav)
+        {
+            var platformCount = _filteredGames
+                .Select(g => g.Platform?.Trim())
+                .Where(p => !string.IsNullOrEmpty(p))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Count();
+            AllGamesStat3Label.Text = "游戏平台";
+            AllGamesStat3Value.Text = platformCount.ToString();
+            AllGamesStat3Unit.Text = "个";
+        }
+        else if (hiddenCount > 0)
+        {
+            AllGamesStat3Label.Text = "顶栏之外";
+            AllGamesStat3Value.Text = hiddenCount.ToString();
+            AllGamesStat3Unit.Text = "款";
+        }
+        else
+        {
+            AllGamesStat3Label.Text = "已喜欢";
+            AllGamesStat3Value.Text = favoriteCount.ToString();
+            AllGamesStat3Unit.Text = "款";
+        }
 
         AllGamesPreviewThumbsPanel.Children.Clear();
         var overflowGames = _filteredGames.Skip(_visibleGames.Count).ToList();
+        if (overflowGames.Count == 0)
+        {
+            AllGamesPreviewThumbsSection.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        AllGamesPreviewThumbsSection.Visibility = Visibility.Visible;
+        AllGamesPreviewThumbsCaption.Text = isFav ? "更多喜欢的作品" : "未在顶栏展示";
+        AllGamesPreviewThumbsCount.Text = $"+{overflowGames.Count}";
+
         const int maxThumbs = 8;
+        const double thumbSize = 52.0;
         foreach (var g in overflowGames.Take(maxThumbs))
         {
             var thumb = new Grid
             {
-                Width = 58,
-                Height = 58,
-                CornerRadius = new CornerRadius(12),
+                Width = thumbSize,
+                Height = thumbSize,
+                CornerRadius = new CornerRadius(11),
                 Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x12, 0x1A, 0x2C))
             };
             thumb.Children.Add(new FontIcon
             {
                 Glyph = "\uE7FC",
-                FontSize = 18,
+                FontSize = 17,
                 Foreground = MutedInkBrush,
                 Opacity = 0.45,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -381,8 +452,8 @@ public sealed partial class XboxBigScreenPage
             SquareGameCover.AddTo(thumb, g.SquareCoverPath, 160);
             thumb.Children.Add(new Border
             {
-                CornerRadius = new CornerRadius(12),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)),
+                CornerRadius = new CornerRadius(11),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x34, 0xFF, 0xFF, 0xFF)),
                 BorderThickness = new Thickness(0.8),
                 IsHitTestVisible = false
             });
@@ -391,8 +462,8 @@ public sealed partial class XboxBigScreenPage
             var btn = new Button
             {
                 Style = (Style)Resources["PsGameTileButtonStyle"],
-                Width = 58,
-                Height = 58,
+                Width = thumbSize,
+                Height = thumbSize,
                 Content = thumb
             };
             ToolTipService.SetToolTip(btn, g.DisplayName);
@@ -404,16 +475,16 @@ public sealed partial class XboxBigScreenPage
         {
             var moreBadge = new Border
             {
-                Width = 58,
-                Height = 58,
-                CornerRadius = new CornerRadius(12),
-                Background = new SolidColorBrush(Color.FromArgb(0x46, 0x16, 0x22, 0x38)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF)),
+                Width = thumbSize,
+                Height = thumbSize,
+                CornerRadius = new CornerRadius(11),
+                Background = new SolidColorBrush(Color.FromArgb(0x52, 0x16, 0x24, 0x3D)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x3C, 0xFF, 0xFF, 0xFF)),
                 BorderThickness = new Thickness(1),
                 Child = new TextBlock
                 {
                     Text = $"+{overflowGames.Count - maxThumbs}",
-                    FontSize = 14,
+                    FontSize = 13.5,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = PureWhiteBrush,
                     HorizontalAlignment = HorizontalAlignment.Center,
@@ -423,8 +494,8 @@ public sealed partial class XboxBigScreenPage
             var moreBtn = new Button
             {
                 Style = (Style)Resources["PsGameTileButtonStyle"],
-                Width = 58,
-                Height = 58,
+                Width = thumbSize,
+                Height = thumbSize,
                 Content = moreBadge
             };
             ToolTipService.SetToolTip(moreBtn, $"查看全部 {total} 款游戏");
@@ -564,11 +635,15 @@ public sealed partial class XboxBigScreenPage
         var entries = QueryAllGamesOverlayEntries();
         _allGamesCards.Clear();
         _allGamesLastFocusedIndex = -1;
+        _allGamesAppliedColumns = -1;
+        _allGamesAppliedCardCount = -1;
         AllGamesGridPanel.Children.Clear();
+        AllGamesGridPanel.RowDefinitions.Clear();
+        AllGamesGridPanel.ColumnDefinitions.Clear();
 
         var totalInScope = _allGamesFilterFavorites ? _allGames.Count(g => g.Favorite) : _allGames.Count;
         var hasSearch = AllGamesSearchHost.Visibility == Visibility.Visible && !string.IsNullOrWhiteSpace(AllGamesSearchBox.Text);
-        AllGamesOverlayTitle.Text = _allGamesFilterFavorites ? "全部喜欢的游戏" : "全部游戏";
+        AllGamesOverlayTitle.Text = _allGamesFilterFavorites ? "全部喜欢" : "全部游戏";
         AllGamesCountText.Text = hasSearch ? $"{entries.Count} / {totalInScope} 款" : $"共 {entries.Count} 款";
 
         if (entries.Count == 0)
@@ -608,7 +683,7 @@ public sealed partial class XboxBigScreenPage
         if (_allGamesCards.Count > 0)
             _allGamesFocusedGameId = _allGamesCards[_allGamesFocusIndex].Game.Id;
 
-        RecalculateAllGamesColumns();
+        RecalculateAllGamesColumns(forceReflow: true);
         UpdateAllGamesFocusVisuals(scrollIntoView: false, animateCards: false);
     }
 
@@ -616,8 +691,8 @@ public sealed partial class XboxBigScreenPage
     {
         var coverBox = new Grid
         {
-            Width = AllGamesCardWidth,
-            Height = AllGamesCardHeight
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch
         };
 
         var haloBorder = new Border
@@ -829,9 +904,9 @@ public sealed partial class XboxBigScreenPage
         var btn = new Button
         {
             Style = (Style)Resources["PsGameTileButtonStyle"],
-            Width = AllGamesCardWidth,
-            Height = AllGamesCardHeight,
-            Margin = new Thickness(0, 0, AllGamesCardGapX, AllGamesCardGapY),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Height = _allGamesCardSize,
             Content = coverBox
         };
         ToolTipService.SetToolTip(btn, game.DisplayName);
@@ -898,22 +973,91 @@ public sealed partial class XboxBigScreenPage
         return string.IsNullOrWhiteSpace(game.Platform) ? "尚未游玩" : game.Platform;
     }
 
-    private void RecalculateAllGamesColumns()
+    private double GetAllGamesViewportWidth(double? explicitViewportWidth = null)
     {
-        var panelW = AllGamesGridPanel.ActualWidth;
-        if (panelW < AllGamesCardWidth)
+        if (explicitViewportWidth is { } w && w > 100)
+            return w;
+        if (AllGamesGridScroll.ActualWidth > 100)
+            return AllGamesGridScroll.ActualWidth;
+        if (RootGrid.ActualWidth > 100)
+            return RootGrid.ActualWidth;
+        if (ActualWidth > 100)
+            return ActualWidth;
+        return 1280.0;
+    }
+
+    private void RecalculateAllGamesColumns(bool forceReflow = false, double? explicitViewportWidth = null)
+    {
+        var viewportW = GetAllGamesViewportWidth(explicitViewportWidth);
+        var edgeMargin = viewportW < 960.0 ? AllGamesGridCompactEdgeMargin : AllGamesGridDesktopEdgeMargin;
+        var headerMarginX = edgeMargin + 4.0;
+
+        if (Math.Abs(AllGamesGridPanel.Margin.Left - edgeMargin) > 0.5
+            || Math.Abs(AllGamesGridPanel.Margin.Right - edgeMargin) > 0.5)
         {
-            var viewportW = AllGamesGridScroll.ActualWidth > 100
-                ? AllGamesGridScroll.ActualWidth
-                : (ActualWidth > 100 ? ActualWidth : 1280.0);
-            panelW = Math.Max(AllGamesCardWidth, viewportW - 88.0);
+            AllGamesGridPanel.Margin = new Thickness(edgeMargin, 12, edgeMargin, 28);
+            AllGamesHeaderBar.Margin = new Thickness(headerMarginX, 18, headerMarginX, 10);
         }
-        _allGamesColumns = Math.Max(1, (int)Math.Floor((panelW + 0.5) / AllGamesTileSlotWidth));
+
+        var availableW = Math.Max(180.0, viewportW - edgeMargin * 2.0);
+        var cols = Math.Max(2, (int)Math.Round((availableW + AllGamesCardGapX) / (AllGamesTargetCardWidth + AllGamesCardGapX)));
+        var cardSize = Math.Max(120.0, Math.Floor((availableW - (cols - 1) * AllGamesCardGapX) / cols));
+
+        _allGamesColumns = cols;
+        _allGamesCardSize = cardSize;
+
+        var count = _allGamesCards.Count;
+        if (count == 0)
+        {
+            _allGamesAppliedColumns = cols;
+            _allGamesAppliedCardCount = 0;
+            return;
+        }
+
+        var needsReflow = forceReflow
+            || _allGamesAppliedColumns != cols
+            || _allGamesAppliedCardCount != count;
+
+        if (needsReflow)
+        {
+            AllGamesGridPanel.ColumnSpacing = AllGamesCardGapX;
+            AllGamesGridPanel.RowSpacing = AllGamesCardGapY;
+
+            AllGamesGridPanel.ColumnDefinitions.Clear();
+            for (var c = 0; c < cols; c++)
+                AllGamesGridPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var rows = (count + cols - 1) / cols;
+            AllGamesGridPanel.RowDefinitions.Clear();
+            for (var r = 0; r < rows; r++)
+                AllGamesGridPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            for (var i = 0; i < count; i++)
+            {
+                var btn = _allGamesCards[i].Button;
+                Grid.SetRow(btn, i / cols);
+                Grid.SetColumn(btn, i % cols);
+            }
+
+            _allGamesAppliedColumns = cols;
+            _allGamesAppliedCardCount = count;
+        }
+
+        var center = new System.Numerics.Vector3((float)(cardSize * 0.5), (float)(cardSize * 0.5), 0f);
+        for (var i = 0; i < count; i++)
+        {
+            var btn = _allGamesCards[i].Button;
+            if (Math.Abs(btn.Height - cardSize) > 0.25)
+                btn.Height = cardSize;
+            if (btn.CenterPoint != center)
+                btn.CenterPoint = center;
+        }
     }
 
     private void OnAllGamesGridSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        RecalculateAllGamesColumns();
+        if (e.NewSize.Width <= 100) return;
+        RecalculateAllGamesColumns(explicitViewportWidth: e.NewSize.Width);
     }
 
     private void UpdateAllGamesFocusVisuals(bool scrollIntoView, bool animateCards = true)
@@ -980,8 +1124,9 @@ public sealed partial class XboxBigScreenPage
             var pt = btn.TransformToVisual(AllGamesGridPanel).TransformPoint(new Point(0, 0));
             var viewTop = AllGamesGridScroll.VerticalOffset;
             var viewH = AllGamesGridScroll.ViewportHeight > 60 ? AllGamesGridScroll.ViewportHeight : 540.0;
-            var cardTop = pt.Y;
-            var cardBottom = pt.Y + AllGamesCardHeight;
+            var cardH = btn.ActualHeight > 20 ? btn.ActualHeight : _allGamesCardSize;
+            var cardTop = pt.Y + AllGamesGridPanel.Margin.Top;
+            var cardBottom = cardTop + cardH;
 
             if (cardTop < viewTop + 16)
                 AllGamesGridScroll.ChangeView(null, Math.Max(0, cardTop - 20), null, disableAnimation: false);

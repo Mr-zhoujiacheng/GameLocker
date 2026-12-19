@@ -687,6 +687,19 @@ internal static class XboxFullScreenStartupService
         }
     }
 
+    internal static bool ShouldSuppressDefaultXboxHome(bool settingEnabled, bool isInBigScreen, bool isEntering) =>
+        settingEnabled || isInBigScreen || isEntering;
+
+    /// <summary>同步程序目录中已存在的 resources.pri 与最新 GameLocker.pri，避免非安装包更新后加载过期 XBF。</summary>
+    internal static void SyncResourcesPriInAppDir(string? appDir = null)
+    {
+        var dir = appDir ?? AppContext.BaseDirectory;
+        var resourcesPri = Path.Combine(dir, "resources.pri");
+        var gameLockerPri = Path.Combine(dir, "GameLocker.pri");
+        if (!File.Exists(resourcesPri) || !File.Exists(gameLockerPri)) return;
+        CopyPriIfPresent(dir, dir);
+    }
+
     private static void CopyPriIfPresent(string sourceAppDir, string targetDir)
     {
         var gameLockerPri = Path.Combine(sourceAppDir, "GameLocker.pri");
@@ -696,7 +709,7 @@ internal static class XboxFullScreenStartupService
         {
             var srcInfo = new FileInfo(gameLockerPri);
             var dstInfo = new FileInfo(resourcesPri);
-            if (!dstInfo.Exists || dstInfo.Length != srcInfo.Length || dstInfo.LastWriteTimeUtc < srcInfo.LastWriteTimeUtc)
+            if (!dstInfo.Exists || dstInfo.Length != srcInfo.Length || dstInfo.LastWriteTimeUtc != srcInfo.LastWriteTimeUtc)
                 File.Copy(gameLockerPri, resourcesPri, overwrite: true);
         }
         catch (Exception ex)

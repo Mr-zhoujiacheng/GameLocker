@@ -1142,8 +1142,6 @@ public sealed partial class GameLibraryPage
             BorderBrush = LauncherPageTheme.Border,
             BorderThickness = new Thickness(1)
         };
-        Action? refreshClaw = null;
-        var clawPanel = new ClawBackPanel(StopGamepadMapCapture, () => refreshClaw?.Invoke());
         var backCalibBanner = new Border
         {
             CornerRadius = chipRadius,
@@ -1158,7 +1156,6 @@ public sealed partial class GameLibraryPage
                 Children =
                 {
                     backCalibText,
-                    clawPanel.Root,
                     new StackPanel
                     {
                         Orientation = Orientation.Horizontal,
@@ -1606,7 +1603,6 @@ public sealed partial class GameLibraryPage
         void SelectSource(GamepadButtons source, bool fromGamepadCapture)
         {
             if (source == GamepadButtons.None) return;
-            clawPanel.Reset();
             StopGamepadMapCapture();
             _selectedMapSource = source;
             RefreshEditorVisuals();
@@ -1633,7 +1629,16 @@ public sealed partial class GameLibraryPage
             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
         }
 
-        refreshClaw = () => RefreshEditorVisuals(arrangeDiagram: false);
+        void OnTakeoverStateChanged()
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_gamepadMapEditorOpen && backCalibBanner.IsLoaded && GamepadService.IsSingleBackButton(_selectedMapSource))
+                    RefreshEditorVisuals(arrangeDiagram: false);
+            });
+        }
+        HandheldBackTakeoverService.StateChanged += OnTakeoverStateChanged;
+        backCalibBanner.Unloaded += (_, _) => HandheldBackTakeoverService.StateChanged -= OnTakeoverStateChanged;
         backCalibBtn.Click += (_, _) =>
         {
             if (!GamepadService.IsSingleBackButton(_selectedMapSource)) return;

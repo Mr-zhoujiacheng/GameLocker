@@ -21,6 +21,7 @@
     <Compile Include="../../Services/HandheldBackReports.cs" Link="HandheldBackReports.cs" />
     <Compile Include="../../Services/MsiBackProfile.cs" Link="MsiBackProfile.cs" />
     <Compile Include="../../Services/MsiBackSetup.cs" Link="MsiBackSetup.cs" />
+    <Compile Include="../../Services/HandheldBackTakeoverService.cs" Link="HandheldBackTakeoverService.cs" />
     <Compile Include="../../Services/GamepadService.cs" Link="GamepadService.cs" />
   </ItemGroup>
 </Project>

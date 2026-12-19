@@ -76,6 +76,33 @@ internal static class BackReportTests
         catch (IOException) { rejected = true; }
         check(rejected && fake.Saves == 2 && fake.State.IsPartialUpdateOf(original), "refuse saving an unverified slot pair");
         check(!(fake.State with { Left = "040050FFFFFFFF" }).IsPartialUpdateOf(original), "do not overwrite unrelated changes");
+
+        // Automatic takeover -> skip when already native -> automatic restore lifecycle
+        var tempBak = Path.Combine(Path.GetTempPath(), $"gl-test-claw-{Guid.NewGuid():N}.bak");
+        try
+        {
+            using var autoMock = new MockClaw();
+            var r1 = await MsiBackProfile.EnsureAutoTakeoverOnStreamAsync(autoMock, tempBak, default);
+            check(r1 == MsiBackProfile.AutoTakeoverResult.TakenOver && File.Exists(tempBak)
+                && autoMock.State.Profile == new MsiBackProfile(0xDD, 0xDB), "auto takeover activates independent keys on unrecognized combo mode");
+
+            var r2 = await MsiBackProfile.EnsureAutoTakeoverOnStreamAsync(autoMock, tempBak, default);
+            check(r2 == MsiBackProfile.AutoTakeoverResult.TakenOver && autoMock.Saves == 1, "idempotent auto takeover does not rewrite flash");
+
+            var restored = await MsiBackProfile.RestoreAutoTakeoverOnStreamAsync(autoMock, tempBak, default);
+            check(restored && !File.Exists(tempBak) && autoMock.State == original, "auto restore reverts original slots and deletes backup");
+
+            // Already native independent keys: skip takeover completely
+            autoMock.State = new(0, "040095FFFFFFFF", "040096FFFFFFFF"); // F16 / F17
+            var savesBefore = autoMock.Saves;
+            var rNative = await MsiBackProfile.EnsureAutoTakeoverOnStreamAsync(autoMock, tempBak, default);
+            check(rNative == MsiBackProfile.AutoTakeoverResult.NativeReady && !File.Exists(tempBak) && autoMock.Saves == savesBefore,
+                "already recognized independent keys skip takeover");
+        }
+        finally
+        {
+            if (File.Exists(tempBak)) File.Delete(tempBak);
+        }
     }
 
     private static void CheckListenerRestart(Action<bool,string> check)
@@ -101,8 +128,25 @@ internal static class BackReportTests
         check(MsiBackProfile.CanConfigure(model, 0x217) && MsiBackProfile.CanConfigure(model, 0x219)
             && MsiBackProfile.CanConfigure(model, 0x221) && MsiBackProfile.CanConfigure(model, 0x224)
             && MsiBackProfile.CanConfigure("Claw 7 AI+ A2VM", 0x224)
+            && MsiBackProfile.CanConfigure("Claw A1M", 0x166)
             && !MsiBackProfile.CanConfigure(model, 0x211) && !MsiBackProfile.CanConfigure(model, 0x500)
-            && !MsiBackProfile.CanConfigure("Claw A1M", 0x219), "A2VM 258V write allowlist");
+            && !MsiBackProfile.CanConfigure("ROG Ally", 0x219), "Claw verified layout auto-takeover allowlist");
+        var rogTakeover = HandheldBackTakeoverService.BuildRogTakeoverPacket();
+        var rogRestore = HandheldBackTakeoverService.BuildRogRestorePacket();
+        var rogReady = HandheldBackTakeoverService.BuildRogReadyPacket();
+        check(rogTakeover.Length == 64 && rogTakeover[0] == 0x5A && rogTakeover[1] == 0xD1 && rogTakeover[2] == 0x02 && rogTakeover[3] == 0x08
+            && rogTakeover[7] == 0x28 && rogTakeover[29] == 0x30
+            && rogRestore[7] == 0x8E && rogRestore[18] == 0x8E && rogRestore[29] == 0x8F && rogRestore[40] == 0x8F
+            && rogReady[2] == 0x0A && rogReady[3] == 0x01, "ROG Ally M1/M2 F17/F18 takeover and default restore packets");
+        var oxpOn = HandheldBackTakeoverService.BuildOneXInterceptPacket(true);
+        var oxpOff = HandheldBackTakeoverService.BuildOneXInterceptPacket(false);
+        check(oxpOn[0] == 0xB2 && oxpOn[1] == 0xFF && oxpOn[2] == 0x03 && oxpOff[2] == 0x00, "OneXPlayer 0xB2 intercept enable/disable packets");
+        check(FromKeyboardHook("ROG", "", 0x80, 0) == BackLeft && FromKeyboardHook("ROG", "", 0x81, 0) == BackRight
+            && FromKeyboardHook("GPD", "", 0x83, 0) == BackLeft && FromKeyboardHook("AYANEO", "KUN", 0x7E, 9) == BackLeft
+            && FromKeyboardHook("MSI Claw", model, 0xDB, 0) == None, "LL hook swallows safe OEM back keys without blocking typing brackets");
+        check(HandheldBackTakeoverService.AreAllRequestedCalibrated(BackLeft, new Dictionary<string, string> { ["BackLeft"] = "key:7D:0" })
+            && !HandheldBackTakeoverService.AreAllRequestedCalibrated(BackLeft | BackRight, new Dictionary<string, string> { ["BackLeft"] = "key:7D:0" }),
+            "manual calibration check requires all active back buttons");
         CheckClawSetup(check).GetAwaiter().GetResult();
         const string path = @"\\?\HID#VID_0DB0&PID_1901&MI_02&Col01#fixture";
         check(HandheldButtonService.DetectBrandFromStrings("Micro-Star International Co., Ltd.", model, "MS-1T52") == claw

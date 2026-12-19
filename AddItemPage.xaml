@@ -1819,6 +1819,7 @@
                                                         <StackPanel>
                                                             <ComboBox x:Name="LosslessFgAlgoCombo" HorizontalAlignment="Stretch"
                                                                       SelectionChanged="OnLosslessFgOptionChanged">
+                                                                <ComboBoxItem Content="LSFG 4.0" Tag="LSFG4"/>
                                                                 <ComboBoxItem Content="LSFG 3.1" Tag="LSFG3"/>
                                                                 <ComboBoxItem Content="LSFG 2.3" Tag="LSFG2"/>
                                                                 <ComboBoxItem Content="LSFG 1.1" Tag="LSFG1"/>

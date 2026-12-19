@@ -324,6 +324,7 @@ public sealed partial class GameLibraryPage
 
         var fgAlgoRow = BuildLosslessCombo("帧生成算法",
         [
+            ("LSFG4", "LSFG 4.0"),
             ("LSFG3", "LSFG 3.1"),
             ("LSFG2", "LSFG 2.3"),
             ("LSFG1", "LSFG 1.1"),

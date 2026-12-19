@@ -1289,6 +1289,7 @@ public sealed partial class GameLibraryPage
             Slider => "左右调节",
             RadioButton => "选择",
             ToggleButton => "切换",
+            ToggleSwitch => "切换",
             ComboBox => "选择",
             TextBox => "编辑",
             Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
@@ -1522,6 +1523,15 @@ public sealed partial class GameLibraryPage
             if (active is ToggleButton toggle)
             {
                 if (toggle.IsEnabled) toggle.IsChecked = toggle.IsChecked != true;
+                return true;
+            }
+            if (active is ToggleSwitch toggleSwitch)
+            {
+                if (toggleSwitch.IsEnabled)
+                {
+                    toggleSwitch.IsOn = !toggleSwitch.IsOn;
+                    if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
+                }
                 return true;
             }
             if (active is ComboBox combo)
@@ -2015,7 +2025,7 @@ public sealed partial class GameLibraryPage
                 if (sv.Content is DependencyObject content) CollectRecursive(content, output);
                 return;
             }
-            if (node is ButtonBase or ComboBox or TextBox or Slider)
+            if (node is ButtonBase or ComboBox or TextBox or Slider or ToggleSwitch)
             {
                 if (node is Control { IsEnabled: true, Visibility: Visibility.Visible } ctl)
                     output.Add(ctl);

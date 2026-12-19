@@ -78,7 +78,7 @@ public sealed partial class AddItemPage
         var maxLatency = int.TryParse(ComboTag(LosslessMaxLatencyCombo, "3"), out var ml) ? ml : 3;
         var queue = int.TryParse(ComboTag(LosslessQueueTargetCombo, "1"), out var qt) ? qt : 1;
         return new LosslessScalingService.ProfileParams(
-            FrameGeneration: ComboTag(LosslessFgAlgoCombo, "LSFG3"),
+            FrameGeneration: ComboTag(LosslessFgAlgoCombo, "LSFG4"),
             LsfgMode: ComboTag(LosslessFgModeCombo, "Fixed"),
             LsfgMultiplier: (int)Math.Round(LosslessFgMultSlider.Value),
             LsfgTarget: (int)Math.Round(LosslessFgTargetSlider.Value),
@@ -144,7 +144,7 @@ public sealed partial class AddItemPage
             || LosslessSharpnessSlider is null || LosslessSharpnessPanel is null)
             return;
 
-        var fgOff = string.Equals(ComboTag(LosslessFgAlgoCombo, "LSFG3"), "Off", StringComparison.OrdinalIgnoreCase);
+        var fgOff = string.Equals(ComboTag(LosslessFgAlgoCombo, "LSFG4"), "Off", StringComparison.OrdinalIgnoreCase);
         var isAdaptive = string.Equals(ComboTag(LosslessFgModeCombo, "Fixed"), "Adaptive", StringComparison.OrdinalIgnoreCase);
         LosslessFgModeCombo.IsEnabled = !fgOff;
         LosslessFgMultPanel.Visibility = !fgOff && !isAdaptive ? Visibility.Visible : Visibility.Collapsed;

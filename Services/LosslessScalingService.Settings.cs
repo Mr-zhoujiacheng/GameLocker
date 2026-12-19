@@ -10,9 +10,9 @@ namespace GameLocker.Services;
 /// </summary>
 public static partial class LosslessScalingService
 {
-    /// <summary>小黄鸭单套配置的常用参数（与 Lossless Scaling 3.x Settings.xml 对应）。</summary>
+    /// <summary>小黄鸭单套配置的常用参数（与 Lossless Scaling 3.x / LSFG 4.0 Settings.xml 对应）。</summary>
     public sealed record ProfileParams(
-        string FrameGeneration = "LSFG3",
+        string FrameGeneration = "LSFG4",
         string LsfgMode = "Fixed",
         int LsfgMultiplier = 2,
         int LsfgTarget = 120,
@@ -64,10 +64,10 @@ public static partial class LosslessScalingService
             if (string.IsNullOrEmpty(actualTitle)) actualTitle = "默认";
 
             var fg = NormalizeFgAlgo(ReadFirst(target, "FrameGeneration"));
-            var mode = NormalizeFgMode(ReadFirst(target, "LSFG3Mode", "LSFGMode", "LSFG2Mode"));
-            var mult = Math.Clamp(ReadInt(target, 2, "LSFG3Multiplier", "LSFGMultiplier"), 2, 20);
-            var targetFps = Math.Clamp(ReadInt(target, 120, "LSFG3Target", "LSFGTarget"), 30, 360);
-            var flow = Math.Clamp(ReadInt(target, 75, "LSFGFlowScale", "FlowScale"), 25, 100);
+            var mode = NormalizeFgMode(ReadFirst(target, "LSFG4Mode1", "LSFG4Mode", "LSFG3Mode1", "LSFG3Mode", "LSFGMode", "LSFG2Mode"));
+            var mult = Math.Clamp(ReadInt(target, 2, "LSFG4Multiplier", "LSFG3Multiplier", "LSFGMultiplier"), 2, 20);
+            var targetFps = Math.Clamp(ReadInt(target, 120, "LSFG4Target", "LSFG3Target", "LSFGTarget"), 30, 360);
+            var flow = Math.Clamp(ReadInt(target, 75, "LSFGResolutionScale", "LSFGFlowScale", "FlowScale"), 25, 100);
             var perf = ReadBool(target, false, "LSFGPerformance", "PerformanceMode");
 
             var scalingType = NormalizeScalingType(ReadFirst(target, "ScalingType"));
@@ -169,10 +169,10 @@ public static partial class LosslessScalingService
             if (string.IsNullOrEmpty(actualTitle)) actualTitle = "默认";
 
             WriteExistingOrDefault(target, p.FrameGeneration, "FrameGeneration");
-            WriteExistingOrDefault(target, p.LsfgMode, "LSFG3Mode", "LSFGMode");
-            WriteExistingOrDefault(target, Math.Clamp(p.LsfgMultiplier, 2, 20).ToString(), "LSFG3Multiplier", "LSFGMultiplier");
-            WriteExistingOrDefault(target, Math.Clamp(p.LsfgTarget, 30, 360).ToString(), "LSFG3Target", "LSFGTarget");
-            WriteExistingOrDefault(target, Math.Clamp(p.FlowScale, 25, 100).ToString(), "LSFGFlowScale", "FlowScale");
+            WriteModePreservingCase(target, p.LsfgMode, "LSFG3Mode1", "LSFG4Mode1", "LSFG4Mode", "LSFG3Mode", "LSFGMode");
+            WriteExistingOrDefault(target, Math.Clamp(p.LsfgMultiplier, 2, 20).ToString(), "LSFG3Multiplier", "LSFG4Multiplier", "LSFGMultiplier");
+            WriteExistingOrDefault(target, Math.Clamp(p.LsfgTarget, 30, 360).ToString(), "LSFG3Target", "LSFG4Target", "LSFGTarget");
+            WriteExistingOrDefault(target, Math.Clamp(p.FlowScale, 25, 100).ToString(), "LSFGResolutionScale", "LSFGFlowScale", "FlowScale");
             WriteExistingOrDefault(target, p.PerformanceMode ? "true" : "false", "LSFGPerformance", "PerformanceMode");
 
             WriteExistingOrDefault(target, p.ScalingType, "ScalingType");
@@ -289,13 +289,31 @@ public static partial class LosslessScalingService
         profile.Add(new XElement(candidateNames[0], value));
     }
 
+    private static void WriteModePreservingCase(XElement profile, string mode, params string[] candidateNames)
+    {
+        var normalized = string.Equals(mode, "Adaptive", StringComparison.OrdinalIgnoreCase) ? "Adaptive" : "Fixed";
+        foreach (var name in candidateNames)
+        {
+            var el = profile.Elements().FirstOrDefault(e => string.Equals(e.Name.LocalName, name, StringComparison.OrdinalIgnoreCase));
+            if (el is not null)
+            {
+                var existing = el.Value.Trim();
+                var isUpper = existing.Length > 0 && existing == existing.ToUpperInvariant();
+                el.Value = isUpper ? normalized.ToUpperInvariant() : normalized;
+                return;
+            }
+        }
+        profile.Add(new XElement(candidateNames[0], normalized.ToUpperInvariant()));
+    }
+
     private static string NormalizeFgAlgo(string? raw) => (raw ?? "").Trim().ToUpperInvariant() switch
     {
         "OFF" or "NONE" or "" => "Off",
+        "LSFG4" or "LSFG40" or "LSFG 4" or "LSFG 4.0" or "LSFG41" or "LSFG 4.1" => "LSFG4",
         "LSFG31" or "LSFG 3.1" or "LSFG3" or "LSFG 3.0" => "LSFG3",
         "LSFG23" or "LSFG 2.3" or "LSFG2" or "LSFG 2.1" => "LSFG2",
         "LSFG11" or "LSFG 1.1" or "LSFG1" => "LSFG1",
-        _ => "LSFG3"
+        _ => "LSFG4"
     };
 
     private static string NormalizeFgMode(string? raw) => (raw ?? "").Trim().ToUpperInvariant() switch

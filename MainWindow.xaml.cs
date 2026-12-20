@@ -305,6 +305,9 @@ public sealed partial class MainWindow : Window
     public bool IsWideOverlay =>
         _fullscreen || EffectiveSidebarSide == DockSide.Center;
 
+    /// <summary>主窗口当前是否处于全屏模式（用于全屏开始游戏专属音效等场景）。</summary>
+    public bool IsFullscreen => _fullscreen;
+
     private async void OnFirstEdgePolicyActivation(object sender, WindowActivatedEventArgs args)
     {
         Activated -= OnFirstEdgePolicyActivation;
@@ -1151,7 +1154,8 @@ public sealed partial class MainWindow : Window
         OptiStatusEmoji.Foreground = LauncherPageTheme.ReadableStatus(new SolidColorBrush(accent));
         OptiGameName.Text = string.IsNullOrWhiteSpace(insp.GameName) ? insp.ExeName : insp.GameName;
         OptiStatusText.Text = $"适配性：{insp.Status} {insp.StatusText}";
-        OptiDllText.Text = insp.SuggestedDll;
+        var proxyLabel = string.IsNullOrWhiteSpace(item.OptiDllName) ? insp.SuggestedDll : item.OptiDllName!;
+        OptiDllText.Text = $"{proxyLabel} · {FormatOptiVersionLabel(item)}";
         OptiInputsText.Text = insp.Inputs;
         OptiInputsRow.Visibility = string.IsNullOrWhiteSpace(insp.Inputs) ? Visibility.Collapsed : Visibility.Visible;
         OptiNoteText.Text = insp.Note;
@@ -1381,7 +1385,10 @@ public sealed partial class MainWindow : Window
             OptiManualGame.Text = string.IsNullOrWhiteSpace(insp.GameName) ? insp.ExeName : insp.GameName;
             OptiManualDir.Text = insp.GameDir;
             OptiManualStatus.Text = $"{insp.Status} {insp.StatusText}";
-            OptiManualDll.Text = insp.SuggestedDll;
+            var proxyLabel = string.IsNullOrWhiteSpace(_optiManualItem?.OptiDllName) ? insp.SuggestedDll : _optiManualItem!.OptiDllName!;
+            OptiManualDll.Text = _optiManualItem is not null
+                ? $"{proxyLabel} · {FormatOptiVersionLabel(_optiManualItem)}"
+                : proxyLabel;
             OptiManualInfo.Visibility = Visibility.Visible;
             OptiManualHint.Text = insp.AlreadyInjected
                 ? "该目录已注入过 OptiScaler。继续注入会覆盖现有文件（覆盖前自动备份），按 A 注入。"
@@ -1419,6 +1426,19 @@ public sealed partial class MainWindow : Window
     }
 
     private void OnOptiManualMaskTapped(object sender, TappedRoutedEventArgs e) => CloseOptiManual();
+
+    private static string FormatOptiVersionLabel(LaunchItem item)
+    {
+        var ch = (item.OptiChannel ?? "stable").Trim().ToLowerInvariant();
+        if (ch == "local")
+        {
+            var local = !string.IsNullOrWhiteSpace(item.OptiLocalPackage) ? System.IO.Path.GetFileName(item.OptiLocalPackage) : "最新本地包";
+            return $"本地包 {local}";
+        }
+        var chLabel = ch switch { "beta" => "测试版", "zh" => "中文版", _ => "正式版" };
+        var ver = string.IsNullOrWhiteSpace(item.OptiVersionTag) ? "最新版" : item.OptiVersionTag;
+        return $"{chLabel} {ver}";
+    }
 
     private void CloseOptiManual()
     {
@@ -2674,9 +2694,35 @@ public sealed partial class MainWindow : Window
         // 下拉框由页面的展开/提交事件发声，不能用 SelectionChanged 区分预览和提交。
         if (FindAncestor<ComboBox>(e.OriginalSource) is not null) return;
         if (Root.Content is MainPage home && home.IsToggleTileSource(e.OriginalSource)) return;
-        // 性能面板里的应用/确认与主页磁贴开关同款（success 音），不用 A 键确认音
+        // 性能面板里的应用/确认与主页磁贴开关同款（Select 音），返回/取消/关闭按钮用 Back 音
+        if (IsBackButtonSource(e.OriginalSource))
+        {
+            UiSound.Play(UiSoundKind.Back);
+            return;
+        }
         var perfPanel = Root.Content is MainPage mp && mp.IsPerformancePanelOpen;
         UiSound.Play(perfPanel || IsSelectionSource(e.OriginalSource) ? UiSoundKind.Select : UiSoundKind.Confirm);
+    }
+
+    /// <summary>判断点击源是否落在“返回 / 关闭 / 取消 / 收起”类按钮上，避免误播确认音。</summary>
+    private static bool IsBackButtonSource(object? source)
+    {
+        for (var el = source as DependencyObject; el is not null; el = VisualTreeHelper.GetParent(el))
+        {
+            if (el is FrameworkElement fe)
+            {
+                var name = fe.Name;
+                if (!string.IsNullOrEmpty(name) &&
+                    (name.Contains("Back", StringComparison.OrdinalIgnoreCase)
+                     || name.Contains("Close", StringComparison.OrdinalIgnoreCase)
+                     || name.Contains("Cancel", StringComparison.OrdinalIgnoreCase)))
+                    return true;
+                if (fe is Button btn && btn.Content is string text &&
+                    (text is "返回" or "取消" or "关闭" or "收起" or "退出" || text.StartsWith("取消", StringComparison.Ordinal)))
+                    return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>向上找最近的指定类型控件；弹出层里的候选项不在本窗口可视树，不会命中</summary>
@@ -2727,12 +2773,17 @@ public sealed partial class MainWindow : Window
         // 性能控制磁贴的 A 是应用/开关，与主页开关同款 success 音
         if (buttons.HasFlag(GamepadButtons.A) && Root.Content is MainPage { IsPerformanceTileSelected: true })
             return UiSoundKind.Select;
+        // 全屏模式主页/抽屉按下 A 启动应用或游戏：直接用专属 LaunchGame 音效，不先播 Confirm
+        if (buttons.HasFlag(GamepadButtons.A) && _fullscreen && Root.Content is MainPage { IsFullscreenAppSelected: true })
+            return UiSoundKind.LaunchGame;
         if (buttons.HasFlag(GamepadButtons.A)) return UiSoundKind.Confirm;
         if (buttons.HasFlag(GamepadButtons.B)) return UiSoundKind.Back;
         if (buttons.HasFlag(GamepadButtons.View))
             return Root.Content is MainPage ? UiSoundKind.Confirm : UiSoundKind.Back;
         if (buttons.HasFlag(GamepadButtons.DPadUp) || buttons.HasFlag(GamepadButtons.DPadDown) ||
-            buttons.HasFlag(GamepadButtons.DPadLeft) || buttons.HasFlag(GamepadButtons.DPadRight))
+            buttons.HasFlag(GamepadButtons.DPadLeft) || buttons.HasFlag(GamepadButtons.DPadRight) ||
+            buttons.HasFlag(GamepadButtons.LeftShoulder) || buttons.HasFlag(GamepadButtons.RightShoulder) ||
+            buttons.HasFlag(GamepadButtons.LeftTrigger) || buttons.HasFlag(GamepadButtons.RightTrigger))
             return UiSoundKind.Move;
         return null;
     }
@@ -2746,11 +2797,11 @@ public sealed partial class MainWindow : Window
         var overlay = _saveRestoreInput is not null || _trainerChoiceOpen || _optiOpen || _optiManualOpen
             || Root.Content is AboutPage { IsDataDialogOpen: true } or GameLibrarySettingsPage { IsPauseDialogOpen: true };
         var cue = IsCapturingNow() && !overlay ? null : DefaultCue(buttons);
-        // 开关由实际切换结果反馈；其余主页 A、移动/返回仍立即发声。
+        // 开关由实际切换结果反馈；其余按键尽量立即发声，消除等待页面逻辑带来的体感延迟。
         if (!overlay && buttons.HasFlag(GamepadButtons.A) && Root.Content is MainPage home && home.IsToggleSelected)
             cue = null;
         using var feedback = UiSound.BeginFeedback(cue,
-            immediate: cue is UiSoundKind.Move or UiSoundKind.Back || Root.Content is MainPage,
+            immediate: cue is UiSoundKind.Move or UiSoundKind.Back or UiSoundKind.LaunchGame || Root.Content is MainPage,
             alreadyPlayed: !allowDeferB);
         // 卡包内按 B 直接返回/收起，不需要等待 180ms 双击判定窗口，消除“按 B 发粘”的延迟感。
         if (!overlay && allowDeferB && buttons == GamepadButtons.B && Root.Content is not MainPage and not GameLibraryPage &&

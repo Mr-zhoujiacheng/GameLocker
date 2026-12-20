@@ -431,6 +431,7 @@ public partial class App : Application
         {
             SettingsService.EnsureAutoStartPath();
             var settings = SettingsService.Current;
+            if (settings.UiSoundEnabled) UiSound.WarmUp();
             var coreResult = GameCpuService.Configure(settings.GameCoreCount, settings.GameCoreMode);
             if (!coreResult.Ok) LaunchService.Diag(coreResult.Message);
             PerformanceService.RememberBaseScheme();

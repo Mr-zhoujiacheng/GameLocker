@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <NoWarn>$(NoWarn);CA1416;NU1902</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="SharpCompress" Version="0.39.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../Services/OptiScalerService.cs" Link="OptiScalerService.cs" />
+    <Compile Include="../../Services/OptiLiveUpscaler.cs" Link="OptiLiveUpscaler.cs" />
+    <Compile Include="../../Services/GameLibraryOptiService.cs" Link="GameLibraryOptiService.cs" />
+  </ItemGroup>
+</Project>

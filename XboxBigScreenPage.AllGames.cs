@@ -1236,7 +1236,12 @@ public sealed partial class XboxBigScreenPage
 
         if (buttons.HasFlag(GamepadButtons.Menu)) { PlayUiSound(UiSoundKind.Confirm); OnSettingsClicked(this, new RoutedEventArgs()); return; }
         if (buttons.HasFlag(GamepadButtons.X)) { PlayUiSound(UiSoundKind.Confirm); _ = OpenAddGameMenuAsync(); return; }
-        if (buttons.HasFlag(GamepadButtons.Y)) { PlayUiSound(UiSoundKind.Select); ToggleAllGamesSearchBar(); return; }
+        if (buttons.HasFlag(GamepadButtons.Y))
+        {
+            PlayUiSound(AllGamesSearchHost.Visibility == Visibility.Visible ? UiSoundKind.Back : UiSoundKind.Select);
+            ToggleAllGamesSearchBar();
+            return;
+        }
 
         if (buttons.HasFlag(GamepadButtons.B) || buttons.HasFlag(GamepadButtons.View))
         {

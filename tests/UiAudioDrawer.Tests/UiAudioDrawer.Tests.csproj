@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Services/FanCardStyle.cs" Link="FanCardStyle.cs" />
+    <Compile Include="../../Services/UiSound.cs" Link="UiSound.cs" />
+    <EmbeddedResource Include="../../Resources/UiSoundConfirm.wav" LogicalName="GameLocker.Resources.UiSoundConfirm.wav" />
+    <EmbeddedResource Include="../../Resources/UiSoundSelect.wav" LogicalName="GameLocker.Resources.UiSoundSelect.wav" />
+    <EmbeddedResource Include="../../Resources/UiSoundBack.wav" LogicalName="GameLocker.Resources.UiSoundBack.wav" />
+    <EmbeddedResource Include="../../Resources/UiSoundError.wav" LogicalName="GameLocker.Resources.UiSoundError.wav" />
+  </ItemGroup>
+</Project>

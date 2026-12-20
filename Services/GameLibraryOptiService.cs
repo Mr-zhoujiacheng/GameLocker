@@ -116,13 +116,45 @@ internal sealed class GameOptiState
     public bool IniExists { get; init; }
     public string InstalledVersionShort { get; init; } = "";
     public string InstalledVersionFull { get; init; } = "";
+    public string InstalledChannel { get; init; } = "";
+    public string InstalledPackageLabel { get; init; } = "";
+    public bool SupportsLiveUpscaler { get; init; }
     public bool HasFsr4Files { get; init; }
+    public bool HasBuiltInFsr4 { get; init; }
+    public string DeployedFsr4Variant { get; init; } = "";
     public OptiMenuSettings Menu { get; init; } = new();
     public OptiLiveUpscaler.Request? UpscalerRequest { get; set; }
     public OptiSwitchResult? UpscalerResult { get; set; }
     public OptiLiveUpscaler.Snapshot? CurrentUpscaler { get; set; }
-    public string DisplayUpscaler => IsGameRunning ? CurrentUpscaler?.Engine ?? "" : Menu.Upscaler;
-    public string DisplayPreset => CurrentUpscaler is { Engine: "fsr4" } current ? current.Preset : Menu.Fsr4Preset;
+
+    public string DisplayUpscaler
+    {
+        get
+        {
+            if (!IsGameRunning) return Menu.Upscaler;
+            if (UpscalerRequest.HasValue && UpscalerResult == OptiSwitchResult.Pending)
+                return Menu.Upscaler;
+            if (SupportsLiveUpscaler && CurrentUpscaler is { Engine.Length: > 0 } live)
+                return live.Engine;
+            return Menu.Upscaler;
+        }
+    }
+
+    public string DisplayPreset
+    {
+        get
+        {
+            if (IsGameRunning && UpscalerRequest.HasValue && UpscalerResult == OptiSwitchResult.Pending)
+                return Menu.Fsr4Preset;
+            if (IsGameRunning && SupportsLiveUpscaler && CurrentUpscaler is { Engine: "fsr4" } current)
+                return current.Preset;
+            return Menu.Fsr4Preset;
+        }
+    }
+
+    public bool IsFsr4ReadyForConfig => GameLibraryOptiService.IsFsr4ReadyForConfig(
+        Config, HasFsr4Files, HasBuiltInFsr4, DeployedFsr4Variant);
+
     public string? UpgradableProxy { get; init; }
 
     public bool HasBackup => !string.IsNullOrWhiteSpace(BackupKey);
@@ -335,28 +367,33 @@ internal static class GameLibraryOptiService
             DebugLog.Write($"GameLibraryOpti: 检查适配性失败 {ex.Message}");
         }
 
-        var backup = OptiScalerService.FindBackupForGame(gameDir, exeName);
+        var backupEntry = OptiScalerService.GetBackupManifest(gameDir, exeName);
+        var backupManifest = backupEntry?.Manifest;
         var isInjected = (insp?.AlreadyInjected ?? false)
                          || OptiScalerService.DetectInjected(gameDir, exeName)
-                         || backup is not null;
+                         || backupEntry is not null;
         var isRunning = OptiScalerService.IsProcessAlive(exeName);
         var iniPath = Path.Combine(gameDir, "OptiScaler.ini");
         var iniExists = File.Exists(iniPath);
         var menu = iniExists ? ReadMenuFromIni(iniPath, config.Menu) : config.Menu.Clone();
 
-        var proxy = !string.IsNullOrWhiteSpace(backup?.Proxy)
-            ? backup.Value.Proxy
+        var proxy = !string.IsNullOrWhiteSpace(backupManifest?.Proxy)
+            ? backupManifest.Proxy
             : (!string.IsNullOrWhiteSpace(config.DllName)
                 ? config.DllName
                 : (insp?.SuggestedDll ?? OptiScalerService.DefaultProxy));
 
         var (verShort, verFull) = isInjected
-            ? DetectInstalledOptiVersion(gameDir, proxy, config.VersionTag)
+            ? DetectInstalledOptiVersion(gameDir, proxy, backupManifest?.VersionTag is { Length: > 0 } mTag ? mTag : config.VersionTag)
             : ("", "");
-        var hasFsr4 = isInjected && HasFsr4FilesInDir(gameDir);
+        var (hasExtraFsr4, hasBuiltInFsr4, deployedVariant) = isInjected
+            ? OptiScalerService.CheckFsr4SupportInDir(gameDir, backupManifest)
+            : (false, false, "");
         var proxyPath = Path.Combine(gameDir, proxy);
         var current = isRunning && isInjected ? OptiLiveUpscaler.ReadCurrent(exePath) : null;
-        var canUpgrade = !isRunning && config.Channel == "stable" && backup is not null
+        var supportsLive = isInjected
+            && (current is not null || await Task.Run(() => OptiLiveUpscaler.IsLiveBridge(proxyPath)).ConfigureAwait(false));
+        var canUpgrade = !isRunning && backupEntry is not null
             && OptiScalerService.ProxyOptions.Any(p => p.Value.Length > 0 && p.Value.Equals(proxy, StringComparison.OrdinalIgnoreCase))
             && await Task.Run(() => OptiLiveUpscaler.IsSupportedOriginal(proxyPath)).ConfigureAwait(false);
 
@@ -369,20 +406,38 @@ internal static class GameLibraryOptiService
             Inspection = insp,
             IsInjected = isInjected,
             IsGameRunning = isRunning,
-            BackupKey = backup?.Key,
+            BackupKey = backupEntry?.Key,
             ActiveProxyDll = proxy,
             CurrentUpscaler = current,
+            SupportsLiveUpscaler = supportsLive,
             UpgradableProxy = canUpgrade ? proxyPath : null,
             IniPath = iniPath,
             IniExists = iniExists,
             InstalledVersionShort = verShort,
             InstalledVersionFull = verFull,
-            HasFsr4Files = hasFsr4,
+            InstalledChannel = backupManifest?.Channel ?? "",
+            InstalledPackageLabel = backupManifest?.PackageLabel ?? "",
+            HasFsr4Files = hasExtraFsr4,
+            HasBuiltInFsr4 = hasBuiltInFsr4,
+            DeployedFsr4Variant = deployedVariant,
             Menu = menu
         };
     }
 
-    // ---- 一键注入 / 一键还原 / 重启游戏应用 ----
+    // ---- 一键注入 / 独立部署 FSR4 / 一键还原 / 重启游戏应用 ----
+
+    /// <summary>判断当前游戏目录是否已满足所选 FSR4 模型配置（XMX 或指定版本必须独立部署；v0.9.5 内置多模型已含默认 INT8/FP8）</summary>
+    public static bool IsFsr4ReadyForConfig(
+        GameLibraryOptiConfig config, bool hasExtraFsr4, bool hasBuiltInFsr4, string? deployedVariant)
+    {
+        var want = OptiScalerService.NormalizeFsr4Variant(config.Fsr4Files);
+        var deployed = (deployedVariant ?? "").Trim().ToLowerInvariant();
+        if (want == OptiScalerService.XmxVariant)
+            return hasExtraFsr4 && deployed == OptiScalerService.XmxVariant;
+        if (!string.IsNullOrWhiteSpace(config.Fsr4VersionTag))
+            return hasExtraFsr4 && (deployed.Length == 0 || deployed == want);
+        return hasBuiltInFsr4 || (hasExtraFsr4 && (deployed.Length == 0 || deployed == want));
+    }
 
     public static async Task<(bool Ok, string Message)> InjectAsync(
         GameLibraryEntry game,
@@ -406,9 +461,20 @@ internal static class GameLibraryOptiService
                 return (false, "无法获取 OptiScaler 包（请检查网络或本地包目录）");
 
             ct.ThrowIfCancellationRequested();
-            var fsr4Root = await OptiScalerService.EnsureFsr4ForItemAsync(item).ConfigureAwait(false);
-            if (fsr4Root is null && OptiScalerService.Fsr4VariantOf(item).Length > 0)
-                return (false, "FSR4 附加文件获取失败，已取消注入");
+            var wantVariant = OptiScalerService.NormalizeFsr4Variant(state.Config.Fsr4Files);
+            var pkgHasBuiltInFsr4 = OptiScalerService.CheckFsr4SupportInDir(root).HasBuiltInFsr4;
+            var isFsr4Selected = string.Equals(state.Config.Menu.Upscaler, "fsr4", StringComparison.OrdinalIgnoreCase);
+            var needExtraFsr4 = wantVariant == OptiScalerService.XmxVariant
+                                || !string.IsNullOrWhiteSpace(state.Config.Fsr4VersionTag)
+                                || (isFsr4Selected && !pkgHasBuiltInFsr4);
+
+            string? fsr4Root = null;
+            if (needExtraFsr4)
+            {
+                fsr4Root = await OptiScalerService.EnsureFsr4Async(wantVariant, state.Config.Fsr4VersionTag).ConfigureAwait(false);
+                if (fsr4Root is null)
+                    return (false, $"FSR4 模型（{wantVariant.ToUpperInvariant()}）获取失败，已取消注入");
+            }
 
             ct.ThrowIfCancellationRequested();
             var wasRunning = OptiScalerService.IsProcessAlive(state.ExeName);
@@ -423,24 +489,31 @@ internal static class GameLibraryOptiService
                 ? state.Config.DllName
                 : (state.Inspection?.SuggestedDll ?? OptiScalerService.DefaultProxy);
 
+            var enableFsr4Capability = isFsr4Selected || fsr4Root is not null || pkgHasBuiltInFsr4;
             onStatus($"正在备份并注入 OptiScaler（{proxy}）…", null);
             var ok = OptiScalerService.InjectFiles(
                 root, state.GameDir, proxy, item, out var error,
                 fsr4Root: fsr4Root,
                 backupKey: state.ExeName,
                 gameName: game.MatchName,
-                liveUpscaler: state.Config.Channel == "stable");
+                liveUpscaler: true,
+                fsr4VariantOverride: fsr4Root is not null ? wantVariant : null,
+                enableFsr4Capability: enableFsr4Capability);
 
             if (!ok)
                 return (false, string.IsNullOrWhiteSpace(error) ? "注入失败" : error);
 
             var iniPath = Path.Combine(state.GameDir, "OptiScaler.ini");
             if (File.Exists(iniPath))
-                WriteMenuToIni(iniPath, state.Config.Menu, state.Config.Fsr4Files);
+            {
+                WriteMenuToIni(iniPath, state.Config.Menu, state.Config.Fsr4Files,
+                    state.Config.Fsr4VersionTag, enableFsr4Capability);
+            }
 
+            var fsr4Hint = fsr4Root is not null ? $" · 含 FSR4 ({wantVariant.ToUpperInvariant()})" : "";
             return (true, wasRunning
-                ? $"已注入 OptiScaler（{proxy}），重新启动游戏后生效"
-                : $"已注入 OptiScaler（{proxy}），可在下方直接调节参数");
+                ? $"已注入 OptiScaler（{proxy}{fsr4Hint}），重新启动游戏后生效"
+                : $"已注入 OptiScaler（{proxy}{fsr4Hint}），可在下方直接调节参数");
         }
         catch (OperationCanceledException)
         {
@@ -450,6 +523,70 @@ internal static class GameLibraryOptiService
         {
             DebugLog.Write($"GameLibraryOpti: 注入异常 {ex}");
             return (false, "注入失败：" + ex.Message);
+        }
+        finally
+        {
+            OptiScalerService.StatusChanged -= ForwardStatus;
+        }
+    }
+
+    /// <summary>向已注入的游戏独立下载并部署所选 FSR4 模型 DLL（并同步启用 OptiScaler.ini 中的 FSR4 开关）</summary>
+    public static async Task<(bool Ok, string Message)> DeployFsr4ModelAsync(
+        GameLibraryEntry game,
+        GameOptiState state,
+        bool closeRunningGame,
+        Action<string, double?> onStatus,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(state.GameDir) || !Directory.Exists(state.GameDir))
+            return (false, "未找到游戏目录");
+
+        void ForwardStatus(OptiScalerMessage msg) => onStatus(msg.Text, msg.Progress);
+        OptiScalerService.StatusChanged += ForwardStatus;
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            var variant = OptiScalerService.NormalizeFsr4Variant(state.Config.Fsr4Files);
+            var tag = variant == OptiScalerService.XmxVariant ? OptiScalerService.XmxTag : state.Config.Fsr4VersionTag;
+            var fsr4Root = await OptiScalerService.EnsureFsr4Async(variant, tag).ConfigureAwait(false);
+            if (fsr4Root is null)
+                return (false, $"FSR4 模型（{variant.ToUpperInvariant()}）下载失败，请检查网络后重试");
+
+            ct.ThrowIfCancellationRequested();
+            var wasRunning = !string.IsNullOrWhiteSpace(state.ExeName) && OptiScalerService.IsProcessAlive(state.ExeName);
+            if (wasRunning)
+            {
+                if (!closeRunningGame)
+                    return (false, "游戏正在运行中，无法替换 FSR4 模型 DLL，请先退出游戏或选择关闭游戏后部署");
+                onStatus($"正在关闭 {game.DisplayName} 以替换 FSR4 模型…", null);
+                if (!await OptiScalerService.CloseGameAsync(state.ExeName, useTrainerState: false).ConfigureAwait(false))
+                    return (false, "无法关闭运行中的游戏进程，请手动退出后再部署 FSR4 模型");
+            }
+
+            onStatus($"正在部署 FSR4 模型（{variant.ToUpperInvariant()}）…", null);
+            var ok = await Task.Run(() => OptiScalerService.DeployFsr4Files(
+                state.GameDir, fsr4Root, variant, tag, state.BackupKey ?? state.ExeName, out var err)
+                ? (true, "") : (false, err), ct).ConfigureAwait(false);
+            if (!ok.Item1)
+                return (false, ok.Item2);
+
+            if (!string.IsNullOrWhiteSpace(state.IniPath) && File.Exists(state.IniPath))
+            {
+                WriteMenuToIni(state.IniPath, state.Menu, variant, tag, enableFsr4Capability: true);
+            }
+
+            return (true, wasRunning
+                ? $"已部署 FSR4（{variant.ToUpperInvariant()}）模型并写入配置，请重新启动游戏"
+                : $"已部署 FSR4（{variant.ToUpperInvariant()}）模型并启用 FSR4 配置");
+        }
+        catch (OperationCanceledException)
+        {
+            return (false, "已取消部署");
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write($"GameLibraryOpti: 部署 FSR4 异常 {ex}");
+            return (false, "部署 FSR4 模型失败：" + ex.Message);
         }
         finally
         {
@@ -663,27 +800,25 @@ internal static class GameLibraryOptiService
         return result;
     }
 
-    public static bool WriteMenuToIni(string iniPath, OptiMenuSettings menu, string? fsr4Variant = null)
+    public static bool WriteMenuToIni(
+        string iniPath,
+        OptiMenuSettings menu,
+        string? fsr4Variant = null,
+        string? fsr4VersionTag = null,
+        bool enableFsr4Capability = false)
     {
         try
         {
             if (string.IsNullOrWhiteSpace(iniPath)) return false;
             var text = File.Exists(iniPath) ? File.ReadAllText(iniPath) : "";
 
-            // 兼容不同版本 OptiScaler 的 FSR 后端名：稳定版 INI 注释列的是 fsr31，新版/nightly 用 ffx
-            var fsrBackendToken = text.Contains("fsr31", StringComparison.OrdinalIgnoreCase) ? "fsr31" : "ffx";
-            var upscaler = Blank(menu.Upscaler);
-            var isFsr4 = upscaler.Equals("fsr4", StringComparison.OrdinalIgnoreCase);
-            var isFsr = isFsr4 || upscaler.Equals("ffx", StringComparison.OrdinalIgnoreCase)
-                        || upscaler.Equals("fsr31", StringComparison.OrdinalIgnoreCase);
-            text = SetIniValue(text, "Upscalers", "Dx12Upscaler", isFsr ? fsrBackendToken : upscaler);
-            text = SetIniValue(text, "FSR", "UpscalerIndex", isFsr4 ? "0" : "auto");
-            text = SetIniValue(text, "FSR", "Fsr4Preset", Blank(menu.Fsr4Preset));
-            if (isFsr4)
-            {
-                var v = (fsr4Variant ?? "int8").Trim().ToLowerInvariant();
-                text = SetIniValue(text, "FSR", "Fsr4ForceModel", v == "fp8" ? "1" : "2");
-            }
+            text = OptiScalerService.ApplyFsr4IniSettings(
+                text,
+                menu.Upscaler,
+                menu.Fsr4Preset,
+                fsr4Variant,
+                fsr4VersionTag,
+                enableFsr4Capability);
 
             text = SetIniValue(text, "FrameGen", "Enabled", menu.FrameGenEnabled ? "true" : "false");
             text = SetIniValue(text, "FrameGen", "FGInput", Blank(menu.FgInput));
@@ -782,10 +917,8 @@ internal static class GameLibraryOptiService
 
     public static bool HasFsr4FilesInDir(string gameDir)
     {
-        if (string.IsNullOrWhiteSpace(gameDir) || !Directory.Exists(gameDir)) return false;
-        return File.Exists(Path.Combine(gameDir, "amdxcffx64.dll"))
-               || File.Exists(Path.Combine(gameDir, "amd_fidelityfx_upscaler_dx12.dll"))
-               || File.Exists(Path.Combine(gameDir, "OptiScaler", "amd_fidelityfx_upscaler_dx12.dll"));
+        var (hasExtra, hasBuiltIn, _) = OptiScalerService.CheckFsr4SupportInDir(gameDir);
+        return hasExtra || hasBuiltIn;
     }
 
     // ---- INI 辅助 ----

@@ -17,13 +17,14 @@ internal static class CpuPowerAutoApply
             try
             {
                 if (ReadLogonTarget() is null) return;
-                using var backend = new CpuPowerBackend();
+                using var backend = new CpuPowerBackend(oneShot: true);
                 var state = backend.Read();
                 if (state.Supported && state.Limits.Length > 0)
                 {
                     // 初始化驱动可能耗时，写入前重新确认主程序没有关闭接管。
                     if (ReadLogonTarget() is not { } target) return;
-                    var targets = BuildTargets(state, target.Pl1, target.Pl2, target.Fppt);
+                    // 登录首次写回强制写入（即使 MSR 已匹配，也要确保 EC / ShiftMode 一并同步）
+                    var targets = BuildTargets(state, target.Pl1, target.Pl2, target.Fppt, forceAll: true);
                     ApplyAll(targets, state.Limits.Select(l => l.Watts).ToArray(), (index, watts) =>
                         ReadLogonTarget() is null
                             ? new CpuPowerService.Result(false, "自动接管已关闭，取消后续写入")
@@ -67,7 +68,8 @@ internal static class CpuPowerAutoApply
         {
             var state = CpuPowerService.Read();
             if (!state.Supported || state.Limits.Length == 0) return;
-            var targets = BuildTargets(state, settings.CpuPowerPl1, settings.CpuPowerPl2, settings.CpuPowerFppt);
+            // 睡眠唤醒或插拔电源后强制重放一次，避免 MSR 未变但 EC/MMIO 已重置为默认 17W 时被跳过
+            var targets = BuildTargets(state, settings.CpuPowerPl1, settings.CpuPowerPl2, settings.CpuPowerFppt, forceAll: true);
             if (targets.Length == 0)
             {
                 DebugLog.Write($"[功耗] 无需写回：保存目标={settings.CpuPowerPl1}/{settings.CpuPowerPl2}/{settings.CpuPowerFppt}W，当前={string.Join("/", state.Limits.Select(l => l.Watts.ToString("0.##")))}W");
@@ -85,17 +87,20 @@ internal static class CpuPowerAutoApply
         if (state.Limits.Length == 0) return;
         var pl1 = (int)Math.Floor(state.Limits[0].Maximum);
         var pl2 = state.Limits.Length > 1 ? (int)Math.Floor(state.Limits[1].Maximum) : 0;
-        if (pl1 <= SettingsService.Current.CpuPowerOriginalPl1 && pl2 <= SettingsService.Current.CpuPowerOriginalPl2) return;
+        var fppt = state.Limits.Length > 2 ? (int)Math.Floor(state.Limits[2].Maximum) : 0;
+        var cur = SettingsService.Current;
+        if (pl1 <= cur.CpuPowerOriginalPl1 && pl2 <= cur.CpuPowerOriginalPl2 && fppt <= cur.CpuPowerOriginalFppt) return;
         SettingsService.Update(s =>
         {
             if (pl1 > s.CpuPowerOriginalPl1) s.CpuPowerOriginalPl1 = pl1;
             if (pl2 > s.CpuPowerOriginalPl2) s.CpuPowerOriginalPl2 = pl2;
+            if (fppt > s.CpuPowerOriginalFppt) s.CpuPowerOriginalFppt = fppt;
         });
     }
 
     /// <summary>按保存值算出要写的目标（夹在可写范围内，并保证 PL1 ≤ PL2 ≤ FPPT）。</summary>
-    private static (int Index, double Watts)[] BuildTargets(
-        CpuPowerService.State state, int pl1, int pl2, int fppt)
+    internal static (int Index, double Watts)[] BuildTargets(
+        CpuPowerService.State state, int pl1, int pl2, int fppt, bool forceAll = false)
     {
         var limits = state.Limits;
         if (pl1 <= 0 || limits.Length == 0) return [];
@@ -107,18 +112,20 @@ internal static class CpuPowerAutoApply
             values[2] = fppt > 0 ? Math.Clamp(fppt, limits[2].Minimum, limits[2].Maximum) : values[1];
         for (var i = 1; i < limits.Length; i++) values[i] = Math.Max(values[i], values[i - 1]);
         return Enumerable.Range(0, limits.Length)
-            .Where(i => limits[i].Writable && Math.Abs(values[i] - limits[i].Watts) > 0.05)
+            .Where(i => limits[i].Writable && (forceAll || Math.Abs(values[i] - limits[i].Watts) > 0.05))
             .Select(i => (i, values[i]))
             .ToArray();
     }
 
-    /// <summary>先抬高的项按索引从大到小写、再降低的项从小到大写，避免中间状态 PL1 &gt; PL2 被固件拒绝。</summary>
+    /// <summary>先抬高的项按索引从大到小写、再降低/持平的项按安全顺序写，避免中间状态 PL1 &gt; PL2 被固件拒绝。</summary>
     private static void ApplyAll(
         (int Index, double Watts)[] targets, double[] current, Func<int, double, CpuPowerService.Result> apply)
     {
         var raises = targets.Where(t => t.Watts > current[t.Index] + 0.05).OrderByDescending(t => t.Index).ToArray();
-        var lowers = targets.Where(t => t.Watts < current[t.Index] - 0.05).OrderBy(t => t.Index).ToArray();
-        foreach (var (index, watts) in raises.Concat(lowers))
+        var others = targets.Where(t => t.Watts <= current[t.Index] + 0.05).OrderByDescending(t => t.Index).ToArray();
+        var lowers = others.Where(t => t.Watts < current[t.Index] - 0.05).OrderBy(t => t.Index).ToArray();
+        var unchanged = others.Where(t => t.Watts >= current[t.Index] - 0.05).OrderByDescending(t => t.Index).ToArray();
+        foreach (var (index, watts) in raises.Concat(unchanged).Concat(lowers))
         {
             var result = apply(index, watts);
             DebugLog.Write($"[功耗] 写回 PL{index + 1} {watts:0.##}W：{result.Ok} {result.Message}");

@@ -71,7 +71,10 @@ internal static class CpuPowerService
             Make("PL2 / 短时", pl2, Math.Max(s.CpuPowerOriginalPl2, pl2))
         };
         if (s.CpuPowerFppt > 0)
-            limits.Add(Make("FPPT / 峰值", fppt, Math.Max(s.CpuPowerOriginalPl2, fppt)));
+        {
+            var fpptMax = Math.Max(Math.Max(s.CpuPowerOriginalFppt, s.CpuPowerOriginalPl2), fppt);
+            limits.Add(Make("FPPT / 峰值", fppt, fpptMax));
+        }
         return new State(true, true, "已按保存值自动接管（调节时会再授权一次）", limits.ToArray());
     }
 
@@ -163,12 +166,14 @@ internal static class CpuPowerService
                 // 首次成功接管后记住状态：之后每次启动自动恢复，不再要求点击启用
                 if (!SettingsService.Current.CpuPowerTakeover)
                     SettingsService.Update(s => s.CpuPowerTakeover = true);
+                // 每次成功连上硬件后都同步记录固件真实上限（包含 AMD FPPT），防止旧配置缺少原始上限
+                if (state.Limits.Length > 0 && state.Limits[0].Watts >= 1)
+                    CpuPowerAutoApply.RememberOriginals(state);
                 // 只开了开关、还没拖过滑块时也要把当前限制存成目标，
                 // 否则重启后 Settings 里 Pl1=0，会被当成“未接管”又提示点击启用
                 if (SettingsService.Current.CpuPowerPl1 <= 0 && state.Limits.Length > 0
                     && state.Limits[0].Watts >= 1)
                 {
-                    CpuPowerAutoApply.RememberOriginals(state);
                     var pl1 = (int)Math.Round(state.Limits[0].Watts);
                     var pl2 = state.Limits.Length > 1 ? (int)Math.Round(state.Limits[1].Watts) : 0;
                     var fppt = state.Limits.Length > 2 ? (int)Math.Round(state.Limits[2].Watts) : 0;
@@ -448,6 +453,8 @@ internal static class CpuPowerService
             PipeOptions.Asynchronous, System.Security.Principal.TokenImpersonationLevel.Identification);
         Process? parent = null;
         CpuPowerBackend? backend = null;
+        var backendGate = new object();
+        System.Threading.Timer? driftTimer = null;
         StreamReader? reader = null;
         Stream? writer = null;
         Task? watch = null;
@@ -475,7 +482,16 @@ internal static class CpuPowerService
             using var focusAssist = ElevatedFocusAssist.StartServer(parentPid);
             reader = CreateReader(pipe);
             writer = pipe;
-            backend = new CpuPowerBackend(installAmdDriverIfMissing: true, cancellationToken: lifetime.Token);
+            backend = new CpuPowerBackend(installDriverIfMissing: true, cancellationToken: lifetime.Token, oneShot: false);
+            // 轻量漂移巡检：若 EC / 原厂软件 / Intel DTT 在后台重置功耗墙，每 15 秒校验并维持一次。
+            driftTimer = new System.Threading.Timer(_ =>
+            {
+                if (lifetime.IsCancellationRequested) return;
+                if (!Monitor.TryEnter(backendGate)) return;
+                try { backend?.ReassertIfDrifted(); }
+                catch { }
+                finally { Monitor.Exit(backendGate); }
+            }, null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
             while (!lifetime.IsCancellationRequested)
             {
                 // Idle sessions stay connected; once a line starts it must complete within eight seconds.
@@ -489,12 +505,14 @@ internal static class CpuPowerService
                     switch (request.Command)
                     {
                         case "read":
-                            response = new(backend.Read(), new(true, "已读取 CPU 功耗"));
+                            lock (backendGate)
+                                response = new(backend.Read(), new(true, "已读取 CPU 功耗"));
                             break;
                         case "set":
                             if (request.Index < 0 || !double.IsFinite(request.Watts))
                                 throw new ArgumentException("功耗索引或瓦数无效");
-                            response = new(null, backend.Apply(request.Index, request.Watts));
+                            lock (backendGate)
+                                response = new(null, backend.Apply(request.Index, request.Watts));
                             break;
                         case "task":
                             response = new(null, InstallLogonTask());
@@ -509,7 +527,9 @@ internal static class CpuPowerService
                             response = new(null, new(true, "已保留功耗设置"));
                             break;
                         case "restore":
-                            var restoreResult = backend.Restore();
+                            Result restoreResult;
+                            lock (backendGate)
+                                restoreResult = backend.Restore();
                             if (restoreResult.Ok)
                             {
                                 restoreRequested = true;
@@ -535,24 +555,29 @@ internal static class CpuPowerService
         }
         finally
         {
+            driftTimer?.Dispose();
             Result restored = new(false, "CPU 功耗后端未初始化");
-            if (backend is not null)
+            lock (backendGate)
             {
-                if (keepOnExit)
+                if (backend is not null)
                 {
-                    restored = new(true, "已保留功耗设置");
-                    try { backend.Dispose(); }
-                    catch (Exception ex) { restored = new(false, "释放后端失败：" + ErrorMessage(ex)); }
-                }
-                else
-                {
-                    try { restored = backend.Restore(); }
-                    catch (Exception ex) { restored = new(false, "恢复 CPU 功耗失败：" + ErrorMessage(ex)); }
-                    finally
+                    if (keepOnExit)
                     {
+                        restored = new(true, "已保留功耗设置");
                         try { backend.Dispose(); }
-                        catch (Exception ex) { restored = new(false, restored.Message + "；释放后端失败：" + ErrorMessage(ex)); }
+                        catch (Exception ex) { restored = new(false, "释放后端失败：" + ErrorMessage(ex)); }
                     }
+                    else
+                    {
+                        try { restored = backend.Restore(); }
+                        catch (Exception ex) { restored = new(false, "恢复 CPU 功耗失败：" + ErrorMessage(ex)); }
+                        finally
+                        {
+                            try { backend.Dispose(); }
+                            catch (Exception ex) { restored = new(false, restored.Message + "；释放后端失败：" + ErrorMessage(ex)); }
+                        }
+                    }
+                    backend = null;
                 }
             }
             if (restoreRequested && writer is not null && pipe.IsConnected)

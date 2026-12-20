@@ -99,10 +99,8 @@ public sealed partial class MainPage
         var (edit, home) = GetBoardLegend();
         var rows = _moving ? edit : home;
         var items = rows.Where(row => row.Key is not ("B" or "L3") && row.Text != "无").ToList();
-        if (!_moving && _inDrawer && !_drawerEditing)
-            items.Add(new("X", "添加到抽屉"));
 
-        var back = _inDrawer ? (_drawerEditing ? "完成" : _drawerExpanded ? "回手牌" : "关闭抽屉")
+        var back = _inDrawer ? (_drawerEditing ? "完成" : _drawerExpanded ? "返回" : "关闭")
             : _moving ? "退出编辑" : null;
         if (back is not null) items.Add(new("B", back));
 

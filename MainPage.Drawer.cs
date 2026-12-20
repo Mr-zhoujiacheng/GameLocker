@@ -26,9 +26,17 @@ public sealed partial class MainPage
     private const double DrawerFanTilt = FanCardStyle.Tilt;
     private const double DrawerFanEdgeDrop = FanCardStyle.EdgeDrop;
     private const double DrawerFanLift = 60;
-    private const double DrawerFanHotScale = FanCardStyle.HotScale;
     private const double DrawerFanRestTop = DrawerFanHeight - FanCardStyle.ExposedHeight;
+    private const double DrawerFanHotScale = FanCardStyle.HotScale;
     private const double DrawerCardHeight = FanCardStyle.Height;
+
+    // 随窗口宽度/高度自适应缩放后的实时扇形几何参数（侧边栏窄窗自动缩小）
+    private double _drawerFanScale = 1.0;
+    private double _drawerFanHeight = DrawerFanHeight;
+    private double _drawerFanRestTop = DrawerFanRestTop;
+    private double _drawerFanLift = DrawerFanLift;
+    private double _drawerFanEdgeDrop = DrawerFanEdgeDrop;
+    private double _drawerCardHeight = DrawerCardHeight;
 
     /// <summary>抽屉模态浮层是否打开（true = 正在手牌层或大卡展开层）</summary>
     private bool _inDrawer;
@@ -136,6 +144,8 @@ public sealed partial class MainPage
     private int _drawerFanHover = -1;
     private bool _drawerGamepadFocus;
     private bool _fanEntrancePending;
+    private long _fanEntranceUntil;
+    private double _lastFanAvailWidth;
     private int _drawerLastHot = -1;
     private readonly Dictionary<(DependencyObject Target, string Property), double> _drawerFanGoals = [];
     private bool _drawerCardDragging;
@@ -247,8 +257,12 @@ public sealed partial class MainPage
         };
         DrawerFanCanvas.SizeChanged += (_, _) =>
         {
-            if (_inDrawer && !_drawerExpanded && !_drawerCardDragging && _drawerOwner is not null)
-                LayoutDrawerFan(_drawerOwner, entrance: false);
+            if (!_inDrawer || _drawerExpanded || _drawerCardDragging || _drawerOwner is null) return;
+            var curW = DrawerFanCanvas.ActualWidth;
+            if (curW <= 8) return;
+            // 刚播入场弹出动画时，若画布宽度与入场计算一致则不打断；只有窗口真的改变宽窄才重排
+            if (Environment.TickCount64 < _fanEntranceUntil && Math.Abs(curW - _lastFanAvailWidth) <= 2) return;
+            LayoutDrawerFan(_drawerOwner, entrance: false);
         };
         DrawerFanCanvas.PointerWheelChanged += (_, e) =>
         {
@@ -303,7 +317,9 @@ public sealed partial class MainPage
     }
 
     /// <summary>按窗口形态设定底边微露条宽度、手牌区宽度与居中竖向大卡尺寸</summary>
-    public void ApplyDrawerWidth()
+    public void ApplyDrawerWidth() => ApplyDrawerWidth(relayout: true);
+
+    private void ApplyDrawerWidth(bool relayout)
     {
         var root = (FrameworkElement)Content;
         var w = root.ActualWidth;
@@ -323,8 +339,9 @@ public sealed partial class MainPage
         DrawerContentScroll.MaxHeight = Math.Max(200, cardMaxH - 84);
 
         var cardW = Math.Clamp(Math.Round(cardMinH * 0.70), 320, 396);
+        var sheetMargin = w < 460 ? 28 : 44;
         DrawerSheet.HorizontalAlignment = HorizontalAlignment.Center;
-        DrawerSheet.Width = Math.Min(cardW, Math.Max(260, w - 44));
+        DrawerSheet.Width = Math.Min(cardW, Math.Max(240, w - sheetMargin));
 
         if (App.Main?.IsWideOverlay == true)
         {
@@ -337,7 +354,7 @@ public sealed partial class MainPage
             DrawerFanStage.Width = double.NaN;
         }
 
-        if (_inDrawer && _drawerOwner is not null)
+        if (relayout && _inDrawer && _drawerOwner is not null)
         {
             if (_drawerExpanded)
             {
@@ -352,7 +369,7 @@ public sealed partial class MainPage
     }
 
     /// <summary>同步底边微露条、手牌与居中大卡的 10 主题视觉</summary>
-    private void ApplyDrawerTheme()
+    private void ApplyDrawerTheme(bool relayoutFan = true)
     {
         UpdateDrawerPeekVisual();
         // card:false 仅同步深浅主题与字体，主题装饰框由 DrawerSheetThemeChrome 精细控制
@@ -360,7 +377,7 @@ public sealed partial class MainPage
         ApplyDrawerSheetSurface();
         UpdateDrawerManageVisuals();
         UpdateHomePageNavigationPlacement();
-        if (_inDrawer && !_drawerExpanded && _drawerOwner is not null && !_drawerCardDragging)
+        if (relayoutFan && _inDrawer && !_drawerExpanded && _drawerOwner is not null && !_drawerCardDragging)
             LayoutDrawerFan(_drawerOwner, entrance: false);
     }
 
@@ -506,7 +523,7 @@ public sealed partial class MainPage
         }
 
         DrawerOverlay.Visibility = Visibility.Visible;
-        ApplyDrawerWidth();
+        ApplyDrawerWidth(relayout: false);
         UpdateDrawerManageVisuals();
 
         if (_drawerExpanded)
@@ -588,11 +605,11 @@ public sealed partial class MainPage
         _fanEntrancePending = true;
 
         HideHomeGamepadHelp();
+        ApplyDrawerTheme(relayoutFan: false);
         RenderDrawerPanel();
-        ApplyDrawerTheme();
         UpdateSelection(scrollToSelection: false);
         AnimateDrawerMaskIn();
-        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
+        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
     }
 
     /// <summary>关闭整个抽屉模态层，直接回到主页</summary>
@@ -650,7 +667,7 @@ public sealed partial class MainPage
         }
         else
         {
-            var slide = new DoubleAnimation { To = DrawerFanHeight + 24, Duration = TimeSpan.FromMilliseconds(160), EasingFunction = ease };
+            var slide = new DoubleAnimation { To = _drawerFanHeight + 24, Duration = TimeSpan.FromMilliseconds(160), EasingFunction = ease };
             Storyboard.SetTarget(slide, DrawerFanSlide);
             Storyboard.SetTargetProperty(slide, "Y");
             sb.Children.Add(slide);
@@ -714,7 +731,7 @@ public sealed partial class MainPage
             return;
         }
 
-        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
+        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
 
         var version = ++_drawerAnimVersion;
         void ShowCenteredSheet()
@@ -757,18 +774,18 @@ public sealed partial class MainPage
                     AddAnim(s, "ScaleX", 1.24, drawMs, pickEase);
                     AddAnim(s, "ScaleY", 1.24, drawMs, pickEase);
                     AddAnim(r, "Angle", 0, drawMs, pickEase);
-                    AddAnim(m, "Y", m.Y - 68, drawMs, pickEase);
+                    AddAnim(m, "Y", m.Y - Math.Round(68 * _drawerFanScale), drawMs, pickEase);
                     AddAnim(card, "Opacity", 0.15, drawMs, pickEase);
                 }
                 else
                 {
-                    AddAnim(m, "Y", m.Y + 46, drawMs, fadeEase);
+                    AddAnim(m, "Y", m.Y + Math.Round(46 * _drawerFanScale), drawMs, fadeEase);
                     AddAnim(card, "Opacity", 0, drawMs, fadeEase);
                 }
             }
             if (_drawerAddCard is { } add && add.RenderTransform is TransformGroup { Children: [_, _, TranslateTransform addMove] })
             {
-                AddAnim(addMove, "Y", addMove.Y + 46, drawMs, fadeEase);
+                AddAnim(addMove, "Y", addMove.Y + Math.Round(46 * _drawerFanScale), drawMs, fadeEase);
                 AddAnim(add, "Opacity", 0, drawMs, fadeEase);
             }
 
@@ -867,26 +884,39 @@ public sealed partial class MainPage
         if (drawers.Count == 0) return;
 
         var accent = DrawerColorSetting ?? TileStyle.AccentFor(item);
-        var rootW = ((FrameworkElement)Content).ActualWidth;
+        var rootEl = (FrameworkElement)Content;
+        var rootW = rootEl.ActualWidth;
+        var rootH = rootEl.ActualHeight;
         var avail = canvas.ActualWidth > 8
             ? canvas.ActualWidth
             : (!double.IsNaN(DrawerFanStage.Width) && DrawerFanStage.Width > 8
                 ? DrawerFanStage.Width
-                : Math.Max(320, rootW - 24));
+                : Math.Max(280, rootW - 16));
 
         var n = drawers.Count;
         var slots = n + 1; // 呼出态末尾带一张“+ 添加卡牌”，无需在牌堆上方堆额外控件
-        var cardW = FanCardStyle.CardWidth(avail);
-        var track = FanCardStyle.Arrange(avail, cardW, DrawerCardHeight, slots);
+        var scale = FanCardStyle.ScaleForViewport(avail, rootH, slots);
+        _drawerFanScale = scale;
+        _drawerCardHeight = Math.Round(DrawerCardHeight * scale);
+        _drawerFanLift = Math.Round(DrawerFanLift * scale);
+        _drawerFanEdgeDrop = Math.Round(DrawerFanEdgeDrop * scale);
+        var exposed = Math.Round(FanCardStyle.ExposedHeight * scale);
+        _drawerFanHeight = Math.Max(Math.Round(DrawerFanHeight * scale), exposed + _drawerFanLift + 36);
+        _drawerFanRestTop = _drawerFanHeight - exposed;
+        canvas.Height = _drawerFanHeight;
 
-        canvas.Clip = new RectangleGeometry { Rect = new Rect(0, 0, Math.Max(1, avail), DrawerFanHeight) };
+        _lastFanAvailWidth = avail;
+        var cardW = FanCardStyle.CardWidth(avail, scale);
+        var track = FanCardStyle.Arrange(avail, cardW, _drawerCardHeight, slots, scale);
+
+        canvas.Clip = new RectangleGeometry { Rect = new Rect(0, 0, Math.Max(1, avail), _drawerFanHeight) };
 
         for (var i = 0; i < n; i++)
         {
             var idx = i;
-            var card = BuildDrawerCard(drawers[i], idx, cardW, DrawerCardHeight, accent);
+            var card = BuildDrawerCard(drawers[i], idx, cardW, _drawerCardHeight, accent);
             Canvas.SetLeft(card, track.Left(idx));
-            Canvas.SetTop(card, DrawerFanRestTop + track.Drop(idx));
+            Canvas.SetTop(card, _drawerFanRestTop + track.Drop(idx, _drawerFanEdgeDrop));
             card.RenderTransformOrigin = new Point(0.5, 1);
             var group = new TransformGroup();
             group.Children.Add(new ScaleTransform());
@@ -898,9 +928,9 @@ public sealed partial class MainPage
             _drawerCards.Add(card);
         }
 
-        var addCard = BuildDrawerAddCard(cardW, DrawerCardHeight);
+        var addCard = BuildDrawerAddCard(cardW, _drawerCardHeight);
         Canvas.SetLeft(addCard, track.Left(n));
-        Canvas.SetTop(addCard, DrawerFanRestTop + track.Drop(n));
+        Canvas.SetTop(addCard, _drawerFanRestTop + track.Drop(n, _drawerFanEdgeDrop));
         addCard.RenderTransformOrigin = new Point(0.5, 1);
         var addGroup = new TransformGroup();
         addGroup.Children.Add(new ScaleTransform());
@@ -915,45 +945,29 @@ public sealed partial class MainPage
         _drawerLastHot = -1;
         if (entrance)
         {
+            _fanEntranceUntil = Environment.TickCount64 + 340 + slots * 24;
             foreach (var card in _drawerCards) SeedFanEntrance(card);
             if (_drawerAddCard is { } add) SeedFanEntrance(add);
-            ApplyDrawerFanState(animate: true);
-            AnimateFanIn();
+            ApplyDrawerFanState(animate: true, entrance: true);
         }
         else
         {
-            ApplyDrawerFanState(animate: false);
+            ApplyDrawerFanState(animate: false, entrance: false);
         }
     }
 
-    private static void SeedFanEntrance(Border card)
+    private void SeedFanEntrance(Border card)
     {
         if (card.RenderTransform is not TransformGroup { Children: [ScaleTransform scale, RotateTransform rotate, TranslateTransform move] })
             return;
-        scale.ScaleX = scale.ScaleY = 0.94;
+        scale.ScaleX = scale.ScaleY = 0.78;
         rotate.Angle = 0;
         move.X = 0;
-        move.Y = 34;
+        move.Y = Math.Round(_drawerFanHeight * 0.68 + 28);
+        card.Opacity = 0;
     }
 
-    private void AnimateFanIn()
-    {
-        var sb = new Storyboard();
-        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        void Add(Border card)
-        {
-            card.Opacity = 0;
-            var fade = new DoubleAnimation { To = 1, Duration = TimeSpan.FromMilliseconds(220), EasingFunction = ease };
-            Storyboard.SetTarget(fade, card);
-            Storyboard.SetTargetProperty(fade, "Opacity");
-            sb.Children.Add(fade);
-        }
-        foreach (var card in _drawerCards) Add(card);
-        if (_drawerAddCard is { } add) Add(add);
-        if (sb.Children.Count > 0) sb.Begin();
-    }
-
-    private void ApplyDrawerFanState(bool animate = true)
+    private void ApplyDrawerFanState(bool animate = true, bool entrance = false)
     {
         var n = _drawerCards.Count;
         if (n == 0) return;
@@ -967,27 +981,53 @@ public sealed partial class MainPage
 
         var sb = new Storyboard();
         var moveEase = new CubicEase { EasingMode = EasingMode.EaseOut };
-        var liftEase = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.28 };
+        var liftEase = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = entrance ? 0.34 : 0.26 };
 
-        void Anim(DependencyObject target, string property, double to, EasingFunctionBase ease)
+        void Anim(DependencyObject target, string property, double to, EasingFunctionBase ease, int delayMs = 0, int durationMs = 0)
         {
             var key = (target, property);
-            if (animate && _drawerFanGoals.TryGetValue(key, out var goal) && Math.Abs(goal - to) < 0.01) return;
+            if (animate && !entrance && _drawerFanGoals.TryGetValue(key, out var goal) && Math.Abs(goal - to) < 0.01) return;
             _drawerFanGoals[key] = to;
             if (!animate)
             {
                 SetFanValue(target, property, to);
                 return;
             }
+            var ms = durationMs > 0 ? durationMs : (entrance ? 270 : FanCardStyle.SelectionMilliseconds);
             var anim = new DoubleAnimation
             {
                 To = to,
-                Duration = TimeSpan.FromMilliseconds(FanCardStyle.SelectionMilliseconds),
+                BeginTime = delayMs > 0 ? TimeSpan.FromMilliseconds(delayMs) : TimeSpan.Zero,
+                Duration = TimeSpan.FromMilliseconds(ms),
                 EasingFunction = ease
             };
             Storyboard.SetTarget(anim, target);
             Storyboard.SetTargetProperty(anim, property);
             sb.Children.Add(anim);
+        }
+
+        void AnimOpacity(Border card, double to, int delayMs)
+        {
+            if (!animate)
+            {
+                card.Opacity = to;
+                return;
+            }
+            if (!entrance)
+            {
+                card.Opacity = to;
+                return;
+            }
+            var fade = new DoubleAnimation
+            {
+                To = to,
+                BeginTime = delayMs > 0 ? TimeSpan.FromMilliseconds(delayMs) : TimeSpan.Zero,
+                Duration = TimeSpan.FromMilliseconds(170),
+                EasingFunction = moveEase
+            };
+            Storyboard.SetTarget(fade, card);
+            Storyboard.SetTargetProperty(fade, "Opacity");
+            sb.Children.Add(fade);
         }
 
         var v = ResolveDrawerCardVisual();
@@ -1000,15 +1040,16 @@ public sealed partial class MainPage
             if (card.RenderTransform is not TransformGroup { Children: [ScaleTransform scale, RotateTransform rotate, TranslateTransform move] })
                 continue;
             var hot = i == hotIndex;
-            var restY = mid > 0 ? Math.Pow(Math.Abs(i - mid) / mid, 2) * DrawerFanEdgeDrop : 0;
-            var push = FanCardStyle.NeighborPush(i, hotIndex);
-            EasingFunctionBase ease = hot ? liftEase : moveEase;
-            Anim(scale, "ScaleX", hot ? DrawerFanHotScale : 1, ease);
-            Anim(scale, "ScaleY", hot ? DrawerFanHotScale : 1, ease);
-            Anim(rotate, "Angle", hot ? 0 : (i - mid) * DrawerFanTilt, moveEase);
-            Anim(move, "X", push, moveEase);
-            Anim(move, "Y", hot ? -DrawerFanLift - restY : 0, ease);
-            card.Opacity = 1;
+            var delay = entrance ? i * 24 : 0;
+            var restY = mid > 0 ? Math.Pow(Math.Abs(i - mid) / mid, 2) * _drawerFanEdgeDrop : 0;
+            var push = FanCardStyle.NeighborPush(i, hotIndex, _drawerFanScale);
+            EasingFunctionBase ease = (hot || entrance) ? liftEase : moveEase;
+            Anim(scale, "ScaleX", hot ? DrawerFanHotScale : 1, ease, delay);
+            Anim(scale, "ScaleY", hot ? DrawerFanHotScale : 1, ease, delay);
+            Anim(rotate, "Angle", hot ? 0 : (i - mid) * DrawerFanTilt, moveEase, delay);
+            Anim(move, "X", push, moveEase, delay);
+            Anim(move, "Y", hot ? -_drawerFanLift - restY : 0, ease, delay);
+            AnimOpacity(card, 1, delay);
             card.BorderThickness = new Thickness(hot ? 2.5 : (v.Theme == TileTheme.PopComic ? 2 : 1.5));
             card.BorderBrush = hot ? hotBorder : restBorder;
             Canvas.SetZIndex(card, hot ? 1000
@@ -1020,13 +1061,14 @@ public sealed partial class MainPage
             && add.RenderTransform is TransformGroup { Children: [ScaleTransform addScale, RotateTransform addRotate, TranslateTransform addMove] })
         {
             var hotAdd = _drawerAddCardHover || (_drawerGamepadFocus && _drawerFanHover < 0 && _inDrawer && !_drawerExpanded && _drawerIndex >= n);
-            var addRestY = mid > 0 ? Math.Pow(Math.Abs(n - mid) / mid, 2) * DrawerFanEdgeDrop : 0;
-            Anim(addScale, "ScaleX", hotAdd ? DrawerFanHotScale : 1, liftEase);
-            Anim(addScale, "ScaleY", hotAdd ? DrawerFanHotScale : 1, liftEase);
-            Anim(addRotate, "Angle", (n - mid) * DrawerFanTilt, moveEase);
-            Anim(addMove, "X", 0, moveEase);
-            Anim(addMove, "Y", hotAdd ? -DrawerFanLift - addRestY : 0, liftEase);
-            add.Opacity = hotAdd ? 1 : 0.88;
+            var delay = entrance ? n * 24 : 0;
+            var addRestY = mid > 0 ? Math.Pow(Math.Abs(n - mid) / mid, 2) * _drawerFanEdgeDrop : 0;
+            Anim(addScale, "ScaleX", hotAdd ? DrawerFanHotScale : 1, liftEase, delay);
+            Anim(addScale, "ScaleY", hotAdd ? DrawerFanHotScale : 1, liftEase, delay);
+            Anim(addRotate, "Angle", (n - mid) * DrawerFanTilt, moveEase, delay);
+            Anim(addMove, "X", 0, moveEase, delay);
+            Anim(addMove, "Y", hotAdd ? -_drawerFanLift - addRestY : 0, liftEase, delay);
+            AnimOpacity(add, hotAdd ? 1 : 0.88, delay);
             add.BorderBrush = hotAdd ? hotBorder : restBorder;
             Canvas.SetZIndex(add, hotAdd ? 1001 : (int)Math.Max(1, slots - Math.Ceiling(Math.Abs(n - mid))));
         }
@@ -1051,8 +1093,8 @@ public sealed partial class MainPage
     private int IndexAtFanPoint(Point p)
     {
         var minY = _drawerFanHover >= 0 || _drawerGamepadFocus
-            ? DrawerFanRestTop - DrawerFanLift - 12
-            : DrawerFanRestTop - 8;
+            ? _drawerFanRestTop - _drawerFanLift - 12
+            : _drawerFanRestTop - 8;
         if (p.Y < minY) return -1;
         return IndexAtFanX(p.X);
     }
@@ -1073,7 +1115,7 @@ public sealed partial class MainPage
             var dist = Math.Abs(x - center);
             if (dist < bestDist) { bestDist = dist; best = i; }
         }
-        return bestDist <= Math.Max(60, (_drawerCards.FirstOrDefault()?.Width ?? 200) * 0.48) ? best : -1;
+        return bestDist <= Math.Max(46, (_drawerCards.FirstOrDefault()?.Width ?? 200) * 0.52) ? best : -1;
     }
 
     private bool PointInAddCard(Point p)
@@ -1081,7 +1123,7 @@ public sealed partial class MainPage
         if (_drawerAddCard is not { } add) return false;
         var left = Canvas.GetLeft(add);
         var top = Canvas.GetTop(add);
-        return !double.IsNaN(left) && p.X >= left - 6 && p.X <= left + add.Width + 6 && p.Y >= top - DrawerFanLift;
+        return !double.IsNaN(left) && p.X >= left - 6 && p.X <= left + add.Width + 6 && p.Y >= top - _drawerFanLift;
     }
 
     private void SetDrawerFanHover(int idx)
@@ -1115,10 +1157,11 @@ public sealed partial class MainPage
             Tag = idx
         };
 
-        var compact = w < 130;
+        var compact = w < 140;
+        var ultraCompact = w < 112;
         var body = new Grid
         {
-            Padding = compact ? new Thickness(9, 10, 9, 9) : new Thickness(13, 12, 13, 11),
+            Padding = ultraCompact ? new Thickness(7, 8, 7, 7) : compact ? new Thickness(9, 10, 9, 9) : new Thickness(13, 12, 13, 11),
             IsHitTestVisible = false
         };
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -1132,18 +1175,18 @@ public sealed partial class MainPage
 
         var iconBadge = new Border
         {
-            Width = compact ? 18 : 22,
-            Height = compact ? 18 : 22,
+            Width = ultraCompact ? 16 : compact ? 18 : 22,
+            Height = ultraCompact ? 16 : compact ? 18 : 22,
             CornerRadius = new CornerRadius(v.BadgeRadius),
             Background = new SolidColorBrush(Color.FromArgb(v.IsLight ? (byte)0x22 : (byte)0x2C, v.Accent.R, v.Accent.G, v.Accent.B)),
             BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, v.Accent.R, v.Accent.G, v.Accent.B)),
             BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, compact ? 5 : 7, 0),
+            Margin = new Thickness(0, 0, ultraCompact ? 4 : compact ? 5 : 7, 0),
             Child = new FontIcon
             {
                 Glyph = "\uE8F1",
-                FontSize = compact ? 10 : 11.5,
+                FontSize = ultraCompact ? 9 : compact ? 10 : 11.5,
                 Foreground = accentBrush,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
@@ -1154,7 +1197,7 @@ public sealed partial class MainPage
         var name = new TextBlock
         {
             Text = string.IsNullOrWhiteSpace(page.Name) ? "未命名卡牌" : page.Name,
-            FontSize = compact ? 12.5 : 14.5,
+            FontSize = ultraCompact ? 11 : compact ? 12.5 : 14.5,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             FontFamily = v.HeadingFont,
             Foreground = ink,
@@ -1193,20 +1236,21 @@ public sealed partial class MainPage
         var divider = new Border
         {
             Height = 1,
-            Margin = new Thickness(0, 7, 0, 7),
+            Margin = ultraCompact ? new Thickness(0, 5, 0, 5) : new Thickness(0, 7, 0, 7),
             Background = BuildHorizontalFade(v.Edge, v.IsLight ? (byte)0x50 : (byte)0x48)
         };
         Grid.SetRow(divider, 1);
         body.Children.Add(divider);
 
-        var preview = new StackPanel { Spacing = 2.5 };
+        var maxPreview = ultraCompact ? 2 : compact ? 3 : 4;
+        var preview = new StackPanel { Spacing = ultraCompact ? 1.5 : 2.5 };
         var previewIndex = 0;
-        foreach (var sub in page.Items.Take(4))
+        foreach (var sub in page.Items.Take(maxPreview))
         {
             preview.Children.Add(new TextBlock
             {
                 Text = "· " + (string.IsNullOrWhiteSpace(sub.Name) ? "未命名" : sub.Name),
-                FontSize = compact ? 10 : 11.5,
+                FontSize = ultraCompact ? 9.5 : compact ? 10 : 11.5,
                 FontFamily = v.BodyFont,
                 Opacity = Math.Max(0.28, 0.88 - previewIndex * 0.19),
                 Foreground = ink,
@@ -1217,17 +1261,17 @@ public sealed partial class MainPage
         if (page.Items.Count == 0)
             preview.Children.Add(new TextBlock
             {
-                Text = "空卡牌 · 点击展开",
-                FontSize = compact ? 9.5 : 11,
+                Text = ultraCompact ? "空卡牌" : "空卡牌 · 点击展开",
+                FontSize = ultraCompact ? 9 : compact ? 9.5 : 11,
                 FontFamily = v.BodyFont,
                 Opacity = 0.62,
                 Foreground = ink
             });
-        else if (page.Items.Count > 4)
+        else if (page.Items.Count > maxPreview)
             preview.Children.Add(new TextBlock
             {
                 Text = $"等 {page.Items.Count} 项…",
-                FontSize = 10.5,
+                FontSize = ultraCompact ? 9 : 10.5,
                 FontFamily = v.BodyFont,
                 Opacity = 0.42,
                 Foreground = ink
@@ -1256,12 +1300,12 @@ public sealed partial class MainPage
         var watermark = new FontIcon
         {
             Glyph = "\uE8F1",
-            FontSize = 46,
+            FontSize = Math.Max(26, Math.Round(46 * _drawerFanScale)),
             Opacity = v.IsLight ? 0.08 : 0.07,
             Foreground = v.IsLight ? accentBrush : ink,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 38, 10, 0),
+            Margin = new Thickness(0, Math.Round(34 * _drawerFanScale), 8, 0),
             IsHitTestVisible = false
         };
 
@@ -1404,19 +1448,21 @@ public sealed partial class MainPage
         var v = ResolveDrawerCardVisual();
         var ink = new SolidColorBrush(v.Ink);
         var accent = new SolidColorBrush(v.Accent);
+        var compactAdd = w < 130;
+        var addIconBox = compactAdd ? 28 : 36;
         var stack = new StackPanel
         {
             Orientation = Orientation.Vertical,
-            Spacing = 8,
+            Spacing = compactAdd ? 5 : 8,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 26, 0, 0),
+            Margin = new Thickness(0, Math.Round(24 * _drawerFanScale), 0, 0),
             IsHitTestVisible = false
         };
         stack.Children.Add(new Border
         {
-            Width = 36,
-            Height = 36,
+            Width = addIconBox,
+            Height = addIconBox,
             CornerRadius = new CornerRadius(Math.Max(0, v.BadgeRadius + 2)),
             Background = new SolidColorBrush(Color.FromArgb(v.IsLight ? (byte)0x20 : (byte)0x28, v.Accent.R, v.Accent.G, v.Accent.B)),
             BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, v.Accent.R, v.Accent.G, v.Accent.B)),
@@ -1425,7 +1471,7 @@ public sealed partial class MainPage
             Child = new FontIcon
             {
                 Glyph = "\uE710",
-                FontSize = 17,
+                FontSize = compactAdd ? 14 : 17,
                 Foreground = accent,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
@@ -1433,8 +1479,8 @@ public sealed partial class MainPage
         });
         stack.Children.Add(new TextBlock
         {
-            Text = "添加卡牌",
-            FontSize = 12,
+            Text = compactAdd ? "添加" : "添加卡牌",
+            FontSize = compactAdd ? 10.5 : 12,
             FontFamily = v.HeadingFont,
             Opacity = 0.82,
             Foreground = ink,
@@ -1490,7 +1536,7 @@ public sealed partial class MainPage
 
     // ==================== 阶段 2：展开大卡与管理 ====================
 
-    private void ToggleDrawerEditing()
+    private void ToggleDrawerEditing(bool fromBack = false)
     {
         if (!_inDrawer) return;
         _drawerEditing = !_drawerEditing;
@@ -1501,7 +1547,8 @@ public sealed partial class MainPage
             else if (_drawerFocusPos < 0 && _drawerInnerTiles.Count > 0) _drawerFocusPos = 0;
             UpdateDrawerSelection();
         }
-        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
+        if (SettingsService.Current.UiSoundEnabled)
+            UiSound.Play(fromBack || !_drawerEditing ? UiSoundKind.Back : UiSoundKind.Select);
     }
 
     private void UpdateDrawerManageVisuals()
@@ -1926,7 +1973,7 @@ public sealed partial class MainPage
             }
             if (buttons.HasFlag(GamepadButtons.B))
             {
-                if (_drawerEditing) ToggleDrawerEditing();
+                if (_drawerEditing) ToggleDrawerEditing(fromBack: true);
                 else CloseDrawer();
                 return true;
             }
@@ -2006,7 +2053,7 @@ public sealed partial class MainPage
 
         if (buttons.HasFlag(GamepadButtons.B))
         {
-            if (_drawerEditing) ToggleDrawerEditing();
+            if (_drawerEditing) ToggleDrawerEditing(fromBack: true);
             else BackToDrawerFan(fromGamepad: true);
             return true;
         }
@@ -2074,6 +2121,7 @@ public sealed partial class MainPage
             _drawerGamepadFocus = true;
             ApplyDrawerFanState();
         }
+        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
         ShowToast($"已新增「{owner.Drawers[_drawerIndex].Name}」");
     }
 
@@ -2109,6 +2157,7 @@ public sealed partial class MainPage
         RenderDrawerPanel();
         _drawerFocusPos = _drawerExpanded && _drawerInnerTiles.Count > 0 ? 0 : -1;
         UpdateSelection(scrollToSelection: false);
+        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Back);
         ShowToast(string.IsNullOrWhiteSpace(name) ? "已删除卡牌" : $"已删除「{name}」");
     }
 
@@ -2299,7 +2348,8 @@ public sealed partial class MainPage
         UpdateSelectionHalo();
         SyncPerformanceFocus();
         UpdateDrawerPeekVisual();
-        if (_inDrawer && !_drawerExpanded) ApplyDrawerFanState();
+        if (_inDrawer && !_drawerExpanded && Environment.TickCount64 >= _fanEntranceUntil)
+            ApplyDrawerFanState();
         RefreshHomeHints(force: true);
     }
 

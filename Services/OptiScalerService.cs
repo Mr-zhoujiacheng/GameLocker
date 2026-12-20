@@ -378,12 +378,18 @@ public static class OptiScalerService
         }
     }
 
+    /// <summary>规范化 FSR4 变体名（fp8 / xmx / 默认 int8）</summary>
+    internal static string NormalizeFsr4Variant(string? raw)
+    {
+        var v = (raw ?? "").Trim().ToLowerInvariant();
+        return v is "fp8" or XmxVariant ? v : DefaultFsr4Variant;
+    }
+
     /// <summary>该组件的 FSR4 附加文件变体：画质提升=FSR4 时必注入，未选或旧配置的空值/auto 一律按 INT8</summary>
     internal static string Fsr4VariantOf(LaunchItem item)
     {
         if (!string.Equals(item.OptiDx12Upscaler, "fsr4", StringComparison.OrdinalIgnoreCase)) return "";
-        var v = (item.OptiFsr4Files ?? "").Trim().ToLowerInvariant();
-        return v is "fp8" or XmxVariant ? v : DefaultFsr4Variant;
+        return NormalizeFsr4Variant(item.OptiFsr4Files);
     }
 
     /// <summary>按配置取 FSR4 附加文件；画质提升不是 FSR4 时不需要，返回 null（不报错）</summary>
@@ -391,8 +397,15 @@ public static class OptiScalerService
     {
         var variant = Fsr4VariantOf(item);
         if (variant.Length == 0) return null;
-        Report($"正在准备 FSR4 文件（OptiScaler 官方包不含，需单独下载）…");
-        return await GetFsr4Async(variant, item.OptiFsr4VersionTag);
+        return await EnsureFsr4Async(variant, item.OptiFsr4VersionTag);
+    }
+
+    /// <summary>直接按变体和版本标签取 FSR4 附加文件（不依赖 Upscaler 当前值）</summary>
+    internal static async Task<string?> EnsureFsr4Async(string variant, string? versionTag)
+    {
+        var norm = NormalizeFsr4Variant(variant);
+        Report($"正在准备 FSR4 模型（{norm.ToUpperInvariant()}）…");
+        return await GetFsr4Async(norm, versionTag);
     }
 
     /// <summary>用户在确认弹窗里选择"注入"后调用：关闭游戏 → 注入 → 重新打开游戏（后台执行）</summary>
@@ -583,69 +596,80 @@ public static class OptiScalerService
         {
             var dir = string.IsNullOrEmpty(key) ? ChooseBackupDir() : FindBackupDir(key);
             if (dir is null) return "没有可还原的 OptiScaler 备份";
-            var manifestPath = Path.Combine(dir, "manifest.json");
-            if (!File.Exists(manifestPath)) return "备份缺少清单，无法还原";
-
-            var m = JsonSerializer.Deserialize<OptiBackupManifest>(File.ReadAllText(manifestPath));
-            if (m is null) return "备份清单损坏";
-
-            var removed = 0;
-            var createdDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var rel in m.Created)
-            {
-                try
-                {
-                    var p = Path.Combine(m.GameDir, rel);
-                    if (File.Exists(p)) { File.Delete(p); removed++; }
-                    var parent = Path.GetDirectoryName(p);
-                    if (!string.IsNullOrEmpty(parent)
-                        && !string.Equals(parent.TrimEnd('\\', '/'), m.GameDir.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
-                        createdDirs.Add(parent);
-                }
-                catch { /* 单个文件删不掉不影响其余 */ }
-            }
-            // 清理还原后留下的空子目录（如 v10 的 OptiScaler\），避免被误判为仍处于已注入状态
-            foreach (var sub in createdDirs.OrderByDescending(d => d.Length))
-            {
-                try
-                {
-                    var cur = sub;
-                    var rootNorm = m.GameDir.TrimEnd('\\', '/');
-                    while (!string.IsNullOrEmpty(cur)
-                           && cur.StartsWith(rootNorm, StringComparison.OrdinalIgnoreCase)
-                           && !string.Equals(cur.TrimEnd('\\', '/'), rootNorm, StringComparison.OrdinalIgnoreCase))
-                    {
-                        if (!Directory.Exists(cur) || Directory.EnumerateFileSystemEntries(cur).Any()) break;
-                        Directory.Delete(cur);
-                        cur = Path.GetDirectoryName(cur);
-                    }
-                }
-                catch { }
-            }
-            var restored = 0;
-            foreach (var rel in m.BackedUp)
-            {
-                try
-                {
-                    var bk = Path.Combine(dir, "files", rel);
-                    var p = Path.Combine(m.GameDir, rel);
-                    if (!File.Exists(bk)) continue;
-                    Directory.CreateDirectory(Path.GetDirectoryName(p)!);
-                    File.Copy(bk, p, true);
-                    restored++;
-                }
-                catch { /* 同上 */ }
-            }
-            try { Directory.Delete(dir, true); } catch { /* 备份目录删不掉无害 */ }
-
-            DebugLog.Write($"OptiScaler: 还原 {m.Game}（删除 {removed} 个注入文件，复原 {restored} 个原文件）");
-            return $"已还原 {m.Game} 的 OptiScaler 注入";
+            var (ok, game, error) = RestoreBackupInternal(dir, deleteBackupDir: true);
+            if (!ok) return error;
+            return $"已还原 {game} 的 OptiScaler 注入";
         }
         catch (Exception ex)
         {
             DebugLog.Write($"OptiScaler: 还原异常 {ex}");
             return "还原失败：" + ex.Message;
         }
+    }
+
+    /// <summary>内部还原实现：删除 manifest.Created 文件与空子目录，复原 manifest.BackedUp 原文件。</summary>
+    private static (bool Ok, string Game, string Error) RestoreBackupInternal(string dir, bool deleteBackupDir)
+    {
+        var manifestPath = Path.Combine(dir, "manifest.json");
+        if (!File.Exists(manifestPath)) return (false, "", "备份缺少清单，无法还原");
+
+        var m = JsonSerializer.Deserialize<OptiBackupManifest>(File.ReadAllText(manifestPath));
+        if (m is null) return (false, "", "备份清单损坏");
+
+        var removed = 0;
+        var createdDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var rel in m.Created)
+        {
+            try
+            {
+                var p = Path.Combine(m.GameDir, rel);
+                if (File.Exists(p)) { File.Delete(p); removed++; }
+                var parent = Path.GetDirectoryName(p);
+                if (!string.IsNullOrEmpty(parent)
+                    && !string.Equals(parent.TrimEnd('\\', '/'), m.GameDir.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+                    createdDirs.Add(parent);
+            }
+            catch { /* 单个文件删不掉不影响其余 */ }
+        }
+        // 清理还原后留下的空子目录（如 v10 的 OptiScaler\、D3D12_Optiscaler\），避免被误判为仍处于已注入状态
+        foreach (var sub in createdDirs.OrderByDescending(d => d.Length))
+        {
+            try
+            {
+                var cur = sub;
+                var rootNorm = m.GameDir.TrimEnd('\\', '/');
+                while (!string.IsNullOrEmpty(cur)
+                       && cur.StartsWith(rootNorm, StringComparison.OrdinalIgnoreCase)
+                       && !string.Equals(cur.TrimEnd('\\', '/'), rootNorm, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!Directory.Exists(cur) || Directory.EnumerateFileSystemEntries(cur).Any()) break;
+                    Directory.Delete(cur);
+                    cur = Path.GetDirectoryName(cur);
+                }
+            }
+            catch { }
+        }
+        var restored = 0;
+        foreach (var rel in m.BackedUp)
+        {
+            try
+            {
+                var bk = Path.Combine(dir, "files", rel);
+                var p = Path.Combine(m.GameDir, rel);
+                if (!File.Exists(bk)) continue;
+                Directory.CreateDirectory(Path.GetDirectoryName(p)!);
+                CopyWithRetry(bk, p);
+                restored++;
+            }
+            catch { /* 同上 */ }
+        }
+        if (deleteBackupDir)
+        {
+            try { Directory.Delete(dir, true); } catch { /* 备份目录删不掉无害 */ }
+        }
+
+        DebugLog.Write($"OptiScaler: 还原 {m.Game}（删除 {removed} 个注入文件，复原 {restored} 个原文件）");
+        return (true, m.Game, "");
     }
 
     /// <summary>是否有可还原的备份（供编辑页提示）</summary>
@@ -706,6 +730,13 @@ public static class OptiScalerService
     /// <summary>按游戏目录与可执行文件名匹配对应的 OptiScaler 备份（返回备份 key 与代理 DLL 名）</summary>
     internal static (string Key, string Proxy)? FindBackupForGame(string gameDir, string? exeName)
     {
+        var hit = GetBackupManifest(gameDir, exeName);
+        return hit is null ? null : (hit.Value.Key, hit.Value.Manifest.Proxy ?? "");
+    }
+
+    /// <summary>按游戏目录与可执行文件名读取完整的 OptiScaler 备份清单</summary>
+    internal static (string Key, OptiBackupManifest Manifest)? GetBackupManifest(string gameDir, string? exeName)
+    {
         if (string.IsNullOrWhiteSpace(gameDir) && string.IsNullOrWhiteSpace(exeName)) return null;
         try
         {
@@ -718,7 +749,7 @@ public static class OptiScalerService
                 {
                     var m = JsonSerializer.Deserialize<OptiBackupManifest>(File.ReadAllText(manifestPath));
                     if (m is not null && (normDir.Length == 0 || string.Equals(m.GameDir.TrimEnd('\\', '/'), normDir, StringComparison.OrdinalIgnoreCase)))
-                        return (key, m.Proxy ?? "");
+                        return (key, m);
                 }
             }
             if (normDir.Length > 0 && Directory.Exists(BackupDir))
@@ -731,7 +762,7 @@ public static class OptiScalerService
                     {
                         var m = JsonSerializer.Deserialize<OptiBackupManifest>(File.ReadAllText(manifestPath));
                         if (m is not null && string.Equals(m.GameDir.TrimEnd('\\', '/'), normDir, StringComparison.OrdinalIgnoreCase))
-                            return (Path.GetFileName(dir), m.Proxy ?? "");
+                            return (Path.GetFileName(dir), m);
                     }
                     catch { }
                 }
@@ -1028,25 +1059,39 @@ public static class OptiScalerService
     internal static async Task<string?> EnsurePackageAsync(LaunchItem item)
     {
         var channel = ChannelOf(item);
-        // 本地包渠道：显式选过包就用它，否则扫描"本地包文件夹"；失败直接报错，不回退联网下载
+        // 本地包渠道：支持多个本地包（OptiLocalPackage 或 OptiVersionTag 指定的包路径/文件名），
+        // 均为空时扫描"本地包文件夹"取最新包；失败直接报错，不回退联网下载
         if (channel == "local")
         {
-            if (!string.IsNullOrWhiteSpace(item.OptiLocalPackage))
+            var localSpec = !string.IsNullOrWhiteSpace(item.OptiLocalPackage)
+                ? item.OptiLocalPackage!.Trim()
+                : (!string.IsNullOrWhiteSpace(item.OptiVersionTag) ? item.OptiVersionTag.Trim() : null);
+
+            if (!string.IsNullOrWhiteSpace(localSpec))
             {
-                var localDir = await MaterializeLocalAsync(item.OptiLocalPackage!);
-                DebugLog.Write($"OptiScaler: 本地包 {item.OptiLocalPackage} → {localDir ?? "(不可用)"}");
+                var resolved = ResolveLocalPackageSpec(localSpec);
+                var localDir = resolved is not null ? await MaterializeLocalAsync(resolved) : null;
+                DebugLog.Write($"OptiScaler: 本地包 {localSpec} → {localDir ?? "(不可用)"}");
                 if (localDir is not null) return localDir;
-                Report("本地包不可用：请检查本地包文件夹里的包", true);
+                Report("选中的本地包不可用：请检查文件是否存在且包含 OptiScaler.dll", true);
                 return null;
             }
             var scanned = await FindPackageInLocalFolderAsync();
             DebugLog.Write($"OptiScaler: 本地包文件夹 {LocalPackageDir} → {scanned ?? "(没有可用包)"}");
             if (scanned is not null) return scanned;
-            Report("本地包文件夹里没有可用的包：请放入 zip / 7z / rar 或已解压目录", true);
+            Report("本地包文件夹里没有可用的包：请放入或导入 zip / 7z / rar 或已解压目录", true);
             return null;
         }
 
         return await GetPackageAsync(channel, item.OptiVersionTag);
+    }
+
+    private static string? ResolveLocalPackageSpec(string spec)
+    {
+        if (File.Exists(spec) || Directory.Exists(spec)) return spec;
+        var inLocal = Path.Combine(LocalPackageDir, spec);
+        if (File.Exists(inLocal) || Directory.Exists(inLocal)) return inLocal;
+        return null;
     }
 
     /// <summary>按渠道 + 版本标签取包（tag 为空=最新版）：已缓存直接用，否则从 GitHub 下载并解压。
@@ -1062,9 +1107,9 @@ public static class OptiScalerService
         };
         var tag = (versionTag ?? "").Trim();
 
-        if (channel == "stable" && tag == "v0.9.5"
-            && FindRootContaining(Path.Combine(rootBase, tag), ["OptiScaler.dll"]) is { } liveRoot)
-            return liveRoot;
+        // 任意已明确指定且本地已缓存的版本直接复用（无需联网即可在多个版本间秒切）
+        if (tag.Length > 0 && FindCachedTagRoot(rootBase, tag, ["OptiScaler.dll"]) is { } exactCached)
+            return exactCached;
 
         Report($"正在获取 {label} 版本信息…");
         // 中文版是每日构建，预览标记不固定（有时最新一条被标成 pre），
@@ -1074,12 +1119,12 @@ public static class OptiScalerService
             : await GetReleaseAsync(repo, tag);
         if (asset is null)
         {
-            if (channel == "stable" && tag == "v0.9.5")
+            if (tag.Length > 0)
             {
-                Report("未找到支持卡片实时切换的 v0.9.5 包，请检查网络后重试", true);
+                Report($"未找到 {label} {tag}（网络异常且本地未缓存该版本）", true);
                 return null;
             }
-            // 离线/接口失败兜底：已有缓存照样能用（旧版根目录或任一版本目录）
+            // 离线/接口失败兜底（仅"最新版"）：已有缓存照样能用（旧版根目录或任一版本目录）
             if (File.Exists(Path.Combine(rootBase, "OptiScaler.dll"))) return rootBase;
             if (LatestCachedRoot(rootBase, ["OptiScaler.dll"]) is { } cached)
             {
@@ -1139,6 +1184,27 @@ public static class OptiScalerService
         // 包可用了：记下这个渠道实际用的版本号，供版本下拉显示
         RememberChannelVersion(channel, asset.Tag);
         return root;
+    }
+
+    /// <summary>在缓存根目录下按 tag（兼容有无 v 前缀）查找已缓存的有效版本目录</summary>
+    private static string? FindCachedTagRoot(string baseDir, string tag, string[] markers)
+    {
+        var safe = SafeFolderName(tag);
+        if (FindRootContaining(Path.Combine(baseDir, safe), markers) is { } direct) return direct;
+        if (!Directory.Exists(baseDir)) return null;
+        var norm = safe.TrimStart('v', 'V');
+        try
+        {
+            foreach (var d in Directory.GetDirectories(baseDir))
+            {
+                var name = Path.GetFileName(d).TrimStart('v', 'V');
+                if (string.Equals(name, norm, StringComparison.OrdinalIgnoreCase)
+                    && FindRootContaining(d, markers) is { } hit)
+                    return hit;
+            }
+        }
+        catch { }
+        return null;
     }
 
     /// <summary>版本标签 → 可用作目录名的字符串（去掉非法字符）</summary>
@@ -1287,12 +1353,14 @@ public static class OptiScalerService
         }
     }
 
-    /// <summary>编辑页「具体版本」下拉项：首项"最新版"（空值）+ 该渠道可下载的 Release。
+    /// <summary>编辑页「具体版本」下拉项：首项"最新版"（空值）+ 该渠道可下载及本地已缓存的版本。
     /// 正式版渠道只列非预览 Release；测试版/中文版列全部（nightly 常被标成预览）；
-    /// 本地包渠道没有版本概念，返回空。</summary>
+    /// 本地包渠道列出 local 目录中的所有可用包（zip / 7z / rar / 已解压目录），支持多版本共存与切换。</summary>
     public static async Task<(string Value, string Label)[]> GetVersionOptionsAsync(string channel)
     {
-        if (channel.Equals("local", StringComparison.OrdinalIgnoreCase)) return [];
+        if (channel.Equals("local", StringComparison.OrdinalIgnoreCase))
+            return GetLocalPackageOptions();
+
         var (repo, baseDir) = channel.ToLowerInvariant() switch
         {
             "beta" => (BetaRepoApi, BetaPackageDir),
@@ -1310,6 +1378,17 @@ public static class OptiScalerService
             ChannelVersions.TryGetValue(channel.ToLowerInvariant(), out var legacyVer))
             downloaded.Add(legacyVer);
 
+        // 合并本地已缓存但未出现在线上列表里的版本（离线/限流/旧版本仍可自由切换）
+        var seenKeys = new HashSet<string>(
+            items.Select(i => SafeFolderName(i.Tag).TrimStart('v', 'V')),
+            StringComparer.OrdinalIgnoreCase);
+        foreach (var cached in downloaded.OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase))
+        {
+            var key = Path.GetFileName(cached).TrimStart('v', 'V');
+            if (key.Length == 0 || !seenKeys.Add(key)) continue;
+            items.Add((cached, $"{cached}（本地缓存）"));
+        }
+
         // "最新版（自动）"解析到的就是列表里第一个 Release，已下载同样是打勾
         var latestTag = items.Count > 0 ? items[0].Tag : "";
         return [
@@ -1318,15 +1397,157 @@ public static class OptiScalerService
         ];
     }
 
-    /// <summary>编辑页「FSR4 版本」下拉项：首项"最新版"（空值）+ 该变体仓库可下载的 Release</summary>
+    /// <summary>列出"本地包目录"中所有可用的 OptiScaler 包（支持多版本压缩包与解压目录并存）。
+    /// 返回项的 Value 为完整路径，Label 含包名、识别到的版本号/体积与就绪标记。</summary>
+    public static (string Value, string Label)[] GetLocalPackageOptions()
+    {
+        var result = new List<(string Value, string Label, DateTime Time)>();
+        try
+        {
+            Directory.CreateDirectory(LocalPackageDir);
+            if (IsNonEmptyFile(Path.Combine(LocalPackageDir, "OptiScaler.dll")))
+            {
+                var ver = DetectDllVersion(Path.Combine(LocalPackageDir, "OptiScaler.dll"));
+                var label = ver.Length > 0 ? $"本地包根目录（{ver}）  ✓" : "本地包根目录  ✓";
+                result.Add((LocalPackageDir, label, File.GetLastWriteTimeUtc(Path.Combine(LocalPackageDir, "OptiScaler.dll"))));
+            }
+
+            foreach (var dir in Directory.GetDirectories(LocalPackageDir))
+            {
+                var root = FindPackageRoot(dir);
+                if (root is null) continue;
+                var name = Path.GetFileName(dir);
+                var dll = Path.Combine(root, "OptiScaler.dll");
+                var ver = DetectDllVersion(dll);
+                var label = ver.Length > 0 && !name.Contains(ver.TrimStart('v', 'V'), StringComparison.OrdinalIgnoreCase)
+                    ? $"{name}（{ver}）  ✓"
+                    : $"{name}  ✓";
+                result.Add((dir, label, Directory.GetLastWriteTimeUtc(dir)));
+            }
+
+            foreach (var file in Directory.EnumerateFiles(LocalPackageDir))
+            {
+                var ext = Path.GetExtension(file).ToLowerInvariant();
+                if (ext is not (".zip" or ".7z" or ".rar")) continue;
+                var fi = new FileInfo(file);
+                var name = Path.GetFileName(file);
+                var cacheDir = LocalCacheDirForArchive(file);
+                var ready = cacheDir is not null && FindPackageRoot(cacheDir) is not null;
+                var mb = Math.Max(1, fi.Length / 1048576);
+                var label = $"{name} · {mb}MB{(ready ? "  ✓" : "")}";
+                result.Add((file, label, fi.LastWriteTimeUtc));
+            }
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write($"OptiScaler: 扫描本地包列表失败 {ex.Message}");
+        }
+
+        if (result.Count == 0) return [];
+        return [
+            .. result.OrderByDescending(x => x.Time).Select(x => (x.Value, x.Label))
+        ];
+    }
+
+    /// <summary>导入一个本地 OptiScaler 压缩包（.zip / .7z / .rar）到本地包目录并校验包含 OptiScaler.dll。</summary>
+    public static async Task<(bool Ok, string StoredPath, string Message)> ImportLocalPackageAsync(string sourcePath)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(sourcePath))
+                return (false, "", "未选择文件");
+            if (Directory.Exists(sourcePath))
+            {
+                if (FindPackageRoot(sourcePath) is null)
+                    return (false, "", "所选目录中未找到 OptiScaler.dll");
+                Directory.CreateDirectory(LocalPackageDir);
+                var folderName = SafeFolderName(Path.GetFileName(sourcePath.TrimEnd('\\', '/')));
+                var destDir = Path.Combine(LocalPackageDir, folderName);
+                if (!string.Equals(Path.GetFullPath(sourcePath).TrimEnd('\\'), Path.GetFullPath(destDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                    await Task.Run(() => CopyDirectoryRecursive(sourcePath, destDir));
+                return (true, destDir, $"已导入本地包：{folderName}");
+            }
+            if (!File.Exists(sourcePath))
+                return (false, "", "文件不存在");
+            var ext = Path.GetExtension(sourcePath).ToLowerInvariant();
+            if (ext is not (".zip" or ".7z" or ".rar"))
+                return (false, "", "仅支持 .zip / .7z / .rar 格式的 OptiScaler 包");
+
+            Directory.CreateDirectory(LocalPackageDir);
+            var fileName = Path.GetFileName(sourcePath);
+            var dest = Path.Combine(LocalPackageDir, fileName);
+            if (!string.Equals(Path.GetFullPath(sourcePath), Path.GetFullPath(dest), StringComparison.OrdinalIgnoreCase))
+                await Task.Run(() => File.Copy(sourcePath, dest, overwrite: true));
+
+            var extracted = await MaterializeLocalAsync(dest);
+            if (extracted is null)
+            {
+                try { if (!string.Equals(Path.GetFullPath(sourcePath), Path.GetFullPath(dest), StringComparison.OrdinalIgnoreCase)) File.Delete(dest); } catch { }
+                return (false, "", "压缩包解压失败或包内缺少 OptiScaler.dll");
+            }
+            var ver = DetectDllVersion(Path.Combine(extracted, "OptiScaler.dll"));
+            var verSuffix = ver.Length > 0 ? $"（{ver}）" : "";
+            return (true, dest, $"已导入本地包：{fileName}{verSuffix}");
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write($"OptiScaler: 导入本地包异常 {ex}");
+            return (false, "", "导入失败：" + ex.Message);
+        }
+    }
+
+    private static void CopyDirectoryRecursive(string srcDir, string destDir)
+    {
+        Directory.CreateDirectory(destDir);
+        foreach (var file in Directory.GetFiles(srcDir, "*", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(srcDir, file);
+            var dst = Path.Combine(destDir, rel);
+            Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
+            File.Copy(file, dst, overwrite: true);
+        }
+    }
+
+    /// <summary>读取 OptiScaler.dll 的短版本号（如 v0.9.5），读取失败返回空串</summary>
+    internal static string DetectDllVersion(string dllPath)
+    {
+        try
+        {
+            if (!File.Exists(dllPath)) return "";
+            var vi = FileVersionInfo.GetVersionInfo(dllPath);
+            var raw = !string.IsNullOrWhiteSpace(vi.ProductVersion) ? vi.ProductVersion.Trim() : (vi.FileVersion ?? "").Trim();
+            if (raw.Length == 0) return "";
+            var norm = raw.StartsWith('v') || raw.StartsWith('V') ? raw : "v" + raw;
+            var paren = norm.IndexOf('(');
+            return (paren > 0 ? norm[..paren] : norm).Trim();
+        }
+        catch { return ""; }
+    }
+
+    /// <summary>编辑页「FSR4 版本」下拉项：首项"最新版"（空值）+ 该变体仓库可下载及本地已缓存的 Release</summary>
     public static async Task<(string Value, string Label)[]> GetFsr4VersionOptionsAsync(string variant)
     {
         // XMX 是固定版本的专用模型包，不走社区仓库的版本列表
-        if (variant == XmxVariant) return [(XmxTag, "FSR4 OR DLSS4")];
+        if (variant == XmxVariant)
+        {
+            var xmxCached = FindRootContaining(Path.Combine(Fsr4Dir, XmxVariant, XmxTag), XmxFileNames) is not null;
+            return [(XmxTag, xmxCached ? "FSR4 OR DLSS4  ✓" : "FSR4 OR DLSS4")];
+        }
         if (!Fsr4Sources.TryGetValue(variant, out var src)) return [];
         var list = await GetReleasesAsync(src.Repo, variant);
         var items = list.Select(r => (r.Tag, r.Label)).ToList();
         var downloaded = DownloadedDirs(Path.Combine(Fsr4Dir, variant), Fsr4KnownNames);
+
+        var seenKeys = new HashSet<string>(
+            items.Select(i => SafeFolderName(i.Tag).TrimStart('v', 'V')),
+            StringComparer.OrdinalIgnoreCase);
+        foreach (var cached in downloaded.OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase))
+        {
+            var key = Path.GetFileName(cached).TrimStart('v', 'V');
+            if (key.Length == 0 || !seenKeys.Add(key)) continue;
+            items.Add((cached, $"{cached}（本地缓存）"));
+        }
+
         var latestTag = items.Count > 0 ? items[0].Tag : "";
         return [
             ("", TagLabel("最新版（自动）", latestTag, downloaded)),
@@ -1529,7 +1750,21 @@ public static class OptiScalerService
         catch { return null; }
     }
 
-    /// <summary>把本地包（目录 / zip / 7z / rar）物化成含 OptiScaler.dll 的目录；失败返回 null</summary>
+    /// <summary>为单个本地压缩包生成独立解压缓存目录（含文件名、体积与修改时间，多版本本地包互不覆盖）</summary>
+    private static string? LocalCacheDirForArchive(string archivePath)
+    {
+        try
+        {
+            if (!File.Exists(archivePath)) return null;
+            var fi = new FileInfo(archivePath);
+            var stem = SafeFolderName(Path.GetFileNameWithoutExtension(archivePath));
+            return Path.Combine(LocalExtractDir, $"{stem}_{fi.Length:X}_{fi.LastWriteTimeUtc.Ticks:X}");
+        }
+        catch { return null; }
+    }
+
+    /// <summary>把本地包（目录 / zip / 7z / rar）物化成含 OptiScaler.dll 的目录；失败返回 null。
+    /// 每个压缩包使用独立缓存子目录，多个本地版本切换时无需重复解压。</summary>
     private static async Task<string?> MaterializeLocalAsync(string path)
     {
         try
@@ -1544,8 +1779,10 @@ public static class OptiScalerService
 
             var ext = Path.GetExtension(path).ToLowerInvariant();
             if (ext is not (".zip" or ".7z" or ".rar")) return null;
-            Report("正在解压本地 OptiScaler 包…");
-            return await ExtractAsync(path, LocalExtractDir);
+            var destDir = LocalCacheDirForArchive(path) ?? LocalExtractDir;
+            if (FindPackageRoot(destDir) is { } cached) return cached;
+            Report($"正在解压本地包 {Path.GetFileName(path)}…");
+            return await ExtractAsync(path, destDir);
         }
         catch (Exception ex)
         {
@@ -1554,21 +1791,14 @@ public static class OptiScalerService
         }
     }
 
-    /// <summary>扫描"本地包文件夹"：优先已解压好的目录，其次取最新的 zip / 7z / rar 解压
-    /// （解压到独立目录，不删用户放的包）</summary>
+    /// <summary>扫描"本地包文件夹"：按最近修改时间取最新的有效包（目录或压缩包）</summary>
     private static async Task<string?> FindPackageInLocalFolderAsync()
     {
         try
         {
-            Directory.CreateDirectory(LocalPackageDir);
-            if (FindPackageRoot(LocalPackageDir) is { } dir) return dir;
-            var archive = Directory.EnumerateFiles(LocalPackageDir)
-                .Where(p => Path.GetExtension(p).ToLowerInvariant() is ".zip" or ".7z" or ".rar")
-                .OrderByDescending(File.GetLastWriteTimeUtc)
-                .FirstOrDefault();
-            if (archive is null) return null;
-            Report("正在解压本地包…");
-            return await ExtractAsync(archive, LocalExtractDir);
+            var options = GetLocalPackageOptions();
+            if (options.Length == 0) return null;
+            return await MaterializeLocalAsync(options[0].Value);
         }
         catch (Exception ex)
         {
@@ -1603,6 +1833,10 @@ public static class OptiScalerService
         if (!Fsr4Sources.TryGetValue(variant, out var src)) return null;
         var baseDir = Path.Combine(Fsr4Dir, variant);
         var tag = (versionTag ?? "").Trim();
+
+        // 指定版本本地已缓存时直接复用，无需联网
+        if (tag.Length > 0 && FindCachedTagRoot(baseDir, tag, Fsr4KnownNames) is { } exactCached)
+            return exactCached;
 
         Report($"正在获取 FSR4 {src.Label} 版本信息…");
         var asset = await GetReleaseAsync(src.Repo, tag, variant);
@@ -1862,7 +2096,7 @@ public static class OptiScalerService
         return null;
     }
 
-    /// <summary>OptiScaler 包内 FSR 模块所在的相对目录（0.9.4=根目录，v10=OptiScaler）；找不到返回空</summary>
+    /// <summary>OptiScaler 包内 FSR 模块所在的相对目录（0.9.4/0.9.5=根目录，v10=OptiScaler）；找不到返回空</summary>
     private static string Fsr4TargetSubDir(string pkgRoot)
     {
         var file = FindFileNamed(pkgRoot, "amd_fidelityfx_upscaler_dx12.dll");
@@ -1871,17 +2105,65 @@ public static class OptiScalerService
         return string.IsNullOrEmpty(rel) || rel == "." ? "" : rel;
     }
 
-    private sealed class OptiBackupManifest
+    internal sealed class OptiBackupManifest
     {
         public string Game { get; set; } = "";
         public string GameDir { get; set; } = "";
         public string ExeName { get; set; } = "";
         public string Proxy { get; set; } = "";
         public DateTime Time { get; set; }
+        /// <summary>注入时使用的版本渠道（stable / beta / zh / local）</summary>
+        public string Channel { get; set; } = "";
+        /// <summary>注入时使用的具体版本标签（空=最新版）</summary>
+        public string VersionTag { get; set; } = "";
+        /// <summary>注入时使用的本地包路径（仅 local 渠道）</summary>
+        public string LocalPackage { get; set; } = "";
+        /// <summary>注入版本的可读标签（如 v0.9.5 / 本地包名）</summary>
+        public string PackageLabel { get; set; } = "";
+        /// <summary>已部署的 FSR4 附加模型变体（int8 / fp8 / xmx；空=未部署独立附加包）</summary>
+        public string Fsr4Variant { get; set; } = "";
+        /// <summary>已部署的 FSR4 附加模型版本标签</summary>
+        public string Fsr4VersionTag { get; set; } = "";
+        /// <summary>已部署的 FSR4 附加文件相对路径列表</summary>
+        public List<string> Fsr4Files { get; set; } = [];
         /// <summary>本次注入新建的文件（还原时删除）</summary>
         public List<string> Created { get; set; } = [];
         /// <summary>本次注入覆盖的原文件（还原时从备份复制回来）</summary>
         public List<string> BackedUp { get; set; } = [];
+    }
+
+    /// <summary>检查游戏目录中 FSR4 模型的部署状态（区分独立附加模型与 v0.9.5 内置多模型 FFX DLL）</summary>
+    internal static (bool HasExtraFsr4, bool HasBuiltInFsr4, string DeployedVariant) CheckFsr4SupportInDir(
+        string gameDir, OptiBackupManifest? manifest = null)
+    {
+        if (string.IsNullOrWhiteSpace(gameDir) || !Directory.Exists(gameDir))
+            return (false, false, "");
+
+        var hasAmdxc = IsNonEmptyFile(Path.Combine(gameDir, "amdxcffx64.dll"))
+                       || IsNonEmptyFile(Path.Combine(gameDir, "OptiScaler", "amdxcffx64.dll"));
+        var deployedVariant = (manifest?.Fsr4Variant ?? "").Trim().ToLowerInvariant();
+        var hasManifestFiles = deployedVariant.Length > 0
+                               && (manifest?.Fsr4Files?.Any(rel => IsNonEmptyFile(Path.Combine(gameDir, rel))) ?? false);
+        var hasExtra = hasAmdxc || hasManifestFiles;
+
+        var hasBuiltIn = false;
+        foreach (var rel in new[] { "amd_fidelityfx_upscaler_dx12.dll", Path.Combine("OptiScaler", "amd_fidelityfx_upscaler_dx12.dll") })
+        {
+            var full = Path.Combine(gameDir, rel);
+            if (!IsNonEmptyFile(full)) continue;
+            try
+            {
+                var vi = FileVersionInfo.GetVersionInfo(full);
+                if (vi.FileMajorPart >= 4 || vi.ProductMajorPart >= 4)
+                {
+                    hasBuiltIn = true;
+                    break;
+                }
+            }
+            catch { }
+        }
+
+        return (hasExtra, hasBuiltIn, hasExtra ? deployedVariant : "");
     }
 
     /// <summary>复制文件；刚结束的游戏/杀软可能仍短暂占用句柄，遇到占用时重试（最多约 10 秒）</summary>
@@ -1899,11 +2181,13 @@ public static class OptiScalerService
 
     /// <summary>
     /// 把包内文件复制到游戏目录（OptiScaler.dll 改名为代理 DLL）；fsr4Root 非空时再补入 FSR4 附加文件。
-    /// 覆盖前统一备份并写 manifest，可在编辑页一键还原。
+    /// 若该游戏目录已有本工具的注入备份，先干净还原旧版本（保留游戏原始文件且避免旧代理/旧子目录残留），
+    /// 再写入新版本并生成包含真实原文件的备份清单，支持多版本无损切换。
     /// </summary>
     internal static bool InjectFiles(
         string pkgRoot, string gameDir, string proxy, LaunchItem item, out string error,
-        string? fsr4Root = null, string? backupKey = null, string? gameName = null, bool liveUpscaler = false)
+        string? fsr4Root = null, string? backupKey = null, string? gameName = null,
+        bool liveUpscaler = false, string? fsr4VariantOverride = null, bool enableFsr4Capability = false)
     {
         error = "";
         try
@@ -1923,13 +2207,32 @@ public static class OptiScalerService
             var files = Directory.GetFiles(pkgRoot, "*", SearchOption.AllDirectories);
             if (files.Length == 0) { error = "OptiScaler 包为空"; return false; }
 
-            // 备份目录按游戏进程名归类；每次注入只保留最新一份（可还原）
             var key = Sanitize(string.IsNullOrEmpty(backupKey ?? TrainerService.LastExeName)
                 ? "game"
                 : (backupKey ?? TrainerService.LastExeName));
+
+            // 切换 OptiScaler 版本或重新注入前，先还原旧版注入文件，确保：
+            // 1) 游戏原版 DLL 不被旧版 OptiScaler 文件覆写掉备份；
+            // 2) 切换版本（如 v0.9.5 ↔ v10 / dxgi ↔ version）不留残留文件导致冲突。
+            if (GetBackupManifest(gameDir, key) is { } existing)
+            {
+                var existingDir = Path.Combine(BackupDir, existing.Key);
+                if (Directory.Exists(existingDir))
+                {
+                    DebugLog.Write($"OptiScaler: 检测到已有备份 {existing.Key}（{existing.Manifest.Proxy}），切换版本前先干净还原");
+                    RestoreBackupInternal(existingDir, deleteBackupDir: true);
+                }
+            }
+
             var bdir = Path.Combine(BackupDir, key);
             try { if (Directory.Exists(bdir)) Directory.Delete(bdir, true); } catch { /* 旧备份删不掉：随后会覆盖 */ }
             Directory.CreateDirectory(Path.Combine(bdir, "files"));
+
+            var channel = ChannelOf(item);
+            var dllVer = DetectDllVersion(original);
+            var pkgLabel = channel == "local"
+                ? Path.GetFileName((!string.IsNullOrWhiteSpace(item.OptiLocalPackage) ? item.OptiLocalPackage : item.OptiVersionTag) ?? pkgRoot)
+                : (!string.IsNullOrWhiteSpace(item.OptiVersionTag) ? item.OptiVersionTag : (dllVer.Length > 0 ? dllVer : "最新版"));
 
             var manifest = new OptiBackupManifest
             {
@@ -1937,8 +2240,14 @@ public static class OptiScalerService
                 GameDir = gameDir,
                 ExeName = key,
                 Proxy = proxy,
-                Time = DateTime.Now
+                Time = DateTime.Now,
+                Channel = channel,
+                VersionTag = item.OptiVersionTag ?? "",
+                LocalPackage = item.OptiLocalPackage ?? "",
+                PackageLabel = pkgLabel
             };
+
+            var handledRel = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var src in files)
             {
@@ -1951,35 +2260,128 @@ public static class OptiScalerService
                 var dest = Path.Combine(gameDir, destRel);
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
 
-                if (File.Exists(dest))
+                if (handledRel.Add(destRel))
                 {
-                    var bk = Path.Combine(bdir, "files", destRel);
-                    Directory.CreateDirectory(Path.GetDirectoryName(bk)!);
-                    CopyWithRetry(dest, bk);
-                    manifest.BackedUp.Add(destRel);
-                }
-                else
-                {
-                    manifest.Created.Add(destRel);
+                    if (File.Exists(dest))
+                    {
+                        var bk = Path.Combine(bdir, "files", destRel);
+                        Directory.CreateDirectory(Path.GetDirectoryName(bk)!);
+                        CopyWithRetry(dest, bk);
+                        manifest.BackedUp.Add(destRel);
+                    }
+                    else
+                    {
+                        manifest.Created.Add(destRel);
+                    }
                 }
                 CopyWithRetry(src.Equals(original, StringComparison.OrdinalIgnoreCase) ? proxySource : src, dest);
             }
 
-            // FSR4 附加文件：官方包不含，按已知文件名补进游戏根目录（游戏硬编码哪个名字就用哪个）。
-            // XMX 是 Intel 专用模型（单个文件），要覆盖到 OptiScaler 包内 FSR 模块所在目录
-            // （0.9.4 在游戏根目录、v10 在 OptiScaler\ 子目录）。
-            if (fsr4Root is not null)
+            // FSR4 附加文件：
+            // - amd_fidelityfx_* 覆盖到 OptiScaler 包内 FSR 模块所在目录（0.9.x 在根目录，v10 在 OptiScaler\ 子目录）；
+            // - amdxcffx64.dll 放在游戏根目录（供 OptiScaler 驱动挂钩加载）。
+            // 若该文件已在上面循环里备份/创建过，不重复覆盖原始备份。
+            var effectiveFsr4Variant = !string.IsNullOrWhiteSpace(fsr4VariantOverride)
+                ? NormalizeFsr4Variant(fsr4VariantOverride)
+                : Fsr4VariantOf(item);
+            if (fsr4Root is not null && effectiveFsr4Variant.Length > 0)
             {
-                var fsr4Variant = Fsr4VariantOf(item);
-                var names = fsr4Variant == XmxVariant ? XmxFileNames : Fsr4KnownNames;
-                var subDir = fsr4Variant == XmxVariant ? Fsr4TargetSubDir(pkgRoot) : "";
+                var names = effectiveFsr4Variant == XmxVariant ? XmxFileNames : Fsr4KnownNames;
+                var ffxSubDir = Fsr4TargetSubDir(pkgRoot);
+                var deployedFsr4 = new List<string>();
                 foreach (var name in names)
                 {
                     var src = FindFileNamed(fsr4Root, name);
                     if (src is null) continue;
-                    var rel = Path.Combine(subDir, name);
+                    var subDir = name.Equals("amdxcffx64.dll", StringComparison.OrdinalIgnoreCase) ? "" : ffxSubDir;
+                    var rel = subDir.Length > 0 ? Path.Combine(subDir, name) : name;
                     var dest = Path.Combine(gameDir, rel);
                     Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                    if (handledRel.Add(rel))
+                    {
+                        if (File.Exists(dest))
+                        {
+                            var bk = Path.Combine(bdir, "files", rel);
+                            Directory.CreateDirectory(Path.GetDirectoryName(bk)!);
+                            CopyWithRetry(dest, bk);
+                            manifest.BackedUp.Add(rel);
+                        }
+                        else
+                        {
+                            manifest.Created.Add(rel);
+                        }
+                    }
+                    CopyWithRetry(src, dest);
+                    deployedFsr4.Add(rel);
+                    DebugLog.Write($"OptiScaler: 补入 FSR4 文件 {rel}");
+                }
+                if (deployedFsr4.Count > 0)
+                {
+                    manifest.Fsr4Variant = effectiveFsr4Variant;
+                    manifest.Fsr4VersionTag = effectiveFsr4Variant == XmxVariant ? XmxTag : (item.OptiFsr4VersionTag ?? "");
+                    manifest.Fsr4Files = deployedFsr4;
+                }
+            }
+
+            // 写入 ini 关键项（Dx12Upscaler / FSR4 / 帧生成开关、输入输出、倍数），不改其余内容
+            var fsr4Ready = enableFsr4Capability || manifest.Fsr4Files.Count > 0
+                            || CheckFsr4SupportInDir(gameDir, manifest).HasBuiltInFsr4;
+            PatchIni(Path.Combine(gameDir, "OptiScaler.ini"), item, fsr4Ready);
+
+            File.WriteAllText(Path.Combine(bdir, "manifest.json"),
+                JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }));
+            DebugLog.Write($"OptiScaler: 注入 {manifest.Created.Count} 新文件 / {manifest.BackedUp.Count} 覆盖文件 → {gameDir}（{proxy} · {pkgLabel}）");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write($"OptiScaler: 注入文件异常 {ex}");
+            error = "注入失败：" + ex.Message;
+            return false;
+        }
+    }
+
+    /// <summary>向已注入 OptiScaler 的游戏目录独立部署/切换 FSR4 模型文件（不动代理 DLL，不破坏原有备份）</summary>
+    internal static bool DeployFsr4Files(
+        string gameDir, string fsr4Root, string fsr4Variant, string? fsr4VersionTag,
+        string? backupKey, out string error)
+    {
+        error = "";
+        try
+        {
+            if (string.IsNullOrWhiteSpace(gameDir) || !Directory.Exists(gameDir))
+            {
+                error = "游戏目录不存在";
+                return false;
+            }
+            var variant = NormalizeFsr4Variant(fsr4Variant);
+            var names = variant == XmxVariant ? XmxFileNames : Fsr4KnownNames;
+            var ffxSubDir = File.Exists(Path.Combine(gameDir, "OptiScaler", "amd_fidelityfx_upscaler_dx12.dll"))
+                ? "OptiScaler"
+                : "";
+
+            var existing = GetBackupManifest(gameDir, backupKey);
+            var bdir = existing is not null ? Path.Combine(BackupDir, existing.Value.Key) : null;
+            var manifest = existing?.Manifest;
+            var tracked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (manifest is not null)
+            {
+                foreach (var c in manifest.Created) tracked.Add(c);
+                foreach (var b in manifest.BackedUp) tracked.Add(b);
+            }
+
+            var deployed = new List<string>();
+            foreach (var name in names)
+            {
+                var src = FindFileNamed(fsr4Root, name);
+                if (src is null) continue;
+                var subDir = name.Equals("amdxcffx64.dll", StringComparison.OrdinalIgnoreCase) ? "" : ffxSubDir;
+                var rel = subDir.Length > 0 ? Path.Combine(subDir, name) : name;
+                var dest = Path.Combine(gameDir, rel);
+                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+
+                if (manifest is not null && bdir is not null && tracked.Add(rel))
+                {
                     if (File.Exists(dest))
                     {
                         var bk = Path.Combine(bdir, "files", rel);
@@ -1991,23 +2393,32 @@ public static class OptiScalerService
                     {
                         manifest.Created.Add(rel);
                     }
-                    CopyWithRetry(src, dest);
-                    DebugLog.Write($"OptiScaler: 补入 FSR4 文件 {rel}");
                 }
+                CopyWithRetry(src, dest);
+                deployed.Add(rel);
+                DebugLog.Write($"OptiScaler: 独立部署 FSR4 文件 {rel}");
             }
 
-            // 写入 ini 关键项（Dx12Upscaler / FSR4 / 帧生成开关、输入输出、倍数），不改其余内容
-            PatchIni(Path.Combine(gameDir, "OptiScaler.ini"), item);
+            if (deployed.Count == 0)
+            {
+                error = "FSR4 包中未找到可用的模型 DLL";
+                return false;
+            }
 
-            File.WriteAllText(Path.Combine(bdir, "manifest.json"),
-                JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }));
-            DebugLog.Write($"OptiScaler: 注入 {manifest.Created.Count} 新文件 / {manifest.BackedUp.Count} 覆盖文件 → {gameDir}（{proxy}）");
+            if (manifest is not null && bdir is not null)
+            {
+                manifest.Fsr4Variant = variant;
+                manifest.Fsr4VersionTag = variant == XmxVariant ? XmxTag : (fsr4VersionTag ?? "");
+                manifest.Fsr4Files = deployed;
+                File.WriteAllText(Path.Combine(bdir, "manifest.json"),
+                    JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }));
+            }
             return true;
         }
         catch (Exception ex)
         {
-            DebugLog.Write($"OptiScaler: 注入文件异常 {ex}");
-            error = "注入失败：" + ex.Message;
+            DebugLog.Write($"OptiScaler: 部署 FSR4 文件异常 {ex}");
+            error = "部署 FSR4 模型失败：" + ex.Message;
             return false;
         }
     }
@@ -2022,25 +2433,118 @@ public static class OptiScalerService
     }
 
     /// <summary>
-    /// 写入 OptiScaler.ini 关键项：[Upscalers] Dx12Upscaler、[FrameGen] Enabled/FGInput/FGOutput、
+    /// 统一写入 [Upscalers] Dx12Upscaler 与 [FSR] 的 FSR4 相关键（兼容 OptiScaler v0.9.x 与 v10/自定义分支）。
+    /// 关键修复：
+    /// 1) 兼容 fsr31（v0.9.x）与 ffx（v10）；
+    /// 2) 写入 OptiScaler v0.9.5 实际读取的 Fsr4Update=true 与 Fsr4ForceEnableInt8（0/1/2/3 或旧版 true/false），
+    ///    使 Intel（如 Claw 8 AI+ 258V）/ NVIDIA / RDNA2 / RDNA3 上均可正确启用并切换 FSR4；
+    /// 3) 仅在 ini 原本含 Fsr4ForceModel 时同步写入该键，不向 v0.9.5 注入无效键；
+    /// 4) 选择 FSR 3.1（ffx/fsr31）时写 UpscalerIndex=1，避免 Fsr4Update=true 时误切回 FSR4。
+    /// </summary>
+    internal static string ApplyFsr4IniSettings(
+        string text,
+        string? upscaler,
+        string? fsr4Preset,
+        string? fsr4Variant,
+        string? fsr4VersionTag = null,
+        bool enableFsr4Capability = false)
+    {
+        var fsrBackendToken = text.Contains("fsr31", StringComparison.OrdinalIgnoreCase) ? "fsr31" : "ffx";
+        var up = Blank(upscaler).Trim().ToLowerInvariant();
+        var isFsr4 = up == "fsr4";
+        var isFsr31 = up is "ffx" or "fsr31";
+
+        text = SetIniValue(text, "Upscalers", "Dx12Upscaler", (isFsr4 || isFsr31) ? fsrBackendToken : up);
+        text = SetIniValue(text, "FSR", "UpscalerIndex", isFsr4 ? "0" : isFsr31 ? "1" : "auto");
+        text = SetIniValue(text, "FSR", "Fsr4Preset", Blank(fsr4Preset));
+
+        if (isFsr4 || enableFsr4Capability)
+        {
+            var variant = NormalizeFsr4Variant(fsr4Variant);
+            var int8Mode = ComputeFsr4Int8Mode(variant, fsr4VersionTag);
+            text = SetIniValue(text, "FSR", "Fsr4Update", "true");
+
+            var int8UsesBool = Fsr4ForceEnableInt8UsesBool(text);
+            var int8Value = int8UsesBool
+                ? (int8Mode == "0" ? "false" : "true")
+                : int8Mode;
+            text = SetIniValue(text, "FSR", "Fsr4ForceEnableInt8", int8Value);
+
+            if (HasIniKey(text, "FSR", "Fsr4ForceModel"))
+                text = SetIniValue(text, "FSR", "Fsr4ForceModel", variant == "fp8" ? "1" : "2");
+        }
+
+        return text;
+    }
+
+    /// <summary>按 FSR4 变体与版本标签计算 OptiScaler v0.9.5 的 Fsr4ForceEnableInt8 取值：
+    /// 0=禁用(FP8/RDNA4)，1=Force INT8(通用/XMX/Intel/NVIDIA/RDNA3)，2=Force INT8 RDNA2(RX6000)，3=Force INT8 Lite。</summary>
+    internal static string ComputeFsr4Int8Mode(string variant, string? versionTag)
+    {
+        var v = NormalizeFsr4Variant(variant);
+        if (v == "fp8") return "0";
+        if (v == XmxVariant) return "1";
+        var tag = (versionTag ?? "").Trim();
+        if (tag.Contains("lite", StringComparison.OrdinalIgnoreCase)) return "3";
+        if (tag.Contains("rx6000", StringComparison.OrdinalIgnoreCase)
+            || tag.Contains("rdna2", StringComparison.OrdinalIgnoreCase))
+            return "2";
+        return "1";
+    }
+
+    /// <summary>检测 INI 中 Fsr4ForceEnableInt8 是否为早期布尔型定义（仅当注释明确写 true/false 且不含 0 - 3 枚举时返回 true）</summary>
+    private static bool Fsr4ForceEnableInt8UsesBool(string ini)
+    {
+        var idx = ini.IndexOf("Fsr4ForceEnableInt8", StringComparison.OrdinalIgnoreCase);
+        if (idx < 0) return false;
+        var start = Math.Max(0, idx - 260);
+        var window = ini[start..idx];
+        if (window.Contains("0 - 3", StringComparison.OrdinalIgnoreCase)
+            || window.Contains("0 = Disabled", StringComparison.OrdinalIgnoreCase)
+            || window.Contains("Force INT8", StringComparison.OrdinalIgnoreCase))
+            return false;
+        return window.Contains("true or false", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool HasIniKey(string ini, string section, string key)
+    {
+        var lines = ini.Replace("\r\n", "\n").Split('\n');
+        var inSection = false;
+        var header = $"[{section}]";
+        foreach (var raw in lines)
+        {
+            var t = raw.Trim();
+            if (t.Length == 0 || t[0] is ';' or '#') continue;
+            if (t.StartsWith('[') && t.EndsWith(']'))
+            {
+                inSection = t.Equals(header, StringComparison.OrdinalIgnoreCase);
+                continue;
+            }
+            if (!inSection) continue;
+            var eq = t.IndexOf('=');
+            if (eq > 0 && t[..eq].Trim().Equals(key, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// 写入 OptiScaler.ini 关键项：[Upscalers] Dx12Upscaler、[FSR] FSR4 参数、[FrameGen] Enabled/FGInput/FGOutput、
     /// [DLSSG]/[XeFG] InterpolationCount（帧生成倍数；文件不存在则跳过）。
     /// </summary>
-    private static void PatchIni(string iniPath, LaunchItem item)
+    private static void PatchIni(string iniPath, LaunchItem item, bool enableFsr4Capability = false)
     {
         try
         {
             if (!File.Exists(iniPath)) return;
             var text = File.ReadAllText(iniPath);
-            var dx12 = Blank(item.OptiDx12Upscaler);
-            // ini 里没有 fsr4 取值：FSR4 = ffx（FSR 2.3/3.1/4.x 后端）+ [FSR] UpscalerIndex=0（FSR 4.0.2）
-            var isFsr4 = dx12.Equals("fsr4", StringComparison.OrdinalIgnoreCase);
-            text = SetIniValue(text, "Upscalers", "Dx12Upscaler", isFsr4 ? "ffx" : dx12);
-            text = SetIniValue(text, "FSR", "UpscalerIndex", isFsr4 ? "0" : "auto");
-            text = SetIniValue(text, "FSR", "Fsr4Preset", Blank(item.OptiFsr4Preset));
-            // FSR4 模型：INT8/XMX=2 / FP8=1（画质提升=FSR4 时必注入，默认 INT8）
-            var fsr4Files = Fsr4VariantOf(item);
-            text = SetIniValue(text, "FSR", "Fsr4ForceModel",
-                fsr4Files is "int8" or XmxVariant ? "2" : fsr4Files == "fp8" ? "1" : "auto");
+            text = ApplyFsr4IniSettings(
+                text,
+                item.OptiDx12Upscaler,
+                item.OptiFsr4Preset,
+                item.OptiFsr4Files,
+                item.OptiFsr4VersionTag,
+                enableFsr4Capability);
             text = SetIniValue(text, "FrameGen", "Enabled", item.OptiFrameGen ? "true" : "false");
             text = SetIniValue(text, "FrameGen", "FGInput", Blank(item.OptiFgInput));
             text = SetIniValue(text, "FrameGen", "FGOutput", Blank(item.OptiFgOutput));
@@ -2050,7 +2554,7 @@ public static class OptiScalerService
             text = SetIniValue(text, "DLSSG", "InterpolationCount", mult);
             text = SetIniValue(text, "XeFG", "InterpolationCount",
                 int.TryParse(mult, out var n) && n > 3 ? "3" : mult);
-            File.WriteAllText(iniPath, text);
+            File.WriteAllText(iniPath, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         }
         catch (Exception ex)
         {
@@ -2060,29 +2564,37 @@ public static class OptiScalerService
 
     private static string Blank(string? value) => string.IsNullOrWhiteSpace(value) ? "auto" : value!;
 
-    /// <summary>在 ini 文本的指定段落里设置 key=value；段落/键不存在则插入（保留其余行）</summary>
-    private static string SetIniValue(string ini, string section, string key, string value)
+    /// <summary>在 ini 文本的指定段落里设置 key=value；兼容 key = value 空格写法，段落/键不存在则插入（保留其余行）</summary>
+    internal static string SetIniValue(string ini, string section, string key, string value)
     {
-        var lines = ini.Replace("\r\n", "\n").Split('\n').ToList();
+        var eol = ini.Contains("\r\n", StringComparison.Ordinal) || ini.Length == 0 ? "\r\n" : "\n";
+        var lines = ini.Length == 0
+            ? new List<string>()
+            : ini.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').ToList();
         var secIdx = lines.FindIndex(l => l.Trim().Equals($"[{section}]", StringComparison.OrdinalIgnoreCase));
         if (secIdx < 0)
         {
+            if (lines.Count > 0 && lines[^1].Length > 0) lines.Add("");
             lines.Add($"[{section}]");
             lines.Add($"{key}={value}");
-            return string.Join("\r\n", lines);
+            return string.Join(eol, lines);
         }
+        var insertAt = secIdx + 1;
         for (var i = secIdx + 1; i < lines.Count; i++)
         {
             var t = lines[i].Trim();
-            if (t.StartsWith('[')) { lines.Insert(i, $"{key}={value}"); return string.Join("\r\n", lines); }
-            if (t.StartsWith(key + "=", StringComparison.OrdinalIgnoreCase))
+            if (t.StartsWith('[') && t.EndsWith(']')) break;
+            insertAt = i + 1;
+            if (t.Length == 0 || t[0] is ';' or '#') continue;
+            var eq = t.IndexOf('=');
+            if (eq > 0 && t[..eq].Trim().Equals(key, StringComparison.OrdinalIgnoreCase))
             {
                 lines[i] = $"{key}={value}";
-                return string.Join("\r\n", lines);
+                return string.Join(eol, lines);
             }
         }
-        lines.Add($"{key}={value}");
-        return string.Join("\r\n", lines);
+        lines.Insert(insertAt, $"{key}={value}");
+        return string.Join(eol, lines);
     }
 
     /// <summary>列出可还原的备份（值=备份目录名，显示名=游戏名（进程名）· 备份时间），按时间倒序</summary>

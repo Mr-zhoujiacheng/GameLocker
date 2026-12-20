@@ -28,6 +28,12 @@ internal static class OptiLiveUpscaler
         catch (Exception) { return false; }
     }
 
+    internal static bool IsLiveBridge(string? path)
+    {
+        try { return !string.IsNullOrWhiteSpace(path) && File.Exists(path) && Hash(path) == LiveHash; }
+        catch (Exception) { return false; }
+    }
+
     internal static string SelectProxy(string original)
     {
         var live = Path.Combine(AppContext.BaseDirectory, "Resources", "OptiScalerLive", "OptiScaler.dll");

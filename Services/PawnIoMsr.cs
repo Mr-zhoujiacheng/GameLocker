@@ -85,10 +85,17 @@ internal static class PawnIoMsr
         lock (Gate)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (_tried) return Available;
+            if (Available) return true;
+            // 若此前仅以只读方式探测失败（未尝试安装驱动），本次带 installIfMissing=true 允许重试并静默安装。
+            if (_tried && !installIfMissing) return false;
             _tried = true;
             try
             {
+                if (_device != new IntPtr(-1))
+                {
+                    try { CloseHandle(_device); } catch { }
+                    _device = new IntPtr(-1);
+                }
                 (_isAmd, _amdTctlOffset) = DetectCpuVendor();
 
                 _device = OpenDevice();

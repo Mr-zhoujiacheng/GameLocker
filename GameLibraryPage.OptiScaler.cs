@@ -33,7 +33,9 @@ public sealed partial class GameLibraryPage
     private ProgressBar? _optiProgressBar;
     private TextBlock? _optiSyncBadgeText;
     private Border? _optiSyncBadgeBorder;
+    private Border? _optiFsr4MissingPanel;
     private TextBlock? _optiFsr4MissingTip;
+    private TextBlock? _optiFsr4StatusText;
 
     // 已注入实时状态总览控件引用（修改任一参数后即时刷新，无需重建页面）
     private TextBlock? _optiLiveUpscalerValue;
@@ -70,7 +72,9 @@ public sealed partial class GameLibraryPage
         _optiProgressBar = null;
         _optiSyncBadgeText = null;
         _optiSyncBadgeBorder = null;
+        _optiFsr4MissingPanel = null;
         _optiFsr4MissingTip = null;
+        _optiFsr4StatusText = null;
         _optiLiveUpscalerValue = null;
         _refreshOptiUpscalerControls = null;
         _optiLiveFrameGenValue = null;
@@ -91,7 +95,7 @@ public sealed partial class GameLibraryPage
         if (_game is not { } game || _optiSettingsOpen || _optiBusy) return;
         var state = _currentOptiState;
         if (state is null || !state.IsInjected) return;
-        if (state.IsGameRunning) SyncOptiUpscaler(state);
+        if (state.IsGameRunning && state.SupportsLiveUpscaler) SyncOptiUpscaler(state);
         _ = Task.Run(async () =>
         {
             var running = !string.IsNullOrWhiteSpace(state.ExeName) && OptiScalerService.IsProcessAlive(state.ExeName);
@@ -149,7 +153,7 @@ public sealed partial class GameLibraryPage
             }
             var running = await Task.Run(() => OptiScalerService.IsProcessAlive(exeName));
             if (_game?.Id != game.Id || _currentOptiState != state || _optiMonitorTimer != timer) return;
-            if (running && state.IsGameRunning && CurrentDetailCardId == GameLibraryCardIds.OptiScaler && !_optiSettingsOpen)
+            if (running && state.IsGameRunning && state.SupportsLiveUpscaler && CurrentDetailCardId == GameLibraryCardIds.OptiScaler && !_optiSettingsOpen)
                 SyncOptiUpscaler(state);
             if (running != _currentOptiState.IsGameRunning)
             {
@@ -683,13 +687,16 @@ public sealed partial class GameLibraryPage
                 liveRow.Children.Add(button);
             }
 
-            var syncBtn = BuildOptiCompactLiveButton("同步超分", "\uE895", () =>
+            if (state.SupportsLiveUpscaler)
             {
-                SyncOptiUpscaler(state, force: true);
-                return Task.CompletedTask;
-            });
-            AutomationProperties.SetName(syncBtn, "同步当前超分引擎与 FSR4 画质档");
-            AddAction(syncBtn);
+                var syncBtn = BuildOptiCompactLiveButton("同步超分", "\uE895", () =>
+                {
+                    SyncOptiUpscaler(state, force: true);
+                    return Task.CompletedTask;
+                });
+                AutomationProperties.SetName(syncBtn, "同步当前超分引擎与 FSR4 画质档");
+                AddAction(syncBtn);
+            }
 
             var fpsToggleBtn = BuildOptiCompactLiveButton("切 FPS 浮层", "\uE7C4", async () =>
             {
@@ -863,18 +870,22 @@ public sealed partial class GameLibraryPage
 
         if (_optiLiveApplyBadgeText is not null && _optiLiveApplyBadgeBorder is not null)
         {
-            if (state.IsGameRunning && (_optiPendingRestart || state.UpscalerResult is not (null or OptiSwitchResult.Applied)))
+            var hasLiveIssue = state.SupportsLiveUpscaler
+                && state.UpscalerResult is not (null or OptiSwitchResult.Applied);
+            if (state.IsGameRunning && (_optiPendingRestart || hasLiveIssue))
             {
                 var amber = Color.FromArgb(0xFF, 0xF5, 0x9E, 0x0B);
                 var amberFg = light ? Color.FromArgb(0xFF, 0xB4, 0x53, 0x09) : Color.FromArgb(0xFF, 0xFB, 0xBF, 0x24);
-                _optiLiveApplyBadgeText.Text = state.UpscalerResult switch
-                {
-                    OptiSwitchResult.Pending => "等待游戏响应",
-                    OptiSwitchResult.NoBridge => "等待实时连接",
-                    OptiSwitchResult.Inactive => "超分未激活",
-                    OptiSwitchResult.Unsupported => "切换未生效",
-                    _ => "其他设置需重启"
-                };
+                _optiLiveApplyBadgeText.Text = state.SupportsLiveUpscaler
+                    ? state.UpscalerResult switch
+                    {
+                        OptiSwitchResult.Pending => "等待游戏响应",
+                        OptiSwitchResult.NoBridge => "等待实时连接",
+                        OptiSwitchResult.Inactive => "超分未激活",
+                        OptiSwitchResult.Unsupported => "需重启或补全模型",
+                        _ => "需重启生效"
+                    }
+                    : "需重启生效";
                 _optiLiveApplyBadgeText.Foreground = new SolidColorBrush(amberFg);
                 _optiLiveApplyBadgeBorder.Background = new SolidColorBrush(Color.FromArgb(light ? (byte)0x22 : (byte)0x2E, amber.R, amber.G, amber.B));
                 _optiLiveApplyBadgeBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(0xAA, amber.R, amber.G, amber.B));
@@ -884,6 +895,7 @@ public sealed partial class GameLibraryPage
                 var green = Color.FromArgb(0xFF, 0x10, 0xB9, 0x81);
                 var greenFg = light ? Color.FromArgb(0xFF, 0x04, 0x78, 0x57) : Color.FromArgb(0xFF, 0x34, 0xD3, 0x99);
                 _optiLiveApplyBadgeText.Text = !state.IsGameRunning ? "启动即生效"
+                    : !state.SupportsLiveUpscaler ? "INI 已同步"
                     : state.CurrentUpscaler is { Engine.Length: > 0 } ? "超分已同步" : "等待超分";
                 _optiLiveApplyBadgeText.Foreground = new SolidColorBrush(greenFg);
                 _optiLiveApplyBadgeBorder.Background = new SolidColorBrush(Color.FromArgb(light ? (byte)0x20 : (byte)0x2B, green.R, green.G, green.B));
@@ -895,20 +907,42 @@ public sealed partial class GameLibraryPage
 
         if (_optiLiveSyncTipText is not null)
         {
-            var tip = state.UpscalerResult switch
+            if (state.IsGameRunning)
             {
-                OptiSwitchResult.Pending => "等待游戏应用超分选择。游戏暂停时，返回游戏后继续切换。",
-                OptiSwitchResult.Applied => "游戏已确认超分选择。",
-                OptiSwitchResult.Inactive => "请先在游戏画质设置中启用受支持的超分，再点选引擎。",
-                OptiSwitchResult.Unsupported => "所选引擎或模型不可用，已显示游戏实际使用的超分。",
-                OptiSwitchResult.NoBridge => "未收到游戏端数据。卡片实时控制需要配套的 v0.9.5 组件。",
-                _ => state.CurrentUpscaler is null ? "正在连接游戏端超分组件…" : "直接点选下方引擎，卡片自动同步游戏当前的超分状态。"
-            };
-            _optiLiveSyncTipText.Text = state.IsGameRunning
-                ? tip + (_optiPendingRestart ? " 其他设置仍需重启生效。" : "")
-                : state.UpgradableProxy is not null
+                if (!state.SupportsLiveUpscaler)
+                {
+                    var verText = string.IsNullOrWhiteSpace(state.InstalledVersionShort)
+                        ? ChannelLabel(state.InstalledChannel)
+                        : state.InstalledVersionShort;
+                    _optiLiveSyncTipText.Text = _optiPendingRestart
+                        ? $"已写入 OptiScaler.ini（{verText}），请点击「重启生效」或在游戏中按 Insert 切换。"
+                        : $"当前版本（{verText}）通过 OptiScaler.ini 同步参数；如需运行中卡片实时切换，可在设置中选用 v0.9.5。";
+                }
+                else
+                {
+                    var isFsr4Wanted = string.Equals(state.Menu.Upscaler, "fsr4", StringComparison.OrdinalIgnoreCase);
+                    var tip = state.UpscalerResult switch
+                    {
+                        OptiSwitchResult.Pending => "等待游戏应用超分选择。首次切到 FSR4 可能需 2–3 秒编译模型。",
+                        OptiSwitchResult.Applied => "游戏已确认超分选择。",
+                        OptiSwitchResult.Inactive => "请先在游戏画质设置中启用受支持的超分（如 DLSS/FSR/XeSS），再点选引擎。",
+                        OptiSwitchResult.Unsupported => isFsr4Wanted
+                            ? (!state.IsFsr4ReadyForConfig
+                                ? $"所选 FSR4 模型（{Fsr4VariantShortLabel(state.Config.Fsr4Files)}）尚未部署，请先点击下方「立即部署 FSR4 模型」。"
+                                : "游戏启动时未启用 FSR4 开关，现已补写 Fsr4Update 与 INT8 配置，请点击「重启生效」。")
+                            : "所选引擎或模型不可用，已显示游戏实际使用的超分。",
+                        OptiSwitchResult.NoBridge => "未收到游戏端实时数据，已写入 OptiScaler.ini，重启游戏后生效。",
+                        _ => state.CurrentUpscaler is null ? "正在连接游戏端超分组件…" : "直接点选下方引擎，卡片自动同步游戏当前的超分状态。"
+                    };
+                    _optiLiveSyncTipText.Text = tip + (_optiPendingRestart && state.UpscalerResult != OptiSwitchResult.Unsupported ? " 其他设置仍需重启生效。" : "");
+                }
+            }
+            else
+            {
+                _optiLiveSyncTipText.Text = state.UpgradableProxy is not null
                     ? "已检测到兼容的 v0.9.5。启用后只更新代理文件，保留现有配置和备份。"
                     : $"代理 {state.ActiveProxyDll} · 下次启动游戏时读取 OptiScaler.ini。";
+            }
         }
     }
 
@@ -1205,10 +1239,32 @@ public sealed partial class GameLibraryPage
 
         void RefreshFsr4Tip()
         {
-            if (_optiFsr4MissingTip is null) return;
-            var missing = enabled && string.Equals(menu.Upscaler, "fsr4", StringComparison.OrdinalIgnoreCase)
-                && !GameLibraryOptiService.HasFsr4FilesInDir(state.GameDir);
-            _optiFsr4MissingTip.Visibility = missing ? Visibility.Visible : Visibility.Collapsed;
+            var isFsr4Wanted = string.Equals(menu.Upscaler, "fsr4", StringComparison.OrdinalIgnoreCase)
+                               || string.Equals(state.DisplayUpscaler, "fsr4", StringComparison.OrdinalIgnoreCase);
+            var variantLabel = Fsr4VariantShortLabel(state.Config.Fsr4Files);
+            var missing = enabled && isFsr4Wanted && !state.IsFsr4ReadyForConfig;
+
+            if (_optiFsr4StatusText is not null)
+            {
+                _optiFsr4StatusText.Visibility = enabled && isFsr4Wanted ? Visibility.Visible : Visibility.Collapsed;
+                if (enabled && isFsr4Wanted)
+                {
+                    _optiFsr4StatusText.Text = state.IsFsr4ReadyForConfig
+                        ? (state.HasFsr4Files
+                            ? $"FSR4 模型：{variantLabel}（已部署）"
+                            : $"FSR4 模型：{variantLabel}（内置多模型）")
+                        : $"FSR4 模型：{variantLabel}（未部署）";
+                }
+            }
+
+            if (_optiFsr4MissingPanel is not null && _optiFsr4MissingTip is not null)
+            {
+                _optiFsr4MissingPanel.Visibility = missing ? Visibility.Visible : Visibility.Collapsed;
+                if (missing)
+                {
+                    _optiFsr4MissingTip.Text = $"当前所选 FSR4 模型（{variantLabel}）尚未部署到游戏目录，部署后即可启用 FSR4。";
+                }
+            }
         }
 
         var fsr4PresetCombo = BuildOptiComboBox(OptiScalerService.Fsr4PresetOptions, state.DisplayPreset, enabled, "FSR4 画质档");
@@ -1225,16 +1281,41 @@ public sealed partial class GameLibraryPage
         };
         stack.Children.Add(BuildOptiLabeledRow("FSR4 画质档", "使用 FSR4 时生效", fsr4PresetCombo));
 
-        var fsr4MissingTip = new TextBlock
+        var fsr4StatusText = new TextBlock
         {
-            Text = "提示：当前游戏目录尚未补入 FSR4 模型 DLL，可点击上方「已注入」按钮重新注入以自动下载补全。",
             FontSize = 11,
-            Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xFB, 0xBF, 0x24)),
-            TextWrapping = TextWrapping.Wrap,
+            Foreground = LauncherPageTheme.MutedInk,
             Visibility = Visibility.Collapsed
         };
+        _optiFsr4StatusText = fsr4StatusText;
+        stack.Children.Add(fsr4StatusText);
+
+        var fsr4MissingTip = new TextBlock
+        {
+            Text = "提示：当前游戏目录尚未部署所选 FSR4 模型 DLL。",
+            FontSize = 11,
+            Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xFB, 0xBF, 0x24)),
+            TextWrapping = TextWrapping.Wrap
+        };
         _optiFsr4MissingTip = fsr4MissingTip;
-        stack.Children.Add(fsr4MissingTip);
+        var deployFsr4Btn = BuildOptiCompactLiveButton("立即部署 FSR4 模型", "\uE896", async () =>
+        {
+            await HandleOptiDeployFsr4ClickAsync(game, state);
+        });
+        deployFsr4Btn.Background = LauncherPageTheme.AccentTint;
+        deployFsr4Btn.BorderBrush = LauncherPageTheme.Accent;
+        var fsr4MissingPanel = new Border
+        {
+            CornerRadius = GetOptiControlRadius(8),
+            Background = LauncherPageTheme.Surface,
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x88, 0xF5, 0x9E, 0x0B)),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(10, 8, 10, 8),
+            Visibility = Visibility.Collapsed,
+            Child = new StackPanel { Spacing = 8, Children = { fsr4MissingTip, deployFsr4Btn } }
+        };
+        _optiFsr4MissingPanel = fsr4MissingPanel;
+        stack.Children.Add(fsr4MissingPanel);
         _refreshOptiUpscalerControls = () =>
         {
             refreshUpscaler();
@@ -1687,9 +1768,9 @@ public sealed partial class GameLibraryPage
         exeCardStack.Children.Add(exeBtnRow);
         host.Children.Add(WrapOptiSectionCard(exeCardStack));
 
-        // 2. 版本渠道与包管理
+        // 2. 版本渠道与多版本包管理
         var pkgStack = new StackPanel { Spacing = 10 };
-        pkgStack.Children.Add(BuildOptiCardTitle("注入包与版本渠道", "\uE896"));
+        pkgStack.Children.Add(BuildOptiCardTitle("注入包与多版本管理", "\uE896"));
 
         var channelCombo = BuildOptiComboBox(OptiScalerService.VersionChannelOptions, cfg.Channel, enabled: true, "OptiScaler 版本渠道");
         var versionCombo = new ComboBox
@@ -1704,70 +1785,173 @@ public sealed partial class GameLibraryPage
         AttachComboCloseGuard(versionCombo);
         AutomationProperties.SetName(versionCombo, "OptiScaler 具体版本");
 
-        var localFolderBtn = SecondaryIconButton("打开本地包目录", "\uE838", () =>
+        var localActionRow = new Grid { ColumnSpacing = 8 };
+        localActionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        localActionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var localActionStatus = new TextBlock
         {
-            OptiScalerService.OpenLocalFolder();
-            return Task.CompletedTask;
-        });
-        localFolderBtn.Visibility = string.Equals(cfg.Channel, "local", StringComparison.OrdinalIgnoreCase)
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+            FontSize = 11,
+            Foreground = LauncherPageTheme.MutedInk,
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed
+        };
 
         var versionLoadSeq = 0;
-        async Task ReloadChannelVersionsAsync(string channel, string desiredTag)
+        var suppressVersionSelection = false;
+        async Task ReloadChannelVersionsAsync(string channel, string desiredValue)
         {
             var seq = ++versionLoadSeq;
             var isLocal = string.Equals(channel, "local", StringComparison.OrdinalIgnoreCase);
-            versionCombo.IsEnabled = !isLocal;
-            localFolderBtn.Visibility = isLocal ? Visibility.Visible : Visibility.Collapsed;
+            localActionRow.Visibility = isLocal ? Visibility.Visible : Visibility.Collapsed;
+            if (!isLocal) localActionStatus.Visibility = Visibility.Collapsed;
+
             if (isLocal)
             {
-                versionCombo.ItemsSource = new[] { new OptiComboItem("", "使用本地包目录") };
-                versionCombo.SelectedIndex = 0;
+                var locals = await Task.Run(() => OptiScalerService.GetLocalPackageOptions());
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!_optiSettingsOpen || seq != versionLoadSeq) return;
+                    suppressVersionSelection = true;
+                    try
+                    {
+                        if (locals.Length == 0)
+                        {
+                            versionCombo.IsEnabled = false;
+                            versionCombo.ItemsSource = new[] { new OptiComboItem("", "暂无本地包，请导入或放入目录") };
+                            versionCombo.SelectedIndex = 0;
+                            localActionStatus.Text = "可导入多个 .zip / .7z / .rar 包或放入解压目录，随时切换不同版本。";
+                            localActionStatus.Visibility = Visibility.Visible;
+                            return;
+                        }
+                        var items = locals.Select(o => new OptiComboItem(o.Value, o.Label)).ToList();
+                        versionCombo.IsEnabled = true;
+                        versionCombo.ItemsSource = items;
+                        var match = !string.IsNullOrWhiteSpace(desiredValue)
+                            ? items.FindIndex(i => string.Equals(i.Value, desiredValue, StringComparison.OrdinalIgnoreCase)
+                                                   || string.Equals(Path.GetFileName(i.Value), Path.GetFileName(desiredValue), StringComparison.OrdinalIgnoreCase))
+                            : 0;
+                        versionCombo.SelectedIndex = match >= 0 ? match : 0;
+                        if (versionCombo.SelectedValue is string picked && !string.Equals(cfg.LocalPackage, picked, StringComparison.OrdinalIgnoreCase))
+                        {
+                            cfg.LocalPackage = picked;
+                            GameLibraryOptiService.SaveConfig(game.Id, cfg);
+                        }
+                        localActionStatus.Text = $"已识别 {items.Count} 个本地 OptiScaler 包（切换版本时会自动干净还原旧版）";
+                        localActionStatus.Visibility = Visibility.Visible;
+                    }
+                    finally { suppressVersionSelection = false; }
+                });
                 return;
             }
-            versionCombo.ItemsSource = new[] { new OptiComboItem(desiredTag, string.IsNullOrEmpty(desiredTag) ? "最新版（加载中…）" : desiredTag) };
+
+            suppressVersionSelection = true;
+            versionCombo.IsEnabled = true;
+            versionCombo.ItemsSource = new[] { new OptiComboItem(desiredValue, string.IsNullOrEmpty(desiredValue) ? "最新版（加载中…）" : desiredValue) };
             versionCombo.SelectedIndex = 0;
+            suppressVersionSelection = false;
             try
             {
                 var options = await OptiScalerService.GetVersionOptionsAsync(channel);
                 DispatcherQueue.TryEnqueue(() =>
                 {
                     if (!_optiSettingsOpen || seq != versionLoadSeq) return;
-                    var items = options.Select(o => new OptiComboItem(o.Value, o.Label)).ToList();
-                    if (items.Count == 0) items.Add(new OptiComboItem("", "最新版"));
-                    if (channel == "stable")
+                    suppressVersionSelection = true;
+                    try
                     {
-                        items.RemoveAll(i => i.Value.Equals("v0.9.5", StringComparison.OrdinalIgnoreCase));
-                        items.Insert(1, new OptiComboItem("v0.9.5", "v0.9.5（卡片实时超分）"));
+                        var items = options.Select(o => new OptiComboItem(o.Value, o.Label)).ToList();
+                        if (items.Count == 0) items.Add(new OptiComboItem("", "最新版"));
+                        if (channel == "stable")
+                        {
+                            var existingV095 = items.FirstOrDefault(i => i.Value.Equals("v0.9.5", StringComparison.OrdinalIgnoreCase));
+                            var hasCheck = existingV095?.Label.Contains('✓') ?? false;
+                            items.RemoveAll(i => i.Value.Equals("v0.9.5", StringComparison.OrdinalIgnoreCase));
+                            items.Insert(Math.Min(1, items.Count), new OptiComboItem("v0.9.5",
+                                hasCheck ? "v0.9.5（卡片实时超分）  ✓" : "v0.9.5（卡片实时超分）"));
+                        }
+                        versionCombo.ItemsSource = items;
+                        var match = items.FindIndex(i => string.Equals(i.Value, desiredValue, StringComparison.OrdinalIgnoreCase));
+                        versionCombo.SelectedIndex = match >= 0 ? match : 0;
                     }
-                    versionCombo.ItemsSource = items;
-                    var match = items.FindIndex(i => string.Equals(i.Value, desiredTag, StringComparison.OrdinalIgnoreCase));
-                    versionCombo.SelectedIndex = match >= 0 ? match : 0;
+                    finally { suppressVersionSelection = false; }
                 });
             }
             catch { }
         }
 
+        var importLocalBtn = SecondaryIconButton("导入本地包", "\uE8E5", async () =>
+        {
+            try
+            {
+                var file = await Picker(".zip", ".7z", ".rar").PickSingleFileAsync();
+                if (file is null) return;
+                localActionStatus.Text = $"正在导入并校验 {file.Name}…";
+                localActionStatus.Visibility = Visibility.Visible;
+                var (ok, storedPath, msg) = await OptiScalerService.ImportLocalPackageAsync(file.Path);
+                if (SettingsService.Current.UiSoundEnabled)
+                    UiSound.Play(ok ? UiSoundKind.Confirm : UiSoundKind.Error);
+                localActionStatus.Text = msg;
+                localActionStatus.Visibility = Visibility.Visible;
+                if (ok)
+                {
+                    cfg.Channel = "local";
+                    cfg.LocalPackage = storedPath;
+                    cfg.VersionTag = "";
+                    GameLibraryOptiService.SaveConfig(game.Id, cfg);
+                    await ReloadChannelVersionsAsync("local", storedPath);
+                }
+            }
+            catch (Exception ex)
+            {
+                localActionStatus.Text = "导入失败：" + ex.Message;
+                localActionStatus.Visibility = Visibility.Visible;
+            }
+        });
+        localActionRow.Children.Add(importLocalBtn);
+
+        var localFolderBtn = SecondaryIconButton("打开本地包目录", "\uE838", () =>
+        {
+            OptiScalerService.OpenLocalFolder();
+            return Task.CompletedTask;
+        });
+        Grid.SetColumn(localFolderBtn, 1);
+        localActionRow.Children.Add(localFolderBtn);
+        localActionRow.Visibility = string.Equals(cfg.Channel, "local", StringComparison.OrdinalIgnoreCase)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
         channelCombo.SelectionChanged += (_, _) =>
         {
             if (channelCombo.SelectedValue is not string ch) return;
             cfg.Channel = ch;
-            cfg.VersionTag = "";
+            if (!string.Equals(ch, "local", StringComparison.OrdinalIgnoreCase))
+                cfg.VersionTag = "";
             GameLibraryOptiService.SaveConfig(game.Id, cfg);
-            _ = ReloadChannelVersionsAsync(ch, "");
+            _ = ReloadChannelVersionsAsync(ch, string.Equals(ch, "local", StringComparison.OrdinalIgnoreCase) ? (cfg.LocalPackage ?? "") : "");
         };
         versionCombo.SelectionChanged += (_, _) =>
         {
-            if (!versionCombo.IsEnabled || versionCombo.SelectedValue is not string tag) return;
-            cfg.VersionTag = tag;
+            if (suppressVersionSelection || !versionCombo.IsEnabled || versionCombo.SelectedValue is not string val) return;
+            if (string.Equals(cfg.Channel, "local", StringComparison.OrdinalIgnoreCase))
+            {
+                cfg.LocalPackage = val;
+                cfg.VersionTag = "";
+            }
+            else
+            {
+                cfg.VersionTag = val;
+            }
             GameLibraryOptiService.SaveConfig(game.Id, cfg);
         };
 
         pkgStack.Children.Add(BuildOptiLabeledRow("版本渠道", "正式版 / 测试版 / 中文版 / 本地包", channelCombo));
-        pkgStack.Children.Add(BuildOptiLabeledRow("指定版本", "默认跟随该渠道最新版", versionCombo));
-        pkgStack.Children.Add(localFolderBtn);
-        _ = ReloadChannelVersionsAsync(cfg.Channel, cfg.VersionTag);
+        pkgStack.Children.Add(BuildOptiLabeledRow("指定版本", "支持多版本并存，切换注入自动清理旧版", versionCombo));
+        pkgStack.Children.Add(localActionRow);
+        pkgStack.Children.Add(localActionStatus);
+        var initialDesiredVer = string.Equals(cfg.Channel, "local", StringComparison.OrdinalIgnoreCase)
+            ? (cfg.LocalPackage ?? "")
+            : cfg.VersionTag;
+        _ = ReloadChannelVersionsAsync(cfg.Channel, initialDesiredVer);
 
         var dllCombo = BuildOptiComboBox(OptiScalerService.ProxyOptions, cfg.DllName, enabled: true, "注入代理 DLL");
         dllCombo.SelectionChanged += (_, _) =>
@@ -1777,6 +1961,21 @@ public sealed partial class GameLibraryPage
             GameLibraryOptiService.SaveConfig(game.Id, cfg);
         };
         pkgStack.Children.Add(BuildOptiLabeledRow("代理 DLL 名", "自动模式按 Wiki 建议选择", dllCombo));
+
+        if (state?.HasExecutable == true)
+        {
+            var applyVersionBtn = SecondaryIconButton(
+                state.IsInjected ? "切换为此版本并重新注入" : "按所选版本立即注入",
+                "\uE8C8",
+                async () =>
+                {
+                    CloseOptiSettings();
+                    await HandleOptiPrimaryClickAsync(game);
+                });
+            applyVersionBtn.Background = LauncherPageTheme.AccentTint;
+            applyVersionBtn.BorderBrush = LauncherPageTheme.Accent;
+            pkgStack.Children.Add(applyVersionBtn);
+        }
         host.Children.Add(WrapOptiSectionCard(pkgStack));
 
         // 3. FSR4 模型文件设置
@@ -1797,6 +1996,7 @@ public sealed partial class GameLibraryPage
         AutomationProperties.SetName(fsr4VerCombo, "FSR4 模型版本");
 
         var fsr4LoadSeq = 0;
+        var suppressFsr4VerSelection = false;
         async Task ReloadFsr4VersionsAsync(string variant, string desiredTag)
         {
             var seq = ++fsr4LoadSeq;
@@ -1804,23 +2004,41 @@ public sealed partial class GameLibraryPage
             fsr4VerCombo.IsEnabled = !isXmx;
             if (isXmx)
             {
-                fsr4VerCombo.ItemsSource = new[] { new OptiComboItem("", $"固定版 ({OptiScalerService.XmxTag})") };
-                fsr4VerCombo.SelectedIndex = 0;
+                var xmxOpts = await OptiScalerService.GetFsr4VersionOptionsAsync(OptiScalerService.XmxVariant);
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!_optiSettingsOpen || seq != fsr4LoadSeq) return;
+                    suppressFsr4VerSelection = true;
+                    try
+                    {
+                        var label = xmxOpts.Length > 0 ? xmxOpts[0].Label : $"FSR4 OR DLSS4 ({OptiScalerService.XmxTag})";
+                        fsr4VerCombo.ItemsSource = new[] { new OptiComboItem(OptiScalerService.XmxTag, label) };
+                        fsr4VerCombo.SelectedIndex = 0;
+                    }
+                    finally { suppressFsr4VerSelection = false; }
+                });
                 return;
             }
+            suppressFsr4VerSelection = true;
             fsr4VerCombo.ItemsSource = new[] { new OptiComboItem(desiredTag, string.IsNullOrEmpty(desiredTag) ? "最新版（加载中…）" : desiredTag) };
             fsr4VerCombo.SelectedIndex = 0;
+            suppressFsr4VerSelection = false;
             try
             {
                 var options = await OptiScalerService.GetFsr4VersionOptionsAsync(variant);
                 DispatcherQueue.TryEnqueue(() =>
                 {
                     if (!_optiSettingsOpen || seq != fsr4LoadSeq) return;
-                    var items = options.Select(o => new OptiComboItem(o.Value, o.Label)).ToList();
-                    if (items.Count == 0) items.Add(new OptiComboItem("", "最新版"));
-                    fsr4VerCombo.ItemsSource = items;
-                    var match = items.FindIndex(i => string.Equals(i.Value, desiredTag, StringComparison.OrdinalIgnoreCase));
-                    fsr4VerCombo.SelectedIndex = match >= 0 ? match : 0;
+                    suppressFsr4VerSelection = true;
+                    try
+                    {
+                        var items = options.Select(o => new OptiComboItem(o.Value, o.Label)).ToList();
+                        if (items.Count == 0) items.Add(new OptiComboItem("", "最新版"));
+                        fsr4VerCombo.ItemsSource = items;
+                        var match = items.FindIndex(i => string.Equals(i.Value, desiredTag, StringComparison.OrdinalIgnoreCase));
+                        fsr4VerCombo.SelectedIndex = match >= 0 ? match : 0;
+                    }
+                    finally { suppressFsr4VerSelection = false; }
                 });
             }
             catch { }
@@ -1830,19 +2048,33 @@ public sealed partial class GameLibraryPage
         {
             if (fsr4FilesCombo.SelectedValue is not string v) return;
             cfg.Fsr4Files = v;
-            cfg.Fsr4VersionTag = "";
+            cfg.Fsr4VersionTag = string.Equals(v, OptiScalerService.XmxVariant, StringComparison.OrdinalIgnoreCase)
+                ? OptiScalerService.XmxTag
+                : "";
             GameLibraryOptiService.SaveConfig(game.Id, cfg);
-            _ = ReloadFsr4VersionsAsync(v, "");
+            _ = ReloadFsr4VersionsAsync(v, cfg.Fsr4VersionTag);
         };
         fsr4VerCombo.SelectionChanged += (_, _) =>
         {
-            if (!fsr4VerCombo.IsEnabled || fsr4VerCombo.SelectedValue is not string tag) return;
+            if (suppressFsr4VerSelection || !fsr4VerCombo.IsEnabled || fsr4VerCombo.SelectedValue is not string tag) return;
             cfg.Fsr4VersionTag = tag;
             GameLibraryOptiService.SaveConfig(game.Id, cfg);
         };
 
         fsr4Stack.Children.Add(BuildOptiLabeledRow("模型精度", "INT8 通用 / FP8 限 90 系 / XMX 限 Intel", fsr4FilesCombo));
-        fsr4Stack.Children.Add(BuildOptiLabeledRow("FSR4 版本", "选择 FSR4 时自动下载补入", fsr4VerCombo));
+        fsr4Stack.Children.Add(BuildOptiLabeledRow("FSR4 版本", "支持独立部署到已注入的游戏目录", fsr4VerCombo));
+        if (state?.IsInjected == true)
+        {
+            var deployNowBtn = SecondaryIconButton("立即部署所选 FSR4 模型到游戏", "\uE896", async () =>
+            {
+                CloseOptiSettings();
+                var fresh = _currentOptiState ?? state;
+                fresh.Config.Fsr4Files = cfg.Fsr4Files;
+                fresh.Config.Fsr4VersionTag = cfg.Fsr4VersionTag;
+                await HandleOptiDeployFsr4ClickAsync(game, fresh);
+            });
+            fsr4Stack.Children.Add(deployNowBtn);
+        }
         _ = ReloadFsr4VersionsAsync(cfg.Fsr4Files, cfg.Fsr4VersionTag);
         host.Children.Add(WrapOptiSectionCard(fsr4Stack));
 
@@ -2080,22 +2312,93 @@ public sealed partial class GameLibraryPage
         });
     }
 
+    private async Task HandleOptiDeployFsr4ClickAsync(GameLibraryEntry game, GameOptiState state)
+    {
+        if (_optiBusy) return;
+        var closeRunning = false;
+        if (!string.IsNullOrWhiteSpace(state.ExeName) && OptiScalerService.IsProcessAlive(state.ExeName))
+        {
+            var confirm = await ShowConfirmDialogAsync(
+                "部署 FSR4 模型",
+                $"「{game.DisplayName}」正在运行，部署 FSR4 模型 DLL 需要先关闭游戏。",
+                "关闭并部署",
+                subtitle: $"FSR4 模型：{Fsr4VariantShortLabel(state.Config.Fsr4Files)}",
+                glyph: "\uE896",
+                tone: DialogTone.Accent,
+                detailNote: "部署后将自动启用 OptiScaler.ini 中的 Fsr4Update 与 INT8 开关，不影响现有备份。");
+            if (confirm != ContentDialogResult.Primary) return;
+            closeRunning = true;
+        }
+
+        CancelOptiOperations();
+        var cts = new CancellationTokenSource();
+        _optiCts = cts;
+        _optiBusy = true;
+        SetOptiButtonsBusy(true, "正在部署 FSR4…");
+        ShowOptiStatus("正在准备 FSR4 模型…", progress: null);
+
+        try
+        {
+            var (ok, message) = await GameLibraryOptiService.DeployFsr4ModelAsync(
+                game,
+                state,
+                closeRunning,
+                (text, progress) => DispatcherQueue.TryEnqueue(() => ShowOptiStatus(text, progress)),
+                cts.Token);
+
+            if (SettingsService.Current.UiSoundEnabled)
+                UiSound.Play(ok ? UiSoundKind.Confirm : UiSoundKind.Error);
+
+            _optiPendingRestart = false;
+            _currentOptiState = await GameLibraryOptiService.LoadStateAsync(game);
+            _optiBusy = false;
+            if (_game?.Id == game.Id && !_optiSettingsOpen)
+            {
+                RebuildOptiSectionOnly(focusContent: CurrentDetailCardId == GameLibraryCardIds.OptiScaler);
+                ShowOptiStatus(message, progress: null, autoHideMs: ok ? 3800 : 5200);
+            }
+        }
+        catch (Exception ex)
+        {
+            _optiBusy = false;
+            SetOptiButtonsBusy(false);
+            ShowOptiStatus("部署 FSR4 失败：" + ex.Message, progress: null, autoHideMs: 5000);
+        }
+    }
+
     private void CommitOptiUpscaler(GameLibraryEntry game, GameOptiState state)
     {
+        var requiresRestart = false;
         if (state.IsGameRunning)
         {
-            state.UpscalerRequest = OptiLiveUpscaler.Send(state.ExePath, state.Menu.Upscaler, state.Menu.Fsr4Preset);
-            state.UpscalerResult = state.UpscalerRequest.HasValue ? OptiSwitchResult.Pending : OptiSwitchResult.NoBridge;
+            if (state.SupportsLiveUpscaler)
+            {
+                state.UpscalerRequest = OptiLiveUpscaler.Send(state.ExePath, state.Menu.Upscaler, state.Menu.Fsr4Preset);
+                state.UpscalerResult = state.UpscalerRequest.HasValue ? OptiSwitchResult.Pending : OptiSwitchResult.NoBridge;
+                requiresRestart = !state.UpscalerRequest.HasValue;
+            }
+            else
+            {
+                state.UpscalerRequest = null;
+                state.UpscalerResult = null;
+                requiresRestart = true;
+            }
         }
-        CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: false);
+        CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: requiresRestart);
         if (state.UpscalerRequest is { } request)
             _ = CheckOptiSwitchAsync(state, request);
+        else if (state.IsGameRunning && !state.SupportsLiveUpscaler)
+            ShowOptiStatus("已写入 OptiScaler.ini，请点击「重启生效」或在游戏中按 Insert 切换", null, autoHideMs: 3600);
+        else if (!state.IsGameRunning
+                 && string.Equals(state.Menu.Upscaler, "fsr4", StringComparison.OrdinalIgnoreCase)
+                 && !state.IsFsr4ReadyForConfig)
+            ShowOptiStatus($"已写入 FSR4 配置，点击下方「立即部署 FSR4 模型」可自动下载 {Fsr4VariantShortLabel(state.Config.Fsr4Files)}", null, autoHideMs: 4200);
     }
 
     private async Task CheckOptiSwitchAsync(GameOptiState state, OptiLiveUpscaler.Request request)
     {
-        // 游戏暂停时由原有监控计时器继续查询，切换卡片不撤销已经投递的选择。
-        for (var i = 0; i < 12; i++)
+        // 游戏暂停或首次加载 FSR4 模型（约 2–3 秒）时多轮查询，切换卡片不撤销已经投递的选择。
+        for (var i = 0; i < 30; i++)
         {
             await Task.Delay(150);
             if (_currentOptiState != state || state.UpscalerRequest != request) return;
@@ -2105,7 +2408,7 @@ public sealed partial class GameLibraryPage
 
     private void SyncOptiUpscaler(GameOptiState state, bool force = false)
     {
-        if (state != _currentOptiState || !state.IsGameRunning) return;
+        if (state != _currentOptiState || !state.IsGameRunning || !state.SupportsLiveUpscaler) return;
         var result = state.UpscalerRequest is { } request ? OptiLiveUpscaler.ReadResult(request) : (OptiSwitchResult?)null;
         if (result == OptiSwitchResult.Pending) return;
         var actual = OptiLiveUpscaler.ReadCurrent(state.ExePath);
@@ -2118,6 +2421,10 @@ public sealed partial class GameLibraryPage
             { Engine.Length: 0 } => OptiSwitchResult.Inactive,
             _ => result ?? OptiSwitchResult.Applied
         };
+        // 若实时切换返回 Unsupported（例如游戏启动时 Fsr4Update/INT8 尚未开启），
+        // OptiScaler.ini 已同步补写，提示用户可直接「重启生效」。
+        if (state.UpscalerResult is OptiSwitchResult.Unsupported or OptiSwitchResult.NoBridge)
+            _optiPendingRestart = true;
         _refreshOptiUpscalerControls?.Invoke();
         UpdateOptiLiveStatusDashboard(state);
     }
@@ -2156,7 +2463,10 @@ public sealed partial class GameLibraryPage
     {
         GameLibraryOptiService.SaveConfig(game.Id, state.Config);
         if (!state.IsInjected || string.IsNullOrWhiteSpace(state.IniPath)) return;
-        var ok = GameLibraryOptiService.WriteMenuToIni(state.IniPath, state.Menu, state.Config.Fsr4Files);
+        var enableFsr4 = state.HasFsr4Files || state.HasBuiltInFsr4
+                         || string.Equals(state.Menu.Upscaler, "fsr4", StringComparison.OrdinalIgnoreCase);
+        var ok = GameLibraryOptiService.WriteMenuToIni(
+            state.IniPath, state.Menu, state.Config.Fsr4Files, state.Config.Fsr4VersionTag, enableFsr4);
         if (ok && File.Exists(state.IniPath))
         {
             try { _optiLastIniWriteUtc = File.GetLastWriteTimeUtc(state.IniPath); } catch { }
@@ -2226,18 +2536,38 @@ public sealed partial class GameLibraryPage
         if (!state.HasExecutable) return "未检测到 .exe · 请在设置中选择";
         if (state.IsInjected)
         {
-            return !string.IsNullOrWhiteSpace(state.InstalledVersionShort)
-                ? $"{state.InstalledVersionShort} · {state.ActiveProxyDll}"
-                : $"{state.ActiveProxyDll} · 点此重新注入/更新";
+            var ver = !string.IsNullOrWhiteSpace(state.InstalledVersionShort)
+                ? state.InstalledVersionShort
+                : state.InstalledPackageLabel;
+            var mode = state.SupportsLiveUpscaler
+                ? "实时超分"
+                : (!string.IsNullOrWhiteSpace(state.InstalledChannel) ? ChannelLabel(state.InstalledChannel) : "");
+            var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(ver)) parts.Add(ver);
+            if (!string.IsNullOrWhiteSpace(state.ActiveProxyDll)) parts.Add(state.ActiveProxyDll);
+            if (!string.IsNullOrWhiteSpace(mode)) parts.Add(mode);
+            return parts.Count > 0 ? string.Join(" · ", parts) : "点此重新注入/切换版本";
         }
+        var targetVer = string.Equals(state.Config.Channel, "local", StringComparison.OrdinalIgnoreCase)
+            ? (!string.IsNullOrWhiteSpace(state.Config.LocalPackage) ? Path.GetFileName(state.Config.LocalPackage) : "本地包")
+            : (!string.IsNullOrWhiteSpace(state.Config.VersionTag)
+                ? $"{ChannelLabel(state.Config.Channel)} {state.Config.VersionTag}"
+                : ChannelLabel(state.Config.Channel));
         return state.Inspection?.Status switch
         {
-            "✅" => $"支持适配 · {state.ActiveProxyDll} · {ChannelLabel(state.Config.Channel)}",
+            "✅" => $"支持适配 · {state.ActiveProxyDll} · {targetVer}",
             "❌" => $"不建议注入 · Wiki 标记不支持",
             "💥" => $"有兼容冲突 · {state.ActiveProxyDll} · 谨慎注入",
-            _ => $"{state.ActiveProxyDll} · {ChannelLabel(state.Config.Channel)}"
+            _ => $"{state.ActiveProxyDll} · {targetVer}"
         };
     }
+
+    private static string Fsr4VariantShortLabel(string? variant) => OptiScalerService.NormalizeFsr4Variant(variant) switch
+    {
+        "fp8" => "FP8 (RDNA4)",
+        "xmx" => "XMX (Intel)",
+        _ => "INT8"
+    };
 
     private static string ChannelLabel(string? channel) => (channel ?? "").ToLowerInvariant() switch
     {

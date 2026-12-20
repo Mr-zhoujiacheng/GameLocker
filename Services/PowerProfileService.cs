@@ -224,8 +224,9 @@ internal static class PowerProfileService
     {
         if (targets.Length == 0) return (true, "");
         var raises = targets.Where(t => t.Watts > current[t.Index] + 0.05).OrderByDescending(t => t.Index).ToArray();
+        var unchanged = targets.Where(t => Math.Abs(t.Watts - current[t.Index]) <= 0.05).OrderByDescending(t => t.Index).ToArray();
         var lowers = targets.Where(t => t.Watts < current[t.Index] - 0.05).OrderBy(t => t.Index).ToArray();
-        foreach (var (index, watts) in raises.Concat(lowers))
+        foreach (var (index, watts) in raises.Concat(unchanged).Concat(lowers))
         {
             var result = CpuPowerService.Apply(index, watts);
             if (!result.Ok) return (false, result.Message);

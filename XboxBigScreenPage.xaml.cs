@@ -222,8 +222,24 @@ public sealed partial class XboxBigScreenPage : Page
         if (!SettingsService.Current.UiSoundEnabled || _pointerSoundVersion != UiSound.PlayVersion) return;
         for (var cur = e.OriginalSource as DependencyObject; cur is not null; cur = VisualTreeHelper.GetParent(cur))
         {
-            if (cur is Button)
+            if (cur is Button btn)
             {
+                if (ReferenceEquals(btn, PlayPrimaryButton)) return; // 由 LaunchSelectedGameAsync 播放专属 LaunchGame 音效
+                if (ReferenceEquals(btn, StopGameButton) || ReferenceEquals(btn, BackToAllGamesButton)
+                    || btn.Name.Contains("Back", StringComparison.OrdinalIgnoreCase)
+                    || btn.Name.Contains("Close", StringComparison.OrdinalIgnoreCase)
+                    || btn.Name.Contains("Clear", StringComparison.OrdinalIgnoreCase))
+                {
+                    UiSound.Play(UiSoundKind.Back);
+                    return;
+                }
+                if (ReferenceEquals(btn, MuteVideoButton) || ReferenceEquals(btn, BackgroundModeButton)
+                    || ReferenceEquals(btn, GamesTabButton) || ReferenceEquals(btn, FavoritesTabButton)
+                    || ReferenceEquals(btn, FavoriteActionButton))
+                {
+                    UiSound.Play(UiSoundKind.Select);
+                    return;
+                }
                 UiSound.Play(UiSoundKind.Confirm);
                 return;
             }
@@ -1835,7 +1851,7 @@ public sealed partial class XboxBigScreenPage : Page
         }
         if (buttons.HasFlag(GamepadButtons.Menu)) { PlayUiSound(UiSoundKind.Confirm); OnSettingsClicked(this, new RoutedEventArgs()); return; }
         if (buttons.HasFlag(GamepadButtons.X)) { PlayUiSound(UiSoundKind.Confirm); _ = OpenAddGameMenuAsync(); return; }
-        if (buttons.HasFlag(GamepadButtons.Y)) { PlayUiSound(UiSoundKind.Select); ToggleSearchBar(); return; }
+        if (buttons.HasFlag(GamepadButtons.Y)) { ToggleSearchBar(); return; }
 
         if (buttons.HasFlag(GamepadButtons.B) || buttons.HasFlag(GamepadButtons.View))
         {
@@ -1848,18 +1864,17 @@ public sealed partial class XboxBigScreenPage : Page
             case FocusZone.TopBar:
                 if (buttons.HasFlag(GamepadButtons.DPadLeft) || buttons.HasFlag(GamepadButtons.DPadRight))
                 {
-                    MoveTopBarFocus(buttons.HasFlag(GamepadButtons.DPadLeft) ? -1 : 1);
                     PlayUiSound(UiSoundKind.Move);
+                    MoveTopBarFocus(buttons.HasFlag(GamepadButtons.DPadLeft) ? -1 : 1);
                 }
                 else if (buttons.HasFlag(GamepadButtons.DPadDown))
                 {
+                    PlayUiSound(UiSoundKind.Move);
                     _focusZone = FocusZone.GameRow;
                     UpdateFocusVisuals();
-                    PlayUiSound(UiSoundKind.Move);
                 }
                 else if (buttons.HasFlag(GamepadButtons.A))
                 {
-                    PlayUiSound(UiSoundKind.Confirm);
                     ActivateTopBarButton(_topBarButtons[_topBarFocusIndex]);
                 }
                 break;
@@ -1877,27 +1892,27 @@ public sealed partial class XboxBigScreenPage : Page
                 }
                 else if (buttons.HasFlag(GamepadButtons.DPadUp))
                 {
+                    PlayUiSound(UiSoundKind.Move);
                     _focusZone = FocusZone.TopBar;
                     _topBarFocusIndex = _topTab == TopTab.Games ? 0 : 1;
                     UpdateFocusVisuals();
-                    PlayUiSound(UiSoundKind.Move);
                 }
                 else if (buttons.HasFlag(GamepadButtons.DPadDown))
                 {
                     if (SelectedGame is not null)
                     {
+                        PlayUiSound(UiSoundKind.Move);
                         _focusZone = FocusZone.DetailActions;
                         _detailActionFocusIndex = 0;
                         SetDetailExpanded(true, animate: true);
                         UpdateFocusVisuals();
-                        PlayUiSound(UiSoundKind.Move);
                     }
                     else if (SelectedStripSlot?.Kind == StripTileKind.AllGames)
                     {
+                        PlayUiSound(UiSoundKind.Move);
                         _focusZone = FocusZone.AllGamesPreviewActions;
                         _allGamesPreviewActionIndex = 0;
                         UpdateFocusVisuals();
-                        PlayUiSound(UiSoundKind.Move);
                     }
                 }
                 else if (buttons.HasFlag(GamepadButtons.A))
@@ -1917,15 +1932,15 @@ public sealed partial class XboxBigScreenPage : Page
             case FocusZone.AllGamesPreviewActions:
                 if (buttons.HasFlag(GamepadButtons.DPadUp))
                 {
+                    PlayUiSound(UiSoundKind.Move);
                     _focusZone = FocusZone.GameRow;
                     UpdateFocusVisuals();
-                    PlayUiSound(UiSoundKind.Move);
                 }
                 else if ((buttons.HasFlag(GamepadButtons.DPadLeft) || buttons.HasFlag(GamepadButtons.DPadRight)) && _allGamesPreviewButtons.Count > 1)
                 {
+                    PlayUiSound(UiSoundKind.Move);
                     _allGamesPreviewActionIndex = (_allGamesPreviewActionIndex + 1) % _allGamesPreviewButtons.Count;
                     UpdateFocusVisuals();
-                    PlayUiSound(UiSoundKind.Move);
                 }
                 else if (buttons.HasFlag(GamepadButtons.A))
                 {
@@ -1951,37 +1966,36 @@ public sealed partial class XboxBigScreenPage : Page
                     }
                     else
                     {
+                        PlayUiSound(UiSoundKind.Move);
                         _focusZone = FocusZone.GameRow;
                         SetDetailExpanded(false, animate: true);
                         UpdateFocusVisuals();
-                        PlayUiSound(UiSoundKind.Move);
                     }
                 }
                 else if (buttons.HasFlag(GamepadButtons.DPadDown))
                 {
                     if (_row1Cards.Count > 0)
                     {
+                        PlayUiSound(UiSoundKind.Move);
                         _focusZone = FocusZone.DetailRow1;
                         _row1FocusIndex = Math.Clamp(_row1FocusIndex, 0, _row1Cards.Count - 1);
                         UpdateFocusVisuals();
-                        PlayUiSound(UiSoundKind.Move);
                     }
                 }
                 else if (buttons.HasFlag(GamepadButtons.DPadLeft) && _detailActionButtons.Count > 0)
                 {
+                    PlayUiSound(UiSoundKind.Move);
                     _detailActionFocusIndex = (_detailActionFocusIndex - 1 + _detailActionButtons.Count) % _detailActionButtons.Count;
                     UpdateFocusVisuals();
-                    PlayUiSound(UiSoundKind.Move);
                 }
                 else if (buttons.HasFlag(GamepadButtons.DPadRight) && _detailActionButtons.Count > 0)
                 {
+                    PlayUiSound(UiSoundKind.Move);
                     _detailActionFocusIndex = (_detailActionFocusIndex + 1) % _detailActionButtons.Count;
                     UpdateFocusVisuals();
-                    PlayUiSound(UiSoundKind.Move);
                 }
                 else if (buttons.HasFlag(GamepadButtons.A))
                 {
-                    PlayUiSound(UiSoundKind.Confirm);
                     ActivateDetailAction(_detailActionButtons[_detailActionFocusIndex]);
                 }
                 break;
@@ -2252,19 +2266,19 @@ public sealed partial class XboxBigScreenPage : Page
     private void ActivateTopBarButton(Button btn)
     {
         if (btn == GamesTabButton || btn == FavoritesTabButton) OnTopTabClicked(btn, new RoutedEventArgs());
-        else if (btn == MuteVideoButton) OnToggleMuteClicked(btn, new RoutedEventArgs());
-        else if (btn == BackgroundModeButton) OnBackgroundModeClicked(btn, new RoutedEventArgs());
+        else if (btn == MuteVideoButton) { PlayUiSound(UiSoundKind.Select); OnToggleMuteClicked(btn, new RoutedEventArgs()); }
+        else if (btn == BackgroundModeButton) { PlayUiSound(UiSoundKind.Select); OnBackgroundModeClicked(btn, new RoutedEventArgs()); }
         else if (btn == SearchIconButton) OnSearchIconClicked(btn, new RoutedEventArgs());
-        else if (btn == SettingsIconButton) OnSettingsClicked(btn, new RoutedEventArgs());
+        else if (btn == SettingsIconButton) { PlayUiSound(UiSoundKind.Confirm); OnSettingsClicked(btn, new RoutedEventArgs()); }
     }
 
     private void ActivateDetailAction(Button btn)
     {
         if (ReferenceEquals(btn, PlayPrimaryButton)) _ = LaunchSelectedGameAsync();
-        else if (ReferenceEquals(btn, StopGameButton)) _ = StopSelectedGameAsync();
+        else if (ReferenceEquals(btn, StopGameButton)) { PlayUiSound(UiSoundKind.Back); _ = StopSelectedGameAsync(); }
         else if (ReferenceEquals(btn, FavoriteActionButton)) OnToggleFavoriteClicked(this, new RoutedEventArgs());
-        else if (ReferenceEquals(btn, GameSettingsActionButton)) OnGameSettingsActionClicked(this, new RoutedEventArgs());
-        else if (ReferenceEquals(btn, CloudSaveStatusButton)) OnCloudSaveStatusClicked(this, new RoutedEventArgs());
+        else if (ReferenceEquals(btn, GameSettingsActionButton)) { PlayUiSound(UiSoundKind.Confirm); OnGameSettingsActionClicked(this, new RoutedEventArgs()); }
+        else if (ReferenceEquals(btn, CloudSaveStatusButton)) { PlayUiSound(UiSoundKind.Confirm); OnCloudSaveStatusClicked(this, new RoutedEventArgs()); }
     }
 
     // ---- 顶栏与基础操作事件 ----
@@ -2302,9 +2316,14 @@ public sealed partial class XboxBigScreenPage : Page
             ReturnFromLibraryDetailToAllGames();
             return;
         }
-        if (SearchBoxHost.Visibility == Visibility.Visible) CloseSearchBar();
+        if (SearchBoxHost.Visibility == Visibility.Visible)
+        {
+            PlayUiSound(UiSoundKind.Back);
+            CloseSearchBar();
+        }
         else
         {
+            PlayUiSound(UiSoundKind.Select);
             SearchBoxHost.Visibility = Visibility.Visible;
             SearchBox.Focus(FocusState.Programmatic);
         }
@@ -2612,7 +2631,7 @@ public sealed partial class XboxBigScreenPage : Page
         _launching = true;
         try
         {
-            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
+            PlayUiSound(UiSoundKind.LaunchGame);
             ShowToast($"正在启动「{game.DisplayName}」…");
             GameLaunchTransitionService.Begin(game);
             await Task.Delay(160);

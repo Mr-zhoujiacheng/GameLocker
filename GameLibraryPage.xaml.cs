@@ -3555,8 +3555,16 @@ public sealed partial class GameLibraryPage : Page
     private async Task LaunchAsync(GameLibraryEntry game)
     {
         if (_launching || App.Main is not { } main) return;
-        if (!game.IsAvailable) { SetStatus($"{game.UnavailableLabel}，请重新选择入口。"); return; }
+        if (!game.IsAvailable)
+        {
+            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
+            SetStatus($"{game.UnavailableLabel}，请重新选择入口。");
+            return;
+        }
         _launching = true;
+        if (SettingsService.Current.UiSoundEnabled)
+            UiSound.Play(main.IsFullscreen || SettingsService.Current.XboxBigScreenMode
+                ? UiSoundKind.LaunchGame : UiSoundKind.Confirm);
         SetStatus(null);
         if (_game?.Id == game.Id) ApplyHeroRunningState(game, running: _heroGameRunning);
         var hide = SettingsService.Current.HideAfterLaunch && !SettingsService.Current.StartMenuMode;

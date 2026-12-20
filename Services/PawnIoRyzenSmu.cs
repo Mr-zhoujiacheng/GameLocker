@@ -177,8 +177,9 @@ internal sealed class PawnIoRyzenSmu : IDisposable
         if (index == 0 && _stapmCommand == 0x14 && status == 0xFE)
         {
             // RyzenAdj uses the PSMU STAPM command when MP1 does not implement it.
-            Call("ioctl_send_smu_command", [0x31, milliwatts, 0, 0, 0, 0, 0], 48);
-            return 0;
+            var psmu = Call("ioctl_send_smu_command", [0x31, milliwatts, 0, 0, 0, 0, 0], 48);
+            uint psmuStatus = BinaryPrimitives.ReadUInt32LittleEndian(psmu);
+            return psmuStatus is SmuOk or 0 ? 0 : unchecked((int)psmuStatus);
         }
         return status == SmuOk ? 0 : unchecked((int)status);
     }

@@ -2,96 +2,122 @@ using System.Runtime.InteropServices;
 
 namespace GameLocker.Services;
 
-/// <summary>手柄操作的界面音效种类</summary>
+/// <summary>界面操作音效种类</summary>
 internal enum UiSoundKind
 {
-    /// <summary>磁贴之间移动（方向键/左摇杆）</summary>
+    /// <summary>焦点移动（方向键 / 左摇杆 / 切卡）</summary>
     Move,
-    /// <summary>A 键（确认/启动）</summary>
+    /// <summary>确认 / 打开 / 进入</summary>
     Confirm,
-    /// <summary>鼠标/触摸点中开关、下拉、列表项、磁贴等控件时的选择反馈音（沿用旧版 A 键音）</summary>
+    /// <summary>开关切换 / 标签切换 / 调节选项 / 应用</summary>
     Select,
-    /// <summary>B 键（返回/收起）</summary>
+    /// <summary>返回 / 收起 / 取消 / 关闭</summary>
     Back,
-    /// <summary>报错、未检测到、操作失败等提示</summary>
-    Error
+    /// <summary>报错 / 操作失败 / 不可用提示</summary>
+    Error,
+    /// <summary>全屏模式下按下“开始游戏”的专属启动音效</summary>
+    LaunchGame
 }
 
 /// <summary>
-/// 界面音效：移动 / A / B / 报错 / 选择五种。移动音在运行时合成极短的 PCM16；
-/// A / B / 报错 / 选择来自 kopanel 开源项目的振荡器参数（success / warning / error），已转成 WAV 嵌入资源。
-/// 共用常驻 waveOut 设备直接写缓冲；播放前打断仍在队列中的音效，避免跨种类排队。
-/// 播放时检查默认输出设备变化，写入失败时重新打开设备并重试一次。
+/// 低延迟界面音效引擎：
+/// - 优先使用 Windows 原生 WASAPI Shared-Mode 事件驱动混音流（约 10ms 周期，多音轨无阻塞混音，无 winmm 垫层与 Reset 卡顿）；
+/// - 监听默认音频输出设备变更事件热切换，不在每次播放前同步查 WinRT 设备 ID；
+/// - 静音 3 秒后自动暂停流释放音频会话，0 后台占用；启动时异步预热消除首次冷启动延迟；
+/// - 若极端环境无法初始化 WASAPI，自动降级到多句柄 waveOut 轮询播放（同样无 Reset 阻塞）。
 /// </summary>
 internal static class UiSound
 {
     private const int SampleRate = 44100;
-
-    /// <summary>总体音量系数：合成音与嵌入音效统一按此比例缩放（0.55 约 -5dB，比原始版本轻一档）</summary>
     private const double Volume = 0.55;
 
+    private const uint AudclntStreamFlagsEventCallback = 0x00040000;
+    private const uint AudclntStreamFlagsSrcDefaultQuality = 0x08000000;
+    private const uint AudclntStreamFlagsAutoConvertPcm = 0x80000000;
+    private const int AudclntEDeviceInvalidated = unchecked((int)0x88890004);
     private const uint WaveMapper = 0xFFFFFFFF;
-    private const uint WhdrInQueue = 0x00000010;
+    private const int MaxVoices = 4;
+    private const int IdleStopMilliseconds = 3000;
 
-    private static readonly object Gate = new();
-    private static readonly object PlaybackQueueGate = new();
-    private static readonly Dictionary<UiSoundKind, Buffer> Buffers = [];
-    private static IntPtr _hwo;
-    private static string? _defaultDeviceId;
-    private static UiSoundKind? _pendingSound;
-    private static bool _playbackWorkerRunning;
+    private static readonly object LifecycleGate = new();
+    private static readonly object VoiceGate = new();
+    private static readonly Dictionary<UiSoundKind, short[]> Samples = [];
+    private static readonly Voice[] Voices = new Voice[MaxVoices];
+
+    private static Thread? _audioThread;
+    private static AutoResetEvent? _wakeEvent;
+    private static ManualResetEvent? _stopEvent;
+    private static bool _deviceEventHooked;
+    private static volatile bool _deviceDirty;
     private static volatile bool _muted;
+    private static volatile bool _closing;
+
+    /// <summary>当前是否运行在原生 WASAPI 低延迟路径（供诊断与测试确认）</summary>
+    internal static bool UsingWasapi { get; private set; }
+    internal static string LastWasapiStatus { get; private set; } = "";
 
     /// <summary>静音开关：true 后不再发声</summary>
     public static bool Muted { get => _muted; set => _muted = value; }
 
-    /// <summary>合成缓冲并打开音频设备。</summary>
-    private static void Open()
+    private struct Voice
     {
-        lock (Gate)
-        {
-            if (_hwo != IntPtr.Zero) return;
-            try
-            {
-                var deviceId = GetDefaultDeviceId();
-                var format = new WAVEFORMATEX
-                {
-                    wFormatTag = 1,
-                    nChannels = 1,
-                    nSamplesPerSec = SampleRate,
-                    nAvgBytesPerSec = SampleRate * 2,
-                    nBlockAlign = 2,
-                    wBitsPerSample = 16,
-                    cbSize = 0
-                };
-                if (waveOutOpen(out var hwo, WaveMapper, ref format, IntPtr.Zero, IntPtr.Zero, 0) != 0)
-                    return;
-                _hwo = hwo;
-                _defaultDeviceId = deviceId;
+        public bool Active;
+        public UiSoundKind Kind;
+        public short[] Data;
+        public int Position;
+    }
 
-                foreach (var kind in Enum.GetValues<UiSoundKind>())
-                    Buffers[kind] = CreateBuffer(kind);
-            }
-            catch
+    /// <summary>异步预热全部音效样本并启动低延迟音频线程，消除首次按键冷启动延迟。</summary>
+    public static void WarmUp()
+    {
+        if (_muted) return;
+        EnsureStarted();
+    }
+
+    private static void EnsureStarted()
+    {
+        lock (LifecycleGate)
+        {
+            if (_closing) return;
+            EnsureSamplesLoaded();
+            HookDeviceChangeEvent();
+            if (_audioThread is { IsAlive: true }) return;
+
+            _wakeEvent ??= new AutoResetEvent(false);
+            _stopEvent ??= new ManualResetEvent(false);
+            _stopEvent.Reset();
+
+            _audioThread = new Thread(AudioThreadMain)
             {
-                // 音效失败不影响手柄操作
-                Close();
-            }
+                IsBackground = true,
+                Name = "GameLocker.UiSound",
+                Priority = ThreadPriority.AboveNormal
+            };
+            _audioThread.SetApartmentState(ApartmentState.MTA);
+            _audioThread.Start();
         }
     }
 
-    private static string? GetDefaultDeviceId()
+    private static void EnsureSamplesLoaded()
     {
+        if (Samples.Count > 0) return;
+        foreach (var kind in Enum.GetValues<UiSoundKind>())
+            Samples[kind] = LoadSamples(kind);
+    }
+
+    private static void HookDeviceChangeEvent()
+    {
+        if (_deviceEventHooked) return;
+        _deviceEventHooked = true;
         try
         {
-            return Windows.Media.Devices.MediaDevice.GetDefaultAudioRenderId(
-                Windows.Media.Devices.AudioDeviceRole.Default);
+            Windows.Media.Devices.MediaDevice.DefaultAudioRenderDeviceChanged += (_, _) =>
+            {
+                _deviceDirty = true;
+                try { _wakeEvent?.Set(); } catch { }
+            };
         }
-        catch
-        {
-            // 查询失败仍沿用当前设备，不能阻止播放。
-            return null;
-        }
+        catch { /* 无 WinRT 媒体服务时仅依赖流失效重连 */ }
     }
 
     private static Feedback? _feedback;
@@ -123,9 +149,11 @@ internal static class UiSound
         public void Set(UiSoundKind kind)
         {
             if (_explicit && _kind == UiSoundKind.Error) return;
+            if (_explicit && _kind == UiSoundKind.LaunchGame && kind != UiSoundKind.Error) return;
             _explicit = true;
             _kind = kind;
-            if ((!_played || kind == UiSoundKind.Error) && SettingsService.Current.UiSoundEnabled)
+            if ((!_played || kind is UiSoundKind.Error or UiSoundKind.LaunchGame)
+                && SettingsService.Current.UiSoundEnabled)
             {
                 _feedback = _previous;
                 try { Play(kind); }
@@ -141,7 +169,7 @@ internal static class UiSound
         }
     }
 
-    /// <summary>请求播放一次音效，音频设备操作由后台处理。</summary>
+    /// <summary>请求立即播放一次音效（非阻塞，极低延迟）。</summary>
     public static void Play(UiSoundKind kind)
     {
         if (_feedback is { } feedback)
@@ -149,200 +177,552 @@ internal static class UiSound
             feedback.Set(kind);
             return;
         }
-        if (Muted) return;
+        if (_muted || _closing) return;
         Interlocked.Increment(ref _playVersion);
-        lock (PlaybackQueueGate)
-        {
-            // 设备忙时只留一项，连续移动不会堆积，也不会覆盖待播的确认等反馈。
-            if (kind != UiSoundKind.Move || _pendingSound is null) _pendingSound = kind;
-            if (_playbackWorkerRunning) return;
-            _playbackWorkerRunning = true;
-            _ = Task.Run(ProcessPlaybackQueue);
-        }
-    }
+        EnsureStarted();
+        if (!Samples.TryGetValue(kind, out var data) || data.Length == 0) return;
 
-    private static void ProcessPlaybackQueue()
-    {
-        while (true)
+        lock (VoiceGate)
         {
-            UiSoundKind kind;
-            lock (PlaybackQueueGate)
+            // 启动游戏音效清掉短促的 Move 音，让启动和弦清晰干净
+            if (kind == UiSoundKind.LaunchGame)
             {
-                if (_pendingSound is not { } pending)
+                for (var i = 0; i < Voices.Length; i++)
+                    if (Voices[i].Active && Voices[i].Kind != UiSoundKind.LaunchGame)
+                        Voices[i].Active = false;
+            }
+            // 同类 Move/Select 替换旧实例，连按方向键利落不糊；跨类（如 Move 后按 Confirm）允许自然叠加
+            var slot = -1;
+            if (kind == UiSoundKind.Move)
+            {
+                for (var i = 0; i < Voices.Length; i++)
+                    if (Voices[i].Active && Voices[i].Kind == UiSoundKind.Move) { slot = i; break; }
+            }
+            if (slot < 0)
+            {
+                for (var i = 0; i < Voices.Length; i++)
+                    if (!Voices[i].Active) { slot = i; break; }
+            }
+            if (slot < 0)
+            {
+                // 全部占满时回收播放进度最靠后的音轨
+                var furthest = -1;
+                for (var i = 0; i < Voices.Length; i++)
                 {
-                    _playbackWorkerRunning = false;
-                    return;
+                    if (Voices[i].Position > furthest)
+                    {
+                        furthest = Voices[i].Position;
+                        slot = i;
+                    }
                 }
-                kind = pending;
-                _pendingSound = null;
             }
-
-            PlayOnWorker(kind);
+            Voices[slot] = new Voice { Active = true, Kind = kind, Data = data, Position = 0 };
         }
+        try { _wakeEvent?.Set(); } catch { }
     }
 
-    private static void PlayOnWorker(UiSoundKind kind)
-    {
-        lock (Gate)
-        {
-            if (Muted) return;
-            try
-            {
-                var deviceId = GetDefaultDeviceId();
-                if (_hwo != IntPtr.Zero && deviceId != null && deviceId != _defaultDeviceId)
-                    Close();
-                if (_hwo == IntPtr.Zero) Open();
-                if (_hwo == IntPtr.Zero || !Buffers.TryGetValue(kind, out var buffer)) return;
-
-                // 任意种类仍在播都先打断，不能只检查本次目标缓冲。
-                foreach (var queued in Buffers.Values)
-                {
-                    if ((Marshal.PtrToStructure<WAVEHDR>(queued.Header).dwFlags & WhdrInQueue) == 0)
-                        continue;
-                    waveOutReset(_hwo);
-                    break;
-                }
-                if (waveOutWrite(_hwo, buffer.Header, (uint)Marshal.SizeOf<WAVEHDR>()) == 0) return;
-
-                Close();
-                Open();
-                if (_hwo != IntPtr.Zero && Buffers.TryGetValue(kind, out buffer)
-                    && waveOutWrite(_hwo, buffer.Header, (uint)Marshal.SizeOf<WAVEHDR>()) != 0)
-                    Close();
-            }
-            catch
-            {
-                // 失败时释放设备和缓冲，下一次播放可重新打开。
-                Close();
-            }
-        }
-    }
-
-    /// <summary>关闭音频设备并释放全部缓冲（应用退出时调用）</summary>
+    /// <summary>关闭音频线程并释放设备资源（应用退出时调用）。</summary>
     public static void Close()
     {
-        lock (Gate)
+        Thread? thread;
+        lock (LifecycleGate)
         {
-            if (_hwo != IntPtr.Zero)
-            {
-                try { waveOutReset(_hwo); } catch { }
-                foreach (var buffer in Buffers.Values)
-                {
-                    try { waveOutUnprepareHeader(_hwo, buffer.Header, (uint)Marshal.SizeOf<WAVEHDR>()); }
-                    catch { }
-                }
-                try { waveOutClose(_hwo); } catch { }
-                _hwo = IntPtr.Zero;
-            }
-            _defaultDeviceId = null;
-
-            foreach (var buffer in Buffers.Values)
-            {
-                if (buffer.Header != IntPtr.Zero) Marshal.FreeHGlobal(buffer.Header);
-                if (buffer.Pin.IsAllocated) buffer.Pin.Free();
-            }
-            Buffers.Clear();
+            _closing = true;
+            thread = _audioThread;
+            _audioThread = null;
+            try { _stopEvent?.Set(); } catch { }
+            try { _wakeEvent?.Set(); } catch { }
+        }
+        if (thread is { IsAlive: true })
+        {
+            try { thread.Join(800); } catch { }
+        }
+        lock (VoiceGate)
+        {
+            Array.Clear(Voices, 0, Voices.Length);
+        }
+        lock (LifecycleGate)
+        {
+            _wakeEvent?.Dispose();
+            _wakeEvent = null;
+            _stopEvent?.Dispose();
+            _stopEvent = null;
+            _closing = false;
         }
     }
 
-    private sealed class Buffer
+    private static void AudioThreadMain()
     {
-        public GCHandle Pin;
-        public IntPtr Header;
+        var wake = _wakeEvent!;
+        var stop = _stopEvent!;
+        var wasapi = TryOpenWasapi();
+        if (wasapi is not null)
+        {
+            UsingWasapi = true;
+            RunWasapiLoop(wasapi, wake, stop);
+            return;
+        }
+        UsingWasapi = false;
+        RunWaveOutFallbackLoop(wake, stop);
     }
 
-    private static Buffer CreateBuffer(UiSoundKind kind)
+    private static void RunWasapiLoop(WasapiSession session, AutoResetEvent wake, ManualResetEvent stop)
     {
-        var pcm = ScalePcm(CreatePcm(kind), Volume);
-        var buffer = new Buffer();
+        WasapiSession? current = session;
+        var running = false;
+        var lastActiveTick = Environment.TickCount64;
+        var waitIdle = new WaitHandle[] { stop, wake };
+
         try
         {
-            buffer.Pin = GCHandle.Alloc(pcm, GCHandleType.Pinned);
-            buffer.Header = Marshal.AllocHGlobal(Marshal.SizeOf<WAVEHDR>());
-            var header = new WAVEHDR
+            while (!stop.WaitOne(0))
             {
-                lpData = buffer.Pin.AddrOfPinnedObject(),
-                dwBufferLength = (uint)pcm.Length
-            };
-            Marshal.StructureToPtr(header, buffer.Header, false);
-            if (waveOutPrepareHeader(_hwo, buffer.Header, (uint)Marshal.SizeOf<WAVEHDR>()) != 0)
-                throw new InvalidOperationException("waveOutPrepareHeader 失败");
-            return buffer;
+                if (_deviceDirty || current is null)
+                {
+                    _deviceDirty = false;
+                    current?.Dispose();
+                    current = TryOpenWasapi();
+                    running = false;
+                    if (current is null)
+                    {
+                        RunWaveOutFallbackLoop(wake, stop);
+                        return;
+                    }
+                }
+
+                if (!running)
+                {
+                    if (!HasActiveVoice())
+                    {
+                        var hit = WaitHandle.WaitAny(waitIdle);
+                        if (hit == 0) return;
+                        if (_deviceDirty) continue;
+                    }
+                    if (!HasActiveVoice()) continue;
+
+                    // 先写一帧首包再启动流，保证第一拍零延迟直出
+                    if (!current.FillBuffer(out var anyVoice))
+                    {
+                        _deviceDirty = true;
+                        continue;
+                    }
+                    if (!current.Start())
+                    {
+                        _deviceDirty = true;
+                        continue;
+                    }
+                    running = true;
+                    if (anyVoice) lastActiveTick = Environment.TickCount64;
+                }
+
+                var waitRunning = new WaitHandle[] { stop, current.BufferEvent, wake };
+                var idx = WaitHandle.WaitAny(waitRunning, 50);
+                if (idx == 0) return;
+                if (_deviceDirty) continue;
+
+                if (!current.FillBuffer(out var hadVoice))
+                {
+                    _deviceDirty = true;
+                    continue;
+                }
+                if (hadVoice)
+                {
+                    lastActiveTick = Environment.TickCount64;
+                }
+                else if (Environment.TickCount64 - lastActiveTick >= IdleStopMilliseconds)
+                {
+                    current.StopAndReset();
+                    running = false;
+                }
+            }
         }
-        catch
+        finally
         {
-            if (buffer.Header != IntPtr.Zero) Marshal.FreeHGlobal(buffer.Header);
-            if (buffer.Pin.IsAllocated) buffer.Pin.Free();
-            throw;
+            current?.Dispose();
         }
     }
 
-    /// <summary>
-    /// 生成各键 PCM：移动音在运行时合成（最短、连按不拖尾）；
-    /// A / B / 报错 / 选择读取嵌入的 WAV（kopanel 的 success / warning / error 参数还原，已按软件响度放大）。
-    /// </summary>
-    private static byte[] CreatePcm(UiSoundKind kind)
+    private static bool HasActiveVoice()
     {
-        if (kind != UiSoundKind.Move)
+        lock (VoiceGate)
         {
-            return LoadPcmResource(kind switch
+            for (var i = 0; i < Voices.Length; i++)
+                if (Voices[i].Active) return true;
+            return false;
+        }
+    }
+
+    /// <summary>将当前全部活跃音轨混音为立体声 PCM16 帧写入目标缓冲，返回是否存在非静音音轨。</summary>
+    private static bool MixStereoPcm16(IntPtr dest, int frames)
+    {
+        if (frames <= 0) return false;
+        var any = false;
+        var temp = new short[frames * 2];
+
+        lock (VoiceGate)
+        {
+            for (var i = 0; i < Voices.Length; i++)
             {
-                UiSoundKind.Confirm => "UiSoundConfirm.wav",
-                UiSoundKind.Select => "UiSoundSelect.wav",
-                UiSoundKind.Back => "UiSoundBack.wav",
-                _ => "UiSoundError.wav"
-            });
+                if (!Voices[i].Active) continue;
+                any = true;
+                var data = Voices[i].Data;
+                var pos = Voices[i].Position;
+                var take = Math.Min(frames, data.Length - pos);
+                for (var f = 0; f < take; f++)
+                {
+                    int s = data[pos + f];
+                    int l = temp[f * 2] + s;
+                    int r = temp[f * 2 + 1] + s;
+                    temp[f * 2] = (short)Math.Clamp(l, short.MinValue, short.MaxValue);
+                    temp[f * 2 + 1] = (short)Math.Clamp(r, short.MinValue, short.MaxValue);
+                }
+                pos += take;
+                if (pos >= data.Length) Voices[i].Active = false;
+                else Voices[i].Position = pos;
+            }
         }
 
-        // 越短越像机械按键的"嗒"，移动音最短，连按方向键不会连成一片
-        const int durationMs = 30;
+        Marshal.Copy(temp, 0, dest, temp.Length);
+        return any;
+    }
+
+    // ==================== WASAPI 底层封装 ====================
+
+    private static WasapiSession? TryOpenWasapi()
+    {
+        IMMDeviceEnumerator? enumerator = null;
+        IMMDevice? device = null;
+        IAudioClient? client = null;
+        IAudioRenderClient? render = null;
+        AutoResetEvent? bufferEvent = null;
+        try
+        {
+            var clsid = new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E");
+            var type = Type.GetTypeFromCLSID(clsid);
+            if (type is null) return null;
+            enumerator = Activator.CreateInstance(type) as IMMDeviceEnumerator;
+            if (enumerator is null) return null;
+
+            if (enumerator.GetDefaultAudioEndpoint(0 /* eRender */, 0 /* eConsole */, out device) != 0 || device is null)
+            { LastWasapiStatus = "GetDefaultAudioEndpoint failed"; return null; }
+
+            var iidAudioClient = new Guid("1CB9AD4C-DBFA-4C32-B178-C2F568A703B2");
+            var hrAct = device.Activate(ref iidAudioClient, 23 /* CLSCTX_ALL */, IntPtr.Zero, out var clientObj);
+            if (hrAct != 0)
+            { LastWasapiStatus = $"Activate hr=0x{hrAct:X8}"; return null; }
+            client = clientObj as IAudioClient;
+            if (client is null)
+            { LastWasapiStatus = "cast IAudioClient null"; return null; }
+
+            var format = new WAVEFORMATEX
+            {
+                wFormatTag = 1,
+                nChannels = 2,
+                nSamplesPerSec = SampleRate,
+                nAvgBytesPerSec = SampleRate * 4,
+                nBlockAlign = 4,
+                wBitsPerSample = 16,
+                cbSize = 0
+            };
+
+            var fmtPtr = Marshal.AllocHGlobal(Marshal.SizeOf<WAVEFORMATEX>());
+            int hr;
+            try
+            {
+                Marshal.StructureToPtr(format, fmtPtr, false);
+                var sessionGuid = Guid.Empty;
+                uint flags = AudclntStreamFlagsEventCallback | AudclntStreamFlagsAutoConvertPcm | AudclntStreamFlagsSrcDefaultQuality;
+                hr = client.Initialize(0 /* SHARED */, flags, 0, 0, fmtPtr, ref sessionGuid);
+            }
+            finally { Marshal.FreeHGlobal(fmtPtr); }
+
+            if (hr != 0) { LastWasapiStatus = $"Initialize hr=0x{hr:X8}"; return null; }
+
+            bufferEvent = new AutoResetEvent(false);
+            var hrEvt = client.SetEventHandle(bufferEvent.SafeWaitHandle.DangerousGetHandle());
+            if (hrEvt != 0) { LastWasapiStatus = $"SetEventHandle hr=0x{hrEvt:X8}"; return null; }
+
+            var hrSz = client.GetBufferSize(out var bufferFrames);
+            if (hrSz != 0 || bufferFrames == 0) { LastWasapiStatus = $"GetBufferSize hr=0x{hrSz:X8}"; return null; }
+
+            var iidRender = new Guid("F294ACFC-3146-4483-A7BF-ADDCA7C260E2");
+            var hrSvc = client.GetService(ref iidRender, out var renderObj);
+            if (hrSvc != 0) { LastWasapiStatus = $"GetService hr=0x{hrSvc:X8}"; return null; }
+            render = renderObj as IAudioRenderClient;
+            if (render is null) { LastWasapiStatus = "cast IAudioRenderClient null"; return null; }
+
+            LastWasapiStatus = $"OK frames={bufferFrames}";
+            var session = new WasapiSession(client, render, bufferEvent, (int)bufferFrames);
+            client = null;
+            render = null;
+            bufferEvent = null;
+            return session;
+        }
+        catch (Exception ex)
+        {
+            LastWasapiStatus = "EX: " + ex.GetType().Name + " " + ex.Message;
+            return null;
+        }
+        finally
+        {
+            bufferEvent?.Dispose();
+            if (render is not null) Marshal.ReleaseComObject(render);
+            if (client is not null) Marshal.ReleaseComObject(client);
+            if (device is not null) Marshal.ReleaseComObject(device);
+            if (enumerator is not null) Marshal.ReleaseComObject(enumerator);
+        }
+    }
+
+    private sealed class WasapiSession(
+        IAudioClient client,
+        IAudioRenderClient render,
+        AutoResetEvent bufferEvent,
+        int bufferFrames) : IDisposable
+    {
+        public AutoResetEvent BufferEvent => bufferEvent;
+
+        public bool Start() => client.Start() == 0;
+
+        public void StopAndReset()
+        {
+            try { client.Stop(); } catch { }
+            try { client.Reset(); } catch { }
+        }
+
+        public bool FillBuffer(out bool hadVoice)
+        {
+            hadVoice = false;
+            var hr = client.GetCurrentPadding(out var padding);
+            if (hr == AudclntEDeviceInvalidated) return false;
+            if (hr != 0) return false;
+
+            var available = bufferFrames - (int)padding;
+            if (available <= 0)
+            {
+                hadVoice = HasActiveVoice();
+                return true;
+            }
+
+            hr = render.GetBuffer((uint)available, out var dataPtr);
+            if (hr == AudclntEDeviceInvalidated || hr != 0) return false;
+
+            try
+            {
+                hadVoice = MixStereoPcm16(dataPtr, available);
+            }
+            finally
+            {
+                render.ReleaseBuffer((uint)available, 0);
+            }
+            return true;
+        }
+
+        public void Dispose()
+        {
+            StopAndReset();
+            bufferEvent.Dispose();
+            try { Marshal.ReleaseComObject(render); } catch { }
+            try { Marshal.ReleaseComObject(client); } catch { }
+        }
+    }
+
+    // ==================== waveOut 降级后备（多句柄免 Reset 阻塞） ====================
+
+    private static void RunWaveOutFallbackLoop(AutoResetEvent wake, ManualResetEvent stop)
+    {
+        var handles = new IntPtr[3];
+        var next = 0;
+        var wait = new WaitHandle[] { stop, wake };
+        var format = new WAVEFORMATEX
+        {
+            wFormatTag = 1,
+            nChannels = 1,
+            nSamplesPerSec = SampleRate,
+            nAvgBytesPerSec = SampleRate * 2,
+            nBlockAlign = 2,
+            wBitsPerSample = 16,
+            cbSize = 0
+        };
+        var activeBuffers = new (GCHandle Pin, IntPtr Header)[handles.Length];
+
+        void CloseAll()
+        {
+            for (var i = 0; i < handles.Length; i++)
+            {
+                if (handles[i] != IntPtr.Zero)
+                {
+                    try { waveOutReset(handles[i]); } catch { }
+                    if (activeBuffers[i].Header != IntPtr.Zero)
+                    {
+                        try { waveOutUnprepareHeader(handles[i], activeBuffers[i].Header, (uint)Marshal.SizeOf<WAVEHDR>()); } catch { }
+                        Marshal.FreeHGlobal(activeBuffers[i].Header);
+                        activeBuffers[i].Header = IntPtr.Zero;
+                    }
+                    if (activeBuffers[i].Pin.IsAllocated) activeBuffers[i].Pin.Free();
+                    try { waveOutClose(handles[i]); } catch { }
+                    handles[i] = IntPtr.Zero;
+                }
+            }
+        }
+
+        try
+        {
+            while (WaitHandle.WaitAny(wait) == 1)
+            {
+                if (_deviceDirty)
+                {
+                    _deviceDirty = false;
+                    CloseAll();
+                }
+
+                short[]? toPlay = null;
+                lock (VoiceGate)
+                {
+                    for (var i = 0; i < Voices.Length; i++)
+                    {
+                        if (!Voices[i].Active) continue;
+                        toPlay = Voices[i].Data;
+                        Voices[i].Active = false;
+                        break;
+                    }
+                }
+                if (toPlay is null) continue;
+
+                var slot = next++ % handles.Length;
+                if (handles[slot] == IntPtr.Zero &&
+                    waveOutOpen(out handles[slot], WaveMapper, ref format, IntPtr.Zero, IntPtr.Zero, 0) != 0)
+                    continue;
+
+                if (activeBuffers[slot].Header != IntPtr.Zero)
+                {
+                    waveOutUnprepareHeader(handles[slot], activeBuffers[slot].Header, (uint)Marshal.SizeOf<WAVEHDR>());
+                    Marshal.FreeHGlobal(activeBuffers[slot].Header);
+                    activeBuffers[slot].Header = IntPtr.Zero;
+                }
+                if (activeBuffers[slot].Pin.IsAllocated) activeBuffers[slot].Pin.Free();
+
+                var bytes = new byte[toPlay.Length * 2];
+                Buffer.BlockCopy(toPlay, 0, bytes, 0, bytes.Length);
+                var pin = GCHandle.Alloc(bytes, GCHandleType.Pinned);
+                var hdrPtr = Marshal.AllocHGlobal(Marshal.SizeOf<WAVEHDR>());
+                Marshal.StructureToPtr(new WAVEHDR
+                {
+                    lpData = pin.AddrOfPinnedObject(),
+                    dwBufferLength = (uint)bytes.Length
+                }, hdrPtr, false);
+                activeBuffers[slot] = (pin, hdrPtr);
+
+                if (waveOutPrepareHeader(handles[slot], hdrPtr, (uint)Marshal.SizeOf<WAVEHDR>()) == 0)
+                    waveOutWrite(handles[slot], hdrPtr, (uint)Marshal.SizeOf<WAVEHDR>());
+            }
+        }
+        finally { CloseAll(); }
+    }
+
+    // ==================== 音效样本加载与合成 ====================
+
+    internal static short[] LoadSamples(UiSoundKind kind)
+    {
+        var rawBytes = CreatePcm(kind);
+        var count = rawBytes.Length / 2;
+        var result = new short[count];
+        for (var i = 0; i < count; i++)
+        {
+            var s = (short)(rawBytes[i * 2] | (rawBytes[i * 2 + 1] << 8));
+            result[i] = (short)Math.Clamp(Math.Round(s * Volume), short.MinValue, short.MaxValue);
+        }
+        return result;
+    }
+
+    internal static byte[] CreatePcm(UiSoundKind kind) => kind switch
+    {
+        UiSoundKind.Move => SynthesizeMove(),
+        UiSoundKind.LaunchGame => SynthesizeLaunchGame(),
+        UiSoundKind.Confirm => LoadPcmResource("UiSoundConfirm.wav"),
+        UiSoundKind.Select => LoadPcmResource("UiSoundSelect.wav"),
+        UiSoundKind.Back => LoadPcmResource("UiSoundBack.wav"),
+        _ => LoadPcmResource("UiSoundError.wav")
+    };
+
+    /// <summary>极短清脆的焦点移动“嗒”音（26ms），连按方向键利落不拖尾。</summary>
+    private static byte[] SynthesizeMove()
+    {
+        const int durationMs = 26;
         var count = SampleRate * durationMs / 1000;
         var duration = durationMs / 1000.0;
         var bytes = new byte[count * 2];
 
-        // 轻抬走向 + 二次谐波颗粒感；decay 越短尾音收得越快
-        const double startHz = 640.0, endHz = 820.0, decay = 0.0055, gain = 0.62, harmonic = 0.16;
-
-        // 相位累加：每一步按瞬时频率递推，避免"频率 × 时间"的写法在扫频时产生额外的频率抖动
+        const double startHz = 660.0, endHz = 840.0, decay = 0.0052, gain = 0.62, harmonic = 0.16;
         var phase = 0.0;
-        var fadeOut = Math.Min(0.004, duration / 8);
+        var fadeOut = Math.Min(0.0035, duration / 7);
         for (var i = 0; i < count; i++)
         {
             var t = i / (double)SampleRate;
             var freq = startHz + (endHz - startHz) * (t / duration);
             phase += 2 * Math.PI * freq / SampleRate;
             var v = (Math.Sin(phase) + harmonic * Math.Sin(phase * 2))
-                    * SoftAttack(t) * Math.Exp(-t / decay) * gain;
-
-            // 统一在末尾短淡出，保证包络收在 0，避免尾部爆音
+                    * SoftAttack(t, 0.0012) * Math.Exp(-t / decay) * gain;
             var tail = duration - t;
             if (tail < fadeOut) v *= tail / fadeOut;
-
-            var sample = (short)Math.Clamp(v * 12000, short.MinValue, short.MaxValue);
-            bytes[i * 2] = (byte)(sample & 0xFF);
-            bytes[i * 2 + 1] = (byte)((sample >> 8) & 0xFF);
+            WriteSample(bytes, i, v * 12000);
         }
         return bytes;
     }
 
-    /// <summary>按比例缩放 16bit PCM 的振幅（不改变波形与音色，只调响度）</summary>
-    private static byte[] ScalePcm(byte[] pcm, double scale)
+    /// <summary>
+    /// 全屏模式“开始游戏”专属启动音效（360ms）：
+    /// 低频扎实的按下质感 + 明亮上扬的主机级三和弦（C5 → G5 → C6 + 柔和 E6 泛音），
+    /// 与普通 Confirm/Select 区分开，按下瞬间即可听出进入游戏的仪式感。
+    /// </summary>
+    private static byte[] SynthesizeLaunchGame()
     {
-        if (Math.Abs(scale - 1) < 0.001) return pcm;
-        for (var i = 0; i + 1 < pcm.Length; i += 2)
+        const int durationMs = 360;
+        var count = SampleRate * durationMs / 1000;
+        var duration = durationMs / 1000.0;
+        var bytes = new byte[count * 2];
+        const double fadeOut = 0.025;
+
+        double subPhase = 0;
+        for (var i = 0; i < count; i++)
         {
-            var sample = (short)(pcm[i] | (pcm[i + 1] << 8));
-            var scaled = (short)Math.Clamp(Math.Round(sample * scale), short.MinValue, short.MaxValue);
-            pcm[i] = (byte)(scaled & 0xFF);
-            pcm[i + 1] = (byte)((scaled >> 8) & 0xFF);
+            var t = i / (double)SampleRate;
+
+            // 1) 起手低频脉冲（155Hz -> 92Hz），模拟主机按下“开始游玩”的沉稳回弹
+            var subHz = 92.0 + 63.0 * Math.Exp(-t / 0.032);
+            subPhase += 2 * Math.PI * subHz / SampleRate;
+            var sub = Math.Sin(subPhase) * SoftAttack(t, 0.002) * Math.Exp(-t / 0.052) * 0.48;
+
+            // 2) 上扬清透和弦：C5(0ms) -> G5(42ms) -> C6 + E6 空气泛音(86ms)
+            var n1 = ToneAt(t, 0.000, 523.25, 0.095, 0.34, 0.14);
+            var n2 = ToneAt(t, 0.042, 783.99, 0.115, 0.32, 0.12);
+            var n3 = ToneAt(t, 0.086, 1046.50, 0.155, 0.30, 0.08);
+            var air = ToneAt(t, 0.095, 1318.51, 0.145, 0.13, 0.0);
+
+            var v = sub + n1 + n2 + n3 + air;
+            var tail = duration - t;
+            if (tail < fadeOut) v *= tail / fadeOut;
+
+            WriteSample(bytes, i, Math.Tanh(v) * 14500);
         }
-        return pcm;
+        return bytes;
     }
 
-    /// <summary>
-    /// 从嵌入的 WAV 资源读 PCM 数据。转码时已固定为 44.1kHz / 单声道 / 16bit（与合成音同一格式）；
-    /// 这里遍历 RIFF chunk 取 data 段，兼容带 LIST 等附加块的标准 WAV。
-    /// </summary>
+    private static double ToneAt(double t, double onset, double hz, double decay, double gain, double harmonic)
+    {
+        var dt = t - onset;
+        if (dt < 0) return 0;
+        var w = 2 * Math.PI * hz * dt;
+        return (Math.Sin(w) + harmonic * Math.Sin(w * 2))
+            * SoftAttack(dt, 0.003) * Math.Exp(-dt / decay) * gain;
+    }
+
+    private static void WriteSample(byte[] bytes, int index, double value)
+    {
+        var sample = (short)Math.Clamp(Math.Round(value), short.MinValue, short.MaxValue);
+        bytes[index * 2] = (byte)(sample & 0xFF);
+        bytes[index * 2 + 1] = (byte)((sample >> 8) & 0xFF);
+    }
+
     private static byte[] LoadPcmResource(string name)
     {
         var asm = typeof(UiSound).Assembly;
@@ -352,7 +732,6 @@ internal static class UiSound
         stream.CopyTo(ms);
         var bytes = ms.ToArray();
 
-        // RIFF 头：'RIFF' + size + 'WAVE'，其后是若干 chunk（4 字节 id + 4 字节长度 + 数据）
         var pos = 12;
         while (pos + 8 <= bytes.Length)
         {
@@ -364,13 +743,52 @@ internal static class UiSound
                 Array.Copy(bytes, pos + 8, pcm, 0, size);
                 return pcm;
             }
-            pos += 8 + size + (size & 1); // chunk 数据按 2 字节对齐
+            pos += 8 + size + (size & 1);
         }
         throw new InvalidOperationException($"{name} 中找不到 data 块");
     }
 
-    /// <summary>1.5ms 平滑起音：够快显出清脆感，又不会在音头"啪"的一声</summary>
-    private static double SoftAttack(double t) => t < 0.0015 ? t / 0.0015 : 1.0;
+    private static double SoftAttack(double t, double attackSeconds) =>
+        t < attackSeconds ? t / attackSeconds : 1.0;
+
+    // ==================== COM & WinMM Interop ====================
+
+    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IMMDeviceEnumerator
+    {
+        [PreserveSig] int EnumAudioEndpoints(int dataFlow, uint stateMask, out IntPtr devices);
+        [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice? endpoint);
+    }
+
+    [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IMMDevice
+    {
+        [PreserveSig] int Activate(ref Guid iid, uint clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object? instance);
+    }
+
+    [ComImport, Guid("1CB9AD4C-DBFA-4C32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioClient
+    {
+        [PreserveSig] int Initialize(int shareMode, uint streamFlags, long hnsBufferDuration, long hnsPeriodicity, IntPtr format, ref Guid audioSessionGuid);
+        [PreserveSig] int GetBufferSize(out uint numBufferFrames);
+        [PreserveSig] int GetStreamLatency(out long hnsLatency);
+        [PreserveSig] int GetCurrentPadding(out uint numPaddingFrames);
+        [PreserveSig] int IsFormatSupported(int shareMode, IntPtr format, out IntPtr closestMatch);
+        [PreserveSig] int GetMixFormat(out IntPtr deviceFormat);
+        [PreserveSig] int GetDevicePeriod(out long defaultPeriod, out long minPeriod);
+        [PreserveSig] int Start();
+        [PreserveSig] int Stop();
+        [PreserveSig] int Reset();
+        [PreserveSig] int SetEventHandle(IntPtr eventHandle);
+        [PreserveSig] int GetService(ref Guid riid, [MarshalAs(UnmanagedType.IUnknown)] out object? service);
+    }
+
+    [ComImport, Guid("F294ACFC-3146-4483-A7BF-ADDCA7C260E2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioRenderClient
+    {
+        [PreserveSig] int GetBuffer(uint numFramesRequested, out IntPtr data);
+        [PreserveSig] int ReleaseBuffer(uint numFramesWritten, uint flags);
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct WAVEFORMATEX

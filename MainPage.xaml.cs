@@ -4691,8 +4691,9 @@ public sealed partial class MainPage : Page
     {
         if (targets.Length == 0) return (true, "");
         var raises = targets.Where(t => t.Watts > current[t.Index] + 0.05).OrderByDescending(t => t.Index).ToArray();
+        var unchanged = targets.Where(t => Math.Abs(t.Watts - current[t.Index]) <= 0.05).OrderByDescending(t => t.Index).ToArray();
         var lowers = targets.Where(t => t.Watts < current[t.Index] - 0.05).OrderBy(t => t.Index).ToArray();
-        foreach (var (index, watts) in raises.Concat(lowers))
+        foreach (var (index, watts) in raises.Concat(unchanged).Concat(lowers))
         {
             var result = await Task.Run(() => CpuPowerService.Apply(index, watts));
             if (!result.Ok) return (false, result.Message);
@@ -6425,7 +6426,12 @@ public sealed partial class MainPage : Page
         {
             await CpuPowerService.RefreshCacheAsync();
             RefreshPerformanceTiles();
-            ShowToast($"持续功耗 {pl1} W（短时 {pl2} W / 瞬时 {fppt} W）", ToastKind.Success);
+            var summary = peak is not null
+                ? $"持续功耗 {pl1} W（短时 {pl2} W / 瞬时 {fppt} W）"
+                : burst is not null
+                    ? $"持续功耗 {pl1} W（短时 {pl2} W）"
+                    : $"持续功耗 {pl1} W";
+            ShowToast(summary, ToastKind.Success);
             await SaveCpuPowerSettingsAsync(profile); // 记住目标值，重启后自动写回
         }
         else
@@ -7048,6 +7054,8 @@ public sealed partial class MainPage : Page
         // 同一时间只允许一次前台交接，防止连按或不同磁贴争抢焦点。
         if (_launchInProgress) return;
         _launchInProgress = true;
+        if (App.Main?.IsFullscreen == true && item.Kind == LaunchKind.App && SettingsService.Current.UiSoundEnabled)
+            UiSound.Play(UiSoundKind.LaunchGame);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         _pendingLaunch = timeout;
         var token = timeout.Token;
@@ -7221,6 +7229,13 @@ public sealed partial class MainPage : Page
         !_wallpaperOpen && !_fileTransferOpen && !_searchOpen &&
         IsToggleItem(_inDrawer ? FocusedDrawerItem() :
             (_selected >= 0 && _selected < _display.Count ? _display[_selected].item : null));
+
+    /// <summary>当前焦点是否为可直接启动的应用/游戏磁贴（全屏模式下按 A 使用专属启动音效）。</summary>
+    public bool IsFullscreenAppSelected => !_moving && !_choiceOpen && !_renaming && !_powerOpen && !_perfOpen && !_dlOpen &&
+        !_wallpaperOpen && !_fileTransferOpen && !_searchOpen && !_drawerEditing &&
+        (!_inDrawer || _drawerExpanded) &&
+        (_inDrawer ? FocusedDrawerItem() :
+            (_selected >= 0 && _selected < _display.Count ? _display[_selected].item : null)) is { Kind: LaunchKind.App };
 
     /// <summary>性能面板是否展开：面板内的操作音效与主页磁贴开关保持一致（用 success 音而非 A 键确认音）</summary>
     public bool IsPerformancePanelOpen => _perfOpen;

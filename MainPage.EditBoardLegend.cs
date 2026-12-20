@@ -18,33 +18,75 @@ public sealed partial class MainPage
         if (_inDrawer)
         {
             var cards = _drawerOwner?.Drawers;
+            if (!_drawerExpanded)
+            {
+                var onAddCard = cards is null || _drawerIndex >= cards.Count;
+                if (onAddCard)
+                {
+                    edit.Add(new("A", "新建"));
+                    edit.Add(new("B", "关闭"));
+                    home.Add(new("A", "新建"));
+                    home.Add(new("B", _drawerEditing ? "完成" : "关闭"));
+                    return (edit, home);
+                }
+                edit.Add(new("A", _marked.Count > 0 ? "移入" : "展开"));
+                edit.Add(new("B", "关闭"));
+                if (_drawerEditing)
+                {
+                    home.Add(new("A", "展开"));
+                    home.Add(new("X", "新建"));
+                    home.Add(new("Y", "删除"));
+                    home.Add(new("B", "完成"));
+                }
+                else
+                {
+                    home.Add(new("A", "展开"));
+                    home.Add(new("X", "添加"));
+                    home.Add(new("B", "关闭"));
+                }
+                return (edit, home);
+            }
+
             if (FocusedDrawerIsAddTile())
             {
-                edit.Add(new("A", "添加磁贴"));
+                edit.Add(new("A", "添加"));
                 edit.Add(new("B", "完成"));
-                home.Add(new("A", "添加磁贴"));
-                home.Add(new("B", "关闭"));
+                home.Add(new("A", "添加"));
+                home.Add(new("B", _drawerEditing ? "完成" : "返回"));
                 return (edit, home);
             }
             if (FocusedDrawerItem() is { } inner)
             {
-                edit.Add(new("A", _marked.Count > 0 ? "移入抽屉" : _drawerEditing ? "移回主页" : "启动"));
-                edit.Add(new("B", _drawerEditing ? "完成" : "关闭"));
+                edit.Add(new("A", _marked.Count > 0 ? "移入" : _drawerEditing ? "移出" : "启动"));
                 edit.Add(new("Y", "删除"));
-                edit.Add(new("R3", _drawerEditing ? "改名" : "编辑磁贴"));
-                AddWidgetHomeKeys(home, inner);
-                AddShoulderKeys(home, inner, quickFocus: true, inDrawer: true);
-                home.Add(new("B", "关闭"));
+                edit.Add(new("B", _drawerEditing ? "完成" : "返回"));
+                if (_drawerEditing)
+                {
+                    home.Add(new("A", "移出"));
+                    home.Add(new("Y", "删除"));
+                    home.Add(new("B", "完成"));
+                }
+                else
+                {
+                    var shortA = inner.Kind switch
+                    {
+                        LaunchKind.Url or LaunchKind.Folder => "打开",
+                        LaunchKind.Widget => ShortDrawerWidgetAction(inner),
+                        _ => "启动"
+                    };
+                    if (shortA.Length > 0) home.Add(new("A", shortA));
+                    home.Add(new("X", "添加"));
+                    home.Add(new("B", "返回"));
+                }
                 return (edit, home);
             }
             if (cards is { Count: > 0 })
             {
-                edit.Add(new("A", _marked.Count > 0 ? "移入抽屉" : "无"));
-                edit.Add(new("B", _drawerEditing ? "完成" : "关闭"));
-                edit.Add(new("X", _drawerEditing ? "新建抽屉" : "添加磁贴"));
-                edit.Add(new("R3", "改名"));
-                home.Add(new("X", "添加磁贴"));
-                home.Add(new("B", "关闭"));
+                edit.Add(new("A", _marked.Count > 0 ? "移入" : "无"));
+                edit.Add(new("X", "添加"));
+                edit.Add(new("B", _drawerEditing ? "完成" : "返回"));
+                home.Add(new("X", _drawerEditing ? "新建" : "添加"));
+                home.Add(new("B", _drawerEditing ? "完成" : "返回"));
                 return (edit, home);
             }
         }
@@ -189,4 +231,31 @@ public sealed partial class MainPage
         if (a.Length > 0) home.Add(new("A", a));
         if (y.Length > 0) home.Add(new("Y", y));
     }
+
+    private static string ShortDrawerWidgetAction(LaunchItem item) => item.WidgetKind switch
+    {
+        WidgetKind.Music => "播放",
+        WidgetKind.Photos => "切图",
+        WidgetKind.Settings => "设置",
+        WidgetKind.Weather => "刷新",
+        WidgetKind.Mapping => "触发",
+        WidgetKind.Trainer => "打开",
+        WidgetKind.Backup => "备份",
+        WidgetKind.GamepadMap => "开关",
+        WidgetKind.OptiScaler => "菜单",
+        WidgetKind.RecycleBin => "打开",
+        WidgetKind.Foreground => "冻结",
+        WidgetKind.System => "开关",
+        WidgetKind.Power => "电源",
+        WidgetKind.Monitor => "开关",
+        WidgetKind.FileTransfer => "传输",
+        WidgetKind.LosslessScaling => "补帧",
+        WidgetKind.Keyboard => "键盘",
+        WidgetKind.Clash => "开关",
+        WidgetKind.Wallpaper => "壁纸",
+        WidgetKind.ScreenTranslate => "翻译",
+        WidgetKind.Performance => "应用",
+        WidgetKind.DownloadMode => "设置",
+        _ => "打开"
+    };
 }

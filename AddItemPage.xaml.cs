@@ -1460,8 +1460,10 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
                 if (string.IsNullOrWhiteSpace(NameBox.Text)) NameBox.Text = "OptiScaler";
                 NameBox.Visibility = w;
                 SelectOptiCombo(OptiDllCombo, OptiScalerService.ProxyOptions, item.OptiDllName);
-                // 保存过的具体版本先记下，等版本列表拉回来后回填（下拉里一开始只有"最新版"）
-                _savedOptiTag = item.OptiVersionTag ?? "";
+                // 保存过的具体版本或本地包路径先记下，等列表拉回来后回填
+                _savedOptiTag = string.Equals(item.OptiChannel, "local", StringComparison.OrdinalIgnoreCase)
+                    ? (item.OptiLocalPackage ?? "")
+                    : (item.OptiVersionTag ?? "");
                 _savedFsr4Tag = item.OptiFsr4VersionTag ?? "";
                 _suppressOptiVersionEvent = true;
                 SelectOptiCombo(OptiVersionCombo, OptiScalerService.VersionChannelOptions, item.OptiChannel);
@@ -2786,8 +2788,17 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
                     it.TileColor = SelectedColor();
                     it.OptiDllName = SelectedOptiDll();
                     it.OptiChannel = OptiComboValue(OptiVersionCombo);
-                    // 本地包不联网，不存在"具体版本"
-                    it.OptiVersionTag = it.OptiChannel == "local" ? "" : OptiComboValue(OptiVersionTagCombo);
+                    if (string.Equals(it.OptiChannel, "local", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var pickedLocal = OptiComboValue(OptiVersionTagCombo);
+                        it.OptiLocalPackage = string.IsNullOrWhiteSpace(pickedLocal) ? null : pickedLocal;
+                        it.OptiVersionTag = "";
+                    }
+                    else
+                    {
+                        it.OptiLocalPackage = null;
+                        it.OptiVersionTag = OptiComboValue(OptiVersionTagCombo);
+                    }
                     it.OptiDx12Upscaler = SelectedOptiUpscaler();
                     it.OptiFrameGen = OptiFrameGenToggle.IsOn;
                     it.OptiFgInput = OptiComboValue(OptiFgInputCombo);
@@ -3393,18 +3404,17 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         _ = ReloadOptiVersionsAsync();
     }
 
-    /// <summary>版本渠道选到"本地包"时展开本地包文件夹行（紧跟版本下拉下方），并重建手柄导航序列</summary>
+    /// <summary>版本渠道选到"本地包"时展开本地包文件夹行（同时保留版本下拉以在多个本地包之间切换），并重建手柄导航序列</summary>
     private void UpdateOptiLocalRow()
     {
         var isLocal = string.Equals(OptiComboValue(OptiVersionCombo), "local", StringComparison.OrdinalIgnoreCase);
         OptiLocalRow.Visibility = isLocal ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
-        // 本地包没有"网上版本"可选 → 收起"具体版本"
-        OptiVersionTagCell.Visibility = isLocal ? Microsoft.UI.Xaml.Visibility.Collapsed : Microsoft.UI.Xaml.Visibility.Visible;
+        OptiVersionTagCell.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
         if (isLocal) OptiLocalFolderText.Text = OptiScalerService.LocalPackageFolder;
         RebuildFormControls();
     }
 
-    /// <summary>按当前渠道拉取 GitHub 上可下载的版本列表灌进"具体版本"下拉；失败只保留"最新版"</summary>
+    /// <summary>按当前渠道拉取可下载/本地缓存的版本列表灌进"具体版本"下拉；本地包渠道列出目录中所有可用版本包</summary>
     private async Task ReloadOptiVersionsAsync()
     {
         if (OptiVersionCombo is null || OptiVersionTagCombo is null) return;
@@ -3418,10 +3428,22 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
 
         if (channel == "local")
         {
+            var locals = await Task.Run(() => OptiScalerService.GetLocalPackageOptions());
+            if (gen != _optiVersionGen) return;
             _suppressOptiTagEvent = true;
-            OptiVersionTagCombo.Items.Clear();
+            if (locals.Length == 0)
+            {
+                FillOptiCombo(OptiVersionTagCombo, [("", "未找到本地包（请放入下方目录）")]);
+                OptiVersionTagCombo.SelectedIndex = 0;
+                OptiVersionStatus.Text = "本地包不联网：可放入多个 zip / 7z / rar 或已解压目录，在此自由切换";
+            }
+            else
+            {
+                FillOptiCombo(OptiVersionTagCombo, locals);
+                SelectOptiCombo(OptiVersionTagCombo, locals, want);
+                OptiVersionStatus.Text = $"已识别 {locals.Length} 个本地 OptiScaler 包，切换版本注入时自动干净还原旧版";
+            }
             _suppressOptiTagEvent = false;
-            OptiVersionStatus.Text = "本地包不联网，直接使用文件夹里的包";
             return;
         }
 
@@ -3437,15 +3459,22 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
 
         OptiVersionStatus.Text = options.Length <= 1
             ? "无法获取版本列表（请检查网络；注入时仍会尝试最新版）"
-            : $"共 {options.Length - 1} 个可下载版本，✓ 表示已下载，选中后自动下载";
+            : $"共 {options.Length - 1} 个可选版本，✓ 表示已缓存，选中后自动下载";
     }
 
-    /// <summary>用户选定"具体版本"：后台预下载，注入时直接用缓存</summary>
+    /// <summary>用户选定"具体版本"：线上渠道后台预下载，本地包渠道直接更新状态</summary>
     private async void OnOptiVersionTagChanged(object sender, Microsoft.UI.Xaml.Controls.SelectionChangedEventArgs e)
     {
         if (_suppressOptiTagEvent || OptiVersionStatus is null) return;
         var channel = OptiComboValue(OptiVersionCombo);
         var tag = OptiComboValue(OptiVersionTagCombo);
+        if (channel == "local")
+        {
+            OptiVersionStatus.Text = string.IsNullOrWhiteSpace(tag)
+                ? "请在本地包目录放入 zip / 7z / rar 或已解压目录"
+                : $"已选本地包：{System.IO.Path.GetFileName(tag)}";
+            return;
+        }
         await PrefetchAsync(channel, tag, OptiVersionStatus);
     }
 

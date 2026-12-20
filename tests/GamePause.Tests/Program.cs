@@ -61,32 +61,49 @@ try
 
     var panel = new GameLocker.MainWindow();
     GameLibrarySessions.Target = new(id, window, child.Id, created);
-    var home = new GameLocker.MainWindow.TestXboxHome(42, true);
-    var bigScreen = new GameLocker.MainWindow { XboxHome = home, SimulatedForeground = home.Hwnd };
+    var homeNoGame = new GameLocker.MainWindow.TestXboxHome(42, true, SelectedGameId: null);
+    var homeWithGame = new GameLocker.MainWindow.TestXboxHome(42, true, SelectedGameId: id);
+    var bigScreen = new GameLocker.MainWindow { XboxHome = homeNoGame, SimulatedForeground = homeNoGame.Hwnd };
     bigScreen.PressCardKey();
-    Check(!bigScreen.CardShown && !bigScreen.WaitingForFocus, "Xbox home ignores the card shortcut");
+    Check(!bigScreen.CardShown && !bigScreen.WaitingForFocus, "Xbox home blocks card shortcut when All Games / no game is selected");
     bigScreen.Open(library: true);
-    Check(!bigScreen.InLibrary && bigScreen.CardSource == 0, "edge summon cannot navigate to cards on Xbox home");
+    Check(!bigScreen.InLibrary && bigScreen.CardSource == 0, "edge summon cannot open cards on Xbox home without a selected game");
     bigScreen.Open();
     Check(bigScreen.WaitingForFocus && !bigScreen.InLibrary, "launcher stays available on Xbox home");
     bigScreen.Focus(true);
-    bigScreen.XboxHome = home with { IsWindowForeground = false };
+    bigScreen.XboxHome = homeNoGame with { IsWindowForeground = false };
     bigScreen.PressCardKey();
     Check(bigScreen.CardShown && bigScreen.CardSource == 1, "other launcher pages can still open cards");
     bigScreen.Hide();
-    bigScreen.XboxHome = home;
-    Check(!bigScreen.ReopenCurrent(), "returning to Xbox home cannot restore a hidden card panel");
-    bigScreen.XboxHome = home with { IsHomePage = false };
+    bigScreen.Focus(false);
+    bigScreen.XboxHome = homeNoGame;
+    Check(!bigScreen.ReopenCurrent(), "returning to Xbox home with no selected game cannot restore a hidden card panel");
+    bigScreen.XboxHome = homeWithGame;
+    Check(bigScreen.ReopenCurrent() && bigScreen.CardSource == homeWithGame.Hwnd, "Xbox home with a selected game can restore cards for that game");
+    bigScreen.Hide();
+    bigScreen.Focus(false);
+    bigScreen.PressCardKey();
+    Check(bigScreen.CardShown && bigScreen.CardSource == homeWithGame.Hwnd, "Xbox home with a selected game opens cards via shortcut");
+    bigScreen.XboxHome = homeNoGame;
+    bigScreen.PressCardKey();
+    Check(!bigScreen.CardShown, "already open card panel can still be dismissed even if Xbox home has no selection");
+    bigScreen.XboxHome = homeNoGame with { IsHomePage = false };
     Check(bigScreen.ReopenCurrent(), "another page in the same full-screen window can restore cards");
-    var game = new GameLocker.MainWindow { XboxHome = home with { IsWindowForeground = false }, SimulatedForeground = 43 };
-    game.Open(library: true, preferredSource: home.Hwnd);
-    Check(!game.InLibrary && !game.HasPreferredSource, "OEM overlay cannot bypass the Xbox home check or retain its source");
+    var game = new GameLocker.MainWindow { XboxHome = homeNoGame with { IsWindowForeground = false }, SimulatedForeground = 43 };
+    game.Open(library: true, preferredSource: homeNoGame.Hwnd);
+    Check(!game.InLibrary && !game.HasPreferredSource, "OEM overlay cannot bypass the All Games block or retain its source");
+    game.XboxHome = homeWithGame with { IsWindowForeground = false };
+    game.Open(library: true, preferredSource: homeWithGame.Hwnd);
+    Check(game.CardShown && game.CardSource == homeWithGame.Hwnd, "OEM overlay preserves Xbox home source when a game is selected");
+    game.PressCardKey();
+    Check(!game.CardShown, "card opened from Xbox home can be dismissed");
+    game.XboxHome = homeNoGame with { IsWindowForeground = false };
     game.SimulatedForeground = window;
     game.PressCardKey();
     Check(game.CardShown && game.CardSource == window, "game can summon cards immediately with Xbox home in the background");
     game.PressCardKey();
     Check(!game.CardShown, "game can dismiss its card panel");
-    game.XboxHome = home with { IsClosed = true };
+    game.XboxHome = homeNoGame with { IsClosed = true };
     game.Open(library: true);
     Check(game.CardShown, "closed Xbox home does not block cards");
     panel.Open();
@@ -329,6 +346,10 @@ try
         "keep Black Myth Wukong as single-player game");
     Check(!OnlineGameDetector.DetectByStaticHints(@"D:\Games\Cyberpunk 2077\bin\x64\Cyberpunk2077.exe", "赛博朋克 2077").IsOnline,
         "keep Cyberpunk 2077 as single-player game");
+    Check(OnlineGameDetector.DetectForCardPack(0, @"D:\Games\Unknown\Client.exe", "绝区零", "Zenless Zone Zero").IsOnline,
+        "card pack detects online game by Chinese display name or original match name");
+    Check(!OnlineGameDetector.DetectForCardPack(0, @"C:\Games\Sandrock\Sandrock.exe", "沙石镇时光", "My Time at Sandrock", null, "冒险 / 角色扮演 / 模拟").IsOnline,
+        "card pack keeps single-player games with Save and Trainer visible");
     Check(OnlineGameDetector.IsGameServerPort(22101) && !OnlineGameDetector.IsGameServerPort(443) && !OnlineGameDetector.IsGameServerPort(80),
         "distinguish game server ports from HTTP/HTTPS");
     Check(!OnlineGameDetector.IsExternalIpv4(0x0100007Fu) && OnlineGameDetector.IsExternalIpv4(0x08080808u),
@@ -381,6 +402,11 @@ try
         await Task.Delay(50);
         Check(!ElevatedFocusAssist.TryAssistForeground(window, timeoutMs: 200),
             "focus assist rejects windows not owned by parent process");
+        Check(!ElevatedFocusAssist.TryAssistTopmost(window, timeoutMs: 200),
+            "topmost assist rejects windows not owned by parent process");
+        var ownedWindow = CreateWindowEx(0, "STATIC", "", 0x10000000 /* WS_VISIBLE */, 0, 0, 1, 1, 0, 0, 0, 0);
+        Check(ownedWindow != 0 && ElevatedFocusAssist.TryAssistTopmost(ownedWindow, timeoutMs: 200),
+            "topmost assist succeeds for visible parent-owned overlay windows");
     }
     ElevatedFocusAssist.ShutdownClient();
 

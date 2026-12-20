@@ -195,18 +195,24 @@ public sealed partial class GameLibraryPage
         _gamepadMapRebuildQueued = false;
         var mapIndex = FindDetailSectionIndex(GameLibraryCardIds.GamepadMap);
         if (_game is not { } game || mapIndex < 0) return;
-        StopGamepadMapCapture();
-        RestoreDetailCursorVisual();
-        _detailCursor = null;
-        _detailCursorOnNavBar = false;
-
         var section = _detailSections[mapIndex];
+        if (!section.IsBuilt && _detailSection != mapIndex) return;
+        StopGamepadMapCapture();
+        if (_detailSection == mapIndex)
+        {
+            RestoreDetailCursorVisual();
+            _detailCursor = null;
+            _detailCursorOnNavBar = false;
+        }
+
         var body = new StackPanel
         {
             Spacing = 12,
             Padding = new Thickness(0, 0, 0, DetailNavigation.Height + 24)
         };
         section.PrimaryFocusTarget = BuildGamepadMapSection(body, game);
+        section.IsBuilt = true;
+        section.CachedNavRows = null;
         var currentTheme = SettingsService.Current.TileTheme;
         GameThemeVisuals.ApplyPanelDetailsTo(body, currentTheme);
         GameThemeVisuals.ApplyTypography(body, currentTheme);

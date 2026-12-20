@@ -84,6 +84,14 @@ internal static class GameThemeVisuals
     internal static Grid? CreateDialogFrame(TileTheme theme) =>
         CreateWindowChrome(theme, compact: true, cornerRadius: LauncherPageTheme.PopupRadius(theme));
 
+    /// <summary>抽屉卡片（手牌与居中大卡）复用的各主题专属装饰框，完全穿透命中测试。</summary>
+    internal static Grid CreateDrawerChrome(TileTheme theme, double cornerRadius)
+    {
+        var chrome = CreateWindowChrome(theme, compact: true, cornerRadius: cornerRadius);
+        chrome.IsHitTestVisible = false;
+        return chrome;
+    }
+
     /// <summary>
     /// 统一整窗 / 弹窗 / 卡包外缘线框：零外部 Margin，直接贴齐窗口四边成为软件窗口边缘，同步覆盖全部 10 套主题。
     /// </summary>

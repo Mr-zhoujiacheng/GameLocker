@@ -24,6 +24,13 @@ internal sealed class MonitorOverlayWindow : IDisposable
     private const int WS_EX_TOOLWINDOW = 0x00000080;
     private const int WS_EX_LAYERED = 0x00080000;
     private const int WS_EX_NOACTIVATE = 0x08000000;
+    private const int WS_EX_NOREDIRECTIONBITMAP = 0x00200000;
+    private const uint LWA_ALPHA = 0x00000002;
+    private const uint ZBID_UIACCESS = 2;
+    private const uint GW_HWNDPREV = 3;
+    private const uint MONITOR_DEFAULTTONEAREST = 2;
+    private static readonly IntPtr HWND_TOPMOST = new(-1);
+    private static readonly IntPtr HWND_NOTOPMOST = new(-2);
     private const int SW_SHOWNOACTIVATE = 4;
     private const int SW_HIDE = 0;
     private const int WM_PAINT = 0x000F;
@@ -92,6 +99,14 @@ internal sealed class MonitorOverlayWindow : IDisposable
 
     private IntPtr _hwnd;
     private IntPtr _instance;
+    private DirectCompositionOverlayPresenter? _dcompPresenter;
+    private bool _useDirectComposition;
+    private bool _inUiAccessBand;
+    private nint _targetMonitorWindow;
+    private long _lastElevatedTopmostTick;
+    private IntPtr _lastElevatedTopmostFg;
+    private static CreateWindowInBandDelegate? _createWindowInBand;
+    private static bool _createWindowInBandResolved;
     private double _baseScale = 1;
     private double _scale = 1;
     private int _width;
@@ -274,13 +289,41 @@ internal sealed class MonitorOverlayWindow : IDisposable
                 height = OuterHeight;
             }
 
+            var baseExStyle = WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE;
             _creatingInstance = this;
             try
             {
-                _hwnd = CreateWindowExW(
-                    WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE,
-                    ClassName, "GameLocker Monitor", WS_POPUP,
-                    0, 0, width, height, IntPtr.Zero, IntPtr.Zero, _instance, IntPtr.Zero);
+                // 优先采用 DirectComposition + WS_EX_NOREDIRECTIONBITMAP（GPU 硬件合成平面，MPO 友好）；
+                // 同时在具备 UIAccess 权限时自动使用 CreateWindowInBand(ZBID_UIACCESS) 进入更高 Z-Band。
+                var dcompHwnd = CreateOverlayHwnd(baseExStyle | WS_EX_NOREDIRECTIONBITMAP, width, height, out var dcompInBand);
+                if (dcompHwnd != IntPtr.Zero)
+                {
+                    SetLayeredWindowAttributes(dcompHwnd, 0, 255, LWA_ALPHA);
+                    var presenter = DirectCompositionOverlayPresenter.TryCreate(dcompHwnd, width, height);
+                    if (presenter is not null)
+                    {
+                        _hwnd = dcompHwnd;
+                        _dcompPresenter = presenter;
+                        _useDirectComposition = true;
+                        _inUiAccessBand = dcompInBand;
+                        DebugLog.Write($"[监控浮窗] 已启用 DirectComposition 合成通道 (hw={presenter.IsHardwareAccelerated}, uiAccess={dcompInBand})");
+                    }
+                    else
+                    {
+                        DestroyWindow(dcompHwnd);
+                    }
+                }
+
+                // DirectComposition 不可用时自动回退到传统 GDI UpdateLayeredWindow 通道
+                if (_hwnd == IntPtr.Zero)
+                {
+                    _hwnd = CreateOverlayHwnd(baseExStyle, width, height, out var legacyInBand);
+                    _useDirectComposition = false;
+                    _inUiAccessBand = legacyInBand;
+                    if (_hwnd != IntPtr.Zero)
+                        DebugLog.Write($"[监控浮窗] 使用 GDI 分层通道 (uiAccess={legacyInBand})");
+                }
+
                 if (_hwnd != IntPtr.Zero)
                     ActiveWindows[_hwnd] = this;
             }
@@ -311,6 +354,55 @@ internal sealed class MonitorOverlayWindow : IDisposable
 
     /// <summary>是否常开：常开时切出本软件也一直显示</summary>
     public bool AlwaysOn => _alwaysOn;
+
+    /// <summary>当前是否通过 DirectComposition GPU 通道呈现。</summary>
+    internal bool UsesDirectComposition => _useDirectComposition;
+
+    /// <summary>当前是否处于 ZBID_UIACCESS 高级 Z-Band。</summary>
+    internal bool UsesUiAccessBand => _inUiAccessBand;
+
+    /// <summary>记录当前前台游戏窗口句柄，用于多屏场景下自动跟随游戏所在显示器（零锁快速写入）。</summary>
+    public void SetTargetMonitorWindow(IntPtr window) => Volatile.Write(ref _targetMonitorWindow, window);
+
+    private IntPtr CreateOverlayHwnd(int exStyle, int width, int height, out bool uiAccessBand)
+    {
+        uiAccessBand = false;
+        var inBand = TryCreateWindowInBand((uint)exStyle, width, height);
+        if (inBand != IntPtr.Zero)
+        {
+            uiAccessBand = true;
+            return inBand;
+        }
+        return CreateWindowExW(
+            exStyle, ClassName, "GameLocker Monitor", WS_POPUP,
+            0, 0, width, height, IntPtr.Zero, IntPtr.Zero, _instance, IntPtr.Zero);
+    }
+
+    private IntPtr TryCreateWindowInBand(uint exStyle, int width, int height)
+    {
+        try
+        {
+            if (!_createWindowInBandResolved)
+            {
+                _createWindowInBandResolved = true;
+                var user32 = GetModuleHandle("user32.dll");
+                if (user32 != IntPtr.Zero)
+                {
+                    var proc = GetProcAddress(user32, "CreateWindowInBand");
+                    if (proc != IntPtr.Zero)
+                        _createWindowInBand = Marshal.GetDelegateForFunctionPointer<CreateWindowInBandDelegate>(proc);
+                }
+            }
+            if (_createWindowInBand is null) return IntPtr.Zero;
+            return _createWindowInBand(
+                exStyle, ClassName, "GameLocker Monitor", unchecked((uint)WS_POPUP),
+                0, 0, width, height, IntPtr.Zero, IntPtr.Zero, _instance, IntPtr.Zero, ZBID_UIACCESS);
+        }
+        catch
+        {
+            return IntPtr.Zero;
+        }
+    }
 
     /// <summary>应用新的位置 / 大小 / 配色 / 常开 / 布局样式（编辑页保存后实时生效）</summary>
     public void ApplySettings(MonitorPosition position, double userScale, MonitorMetric metrics, MonitorColorTheme color, bool alwaysOn,
@@ -446,7 +538,21 @@ internal sealed class MonitorOverlayWindow : IDisposable
     private void ApplyVisibility(bool foreground)
     {
         var shouldShow = _alwaysOn || foreground || _dragMode;
-        if (_hwnd == IntPtr.Zero || shouldShow == _visible) return;
+        if (_hwnd == IntPtr.Zero) return;
+        if (shouldShow == _visible)
+        {
+            // 即使已处于可见态（如勾选了“常开”或从桌面切入全屏游戏），
+            // 切换前台后仍需立即同步游戏所在显示器并恢复置顶，避免被新激活的全屏窗口压住。
+            if (shouldShow)
+            {
+                lock (_renderGate)
+                {
+                    if (EnsureDisplayMetricsLocked()) PlaceWindowLocked();
+                }
+                ReassertTopmost();
+            }
+            return;
+        }
         _visible = shouldShow;
         try
         {
@@ -493,13 +599,47 @@ internal sealed class MonitorOverlayWindow : IDisposable
         catch { }
     }
 
-    /// <summary>重新置顶并保持位置（全屏游戏切前后窗口可能被 DWM 降级到普通层）</summary>
+    /// <summary>判断监控条当前是否落到了前台窗口下方（从前台向上沿 GW_HWNDPREV 遍历未遇到 _hwnd）。</summary>
+    private bool IsOverlayBelowForeground(out IntPtr foreground)
+    {
+        foreground = GetForegroundWindow();
+        if (foreground == IntPtr.Zero || foreground == _hwnd) return false;
+        var cursor = GetWindow(foreground, GW_HWNDPREV);
+        var steps = 0;
+        while (cursor != IntPtr.Zero && ++steps <= 256)
+        {
+            if (cursor == _hwnd) return false;
+            cursor = GetWindow(cursor, GW_HWNDPREV);
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// 重新置顶并保持位置（全屏游戏切前后窗口可能被 DWM 降级或被管理员全屏游戏压住）：
+    /// 1) 常规 HWND_TOPMOST 置顶；
+    /// 2) 若仍落后于前台窗口，先降再升重新插入 TOPMOST 链顶部；
+    /// 3) 若仍落后（常见于前台为管理员权限全屏游戏导致 UIPI 拦截），请求已运行的提权助手跨 UIPI 置顶（不抢焦）。
+    /// </summary>
     private void ReassertTopmost()
     {
         if (_hwnd == IntPtr.Zero || !_visible) return;
         try
         {
-            SetWindowPos(_hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // NOSIZE|NOMOVE|NOACTIVATE
+            SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+            if (!IsOverlayBelowForeground(out var fg)) return;
+
+            // 部分情况下窗口仍带 WS_EX_TOPMOST 位会被 DWM 跳过重排，先退后进确保重插置顶链头
+            SetWindowPos(_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+            SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+            if (!IsOverlayBelowForeground(out fg)) return;
+
+            var now = Environment.TickCount64;
+            if (fg != _lastElevatedTopmostFg || now - _lastElevatedTopmostTick >= 500)
+            {
+                _lastElevatedTopmostFg = fg;
+                _lastElevatedTopmostTick = now;
+                ElevatedFocusAssist.TryAssistTopmost(_hwnd, timeoutMs: 25);
+            }
         }
         catch { }
     }
@@ -507,6 +647,12 @@ internal sealed class MonitorOverlayWindow : IDisposable
     public void Dispose()
     {
         DetachTouchHook();
+        lock (_renderGate)
+        {
+            _dcompPresenter?.Dispose();
+            _dcompPresenter = null;
+            _useDirectComposition = false;
+        }
         var hwnd = _hwnd;
         if (hwnd != IntPtr.Zero)
         {
@@ -939,6 +1085,21 @@ internal sealed class MonitorOverlayWindow : IDisposable
     /// <summary>获取完整主屏幕边界（包含任务栏区域）；模式切换瞬态返回 0×0 时沿用上次有效值。</summary>
     private RECT GetScreenBoundsSafe()
     {
+        var target = Volatile.Read(ref _targetMonitorWindow);
+        if (target != 0 && IsWindow(target))
+        {
+            var mon = MonitorFromWindow(target, MONITOR_DEFAULTTONEAREST);
+            if (mon != IntPtr.Zero)
+            {
+                var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+                if (GetMonitorInfoW(mon, ref info)
+                    && info.rcMonitor.Right > info.rcMonitor.Left
+                    && info.rcMonitor.Bottom > info.rcMonitor.Top)
+                {
+                    return info.rcMonitor;
+                }
+            }
+        }
         var w = GetSystemMetrics(0);
         var h = GetSystemMetrics(1);
         if (w > 0 && h > 0)
@@ -983,13 +1144,13 @@ internal sealed class MonitorOverlayWindow : IDisposable
         _hasCustomRelative = true;
     }
 
-    /// <summary>检测主屏分辨率变化（涵盖游戏全屏切换不触发 WM_DISPLAYCHANGE 的情况），必要时重建缩放与字体。</summary>
+    /// <summary>检测目标显示器/分辨率变化（涵盖游戏全屏切换不触发 WM_DISPLAYCHANGE 与多屏切换的情况），必要时重建缩放与字体。</summary>
     private bool EnsureDisplayMetricsLocked()
     {
         var bounds = GetScreenBoundsSafe();
         var w = bounds.Right - bounds.Left;
         var h = bounds.Bottom - bounds.Top;
-        if (w == _lastScreenW && h == _lastScreenH) return false;
+        if (bounds.Left == _work.Left && bounds.Top == _work.Top && w == _lastScreenW && h == _lastScreenH) return false;
         UpdateMetricsLocked(bounds);
         CreateFontsUnlocked();
         AdjustDynamicWidths(force: true);
@@ -1223,6 +1384,12 @@ internal sealed class MonitorOverlayWindow : IDisposable
                 DrawOverlay(g, w, h);
 
             g.Flush(FlushIntention.Sync);
+
+            if (_useDirectComposition && _dcompPresenter is not null)
+            {
+                _dcompPresenter.Present(_surfaceBits, w, h);
+                return;
+            }
 
             var dst = new POINT { X = _x, Y = _y };
             var src = new POINT();
@@ -4121,6 +4288,21 @@ internal sealed class MonitorOverlayWindow : IDisposable
 
     private delegate IntPtr WndProcDelegate(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
 
+    [UnmanagedFunctionPointer(CallingConvention.StdCall, CharSet = CharSet.Unicode)]
+    private delegate IntPtr CreateWindowInBandDelegate(
+        uint dwExStyle, string lpClassName, string lpWindowName, uint dwStyle,
+        int x, int y, int nWidth, int nHeight,
+        IntPtr hWndParent, IntPtr hMenu, IntPtr hInstance, IntPtr lpParam, uint dwBand);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT
     {
@@ -4206,6 +4388,24 @@ internal sealed class MonitorOverlayWindow : IDisposable
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr GetModuleHandle(string? moduleName);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Ansi, ExactSpelling = true)]
+    private static extern IntPtr GetProcAddress(IntPtr hModule, string procName);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MONITORINFO lpmi);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern ushort RegisterClassExW(ref WNDCLASSEXW wc);

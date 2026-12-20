@@ -587,6 +587,24 @@
                                             AutomationProperties.Name="游戏安装与管理" ToolTipService.ToolTip="游戏设置（安装与管理）">
                                         <FontIcon Glyph="&#xE9E9;" FontSize="18"/>
                                     </Button>
+
+                                    <Button x:Name="CloudSaveStatusButton" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                            Padding="12,0" Visibility="Collapsed" Click="OnCloudSaveStatusClicked"
+                                            AutomationProperties.Name="云存档状态" ToolTipService.ToolTip="云存档状态">
+                                        <Grid Width="22" Height="22">
+                                            <FontIcon x:Name="CloudSaveMainIcon" Glyph="&#xE753;" FontSize="18"
+                                                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                      Foreground="#D8E6F5FF"/>
+                                            <Border x:Name="CloudSaveBadgeHost" Width="12" Height="12" CornerRadius="6"
+                                                    HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                                    Margin="0,0,-2,-1" Background="#E60B1220"
+                                                    BorderThickness="1" BorderBrush="#34FFFFFF"
+                                                    Visibility="Collapsed">
+                                                <FontIcon x:Name="CloudSaveBadgeIcon" Glyph="&#xE73E;" FontSize="7.5"
+                                                          FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                        </Grid>
+                                    </Button>
                                 </StackPanel>
                             </StackPanel>
 

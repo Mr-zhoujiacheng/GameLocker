@@ -99,10 +99,10 @@ public sealed partial class MainPage
         var (edit, home) = GetBoardLegend();
         var rows = _moving ? edit : home;
         var items = rows.Where(row => row.Key is not ("B" or "L3") && row.Text != "无").ToList();
-        if (!_moving && _inDrawer && (_drawerExpanded || _drawerIndex < (_drawerOwner?.Drawers?.Count ?? 0)))
+        if (!_moving && _inDrawer && !_drawerEditing)
             items.Add(new("X", "添加到抽屉"));
 
-        var back = _inDrawer ? (_drawerExpanded ? "回卡牌" : "回主页")
+        var back = _inDrawer ? (_drawerEditing ? "完成" : _drawerExpanded ? "回手牌" : "关闭抽屉")
             : _moving ? "退出编辑" : null;
         if (back is not null) items.Add(new("B", back));
 
@@ -212,7 +212,7 @@ public sealed partial class MainPage
             return;
         }
         var introPending = settings.HomeGamepadHelpVersion < HomeGamepadHelpVersion;
-        if (firstVisit && (!introPending || _moving || _inDrawer || _drawerExpanded
+        if (firstVisit && (!introPending || _moving || _inDrawer
             || HomeHintHelp.Visibility == Visibility.Visible)) return;
 
         HideHomeGamepadHelp();

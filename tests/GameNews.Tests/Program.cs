@@ -43,6 +43,13 @@ try
         Check(Chinese(body) && !body.Contains("[img ") && !body.Contains("[previewyoutube"), "Chinese detail " + id);
         Check((await GameLibraryNewsService.FetchAsync(game, default)).SequenceEqual(items), "reuse localized cache");
     }
+
+    var epicGame = new GameLibraryEntry("e65d8864e0e84d6eb7fe228b2041c15f:b3abfe047ff34a1eacc9d7a68ee93edb:674b8fb570594e5db2f986a4fddc4de9", "Epic", "1084600", "沙石镇时光", "My Time at Sandrock");
+    var epicItems = await GameLibraryNewsService.FetchAsync(epicGame, default);
+    bool HasZh(string value) => value.Any(c => c is >= '\u4E00' and <= '\u9FFF');
+    Console.WriteLine($"Epic Sandrock: {epicItems.Count} items, images={epicItems.Count(i => i.ImageUri is not null)}");
+    foreach (var item in epicItems) Console.WriteLine($"[{item.Source}] {item.Title}");
+    Check(epicItems.Count > 0 && epicItems.All(i => HasZh(i.Title) && HasZh(i.Summary)), "Epic game fetches localized official news");
 }
 finally
 {
@@ -52,13 +59,19 @@ finally
 namespace GameLocker.Models
 {
     internal record Metadata(string Name, string OriginalName);
-    internal record GameLibraryEntry(string PlatformId)
+    internal record GameLibraryEntry(
+        string PlatformId,
+        string Platform = "Steam",
+        string? ResolvedSteamAppId = null,
+        string? DisplayTitle = null,
+        string? OriginalTitle = null)
     {
         public Guid Id { get; } = Guid.NewGuid();
-        public string Platform => "Steam";
-        public string Name => "";
+        public string Name => OriginalTitle ?? DisplayTitle ?? "";
         public bool IsPlatformGame => true;
-        public Metadata? Metadata => null;
+        public Metadata? Metadata => DisplayTitle is not null || OriginalTitle is not null
+            ? new Metadata(DisplayTitle ?? OriginalTitle ?? "", OriginalTitle ?? DisplayTitle ?? "")
+            : null;
     }
 }
 
@@ -76,6 +89,6 @@ namespace GameLocker.Services
     internal static class GameLibraryScraper
     {
         public static Task<string?> ResolveSteamAppIdAsync(GameLibraryEntry game, CancellationToken token) =>
-            Task.FromResult<string?>(game.PlatformId);
+            Task.FromResult<string?>(game.ResolvedSteamAppId ?? game.PlatformId);
     }
 }

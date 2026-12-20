@@ -102,9 +102,15 @@ internal static class GameLibraryCardCatalog
 
     /// <summary>
     /// 按用户配置的卡包顺序解析有效卡片；
-    /// 配置为 null 时返回默认全部卡片；若过滤后为空则保底保留第一张卡片，确保游戏页始终可展示。
+    /// 配置为 null 时返回默认全部卡片；
+    /// hideOverview 为 true 时移除「详情」卡片（全屏游戏库本身即详情页）；
+    /// hideOnlineIncompatible 为 true 时移除「存档」与「修改器」卡片（联网/反作弊游戏用不上）；
+    /// 若过滤后为空则保底保留第一张卡片，确保游戏页始终可展示。
     /// </summary>
-    public static List<GameLibraryCardDefinition> ResolveActiveCards(IReadOnlyList<string>? configuredIds)
+    public static List<GameLibraryCardDefinition> ResolveActiveCards(
+        IReadOnlyList<string>? configuredIds,
+        bool hideOverview = false,
+        bool hideOnlineIncompatible = false)
     {
         var result = new List<GameLibraryCardDefinition>();
         if (configuredIds is null)
@@ -121,6 +127,23 @@ internal static class GameLibraryCardCatalog
                 if (card is not null && !card.ComingSoon && seen.Add(card.Id))
                     result.Add(card);
             }
+        }
+
+        if (hideOverview)
+        {
+            var filtered = result
+                .Where(c => !string.Equals(c.Id, GameLibraryCardIds.Overview, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (filtered.Count > 0) result = filtered;
+        }
+
+        if (hideOnlineIncompatible)
+        {
+            var filtered = result
+                .Where(c => !string.Equals(c.Id, GameLibraryCardIds.Save, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(c.Id, GameLibraryCardIds.Trainer, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (filtered.Count > 0) result = filtered;
         }
 
         if (result.Count == 0 && All.Count > 0)

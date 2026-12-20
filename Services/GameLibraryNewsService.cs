@@ -30,7 +30,7 @@ internal static partial class GameLibraryNewsService
 {
     private const int MaxItemsPerGame = 6;
     private static readonly TimeSpan GameCacheTtl = TimeSpan.FromHours(24);
-    private static readonly TimeSpan EmptyGameCacheTtl = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan EmptyGameCacheTtl = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan MediaFeedTtl = TimeSpan.FromHours(6);
     private static readonly TimeSpan BingTokenTtl = TimeSpan.FromMinutes(9);
     private static readonly TimeSpan BingCooldown = TimeSpan.FromMinutes(15);
@@ -239,9 +239,9 @@ internal static partial class GameLibraryNewsService
             return updatedItems;
         }
 
-        // 限制 8 秒拉取窗口，且子源超时互不影响，避免单个慢 RSS 源拖垮已成功拉取的新闻
+        // 限制 12 秒拉取窗口，且子源超时互不影响，避免单个慢源或偶发断连拖垮已成功拉取的新闻
         using var fetchCts = CancellationTokenSource.CreateLinkedTokenSource(token);
-        fetchCts.CancelAfter(TimeSpan.FromSeconds(8));
+        fetchCts.CancelAfter(TimeSpan.FromSeconds(12));
 
         var collected = new List<GameNewsItem>();
         if (game.IsPlatformGame)
@@ -306,8 +306,10 @@ internal static partial class GameLibraryNewsService
     private static async Task<IReadOnlyList<GameNewsItem>> AddSteamAnnouncementsAsync(
         GameLibraryEntry game, IReadOnlyList<GameNewsItem> items, CancellationToken token)
     {
-        if (!items.Any(i => i.IsOfficial && (i.ImageUri is null || NeedsCardTranslation(i) || NeedsTranslation(i.FullContent)))
-            || (game.IsPlatformGame && !string.Equals(game.Platform, "Steam", StringComparison.OrdinalIgnoreCase)))
+        if (!items.Any(i => i.IsOfficial
+            && !string.Equals(i.Source, "Epic 官方", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(i.Source, "Xbox 官方", StringComparison.OrdinalIgnoreCase)
+            && (i.ImageUri is null || NeedsCardTranslation(i) || NeedsTranslation(i.FullContent))))
             return items;
 
         // 仅 l=schinese 仍可能返回英文。lang_list 按简中(6)、英文(0)请求，同一游戏按公告发布时间匹配。
@@ -391,16 +393,169 @@ internal static partial class GameLibraryNewsService
             if (string.Equals(game.Platform, "Steam", StringComparison.OrdinalIgnoreCase))
                 return await FetchSteamPlatformNewsAsync(game, fetchToken).ConfigureAwait(false);
             if (string.Equals(game.Platform, "Epic", StringComparison.OrdinalIgnoreCase))
-                return await FetchEpicPlatformNewsAsync(game, fetchToken).ConfigureAwait(false);
+                return await FetchCrossStorePlatformNewsAsync(
+                    game,
+                    ct => FetchEpicPlatformNewsAsync(game, ct),
+                    fetchToken,
+                    outerToken).ConfigureAwait(false);
             if (string.Equals(game.Platform, "Xbox / Microsoft Store", StringComparison.OrdinalIgnoreCase))
-                return await FetchXboxPlatformNewsAsync(game, fetchToken).ConfigureAwait(false);
-            return [];
+                return await FetchCrossStorePlatformNewsAsync(
+                    game,
+                    ct => FetchXboxPlatformNewsAsync(game, ct),
+                    fetchToken,
+                    outerToken).ConfigureAwait(false);
+            return await FetchCrossStorePlatformNewsAsync(game, primaryFetch: null, fetchToken, outerToken).ConfigureAwait(false);
         }
         catch (Exception error) when (!outerToken.IsCancellationRequested)
         {
             DebugLog.Write($"[游戏新闻] {game.Platform} 平台新闻拉取失败：{error.GetType().Name}");
             return [];
         }
+    }
+
+    /// <summary>
+    /// 非 Steam 平台（Epic / Xbox / GOG 等）新闻聚合：
+    /// 平台全局博客通常只覆盖少量热门文章，并行补充该游戏对应的开发商官方公告（免第三方媒体混入）；
+    /// 若独占游戏未收录于 Steam，再回退到国内中文媒体精准匹配。
+    /// </summary>
+    private static async Task<IReadOnlyList<GameNewsItem>> FetchCrossStorePlatformNewsAsync(
+        GameLibraryEntry game,
+        Func<CancellationToken, Task<IReadOnlyList<GameNewsItem>>>? primaryFetch,
+        CancellationToken fetchToken,
+        CancellationToken outerToken)
+    {
+        Task<IReadOnlyList<GameNewsItem>> primaryTask = primaryFetch is not null
+            ? SafeRunWithSubTimeoutAsync(primaryFetch, TimeSpan.FromMilliseconds(3500), fetchToken, outerToken)
+            : Task.FromResult<IReadOnlyList<GameNewsItem>>([]);
+        var devOfficialTask = SafeFetchOfficialDeveloperNewsAsync(game, fetchToken, outerToken);
+
+        await Task.WhenAll(primaryTask, devOfficialTask).ConfigureAwait(false);
+        var list = new List<GameNewsItem>();
+        list.AddRange(await primaryTask.ConfigureAwait(false));
+        list.AddRange(await devOfficialTask.ConfigureAwait(false));
+
+        if (list.Count == 0 && !fetchToken.IsCancellationRequested)
+            list.AddRange(await SafeMatchChineseMediaAsync(game, fetchToken, outerToken).ConfigureAwait(false));
+
+        return list;
+    }
+
+    private static async Task<IReadOnlyList<GameNewsItem>> SafeRunWithSubTimeoutAsync(
+        Func<CancellationToken, Task<IReadOnlyList<GameNewsItem>>> fetch,
+        TimeSpan subTimeout,
+        CancellationToken fetchToken,
+        CancellationToken outerToken)
+    {
+        using var subCts = CancellationTokenSource.CreateLinkedTokenSource(fetchToken);
+        subCts.CancelAfter(subTimeout);
+        try { return await fetch(subCts.Token).ConfigureAwait(false); }
+        catch (Exception) when (!outerToken.IsCancellationRequested) { return []; }
+    }
+
+    private static async Task<IReadOnlyList<GameNewsItem>> SafeFetchOfficialDeveloperNewsAsync(
+        GameLibraryEntry game, CancellationToken fetchToken, CancellationToken outerToken)
+    {
+        try
+        {
+            var appId = await ResolveNewsAppIdAsync(game, fetchToken).ConfigureAwait(false);
+            if (appId is null) return [];
+            var items = await FetchSteamOfficialWithFallbackAsync(appId, "官方公告", fetchToken, outerToken).ConfigureAwait(false);
+            if (items.Count > 0) return items;
+            // 部分老游戏在 Steam 仅发布了非 community_announcements 渠道新闻，兜底拉取全部 Steam 新闻
+            return await SafeRunWithSubTimeoutAsync(
+                ct => FetchSteamNewsAsync(appId, officialOnly: false, ct, officialSourceLabel: "官方公告"),
+                TimeSpan.FromSeconds(4),
+                fetchToken,
+                outerToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (!outerToken.IsCancellationRequested)
+        {
+            DebugLog.Write($"[游戏新闻] {game.Platform} 开发商官方公告补充失败：{error.GetType().Name} {error.Message}");
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// 优先尝试 store.steampowered.com 合作方活动接口（单次请求即含简中正文与高清封面，且在 api.steampowered.com 偶发断连时更稳），
+    /// 若无结果或失败再回退 ISteamNews/GetNewsForApp 接口。
+    /// </summary>
+    private static async Task<IReadOnlyList<GameNewsItem>> FetchSteamOfficialWithFallbackAsync(
+        string appId, string officialSourceLabel, CancellationToken fetchToken, CancellationToken outerToken)
+    {
+        try
+        {
+            using var storeCts = CancellationTokenSource.CreateLinkedTokenSource(fetchToken);
+            storeCts.CancelAfter(TimeSpan.FromSeconds(5));
+            var fromStore = await FetchSteamPartnerEventsNewsAsync(appId, officialSourceLabel, storeCts.Token).ConfigureAwait(false);
+            if (fromStore.Count > 0) return fromStore;
+        }
+        catch (Exception error) when (!outerToken.IsCancellationRequested)
+        {
+            DebugLog.Write($"[游戏新闻] Steam 商店活动接口拉取失败，切换 Steam API 兜底：{error.GetType().Name} {error.Message}");
+        }
+
+        if (fetchToken.IsCancellationRequested) return [];
+        try
+        {
+            using var apiCts = CancellationTokenSource.CreateLinkedTokenSource(fetchToken);
+            apiCts.CancelAfter(TimeSpan.FromSeconds(5));
+            return await FetchSteamNewsAsync(appId, officialOnly: true, apiCts.Token, officialSourceLabel).ConfigureAwait(false);
+        }
+        catch (Exception error) when (!outerToken.IsCancellationRequested)
+        {
+            DebugLog.Write($"[游戏新闻] Steam API 公告兜底失败：{error.GetType().Name} {error.Message}");
+            return [];
+        }
+    }
+
+    private static async Task<IReadOnlyList<GameNewsItem>> FetchSteamPartnerEventsNewsAsync(
+        string appId, string sourceLabel, CancellationToken token)
+    {
+        var url = $"https://store.steampowered.com/events/ajaxgetadjacentpartnerevents/?appid={appId}&count_before=0&count_after=8&l=schinese&lang_list=6_0";
+        using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode) return [];
+        await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: token).ConfigureAwait(false);
+        if (!doc.RootElement.TryGetProperty("events", out var events) || events.ValueKind != JsonValueKind.Array)
+            return [];
+
+        var list = new List<GameNewsItem>();
+        foreach (var ev in events.EnumerateArray())
+        {
+            if (ev.ValueKind != JsonValueKind.Object) continue;
+            var hasBody = ev.TryGetProperty("announcement_body", out var body) && body.ValueKind == JsonValueKind.Object;
+            var title = CleanText((hasBody ? JsonString(body, "headline") : null) ?? JsonString(ev, "event_name"));
+            if (string.IsNullOrWhiteSpace(title)) continue;
+
+            var rawBody = hasBody ? JsonString(body, "body") : null;
+            var summary = CleanSteamContents(rawBody);
+            var fullContent = CleanSteamFullText(rawBody);
+            if (string.IsNullOrWhiteSpace(summary)) summary = title;
+
+            long unix = 0;
+            if (hasBody && body.TryGetProperty("posttime", out var pt) && long.TryParse(pt.ToString(), out var parsedPt) && parsedPt > 0)
+                unix = parsedPt;
+            else if (ev.TryGetProperty("rtime32_start_time", out var st) && long.TryParse(st.ToString(), out var parsedSt) && parsedSt > 0)
+                unix = parsedSt;
+            DateTimeOffset? published = unix > 0 ? DateTimeOffset.FromUnixTimeSeconds(unix) : null;
+
+            var gid = JsonString(ev, "gid");
+            var link = !string.IsNullOrWhiteSpace(gid)
+                ? SafeHttpUri($"https://store.steampowered.com/news/app/{appId}/view/{gid}")
+                : SafeHttpUri($"https://store.steampowered.com/news/app/{appId}");
+
+            var image = hasBody ? GetSteamEventCover(ev, body) : null;
+            list.Add(new GameNewsItem(
+                title,
+                summary,
+                sourceLabel,
+                published,
+                link,
+                IsOfficial: true,
+                FullContent: fullContent.Length > 0 ? fullContent : summary,
+                ImageUri: image));
+        }
+        return list;
     }
 
     private static async Task<string?> ResolveNewsAppIdAsync(GameLibraryEntry game, CancellationToken token) =>
@@ -412,8 +567,8 @@ internal static partial class GameLibraryNewsService
     {
         var appId = await ResolveNewsAppIdAsync(game, token).ConfigureAwait(false);
         if (appId is null) return [];
-        // 仅拉取 Steam 官方社区公告（不混入 PC Gamer / Eurogamer 等第三方资讯）
-        return await FetchSteamNewsAsync(appId, officialOnly: true, token).ConfigureAwait(false);
+        // 仅拉取 Steam 官方社区公告（不混入 PC Gamer / Eurogamer 等第三方资讯），API 断连时自动切商店活动接口兜底
+        return await FetchSteamOfficialWithFallbackAsync(appId, "Steam 官方", token, token).ConfigureAwait(false);
     }
 
     private static async Task<IReadOnlyList<GameNewsItem>> FetchEpicPlatformNewsAsync(GameLibraryEntry game, CancellationToken token)
@@ -789,7 +944,8 @@ internal static partial class GameLibraryNewsService
         }
     }
 
-    private static async Task<IReadOnlyList<GameNewsItem>> FetchSteamNewsAsync(string appId, bool officialOnly, CancellationToken token)
+    private static async Task<IReadOnlyList<GameNewsItem>> FetchSteamNewsAsync(
+        string appId, bool officialOnly, CancellationToken token, string officialSourceLabel = "Steam 官方")
     {
         var feedsParam = officialOnly ? "&feeds=steam_community_announcements" : "";
         // maxlength=0 获取完整正文，用于站内新闻预览弹窗（摘要单独截断展示在卡片上）
@@ -812,7 +968,7 @@ internal static partial class GameLibraryNewsService
             var feedName = JsonString(item, "feedname") ?? "";
             var isOfficial = string.Equals(feedName, "steam_community_announcements", StringComparison.OrdinalIgnoreCase);
             if (officialOnly && !isOfficial) continue;
-            var source = officialOnly ? "Steam 官方" : LocalizeSource(JsonString(item, "feedlabel"), isOfficial);
+            var source = officialOnly ? officialSourceLabel : LocalizeSource(JsonString(item, "feedlabel"), isOfficial);
 
             var rawContents = JsonString(item, "contents");
             var summary = CleanSteamContents(rawContents);

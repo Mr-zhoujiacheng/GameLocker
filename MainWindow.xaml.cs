@@ -500,7 +500,7 @@ public sealed partial class MainWindow : Window
         });
         Gamepad.FullscreenTriggered += RequestFullscreen;
         KeyboardHook.FullscreenTriggered += RequestFullscreen;
-        // 右摇杆持续上推 1 秒才呼出抽屉（防误触）；收起仍由页面按键/触屏立即处理
+        // 右摇杆明确竖向上推短推（~150ms，防斜推/轻碰误触）呼出抽屉；收起由 B / 右摇杆下推 / 触屏下滑即时处理
         Gamepad.DrawerSummonHeld += () =>
         {
             var version = Volatile.Read(ref _pageInputVersion);
@@ -508,7 +508,7 @@ public sealed partial class MainWindow : Window
             DispatcherQueue.TryEnqueue(() =>
             {
                 if (version == _pageInputVersion && CanDispatchPageInput && Root.Content is MainPage page)
-                    page.SetDrawerSummoned(true);
+                    page.OpenDrawer(fromGamepad: true);
             });
         };
         GamepadRemapService.Init(); // 订阅原始手柄事件，托盘状态也生效
@@ -1536,6 +1536,9 @@ public sealed partial class MainWindow : Window
     {
         StopMoveAnimation();
         _animating = true;
+        // 滑入/滑出逐帧挪窗口期间临时让亚克力回退到同色纯底，避免 DWM 对背后满载 3D 游戏每帧重算模糊导致掉帧；
+        // 动画落位后在 StopMoveAnimation 中立即恢复玻璃质感。
+        _acrylic?.SetSuspendedForAnimation(true);
         _animFromX = from.X; _animFromY = from.Y;
         _animToX = to.X; _animToY = to.Y;
         _animLastX = int.MinValue; _animLastY = int.MinValue;
@@ -1602,13 +1605,13 @@ public sealed partial class MainWindow : Window
             _animLastY = nextY;
             MoveWindowTo(new Windows.Graphics.PointInt32(nextX, nextY));
         }
-        // 滑入动画把窗口带入屏幕可视区后，若此前在屏外未拿到前台，立即补抢一次焦点。
+        // 滑入动画把窗口带入屏幕可视区后，若此前在屏外未拿到前台，轻量补抢一次焦点（不 Sleep 阻塞动画帧）。
         if (_shown && _awaitingPanelFocus && !_summonOnScreenFocusTried && t >= 0.12 && t < 1)
         {
             _summonOnScreenFocusTried = true;
             if (!IsLauncherForeground)
             {
-                BringToForeground(aggressive: true);
+                BringToForeground(aggressive: false);
                 SyncPanelInput();
             }
         }
@@ -1635,6 +1638,7 @@ public sealed partial class MainWindow : Window
         _animSw = null;
         _animDone = null;
         _animating = false;
+        _acrylic?.SetSuspendedForAnimation(false);
     }
 
     /// <summary>
@@ -1660,6 +1664,8 @@ public sealed partial class MainWindow : Window
     private void ShowFromTray(SummonPage page)
     {
         if (_exiting || _summoning) return;
+        // 在 PreparePanelInput 之前就退出效率模式并临时提权至 AboveNormal，避免呼出准备阶段在低优先级下被满载游戏拖慢。
+        PowerModeService.SetForegroundBoost(true);
         // 页面和底栏都可能在呼出期间收到输入，先为启动器保留控制权。
         _summoning = true;
         try
@@ -1681,6 +1687,11 @@ public sealed partial class MainWindow : Window
             ReleasePanelPause();
         }
         finally { _summoning = false; }
+        if (!_shown)
+        {
+            PowerModeService.SetForegroundBoost(false);
+            PowerModeService.SetEfficiencyMode(!IsInXboxBigScreen);
+        }
     }
 
     private void ShowFromTrayCore(bool switchingFromLibrary)
@@ -1734,8 +1745,8 @@ public sealed partial class MainWindow : Window
             // 所有呼出入口共用，避免系统开始菜单回调先显示启动器后，边缘事件被显隐门控跳过。
             if (SettingsService.Current.StartMenuMode && LosslessScalingService.ActiveOptiSession is null)
                 ShowSystemTaskbar();
-            // 所有显示模式均从呼出开始保持在任务栏上方，并优先抢占前台焦点。
-            BringToForeground(aggressive: true);
+            // 所有显示模式均从呼出开始保持在任务栏上方，并优先抢占前台焦点（滑入动画首帧前不做阻塞等待）。
+            BringToForeground(aggressive: !_summonPending);
         }
         // 窗口已处于激活状态时 Activated 不会再触发，这里兜底启动滑入动画
         if (_summonPending)
@@ -1777,7 +1788,7 @@ public sealed partial class MainWindow : Window
     {
         sender.Stop();
         if (_exiting || !_shown || _focusRetryVersion != _summonVersion) return;
-        if (!IsLauncherForeground) BringToForeground(aggressive: true);
+        if (!IsLauncherForeground) BringToForeground(aggressive: !_animating);
         SyncPanelInput();
         if (_routing || IsLauncherForeground) return;
 
@@ -2187,6 +2198,7 @@ public sealed partial class MainWindow : Window
     {
         AppWindow.Hide();
         _captureOrder.Detach(_hwnd);
+        PowerModeService.SetForegroundBoost(false);
         PowerModeService.SetEfficiencyMode(!IsInXboxBigScreen);
         ReleaseTaskbar();
         if (_dismissingGameLibrary) SetGameLibraryActive(false);
@@ -2740,7 +2752,8 @@ public sealed partial class MainWindow : Window
         using var feedback = UiSound.BeginFeedback(cue,
             immediate: cue is UiSoundKind.Move or UiSoundKind.Back || Root.Content is MainPage,
             alreadyPlayed: !allowDeferB);
-        if (!overlay && allowDeferB && buttons == GamepadButtons.B && Root.Content is not MainPage &&
+        // 卡包内按 B 直接返回/收起，不需要等待 180ms 双击判定窗口，消除“按 B 发粘”的延迟感。
+        if (!overlay && allowDeferB && buttons == GamepadButtons.B && Root.Content is not MainPage and not GameLibraryPage &&
             !IsCapturingNow() && HandleBPress()) return;
 
         if (_saveRestoreInput is not null)
@@ -3010,8 +3023,10 @@ public sealed partial class MainWindow : Window
     private long _dismissAt;
     private long _backAt;
 
-    /// <summary>本次触摸起点是否落在抽屉手势感应区内（决定上/下划是抽屉呼出/收起，而非最小化/返回）</summary>
+    /// <summary>本次触摸起点是否归抽屉手势接管（抽屉已展开 或 落在底部窄带内）</summary>
     private bool _swipeFromBottom;
+    /// <summary>抽屉展开时，本次触摸是否允许向下滑收起面板（标题区或列表在顶部时允许）</summary>
+    private bool _swipeCanCloseDrawer;
     /// <summary>本次触摸起点在已向上滚动的内容里：下滑只用于浏览，不判返回</summary>
     private bool _swipeFromScroll;
 
@@ -3089,11 +3104,22 @@ public sealed partial class MainWindow : Window
         _swipeDone = false;
         _swipeMoveLogged = false;
         _swipeFromScroll = scrolledOrigin;
-        // 起点落在抽屉手势感应区内（抽屉面板区域 / 抽屉收起时的窗口底部窄带，仅自动隐藏开启时）：
-        // 本次触摸归抽屉处理，并立刻预埋去重时间戳，避免原始输入通道抢先触发"下划=返回/反向滑=最小化"
-        _swipeFromBottom = Content is FrameworkElement rootEl && rootEl.ActualHeight > 0
-                           && Root.Content is MainPage zonePage && zonePage.DrawerAutoHideActive
-                           && _swipeStart.Value.Y >= zonePage.DrawerGestureZoneTop;
+        // 起点落在抽屉手势范围内（抽屉已展开 或 落在底边 44 DIP 窄带内且抽屉已启用）：
+        // 本次触摸归抽屉处理，并预埋去重时间戳，避免原始输入通道抢先触发"下划=返回/反向滑=最小化"
+        _swipeCanCloseDrawer = false;
+        _swipeFromBottom = false;
+        if (Content is FrameworkElement rootEl && rootEl.ActualHeight > 0 && Root.Content is MainPage zonePage)
+        {
+            if (zonePage.IsDrawerOpen)
+            {
+                _swipeFromBottom = true;
+                _swipeCanCloseDrawer = zonePage.CanSwipeCloseDrawer(_swipeStart.Value);
+            }
+            else if (zonePage.DrawerSwipeActive && _swipeStart.Value.Y >= zonePage.DrawerGestureZoneTop)
+            {
+                _swipeFromBottom = true;
+            }
+        }
         if (_swipeFromBottom)
         {
             _drawerTouchAt = _backAt = _dismissAt = Environment.TickCount64;
@@ -3127,24 +3153,28 @@ public sealed partial class MainWindow : Window
         }
         var fast = (DateTime.UtcNow - _swipeStartAt).TotalMilliseconds < 500;
 
-        // 抽屉感应区内竖直滑动：上划=呼出抽屉、下划=收起抽屉（仅"抽屉自动隐藏"开启时接管）。
-        // 起点已限定在感应区（抽屉面板区域 / 底部窄带），故阈值比页面级手势小（也不要求快滑）；
-        // 命中即 return：本次触摸不再走下面的"反向滑=最小化 / 下划=返回上一级"
-        if (_swipeFromBottom && Math.Abs(dx) < 80
-            && Root.Content is MainPage drawerPage && drawerPage.DrawerAutoHideActive)
+        // 抽屉手势接管：展开态下竖直下滑关闭抽屉；收起态从底边窄带竖直上划呼出抽屉。
+        // 要求竖向位移明显大于横向位移（|dy| > 1.4*|dx|），彻底避免斜滑或切页误触。
+        if (_swipeFromBottom && Root.Content is MainPage drawerPage)
         {
-            if (dy <= -DrawerSwipeThreshold)
+            if (drawerPage.IsDrawerOpen)
             {
-                _swipeDone = true;
-                _drawerTouchAt = _backAt = _dismissAt = Environment.TickCount64;
-                drawerPage.SetDrawerSummoned(true);
+                if (_swipeCanCloseDrawer && dy >= 38 && Math.Abs(dy) > Math.Abs(dx) * 1.4)
+                {
+                    _swipeDone = true;
+                    _drawerTouchAt = _backAt = _dismissAt = Environment.TickCount64;
+                    drawerPage.CloseDrawer();
+                }
                 return;
             }
-            if (dy >= DrawerSwipeThreshold)
+            if (drawerPage.DrawerSwipeActive)
             {
-                _swipeDone = true;
-                _drawerTouchAt = _backAt = _dismissAt = Environment.TickCount64;
-                drawerPage.SetDrawerSummoned(false);
+                if (dy <= -DrawerSwipeThreshold && Math.Abs(dy) > Math.Abs(dx) * 1.4)
+                {
+                    _swipeDone = true;
+                    _drawerTouchAt = _backAt = _dismissAt = Environment.TickCount64;
+                    drawerPage.OpenDrawer();
+                }
                 return;
             }
         }
@@ -3219,11 +3249,16 @@ public sealed partial class MainWindow : Window
         if (!TryResumeOnLauncherBack(animate: true)) HideToTray();
     }
 
-    /// <summary>向下滑：返回上一级；已在主页（无上一级）则改用最小化</summary>
+    /// <summary>向下滑：抽屉打开时先收起抽屉；已在主页（无上一级）则改用最小化</summary>
     private void BackOneLevel()
     {
-        if (Root.Content is MainPage)
+        if (Root.Content is MainPage mp)
         {
+            if (mp.IsDrawerOpen)
+            {
+                mp.CloseDrawer();
+                return;
+            }
             if (!TryResumeOnLauncherBack(animate: true)) HideToTray();
         }
         else if (Root.CanGoBack) Root.GoBack();
@@ -3363,12 +3398,22 @@ internal sealed class AlwaysActiveAcrylicBackdrop : SystemBackdrop
     private SystemBackdropConfiguration? _config;
     private Windows.UI.Color? _launcherTint;
     private bool _lightTint;
+    private bool _suspendedForAnimation;
 
     internal void SetLauncherTint(Windows.UI.Color color, bool lightTint)
     {
         _launcherTint = color;
         _lightTint = lightTint;
         ApplyLauncherTint();
+    }
+
+    internal void SetSuspendedForAnimation(bool suspended)
+    {
+        if (_suspendedForAnimation == suspended) return;
+        _suspendedForAnimation = suspended;
+        if (_controller is null || _config is null) return;
+        _config.IsInputActive = !suspended;
+        _controller.SetSystemBackdropConfiguration(_config);
     }
 
     private void ApplyLauncherTint()
@@ -3386,7 +3431,7 @@ internal sealed class AlwaysActiveAcrylicBackdrop : SystemBackdrop
         base.OnTargetConnected(target, xamlRoot);
         _config = new SystemBackdropConfiguration
         {
-            IsInputActive = true, // 关键：不跟随窗口激活状态（否则失活即降级为纯色）
+            IsInputActive = !_suspendedForAnimation, // 平时恒定激活维持玻璃质感，仅在滑入/滑出动画期间短暂回退纯底保帧率
             Theme = _lightTint ? SystemBackdropTheme.Light : SystemBackdropTheme.Dark
         };
         _controller = new DesktopAcrylicController();

@@ -15,44 +15,36 @@ public sealed partial class MainPage
         var edit = new List<KeyLegend>();
         var home = new List<KeyLegend>();
 
-        if (_inDrawer || (!_drawerExpanded && _drawerClickSelected >= 0))
+        if (_inDrawer)
         {
             var cards = _drawerOwner?.Drawers;
-            if (!_drawerExpanded && _drawerIndex >= (cards?.Count ?? 0))
-            {
-                edit.Add(new("A", "新建抽屉"));
-                edit.Add(new("B", "回主页"));
-                home.Add(new("A", "新建抽屉"));
-                home.Add(new("B", "收起"));
-                return (edit, home);
-            }
-            if (_inDrawer && FocusedDrawerIsAddTile())
+            if (FocusedDrawerIsAddTile())
             {
                 edit.Add(new("A", "添加磁贴"));
-                edit.Add(new("B", "回卡牌"));
+                edit.Add(new("B", "完成"));
                 home.Add(new("A", "添加磁贴"));
-                home.Add(new("B", "收起"));
+                home.Add(new("B", "关闭"));
                 return (edit, home);
             }
-            if (_inDrawer && FocusedDrawerItem() is { } inner)
+            if (FocusedDrawerItem() is { } inner)
             {
-                edit.Add(new("A", _marked.Count > 0 ? "移入抽屉" : "无"));
-                edit.Add(new("B", "回卡牌"));
+                edit.Add(new("A", _marked.Count > 0 ? "移入抽屉" : _drawerEditing ? "移回主页" : "启动"));
+                edit.Add(new("B", _drawerEditing ? "完成" : "关闭"));
                 edit.Add(new("Y", "删除"));
-                edit.Add(new("R3", "编辑磁贴"));
+                edit.Add(new("R3", _drawerEditing ? "改名" : "编辑磁贴"));
                 AddWidgetHomeKeys(home, inner);
                 AddShoulderKeys(home, inner, quickFocus: true, inDrawer: true);
-                home.Add(new("B", "回卡牌"));
+                home.Add(new("B", "关闭"));
                 return (edit, home);
             }
             if (cards is { Count: > 0 })
             {
-                edit.Add(new("A", _marked.Count > 0 ? "移入抽屉" : "展开"));
-                edit.Add(new("B", _inDrawer ? "回卡牌" : "回主页"));
-                edit.Add(new("Y", cards.Count == 1 ? "删除抽屉" : "删除卡"));
+                edit.Add(new("A", _marked.Count > 0 ? "移入抽屉" : "无"));
+                edit.Add(new("B", _drawerEditing ? "完成" : "关闭"));
+                edit.Add(new("X", _drawerEditing ? "新建抽屉" : "添加磁贴"));
                 edit.Add(new("R3", "改名"));
-                home.Add(new("A", "展开抽屉"));
-                home.Add(new("B", "收起"));
+                home.Add(new("X", "添加磁贴"));
+                home.Add(new("B", "关闭"));
                 return (edit, home);
             }
         }

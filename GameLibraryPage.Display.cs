@@ -44,10 +44,14 @@ public sealed partial class GameLibraryPage
         if (_game is not { } game || index < 0) return;
 
         var section = _detailSections[index];
+        if (!section.IsBuilt && _detailSection != index) return;
         var keepScroll = section.View.VerticalOffset;
-        RestoreDetailCursorVisual();
-        _detailCursor = null;
-        _detailCursorOnNavBar = false;
+        if (_detailSection == index)
+        {
+            RestoreDetailCursorVisual();
+            _detailCursor = null;
+            _detailCursorOnNavBar = false;
+        }
 
         var body = new StackPanel
         {
@@ -55,6 +59,8 @@ public sealed partial class GameLibraryPage
             Padding = new Thickness(0, 0, 0, DetailNavigation.Height + 24)
         };
         section.PrimaryFocusTarget = BuildDisplaySection(body, game);
+        section.IsBuilt = true;
+        section.CachedNavRows = null;
         var currentTheme = SettingsService.Current.TileTheme;
         GameThemeVisuals.ApplyPanelDetailsTo(body, currentTheme);
         GameThemeVisuals.ApplyTypography(body, currentTheme);

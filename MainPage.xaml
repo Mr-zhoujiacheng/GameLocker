@@ -204,7 +204,7 @@
             </Border>
         </Grid>
 
-        <!-- 磁贴区：滚动画布铺满整页；抽屉面板悬浮在磁贴区底部，不再单独占一行、不挤压磁贴布局 -->
+        <!-- 磁贴区：滚动画布铺满整页；抽屉不再常驻压在磁贴上，改为底部极简拉手 + 按需呼出的模态面板 -->
         <Grid x:Name="TileArea" Grid.Row="1">
 
             <!-- 普通磁贴按视口分页；编辑态的添加格在满页时仍可向下滚到。 -->
@@ -227,32 +227,6 @@
                     </Canvas.RenderTransform>
                 </Canvas>
             </ScrollViewer>
-
-            <!-- 磁贴抽屉：固定在主页下方的独立区域，宽度随窗口自适应铺满；内容（标签条 + 内层磁贴）由
-                 MainPage.RenderDrawerPanel 代码构建；无抽屉组件时折叠隐藏，不占高度。
-                 注意：必须显式给一个背景（不能省略），否则空白处不参与命中测试，点面板空白无法进入区域 -->
-            <!-- 抽屉面板（玻璃拟态浮层）：半透明渐变底（顶部略亮→底部更透）+ 1px 高光描边 + 投影浮起，
-                 让它像一个浮在窗口上的玻璃卡片，而不是糊在背景里的一块灰。
-                 渐变与描边是"玻璃"的骨架，投影由 ThemeShadow + Translation.Z 生成（见 MainPage 构造）。
-                 注意：背景不能省略（Transparent 也参与命中测试），否则点空白无法进入抽屉区域。
-                 DrawerSlide：开启"自动隐藏"时向下平移整块面板，滑出窗口下缘即不可见 -->
-            <Border x:Name="DrawerHost" Grid.Row="0" Margin="12,6,12,8"
-                    VerticalAlignment="Bottom"
-                    CornerRadius="12" BorderBrush="#33FFFFFF" BorderThickness="1"
-                    HorizontalAlignment="Stretch" Visibility="Collapsed">
-                <Border.Background>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#1EFFFFFF" Offset="0"/>
-                        <GradientStop Color="#0DFFFFFF" Offset="1"/>
-                    </LinearGradientBrush>
-                </Border.Background>
-                <Border.Shadow>
-                    <ThemeShadow/>
-                </Border.Shadow>
-                <Border.RenderTransform>
-                    <TranslateTransform x:Name="DrawerSlide"/>
-                </Border.RenderTransform>
-            </Border>
         </Grid>
 
         <!-- The overlay spans both rows so the sitting mascot's legs can dangle over the tile edge. -->
@@ -357,6 +331,190 @@
                             <FontIcon x:Name="NextHomePageArrow" Glyph="&#xE76C;" FontSize="9"/>
                         </StackPanel>
                     </Button>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- 底部边缘极简预留条（参考系统底栏收起态：紧贴窗口底边仅露 7 DIP，宽度随窗口自适应更舒展） -->
+        <Grid x:Name="DrawerHandle" Grid.Row="1" Grid.RowSpan="2"
+              HorizontalAlignment="Center" VerticalAlignment="Bottom"
+              Width="256" Height="18" Background="Transparent" Visibility="Collapsed"
+              AutomationProperties.Name="打开抽屉">
+            <Border x:Name="DrawerPeekBar" Width="220" Height="7"
+                    HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                    CornerRadius="7,7,0,0" Background="#B8161619" BorderThickness="0">
+                <Border.RenderTransform>
+                    <TranslateTransform x:Name="DrawerPeekShift"/>
+                </Border.RenderTransform>
+                <Border x:Name="DrawerPeekSheen" Height="1.5" VerticalAlignment="Top"
+                        CornerRadius="7,7,0,0" IsHitTestVisible="False">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop Color="#00FFFFFF" Offset="0"/>
+                            <GradientStop Color="#66FFFFFF" Offset="0.5"/>
+                            <GradientStop Color="#00FFFFFF" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Border.Background>
+                </Border>
+            </Border>
+        </Grid>
+
+        <!-- 抽屉模态浮层（平时底边仅预留微露条，呼出后在暗色遮罩上纯净展示扇形手牌，选中卡牌放大成大卡）：
+             位于 ChoiceOverlay / RenameOverlay / PowerOverlay 之下，保证抽屉内弹出的子弹窗自然叠在上方。 -->
+        <Grid x:Name="DrawerOverlay" Grid.Row="0" Grid.RowSpan="3" Visibility="Collapsed">
+            <Border x:Name="DrawerMask" Background="{StaticResource LauncherPopupMask}" Opacity="0"/>
+
+            <!-- 阶段 1：纯净扇形手牌（上方零说明、零多余控件，单击/按 A 展开大卡，点遮罩/下滑/按 B 收起） -->
+            <Grid x:Name="DrawerFanStage" VerticalAlignment="Bottom" HorizontalAlignment="Stretch" Visibility="Collapsed">
+                <Grid.RenderTransform>
+                    <TranslateTransform x:Name="DrawerFanSlide"/>
+                </Grid.RenderTransform>
+                <Canvas x:Name="DrawerFanCanvas" Height="240" HorizontalAlignment="Stretch"/>
+            </Grid>
+
+            <!-- 阶段 2：卡牌展开大卡（抽牌动画后以修长竖向卡片居中呈现，深度匹配 10 套主题装饰框与字体） -->
+            <Border x:Name="DrawerSheet" VerticalAlignment="Center" HorizontalAlignment="Center"
+                    Margin="22,24,22,24" CornerRadius="12" Visibility="Collapsed"
+                    BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.5">
+                <Border.Shadow>
+                    <ThemeShadow/>
+                </Border.Shadow>
+                <Border.RenderTransform>
+                    <TransformGroup>
+                        <ScaleTransform x:Name="DrawerSheetScale" ScaleX="1" ScaleY="1"/>
+                        <TranslateTransform x:Name="DrawerSheetSlide"/>
+                    </TransformGroup>
+                </Border.RenderTransform>
+
+                <Grid>
+                    <!-- 卡片顶部柔光高光边（颜色随主题强调色动态染色） -->
+                    <Border x:Name="DrawerSheetSheen" Height="2" VerticalAlignment="Top"
+                            CornerRadius="12,12,0,0" IsHitTestVisible="False"/>
+
+                    <!-- 卡片内描边细框（营造实体卡面层次感，深浅主题自适应） -->
+                    <Border x:Name="DrawerSheetInnerFrame" Margin="7" CornerRadius="8"
+                            BorderThickness="1" BorderBrush="#1CFFFFFF" IsHitTestVisible="False"/>
+
+                    <!-- 主题专属卡片边框/铆钉/金冠/赛博角标/像素框层 -->
+                    <Grid x:Name="DrawerSheetThemeChrome" IsHitTestVisible="False"/>
+
+                    <!-- 右下角大号抽屉水印（与扇形手牌呼应） -->
+                    <FontIcon x:Name="DrawerSheetWatermark" Glyph="&#xE8F1;" FontSize="124" Opacity="0.065"
+                              HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                              Margin="0,0,14,12" IsHitTestVisible="False"/>
+
+                    <!-- 左下角极淡卡序号印记（如 01 / 03，增添收藏卡质感） -->
+                    <TextBlock x:Name="DrawerSheetSerial" Text="" FontSize="10.5" Opacity="0.34"
+                               HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                               Margin="16,0,0,12" IsHitTestVisible="False"/>
+
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+
+                        <!-- 卡牌标题行（强调色徽章图标 + 主题字体标题 + 计数徽章 + 收起回手牌） -->
+                        <Grid Grid.Row="0" Margin="18,16,18,11" ColumnSpacing="9">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <Border x:Name="DrawerSheetIconBadge" Grid.Column="0" Width="28" Height="28"
+                                    CornerRadius="7" BorderThickness="1" VerticalAlignment="Center">
+                                <FontIcon x:Name="DrawerSheetIcon" Glyph="&#xE8F1;" FontSize="13.5"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+
+                            <StackPanel x:Name="DrawerSheetTitleArea" Grid.Column="1" Orientation="Horizontal"
+                                        Spacing="8" VerticalAlignment="Center" Background="Transparent">
+                                <TextBlock x:Name="DrawerSheetTitle" Text="抽屉" FontSize="17.5" FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                <Border x:Name="DrawerSheetCountBadge" CornerRadius="6" Padding="6,1.5"
+                                        BorderThickness="1" VerticalAlignment="Center">
+                                    <TextBlock x:Name="DrawerSheetCount" Text="" FontSize="10.5" FontWeight="SemiBold"
+                                               VerticalAlignment="Center"/>
+                                </Border>
+                            </StackPanel>
+
+                            <Border x:Name="DrawerBackToFanBtn" Grid.Column="2" Height="28" CornerRadius="7" Padding="10,0"
+                                    BorderThickness="1"
+                                    AutomationProperties.Name="收起回手牌">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock x:Name="DrawerBackToFanText" Text="收起" FontSize="11.5" VerticalAlignment="Center"/>
+                                    <FontIcon x:Name="DrawerBackToFanIcon" Glyph="&#xE70E;" FontSize="9" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <!-- 标题与卡面内容区之间的渐隐分隔线（随主题强调色染色） -->
+                        <Border x:Name="DrawerSheetDivider" Grid.Row="1" Height="1" Margin="18,0,18,10" IsHitTestVisible="False"/>
+
+                        <!-- 管理条（仅 L3 进入管理模式时显示，常规完全隐藏不干扰卡面） -->
+                        <ScrollViewer x:Name="DrawerManageScroll" Grid.Row="2" Visibility="Collapsed"
+                                      Margin="18,0,18,10"
+                                      HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Hidden"
+                                      VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+                            <StackPanel x:Name="DrawerManageBar" Orientation="Horizontal" Spacing="6">
+                                <Border x:Name="DrawerBtnAddTile" Height="30" CornerRadius="8" Padding="10,0"
+                                        Background="{StaticResource LauncherPageAccentTint}"
+                                        BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1">
+                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE710;" FontSize="11" Foreground="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                                        <TextBlock Text="添加磁贴" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border x:Name="DrawerBtnAddTab" Height="30" CornerRadius="8" Padding="10,0"
+                                        Background="{StaticResource LauncherPageSurface}"
+                                        BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
+                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE8F1;" FontSize="11" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                                        <TextBlock Text="新建卡牌" FontSize="11.5" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border x:Name="DrawerBtnRename" Height="30" CornerRadius="8" Padding="10,0"
+                                        Background="{StaticResource LauncherPageSurface}"
+                                        BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
+                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE8AC;" FontSize="11" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                                        <TextBlock Text="改名" FontSize="11.5" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border x:Name="DrawerBtnMoveLeft" Width="30" Height="30" CornerRadius="8"
+                                        Background="{StaticResource LauncherPageSurface}"
+                                        BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                        AutomationProperties.Name="卡牌左移">
+                                    <FontIcon Glyph="&#xE76B;" FontSize="10.5" Foreground="{StaticResource LauncherPageInk}"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <Border x:Name="DrawerBtnMoveRight" Width="30" Height="30" CornerRadius="8"
+                                        Background="{StaticResource LauncherPageSurface}"
+                                        BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                        AutomationProperties.Name="卡牌右移">
+                                    <FontIcon Glyph="&#xE76C;" FontSize="10.5" Foreground="{StaticResource LauncherPageInk}"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <Border x:Name="DrawerBtnDeleteTab" Height="30" CornerRadius="8" Padding="10,0"
+                                        Background="#24FF5B5B" BorderBrush="#66FF5B5B" BorderThickness="1">
+                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE74D;" FontSize="11" Foreground="{StaticResource LauncherPageDanger}" VerticalAlignment="Center"/>
+                                        <TextBlock Text="删除卡牌" FontSize="11.5" Foreground="{StaticResource LauncherPageDanger}" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </ScrollViewer>
+
+                        <!-- 内层磁贴滚动区（充盈卡面主体，内容多时可纵向平滑滚动） -->
+                        <ScrollViewer x:Name="DrawerContentScroll" Grid.Row="3" Padding="16,4,16,28"
+                                      VerticalScrollMode="Auto" VerticalScrollBarVisibility="Hidden"
+                                      HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+                            <Canvas x:Name="DrawerInnerCanvas" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+                        </ScrollViewer>
+                    </Grid>
                 </Grid>
             </Border>
         </Grid>
@@ -569,53 +727,96 @@
 
             <Border x:Name="PerformancePanel" HorizontalAlignment="Center" VerticalAlignment="Center"
                     XYFocusKeyboardNavigation="Disabled"
-                    CornerRadius="24" Padding="18,20,18,14"
-                    BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.2" Background="{StaticResource ComboBoxDropDownBackground}"
+                    CornerRadius="22" Padding="18,16,18,16"
+                    BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" Background="{StaticResource ComboBoxDropDownBackground}"
                     RenderTransformOrigin="0.5,0.5">
                 <Border.RenderTransform>
                     <CompositeTransform x:Name="PerformancePanelTransform" ScaleX="1" ScaleY="1"/>
                 </Border.RenderTransform>
 
-                <Grid x:Name="PerformancePanelContent" MaxWidth="620" RowSpacing="8">
+                <Grid x:Name="PerformancePanelContent" MaxWidth="624" RowSpacing="10">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
-                    <!-- 标题：性能徽章 + 当前设备 -->
-                    <Grid Grid.Row="0" Margin="2,0,2,2" ColumnSpacing="10">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <Border Width="42" Height="42" CornerRadius="21" Background="{StaticResource LauncherPageAccentTint}" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE945;" FontSize="19" Foreground="{StaticResource LauncherPageWarning}"/>
-                            </Border>
-                            <StackPanel VerticalAlignment="Center" Spacing="1">
-                                <TextBlock Text="性能控制" FontSize="21" FontWeight="SemiBold"/>
-                                <TextBlock Text="电源方案与处理器性能设置" FontSize="11.5" Foreground="{StaticResource LauncherPageMutedInk}"/>
+                    <!-- 顶栏：左侧性能图标与标题 + 右上角手柄提示条；下方固定高度全宽动态副标题条 -->
+                    <StackPanel Grid.Row="0" Spacing="8">
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                <Border Width="34" Height="34" CornerRadius="11" Background="{StaticResource LauncherPageAccentTint}"
+                                        BorderBrush="#44FF9A4D" BorderThickness="1" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE945;" FontSize="16" Foreground="{StaticResource LauncherPageWarning}"/>
+                                </Border>
+                                <TextBlock Text="性能控制" FontSize="19" FontWeight="SemiBold" CharacterSpacing="20" VerticalAlignment="Center"/>
                             </StackPanel>
-                        </StackPanel>
-                        <Border Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="10"
-                                Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" Padding="8,4">
-                            <TextBlock x:Name="PerfDeviceText" Text="—" FontSize="10.5" FontWeight="SemiBold"
-                                       Foreground="{StaticResource LauncherPageWarning}" VerticalAlignment="Center"
-                                       MaxWidth="180" TextTrimming="CharacterEllipsis"/>
-                        </Border>
-                    </Grid>
+                            <Viewbox Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" StretchDirection="DownOnly">
+                                <Border Padding="9,2" CornerRadius="9" Background="{StaticResource LauncherPageSurface}"
+                                        BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
+                                    <ctl:GamepadHintBar x:Name="PerformanceHintBar" BadgeScale="0.78"
+                                                        Hints="UD:选择|A:应用|RS:调值|B:关闭" UseLauncherTheme="True"/>
+                                </Border>
+                            </Viewbox>
+                        </Grid>
 
-                    <!-- 主体：设备状态 + 电源方案一行四卡 + EPP + 双列设置 -->
+                        <Border x:Name="PerfSubtitleRow" Height="28" CornerRadius="9" Padding="10,0"
+                                Background="{StaticResource LauncherPageSurface}"
+                                BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
+                            <Grid ColumnSpacing="7">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <FontIcon x:Name="PerfStatusIcon" Glyph="&#xE946;" FontSize="11.5"
+                                          Foreground="{StaticResource LauncherPageMutedInk}"
+                                          VerticalAlignment="Center"/>
+                                <TextBlock x:Name="PerfStatusText" Grid.Column="1" VerticalAlignment="Center"
+                                           FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="12"
+                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis">
+                                    <Run x:Name="PerfStatusTitleRun" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
+                                    <Run x:Name="PerfStatusSepRun" Text="" Foreground="{StaticResource LauncherPageMutedInk}"/>
+                                    <Run x:Name="PerfStatusBodyRun" Text="电源方案与处理器性能设置" FontWeight="Normal" Foreground="{StaticResource LauncherPageMutedInk}"/>
+                                </TextBlock>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- 主体：设备状态仪表盘 + 电源模式三卡 + 全局锁帧 + 功耗/CPU 双列设置 -->
                     <ScrollViewer x:Name="PerfSettingsScroll" Grid.Row="1"
                                   VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel Spacing="10" Margin="0,0,10,0">
-                            <Border CornerRadius="12" Background="{StaticResource LauncherPageSurface}" Padding="12,8"
-                                    BorderBrush="{StaticResource LauncherPageSurface}" BorderThickness="1">
-                                <StackPanel Spacing="6">
-                                    <TextBlock Text="设备状态" FontSize="12" FontWeight="Bold" Opacity="0.8"/>
-                                    <Grid ColumnSpacing="8" RowSpacing="10">
+                        <StackPanel Spacing="11" Margin="0,0,0,4">
+                            <!-- 设备状态仪表盘卡片 -->
+                            <Border CornerRadius="14" Background="{StaticResource LauncherPageSurface}" Padding="12,10"
+                                    BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
+                                <StackPanel Spacing="8">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                            <Border Width="3" Height="13" CornerRadius="1.5" Background="#FF9A4D" VerticalAlignment="Center"/>
+                                            <TextBlock Text="设备状态" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                            <TextBlock x:Name="PerfTelemetryHint" Text="读取中…" FontSize="10.5"
+                                                       Foreground="{StaticResource LauncherPageMutedInk}"
+                                                       Margin="4,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                        <Border Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="8"
+                                                Background="{StaticResource LauncherPageCard}" BorderBrush="{StaticResource LauncherPageBorder}"
+                                                BorderThickness="1" Padding="8,2.5">
+                                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                <FontIcon Glyph="&#xE950;" FontSize="10.5" Foreground="{StaticResource LauncherPageWarning}" VerticalAlignment="Center"/>
+                                                <TextBlock x:Name="PerfDeviceText" Text="—" FontSize="10.5" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource LauncherPageWarning}" VerticalAlignment="Center"
+                                                           MaxWidth="230" TextTrimming="CharacterEllipsis"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </Grid>
+                                    <Grid ColumnSpacing="6" RowSpacing="6">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="*"/>
@@ -626,78 +827,97 @@
                                             <RowDefinition Height="Auto"/>
                                             <RowDefinition Height="Auto"/>
                                         </Grid.RowDefinitions>
-                                        <StackPanel Spacing="3">
-                                            <TextBlock x:Name="PerfTelemetryPowerLabel" Text="CPU 功耗" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageMutedInk}"/>
-                                            <TextBlock x:Name="PerfTelemetryPower" Text="—" FontSize="14" FontWeight="SemiBold" FontFamily="Consolas"/>
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1" Spacing="3">
-                                            <TextBlock Text="CPU 温度" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageMutedInk}"/>
-                                            <TextBlock x:Name="PerfTelemetryCpuTemp" Text="—" FontSize="14" FontWeight="SemiBold" FontFamily="Consolas"/>
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="2" Spacing="3">
-                                            <TextBlock Text="CPU 频率" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageMutedInk}"/>
-                                            <TextBlock x:Name="PerfTelemetryCpuFreq" Text="—" FontSize="14" FontWeight="SemiBold" FontFamily="Consolas"/>
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="3" Spacing="3">
-                                            <TextBlock Text="核心数量" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageMutedInk}"/>
-                                            <TextBlock x:Name="PerfTelemetryCores" Text="—" FontSize="14" FontWeight="SemiBold" FontFamily="Consolas"/>
-                                        </StackPanel>
-                                        <StackPanel Grid.Row="1" Spacing="3">
-                                            <TextBlock Text="GPU 功耗" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageMutedInk}"/>
-                                            <TextBlock x:Name="PerfTelemetryGpuPower" Text="—" FontSize="14" FontWeight="SemiBold" FontFamily="Consolas"/>
-                                        </StackPanel>
-                                        <StackPanel Grid.Row="1" Grid.Column="1" Spacing="3">
-                                            <TextBlock Text="GPU 温度" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageMutedInk}"/>
-                                            <TextBlock x:Name="PerfTelemetryGpuTemp" Text="—" FontSize="14" FontWeight="SemiBold" FontFamily="Consolas"/>
-                                        </StackPanel>
-                                        <StackPanel Grid.Row="1" Grid.Column="2" Spacing="3">
-                                            <TextBlock Text="GPU 频率" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageMutedInk}"/>
-                                            <TextBlock x:Name="PerfTelemetryGpuFreq" Text="—" FontSize="14" FontWeight="SemiBold" FontFamily="Consolas"/>
-                                        </StackPanel>
-                                        <StackPanel Grid.Row="1" Grid.Column="3" Spacing="3">
-                                            <TextBlock x:Name="PerfTelemetryBatteryLabel" Text="电池功耗" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageMutedInk}"/>
-                                            <TextBlock x:Name="PerfTelemetryBatteryPower" Text="—" FontSize="14" FontWeight="SemiBold" FontFamily="Consolas"/>
-                                        </StackPanel>
+                                        <Border CornerRadius="9" Background="{StaticResource LauncherPageCard}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="0.8" Padding="9,6">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock x:Name="PerfTelemetryPowerLabel" Text="CPU 功耗" FontSize="10" Foreground="{StaticResource LauncherPageMutedInk}"/>
+                                                <TextBlock x:Name="PerfTelemetryPower" Text="—" FontSize="14.5" FontWeight="SemiBold" FontFamily="Consolas"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <Border Grid.Column="1" CornerRadius="9" Background="{StaticResource LauncherPageCard}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="0.8" Padding="9,6">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="CPU 温度" FontSize="10" Foreground="{StaticResource LauncherPageMutedInk}"/>
+                                                <TextBlock x:Name="PerfTelemetryCpuTemp" Text="—" FontSize="14.5" FontWeight="SemiBold" FontFamily="Consolas"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <Border Grid.Column="2" CornerRadius="9" Background="{StaticResource LauncherPageCard}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="0.8" Padding="9,6">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="CPU 频率" FontSize="10" Foreground="{StaticResource LauncherPageMutedInk}"/>
+                                                <TextBlock x:Name="PerfTelemetryCpuFreq" Text="—" FontSize="14.5" FontWeight="SemiBold" FontFamily="Consolas"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <Border Grid.Column="3" CornerRadius="9" Background="{StaticResource LauncherPageCard}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="0.8" Padding="9,6">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="核心数量" FontSize="10" Foreground="{StaticResource LauncherPageMutedInk}"/>
+                                                <TextBlock x:Name="PerfTelemetryCores" Text="—" FontSize="14.5" FontWeight="SemiBold" FontFamily="Consolas"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <Border Grid.Row="1" CornerRadius="9" Background="{StaticResource LauncherPageCard}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="0.8" Padding="9,6">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="GPU 功耗" FontSize="10" Foreground="{StaticResource LauncherPageMutedInk}"/>
+                                                <TextBlock x:Name="PerfTelemetryGpuPower" Text="—" FontSize="14.5" FontWeight="SemiBold" FontFamily="Consolas"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <Border Grid.Row="1" Grid.Column="1" CornerRadius="9" Background="{StaticResource LauncherPageCard}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="0.8" Padding="9,6">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="GPU 温度" FontSize="10" Foreground="{StaticResource LauncherPageMutedInk}"/>
+                                                <TextBlock x:Name="PerfTelemetryGpuTemp" Text="—" FontSize="14.5" FontWeight="SemiBold" FontFamily="Consolas"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <Border Grid.Row="1" Grid.Column="2" CornerRadius="9" Background="{StaticResource LauncherPageCard}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="0.8" Padding="9,6">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="GPU 频率" FontSize="10" Foreground="{StaticResource LauncherPageMutedInk}"/>
+                                                <TextBlock x:Name="PerfTelemetryGpuFreq" Text="—" FontSize="14.5" FontWeight="SemiBold" FontFamily="Consolas"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <Border Grid.Row="1" Grid.Column="3" CornerRadius="9" Background="{StaticResource LauncherPageCard}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="0.8" Padding="9,6">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock x:Name="PerfTelemetryBatteryLabel" Text="电池功耗" FontSize="10" Foreground="{StaticResource LauncherPageMutedInk}"/>
+                                                <TextBlock x:Name="PerfTelemetryBatteryPower" Text="—" FontSize="14.5" FontWeight="SemiBold" FontFamily="Consolas"/>
+                                            </StackPanel>
+                                        </Border>
                                     </Grid>
-                                    <TextBlock x:Name="PerfTelemetryApuDetails" Visibility="Collapsed" FontSize="11"
+                                    <TextBlock x:Name="PerfTelemetryApuDetails" Visibility="Collapsed" FontSize="10.5"
                                                Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
-                                    <TextBlock x:Name="PerfTelemetryHint" Text="正在读取设备传感器…" FontSize="10" Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Border>
 
-                            <!-- 电源模式标题行：标题右侧紧邻显示当前供电方式（插电=插头图标 / 电池=电量图标），只显示当前一项 -->
-                            <StackPanel Orientation="Horizontal" Spacing="6" Margin="4,0,0,0"
-                                        VerticalAlignment="Center">
-                                <Border Width="3" Height="16" CornerRadius="1.5" Background="#FF9A4D" VerticalAlignment="Center"/>
-                                <TextBlock Text="电源模式" FontSize="15" Foreground="{StaticResource LauncherPageMutedInk}" FontWeight="SemiBold" CharacterSpacing="40"
-                                           VerticalAlignment="Center"/>
-                                <StackPanel Orientation="Horizontal" Spacing="5" Margin="4,0,0,0"
-                                            VerticalAlignment="Center">
-                                    <Border x:Name="PerfAcBadge" Width="24" Height="22" CornerRadius="7"
-                                            Background="#3366E08A" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
-                                            Visibility="Collapsed">
-                                        <Viewbox Width="13" Height="13" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                            <Canvas Width="24" Height="24">
-                                                <!-- 插脚 -->
-                                                <Path Stroke="{StaticResource LauncherPageSuccess}" StrokeThickness="2"
-                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                                      Data="M8.6,2.8 V6.2 M15.4,2.8 V6.2"/>
-                                                <!-- 插头主体（下半圆收底） -->
-                                                <Path Fill="{StaticResource LauncherPageSuccess}" Data="M7,6.2 H17 V11 A5,5 0 0 1 7,11 Z"/>
-                                                <!-- 线缆 -->
-                                                <Path Stroke="{StaticResource LauncherPageSuccess}" StrokeThickness="2"
-                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                                      Data="M12,16 V21.2"/>
-                                            </Canvas>
-                                        </Viewbox>
-                                    </Border>
-                                    <Border x:Name="PerfBatteryBadge" Width="24" Height="22" CornerRadius="7"
-                                            Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
-                                            Visibility="Collapsed">
-                                        <FontIcon x:Name="PerfBatteryIcon" Glyph="&#xE850;" FontSize="12" Foreground="{StaticResource LauncherPageMutedInk}"/>
-                                    </Border>
+                            <!-- 电源模式小节：左侧标题 + 供电图标，右侧直接展示当前系统模式 -->
+                            <Grid Margin="4,0,4,-3" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <Border Width="3" Height="14" CornerRadius="1.5" Background="#FF9A4D" VerticalAlignment="Center"/>
+                                    <TextBlock Text="电源模式" FontSize="13" Foreground="{StaticResource LauncherPageMutedInk}" FontWeight="SemiBold" CharacterSpacing="40"
+                                               VerticalAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal" Spacing="5" Margin="2,0,0,0" VerticalAlignment="Center">
+                                        <Border x:Name="PerfAcBadge" Width="22" Height="20" CornerRadius="6"
+                                                Background="#2666E08A" BorderBrush="#4466E08A" BorderThickness="1"
+                                                Visibility="Collapsed">
+                                            <Viewbox Width="12" Height="12" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Canvas Width="24" Height="24">
+                                                    <Path Stroke="{StaticResource LauncherPageSuccess}" StrokeThickness="2"
+                                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                          Data="M8.6,2.8 V6.2 M15.4,2.8 V6.2"/>
+                                                    <Path Fill="{StaticResource LauncherPageSuccess}" Data="M7,6.2 H17 V11 A5,5 0 0 1 7,11 Z"/>
+                                                    <Path Stroke="{StaticResource LauncherPageSuccess}" StrokeThickness="2"
+                                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                          Data="M12,16 V21.2"/>
+                                                </Canvas>
+                                            </Viewbox>
+                                        </Border>
+                                        <Border x:Name="PerfBatteryBadge" Width="22" Height="20" CornerRadius="6"
+                                                Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                                Visibility="Collapsed">
+                                            <FontIcon x:Name="PerfBatteryIcon" Glyph="&#xE850;" FontSize="11.5" Foreground="{StaticResource LauncherPageMutedInk}"/>
+                                        </Border>
+                                    </StackPanel>
                                 </StackPanel>
-                            </StackPanel>
+                                <TextBlock x:Name="PerfSystemMode" Grid.Column="1" Text="系统当前：读取中…" FontSize="11"
+                                           Foreground="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center"
+                                           HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"/>
+                            </Grid>
 
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
@@ -706,41 +926,44 @@
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
 
-                                <!-- 最佳能效：右上圆点=系统当前生效；待应用=已选中但尚未按 A 应用 -->
-                                <Border x:Name="PerfEco" CornerRadius="12" Padding="10,8"
+                                <!-- 最佳能效 -->
+                                <Border x:Name="PerfEco" CornerRadius="13" Padding="12,10"
                                         Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.5">
-                                    <Grid>
-                                        <StackPanel Spacing="4">
-                                            <Border Width="24" Height="24" CornerRadius="8" Background="#3366E08A"
-                                                    BorderBrush="#5566E08A" BorderThickness="1" HorizontalAlignment="Left">
-                                                <!-- 叶片：能效 / 省电 -->
-                                                <Path Fill="{StaticResource LauncherPageSuccess}" Stretch="Uniform" Width="13" Height="13"
+                                    <StackPanel Spacing="7">
+                                        <Grid>
+                                            <Border Width="28" Height="28" CornerRadius="9" Background="#2966E08A"
+                                                    BorderBrush="#4D66E08A" BorderThickness="1" HorizontalAlignment="Left">
+                                                <Path Fill="{StaticResource LauncherPageSuccess}" Stretch="Uniform" Width="14" Height="14"
                                                       HorizontalAlignment="Center" VerticalAlignment="Center"
                                                       Data="M20,4 C10.5,4 4.5,9.5 4.5,16.5 C4.5,17.7 4.7,18.7 5,19.5 C12.2,19.5 20,14 20,4 Z"/>
                                             </Border>
-                                            <TextBlock Text="最佳能效" FontSize="13" FontWeight="SemiBold"/>
-                                            <StackPanel Orientation="Horizontal" Spacing="4">
-                                                <Border Background="#1F66E08A" CornerRadius="5" Padding="6,1" HorizontalAlignment="Left">
-                                                    <TextBlock x:Name="PerfEcoBadge" Text="省电优先" FontSize="9.5" Foreground="{StaticResource LauncherPageSuccess}"/>
+                                            <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                                <Border x:Name="PerfEcoActive" CornerRadius="6" Padding="6,2" Background="#2466E08A"
+                                                        BorderBrush="#4866E08A" BorderThickness="1" Visibility="Collapsed">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                        <Ellipse Width="5" Height="5" Fill="{StaticResource LauncherPageSuccess}" VerticalAlignment="Center"/>
+                                                        <TextBlock Text="当前" FontSize="9.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageSuccess}"/>
+                                                    </StackPanel>
                                                 </Border>
-                                                <TextBlock x:Name="PerfEcoPending" Text="待应用" FontSize="9.5"
+                                                <TextBlock x:Name="PerfEcoPending" Text="待应用" FontSize="9.5" FontWeight="SemiBold"
                                                            Foreground="{StaticResource LauncherPageWarning}" VerticalAlignment="Center" Visibility="Collapsed"/>
                                             </StackPanel>
+                                        </Grid>
+                                        <StackPanel Spacing="1">
+                                            <TextBlock Text="最佳能效" FontSize="13.5" FontWeight="SemiBold"/>
+                                            <TextBlock x:Name="PerfEcoBadge" Text="省电优先 · 低温静音" FontSize="10.5" Foreground="{StaticResource LauncherPageMutedInk}"/>
                                         </StackPanel>
-                                        <Ellipse x:Name="PerfEcoActive" Width="7" Height="7" Fill="{StaticResource LauncherPageSuccess}"
-                                                 HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed"/>
-                                    </Grid>
+                                    </StackPanel>
                                 </Border>
 
-                                <!-- 均衡 -->
-                                <Border x:Name="PerfBalanced" Grid.Column="1" CornerRadius="12" Padding="10,8"
+                                <!-- 平衡 -->
+                                <Border x:Name="PerfBalanced" Grid.Column="1" CornerRadius="13" Padding="12,10"
                                         Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.5">
-                                    <Grid>
-                                        <StackPanel Spacing="4">
-                                            <Border Width="24" Height="24" CornerRadius="8" Background="#337AB8FF"
-                                                    BorderBrush="#557AB8FF" BorderThickness="1" HorizontalAlignment="Left">
-                                                <!-- 调节滑杆：均衡 -->
-                                                <Viewbox Width="13" Height="13" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <StackPanel Spacing="7">
+                                        <Grid>
+                                            <Border Width="28" Height="28" CornerRadius="9" Background="#297AB8FF"
+                                                    BorderBrush="#4D7AB8FF" BorderThickness="1" HorizontalAlignment="Left">
+                                                <Viewbox Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center">
                                                     <Canvas Width="24" Height="24">
                                                         <Path Stroke="{StaticResource LauncherPageAccent}" StrokeThickness="1.8"
                                                               StrokeStartLineCap="Round" StrokeEndLineCap="Round"
@@ -750,53 +973,61 @@
                                                     </Canvas>
                                                 </Viewbox>
                                             </Border>
-                                            <TextBlock Text="平衡" FontSize="13" FontWeight="SemiBold"/>
-                                            <StackPanel Orientation="Horizontal" Spacing="4">
-                                                <Border Background="#1F7AB8FF" CornerRadius="5" Padding="6,1" HorizontalAlignment="Left">
-                                                    <TextBlock x:Name="PerfBalancedBadge" Text="均衡运行" FontSize="9.5" Foreground="{StaticResource LauncherPageAccent}"/>
+                                            <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                                <Border x:Name="PerfBalancedActive" CornerRadius="6" Padding="6,2" Background="#247AB8FF"
+                                                        BorderBrush="#487AB8FF" BorderThickness="1" Visibility="Collapsed">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                        <Ellipse Width="5" Height="5" Fill="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                                                        <TextBlock Text="当前" FontSize="9.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageAccent}"/>
+                                                    </StackPanel>
                                                 </Border>
-                                                <TextBlock x:Name="PerfBalancedPending" Text="待应用" FontSize="9.5"
+                                                <TextBlock x:Name="PerfBalancedPending" Text="待应用" FontSize="9.5" FontWeight="SemiBold"
                                                            Foreground="{StaticResource LauncherPageWarning}" VerticalAlignment="Center" Visibility="Collapsed"/>
                                             </StackPanel>
+                                        </Grid>
+                                        <StackPanel Spacing="1">
+                                            <TextBlock Text="平衡" FontSize="13.5" FontWeight="SemiBold"/>
+                                            <TextBlock x:Name="PerfBalancedBadge" Text="均衡运行 · 日常推荐" FontSize="10.5" Foreground="{StaticResource LauncherPageMutedInk}"/>
                                         </StackPanel>
-                                        <Ellipse x:Name="PerfBalancedActive" Width="7" Height="7" Fill="{StaticResource LauncherPageAccent}"
-                                                 HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed"/>
-                                    </Grid>
+                                    </StackPanel>
                                 </Border>
 
-                                <!-- 性能 -->
-                                <Border x:Name="PerfPerformance" Grid.Column="2" CornerRadius="12" Padding="10,8"
+                                <!-- 最佳性能 -->
+                                <Border x:Name="PerfPerformance" Grid.Column="2" CornerRadius="13" Padding="12,10"
                                         Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.5">
-                                    <Grid>
-                                        <StackPanel Spacing="4">
-                                            <Border Width="24" Height="24" CornerRadius="8" Background="#33FF9A4D"
-                                                    BorderBrush="#55FF9A4D" BorderThickness="1" HorizontalAlignment="Left">
-                                                <!-- 闪电：性能 -->
-                                                <Path Fill="{StaticResource LauncherPageWarning}" Stretch="Uniform" Width="13" Height="13"
+                                    <StackPanel Spacing="7">
+                                        <Grid>
+                                            <Border Width="28" Height="28" CornerRadius="9" Background="#29FF9A4D"
+                                                    BorderBrush="#4DFF9A4D" BorderThickness="1" HorizontalAlignment="Left">
+                                                <Path Fill="{StaticResource LauncherPageWarning}" Stretch="Uniform" Width="14" Height="14"
                                                       HorizontalAlignment="Center" VerticalAlignment="Center"
                                                       Data="M13.4,2 L5.6,13.4 H11.2 L10.4,21.8 L18.2,10.4 H12.6 Z"/>
                                             </Border>
-                                            <TextBlock Text="最佳性能" FontSize="13" FontWeight="SemiBold"/>
-                                            <StackPanel Orientation="Horizontal" Spacing="4">
-                                                <Border Background="{StaticResource LauncherPageAccentTint}" CornerRadius="5" Padding="6,1" HorizontalAlignment="Left">
-                                                    <TextBlock x:Name="PerfPerformanceBadge" Text="性能优先" FontSize="9.5" Foreground="{StaticResource LauncherPageWarning}"/>
+                                            <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                                <Border x:Name="PerfPerformanceActive" CornerRadius="6" Padding="6,2" Background="#24FF9A4D"
+                                                        BorderBrush="#48FF9A4D" BorderThickness="1" Visibility="Collapsed">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                        <Ellipse Width="5" Height="5" Fill="{StaticResource LauncherPageWarning}" VerticalAlignment="Center"/>
+                                                        <TextBlock Text="当前" FontSize="9.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageWarning}"/>
+                                                    </StackPanel>
                                                 </Border>
-                                                <TextBlock x:Name="PerfPerformancePending" Text="待应用" FontSize="9.5"
+                                                <TextBlock x:Name="PerfPerformancePending" Text="待应用" FontSize="9.5" FontWeight="SemiBold"
                                                            Foreground="{StaticResource LauncherPageWarning}" VerticalAlignment="Center" Visibility="Collapsed"/>
                                             </StackPanel>
+                                        </Grid>
+                                        <StackPanel Spacing="1">
+                                            <TextBlock Text="最佳性能" FontSize="13.5" FontWeight="SemiBold"/>
+                                            <TextBlock x:Name="PerfPerformanceBadge" Text="性能优先 · 全速释放" FontSize="10.5" Foreground="{StaticResource LauncherPageMutedInk}"/>
                                         </StackPanel>
-                                        <Ellipse x:Name="PerfPerformanceActive" Width="7" Height="7" Fill="{StaticResource LauncherPageWarning}"
-                                                 HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed"/>
-                                    </Grid>
+                                    </StackPanel>
                                 </Border>
 
                             </Grid>
-                            <TextBlock x:Name="PerfSystemMode" Text="当前系统模式：正在读取…" FontSize="11" Opacity="0.7" TextWrapping="Wrap" Margin="4,0,0,0"/>
 
                             <!-- 全局锁帧 -->
                             <StackPanel x:Name="PerfGlobalSettings" Spacing="8"/>
 
-                            <!-- 功耗控制 / CPU·GPU 两列并排 -->
+                            <!-- 功耗控制 / CPU 两列并排 -->
                             <Grid x:Name="PerfAdvancedSettings" ColumnSpacing="10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
@@ -808,20 +1039,6 @@
 
                         </StackPanel>
                     </ScrollViewer>
-
-                    <!-- 面板内状态提示：保存结果和失败原因 -->
-                    <Border x:Name="PerfStatusBar" Grid.Row="2" CornerRadius="12" Background="Transparent"
-                            BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" Padding="12,6" Visibility="Collapsed">
-                        <TextBlock x:Name="PerfStatusText" FontSize="12" FontWeight="SemiBold"
-                                   TextWrapping="Wrap" VerticalAlignment="Center"/>
-                    </Border>
-
-                    <!-- 按键提示：收进面板底部，与内容同宽居中 -->
-                    <Border Grid.Row="3" HorizontalAlignment="Center" Margin="0"
-                            Padding="12,2" CornerRadius="10" Background="{StaticResource LauncherPageSurface}">
-                        <ctl:GamepadHintBar x:Name="PerformanceHintBar" BadgeScale="0.8"
-                                            Hints="UD:选择|A:应用|RS:调值|B:关闭" UseLauncherTheme="True"/>
-                    </Border>
                 </Grid>
             </Border>
         </Grid>

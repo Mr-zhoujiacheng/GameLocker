@@ -31,6 +31,7 @@ internal static class WindowFocusService
     private const uint SWP_NOMOVE = 0x0002;
     private const uint SWP_NOACTIVATE = 0x0010;
     private const uint SWP_SHOWWINDOW = 0x0040;
+    private const uint SWP_ASYNCWINDOWPOS = 0x4000;
     private static readonly nint HWND_TOPMOST = new(-1);
 
     private const uint INPUT_KEYBOARD = 1;
@@ -124,6 +125,18 @@ internal static class WindowFocusService
         if (IsWindowForeground(hwnd)) return true;
         Thread.Sleep(8);
         return IsWindowForeground(hwnd);
+    }
+
+    /// <summary>
+    /// 提权助手专用：仅提升父进程浮窗 <paramref name="hwnd"/> 的 TOPMOST 层级，不激活也不抢占游戏前台焦点。
+    /// 用于管理员权限全屏游戏在前台时跨 UIPI 维持性能监控条的置顶显示。
+    /// </summary>
+    internal static bool AssistTopmostFromHelper(nint hwnd)
+    {
+        if (hwnd == 0 || !IsWindow(hwnd) || !IsWindowVisible(hwnd)) return false;
+        // 必须带 SWP_ASYNCWINDOWPOS：父进程浮窗线程正在等待协作回执，同步 SetWindowPos 会引发跨线程消息死锁。
+        return SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
     }
 
     /// <summary>

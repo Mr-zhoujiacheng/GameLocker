@@ -200,17 +200,23 @@ public sealed partial class GameLibraryPage
     {
         var optiIndex = FindDetailSectionIndex(GameLibraryCardIds.OptiScaler);
         if (_game is not { } game || optiIndex < 0) return;
-        RestoreDetailCursorVisual();
-        _detailCursor = null;
-        _detailCursorOnNavBar = false;
-
         var section = _detailSections[optiIndex];
+        if (!section.IsBuilt && _detailSection != optiIndex) return;
+        if (_detailSection == optiIndex)
+        {
+            RestoreDetailCursorVisual();
+            _detailCursor = null;
+            _detailCursorOnNavBar = false;
+        }
+
         var body = new StackPanel
         {
             Spacing = 12,
             Padding = new Thickness(0, 0, 0, DetailNavigation.Height + 24)
         };
         section.PrimaryFocusTarget = BuildOptiSection(body, game);
+        section.IsBuilt = true;
+        section.CachedNavRows = null;
         section.View.Content = body;
         var currentTheme = SettingsService.Current.TileTheme;
         GameThemeVisuals.ApplyPanelDetailsTo(body, currentTheme);

@@ -138,7 +138,7 @@
                         </Border>
                         <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
                             <TextBlock Text="抽屉" FontSize="15" FontWeight="SemiBold"/>
-                            <TextBlock Text="开启卡片抽屉，主页底部生成一副卡片" FontSize="11.5"
+                            <TextBlock Text="底边微露条，呼出后展开扇形手牌收纳抽屉" FontSize="11.5"
                                        Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                         <ToggleSwitch x:Name="DrawerToggle" Grid.Column="3" Style="{StaticResource CleanToggleStyle}"
@@ -148,33 +148,7 @@
                     </Grid>
                 </Button>
 
-                <!-- 统一磁贴大小 -->
-                <Button x:Name="UniformSmallRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick" Background="{StaticResource LauncherPageCard}">
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Border Width="3" Height="40" Background="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
-                        <Border Grid.Column="1" Width="34" Height="34" Background="{StaticResource LauncherPageAccentTint}"
-                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE7C3;" FontSize="16"/>
-                        </Border>
-                        <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="统一磁贴大小" FontSize="15" FontWeight="SemiBold"/>
-                            <TextBlock Text="抽屉内磁贴一律按 1×1 小磁贴显示" FontSize="11.5"
-                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
-                        </StackPanel>
-                        <ToggleSwitch x:Name="UniformSmallToggle" Grid.Column="3" Style="{StaticResource CleanToggleStyle}"
-                                      IsHitTestVisible="False" IsTabStop="False" VerticalAlignment="Center"
-                                      OnContent="" OffContent=""
-                                      Toggled="OnUniformSmallChanged"/>
-                    </Grid>
-                </Button>
-
-                <!-- 自动隐藏 -->
+                <!-- 隐藏底边提示条 -->
                 <Button x:Name="AutoHideRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick" Background="{StaticResource LauncherPageCard}">
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
@@ -189,40 +163,14 @@
                             <FontIcon Glyph="&#xE70D;" FontSize="16"/>
                         </Border>
                         <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="自动隐藏" FontSize="15" FontWeight="SemiBold"/>
-                            <TextBlock Text="平时收在屏幕外：右摇杆往上长按或上下滑动呼出" FontSize="11.5"
+                            <TextBlock Text="隐藏底边提示条" FontSize="15" FontWeight="SemiBold"/>
+                            <TextBlock Text="主页底边完全隐形，仅通过右摇杆上推或底边上划呼出" FontSize="11.5"
                                        Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                         <ToggleSwitch x:Name="AutoHideToggle" Grid.Column="3" Style="{StaticResource CleanToggleStyle}"
                                       IsHitTestVisible="False" IsTabStop="False" VerticalAlignment="Center"
                                       OnContent="" OffContent=""
                                       Toggled="OnAutoHideChanged"/>
-                    </Grid>
-                </Button>
-
-                <!-- 透明 -->
-                <Button x:Name="TransparentRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick" Background="{StaticResource LauncherPageCard}">
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Border Width="3" Height="40" Background="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
-                        <Border Grid.Column="1" Width="34" Height="34" Background="{StaticResource LauncherPageAccentTint}"
-                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE8C8;" FontSize="16"/>
-                        </Border>
-                        <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="卡片透明" FontSize="15" FontWeight="SemiBold"/>
-                            <TextBlock Text="关闭时卡片不透明；打开后底部卡片恢复半透明" FontSize="11.5"
-                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
-                        </StackPanel>
-                        <ToggleSwitch x:Name="TransparentToggle" Grid.Column="3" Style="{StaticResource CleanToggleStyle}"
-                                      IsHitTestVisible="False" IsTabStop="False" VerticalAlignment="Center"
-                                      OnContent="" OffContent=""
-                                      Toggled="OnTransparentChanged"/>
                     </Grid>
                 </Button>
 

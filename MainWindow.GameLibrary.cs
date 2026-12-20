@@ -336,11 +336,13 @@ public sealed partial class MainWindow
 
     private long _lastLibrarySummonMs;
 
+    internal readonly record struct BigScreenLibrarySummon(Guid GameId, bool HideOverviewCard, bool AssumedRunning);
+
     internal void SummonGameLibrary()
     {
-        if (_exiting || (!SettingsService.Current.GameLibraryEnabled && !SettingsService.Current.XboxBigScreenMode) || IsCapturingNow()) return;
-        // 大屏上按下的快捷键不占用进入游戏后的首次呼出。
-        if (BlockLibraryOnXboxHome()) return;
+        if (_exiting || (!SettingsService.Current.GameLibraryEnabled && !SettingsService.Current.XboxBigScreenMode && !IsInXboxBigScreen) || IsCapturingNow()) return;
+        // 卡包已打开时优先允许收起；未打开时检查大屏主页是否因选中「全部游戏」禁止呼出。
+        if ((!_shown || !_inGameLibrary) && BlockLibraryOnXboxHome()) return;
         // 跨通道 350ms 防抖：避免 HID / WMI / 键盘钩子同时到达时瞬间呼出又立刻收起
         var now = Environment.TickCount64;
         if (now - _lastLibrarySummonMs < 350) return;
@@ -349,8 +351,52 @@ public sealed partial class MainWindow
         ShowFromTray(SummonPage.Library);
     }
 
+    private BigScreenLibrarySummon? ResolveBigScreenLibrarySummon(nint foregroundBeforeSummon)
+    {
+        var games = GameLibraryStore.Load();
+        if (games.Count == 0) return null;
+
+        // 1. 直接在全屏模式游戏库中呼出：必须根据当前选中的游戏显示，并隐藏详情卡片；
+        //    选中「全部游戏」或未选中具体游戏时禁止呼出。
+        if (IsXboxHomeSummonSource(foregroundBeforeSummon))
+        {
+            var selectedId = XboxBigScreenSelectedGameId;
+            if (selectedId is not { } id || !games.Any(g => g.Id == id)) return null;
+            return new BigScreenLibrarySummon(id, HideOverviewCard: true, AssumedRunning: false);
+        }
+
+        // 2. 游戏当中（暂停中的游戏、前台游戏窗口、后台运行中的库内游戏）：
+        //    正常根据游戏呼出完整卡包（保留详情卡片）。
+        if (ForegroundWatcherService.AutomaticPause?.GameId is { } pausedId && games.Any(g => g.Id == pausedId))
+            return new BigScreenLibrarySummon(pausedId, HideOverviewCard: false, AssumedRunning: true);
+
+        if (LaunchService.MatchUniqueLibraryGame(games, foregroundBeforeSummon) is { } matchedGame)
+            return new BigScreenLibrarySummon(matchedGame.Id, HideOverviewCard: false, AssumedRunning: true);
+
+        if (LaunchService.FindRunningLibraryGame(games, foregroundBeforeSummon) is { } runningGame)
+            return new BigScreenLibrarySummon(runningGame.Id, HideOverviewCard: false, AssumedRunning: true);
+
+        // 3. 在全屏游戏库上方打开右侧主界面/设置页且无游戏运行时，沿用背后选中的游戏并隐藏详情卡片。
+        if (foregroundBeforeSummon == _hwnd && _xboxHomeWindow is { IsClosed: false, IsHomePage: true })
+        {
+            var selectedId = XboxBigScreenSelectedGameId;
+            if (selectedId is { } id && games.Any(g => g.Id == id))
+                return new BigScreenLibrarySummon(id, HideOverviewCard: true, AssumedRunning: false);
+        }
+
+        // 全屏模式下彻底隐藏侧边栏游戏库：既不在游戏当中又未在全屏游戏库选中游戏时，禁止呼出。
+        return null;
+    }
+
     private bool PrepareGameLibraryForSummon(nint foregroundBeforeSummon)
     {
+        BigScreenLibrarySummon? bigScreenTarget = null;
+        if (IsBigScreenModeActive)
+        {
+            bigScreenTarget = ResolveBigScreenLibrarySummon(foregroundBeforeSummon);
+            if (bigScreenTarget is null) return false;
+        }
+
         if (!_inGameLibrary)
         {
             if (GameLibraryFrame.Content is not GameLibraryPage &&
@@ -362,7 +408,7 @@ public sealed partial class MainWindow
             SetGameLibraryActive(true);
         }
         if (GameLibraryFrame.Content is GameLibraryPage page)
-            page.PrepareForSummon(foregroundBeforeSummon, deferHeavyWork: CanAnimateSummon);
+            page.PrepareForSummon(foregroundBeforeSummon, deferHeavyWork: CanAnimateSummon, bigScreenTarget: bigScreenTarget);
         return true;
     }
 
@@ -418,12 +464,20 @@ public sealed partial class MainWindow
         }
         else
         {
-            // 左右连续切换时保留已测量的游戏列表；详情页延后到主界面滑入完成后再释放，避免撕裂首帧。
-            if (_shown && _summoning && GameLibraryFrame.Content is GameLibraryPage page)
+            // 左右连续切换或游戏内收起卡包时保留已构建的页面实例 30 秒（暂停后台任务），再次呼出同一游戏可秒开；
+            // 超时未再呼出时再释放内存。
+            if (GameLibraryFrame.Content is GameLibraryPage page)
             {
-                if (page.ParkLibraryGrid())
-                    _ = ReleaseParkedLibraryAsync(page, _parkedLibraryVersion);
-                else if (CanAnimateSummon)
+                if (_shown && _summoning && page.ParkLibraryGrid())
+                {
+                    _ = ReleaseParkedLibraryAsync(page, _parkedLibraryVersion, 15000);
+                }
+                else if (!page.HasOpenDialog && !page.IsCapturing)
+                {
+                    page.SuspendForParkedReuse();
+                    _ = ReleaseParkedLibraryAsync(page, _parkedLibraryVersion, 30000);
+                }
+                else if (_shown && _summoning && CanAnimateSummon)
                 {
                     page.SuspendForDeferredRelease();
                     _pendingLibraryRelease = page;
@@ -454,9 +508,9 @@ public sealed partial class MainWindow
         if (ReferenceEquals(GameLibraryFrame.Content, page)) GameLibraryFrame.Content = null;
     }
 
-    private async Task ReleaseParkedLibraryAsync(GameLibraryPage page, int version)
+    private async Task ReleaseParkedLibraryAsync(GameLibraryPage page, int version, int delayMs = 15000)
     {
-        await Task.Delay(15000);
+        await Task.Delay(delayMs);
         if (_exiting || _inGameLibrary || version != _parkedLibraryVersion) return;
         if (ReferenceEquals(GameLibraryFrame.Content, page)) GameLibraryFrame.Content = null;
     }

@@ -32,6 +32,7 @@ public sealed partial class GameLibraryPage : Page
 
     private List<GameLibraryEntry> _games = [];
     private string? _lastVisibleLibrarySignature;
+    private bool _libraryGridDirty = true;
     private GameLibraryEntry? _game;
     private Guid? _selectedId;
     private bool _favoritesOnly;
@@ -66,6 +67,12 @@ public sealed partial class GameLibraryPage : Page
     private CancellationTokenSource? _mediaCts;
     private bool _hasPendingSummon;
     private nint _pendingSummonForeground;
+    private MainWindow.BigScreenLibrarySummon? _pendingBigScreenSummon;
+    private nint _lastSummonForeground;
+    private bool _hideOverviewCard;
+    private bool _hideOnlineCards;
+    private static bool IsBigScreenMode =>
+        SettingsService.Current.XboxBigScreenMode || App.Main?.IsInXboxBigScreen == true;
     private string _statusMessage = "";
     private bool _statusToastActive;
     private bool _statusIsWarning;
@@ -103,6 +110,7 @@ public sealed partial class GameLibraryPage : Page
     internal void SuspendForDeferredRelease()
     {
         ++_summonLookup;
+        ++_detailBuildSeq;
         _deferSummonWork = false;
         _deferredBackgroundLookup = null;
         _spotlightDebounceTimer?.Stop();
@@ -111,19 +119,47 @@ public sealed partial class GameLibraryPage : Page
         _activePerformanceControl?.SetActive(false);
     }
 
-    internal void PrepareForSummon(nint foregroundWindow, bool deferHeavyWork = false)
+    /// <summary>收起卡包后短时挂起复用：停止后台轮询/视频与异步拉取，保留已构建的卡片视觉树，再次呼出同一游戏可秒开。</summary>
+    internal void SuspendForParkedReuse()
+    {
+        ++_summonLookup;
+        ++_detailBuildSeq;
+        _deferSummonWork = false;
+        _deferredBackgroundLookup = null;
+        _spotlightDebounceTimer?.Stop();
+        StopSpotlightVideo();
+        StopDetailRunStateMonitor();
+        CancelNewsFetch();
+        CancelAchievementsFetch();
+        CancelMediaFetch();
+        CancelSaveListFetch();
+        _activePerformanceControl?.SetActive(false);
+    }
+
+    internal void PrepareForSummon(
+        nint foregroundWindow,
+        bool deferHeavyWork = false,
+        MainWindow.BigScreenLibrarySummon? bigScreenTarget = null)
     {
         _deferSummonWork = deferHeavyWork;
         _deferredBackgroundLookup = null;
+        if (bigScreenTarget.HasValue || IsBigScreenMode)
+        {
+            // 全屏模式下彻底隐藏侧边栏游戏库，避免首次导航或切换瞬间露底。
+            LibraryView.Visibility = Visibility.Collapsed;
+            LibraryView.IsHitTestVisible = false;
+            LibraryNavigation.Visibility = Visibility.Collapsed;
+        }
         if (!IsLoaded)
         {
             _hasPendingSummon = true;
             _pendingSummonForeground = foregroundWindow;
+            _pendingBigScreenSummon = bigScreenTarget;
             return;
         }
         if (_dialog is not null) return;
-        Reload();
-        TryOpenRunningGameForSummon(foregroundWindow);
+        Reload(refreshGrid: false);
+        TryOpenRunningGameForSummon(foregroundWindow, bigScreenTarget);
     }
 
     internal void CompleteSummonWork()
@@ -138,43 +174,90 @@ public sealed partial class GameLibraryPage : Page
         }
         if (_game is null && _spotlightGame is { } target)
             UpdateSpotlight(target, scheduleVideo: true);
+        else if (_game is not null)
+            ScheduleWarmRemainingDetailSections(_detailBuildSeq);
     }
 
-    private bool TryOpenRunningGameForSummon(nint foregroundWindow)
+    private bool TryOpenRunningGameForSummon(
+        nint foregroundWindow,
+        MainWindow.BigScreenLibrarySummon? bigScreenTarget = null)
     {
         var version = ++_summonLookup;
+        _lastSummonForeground = foregroundWindow;
+        if (bigScreenTarget is { } target)
+        {
+            var game = _games.Find(g => g.Id == target.GameId);
+            if (game is null)
+            {
+                App.Main?.DismissGameLibrary(this);
+                return false;
+            }
+            var nextHideOnline = ResolveHideOnlineCards(game, foregroundWindow, target.AssumedRunning);
+            var modeChanged = _hideOverviewCard != target.HideOverviewCard || _hideOnlineCards != nextHideOnline;
+            _hideOverviewCard = target.HideOverviewCard;
+            _hideOnlineCards = nextHideOnline;
+            if (_game?.Id == game.Id && !modeChanged)
+            {
+                if (SyncDetailSections()) RefreshDetailContent();
+                if (target.AssumedRunning)
+                {
+                    ApplyHeroRunningState(game, running: true);
+                    StartDetailRunStateMonitor(game);
+                }
+                else
+                {
+                    ApplyHeroRunningState(game, running: false);
+                }
+                if (CurrentDetailCardId == GameLibraryCardIds.Performance)
+                    _activePerformanceControl?.SetActive(true);
+                if (_detailCursor is null && !_detailCursorOnNavBar) FocusDetailContent();
+                return true;
+            }
+            OpenGame(game, animate: false, assumedRunning: target.AssumedRunning);
+            return true;
+        }
+
+        // 非全屏模式：按用户配置显示完整卡包（含详情卡片）
+        var overviewReset = _hideOverviewCard;
+        _hideOverviewCard = false;
+
         var running = ForegroundWatcherService.AutomaticPause?.GameId is { } pausedId
             ? _games.Find(game => game.Id == pausedId)
             : LaunchService.MatchUniqueLibraryGame(_games, foregroundWindow);
         if (running is null)
         {
-            // 全屏模式下没有匹配到前台游戏时，沿用大屏当前选中的游戏。
-            if (SettingsService.Current.XboxBigScreenMode
-                && App.Main?.XboxBigScreenSelectedGameId is { } selectedBigScreenId
-                && _games.Find(game => game.Id == selectedBigScreenId) is { } selectedBigScreenGame)
+            // 全屏模式下彻底隐藏侧边栏游戏库：无有效目标时直接收起，不回退列表页。
+            if (IsBigScreenMode)
             {
-                if (_game?.Id == selectedBigScreenGame.Id)
-                {
-                    SyncDetailSections();
-                    if (_detailCursor is null && !_detailCursorOnNavBar) FocusDetailContent();
-                    return true;
-                }
-                OpenGame(selectedBigScreenGame, animate: false, assumedRunning: false);
-                return true;
+                App.Main?.DismissGameLibrary(this);
+                return false;
             }
             // 未进入游戏时呼出卡包默认回到主页；若停留在已退出游戏的详情页上，直接切回主页。
             if (_game is not null && !IsDetailGameRunning(_game))
                 ResetDetailToLibraryHome();
+            else if (_game is not null)
+            {
+                var nextHideOnline = ResolveHideOnlineCards(_game, 0, assumedRunning: false);
+                var onlineChanged = _hideOnlineCards != nextHideOnline;
+                _hideOnlineCards = nextHideOnline;
+                if (overviewReset || onlineChanged || SyncDetailSections())
+                    RefreshDetailContent();
+            }
             // 枚举全部窗口和进程不可阻塞侧边栏首帧；滑入动画期间延后到落地后执行。
             if (_game is null)
             {
+                EnsureLibraryGridRefreshed();
                 if (_deferSummonWork) _deferredBackgroundLookup = (version, foregroundWindow);
                 else _ = FindBackgroundGameAsync(_games.ToArray(), foregroundWindow, version);
             }
             return false;
         }
-        if (_game?.Id == running.Id)
+        var runningHideOnline = ResolveHideOnlineCards(running, foregroundWindow, assumedRunning: true);
+        var runningOnlineChanged = _hideOnlineCards != runningHideOnline;
+        _hideOnlineCards = runningHideOnline;
+        if (_game?.Id == running.Id && !overviewReset && !runningOnlineChanged)
         {
+            if (SyncDetailSections()) RefreshDetailContent();
             ApplyHeroRunningState(running, running: true);
             StartDetailRunStateMonitor(running);
             if (CurrentDetailCardId == GameLibraryCardIds.Performance)
@@ -214,16 +297,29 @@ public sealed partial class GameLibraryPage : Page
         GameLibrarySessions.PlaytimeUpdated += OnGamePlaytimeUpdated;
         GameLibrarySessions.SaveBackupsChanged -= OnGameSaveBackupsChanged;
         GameLibrarySessions.SaveBackupsChanged += OnGameSaveBackupsChanged;
-        Reload();
-        GameLibraryScraper.Enqueue(_games, () => DispatcherQueue.TryEnqueue(OnScrapeUpdated));
-        ApplyThemeVisuals(SettingsService.Current.TileTheme);
         if (_hasPendingSummon)
         {
             _hasPendingSummon = false;
             var fg = _pendingSummonForeground;
             _pendingSummonForeground = 0;
-            if (_dialog is null && TryOpenRunningGameForSummon(fg))
+            var bigScreenTarget = _pendingBigScreenSummon;
+            _pendingBigScreenSummon = null;
+            // 直接呼出到具体游戏或全屏模式时跳过看不见的侧边栏 GameGrid 列表构建与封面解码，大幅加速首次呼出。
+            Reload(refreshGrid: false);
+            ApplyThemeVisuals(SettingsService.Current.TileTheme);
+            if (_dialog is null && TryOpenRunningGameForSummon(fg, bigScreenTarget))
+            {
+                GameLibraryScraper.Enqueue(_games, () => DispatcherQueue.TryEnqueue(OnScrapeUpdated));
                 return;
+            }
+            EnsureLibraryGridRefreshed();
+            GameLibraryScraper.Enqueue(_games, () => DispatcherQueue.TryEnqueue(OnScrapeUpdated));
+        }
+        else
+        {
+            Reload(refreshGrid: !IsBigScreenMode);
+            GameLibraryScraper.Enqueue(_games, () => DispatcherQueue.TryEnqueue(OnScrapeUpdated));
+            ApplyThemeVisuals(SettingsService.Current.TileTheme);
         }
         if (_game is { } openGame) StartDetailRunStateMonitor(openGame);
         FocusLibrary();
@@ -410,7 +506,7 @@ public sealed partial class GameLibraryPage : Page
         }
     }
 
-    private void Reload()
+    private void Reload(bool refreshGrid = true)
     {
         try
         {
@@ -421,14 +517,25 @@ public sealed partial class GameLibraryPage : Page
                 _externalLibraryChanged?.Invoke();
                 return;
             }
-            RefreshLibrary();
+            if (refreshGrid && !IsBigScreenMode)
+                RefreshLibrary();
+            else
+                _libraryGridDirty = true;
         }
         catch (Exception error) { SetStatus($"无法读取仓库。{error.Message}"); }
+    }
+
+    private void EnsureLibraryGridRefreshed()
+    {
+        if (IsBigScreenMode) return;
+        if (_libraryGridDirty || GameGrid.ItemsSource is null)
+            RefreshLibrary();
     }
 
     private void RefreshLibrary()
     {
         if (GameGrid is null || SearchBox is null) return;
+        _libraryGridDirty = false;
         UpdateTabCounts();
         var selected = (GameGrid.SelectedItem as GameLibraryEntry)?.Id ?? _selectedId;
         var query = SearchBarHost.Visibility == Visibility.Visible ? SearchBox.Text.Trim() : "";
@@ -671,28 +778,59 @@ public sealed partial class GameLibraryPage : Page
             OpenGame(target, animate: false);
     }
 
+    private static bool ResolveHideOnlineCards(GameLibraryEntry game, nint foregroundWindow, bool assumedRunning)
+    {
+        if (GameLibrarySessions.IsObservedOnline(game.Id))
+            return true;
+
+        var runningPid = 0;
+        if (ForegroundWatcherService.AutomaticPause is { } paused && paused.GameId == game.Id && paused.Pid > 4)
+        {
+            runningPid = paused.Pid;
+        }
+        else if (assumedRunning && foregroundWindow != 0)
+        {
+            _ = GetWindowThreadProcessId(foregroundWindow, out var pid);
+            if (pid > 4 && pid != Environment.ProcessId)
+                runningPid = (int)pid;
+        }
+
+        return OnlineGameDetector.DetectForCardPack(
+            runningPid,
+            game.GameExecutable ?? game.Executable ?? game.Target,
+            game.DisplayName,
+            game.MatchName,
+            game.InstallDirectory,
+            game.Metadata?.Genre).IsOnline;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(nint hWnd, out uint lpdwProcessId);
+
     private void OpenGame(GameLibraryEntry game, bool animate = true, bool assumedRunning = false)
     {
         StopSpotlightVideo();
         _restoreDetailNavAfterToast = false;
         _selectedId = game.Id;
-        GameGrid.SelectedItem = game;
+        if (GameGrid.ItemsSource is not null) GameGrid.SelectedItem = game;
         _game = game;
+        _hideOnlineCards = ResolveHideOnlineCards(game, assumedRunning ? _lastSummonForeground : 0, assumedRunning);
         ResetSaveViewState();
         ResetTrainerViewState();
         ResetOptiViewState();
         ResetDisplayViewState();
         ResetGamepadMapViewState();
         SyncDetailSections();
-        var rememberedIdx = LastDetailCardByGame.TryGetValue(game.Id, out var savedCardId)
-            ? FindDetailSectionIndex(savedCardId)
-            : -1;
+        var savedCardId = LastDetailCardByGame.TryGetValue(game.Id, out var rememberedCard) ? rememberedCard : null;
+        var rememberedIdx = savedCardId is not null ? FindDetailSectionIndex(savedCardId) : -1;
         _detailSection = rememberedIdx >= 0 ? rememberedIdx : 0;
-        if (!string.IsNullOrEmpty(CurrentDetailCardId))
+        if (!string.IsNullOrEmpty(CurrentDetailCardId)
+            && !(_hideOverviewCard && string.Equals(savedCardId, GameLibraryCardIds.Overview, StringComparison.OrdinalIgnoreCase))
+            && !(_hideOnlineCards && (string.Equals(savedCardId, GameLibraryCardIds.Save, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(savedCardId, GameLibraryCardIds.Trainer, StringComparison.OrdinalIgnoreCase))))
             LastDetailCardByGame[game.Id] = CurrentDetailCardId;
         RefreshDetailContent();
-        if (assumedRunning) ApplyHeroRunningState(game, running: true);
-        else UpdateDetailBackHint();
+        ApplyHeroRunningState(game, running: assumedRunning);
         if (animate)
         {
             SetDetailNavExpanded(false, animate: false);
@@ -3551,12 +3689,14 @@ public sealed partial class GameLibraryPage : Page
             else App.Main?.DismissGameLibrary(this, controllerBack);
             return;
         }
-        if (dismissWhileGameRunning && (IsDetailGameRunning(_game) || SettingsService.Current.XboxBigScreenMode))
+        if (IsBigScreenMode || (dismissWhileGameRunning && IsDetailGameRunning(_game)))
         {
             App.Main?.DismissGameLibrary(this, controllerBack);
             return;
         }
         _game = null;
+        _hideOnlineCards = false;
+        EnsureLibraryGridRefreshed();
         UpdateLibraryStatusVisibility();
         BeginCloseDetailContent();
         AnimateExitDetailView(FinalizeClearDetailContent);
@@ -3567,10 +3707,17 @@ public sealed partial class GameLibraryPage : Page
     private void ResetDetailToLibraryHome()
     {
         if (_game is null) return;
+        if (IsBigScreenMode)
+        {
+            App.Main?.DismissGameLibrary(this);
+            return;
+        }
         if (_saveSettingsOpen) CloseSaveSettings();
         if (_optiSettingsOpen) CloseOptiSettings();
         if (_gamepadMapEditorOpen) CloseGamepadMapEditor();
         _game = null;
+        _hideOnlineCards = false;
+        EnsureLibraryGridRefreshed();
         ClearDetailContent();
         GameView.Visibility = Visibility.Collapsed;
         GameView.IsHitTestVisible = false;

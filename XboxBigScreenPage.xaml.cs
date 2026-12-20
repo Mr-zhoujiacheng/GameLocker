@@ -28,7 +28,7 @@ namespace GameLocker;
 /// - 全出血动态游戏壁纸 + 预告视频背景；
 /// - 上方一排横向游戏封面卡片；
 /// - 下方专注呈现选中游戏的完整详情页面（简介、奖杯成就、最新资讯、游戏截图）；
-/// - 大屏主页在前台时不呼出游戏卡包，切到游戏或其他窗口后可正常呼出；
+/// - 大屏主页选中具体游戏时，呼出卡包按当前选中游戏显示并隐藏「详情」卡片；选中「全部游戏」时禁止呼出；切到游戏中后正常按游戏呼出完整卡包；
 /// - 右侧由原生软件主页（MainPage）固定靠右停靠滑出，不改变样式也不叠额外控件。
 /// </summary>
 public sealed partial class XboxBigScreenPage : Page
@@ -49,6 +49,12 @@ public sealed partial class XboxBigScreenPage : Page
     private static readonly SolidColorBrush PureWhiteBrush = new(Color.FromArgb(0xFF, 0xF8, 0xFA, 0xFF));
     private static readonly SolidColorBrush HeartPinkBrush = new(Color.FromArgb(0xFF, 0xFF, 0x5C, 0x77));
     private static readonly SolidColorBrush RunningGreenBrush = new(Color.FromArgb(0xFF, 0x4C, 0xD9, 0x9A));
+    private static readonly SolidColorBrush CloudUploadingBrush = new(Color.FromArgb(0xFF, 0x60, 0xC8, 0xFF));
+    private static readonly SolidColorBrush CloudFailedBrush = new(Color.FromArgb(0xFF, 0xFF, 0x6B, 0x6B));
+    private static readonly SolidColorBrush CloudWarnBrush = new(Color.FromArgb(0xFF, 0xFF, 0xB3, 0x47));
+    private static readonly SolidColorBrush CloudIdleBrush = new(Color.FromArgb(0xB8, 0xDC, 0xE8, 0xF8));
+    private static readonly SolidColorBrush CloudUploadingBorderBrush = new(Color.FromArgb(0x66, 0x60, 0xC8, 0xFF));
+    private static readonly SolidColorBrush CloudFailedBorderBrush = new(Color.FromArgb(0x66, 0xFF, 0x6B, 0x6B));
     private static readonly SolidColorBrush ClearBrush = new(Microsoft.UI.Colors.Transparent);
 
     // 原生 PS5 标志性正方形大圆角封面比例：固定 140×140 画布，未选中 GPU 缩放到 100×100，切换零触发布局重排
@@ -127,6 +133,9 @@ public sealed partial class XboxBigScreenPage : Page
     private int _runningScanBusy;
     private Storyboard? _detailTransitionStoryboard;
     private Storyboard? _expandStoryboard;
+    private Storyboard? _cloudPulseStoryboard;
+    private Brush _cloudIdleBorderBrush = SecondaryPillIdleBorder;
+    private bool _cloudManualSyncBusy;
     private bool _detailExpanded;
     private bool _launching;
     private bool _closingGame;
@@ -137,9 +146,10 @@ public sealed partial class XboxBigScreenPage : Page
     private string? _headerInstallSizeLabel;
 
     private CancellationTokenSource? _overviewLoadCts;
+    private int _storeChangeQueued;
 
     internal bool HasOpenDialog => LibraryDialogHost.HasOpenDialog;
-    internal Guid? SelectedGameId => SelectedGame?.Id ?? _selectedGameId;
+    internal Guid? SelectedGameId => _allGamesOpen ? null : SelectedGame?.Id;
     internal Window? HostWindow { get; set; }
     internal Action? HostOpenSettings { get; set; }
     internal Action? HostHide { get; set; }
@@ -262,6 +272,12 @@ public sealed partial class XboxBigScreenPage : Page
     {
         GameLibrarySessions.PlaytimeUpdated -= OnGamePlaytimeUpdated;
         GameLibrarySessions.PlaytimeUpdated += OnGamePlaytimeUpdated;
+        GameLibraryStore.Changed -= OnLibraryStoreChanged;
+        GameLibraryStore.Changed += OnLibraryStoreChanged;
+        GameSaveSyncTracker.StateChanged -= OnSaveSyncStateChanged;
+        GameSaveSyncTracker.StateChanged += OnSaveSyncStateChanged;
+        SettingsService.Changed -= OnSettingsChangedForCloudSave;
+        SettingsService.Changed += OnSettingsChangedForCloudSave;
 
         SetDetailExpanded(false, animate: false);
         AttachHostActivity();
@@ -347,6 +363,11 @@ public sealed partial class XboxBigScreenPage : Page
 
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
     {
+        GameLibrarySessions.PlaytimeUpdated -= OnGamePlaytimeUpdated;
+        GameLibraryStore.Changed -= OnLibraryStoreChanged;
+        GameSaveSyncTracker.StateChanged -= OnSaveSyncStateChanged;
+        SettingsService.Changed -= OnSettingsChangedForCloudSave;
+        StopCloudPulseAnimation();
         DetachHostActivity();
     }
 
@@ -357,6 +378,7 @@ public sealed partial class XboxBigScreenPage : Page
             slot.HaloStoryboard?.Stop();
             slot.HaloStoryboard = null;
         }
+        StopCloudPulseAnimation();
     }
 
     internal void SetGamepadConnected(bool connected)
@@ -381,8 +403,13 @@ public sealed partial class XboxBigScreenPage : Page
         }
         else
         {
-            if (SelectedGame is { } game && (_pendingDetailGame is not null || _overviewLoadCts == null))
-                RenderBottomDetailOverview(game);
+            if (SelectedGame is { } game)
+            {
+                UpdateCloudSaveStatusIndicator(game);
+                RebuildDetailActionButtonsList();
+                if (_pendingDetailGame is not null || _overviewLoadCts == null)
+                    RenderBottomDetailOverview(game);
+            }
             UpdateFocusVisuals();
             ResumeAmbientVideo();
         }
@@ -502,12 +529,27 @@ public sealed partial class XboxBigScreenPage : Page
         TriggerRunningStateScanAsync();
     }
 
+    private void OnLibraryStoreChanged()
+    {
+        if (Interlocked.Exchange(ref _storeChangeQueued, 1) != 0) return;
+        if (!_uiQueue.TryEnqueue(() =>
+        {
+            Interlocked.Exchange(ref _storeChangeQueued, 0);
+            OnScrapeUpdated();
+        }))
+        {
+            Interlocked.Exchange(ref _storeChangeQueued, 0);
+        }
+    }
+
     private void OnScrapeUpdated()
     {
         if (!IsLoaded || !_pageActive) return;
         var prevGame = SelectedGame;
         var prevHero = prevGame?.HeroPath;
         var prevCover = prevGame?.CoverPath;
+        var prevDesc = prevGame?.Description;
+        var prevMeta = prevGame?.Metadata;
         try
         {
             var games = GameLibraryStore.Load();
@@ -520,7 +562,9 @@ public sealed partial class XboxBigScreenPage : Page
         // 普通封面行已在 RebuildVisibleListAndStrip 中刷新过详情。
         if (!_allGamesOpen && _libraryDetailGame is { } cur && cur.Id == prevGame?.Id
             && (!string.Equals(prevHero, cur.HeroPath, StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(prevCover, cur.CoverPath, StringComparison.OrdinalIgnoreCase)))
+                || !string.Equals(prevCover, cur.CoverPath, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(prevDesc, cur.Description, StringComparison.Ordinal)
+                || !Equals(prevMeta, cur.Metadata)))
         {
             UpdateBackdropForGame(cur, scheduleVideo: false);
             RenderBottomDetailOverview(cur);
@@ -604,11 +648,18 @@ public sealed partial class XboxBigScreenPage : Page
             {
                 var statsChanged = refreshed.LocalPlaytimeSeconds != activeDetail.LocalPlaytimeSeconds
                     || refreshed.LaunchCount != activeDetail.LaunchCount
-                    || refreshed.LastLaunched != activeDetail.LastLaunched;
+                    || refreshed.LastLaunched != activeDetail.LastLaunched
+                    || !Equals(refreshed.Metadata, activeDetail.Metadata)
+                    || !string.Equals(refreshed.Description, activeDetail.Description, StringComparison.Ordinal)
+                    || !string.Equals(refreshed.HeroPath, activeDetail.HeroPath, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(refreshed.CoverPath, activeDetail.CoverPath, StringComparison.OrdinalIgnoreCase);
                 _libraryDetailGame = refreshed;
                 UpdateGameDetailHeader(refreshed);
                 if (statsChanged)
+                {
+                    UpdateBackdropForGame(refreshed, scheduleVideo: false);
                     RenderBottomDetailOverview(refreshed);
+                }
             }
             else
             {
@@ -1335,6 +1386,7 @@ public sealed partial class XboxBigScreenPage : Page
         FavoriteActionIcon.Foreground = game.Favorite ? HeartPinkBrush : PureWhiteBrush;
         FavoriteActionLabel.Text = game.Favorite ? "已喜欢" : "喜欢";
 
+        UpdateCloudSaveStatusIndicator(game);
         ApplyCachedRunningState();
         RebuildDetailActionButtonsList();
     }
@@ -1480,6 +1532,7 @@ public sealed partial class XboxBigScreenPage : Page
         if (StopGameButton.Visibility == Visibility.Visible) _detailActionButtons.Add(StopGameButton);
         _detailActionButtons.Add(FavoriteActionButton);
         _detailActionButtons.Add(GameSettingsActionButton);
+        if (CloudSaveStatusButton.Visibility == Visibility.Visible) _detailActionButtons.Add(CloudSaveStatusButton);
         _detailActionFocusIndex = Math.Clamp(_detailActionFocusIndex, 0, Math.Max(0, _detailActionButtons.Count - 1));
     }
 
@@ -1565,9 +1618,13 @@ public sealed partial class XboxBigScreenPage : Page
             var id = game.Id;
             GameLibraryScraper.EnqueueHero(game, () => _uiQueue.TryEnqueue(() =>
             {
-                if (!IsLoaded || !_pageActive || SelectedGame?.Id != id) return;
-                var latest = GameLibraryStore.Load().Find(g => g.Id == id);
-                if (latest?.HeroPath is not null) UpdateBackdropForGame(latest, scheduleVideo: false, animateTransition: true);
+                if (!IsLoaded || !_pageActive) return;
+                OnScrapeUpdated();
+                if (SelectedGame?.Id == id)
+                {
+                    var latest = GameLibraryStore.Load().Find(g => g.Id == id);
+                    if (latest?.HeroPath is not null) UpdateBackdropForGame(latest, scheduleVideo: false, animateTransition: true);
+                }
             }));
         }
 
@@ -2138,9 +2195,12 @@ public sealed partial class XboxBigScreenPage : Page
             var btn = _detailActionButtons[i];
             var focused = _focusZone == FocusZone.DetailActions && i == _detailActionFocusIndex;
             var isPrimary = ReferenceEquals(btn, PlayPrimaryButton);
+            var idleBorder = isPrimary
+                ? ClearBrush
+                : (ReferenceEquals(btn, CloudSaveStatusButton) ? _cloudIdleBorderBrush : SecondaryPillIdleBorder);
             btn.BorderBrush = focused
                 ? (isPrimary ? GetThemeAccentBrush() : FocusRingBrush)
-                : (isPrimary ? ClearBrush : SecondaryPillIdleBorder);
+                : idleBorder;
             btn.BorderThickness = new Thickness(focused ? 2.5 : (isPrimary ? 0 : 1));
         }
 
@@ -2204,6 +2264,7 @@ public sealed partial class XboxBigScreenPage : Page
         else if (ReferenceEquals(btn, StopGameButton)) _ = StopSelectedGameAsync();
         else if (ReferenceEquals(btn, FavoriteActionButton)) OnToggleFavoriteClicked(this, new RoutedEventArgs());
         else if (ReferenceEquals(btn, GameSettingsActionButton)) OnGameSettingsActionClicked(this, new RoutedEventArgs());
+        else if (ReferenceEquals(btn, CloudSaveStatusButton)) OnCloudSaveStatusClicked(this, new RoutedEventArgs());
     }
 
     // ---- 顶栏与基础操作事件 ----
@@ -2320,6 +2381,202 @@ public sealed partial class XboxBigScreenPage : Page
     {
         if (SelectedGame is not { } game) return;
         _ = OpenGameDetailSettingsAsync(game);
+    }
+
+    private void OnSaveSyncStateChanged(Guid gameId)
+    {
+        _uiQueue.TryEnqueue(() =>
+        {
+            if (!IsLoaded || SelectedGame is not { } game || game.Id != gameId) return;
+            UpdateCloudSaveStatusIndicator(game);
+            RebuildDetailActionButtonsList();
+            UpdateFocusVisuals();
+        });
+    }
+
+    private void OnSettingsChangedForCloudSave()
+    {
+        _uiQueue.TryEnqueue(() =>
+        {
+            if (!IsLoaded) return;
+            UpdateCloudSaveStatusIndicator(SelectedGame);
+            RebuildDetailActionButtonsList();
+            UpdateFocusVisuals();
+        });
+    }
+
+    private static bool IsOnlineGameForCloudSave(GameLibraryEntry game) =>
+        GameLibrarySessions.IsObservedOnline(game.Id)
+        || OnlineGameDetector.DetectForCardPack(
+            0,
+            game.GameExecutable ?? game.Executable ?? game.Target,
+            game.DisplayName,
+            game.MatchName,
+            game.InstallDirectory,
+            game.Metadata?.Genre).IsOnline;
+
+    private void UpdateCloudSaveStatusIndicator(GameLibraryEntry? game)
+    {
+        if (CloudSaveStatusButton is null) return;
+        if (game is null || !SettingsService.Current.GameLibraryAutoBackup || IsOnlineGameForCloudSave(game))
+        {
+            CloudSaveStatusButton.Visibility = Visibility.Collapsed;
+            _cloudIdleBorderBrush = SecondaryPillIdleBorder;
+            StopCloudPulseAnimation();
+            return;
+        }
+
+        CloudSaveStatusButton.Visibility = Visibility.Visible;
+        var info = GameSaveSyncTracker.GetState(game);
+        if (info.State == GameSaveSyncState.Idle)
+            GameSaveSyncTracker.EnqueueProbeIfIdle(game);
+
+        CloudSaveMainIcon.Glyph = info.IsCloud ? "\uE753" : "\uE74E";
+        var targetLabel = info.IsCloud ? $"云存档（{info.ProviderName ?? CloudBackupProvider.DisplayName}）" : "本地自动存档";
+        var timeSuffix = info.UpdatedAtUtc is { } utc ? $" · {FormatCloudSyncTime(utc)}" : "";
+
+        string tooltip;
+        switch (info.State)
+        {
+            case GameSaveSyncState.Pending:
+            case GameSaveSyncState.Uploading:
+                CloudSaveMainIcon.Foreground = CloudUploadingBrush;
+                CloudSaveBadgeHost.Visibility = Visibility.Visible;
+                CloudSaveBadgeIcon.Glyph = "\uE74A";
+                CloudSaveBadgeIcon.Foreground = CloudUploadingBrush;
+                _cloudIdleBorderBrush = CloudUploadingBorderBrush;
+                tooltip = $"{targetLabel} · {info.Detail ?? (info.IsCloud ? "上传中…" : "备份中…")}";
+                StartCloudPulseAnimation();
+                break;
+
+            case GameSaveSyncState.Synced:
+                StopCloudPulseAnimation();
+                CloudSaveMainIcon.Foreground = PureWhiteBrush;
+                CloudSaveBadgeHost.Visibility = Visibility.Visible;
+                CloudSaveBadgeIcon.Glyph = "\uE73E";
+                CloudSaveBadgeIcon.Foreground = RunningGreenBrush;
+                _cloudIdleBorderBrush = SecondaryPillIdleBorder;
+                tooltip = $"{targetLabel} · {(info.IsCloud ? "已上传" : "已备份")}{timeSuffix}";
+                break;
+
+            case GameSaveSyncState.Failed:
+                StopCloudPulseAnimation();
+                CloudSaveMainIcon.Foreground = CloudFailedBrush;
+                CloudSaveBadgeHost.Visibility = Visibility.Visible;
+                CloudSaveBadgeIcon.Glyph = "\uE711";
+                CloudSaveBadgeIcon.Foreground = CloudFailedBrush;
+                _cloudIdleBorderBrush = CloudFailedBorderBrush;
+                tooltip = $"{targetLabel} · {(info.IsCloud ? "上传失败" : "备份失败")}：{info.Detail ?? "请重试"}（按 A 或点击重试）";
+                break;
+
+            case GameSaveSyncState.NotSignedIn:
+                StopCloudPulseAnimation();
+                CloudSaveMainIcon.Foreground = CloudWarnBrush;
+                CloudSaveBadgeHost.Visibility = Visibility.Visible;
+                CloudSaveBadgeIcon.Glyph = "\uE7BA";
+                CloudSaveBadgeIcon.Foreground = CloudWarnBrush;
+                _cloudIdleBorderBrush = SecondaryPillIdleBorder;
+                tooltip = $"{targetLabel} · 网盘未登录，请在卡包「存档」中扫码登录";
+                break;
+
+            default:
+                StopCloudPulseAnimation();
+                CloudSaveMainIcon.Foreground = CloudIdleBrush;
+                CloudSaveBadgeHost.Visibility = Visibility.Collapsed;
+                _cloudIdleBorderBrush = SecondaryPillIdleBorder;
+                tooltip = $"{targetLabel} · 自动存档已开启，尚未{(info.IsCloud ? "上传" : "备份")}（按 A 或点击立即备份）";
+                break;
+        }
+
+        AutomationProperties.SetName(CloudSaveStatusButton, tooltip);
+        ToolTipService.SetToolTip(CloudSaveStatusButton, tooltip);
+    }
+
+    private void StartCloudPulseAnimation()
+    {
+        if (!_pageActive || CloudSaveMainIcon is null) return;
+        if (_cloudPulseStoryboard is not null) return;
+        var pulse = new DoubleAnimation
+        {
+            From = 1.0,
+            To = 0.42,
+            Duration = new Duration(TimeSpan.FromMilliseconds(750)),
+            AutoReverse = true,
+            RepeatBehavior = RepeatBehavior.Forever,
+            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+        };
+        Storyboard.SetTarget(pulse, CloudSaveMainIcon);
+        Storyboard.SetTargetProperty(pulse, "Opacity");
+        var sb = new Storyboard();
+        sb.Children.Add(pulse);
+        _cloudPulseStoryboard = sb;
+        sb.Begin();
+    }
+
+    private void StopCloudPulseAnimation()
+    {
+        if (_cloudPulseStoryboard is not null)
+        {
+            _cloudPulseStoryboard.Stop();
+            _cloudPulseStoryboard = null;
+        }
+        if (CloudSaveMainIcon is not null)
+            CloudSaveMainIcon.Opacity = 1.0;
+    }
+
+    private static string FormatCloudSyncTime(DateTimeOffset utc)
+    {
+        var local = utc.ToLocalTime();
+        return local.Date == DateTime.Now.Date
+            ? local.ToString("HH:mm")
+            : local.ToString("MM/dd HH:mm");
+    }
+
+    private void OnCloudSaveStatusClicked(object sender, RoutedEventArgs e)
+    {
+        if (SelectedGame is not { } game) return;
+        var info = GameSaveSyncTracker.GetState(game);
+        switch (info.State)
+        {
+            case GameSaveSyncState.Pending:
+            case GameSaveSyncState.Uploading:
+                ShowToast($"{(info.IsCloud ? "云存档上传中" : "自动存档备份中")} · {info.Detail ?? "请稍候…"}");
+                return;
+            case GameSaveSyncState.NotSignedIn:
+                ShowToast($"自动存档已选云端模式，请先在卡包「存档」中登录{info.ProviderName ?? CloudBackupProvider.DisplayName}", isWarning: true);
+                return;
+            case GameSaveSyncState.Synced:
+            {
+                var time = info.UpdatedAtUtc is { } utc ? $" · {FormatCloudSyncTime(utc)}" : "";
+                ShowToast($"{(info.IsCloud ? "云存档已上传" : "自动存档已备份")} · {info.ProviderName ?? "本地"}{time}");
+                return;
+            }
+            case GameSaveSyncState.Failed:
+            case GameSaveSyncState.Idle:
+                _ = TriggerManualCloudSaveAsync(game);
+                return;
+        }
+    }
+
+    private async Task TriggerManualCloudSaveAsync(GameLibraryEntry game)
+    {
+        if (_cloudManualSyncBusy) return;
+        _cloudManualSyncBusy = true;
+        try
+        {
+            var isCloud = SettingsService.Current.GameLibraryBackupMode == BackupMode.Cloud;
+            ShowToast(isCloud ? $"正在上传「{game.DisplayName}」云存档…" : $"正在备份「{game.DisplayName}」存档…");
+            var result = await SaveBackupService.BackupLibraryGameAsync(game, isAuto: false);
+            ShowToast($"「{game.DisplayName}」{result.Summary}");
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"存档同步失败：{ex.Message}", isWarning: true);
+        }
+        finally
+        {
+            _cloudManualSyncBusy = false;
+        }
     }
 
     private async Task OpenGameDetailSettingsAsync(GameLibraryEntry game)

@@ -23,6 +23,9 @@ internal static class GameLibraryStore
     private static DateTime _cachedWriteUtc;
     private static long _cachedLength = -1;
 
+    /// <summary>游戏库落盘变更后触发（含后台刮削补齐简介/封面/壁纸），供大屏主页与游戏库页面实时同步。</summary>
+    internal static event Action? Changed;
+
     internal static List<GameLibraryEntry> Load()
     {
         lock (Gate)
@@ -129,13 +132,19 @@ internal static class GameLibraryStore
 
     private static T Change<T>(Func<List<GameLibraryEntry>, T> change)
     {
+        T result;
+        var written = false;
         lock (Gate)
         {
             var original = ConfigurationFile.Read(FilePath);
             var games = Read(original);
-            var result = change(games);
+            result = change(games);
             var updated = JsonSerializer.Serialize(new Library(1, games), Options);
-            if (original != updated) ConfigurationFile.Write(FilePath, updated, original);
+            if (original != updated)
+            {
+                ConfigurationFile.Write(FilePath, updated, original);
+                written = true;
+            }
             if (TryGetFileStamp(out var writeUtc, out var length))
             {
                 _cachedGames = new List<GameLibraryEntry>(games);
@@ -147,8 +156,13 @@ internal static class GameLibraryStore
                 _cachedGames = null;
                 _cachedLength = -1;
             }
-            return result;
         }
+        if (written)
+        {
+            try { Changed?.Invoke(); }
+            catch { }
+        }
+        return result;
     }
 
     internal static bool SameEntry(GameLibraryEntry a, GameLibraryEntry b) =>

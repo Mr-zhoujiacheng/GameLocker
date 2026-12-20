@@ -12,7 +12,7 @@ namespace GameLocker;
 /// </summary>
 public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
 {
-    /// <summary>可导航控件：4 张开关卡片 + 6 张大色卡</summary>
+    /// <summary>可导航控件：2 张开关卡片 + 6 张大色卡</summary>
     private Button[] _controls = [];
     /// <summary>开关卡片 → 对应开关（按 A / 点击时切换真正状态）</summary>
     private (Button row, ToggleSwitch toggle)[] _switchRows = [];
@@ -46,22 +46,18 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
 
         var s = SettingsService.Current;
         DrawerToggle.IsOn = s.DrawerEnabled;
-        UniformSmallToggle.IsOn = s.DrawerUniformSmall;
         AutoHideToggle.IsOn = s.DrawerAutoHide;
-        TransparentToggle.IsOn = s.DrawerTransparent;
         _colorHex = s.DrawerColor;
 
         _switchRows =
         [
             (DrawerRow, DrawerToggle),
-            (UniformSmallRow, UniformSmallToggle),
-            (AutoHideRow, AutoHideToggle),
-            (TransparentRow, TransparentToggle)
+            (AutoHideRow, AutoHideToggle)
         ];
 
         _controls =
         [
-            DrawerRow, UniformSmallRow, AutoHideRow, TransparentRow,
+            DrawerRow, AutoHideRow,
             DefaultColorCard, DarkGrayCard, BlackCard, BlueCard, PurpleCard, GreenCard
         ];
 
@@ -91,8 +87,10 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
         for (var i = 0; i < _switchRows.Length; i++)
         {
             var card = _switchRows[i].row;
+            var spanTwo = two && _switchRows.Length % 2 == 1 && i == _switchRows.Length - 1;
             Grid.SetRow(card, two ? i / 2 : i);
-            Grid.SetColumn(card, two ? i % 2 : 0);
+            Grid.SetColumn(card, two && !spanTwo ? i % 2 : 0);
+            Grid.SetColumnSpan(card, spanTwo ? 2 : 1);
         }
 
         var baseRow = two ? (_switchRows.Length + 1) / 2 : _switchRows.Length;
@@ -340,29 +338,11 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
         if (_ready && SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
     }
 
-    private void OnUniformSmallChanged(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
-    {
-        if (!_ready) return;
-        SettingsService.Update(s => s.DrawerUniformSmall = UniformSmallToggle.IsOn);
-        // 即时重排抽屉内层磁贴（若主页已创建）
-        App.Main?.ApplyDrawerSettings();
-        if (_ready && SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
-    }
-
     private void OnAutoHideChanged(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
     {
         if (!_ready) return;
         SettingsService.Update(s => s.DrawerAutoHide = AutoHideToggle.IsOn);
-        // 即时应用：打开立即收起抽屉（带动画），关闭恢复常驻显示
-        App.Main?.ApplyDrawerSettings();
-        if (_ready && SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
-    }
-
-    private void OnTransparentChanged(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
-    {
-        if (!_ready) return;
-        SettingsService.Update(s => s.DrawerTransparent = TransparentToggle.IsOn);
-        // 即时应用：重绘底部卡牌（关闭=不透明卡面，打开=之前的半透明卡面）
+        // 即时应用：隐藏或恢复主页底部极简拉手，并同步主页磁贴可用高度
         App.Main?.ApplyDrawerSettings();
         if (_ready && SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
     }

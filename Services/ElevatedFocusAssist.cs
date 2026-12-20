@@ -22,7 +22,10 @@ internal static class ElevatedFocusAssist
     private const int OffRequestSeq = 8;  // int: 主进程递增请求序号
     private const int OffAckSeq = 12;     // int: 助手完成序号
     private const int OffTargetHwnd = 16; // long: 目标窗口句柄（必须属于 parentPid）
-    private const int OffResult = 24;     // int: 1=已切到前台，0=未确认
+    private const int OffResult = 24;     // int: 1=执行成功，0=未确认
+    private const int OffAction = 28;     // int: 0=切前台，1=仅不激活置顶（监控条跨 UIPI 置顶）
+    private const int ActionForeground = 0;
+    private const int ActionTopmost = 1;
 
     private static string MapName(int pid) => $@"Local\GameLocker.FocusAssist.Mem.{pid}";
     private static string ReqName(int pid) => $@"Local\GameLocker.FocusAssist.Req.{pid}";
@@ -53,6 +56,7 @@ internal static class ElevatedFocusAssist
                 _clientView.Write(OffAckSeq, 0);
                 _clientView.Write(OffTargetHwnd, 0L);
                 _clientView.Write(OffResult, 0);
+                _clientView.Write(OffAction, ActionForeground);
                 _clientReq = new EventWaitHandle(false, EventResetMode.AutoReset, ReqName(pid));
                 _clientAck = new EventWaitHandle(false, EventResetMode.AutoReset, AckName(pid));
             }
@@ -89,7 +93,17 @@ internal static class ElevatedFocusAssist
     /// 主进程：若已有提权助手在线，请求其协助把 <paramref name="hwnd"/> 切到前台。
     /// 没有提权助手在线时立即返回 false（零等待）。
     /// </summary>
-    internal static bool TryAssistForeground(nint hwnd, int timeoutMs = 80)
+    internal static bool TryAssistForeground(nint hwnd, int timeoutMs = 80) =>
+        TryAssist(hwnd, ActionForeground, timeoutMs);
+
+    /// <summary>
+    /// 主进程：若已有提权助手在线，请求其以高完整性级别对父进程浮窗 <paramref name="hwnd"/> 执行不抢焦置顶。
+    /// 用于管理员权限运行的全屏游戏在前台时跨 UIPI 维持监控条可见。没有提权助手在线时立即返回 false。
+    /// </summary>
+    internal static bool TryAssistTopmost(nint hwnd, int timeoutMs = 40) =>
+        TryAssist(hwnd, ActionTopmost, timeoutMs);
+
+    private static bool TryAssist(nint hwnd, int action, int timeoutMs)
     {
         if (hwnd == 0) return false;
         MemoryMappedViewAccessor? view;
@@ -110,6 +124,7 @@ internal static class ElevatedFocusAssist
                 seq = ++_clientSeq;
                 ack.Reset();
                 view.Write(OffResult, 0);
+                view.Write(OffAction, action);
                 view.Write(OffTargetHwnd, hwnd.ToInt64());
                 Thread.MemoryBarrier();
                 view.Write(OffRequestSeq, seq);
@@ -223,10 +238,13 @@ internal static class ElevatedFocusAssist
                     if (seq == lastSeq) continue;
                     lastSeq = seq;
                     var hwnd = new nint(view.ReadInt64(OffTargetHwnd));
+                    var action = view.ReadInt32(OffAction);
                     var ok = false;
                     if (hwnd != 0 && IsOwnedByParent(hwnd, parentPid))
                     {
-                        ok = WindowFocusService.AssistForegroundFromHelper(hwnd, parentPid);
+                        ok = action == ActionTopmost
+                            ? WindowFocusService.AssistTopmostFromHelper(hwnd)
+                            : WindowFocusService.AssistForegroundFromHelper(hwnd, parentPid);
                     }
                     view.Write(OffResult, ok ? 1 : 0);
                     Thread.MemoryBarrier();

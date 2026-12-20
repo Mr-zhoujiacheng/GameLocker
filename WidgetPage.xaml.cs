@@ -236,6 +236,32 @@ public sealed partial class WidgetPage : Page
         WidgetKind.Keyboard, WidgetKind.LosslessScaling, WidgetKind.ScreenTranslate
     ];
 
+    /// <summary>每张小组件卡片常驻于名称下方的精简副标题（按 Tag 索引）。</summary>
+    private static readonly Dictionary<string, string> ShortDescByTag =
+        new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["music"] = "播放暂停与切歌，A 键控制播放",
+        ["photo"] = "轮播文件夹图片，R3 选择目录",
+        ["weather"] = "显示当地实时天气、温湿度与风力",
+        ["mapping"] = "按键映射为快捷宏，点按即触发",
+        ["trainer"] = "自动下载并启动当前游戏修改器",
+        ["backup"] = "一键备份游戏存档，Y 键快速恢复",
+        ["gamepadmap"] = "将手柄按键映射为键盘鼠标操作",
+        ["optiscaler"] = "检测游戏适配，一键注入或还原",
+        ["recyclebin"] = "A 打开回收站，Y 一键清空",
+        ["foreground"] = "监测前台应用，冻结或结束进程",
+        ["system"] = "音量亮度、网络蓝牙等快捷开关",
+        ["performance"] = "按硬件型号调节电源与性能调度",
+        ["downloadmode"] = "定时熄屏静音下载，留进度时钟",
+        ["monitor"] = "置顶显示帧率、功耗温度与内存",
+        ["filetransfer"] = "局域网跨设备快速互传文件",
+        ["lossless"] = "一键启动小黄鸭并触发窗口补帧",
+        ["keyboard"] = "贴边竖向软键盘，直输前台应用",
+        ["clash"] = "A 开关系统代理，Y 测速选节点",
+        ["wallpaper"] = "轮播精选壁纸，A 设为桌面锁屏",
+        ["screentranslate"] = "实时翻译当前窗口并显示字幕",
+    };
+
     /// <summary>从底栏开始按钮的"小组件"卡片进入：添加后只进底栏，不占启动器主页。</summary>
     public static bool PendingDockAdd;
     private readonly bool _dockAdd;
@@ -266,13 +292,7 @@ public sealed partial class WidgetPage : Page
             _formControls = visible.ToArray();
         }
 
-        // 状态条仅在添加操作需要反馈时显示。
-        SelDescText.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) =>
-        {
-            DescBar.Visibility = string.IsNullOrEmpty(SelDescText.Text) ? Visibility.Collapsed : Visibility.Visible;
-        });
-
-        // 每张卡片：包框并挂"可多个"角标（不再垫错位堆叠卡）
+        // 每张卡片：包框、内嵌极简副标题并挂"可多个"角标
         foreach (var c in _formControls.OfType<Button>())
             WrapStack(c);
 
@@ -306,6 +326,36 @@ public sealed partial class WidgetPage : Page
 
         var grid = new Grid();
 
+        if (content is StackPanel sp)
+        {
+            sp.Spacing = 7;
+            if (sp.Children.FirstOrDefault() is Viewbox vb)
+                vb.MaxHeight = 108;
+            if (sp.Children.Count >= 2 && sp.Children[1] is StackPanel titleRow)
+            {
+                foreach (var tb in titleRow.Children.OfType<TextBlock>())
+                {
+                    tb.FontSize = 14;
+                    tb.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+                }
+            }
+            if (b.Tag is string tag && ShortDescByTag.TryGetValue(tag, out var shortDesc))
+            {
+                sp.Children.Add(new TextBlock
+                {
+                    Text = shortDesc,
+                    FontSize = 10.5,
+                    LineHeight = 14.5,
+                    Foreground = LauncherPageTheme.MutedInk,
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxLines = 2,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    MinHeight = 29,
+                    Margin = new Thickness(0, -3, 0, 0)
+                });
+            }
+        }
+
         if (content is FrameworkElement fe) fe.VerticalAlignment = VerticalAlignment.Center;
         grid.Children.Add(new Border
         {
@@ -313,7 +363,7 @@ public sealed partial class WidgetPage : Page
             BorderBrush = LauncherPageTheme.Border,
             CornerRadius = b.CornerRadius,
             Background = fill,
-            Padding = new Thickness(10),
+            Padding = new Thickness(10, 10, 10, 9),
             Child = content
         });
 
@@ -376,7 +426,7 @@ public sealed partial class WidgetPage : Page
 
     /// <summary>卡片宽/高与间距：宽度取侧边栏下 3 列等宽时的值（约 142），窗口变宽就多排一列，卡片本身不变大</summary>
     private const double CardW = 142;
-    private const double CardH = 172;
+    private const double CardH = 192;
     private const double CardGap = 12;
 
     /// <summary>顶部留白：第一排选中上浮（-3）时，白框不会被 ScrollViewer 上缘裁掉</summary>
@@ -403,7 +453,7 @@ public sealed partial class WidgetPage : Page
             Canvas.SetTop(frame, y);
             bottom = Math.Max(bottom, y + CardH);
         }
-        // Canvas 需要显式尺寸，底部留白给最后一排的选中光晕。
+        // Canvas 需要显式尺寸，底部保留标准留白
         FormPanel.Width = avail;
         FormPanel.Height = bottom + CardEdgePad;
     }
@@ -704,8 +754,10 @@ public sealed partial class WidgetPage : Page
         }
         if (cursor is not null) _glow?.Show(cursor);
         else _glow?.Hide();
-        SelDescText.Text = "";
     }
+
+    private static void ShowStatusFeedback(string message)
+        => FloatingToastService.Show(message, warning: true);
 
     /// <summary>选中上浮：选中卡片 TranslateY 缓动到 -3，其余回落到 0</summary>
     private static void AnimateLift(UIElement c, double targetY)
@@ -764,7 +816,7 @@ public sealed partial class WidgetPage : Page
             // 底栏最多 5 个组件；入口处也会拦一次，这里兜底
             if (items.Count(x => x.Kind == LaunchKind.Widget && x.LauncherHidden && !x.DockHidden) >= 5)
             {
-                SelDescText.Text = "底栏最多 5 个组件，请先长按删除一个";
+                ShowStatusFeedback("底栏最多 5 个组件，请先长按删除一个");
                 return false;
             }
             it.LauncherHidden = true;
@@ -776,7 +828,7 @@ public sealed partial class WidgetPage : Page
             App.Main!.PendingDrawerInsert = null;   // 一次性请求，消费即清
             if (!DrawerService.TryInsert(items, req, it, out var error))
             {
-                SelDescText.Text = error ?? "抽屉放不下这个磁贴";
+                ShowStatusFeedback(error ?? "抽屉放不下这个磁贴");
                 return false;
             }
         }
@@ -803,7 +855,7 @@ public sealed partial class WidgetPage : Page
     private void AddMusicWidget()
     {
         var items = ConfigService.Load();
-        if (ExistsWidget(items, WidgetKind.Music)) { SelDescText.Text = "音乐控制器已在主页"; return; }
+        if (ExistsWidget(items, WidgetKind.Music)) { ShowStatusFeedback("音乐控制器已在主页"); return; }
         CommitWidget(items, new LaunchItem
         {
             Name = "音乐控制器",
@@ -818,7 +870,7 @@ public sealed partial class WidgetPage : Page
     private void AddPhotoWidget()
     {
         var items = ConfigService.Load();
-        if (ExistsWidget(items, WidgetKind.Photos)) { SelDescText.Text = "图片组已在主页"; return; }
+        if (ExistsWidget(items, WidgetKind.Photos)) { ShowStatusFeedback("图片组已在主页"); return; }
         CommitWidget(items, new LaunchItem
         {
             Name = "图片组",
@@ -834,7 +886,7 @@ public sealed partial class WidgetPage : Page
     private void AddWeatherWidget()
     {
         var items = ConfigService.Load();
-        if (ExistsWidget(items, WidgetKind.Weather)) { SelDescText.Text = "天气已在主页"; return; }
+        if (ExistsWidget(items, WidgetKind.Weather)) { ShowStatusFeedback("天气已在主页"); return; }
         if (!CommitWidget(items, new LaunchItem
         {
             Name = "天气",
@@ -868,7 +920,7 @@ public sealed partial class WidgetPage : Page
     private void AddTrainerWidget()
     {
         var items = ConfigService.Load();
-        if (ExistsWidget(items, WidgetKind.Trainer)) { SelDescText.Text = "修改器已在主页"; return; }
+        if (ExistsWidget(items, WidgetKind.Trainer)) { ShowStatusFeedback("修改器已在主页"); return; }
         CommitWidget(items, new LaunchItem
         {
             Name = "修改器",
@@ -885,7 +937,7 @@ public sealed partial class WidgetPage : Page
     private void AddBackupWidget()
     {
         var items = ConfigService.Load();
-        if (ExistsWidget(items, WidgetKind.Backup)) { SelDescText.Text = "游戏存档已在主页"; return; }
+        if (ExistsWidget(items, WidgetKind.Backup)) { ShowStatusFeedback("游戏存档已在主页"); return; }
         CommitWidget(items, new LaunchItem
         {
             Name = "游戏存档",
@@ -918,7 +970,7 @@ public sealed partial class WidgetPage : Page
     private void AddOptiScalerWidget()
     {
         var items = ConfigService.Load();
-        if (ExistsWidget(items, WidgetKind.OptiScaler)) { SelDescText.Text = "OptiScaler 已在主页"; return; }
+        if (ExistsWidget(items, WidgetKind.OptiScaler)) { ShowStatusFeedback("OptiScaler 已在主页"); return; }
         CommitWidget(items, new LaunchItem
         {
             Name = "OptiScaler",
@@ -935,7 +987,7 @@ public sealed partial class WidgetPage : Page
     private void AddRecycleBinWidget()
     {
         var items = ConfigService.Load();
-        if (ExistsWidget(items, WidgetKind.RecycleBin)) { SelDescText.Text = "回收站已在主页"; return; }
+        if (ExistsWidget(items, WidgetKind.RecycleBin)) { ShowStatusFeedback("回收站已在主页"); return; }
         CommitWidget(items, new LaunchItem
         {
             Name = "回收站",
@@ -952,7 +1004,7 @@ public sealed partial class WidgetPage : Page
     private void AddForegroundWidget()
     {
         var items = ConfigService.Load();
-        if (ExistsWidget(items, WidgetKind.Foreground)) { SelDescText.Text = "前台应用已在主页"; return; }
+        if (ExistsWidget(items, WidgetKind.Foreground)) { ShowStatusFeedback("前台应用已在主页"); return; }
         CommitWidget(items, new LaunchItem
         {
             Name = "前台应用",
@@ -969,7 +1021,7 @@ public sealed partial class WidgetPage : Page
     private void AddSystemWidget()
     {
         var items = ConfigService.Load();
-        if (ExistsWidget(items, WidgetKind.System)) { SelDescText.Text = "系统已在主页"; return; }
+        if (ExistsWidget(items, WidgetKind.System)) { ShowStatusFeedback("系统已在主页"); return; }
         CommitWidget(items, new LaunchItem
         {
             Name = "系统",
@@ -986,7 +1038,7 @@ public sealed partial class WidgetPage : Page
     private void AddPerformanceWidget()
     {
         var items = ConfigService.Load();
-        if (ExistsWidget(items, WidgetKind.Performance)) { SelDescText.Text = "性能控制已在主页"; return; }
+        if (ExistsWidget(items, WidgetKind.Performance)) { ShowStatusFeedback("性能控制已在主页"); return; }
         CommitWidget(items, new LaunchItem
         {
             Name = "性能控制",
@@ -1008,7 +1060,7 @@ public sealed partial class WidgetPage : Page
     private void AddMonitorWidget()
     {
         var items = ConfigService.Load();
-        if (ExistsWidget(items, WidgetKind.Monitor)) { SelDescText.Text = "性能监控已在主页"; return; }
+        if (ExistsWidget(items, WidgetKind.Monitor)) { ShowStatusFeedback("性能监控已在主页"); return; }
         CommitWidget(items, new LaunchItem
         {
             Name = "性能监控",
@@ -1024,7 +1076,7 @@ public sealed partial class WidgetPage : Page
     private void AddDownloadModeWidget()
     {
         var items = ConfigService.Load();
-        if (ExistsWidget(items, WidgetKind.DownloadMode)) { SelDescText.Text = "下载模式已在主页"; return; }
+        if (ExistsWidget(items, WidgetKind.DownloadMode)) { ShowStatusFeedback("下载模式已在主页"); return; }
         CommitWidget(items, new LaunchItem
         {
             Name = "下载模式",
@@ -1040,7 +1092,7 @@ public sealed partial class WidgetPage : Page
     private void AddFileTransferWidget()
     {
         var items = ConfigService.Load();
-        if (ExistsWidget(items, WidgetKind.FileTransfer)) { SelDescText.Text = "文件传输已在主页"; return; }
+        if (ExistsWidget(items, WidgetKind.FileTransfer)) { ShowStatusFeedback("文件传输已在主页"); return; }
         CommitWidget(items, new LaunchItem
         {
             Name = "文件传输",
@@ -1057,7 +1109,7 @@ public sealed partial class WidgetPage : Page
     private void AddLosslessWidget()
     {
         var items = ConfigService.Load();
-        if (ExistsWidget(items, WidgetKind.LosslessScaling)) { SelDescText.Text = "小黄鸭已在主页"; return; }
+        if (ExistsWidget(items, WidgetKind.LosslessScaling)) { ShowStatusFeedback("小黄鸭已在主页"); return; }
         CommitWidget(items, new LaunchItem
         {
             Name = "小黄鸭",
@@ -1073,7 +1125,7 @@ public sealed partial class WidgetPage : Page
     private void AddKeyboardWidget()
     {
         var items = ConfigService.Load();
-        if (ExistsWidget(items, WidgetKind.Keyboard)) { SelDescText.Text = "屏幕键盘已在主页"; return; }
+        if (ExistsWidget(items, WidgetKind.Keyboard)) { ShowStatusFeedback("屏幕键盘已在主页"); return; }
         CommitWidget(items, new LaunchItem
         {
             Name = "屏幕键盘",
@@ -1089,7 +1141,7 @@ public sealed partial class WidgetPage : Page
     private void AddClashWidget()
     {
         var items = ConfigService.Load();
-        if (ExistsWidget(items, WidgetKind.Clash)) { SelDescText.Text = "Clash 已在主页"; return; }
+        if (ExistsWidget(items, WidgetKind.Clash)) { ShowStatusFeedback("Clash 已在主页"); return; }
         CommitWidget(items, new LaunchItem
         {
             Name = "Clash",
@@ -1105,7 +1157,7 @@ public sealed partial class WidgetPage : Page
     private void AddWallpaperWidget()
     {
         var items = ConfigService.Load();
-        if (ExistsWidget(items, WidgetKind.Wallpaper)) { SelDescText.Text = "壁纸已在主页"; return; }
+        if (ExistsWidget(items, WidgetKind.Wallpaper)) { ShowStatusFeedback("壁纸已在主页"); return; }
         CommitWidget(items, new LaunchItem
         {
             Name = "壁纸",
@@ -1122,7 +1174,7 @@ public sealed partial class WidgetPage : Page
     private void AddScreenTranslateWidget()
     {
         var items = ConfigService.Load();
-        if (ExistsWidget(items, WidgetKind.ScreenTranslate)) { SelDescText.Text = "屏幕翻译已在主页"; return; }
+        if (ExistsWidget(items, WidgetKind.ScreenTranslate)) { ShowStatusFeedback("屏幕翻译已在主页"); return; }
         CommitWidget(items, new LaunchItem
         {
             Name = "屏幕翻译",

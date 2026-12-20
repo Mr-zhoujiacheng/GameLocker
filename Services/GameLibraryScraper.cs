@@ -80,23 +80,33 @@ internal static partial class GameLibraryScraper
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
                 var token = timeout.Token;
                 var appId = await ResolveSteamAppIdAsync(entry, token).ConfigureAwait(false);
+                string? hero = null;
+                string heroSource = "Steam";
+                string? heroExternalId = appId;
                 if (appId is not null)
+                    hero = await DownloadSteamHeroAsync(appId, details: null, token).ConfigureAwait(false);
+                if (hero is null && string.Equals(entry.Platform, "Epic", StringComparison.OrdinalIgnoreCase))
                 {
-                    var hero = await DownloadSteamHeroAsync(appId, details: null, token).ConfigureAwait(false);
+                    hero = await TryDownloadEpicHeroAsync(entry, token).ConfigureAwait(false);
                     if (hero is not null)
                     {
-                        downloaded = true;
-                        GameLibraryStore.Update(entry.Id, current =>
-                        {
-                            if (current.Target != entry.Target) return current;
-                            if (current.Metadata is { } meta)
-                                return current with { Metadata = meta with { Hero = hero } };
-                            return current with
-                            {
-                                Metadata = new("Steam", appId, current.Name, null, null, null, null, null, null, hero)
-                            };
-                        });
+                        heroSource = "Epic";
+                        heroExternalId = entry.PlatformId ?? entry.Name;
                     }
+                }
+                if (hero is not null)
+                {
+                    downloaded = true;
+                    GameLibraryStore.Update(entry.Id, current =>
+                    {
+                        if (current.Target != entry.Target) return current;
+                        if (current.Metadata is { } meta)
+                            return current with { Metadata = meta with { Hero = hero } };
+                        return current with
+                        {
+                            Metadata = new(heroSource, heroExternalId ?? current.Name, current.Name, null, null, null, null, null, null, hero)
+                        };
+                    });
                 }
             }
             catch (Exception error)
@@ -222,44 +232,43 @@ internal static partial class GameLibraryScraper
         try
         {
             var appId = await ResolveSteamAppIdAsync(entry, token).ConfigureAwait(false);
-            if (appId is null)
-            {
-                TrailerCache[entry.Id] = (null, now + 6 * 3600_000L);
-                GameLibraryMediaCache.UpdateState(entry.Id, s => { s.NoTrailer = true; s.TrailerTriedUtc = DateTimeOffset.UtcNow; });
-                return null;
-            }
-
-            var locale = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? "schinese" : "english";
-            using var doc = await GetJsonAsync(
-                $"https://store.steampowered.com/api/appdetails?appids={appId}&l={locale}&cc=US&filters=movies", token).ConfigureAwait(false);
-
             TrailerInfo? found = null;
-            if (doc.RootElement.TryGetProperty(appId, out var app)
-                && app.TryGetProperty("data", out var data)
-                && data.TryGetProperty("movies", out var movies)
-                && movies.ValueKind == JsonValueKind.Array)
+            if (appId is not null)
             {
-                JsonElement? bestMovie = null;
-                foreach (var m in movies.EnumerateArray())
+                var locale = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? "schinese" : "english";
+                using var doc = await GetJsonAsync(
+                    $"https://store.steampowered.com/api/appdetails?appids={appId}&l={locale}&cc=US&filters=movies", token).ConfigureAwait(false);
+
+                if (doc.RootElement.TryGetProperty(appId, out var app)
+                    && app.TryGetProperty("data", out var data)
+                    && data.TryGetProperty("movies", out var movies)
+                    && movies.ValueKind == JsonValueKind.Array)
                 {
-                    if (bestMovie is null) bestMovie = m;
-                    if (m.TryGetProperty("highlight", out var hl) && hl.ValueKind == JsonValueKind.True)
+                    JsonElement? bestMovie = null;
+                    foreach (var m in movies.EnumerateArray())
                     {
-                        bestMovie = m;
-                        break;
+                        if (bestMovie is null) bestMovie = m;
+                        if (m.TryGetProperty("highlight", out var hl) && hl.ValueKind == JsonValueKind.True)
+                        {
+                            bestMovie = m;
+                            break;
+                        }
                     }
-                }
-                if (bestMovie is { } movie)
-                {
-                    var url = ExtractSteamMovieUrl(movie);
-                    if (url is not null)
+                    if (bestMovie is { } movie)
                     {
-                        var thumb = NormalizeHttpsUrl(Text(movie, "thumbnail"));
-                        var title = Text(movie, "name");
-                        found = new TrailerInfo(url, thumb, title);
+                        var url = ExtractSteamMovieUrl(movie);
+                        if (url is not null)
+                        {
+                            var thumb = NormalizeHttpsUrl(Text(movie, "thumbnail"));
+                            var title = Text(movie, "name");
+                            found = new TrailerInfo(url, thumb, title);
+                        }
                     }
                 }
             }
+
+            if (found is null && string.Equals(entry.Platform, "Epic", StringComparison.OrdinalIgnoreCase))
+                found = TryGetEpicLocalTrailer(entry);
 
             TrailerCache[entry.Id] = (found, now + (found is not null ? 24 * 3600_000L : 6 * 3600_000L));
             if (found is not null)
@@ -267,6 +276,8 @@ internal static partial class GameLibraryScraper
                 GameLibraryMediaCache.UpdateState(entry.Id, s => { s.NoTrailer = false; s.TrailerTriedUtc = DateTimeOffset.UtcNow; });
                 try
                 {
+                    var trailerSource = appId is not null ? "Steam" : "Epic";
+                    var trailerExternalId = appId ?? entry.PlatformId ?? entry.Name;
                     GameLibraryStore.Update(entry.Id, current =>
                     {
                         if (current.Target != entry.Target) return current;
@@ -274,7 +285,7 @@ internal static partial class GameLibraryScraper
                             return current with { Metadata = meta with { TrailerUrl = found.Url } };
                         return current with
                         {
-                            Metadata = new("Steam", appId, current.Name, null, null, null, null, null, null, null, null, null, found.Url)
+                            Metadata = new(trailerSource, trailerExternalId, current.Name, null, null, null, null, null, null, null, null, null, found.Url)
                         };
                     });
                 }
@@ -405,6 +416,8 @@ internal static partial class GameLibraryScraper
                             }
                             catch (Exception error) when (error is HttpRequestException or JsonException or OperationCanceledException && !token.IsCancellationRequested) { }
                         }
+                        if (match is null && string.Equals(entry.Platform, "Epic", StringComparison.OrdinalIgnoreCase))
+                            match = TryBuildEpicLocalCandidate(entry);
                     }
                     if (match is not null) saved = await SaveAsync(entry, match, token, automatic: true).ConfigureAwait(false);
                 }
@@ -587,6 +600,16 @@ internal static partial class GameLibraryScraper
             {
                 cover = await DownloadSteamCoverAsync(result.Id, result.Image, token).ConfigureAwait(false);
                 hero = await DownloadSteamHeroAsync(result.Id, result, token).ConfigureAwait(false);
+                if (string.Equals(entry.Platform, "Epic", StringComparison.OrdinalIgnoreCase))
+                {
+                    cover ??= await TryDownloadEpicCoverAsync(entry, token).ConfigureAwait(false);
+                    hero ??= await TryDownloadEpicHeroAsync(entry, token).ConfigureAwait(false);
+                }
+            }
+            else if (result.Source == "Epic")
+            {
+                cover = await TryDownloadEpicCoverAsync(entry, token).ConfigureAwait(false);
+                hero = await TryDownloadEpicHeroAsync(entry, token).ConfigureAwait(false);
             }
             else if (result.ImageFile is { } image)
             {

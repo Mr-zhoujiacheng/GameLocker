@@ -239,6 +239,7 @@ public static class MonitorService
     internal static void ObserveGameForeground(nint window)
     {
         if (_exiting) return;
+        var rawForeground = window;
         var now = Environment.TickCount64;
         // 卡包取得焦点后仍跟踪原游戏。即使挂起，监听器也要收完暂停前尚未送达的批次。
         GetWindowThreadProcessId(window, out var owner);
@@ -267,12 +268,19 @@ public static class MonitorService
             DateTime.UtcNow.ToFileTimeUtc(), target?.Started ?? 0);
         if (Interlocked.Exchange(ref _historyPid, pid) != pid)
             DebugLog.Write($"[游戏状态] 帧率目标 pid={pid} 暂停={frozen} 助手={IsHelperRunning()}");
+        if (pid > 0 && !frozen)
+            GameLibrarySessions.WarmupOnlineDetection(pid, window, target?.Game);
+        else if (rawForeground != 0 && owner != Environment.ProcessId && owner > 4
+            && SettingsService.Current.PauseGameOnSummon
+            && (LaunchService.IsTrackedProcess((int)owner) || GameWindowDetector.IsGameForSystemBars(rawForeground, owner)))
+            GameLibrarySessions.WarmupOnlineDetection((int)owner, rawForeground);
         if (_shared is { } shared)
         {
             shared.PausedPid = frozen ? pid : 0;
             shared.GamePid = pid;
             shared.DrainFrames(GameFrameHistory.Shared);
         }
+        if (_overlay is not null) RefreshOverlayVisibility(rawForeground);
         if (pid == 0 && _panelEtw is null) return;
         if (pid > 0 && ((_panelEtw is { Available: true } panel && panel.Etw.TargetPid == pid && now - _lastPanelSample < 500) || _etw is { Available: true } ||
             (_shared is not null && IsHelperRunning()))) return;
@@ -835,18 +843,29 @@ public static class MonitorService
     }
 
     // 窗口滑出屏幕时未必收到 Deactivated，不能只看上一次激活事件。
-    private static bool RefreshOverlayVisibility()
+    private static bool RefreshOverlayVisibility(nint? foregroundHint = null)
     {
         var overlay = _overlay;
         if (overlay is null) return false;
         var launcher = App.Main is { IsShown: true, IsLauncherForeground: true };
+        var fg = foregroundHint is { } hinted && hinted != 0 ? hinted : GetForegroundWindow();
         var game = false;
-        if (!launcher && !overlay.AlwaysOn && FullscreenDetector.TryGet(out var hwnd, out _, out _)
-            && GetWindowThreadProcessId(hwnd, out var pid) != 0)
+        nint targetMonitorWindow = 0;
+
+        if (!launcher && fg != 0 && GameWindowDetector.IsUsableWindow(fg)
+            && GetWindowThreadProcessId(fg, out var pid) != 0 && pid != Environment.ProcessId)
         {
-            game = pid == Volatile.Read(ref _historyPid) || GameWindowDetector.IsFullscreenGame(hwnd, pid)
-                || GameWindowDetector.IsGameForSystemBars(hwnd, pid);
+            // 不再强制要求严格 ±2px 盖满整屏：缩放分辨率、黑边、无边框误差或正在追踪的游戏均视为游戏态
+            var tracked = pid == Volatile.Read(ref _historyPid) || LaunchService.IsTrackedProcess((int)pid);
+            var isGameBar = GameWindowDetector.IsGameForSystemBars(fg, pid);
+            var isFullscreenGame = FullscreenDetector.TryGet(out var fsHwnd, out _, out _)
+                && fsHwnd == fg
+                && GameWindowDetector.IsFullscreenGame(fg, pid);
+            game = tracked || isGameBar || isFullscreenGame;
+            if (game) targetMonitorWindow = fg;
         }
+
+        overlay.SetTargetMonitorWindow(targetMonitorWindow);
         overlay.SetForeground(launcher, game);
         return overlay.AlwaysOn || launcher || game;
     }

@@ -27,6 +27,7 @@ public static class SettingsService
     internal static bool IsRecovering => Volatile.Read(ref _useInMemorySettings);
 
     public static AppSettings Current { get; private set; } = Load();
+    internal static event Action? Changed;
 
     /// <summary>导入全量备份后重新从磁盘读取设置。</summary>
     internal static void ReloadFromDisk()
@@ -170,6 +171,7 @@ public static class SettingsService
 
     public static void Save(AppSettings settings)
     {
+        var saved = false;
         lock (Gate)
         {
             Current = settings;
@@ -194,6 +196,12 @@ public static class SettingsService
 
             ConfigurationFile.Write(FilePath, JsonSerializer.Serialize(settings, Options), original);
             SyncStartupRegistrations(settings);
+            saved = true;
+        }
+        if (saved)
+        {
+            try { Changed?.Invoke(); }
+            catch { }
         }
     }
 

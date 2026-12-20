@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Runtime.InteropServices;
@@ -63,7 +64,13 @@ internal static class OnlineGameDetector
         "path of exile", "流放之路", "diablo iv", "暗黑破坏神",
         "destiny 2", "命运2", "warframe", "星际战甲", "escape from tarkov", "逃离塔科夫",
         "pubg", "绝地求生", "fortnite", "堡垒之夜", "dead by daylight", "黎明杀机",
-        "sea of thieves", "盗贼之海", "lost ark", "命运方舟", "snowbreak", "尘白禁区"
+        "sea of thieves", "盗贼之海", "lost ark", "命运方舟", "snowbreak", "尘白禁区",
+        "rainbow six", "彩虹六号", "call of duty", "使命召唤", "battlefield", "战地",
+        "world of tanks", "坦克世界", "world of warships", "战舰世界",
+        "war thunder", "战争雷霆", "hearthstone", "炉石传说",
+        "counter-strike", "穿越火线", "地下城与勇士", "逆水寒", "剑网3",
+        "tower of fantasy", "幻塔", "少女前线2", "少前2", "rocket league", "火箭联盟",
+        "black desert", "黑色沙漠", "the elder scrolls online", "上古卷轴online"
     ];
 
     // 仅强在线/内核反作弊目录标记（发现即代表反作弊联网保护）
@@ -87,6 +94,42 @@ internal static class OnlineGameDetector
         "大型多人在线", "massively multiplayer", "mmorpg", "mmo", "网络游戏", "多人在线竞技", "moba"
     ];
 
+    private readonly record struct CachedDetection(DetectionResult Result, long ExpiresAtMs);
+    private static readonly ConcurrentDictionary<string, CachedDetection> DetectionCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, CachedDetection> StaticAntiCheatCache = new(StringComparer.OrdinalIgnoreCase);
+    private const long PositiveCacheTtlMs = 60_000;
+    private const long NegativeCacheTtlMs = 15_000;
+    private static int _lastWarmupPid;
+    private static long _lastWarmupAtMs;
+
+    /// <summary>
+    /// 检测到前台切入游戏时在后台线程提前预热探测结果，写入缓存，
+    /// 使玩家首次呼出软件/卡包时直接 O(1) 命中缓存，零同步磁盘/进程/TCP 阻塞。
+    /// </summary>
+    internal static void WarmupAsync(
+        int pid,
+        string? exePath,
+        string? gameName = null,
+        string? installDirectory = null,
+        string? genre = null)
+    {
+        if (pid <= 4 || string.IsNullOrWhiteSpace(exePath)) return;
+        if (DetectByStaticHints(exePath, gameName, installDirectory, genre).IsOnline) return;
+        var now = Environment.TickCount64;
+        var cacheKey = $"{pid}|{exePath}";
+        if (DetectionCache.TryGetValue(cacheKey, out var cached) && now < cached.ExpiresAtMs)
+            return;
+        if (Volatile.Read(ref _lastWarmupPid) == pid && now - Volatile.Read(ref _lastWarmupAtMs) < 10_000)
+            return;
+        Volatile.Write(ref _lastWarmupPid, pid);
+        Volatile.Write(ref _lastWarmupAtMs, now);
+        _ = Task.Run(() =>
+        {
+            try { Detect(pid, exePath, gameName, installDirectory, genre); }
+            catch { }
+        });
+    }
+
     internal static DetectionResult Detect(
         int pid,
         string? exePath,
@@ -97,13 +140,30 @@ internal static class OnlineGameDetector
         var known = DetectByStaticHints(exePath, gameName, installDirectory, genre);
         if (known.IsOnline) return known;
 
+        var now = Environment.TickCount64;
+        var cacheKey = pid > 4 ? $"{pid}|{exePath ?? ""}" : null;
+        if (cacheKey is not null
+            && DetectionCache.TryGetValue(cacheKey, out var cached)
+            && now < cached.ExpiresAtMs)
+        {
+            return cached.Result;
+        }
+
+        DetectionResult result;
         if (HasActiveAntiCheat(exePath, installDirectory))
-            return new(true, "检测到活跃反作弊保护");
+            result = new(true, "检测到活跃反作弊保护");
+        else if (pid > 4 && HasActiveGameServerTcpConnection(pid))
+            result = new(true, "检测到实时游戏服务器连接");
+        else
+            result = new(false, null);
 
-        if (pid > 4 && HasActiveGameServerTcpConnection(pid))
-            return new(true, "检测到实时游戏服务器连接");
+        if (cacheKey is not null)
+        {
+            if (DetectionCache.Count > 64) DetectionCache.Clear();
+            DetectionCache[cacheKey] = new CachedDetection(result, now + (result.IsOnline ? PositiveCacheTtlMs : NegativeCacheTtlMs));
+        }
 
-        return new(false, null);
+        return result;
     }
 
     internal static DetectionResult DetectByStaticHints(
@@ -141,7 +201,73 @@ internal static class OnlineGameDetector
         return new(false, null);
     }
 
-    private static bool HasActiveAntiCheat(string? exePath, string? installDirectory)
+    /// <summary>
+    /// 供游戏卡包判断是否隐藏「存档」与「修改器」卡片：
+    /// 1) 静态特征命中（可执行文件名、中英文标题/原名、安装目录、MMO/网游分类）；
+    /// 2) 安装目录存在强在线内核反作弊标记（带缓存，零重复磁盘阻塞）；
+    /// 3) 游戏正在运行时结合进程反作弊与实时游戏服连接探测（命中预热缓存 O(1) 返回）。
+    /// </summary>
+    internal static DetectionResult DetectForCardPack(
+        int runningPid,
+        string? exePath,
+        string? displayName,
+        string? matchName = null,
+        string? installDirectory = null,
+        string? genre = null)
+    {
+        var hit = DetectByStaticHints(exePath, displayName, installDirectory, genre);
+        if (hit.IsOnline) return hit;
+
+        if (!string.IsNullOrWhiteSpace(matchName)
+            && !string.Equals(matchName, displayName, StringComparison.OrdinalIgnoreCase))
+        {
+            hit = DetectByStaticHints(exePath, matchName, installDirectory, genre);
+            if (hit.IsOnline) return hit;
+        }
+
+        if (HasCachedStaticAlwaysOnlineAntiCheat(exePath, installDirectory))
+            return new(true, "检测到强在线反作弊组件");
+
+        if (runningPid > 4)
+            return Detect(runningPid, exePath, displayName ?? matchName, installDirectory, genre);
+
+        return new(false, null);
+    }
+
+    private static bool HasCachedStaticAlwaysOnlineAntiCheat(string? exePath, string? installDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(exePath) && string.IsNullOrWhiteSpace(installDirectory))
+            return false;
+        var key = $"{installDirectory ?? ""}|{exePath ?? ""}";
+        var now = Environment.TickCount64;
+        if (StaticAntiCheatCache.TryGetValue(key, out var cached) && now < cached.ExpiresAtMs)
+            return cached.Result.IsOnline;
+
+        var found = HasAlwaysOnlineAntiCheatMarker(exePath, installDirectory);
+        if (StaticAntiCheatCache.Count > 128) StaticAntiCheatCache.Clear();
+        StaticAntiCheatCache[key] = new CachedDetection(new(found, null), now + PositiveCacheTtlMs);
+        return found;
+    }
+
+    private static bool HasAlwaysOnlineAntiCheatMarker(string? exePath, string? installDirectory)
+    {
+        foreach (var dir in CollectProbeRoots(exePath, installDirectory))
+        {
+            foreach (var marker in AlwaysOnlineAntiCheatMarkers)
+            {
+                try
+                {
+                    var probe = Path.Combine(dir, marker);
+                    if (Directory.Exists(probe) || File.Exists(probe))
+                        return true;
+                }
+                catch { }
+            }
+        }
+        return false;
+    }
+
+    private static List<string> CollectProbeRoots(string? exePath, string? installDirectory)
     {
         var roots = new List<string>();
         if (!string.IsNullOrWhiteSpace(installDirectory) && Directory.Exists(installDirectory))
@@ -156,6 +282,12 @@ internal static class OnlineGameDetector
                 dir = Path.GetDirectoryName(dir);
             }
         }
+        return roots;
+    }
+
+    private static bool HasActiveAntiCheat(string? exePath, string? installDirectory)
+    {
+        var roots = CollectProbeRoots(exePath, installDirectory);
 
         foreach (var dir in roots)
         {

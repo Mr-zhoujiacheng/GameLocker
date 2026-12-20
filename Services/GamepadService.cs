@@ -52,6 +52,7 @@ public sealed class GamepadService : IDisposable
     private const long StickReversalGuardMs = 150;
     private const byte TriggerThreshold = 30;
     private const int ERROR_SUCCESS = 0;
+    private const int ActivePollMs = 8;
     private const int ConnectedPollMs = 16;
     private const int IdlePollMs = 500;
     /// <summary>有手柄连接时，其他空槽只需每秒探测一次。</summary>
@@ -60,11 +61,16 @@ public sealed class GamepadService : IDisposable
     /// <summary>呼出组合键需持续按住的时长</summary>
     public const int SummonHoldMs = 1000;
 
-    /// <summary>右摇杆上推呼出抽屉需持续按住的时长（防止轻碰摇杆误触）</summary>
-    public const int DrawerSummonHoldMs = 1000;
+    /// <summary>右摇杆上推呼出抽屉需持续按住的时长（短推防误触：配竖向角度与行程阈值）</summary>
+    public const int DrawerSummonHoldMs = 150;
+    /// <summary>右摇杆竖向呼出/收起抽屉的行程阈值（高于普通死区，避免轻碰或左右操作时斜推误触）</summary>
+    private const short DrawerSummonThreshold = 22000;
+    private const short DrawerCloseThreshold = 18000;
 
     private readonly object _timerGate = new();
-    private System.Timers.Timer? _timer;
+    private Thread? _pollThread;
+    private readonly ManualResetEventSlim _stopEvent = new(false);
+    private readonly AutoResetEvent _wakeEvent = new(false);
     private bool _disposed;
     private GamepadButtons _last;
     private volatile GamepadButtons _current;
@@ -94,8 +100,8 @@ public sealed class GamepadService : IDisposable
     private volatile bool _routingEnabled;
 
     // 方向键长按连发（按住先走一格，延迟后按间隔连续走）
-    private const long RepeatInitialDelayMs = 400;
-    private const long RepeatIntervalMs = 130;
+    private const long RepeatInitialDelayMs = 280;
+    private const long RepeatIntervalMs = 90;
     internal const GamepadButtons DirectionMask =
         GamepadButtons.DPadUp | GamepadButtons.DPadDown |
         GamepadButtons.DPadLeft | GamepadButtons.DPadRight;
@@ -161,6 +167,7 @@ public sealed class GamepadService : IDisposable
             {
                 _heldDirs = _current & DirectionMask;
                 _repeatNextMs = Environment.TickCount64 + RepeatInitialDelayMs;
+                try { _wakeEvent.Set(); } catch { }
             }
         }
     }
@@ -212,31 +219,43 @@ public sealed class GamepadService : IDisposable
     {
         lock (_timerGate)
         {
-            if (_disposed || _timer is not null) return;
-            _timer = new System.Timers.Timer(ConnectedPollMs) { AutoReset = false };
-            _timer.Elapsed += (_, _) => PollAndScheduleNext();
-            _timer.Start();
+            if (_disposed || _pollThread is not null) return;
+            _pollThread = new Thread(PollLoop)
+            {
+                IsBackground = true,
+                Name = "GameLocker.GamepadPoll"
+            };
+            _pollThread.Start();
         }
     }
 
-    private void PollAndScheduleNext()
+    private void PollLoop()
     {
-        lock (_timerGate)
+        var handles = new WaitHandle[] { _stopEvent.WaitHandle, _wakeEvent };
+        var boosted = false;
+        while (!_stopEvent.IsSet)
         {
-            if (_timer is null) return;
-        }
-
-        try { Poll(); }
-        finally
-        {
-            lock (_timerGate)
+            try
             {
-                if (_timer is { } timer)
+                var wantBoost = _routingEnabled && _hasGamepad;
+                if (wantBoost != boosted)
                 {
-                    timer.Interval = _hasGamepad ? ConnectedPollMs : IdlePollMs;
-                    timer.Start();
+                    boosted = wantBoost;
+                    try { Thread.CurrentThread.Priority = wantBoost ? ThreadPriority.AboveNormal : ThreadPriority.Normal; }
+                    catch { }
                 }
+                Poll();
             }
+            catch { }
+
+            var waitMs = !_hasGamepad
+                ? IdlePollMs
+                : (_routingEnabled ? ActivePollMs : ConnectedPollMs);
+            try
+            {
+                if (WaitHandle.WaitAny(handles, waitMs) == 0) break;
+            }
+            catch { break; }
         }
     }
 
@@ -275,10 +294,14 @@ public sealed class GamepadService : IDisposable
             if (lx < 0) buttons |= GamepadButtons.DPadLeft;
             else if (lx > 0) buttons |= GamepadButtons.DPadRight;
 
-            // 右摇杆上下 → 抽屉呼出/收起（独立标志，方向键连发不涉及，故只在边沿触发一次）
+            // 右摇杆上下 → 抽屉呼出/收起（要求明确竖向占优与大行程，避免左右切系统/性能项时斜推误触）
+            var absRx = Math.Abs((int)gp.ThumbRX);
+            var absRy = Math.Abs((int)gp.ThumbRY);
             var ry = ReadStickAxis(gp.ThumbRY, ref _ryDir, ref _ryLastSign, ref _ryReleaseMs);
-            if (ry > 0) buttons |= GamepadButtons.RightStickUp;
-            else if (ry < 0) buttons |= GamepadButtons.RightStickDown;
+            if (ry > 0 && gp.ThumbRY >= DrawerSummonThreshold && gp.ThumbRY * 2 >= absRx * 3)
+                buttons |= GamepadButtons.RightStickUp;
+            else if (ry < 0 && absRy >= DrawerCloseThreshold && absRy * 2 >= absRx * 3)
+                buttons |= GamepadButtons.RightStickDown;
 
             // 右摇杆左右 → 系统小组件切换面板项（同样独立标志、边沿触发）
             var rx = ReadStickAxis(gp.ThumbRX, ref _rxDir, ref _rxLastSign, ref _rxReleaseMs);
@@ -486,7 +509,7 @@ public sealed class GamepadService : IDisposable
             _fsFired = false;
         }
 
-        // 右摇杆上推呼出抽屉：需持续按住 1 秒，轻碰不会触发
+        // 右摇杆上推呼出抽屉：需明确竖向推满约 150ms，轻碰或左右斜推不会误触
         if (_routingEnabled && (current & GamepadButtons.RightStickUp) != 0)
         {
             var now = Environment.TickCount64;
@@ -583,12 +606,19 @@ public sealed class GamepadService : IDisposable
     public void Dispose()
     {
         GamepadButtons heldBeforeDispose;
+        Thread? thread;
         lock (_timerGate)
         {
+            if (_disposed) return;
             _disposed = true;
-            _timer?.Dispose();
-            _timer = null;
+            thread = _pollThread;
+            _pollThread = null;
         }
+        try { _stopEvent.Set(); } catch { }
+        try { _wakeEvent.Set(); } catch { }
+        try { thread?.Join(200); } catch { }
+        try { _stopEvent.Dispose(); } catch { }
+        try { _wakeEvent.Dispose(); } catch { }
         lock (_externalGate)
         {
             _pendingStates.Clear();

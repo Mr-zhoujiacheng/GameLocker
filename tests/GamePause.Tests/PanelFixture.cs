@@ -7,7 +7,7 @@ namespace GameLocker
         internal bool LibraryInputBlocked { get; set; }
         internal bool CardShown => _shown && _inGameLibrary;
         internal bool InLibrary => _inGameLibrary;
-        internal sealed record TestXboxHome(nint Hwnd, bool IsWindowForeground, bool IsClosed = false, bool IsHomePage = true);
+        internal sealed record TestXboxHome(nint Hwnd, bool IsWindowForeground, bool IsClosed = false, bool IsHomePage = true, Guid? SelectedGameId = null);
         internal TestXboxHome? XboxHome { get; set; }
         private TestXboxHome? _xboxHomeWindow => XboxHome;
         internal bool ReopenCurrent() => PreparePanelInput(SummonPage.Current);
@@ -26,7 +26,7 @@ namespace GameLocker
 
         internal void PressCardKey()
         {
-            if (BlockLibraryOnXboxHome()) return;
+            if ((!_shown || !_inGameLibrary) && BlockLibraryOnXboxHome()) return;
             if (!TryReturnFromLibrary()) Open(library: true);
         }
         private readonly bool _exiting = false;

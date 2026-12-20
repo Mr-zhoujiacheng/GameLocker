@@ -39,6 +39,29 @@ internal static class GameLibrarySessions
         return target;
     }
 
+    /// <summary>前台切入游戏时后台预热联网/反作弊探测缓存，避免首次呼出卡包或软件时阻塞 UI 线程。</summary>
+    internal static void WarmupOnlineDetection(int pid, nint window, Guid? knownGameId = null)
+    {
+        var settings = SettingsService.Current;
+        if (pid <= 4 || window == 0
+            || (!settings.PauseGameOnSummon && !settings.GameLibraryEnabled && !settings.XboxBigScreenMode))
+            return;
+        var exePath = KeyboardHookService.ProcessImagePath((uint)pid);
+        if (string.IsNullOrWhiteSpace(exePath)) return;
+        GameLibraryEntry? game = null;
+        if (knownGameId is { } gid && gid != Guid.Empty)
+            game = _allGames.FirstOrDefault(g => g.Id == gid);
+        OnlineGameDetector.WarmupAsync(
+            pid,
+            exePath,
+            game?.MatchName ?? game?.Name,
+            game?.InstallDirectory,
+            game?.Metadata?.Genre);
+    }
+
+    internal static bool IsObservedOnline(Guid gameId) =>
+        ObservedRunningForAutoBackup.TryGetValue(gameId, out var obs) && obs.IsOnline;
+
     internal static GameFrameHistory.Target? FindPerformanceGame(nint window)
     {
         var settings = SettingsService.Current;
@@ -406,6 +429,8 @@ internal static class GameLibrarySessions
         {
             if (!PendingAutoBackups.Add(game.Id)) return;
         }
+        var isCloud = SettingsService.Current.GameLibraryBackupMode == BackupMode.Cloud;
+        GameSaveSyncTracker.MarkPending(game.Id, isCloud, isCloud ? CloudBackupProvider.DisplayName : "本地");
         _ = RunAutoBackupAsync(game);
     }
 
@@ -440,7 +465,11 @@ internal static class GameLibrarySessions
             await AutoBackupGate.WaitAsync();
             try
             {
-                if (_shuttingDown || !SettingsService.Current.GameLibraryAutoBackup) return;
+                if (_shuttingDown || !SettingsService.Current.GameLibraryAutoBackup)
+                {
+                    GameSaveSyncTracker.ClearPending(snapshot.Id);
+                    return;
+                }
                 // 重新读取最新游戏配置（避免游玩期间用户修改过自定义存档路径）
                 var latest = snapshot;
                 try
@@ -449,7 +478,11 @@ internal static class GameLibrarySessions
                 }
                 catch { }
 
-                if (LaunchService.IsLibraryGameRunning(latest)) return;
+                if (LaunchService.IsLibraryGameRunning(latest))
+                {
+                    GameSaveSyncTracker.ClearPending(snapshot.Id);
+                    return;
+                }
 
                 var staticOnline = OnlineGameDetector.DetectByStaticHints(
                     latest.GameExecutable ?? latest.Executable,
@@ -466,6 +499,7 @@ internal static class GameLibrarySessions
                 }
                 if (staticOnline.IsOnline)
                 {
+                    GameSaveSyncTracker.ClearPending(snapshot.Id);
                     DebugLog.Write($"[游戏库] 跳过联网游戏自动存档：{latest.DisplayName}（{staticOnline.Reason}）");
                     return;
                 }

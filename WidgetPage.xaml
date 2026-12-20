@@ -27,8 +27,6 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <!-- 顶栏：左侧标题（彩条 + 渐变字 + 入场动效） -->
@@ -312,15 +310,6 @@
                 </Button>
             </Canvas>
         </ScrollViewer>
-
-        <!-- 底部：添加组件的状态反馈 -->
-        <Border x:Name="DescBar" Grid.Row="2" HorizontalAlignment="Center" Margin="20,0,20,8"
-                Background="{StaticResource LauncherGalleryStatus}" BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}" Padding="16,6"
-                Visibility="Collapsed">
-            <TextBlock x:Name="SelDescText" MaxWidth="640" FontSize="16" FontWeight="Bold"
-                       CharacterSpacing="10" Foreground="{StaticResource LauncherPageInk}" Opacity="0.92"
-                       TextTrimming="CharacterEllipsis"/>
-        </Border>
 
     </Grid>
 </Page>

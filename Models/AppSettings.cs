@@ -291,21 +291,20 @@ public class AppSettings
     /// <summary>随机磁贴颜色：未指定颜色的磁贴随机配色；关闭后未指定颜色的磁贴显示为无颜色</summary>
     public bool RandomTileColor { get; set; } = true;
 
-    /// <summary>磁贴抽屉：主页下方固定的抽屉区域总开关。关闭则抽屉区域整体隐藏（抽屉内容保留，重开即恢复）</summary>
+    /// <summary>磁贴抽屉总开关。关闭则隐藏底部入口且禁用抽屉呼出（抽屉内容保留，重开即恢复）</summary>
     public bool DrawerEnabled { get; set; } = true;
 
-    /// <summary>抽屉控件色（#RRGGBB；"none"=未指定，回退到抽屉自身的随机强调色）。
-    /// 作用于当前标签的淡底与下划线、焦点进入抽屉时的焦点环，以及"+"按钮；面板本身无底色无边框</summary>
+    /// <summary>抽屉强调色（#RRGGBB；"none"=未指定，回退到抽屉自身的强调色）。
+    /// 作用于抽屉拉手高亮、激活标签、展开面板顶部渐变与焦点强调</summary>
     public string DrawerColor { get; set; } = "none";
 
-    /// <summary>卡片透明：开启后主页底部卡牌恢复半透明卡面（旧样式）；关闭为不透明卡面，叠压时后卡被完全遮住</summary>
-    public bool DrawerTransparent { get; set; }
+    /// <summary>卡片透明（已固定关闭，默认不透明卡面；保留属性仅用于兼容旧 settings.json 与底栏预览）</summary>
+    public bool DrawerTransparent { get => false; set { } }
 
-    /// <summary>抽屉内磁贴统一大小：开启后抽屉内所有磁贴忽略自身设定的大小，一律按小磁贴（1×1）显示</summary>
-    public bool DrawerUniformSmall { get; set; }
+    /// <summary>抽屉内磁贴统一 1×1 小磁贴（已固定开启；保留属性仅用于兼容旧 settings.json）</summary>
+    public bool DrawerUniformSmall { get => true; set { } }
 
-    /// <summary>抽屉自动隐藏：开启后抽屉平时收起在屏幕下方之外（带动画向下滑出；面板仍占原布局位置，磁贴区高度不变）。
-    /// 手柄右摇杆↑/↓ 呼出与收起；触屏在软件底部上划/下划呼出与收起</summary>
+    /// <summary>隐藏主页底部抽屉拉手：开启后主页底边不显示拉手，仅通过右摇杆上推或底边上划呼出抽屉（兼容旧版自动隐藏字段）</summary>
     public bool DrawerAutoHide { get; set; }
 
     /// <summary>顶栏显示时钟</summary>

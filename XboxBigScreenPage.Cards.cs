@@ -1542,14 +1542,20 @@ public sealed partial class XboxBigScreenPage
 
                     if (items.Count == 0)
                     {
-                        NewsSectionSubText.Text = "暂无最新官方动态";
+                        NewsSectionSubText.Text = "暂无最新官方动态 · 按 A 重试";
+                        Action retryNews = () =>
+                        {
+                            GameLibraryNewsService.Invalidate(game.Id);
+                            if (SelectedGame is { } cur && cur.Id == game.Id)
+                                RenderBottomDetailOverview(cur);
+                        };
                         var emptyBtn = CreateHorizontalShelfCard(
                             336, 188,
-                            BuildInfoPlaceholderVisual("\uE8A1", "游戏新闻", "暂未获取到匹配的游戏更新与资讯"),
+                            BuildInfoPlaceholderVisual("\uE8A1", "游戏新闻", "暂未获取到匹配资讯，按 A 重新加载"),
                             FocusZone.DetailRow2News,
-                            () => ShowToast("暂未找到该游戏的最新资讯"));
+                            retryNews);
                         NewsRowPanel.Children.Add(emptyBtn);
-                        _row2NewsCards.Add(new DetailShelfEntry(emptyBtn, () => ShowToast("暂未找到该游戏的最新资讯")));
+                        _row2NewsCards.Add(new DetailShelfEntry(emptyBtn, retryNews));
                     }
                     else
                     {

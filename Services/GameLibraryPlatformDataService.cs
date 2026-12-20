@@ -523,6 +523,9 @@ internal static partial class GameLibraryPlatformDataService
 
     private static (int TotalMinutes, int TwoWeeksMinutes)? TryReadPlatformPlaytime(GameLibraryEntry game)
     {
+        if (string.Equals(game.Platform, "Epic", StringComparison.OrdinalIgnoreCase))
+            return TryReadEpicPlaytime(game);
+
         if (!string.Equals(game.Platform, "Steam", StringComparison.OrdinalIgnoreCase))
             return null;
 
@@ -539,6 +542,46 @@ internal static partial class GameLibraryPlatformDataService
             var play = TryParseSteamLocalConfigPlaytime(localConfig, appId);
             if (play.HasValue) return play.Value;
         }
+        return null;
+    }
+
+    private static (int TotalMinutes, int TwoWeeksMinutes)? TryReadEpicPlaytime(GameLibraryEntry game)
+    {
+        var (_, _, artifactId) = GameLibraryScraper.ParseEpicPlatformId(game.PlatformId);
+        if (string.IsNullOrWhiteSpace(artifactId)) return null;
+
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var cacheRoot = Path.Combine(local, "com.epicgames.eglv2", "cache");
+        if (!Directory.Exists(cacheRoot)) return null;
+
+        try
+        {
+            foreach (var envDir in Directory.EnumerateDirectories(cacheRoot))
+            {
+                var accountRoot = Path.Combine(envDir, "account");
+                if (!Directory.Exists(accountRoot)) continue;
+                foreach (var accountDir in Directory.EnumerateDirectories(accountRoot))
+                {
+                    var path = Path.Combine(accountDir, "playtime-cache.json");
+                    if (!File.Exists(path)) continue;
+                    using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+                    if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object
+                        || !doc.RootElement.TryGetProperty("items", out var items)
+                        || items.ValueKind != System.Text.Json.JsonValueKind.Array) continue;
+                    foreach (var item in items.EnumerateArray())
+                    {
+                        if (item.ValueKind != System.Text.Json.JsonValueKind.Object) continue;
+                        if (!item.TryGetProperty("artifactId", out var idProp)
+                            || idProp.ValueKind != System.Text.Json.JsonValueKind.String
+                            || !string.Equals(idProp.GetString(), artifactId, StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        if (item.TryGetProperty("totalTime", out var timeProp) && timeProp.TryGetInt64(out var seconds) && seconds > 0)
+                            return ((int)(seconds / 60), 0);
+                    }
+                }
+            }
+        }
+        catch { }
         return null;
     }
 

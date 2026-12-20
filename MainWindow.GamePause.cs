@@ -80,20 +80,23 @@ public sealed partial class MainWindow
     }
 
     // 大屏窗口在游戏中仍会驻留。原厂面板抢焦点时，专用键也要检查按下前的窗口。
+    // 在全屏模式游戏库主页中：选中具体游戏时允许呼出卡包（隐藏详情卡片）；
+    // 选中「全部游戏」或未选中具体游戏时禁止呼出卡包。
     private bool BlockLibraryOnXboxHome()
     {
         if (_xboxHomeWindow is not { IsClosed: false, IsHomePage: true } home) return false;
         if (!home.IsWindowForeground && (_preferredSummonSource == 0 || _preferredSummonSource != home.Hwnd))
             return false;
+        if (home.SelectedGameId is not null) return false;
         _preferredSummonSource = 0;
         return true;
     }
 
     private bool PreparePanelInput(SummonPage page)
     {
+        var openingLibrary = page == SummonPage.Library || (page == SummonPage.Current && _inGameLibrary);
         // 边缘滑入和恢复上次页面也会直接走这里，必须在查找暂停目标和切换页面前拦截。
-        if ((page == SummonPage.Library || (page == SummonPage.Current && _inGameLibrary))
-            && BlockLibraryOnXboxHome()) return false;
+        if (openingLibrary && BlockLibraryOnXboxHome()) return false;
 
         // 卡包导航、窗口重排都可能抢先改变前台。卡片选择和暂停必须使用呼出前的同一个窗口。
         var preferredSource = _preferredSummonSource;
@@ -125,7 +128,7 @@ public sealed partial class MainWindow
             }
         }
 
-        if (page == SummonPage.Library && !PrepareGameLibraryForSummon(source)) return false;
+        if (openingLibrary && !PrepareGameLibraryForSummon(source)) return false;
         if (page == SummonPage.Launcher && _inGameLibrary) ShowMainPage();
 
         ++_summonVersion;

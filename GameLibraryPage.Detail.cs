@@ -23,6 +23,7 @@ public sealed partial class GameLibraryPage
 
     private DetailSection[] _detailSections = [];
     private int _detailSection;
+    private int _detailBuildSeq;
     private int _viewTransitionSeq;
     private int _detailTransitionSeq;
     private bool _detailViewTransitionActive;
@@ -77,7 +78,13 @@ public sealed partial class GameLibraryPage
         public TextBlock TitleLabel { get; } = titleLabel;
         public CompositeTransform Motion { get; } = motion;
         public bool IsHovered { get; set; }
+        public bool IsBuilt { get; set; }
         public Control? PrimaryFocusTarget { get; set; }
+        public List<List<(Control Control, double X, double Y)>>? CachedNavRows { get; set; }
+        public double CachedNavWidth { get; set; }
+        public double CachedNavHeight { get; set; }
+        public long CachedNavAtMs { get; set; }
+        public (Models.TileTheme Theme, uint TopRgb, uint BottomRgb, bool Selected, bool Hovered, bool CursorOnNav)? NavBrushState { get; set; }
     }
 
     private string CurrentDetailCardId =>
@@ -133,11 +140,15 @@ public sealed partial class GameLibraryPage
         SetDetailNavExpanded(false, animate: false);
     }
 
-    /// <summary>按当前卡包配置同步详情页导航卡片；配置未变时不重建控件。</summary>
-    private void SyncDetailSections()
+    /// <summary>按当前卡包配置同步详情页导航卡片；配置未变时不重建控件，返回是否发生了重建。</summary>
+    private bool SyncDetailSections()
     {
-        // 大屏主页在前台时已拦截卡包呼出，游戏内仍按用户配置展示完整卡包。
-        var activeCards = GameLibraryCardCatalog.ResolveActiveCards(SettingsService.Current.GameLibraryCardPack);
+        // 在全屏模式游戏库中呼出卡包时隐藏「详情」卡片（全屏游戏库本身即详情页）；
+        // 联网/反作弊游戏自动隐藏「存档」与「修改器」卡片（用不上）。
+        var activeCards = GameLibraryCardCatalog.ResolveActiveCards(
+            SettingsService.Current.GameLibraryCardPack,
+            hideOverview: _hideOverviewCard,
+            hideOnlineIncompatible: _hideOnlineCards);
         var unchanged = _detailSections.Length == activeCards.Count;
         if (unchanged)
         {
@@ -150,7 +161,7 @@ public sealed partial class GameLibraryPage
                 }
             }
         }
-        if (unchanged) return;
+        if (unchanged) return false;
 
         _detailNavigationMotion?.Stop();
         _detailNavigationMotion = null;
@@ -168,6 +179,7 @@ public sealed partial class GameLibraryPage
         NextDetailCard.IsEnabled = canCycle;
         PreviousDetailCard.Opacity = canCycle ? 1.0 : 0.35;
         NextDetailCard.Opacity = canCycle ? 1.0 : 0.35;
+        return true;
     }
 
     private DetailSection CreateDetailSection(int index, GameLibraryCardDefinition card)
@@ -388,9 +400,17 @@ public sealed partial class GameLibraryPage
     {
         if (_game is not { } game) return;
         SyncDetailSections();
+        var buildSeq = ++_detailBuildSeq;
         RestoreDetailCursorVisual();
         _detailCursor = null;
         _detailCursorOnNavBar = false;
+        _heroStatusDot = null;
+        _heroStatusText = null;
+        _heroActionButton = null;
+        _heroCloseButton = null;
+        _heroCloseColumn = null;
+        _heroActionGlyph = null;
+        _heroActionLabel = null;
         _activePerformanceControl?.SetActive(false);
         _activePerformanceControl = null;
         _detailGlow?.SetPageStyle(SettingsService.Current.TileTheme);
@@ -399,31 +419,82 @@ public sealed partial class GameLibraryPage
         for (var index = 0; index < _detailSections.Length; index++)
         {
             var section = _detailSections[index];
-            // 底部留白随内容滚动，让最后一张卡片能完整滚到悬浮扇形导航上方。
-            var body = new StackPanel
-            {
-                Spacing = 12, Padding = new Thickness(0, 0, 0, DetailNavigation.Height + 24)
-            };
-            Control? primary = section.Id switch
-            {
-                GameLibraryCardIds.Overview => BuildOverview(body, game),
-                GameLibraryCardIds.Save => BuildSaveSection(body, game),
-                GameLibraryCardIds.Performance => BuildPerformanceSection(body, game),
-                GameLibraryCardIds.Trainer => BuildTrainerSection(body, game),
-                GameLibraryCardIds.OptiScaler => BuildOptiSection(body, game),
-                GameLibraryCardIds.Display => BuildDisplaySection(body, game),
-                GameLibraryCardIds.GamepadMap => BuildGamepadMapSection(body, game),
-                _ => null
-            };
-            section.PrimaryFocusTarget = primary;
-            section.View.Content = body;
-            var currentTheme = SettingsService.Current.TileTheme;
-            GameThemeVisuals.ApplyPanelDetailsTo(body, currentTheme);
-            GameThemeVisuals.ApplyTypography(body, currentTheme);
-            section.View.ChangeView(null, 0, null, disableAnimation: true);
+            section.IsBuilt = false;
+            section.PrimaryFocusTarget = null;
+            section.CachedNavRows = null;
+            section.View.Content = null;
         }
+
+        if (_detailSections.Length > 0)
+        {
+            _detailSection = Math.Clamp(_detailSection, 0, _detailSections.Length - 1);
+            // 首帧仅同步构建当前可见的 1 张卡片，其余卡片在滑入落定后分帧预热或切卡时按需构建，
+            // 把呼出首帧的 UI 树构建耗时降低 80%+。
+            EnsureDetailSectionBuilt(_detailSection, game);
+        }
+
         ShowDetailSection();
         FocusDetailContent();
+        if (!_deferSummonWork)
+            ScheduleWarmRemainingDetailSections(buildSeq);
+    }
+
+    private void EnsureDetailSectionBuilt(int index, Models.GameLibraryEntry? gameOverride = null)
+    {
+        var game = gameOverride ?? _game;
+        if (game is null || index < 0 || index >= _detailSections.Length) return;
+        var section = _detailSections[index];
+        if (section.IsBuilt && section.View.Content is not null) return;
+
+        // 底部留白随内容滚动，让最后一张卡片能完整滚到悬浮扇形导航上方。
+        var body = new StackPanel
+        {
+            Spacing = 12,
+            Padding = new Thickness(0, 0, 0, DetailNavigation.Height + 24)
+        };
+        Control? primary = section.Id switch
+        {
+            GameLibraryCardIds.Overview => BuildOverview(body, game),
+            GameLibraryCardIds.Save => BuildSaveSection(body, game),
+            GameLibraryCardIds.Performance => BuildPerformanceSection(body, game),
+            GameLibraryCardIds.Trainer => BuildTrainerSection(body, game),
+            GameLibraryCardIds.OptiScaler => BuildOptiSection(body, game),
+            GameLibraryCardIds.Display => BuildDisplaySection(body, game),
+            GameLibraryCardIds.GamepadMap => BuildGamepadMapSection(body, game),
+            _ => null
+        };
+        section.PrimaryFocusTarget = primary;
+        section.IsBuilt = true;
+        section.CachedNavRows = null;
+        section.View.Content = body;
+        var currentTheme = SettingsService.Current.TileTheme;
+        GameThemeVisuals.ApplyPanelDetailsTo(body, currentTheme);
+        GameThemeVisuals.ApplyTypography(body, currentTheme);
+        section.View.ChangeView(null, 0, null, disableAnimation: true);
+    }
+
+    private void ScheduleWarmRemainingDetailSections(int buildSeq)
+    {
+        if (_game is null || _detailSections.Length <= 1) return;
+        var targetGameId = _game.Id;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (buildSeq != _detailBuildSeq || _game?.Id != targetGameId || !IsLoaded || _deferSummonWork)
+                return;
+            if (App.Main is not { IsShown: true } main || !main.IsCurrentPage(this))
+                return;
+            // 每次空闲只预热 1 张未建卡片，避免把后台帧拉长导致操作掉帧。
+            for (var offset = 1; offset < _detailSections.Length; offset++)
+            {
+                var idx = (_detailSection + offset) % _detailSections.Length;
+                if (!_detailSections[idx].IsBuilt)
+                {
+                    EnsureDetailSectionBuilt(idx);
+                    ScheduleWarmRemainingDetailSections(buildSeq);
+                    return;
+                }
+            }
+        });
     }
 
     private Control BuildSaveSection(StackPanel body, Models.GameLibraryEntry game)
@@ -452,12 +523,15 @@ public sealed partial class GameLibraryPage
         _detailCursorOnNavBar = false;
 
         var section = _detailSections[saveIndex];
+        if (!section.IsBuilt && _detailSection != saveIndex) return;
         var body = new StackPanel
         {
             Spacing = 12,
             Padding = new Thickness(0, 0, 0, DetailNavigation.Height + 24)
         };
         section.PrimaryFocusTarget = BuildSaveSection(body, game);
+        section.IsBuilt = true;
+        section.CachedNavRows = null;
         section.View.Content = body;
         var currentTheme = SettingsService.Current.TileTheme;
         GameThemeVisuals.ApplyPanelDetailsTo(body, currentTheme);
@@ -506,6 +580,7 @@ public sealed partial class GameLibraryPage
         RestoreDetailCursorVisual();
         _detailGlow?.Hide();
         _detailSection = index;
+        EnsureDetailSectionBuilt(_detailSection);
         if (_game is { } currentGame && !string.IsNullOrEmpty(CurrentDetailCardId))
             LastDetailCardByGame[currentGame.Id] = CurrentDetailCardId;
         _detailCursor = null;
@@ -1006,25 +1081,31 @@ public sealed partial class GameLibraryPage
             section.AccentPip.Visibility = showBadge ? Visibility.Collapsed : Visibility.Visible;
             section.AccentPip.Opacity = hovered ? 1.0 : 0.85;
 
-            // 专属卡片氛围渐变 + 顶光 + 磨砂描边（融合当前主题底色，选中卡明亮立体，未选中卡柔和退后）
-            card.Background = BuildDetailNavCardFill(section.Accent, palette, lightTheme, selected, hovered);
+            // 专属卡片氛围渐变 + 顶光 + 磨砂描边（融合当前主题底色，状态未变化时跳过重复创建 Brush）
+            var topRgb = ((uint)palette.Top.R << 16) | ((uint)palette.Top.G << 8) | palette.Top.B;
+            var bottomRgb = ((uint)palette.Bottom.R << 16) | ((uint)palette.Bottom.G << 8) | palette.Bottom.B;
+            var brushState = (theme, topRgb, bottomRgb, selected, hovered, selected && _detailCursorOnNavBar);
+            if (section.NavBrushState != brushState)
+            {
+                section.NavBrushState = brushState;
+                card.Background = BuildDetailNavCardFill(section.Accent, palette, lightTheme, selected, hovered);
+                if (selected && _detailCursorOnNavBar)
+                {
+                    card.BorderBrush = LauncherPageTheme.Accent;
+                    card.BorderThickness = new Thickness(2.2);
+                }
+                else
+                {
+                    card.BorderBrush = BuildDetailNavCardBorder(section.Accent, palette, lightTheme, selected, hovered);
+                    card.BorderThickness = new Thickness(selected ? 1.6 : 1.0);
+                }
+            }
             section.TopRibbon.Opacity = selected ? 1.0 : (hovered ? 0.88 : 0.56);
             section.TopRibbon.Height = selected ? 2.5 : 2.0;
             section.TopGlow.Opacity = selected ? (lightTheme ? 0.55 : 1.0) : (hovered ? 0.48 : 0.28);
             section.Sheen.Opacity = selected ? 1.0 : (hovered ? 0.72 : 0.42);
             section.Watermark.Opacity = selected ? (lightTheme ? 0.08 : 0.11) : 0.04;
             section.InnerFrame.Opacity = selected ? 1.0 : (hovered ? 0.75 : 0.48);
-
-            if (selected && _detailCursorOnNavBar)
-            {
-                card.BorderBrush = LauncherPageTheme.Accent;
-                card.BorderThickness = new Thickness(2.2);
-            }
-            else
-            {
-                card.BorderBrush = BuildDetailNavCardBorder(section.Accent, palette, lightTheme, selected, hovered);
-                card.BorderThickness = new Thickness(selected ? 1.6 : 1.0);
-            }
 
             var motion = section.Motion;
             AddNavigationMotion(board, motion, nameof(motion.ScaleX), motion.ScaleX, scale);
@@ -1354,7 +1435,7 @@ public sealed partial class GameLibraryPage
 
     private void UpdateDetailBackHint()
     {
-        var dismissDirect = _game is not null && _heroGameRunning;
+        var dismissDirect = _game is not null && (_heroGameRunning || IsBigScreenMode);
         if (DetailHintLabelB is not null)
             DetailHintLabelB.Text = dismissDirect && !IsDetailInSubView ? "隐藏" : "返回";
         if (DetailHintHomeGroup is not null)
@@ -1513,6 +1594,7 @@ public sealed partial class GameLibraryPage
 
         if (buttons.HasFlag(GamepadButtons.A))
         {
+            section.CachedNavRows = null;
             if (_detailNavExpanded) SetDetailNavExpanded(false, animate: true);
             var active = _detailCursor ?? (FocusManager.GetFocusedElement(XamlRoot) as Control);
             if (active is RadioButton radio)
@@ -1553,7 +1635,7 @@ public sealed partial class GameLibraryPage
             return true;
         }
 
-        var rowsList = BuildDetailNavRows(body);
+        var rowsList = GetOrBuildDetailNavRows(section, body);
         if (rowsList.Count == 0) return false;
 
         var (ri, ci) = LocateDetailCursor(rowsList);
@@ -1958,6 +2040,26 @@ public sealed partial class GameLibraryPage
         catch { }
     }
 
+    private static List<List<(Control Control, double X, double Y)>> GetOrBuildDetailNavRows(DetailSection section, StackPanel body)
+    {
+        var now = Environment.TickCount64;
+        var w = body.ActualWidth;
+        var h = body.ActualHeight;
+        if (section.CachedNavRows is { Count: > 0 } cached
+            && now - section.CachedNavAtMs <= 350
+            && Math.Abs(section.CachedNavWidth - w) < 0.5
+            && Math.Abs(section.CachedNavHeight - h) < 0.5)
+        {
+            return cached;
+        }
+        var built = BuildDetailNavRows(body);
+        section.CachedNavRows = built;
+        section.CachedNavWidth = w;
+        section.CachedNavHeight = h;
+        section.CachedNavAtMs = now;
+        return built;
+    }
+
     private static List<List<(Control Control, double X, double Y)>> BuildDetailNavRows(StackPanel body)
     {
         var controls = CollectDetailControls(body);
@@ -2073,9 +2175,12 @@ public sealed partial class GameLibraryPage
 
     private void FinalizeClearDetailContent()
     {
+        ++_detailBuildSeq;
         SetDetailNavExpanded(false, animate: false);
         foreach (var section in _detailSections)
         {
+            section.IsBuilt = false;
+            section.CachedNavRows = null;
             section.PrimaryFocusTarget = null;
             section.View.Content = null;
             section.View.Visibility = Visibility.Collapsed;

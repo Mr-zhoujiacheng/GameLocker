@@ -23,7 +23,11 @@ public sealed partial class MainWindow
             SettingsService.Current.XboxBigScreenMode, IsInXboxBigScreen, _xboxEntering);
 
     internal bool IsInXboxBigScreen => _xboxHomeWindow is { IsClosed: false };
+    internal bool IsBigScreenModeActive => SettingsService.Current.XboxBigScreenMode || IsInXboxBigScreen;
     internal Guid? XboxBigScreenSelectedGameId => _xboxHomeWindow is { IsClosed: false } w ? w.SelectedGameId : null;
+    internal bool IsXboxHomeSummonSource(nint source) =>
+        _xboxHomeWindow is { IsClosed: false, IsHomePage: true } home
+        && (source == home.Hwnd || (source != _hwnd && home.IsWindowForeground));
     internal bool IsXboxHomeAcceptingGamepad => !_shown && _xboxHomeWindow is { IsClosed: false, IsWindowForeground: true };
     internal string? XboxBigScreenError { get; private set; }
 

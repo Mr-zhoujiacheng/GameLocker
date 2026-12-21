@@ -139,6 +139,22 @@ internal sealed class HandheldOemGuard
                 || t.Equals("游戏栏", StringComparison.OrdinalIgnoreCase)))
                 return true;
         }
+        if (includeGameBar)
+        {
+            if (name.Equals("MSI_Center_M_Server.exe", StringComparison.OrdinalIgnoreCase))
+                return true;
+            var t = title.Trim();
+            var isQuickSettingsTitle = t.Contains("Quick Settings", StringComparison.OrdinalIgnoreCase)
+                || t.Contains("快捷设置") || t.Contains("快速设置") || t.Contains("快速設定");
+            if (isQuickSettingsTitle)
+            {
+                if (path.Contains(@"\MSI\MSI Center M\", StringComparison.OrdinalIgnoreCase))
+                    return true;
+                if (name.Equals("ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase)
+                    && hostedExe is not null && IsOemProcess(hostedExe, includeGameBar: false, includeOsk: false))
+                    return true;
+            }
+        }
         return false;
     }
 

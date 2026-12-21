@@ -121,10 +121,8 @@ public sealed partial class XboxBigScreenPage
 
         // === 第二排：游戏新闻（左右滑动浏览，初始占位等待异步加载） ===
         NewsSectionSubText.Text = "正在同步最新动态…";
-        var newsPlaceholderBtn = CreateHorizontalShelfCard(
-            336, 188,
+        var newsPlaceholderBtn = CreateNewsCard(
             BuildInfoPlaceholderVisual("\uE8A1", "游戏新闻", "正在获取官方更新与资讯…"),
-            FocusZone.DetailRow2News,
             () => ShowToast("正在获取最新游戏新闻，请稍候…"));
         NewsRowPanel.Children.Add(newsPlaceholderBtn);
         _row2NewsCards.Add(new DetailShelfEntry(newsPlaceholderBtn, () => ShowToast("正在获取最新游戏新闻，请稍候…")));
@@ -188,6 +186,9 @@ public sealed partial class XboxBigScreenPage
         };
         return btn;
     }
+
+    private Button CreateNewsCard(UIElement content, Action onClick) =>
+        CreateHorizontalShelfCard(336, 212, content, FocusZone.DetailRow2News, onClick);
 
     private Button CreateHorizontalShelfCard(double width, double height, UIElement content, FocusZone zone, Action onClick)
     {
@@ -1549,10 +1550,8 @@ public sealed partial class XboxBigScreenPage
                             if (SelectedGame is { } cur && cur.Id == game.Id)
                                 RenderBottomDetailOverview(cur);
                         };
-                        var emptyBtn = CreateHorizontalShelfCard(
-                            336, 188,
+                        var emptyBtn = CreateNewsCard(
                             BuildInfoPlaceholderVisual("\uE8A1", "游戏新闻", "暂未获取到匹配资讯，按 A 重新加载"),
-                            FocusZone.DetailRow2News,
                             retryNews);
                         NewsRowPanel.Children.Add(emptyBtn);
                         _row2NewsCards.Add(new DetailShelfEntry(emptyBtn, retryNews));
@@ -1566,7 +1565,7 @@ public sealed partial class XboxBigScreenPage
                             var loading = news.ImageUri is { } uri ? LoadNewsImageAsync(uri, token) : null;
                             if (loading is not null) _ = ShowNewsImageAsync(poster, loading);
                             Action open = () => _ = OpenNewsItemAsync(news, loading, token);
-                            var newsBtn = CreateHorizontalShelfCard(336, 188, BuildNewsPosterCard(news, poster), FocusZone.DetailRow2News, open);
+                            var newsBtn = CreateNewsCard(BuildNewsPosterCard(news, poster), open);
                             NewsRowPanel.Children.Add(newsBtn);
                             _row2NewsCards.Add(new DetailShelfEntry(newsBtn, open));
                         }

@@ -104,6 +104,55 @@ hook.TryHandleCaptureKey(0x12, 0x38, false, false, true, out _, () => 0, 6100);
 Check(gotVk == 0x12 && gotMods == 0,
     "Raw Input fallback captures standalone Alt on release");
 
+// 10. Single-key shortcut tap-vs-hold preserves long press
+hook.SetShortcuts(new KeyboardShortcuts(new(0x76, 0), new(0x77, 0), default, default));
+var fired = new List<(ShortcutAction Action, string Source)>();
+var injected = new List<int>();
+ShortcutAction? startedTimer = null;
+ShortcutAction? stoppedTimer = null;
+
+// 10a) Short tap (120ms): swallows down & up, fires on up
+Check(hook.TryHandleHookSingleKey(0x76, 0, true, 1000, out var swDown,
+        startHoldTimer: a => startedTimer = a) && swDown && startedTimer == ShortcutAction.Launcher,
+    "Single-key down is held for tap/hold classification and starts timer");
+Check(hook.TryHandleHookSingleKey(0x76, 0, false, 1120, out var swUp,
+        fire: (a, s) => fired.Add((a, s)), stopHoldTimer: a => stoppedTimer = a) && swUp
+        && stoppedTimer == ShortcutAction.Launcher && fired.SequenceEqual([(ShortcutAction.Launcher, "WH_KEYBOARD_LL")]),
+    "Single-key short tap swallows up, stops timer, and fires shortcut");
+
+// 10b) Long press (timer expires while key still down): injects down, passes repeat & up through, never fires shortcut
+fired.Clear();
+injected.Clear();
+Check(hook.TryHandleHookSingleKey(0x77, 0, true, 2000, out var swLongDown) && swLongDown,
+    "Single-key long press initially holds key");
+hook.HandleSingleKeyHoldTimeout(ShortcutAction.Library, isPhysicallyDown: vk => vk == 0x77, injectKeyDown: vk => injected.Add(vk));
+Check(injected.SequenceEqual([0x77]), "Hold timeout injects deferred keyDown once");
+Check(hook.TryHandleHookSingleKey(0x77, 0, true, 2380, out var swRepeat) && !swRepeat,
+    "Auto-repeat after hold promotion passes through");
+Check(hook.TryHandleHookSingleKey(0x77, 0, false, 2900, out var swLongUp) && !swLongUp && fired.Count == 0,
+    "Single-key long press passes keyUp through and does not fire shortcut");
+
+// 10c) Raw Input elevated fallback: short tap fires on break, long press does not fire
+fired.Clear();
+Check(hook.TryHandleRawSingleKey(0x76, 0, false, 4000, (a, s) => fired.Add((a, s))),
+    "Raw Input single-key make recorded");
+Check(hook.TryHandleRawSingleKey(0x76, 0, true, 4100, (a, s) => fired.Add((a, s)))
+        && fired.SequenceEqual([(ShortcutAction.Launcher, "RawKeyboard")]),
+    "Raw Input single-key short tap fires on break");
+fired.Clear();
+hook.TryHandleRawSingleKey(0x77, 0, false, 5000, (a, s) => fired.Add((a, s)));
+hook.TryHandleRawSingleKey(0x77, 0, true, 5600, (a, s) => fired.Add((a, s)));
+Check(fired.Count == 0, "Raw Input single-key long press does not fire shortcut");
+
+// 10d) Combined LL + Raw Input on same press does not double-fire
+fired.Clear();
+hook.TryHandleHookSingleKey(0x76, 0, true, 7000, out _);
+hook.TryHandleRawSingleKey(0x76, 0, false, 7005, (a, s) => fired.Add((a, s)));
+hook.TryHandleHookSingleKey(0x76, 0, false, 7100, out _, fire: (a, s) => fired.Add((a, s)));
+hook.TryHandleRawSingleKey(0x76, 0, true, 7105, (a, s) => fired.Add((a, s)));
+Check(fired.Count == 1 && fired[0].Source == "WH_KEYBOARD_LL",
+    "Combined LL + Raw Input single-key tap fires exactly once");
+
 Console.WriteLine("ALL KEYBOARD CAPTURE TESTS PASSED");
 
 namespace GameLocker.Services

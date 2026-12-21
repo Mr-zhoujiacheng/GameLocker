@@ -205,9 +205,17 @@ public class AppSettings
         : "";
 
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool DeviceButtonActive => GameLocker.Services.MsiClawButton.Supported && (
-        GameLocker.Services.HandheldButtonService.IsMsiClawButton(LauncherHandheldButton)
-        || (GameLibraryEnabled && GameLocker.Services.HandheldButtonService.IsMsiClawButton(EffectiveGameLibraryHandheldButton)));
+    public bool MsiClawLeftActive => GameLocker.Services.MsiClawButton.Supported && (
+        GameLocker.Services.HandheldButtonService.IsMsiClawLeft(LauncherHandheldButton)
+        || ((GameLibraryEnabled || XboxBigScreenMode) && GameLocker.Services.HandheldButtonService.IsMsiClawLeft(EffectiveGameLibraryHandheldButton)));
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool MsiClawRightActive => GameLocker.Services.MsiClawButton.Supported && (
+        GameLocker.Services.HandheldButtonService.IsMsiClawRight(LauncherHandheldButton)
+        || ((GameLibraryEnabled || XboxBigScreenMode) && GameLocker.Services.HandheldButtonService.IsMsiClawRight(EffectiveGameLibraryHandheldButton)));
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool DeviceButtonActive => MsiClawLeftActive || MsiClawRightActive;
 
     /// <summary>呼出主页或卡包时暂停前台游戏。全局生效，需用户确认风险后开启。</summary>
     public bool PauseGameOnSummon { get; set; }

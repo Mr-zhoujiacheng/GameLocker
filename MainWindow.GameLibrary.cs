@@ -219,7 +219,8 @@ public sealed partial class MainWindow
         {
             _clawButton = new MsiClawButton(
                 () => DispatcherQueue.TryEnqueue(OnClawButton),
-                () => DispatcherQueue.TryEnqueue(OnClawRightButton));
+                () => DispatcherQueue.TryEnqueue(OnClawRightButton),
+                () => DispatcherQueue.TryEnqueue(OnClawRightLongButton));
             PowerResumeWatcher.Resumed += ReconnectClawButton;
         }
         var enabled = settings.DeviceButtonActive;
@@ -233,8 +234,8 @@ public sealed partial class MainWindow
             else if (Root.Content is KeybindPage kb) kb.RefreshShortcutLabels();
             return;
         }
-        _clawSession.SetEnabled(enabled, retry);
-        if (!enabled) KeyboardHook.CenterGuard.Cancel();
+        _clawSession.SetEnabled(enabled, retry, takeoverOem: settings.MsiClawLeftActive);
+        if (!enabled || !settings.MsiClawLeftActive) KeyboardHook.CenterGuard.Cancel();
         RefreshClawButtonStatus();
     }
 
@@ -305,6 +306,14 @@ public sealed partial class MainWindow
             SummonGameLibrary();
         else if (HandheldButtonService.IsMsiClawRight(settings.LauncherHandheldButton))
             SummonFromHotkey();
+    }
+
+    private void OnClawRightLongButton()
+    {
+        var settings = SettingsService.Current;
+        if (_exiting || !settings.MsiClawLeftActive || IsCapturingNow()) return;
+        DebugLog.Write("[Claw 键] 右键长按触发（0x2A），转发系统任务视图 (Win+Tab)");
+        KeySendService.Send(0x09 /* VK_TAB */, KeySendService.ModWin);
     }
 
     private bool RestoreCardAfterCenter(nint foreground)

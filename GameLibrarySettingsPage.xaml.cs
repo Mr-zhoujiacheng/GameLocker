@@ -2025,7 +2025,9 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
             GamepadText.Text = KeySendService.Describe(settings.GameLibraryKey, settings.GameLibraryMods);
             GamepadText.Foreground = _gamepadConflict ? LauncherPageTheme.Warning : LauncherPageTheme.Ink;
             GamepadHintText.Text = _gamepadConflict ? "与其他快捷键冲突，请重录"
-                : hasPad ? $"也可长按 {GamepadService.Describe(combo)} 呼出" : "按下即刻呼出 · 点键帽重录";
+                : hasPad ? $"也可长按 {GamepadService.Describe(combo)} 呼出"
+                : settings.GameLibraryMods == 0 ? "短按即刻呼出，长按保留原功能 · 点键帽重录"
+                : "按下即刻呼出 · 点键帽重录";
             GamepadHintText.Foreground = _gamepadConflict ? LauncherPageTheme.Warning : LauncherPageTheme.MutedInk;
             return;
         }
@@ -2079,7 +2081,8 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         ClearPadButton.IsEnabled = canClear;
 
         var usesClawHelper = MsiClawButton.Supported && HandheldButtonService.IsMsiClawButton(handheldId);
-        var enabled = usesClawHelper && settings.GameLibraryEnabled;
+        var isRight = HandheldButtonService.IsMsiClawRight(handheldId);
+        var enabled = usesClawHelper && (settings.GameLibraryEnabled || settings.XboxBigScreenMode);
         var state = App.Main?.ClawButtonStatus ?? MsiClawButton.State.Off;
         var denied = enabled && state is MsiClawButton.State.Denied or MsiClawButton.State.Failed or MsiClawButton.State.Missing;
         ClawAuthorize.Content = state == MsiClawButton.State.Denied ? "授权" : "重试";
@@ -2102,7 +2105,9 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         if (!usesClawHelper || IsCapturing) return;
         GamepadHintText.Text = !enabled ? "开启游戏卡包后生效" : state switch
         {
-            MsiClawButton.State.Listening => "已接管左侧 Claw 键，按下即刻呼出",
+            MsiClawButton.State.Listening => isRight
+                ? "已接管右侧 Claw 键，短按即刻呼出（保留长按功能）"
+                : "已接管左侧 Claw 键，按下即刻呼出",
             MsiClawButton.State.Denied => "需要管理员授权才能接管 Claw 键",
             MsiClawButton.State.Failed => "接管失败，请检查 MSI Center M 后重试",
             MsiClawButton.State.Missing => "未找到 MSI_Event，请检查微星驱动",
@@ -2474,7 +2479,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
                 title: isMsiRight ? "绑定 MSI Claw 右侧按键？" : "绑定 MSI Claw 左侧按键？",
                 subtitle: "用微星专用按键呼出或收起游戏卡包",
                 message: isMsiRight
-                    ? "需要管理员授权接管微星硬件按键，并会在绑定期间抑制 Xbox Game Bar 弹出。"
+                    ? "需要管理员授权监听微星右侧按键，短按呼出卡包并自动抑制原厂快捷面板，保留右侧长按与 MSI Center M 原厂功能。"
                     : "需要管理员授权。接管期间将暂时关闭 MSI Center M 及原厂按键后台，右侧快捷设置可能不可用。",
                 detailNote: "清除或改绑其他快捷键、关闭卡包或退出 GameLocker 后会自动恢复原厂任务和服务。",
                 badgeText: "需管理员授权",

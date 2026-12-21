@@ -127,12 +127,17 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
             KeyCaptureText.Text = HandheldButtonService.Describe(s.LauncherHandheldButton);
             if (MsiClawButton.Supported && HandheldButtonService.IsMsiClawButton(s.LauncherHandheldButton))
             {
+                var isRight = HandheldButtonService.IsMsiClawRight(s.LauncherHandheldButton);
                 var status = App.Main?.ClawButtonStatus ?? MsiClawButton.State.Off;
                 KeyCaptureHint.Text = status switch
                 {
-                    MsiClawButton.State.Listening => "已接管 MSI Claw 左键，按下即刻呼出",
+                    MsiClawButton.State.Listening => isRight
+                        ? "已接管 MSI Claw 右键，短按即刻呼出（保留长按功能）"
+                        : "已接管 MSI Claw 左键，按下即刻呼出",
                     MsiClawButton.State.Denied => "需要管理员授权才能接管 Claw 键（重录可重新触发授权）",
-                    MsiClawButton.State.Failed => "Claw 键接管失败，请检查 MSI Center M",
+                    MsiClawButton.State.Failed => isRight
+                        ? "Claw 右键监听失败，请重试"
+                        : "Claw 键接管失败，请检查 MSI Center M",
                     _ => "正在连接 MSI Claw 专用键…"
                 };
             }
@@ -144,7 +149,9 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
         else
         {
             KeyCaptureText.Text = KeySendService.MappingLabel(0, s.KeyboardSummonKey, s.KeyboardSummonMods);
-            KeyCaptureHint.Text = "按下即刻呼出，支持键盘组合键与微星 / ROG / GPD / 一号本等掌机专用键";
+            KeyCaptureHint.Text = s.KeyboardSummonKey != 0 && s.KeyboardSummonMods == 0
+                ? "短按即刻呼出，长按保留原功能；支持组合键与掌机专用键"
+                : "按下即刻呼出，支持键盘组合键与微星 / ROG / GPD / 一号本等掌机专用键";
         }
     }
 
@@ -494,7 +501,7 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
         CancelCapture();
         App.Main?.KeyboardHook.ArmOemGuard(0, includeGameBar: HandheldButtonService.IsMsiClawRight(id));
         var s = SettingsService.Current;
-        if (s.GameLibraryEnabled && string.Equals(s.EffectiveGameLibraryHandheldButton, id, StringComparison.OrdinalIgnoreCase))
+        if ((s.GameLibraryEnabled || s.XboxBigScreenMode) && string.Equals(s.EffectiveGameLibraryHandheldButton, id, StringComparison.OrdinalIgnoreCase))
         {
             RefreshShortcutLabels();
             KeyCaptureHint.Text = "该掌机专用键已绑定为卡包呼出键，请换一个按键";

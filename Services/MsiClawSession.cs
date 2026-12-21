@@ -10,11 +10,13 @@ namespace GameLocker.Services;
 internal sealed class MsiClawSession
 {
     internal const string Argument = "--claw-session";
-    internal const int Command = 0, Resume = 4, Status = 8, Suppressions = 12, ErrorCode = 16, PackageCount = 20, Size = 24;
+    internal const int Command = 0, Resume = 4, Status = 8, Suppressions = 12, ErrorCode = 16, PackageCount = 20, TakeoverMode = 24, Size = 28;
+    internal const int TakeoverFull = 0, TakeoverListenOnly = 1;
     private static string Name(Guid id) => $@"Local\GameLocker.Claw.{id:N}";
     private volatile State _state;
     private volatile int _generation;
     private volatile bool _requested;
+    private int _takeoverMode = TakeoverFull;
     private int _resume;
     private Task _worker = Task.CompletedTask;
     internal State Current => _state;
@@ -22,8 +24,9 @@ internal sealed class MsiClawSession
     internal void Reconnect() => Interlocked.Increment(ref _resume);
 
     // UI 线程调用。只在开关变化或用户主动重试时请求授权。
-    internal void SetEnabled(bool enabled, bool retry = false)
+    internal void SetEnabled(bool enabled, bool retry = false, bool takeoverOem = true)
     {
+        Volatile.Write(ref _takeoverMode, takeoverOem ? TakeoverFull : TakeoverListenOnly);
         if (_requested == enabled && !retry) return;
         _requested = enabled;
         var generation = ++_generation;
@@ -70,6 +73,7 @@ internal sealed class MsiClawSession
                 {
                     var stopping = generation != _generation;
                     view.Write(Resume, Volatile.Read(ref _resume));
+                    view.Write(TakeoverMode, Volatile.Read(ref _takeoverMode));
                     view.Write(Command, stopping ? -1 : 1);
                     var status = (State)view.ReadInt32(Status);
                     if (status == State.Listening && _state != State.Listening && !stopping)
@@ -140,25 +144,33 @@ internal sealed class MsiClawSession
         if (!Active()) return State.Off;
         var resume = view.ReadInt32(Resume);
         var ready = false;
+        var takeoverActive = false;
         using var focusAssist = ElevatedFocusAssist.StartServer(parent.Id);
         using var pressSignal = new AutoResetEvent(false);
         var guard = KeyboardHookService.CreateCenterGuard();
         using var button = new MsiClawButton(() =>
         {
-            if (!Volatile.Read(ref ready) || !Active()) return;
+            if (!Volatile.Read(ref ready) || !Active() || !Volatile.Read(ref takeoverActive)) return;
             pressSignal.Set();
         }, rightPressed: () =>
         {
             if (!Volatile.Read(ref ready) || !Active()) return;
             ElevatedFocusAssist.PreGrantForeground(parent.Id);
             MsiClawButton.NotifyParentRight(parent.Id);
+        }, rightLongPressed: () =>
+        {
+            // 仅在接管并停止了原厂后台时才转发 0x2A 长按信号；仅监听右键模式下由原厂后台自行处理。
+            if (!Volatile.Read(ref ready) || !Active() || !Volatile.Read(ref takeoverActive)) return;
+            MsiClawButton.NotifyParentRightLong(parent.Id);
         });
         MsiCenterTakeover? takeover = null;
         bool Release()
         {
             Volatile.Write(ref ready, false);
+            Volatile.Write(ref takeoverActive, false);
             guard.Cancel();
             pressSignal.Reset();
+            view.Write(PackageCount, 0);
             if (takeover is null) return true;
             view.Write(Status, (int)State.Restoring);
             for (var attempt = 0; attempt < 3; attempt++)
@@ -186,30 +198,41 @@ internal sealed class MsiClawSession
                     guard.Cancel();
                     pressSignal.Reset();
                     Volatile.Write(ref ready, false);
+                    Volatile.Write(ref takeoverActive, false);
                     button.SetEnabled(false);
                     button.SetEnabled(true);
                 }
+                var wantTakeover = view.ReadInt32(TakeoverMode) != TakeoverListenOnly;
                 var status = button.Status;
                 if (status != State.Listening)
                 {
                     if (!Release()) { result = State.Failed; break; }
                     if (status is State.Denied or State.Missing) { result = status; break; }
                 }
-                else if (pressed || !ready || Environment.TickCount64 >= nextCheck)
+                else if (!wantTakeover)
+                {
+                    // 仅绑定右侧键时保持原厂后台与服务运行，保留右侧长按与左侧原厂功能。
+                    if (takeover is not null && !Release()) { result = State.RestoreFailed; break; }
+                    Volatile.Write(ref takeoverActive, false);
+                    view.Write(PackageCount, 0);
+                    Volatile.Write(ref ready, true);
+                }
+                else if (pressed || !ready || !Volatile.Read(ref takeoverActive) || Environment.TickCount64 >= nextCheck)
                 {
                     takeover ??= MsiCenterComponents.Open();
-                    bool Listening() => Active() && button.Status == State.Listening;
+                    bool Listening() => Active() && button.Status == State.Listening && view.ReadInt32(TakeoverMode) != TakeoverListenOnly;
                     try { takeover.Acquire(Listening); }
                     catch (OperationCanceledException) when (!Listening()) { continue; }
                     if (!Listening()) continue;
                     view.Write(PackageCount, takeover.PackageCount);
+                    Volatile.Write(ref takeoverActive, true);
                     Volatile.Write(ref ready, true);
                     nextCheck = Environment.TickCount64 + 1000;
                 }
                 view.Write(Status, (int)status);
                 // 只有本助手实际收到的左键 WMI 事件能启动补查，不接受主进程传入的窗口句柄。
                 var now = Environment.TickCount64;
-                if (ready && Active())
+                if (ready && Active() && Volatile.Read(ref takeoverActive))
                 {
                     // 按键到达时先提前让渡前台权并通知父进程，再复核原厂后台，避免在管理员游戏下丢焦点。
                     if (pressed)

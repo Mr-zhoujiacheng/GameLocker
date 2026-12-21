@@ -241,6 +241,10 @@ public sealed class KeyboardHookService : IDisposable
     private readonly HashSet<ShortcutAction> _registered = [];
     private readonly long[] _lastTriggerMs = new long[KeyboardShortcuts.Actions.Length];
     private readonly HashSet<int> _rawHeldShortcuts = [];
+    internal const int SingleKeyHoldThresholdMs = 320;
+    private readonly Dictionary<int, (ShortcutAction Action, long DownTickMs)> _pendingSingleKeys = [];
+    private readonly HashSet<int> _passedThroughSingleKeys = [];
+    private readonly Dictionary<int, (ShortcutAction Action, long DownTickMs)> _rawPendingSingleKeys = [];
     private uint _threadId;
     private IntPtr _hook;
     private IntPtr _mouseHook;
@@ -690,11 +694,16 @@ public sealed class KeyboardHookService : IDisposable
                 // 自己补发的 Win 事件直接放行，不能当成物理按键再次处理。
                 if (injected) return CallNextHookEx(_hook, nCode, wParam, lParam);
 
-                // 录制或暂停判定期间也要释放先前已按下的背键。
+                // 录制或暂停判定期间也要释放先前已按下的背键与单键长按状态，防止卡键。
                 if (isUp && _heldBackKeys.Remove(vk, out var heldBack))
                 {
                     BackButtonStateChanged?.Invoke(heldBack.Button, false);
                     if (heldBack.Swallowed) return (IntPtr)1;
+                }
+                if (isUp && TryHandleHookSingleKey(vk, 0, isDown: false, Environment.TickCount64, out var singleUpSwallow,
+                        stopHoldTimer: StopSingleKeyHoldTimer))
+                {
+                    return singleUpSwallow ? (IntPtr)1 : CallNextHookEx(_hook, nCode, wParam, lParam);
                 }
                 if (isUp ? _suppressedKeys.Remove(vk) : _suppressedKeys.Contains(vk))
                 {
@@ -721,7 +730,13 @@ public sealed class KeyboardHookService : IDisposable
 
                 // 优先匹配快捷键，避免 Win 组合键被开始菜单或背键映射抢走。
                 var currentMods = CurrentMods();
-                if (isDown && _shortcuts.Match(new(vk, currentMods)) is { } action)
+                if (isDown && TryHandleHookSingleKey(vk, currentMods, isDown: true, Environment.TickCount64, out var singleDownSwallow,
+                        startHoldTimer: StartSingleKeyHoldTimer,
+                        stopHoldTimer: StopSingleKeyHoldTimer))
+                {
+                    return singleDownSwallow ? (IntPtr)1 : CallNextHookEx(_hook, nCode, wParam, lParam);
+                }
+                if (isDown && currentMods != 0 && _shortcuts.Match(new(vk, currentMods)) is { } action)
                 {
                     _suppressedKeys.Add(vk);
                     if (_heldWinKeys.Count > 0) _winCombo = true;
@@ -846,8 +861,150 @@ public sealed class KeyboardHookService : IDisposable
         return true;
     }
 
+    private void ClearPendingSingleKeys()
+    {
+        if (_cover != IntPtr.Zero)
+        {
+            foreach (var action in KeyboardShortcuts.Actions)
+                KillTimer(_cover, SingleKeyHoldTimerBase + (uint)action);
+        }
+        _pendingSingleKeys.Clear();
+        _passedThroughSingleKeys.Clear();
+        _rawPendingSingleKeys.Clear();
+    }
+
+    private void StartSingleKeyHoldTimer(ShortcutAction action)
+    {
+        if (_cover != IntPtr.Zero)
+            SetTimer(_cover, SingleKeyHoldTimerBase + (uint)action, SingleKeyHoldThresholdMs, IntPtr.Zero);
+    }
+
+    private void StopSingleKeyHoldTimer(ShortcutAction action)
+    {
+        if (_cover != IntPtr.Zero)
+            KillTimer(_cover, SingleKeyHoldTimerBase + (uint)action);
+    }
+
+    internal bool TryHandleHookSingleKey(
+        int vk,
+        int currentMods,
+        bool isDown,
+        long nowMs,
+        out bool swallow,
+        Action<ShortcutAction, string>? fire = null,
+        Action<ShortcutAction>? startHoldTimer = null,
+        Action<ShortcutAction>? stopHoldTimer = null,
+        Action<int>? injectKeyDown = null)
+    {
+        if (!isDown)
+        {
+            _rawPendingSingleKeys.Remove(vk);
+            if (_passedThroughSingleKeys.Remove(vk))
+            {
+                swallow = false;
+                return true;
+            }
+            if (_pendingSingleKeys.Remove(vk, out var pending))
+            {
+                stopHoldTimer?.Invoke(pending.Action);
+                swallow = true;
+                if (nowMs - pending.DownTickMs < SingleKeyHoldThresholdMs)
+                    (fire ?? ((a, s) => FireShortcut(a, s)))(pending.Action, "WH_KEYBOARD_LL");
+                return true;
+            }
+            swallow = false;
+            return false;
+        }
+
+        if (_passedThroughSingleKeys.Contains(vk))
+        {
+            swallow = false;
+            return true;
+        }
+        if (_pendingSingleKeys.TryGetValue(vk, out var existing))
+        {
+            if (nowMs - existing.DownTickMs >= SingleKeyHoldThresholdMs)
+            {
+                _pendingSingleKeys.Remove(vk);
+                stopHoldTimer?.Invoke(existing.Action);
+                _passedThroughSingleKeys.Add(vk);
+                (injectKeyDown ?? (k => KeySendService.SendKeyOnly(k, up: false, InjectMarker)))(vk);
+                swallow = false;
+                return true;
+            }
+            swallow = true;
+            return true;
+        }
+        if (currentMods == 0 && _shortcuts.Match(new(vk, 0)) is { } action)
+        {
+            _rawPendingSingleKeys.Remove(vk);
+            _pendingSingleKeys[vk] = (action, nowMs);
+            startHoldTimer?.Invoke(action);
+            swallow = true;
+            return true;
+        }
+        swallow = false;
+        return false;
+    }
+
+    internal void HandleSingleKeyHoldTimeout(
+        ShortcutAction action,
+        Func<int, bool>? isPhysicallyDown = null,
+        Action<int>? injectKeyDown = null)
+    {
+        var vk = 0;
+        foreach (var kv in _pendingSingleKeys)
+        {
+            if (kv.Value.Action == action)
+            {
+                vk = kv.Key;
+                break;
+            }
+        }
+        if (vk == 0) return;
+        _pendingSingleKeys.Remove(vk);
+        _rawPendingSingleKeys.Remove(vk);
+        if ((isPhysicallyDown ?? IsDown)(vk))
+        {
+            _passedThroughSingleKeys.Add(vk);
+            (injectKeyDown ?? (k => KeySendService.SendKeyOnly(k, up: false, InjectMarker)))(vk);
+        }
+    }
+
+    internal bool TryHandleRawSingleKey(
+        int vk,
+        int mods,
+        bool isUp,
+        long nowMs,
+        Action<ShortcutAction, string>? fire = null)
+    {
+        if (isUp)
+        {
+            if (_rawPendingSingleKeys.Remove(vk, out var pending))
+            {
+                if (!_pendingSingleKeys.ContainsKey(vk)
+                    && !_passedThroughSingleKeys.Contains(vk)
+                    && nowMs - pending.DownTickMs < SingleKeyHoldThresholdMs)
+                {
+                    (fire ?? ((a, s) => FireShortcut(a, s)))(pending.Action, "RawKeyboard");
+                }
+                return true;
+            }
+            return false;
+        }
+
+        if (mods == 0 && _shortcuts.Match(new(vk, 0)) is { } action)
+        {
+            if (!_pendingSingleKeys.ContainsKey(vk) && !_passedThroughSingleKeys.Contains(vk))
+                _rawPendingSingleKeys.TryAdd(vk, (action, nowMs));
+            return true;
+        }
+        return false;
+    }
+
     private void UnregisterShortcuts()
     {
+        ClearPendingSingleKeys();
         foreach (var action in KeyboardShortcuts.Actions)
         {
             UnregisterHotKey(_cover, HotkeyIdBase + (int)action);
@@ -893,7 +1050,8 @@ public sealed class KeyboardHookService : IDisposable
             var shortcut = shortcuts[action];
             if (shortcuts.Match(shortcut) != action) continue;
             needRaw = true;
-            if (RegisterHotKey(_cover, HotkeyIdBase + (int)action, ToWin32HotKeyMods(shortcut.Mods), (uint)shortcut.Key))
+            // 仅对组合键注册系统热键；单键不走 RegisterHotKey，以免系统内核拦截长按行为。
+            if (shortcut.Mods != 0 && RegisterHotKey(_cover, HotkeyIdBase + (int)action, ToWin32HotKeyMods(shortcut.Mods), (uint)shortcut.Key))
                 _registered.Add(action);
         }
         if (!UseDeviceBackKeys && _backKeyTriggers.Length == 0) ReleaseRawBackKeys();
@@ -921,6 +1079,7 @@ public sealed class KeyboardHookService : IDisposable
         if (!_rawKeyboardRegistered) return;
         _rawKeyboardRegistered = false;
         ReleaseRawBackKeys();
+        ClearPendingSingleKeys();
         _rawDownMods.Clear();
         _rawHeldShortcuts.Clear();
         var dev = new RAWINPUTDEVICE
@@ -973,6 +1132,7 @@ public sealed class KeyboardHookService : IDisposable
             if (isUp)
             {
                 _rawHeldShortcuts.Remove(vk);
+                TryHandleRawSingleKey(vk, 0, isUp: true, Environment.TickCount64);
                 if (_rawHeldBackKeys.Remove((header.hDevice, vk), out var releasedBack) && !_heldBackKeys.ContainsKey(vk))
                     BackButtonStateChanged?.Invoke(releasedBack, false);
                 return;
@@ -1020,11 +1180,20 @@ public sealed class KeyboardHookService : IDisposable
             if (shortcutAction is { } action)
             {
                 _rawHeldShortcuts.Add(vk);
-                // 优先等待可授予前台激活权的 WM_HOTKEY，25ms 后由原始输入兜底。
-                if (_registered.Contains(action) && _cover != IntPtr.Zero)
+                if (_shortcuts[action].Mods == 0)
+                {
+                    // 单键采用短按/长按分离：等抬起判定，若长按则不触发呼出。
+                    TryHandleRawSingleKey(vk, mods, isUp: false, Environment.TickCount64);
+                }
+                else if (_registered.Contains(action) && _cover != IntPtr.Zero)
+                {
+                    // 优先等待可授予前台激活权的 WM_HOTKEY，25ms 后由原始输入兜底。
                     SetTimer(_cover, RawTimerBase + (uint)action, 25, IntPtr.Zero);
+                }
                 else
+                {
                     FireShortcut(action, "RawKeyboard");
+                }
             }
         }
         finally { Marshal.FreeHGlobal(buf); }
@@ -1129,6 +1298,11 @@ public sealed class KeyboardHookService : IDisposable
                 {
                     KillTimer(hwnd, (uint)wParam);
                     FireShortcut((ShortcutAction)((int)wParam - RawTimerBase), "RawKeyboard");
+                }
+                else if (wParam >= SingleKeyHoldTimerBase && wParam < SingleKeyHoldTimerBase + KeyboardShortcuts.Actions.Length)
+                {
+                    KillTimer(hwnd, (uint)wParam);
+                    HandleSingleKeyHoldTimeout((ShortcutAction)((int)wParam - SingleKeyHoldTimerBase));
                 }
                 else if (wParam == OemSweepTimerId)
                 {
@@ -1543,6 +1717,7 @@ public sealed class KeyboardHookService : IDisposable
     private const int CoverTimerId = 1;
     private const int OemSweepTimerId = 2;
     private const int RawTimerBase = 3;
+    private const int SingleKeyHoldTimerBase = 20;
     private const int HotkeyIdBase = 0x474C;
     private const uint MOD_ALT = 0x0001;
     private const uint MOD_CONTROL = 0x0002;

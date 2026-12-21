@@ -46,6 +46,11 @@ internal static class Program
 
         var launch = UiSound.LoadSamples(UiSoundKind.LaunchGame);
         var confirm = UiSound.LoadSamples(UiSoundKind.Confirm);
+        var launchPeak = launch.Max(s => Math.Abs((int)s));
+        var launchTail = Math.Abs((int)launch[^1]);
+        Check(launch.Length >= 48000, $"LaunchGame ({launch.Length} samples) is long & spacious (>= 1.1s)");
+        Check(launchPeak is > 4000 and < 32700, $"LaunchGame has rich non-clipping peak amplitude ({launchPeak})");
+        Check(launchTail < 30, $"LaunchGame fades cleanly to silence at tail ({launchTail})");
         Check(launch.Length > confirm.Length, $"LaunchGame ({launch.Length}) is distinct & fuller than Confirm ({confirm.Length})");
 
         // 3) Live WASAPI engine warm-up & clean close (never calls Play so test stays silent)

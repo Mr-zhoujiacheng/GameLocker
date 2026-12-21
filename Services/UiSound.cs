@@ -670,51 +670,201 @@ internal static class UiSound
     }
 
     /// <summary>
-    /// 全屏模式“开始游戏”专属启动音效（360ms）：
-    /// 低频扎实的按下质感 + 明亮上扬的主机级三和弦（C5 → G5 → C6 + 柔和 E6 泛音），
-    /// 与普通 Confirm/Select 区分开，按下瞬间即可听出进入游戏的仪式感。
+    /// 全屏模式“开始游戏”专属启动音效（1.20s）：
+    /// 主机级启动结构（参考 PS5 / Switch / Steam Deck）：
+    /// 1) 确定性状态变量带通能量推升 Whoosh（0→135ms 上扫蓄力，135→480ms 展开消散）
+    /// 2) 瞬间点火触发音（t=0ms FM 玻璃感短音 E4+A4 + 紧凑低频点按）
+    /// 3) 135ms 英雄感启动冲击（低音下潜 Boom + A 大调开阔五度/八度/大三/九音 FM 水晶和弦 + 温暖铺底）
+    /// 4) 紧凑厅堂空间混响（0.78 干声 / 0.22 湿声）与温和母带归一化。
     /// </summary>
     private static byte[] SynthesizeLaunchGame()
     {
-        const int durationMs = 360;
+        const int durationMs = 1200;
+        const double impactAt = 0.135;
         var count = SampleRate * durationMs / 1000;
         var duration = durationMs / 1000.0;
-        var bytes = new byte[count * 2];
-        const double fadeOut = 0.025;
+        var dry = new double[count];
 
-        double subPhase = 0;
+        // 确定性 LCG 白噪声 + 2 极点状态变量带通滤波器（SVF）状态
+        uint rng = 0x51A7C3D9;
+        double svfLow = 0, svfBand = 0;
+        const double svfDamp = 1.0 / 2.4; // Q ≈ 2.4
+
+        double pickupThumpPhase = 0;
+        double boomPhase = 0;
+        double bodyA2Phase = 0;
+        double bodyE3Phase = 0;
+
         for (var i = 0; i < count; i++)
         {
             var t = i / (double)SampleRate;
 
-            // 1) 起手低频脉冲（155Hz -> 92Hz），模拟主机按下“开始游玩”的沉稳回弹
-            var subHz = 92.0 + 63.0 * Math.Exp(-t / 0.032);
-            subPhase += 2 * Math.PI * subHz / SampleRate;
-            var sub = Math.Sin(subPhase) * SoftAttack(t, 0.002) * Math.Exp(-t / 0.052) * 0.48;
+            // 1) 能量推升 Whoosh（0 -> 480ms）
+            double whoosh = 0;
+            if (t < 0.480)
+            {
+                rng = rng * 1664525u + 1013904223u;
+                var noise = ((rng >> 8) / 16777215.0) * 2.0 - 1.0;
 
-            // 2) 上扬清透和弦：C5(0ms) -> G5(42ms) -> C6 + E6 空气泛音(86ms)
-            var n1 = ToneAt(t, 0.000, 523.25, 0.095, 0.34, 0.14);
-            var n2 = ToneAt(t, 0.042, 783.99, 0.115, 0.32, 0.12);
-            var n3 = ToneAt(t, 0.086, 1046.50, 0.155, 0.30, 0.08);
-            var air = ToneAt(t, 0.095, 1318.51, 0.145, 0.13, 0.0);
+                double cutoffHz, whooshEnv;
+                if (t < impactAt)
+                {
+                    var p = t / impactAt;
+                    cutoffHz = 320.0 + (2600.0 - 320.0) * (p * p);
+                    whooshEnv = RaisedCosineAttack(t, impactAt);
+                }
+                else
+                {
+                    var dt = t - impactAt;
+                    var p = Math.Clamp(dt / (0.480 - impactAt), 0.0, 1.0);
+                    cutoffHz = 2600.0 * Math.Pow(550.0 / 2600.0, p);
+                    whooshEnv = Math.Exp(-dt / 0.125);
+                }
 
-            var v = sub + n1 + n2 + n3 + air;
-            var tail = duration - t;
-            if (tail < fadeOut) v *= tail / fadeOut;
+                var f = Math.Clamp(2.0 * Math.Sin(Math.PI * cutoffHz / SampleRate), 0.0, 0.85);
+                svfLow += f * svfBand;
+                var svfHigh = noise - svfLow - svfDamp * svfBand;
+                svfBand += f * svfHigh;
+                whoosh = svfBand * whooshEnv * 0.26;
+            }
 
-            WriteSample(bytes, i, Math.Tanh(v) * 14500);
+            // 2) 点火触发音（t = 0ms）：按下 A 瞬间即有干脆反馈
+            var pickupHz = 85.0 + 75.0 * Math.Exp(-t / 0.022);
+            pickupThumpPhase += 2 * Math.PI * pickupHz / SampleRate;
+            var pickupThump = Math.Sin(pickupThumpPhase) * RaisedCosineAttack(t, 0.002) * Math.Exp(-t / 0.045) * 0.22;
+            var pickupChime =
+                FmCrystal(t, 0.000, 329.63, 0.002, 0.095, 0.22, 2.0, 0.90, 0.035) + // E4
+                FmCrystal(t, 0.000, 440.00, 0.002, 0.095, 0.18, 2.0, 0.90, 0.035);  // A4
+
+            // 3) 135ms 英雄感启动冲击（低音 Boom + FM 水晶和弦 + 温暖铺底）
+            double boom = 0;
+            double chord = 0;
+            double bodyPad = 0;
+            if (t >= impactAt)
+            {
+                var dt = t - impactAt;
+
+                var boomHz = 55.0 + 85.0 * Math.Exp(-dt / 0.055);
+                boomPhase += 2 * Math.PI * boomHz / SampleRate;
+                var subBoom = Math.Sin(boomPhase) * RaisedCosineAttack(dt, 0.003) * Math.Exp(-dt / 0.230) * 0.48;
+
+                bodyA2Phase += 2 * Math.PI * 110.00 / SampleRate;
+                bodyE3Phase += 2 * Math.PI * 164.81 / SampleRate;
+                var midBodyEnv = RaisedCosineAttack(dt, 0.006) * Math.Exp(-dt / 0.380);
+                var midBody = (Math.Sin(bodyA2Phase) * 0.26 + Math.Sin(bodyE3Phase) * 0.18) * midBodyEnv;
+                boom = subBoom + midBody;
+
+                // 温暖展开的支撑铺底（135ms -> 1050ms）
+                var padEnv = RaisedCosineAttack(dt, 0.028) * Math.Exp(-dt / 0.460);
+                bodyPad = (
+                    Math.Sin(2 * Math.PI * 220.00 * dt) * 0.13 +
+                    Math.Sin(2 * Math.PI * 329.63 * dt) * 0.11 +
+                    Math.Sin(2 * Math.PI * 554.37 * dt) * 0.10
+                ) * padEnv;
+            }
+
+            chord =
+                FmCrystal(t, 0.135, 440.00, 0.003, 0.46, 0.26, 2.0, 1.30, 0.065) + // A4
+                FmCrystal(t, 0.135, 659.25, 0.004, 0.50, 0.25, 2.0, 1.10, 0.060) + // E5
+                FmCrystal(t, 0.145, 880.00, 0.006, 0.54, 0.21, 2.0, 0.85, 0.055) + // A5
+                FmCrystal(t, 0.210, 554.37, 0.012, 0.48, 0.17, 2.0, 0.65, 0.050) + // C#5
+                FmCrystal(t, 0.245, 987.77, 0.018, 0.42, 0.08, 2.0, 0.35, 0.040);  // B5
+
+            dry[i] = whoosh + pickupThump + pickupChime + boom + chord + bodyPad;
         }
+
+        // 4) 确定性厅堂空间混响（4 早期反射 + 3 阻尼梳状滤波 + 1 全通扩散）
+        int[] erDelays = [750, 1280, 1897, 2690];
+        double[] erGains = [0.18, 0.14, 0.10, 0.07];
+        int[] combDelays = [1553, 1907, 2311];
+        const double combFeedback = 0.56;
+        const double combDamp = 0.34;
+        var combBufs = new[] { new double[combDelays[0]], new double[combDelays[1]], new double[combDelays[2]] };
+        var combIdx = new int[3];
+        var combLp = new double[3];
+
+        const int apDelay = 347;
+        const double apGain = 0.5;
+        var apBuf = new double[apDelay];
+        var apIdx = 0;
+
+        var mix = new double[count];
+        for (var i = 0; i < count; i++)
+        {
+            var x = dry[i];
+            var wet = 0.0;
+            for (var e = 0; e < erDelays.Length; e++)
+            {
+                var src = i - erDelays[e];
+                if (src >= 0) wet += dry[src] * erGains[e];
+            }
+
+            var combSum = 0.0;
+            for (var c = 0; c < combBufs.Length; c++)
+            {
+                var buf = combBufs[c];
+                var idx = combIdx[c];
+                var delayed = buf[idx];
+                combLp[c] += combDamp * (delayed - combLp[c]);
+                buf[idx] = x + combLp[c] * combFeedback;
+                combIdx[c] = (idx + 1) % buf.Length;
+                combSum += delayed;
+            }
+            wet += combSum * 0.32;
+
+            var apDelayed = apBuf[apIdx];
+            var apOut = -apGain * wet + apDelayed;
+            apBuf[apIdx] = wet + apGain * apOut;
+            apIdx = (apIdx + 1) % apDelay;
+
+            mix[i] = x * 0.78 + apOut * 0.22;
+        }
+
+        // 5) 母带处理：一阶隔直高通 -> 软饱和 -> 220ms 余弦淡出 -> 峰值归一化（17500 raw -> ~9625 post-Volume）
+        const double fadeOut = 0.220;
+        double prevX = 0, prevY = 0, peak = 0;
+        for (var i = 0; i < count; i++)
+        {
+            var hp = mix[i] - prevX + 0.996 * prevY;
+            prevX = mix[i];
+            prevY = hp;
+
+            var v = Math.Tanh(hp * 1.15);
+            var t = i / (double)SampleRate;
+            var tail = duration - t;
+            if (tail < fadeOut)
+            {
+                var p = Math.Clamp(tail / fadeOut, 0.0, 1.0);
+                v *= 0.5 - 0.5 * Math.Cos(Math.PI * p);
+            }
+            mix[i] = v;
+            var abs = Math.Abs(v);
+            if (abs > peak) peak = abs;
+        }
+
+        var scale = peak > 1e-6 ? 17500.0 / peak : 0.0;
+        var bytes = new byte[count * 2];
+        for (var i = 0; i < count; i++)
+            WriteSample(bytes, i, mix[i] * scale);
         return bytes;
     }
 
-    private static double ToneAt(double t, double onset, double hz, double decay, double gain, double harmonic)
+    private static double FmCrystal(
+        double t, double onset, double hz, double attack, double decay, double gain,
+        double modRatio, double modIndex, double modDecay)
     {
         var dt = t - onset;
         if (dt < 0) return 0;
         var w = 2 * Math.PI * hz * dt;
-        return (Math.Sin(w) + harmonic * Math.Sin(w * 2))
-            * SoftAttack(dt, 0.003) * Math.Exp(-dt / decay) * gain;
+        var w2 = w * 1.0022;
+        var index = modIndex * Math.Exp(-dt / modDecay);
+        var s1 = Math.Sin(w + index * Math.Sin(modRatio * w));
+        var s2 = Math.Sin(w2 + index * Math.Sin(modRatio * w2));
+        return (s1 + s2) * 0.5 * RaisedCosineAttack(dt, attack) * Math.Exp(-dt / decay) * gain;
     }
+
+    private static double RaisedCosineAttack(double dt, double attackSeconds) =>
+        dt >= attackSeconds ? 1.0 : 0.5 - 0.5 * Math.Cos(Math.PI * dt / attackSeconds);
 
     private static void WriteSample(byte[] bytes, int index, double value)
     {

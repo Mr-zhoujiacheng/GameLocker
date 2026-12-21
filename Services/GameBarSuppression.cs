@@ -96,7 +96,8 @@ internal static class GameBarSuppression
                 if (enabled)
                 {
                     // 仅在首次接管（且尚无上次未恢复快照）时记录用户原始值，避免异常退出重启后丢失原设置
-                    if (store.ReadSnapshot() is null)
+                    var existingRaw = store.ReadSnapshot();
+                    if (existingRaw is null)
                     {
                         var appCap = store.ReadDword(GameDvrSubKey, AppCaptureValue);
                         var nexus = store.ReadDword(GameBarSubKey, UseNexusValue);
@@ -115,12 +116,23 @@ internal static class GameBarSuppression
                         };
                         store.WriteSnapshot(JsonSerializer.Serialize(snap));
                     }
+                    else
+                    {
+                        // 兼容旧版升级：旧版曾将 UseNexusForGameBarEnabled 置 0（影响 Xbox/Nexus 长按任务切换），此处自动还原。
+                        var legacySnap = JsonSerializer.Deserialize<Snapshot>(existingRaw);
+                        if (legacySnap is not null && store.ReadDword(GameBarSubKey, UseNexusValue) == 0)
+                        {
+                            if (legacySnap.HadUseNexus && legacySnap.UseNexus != 0)
+                                store.WriteDword(GameBarSubKey, UseNexusValue, legacySnap.UseNexus);
+                            else if (!legacySnap.HadUseNexus)
+                                store.DeleteValue(GameBarSubKey, UseNexusValue);
+                        }
+                    }
                     store.WriteDword(GameDvrSubKey, AppCaptureValue, 0);
-                    store.WriteDword(GameBarSubKey, UseNexusValue, 0);
                     store.WriteDword(GameBarSubKey, ShowStartupPanelValue, 0);
                     store.WriteDword(GameConfigSubKey, GameDvrEnabledValue, 0);
                     if (!_active)
-                        DebugLog.Write("[GameBar 屏蔽] 已按当前绑定的 MSI 右键 / Win+G 临时关闭系统 Game Bar 弹出");
+                        DebugLog.Write("[GameBar 屏蔽] 已按当前绑定的 MSI 右键 / Win+G 临时关闭系统 Game Bar 弹出（保留 UseNexusForGameBarEnabled 以维持长按任务视图）");
                     _active = true;
                 }
                 else

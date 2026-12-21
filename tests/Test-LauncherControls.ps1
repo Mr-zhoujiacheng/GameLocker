@@ -66,7 +66,9 @@ try {
     $calls.Clear()
     $onKey = [Action[int,int]]{ param($vk,$mods) $calls.Add("$vk/$mods") }
     $onCancel = [Action]{ $calls.Add('cancel') }
-    $capture.Invoke($hook, @($onKey, $onCancel))
+    # Disable the OEM guard while feeding synthetic keyboard events.
+    $captureArgs = @($onKey, $onCancel, $null, $false, $true, $false)
+    $capture.Invoke($hook, $captureArgs)
     Invoke-TestKey 0x5B 0x100
     Invoke-TestKey 0x5B 0x101
     Assert-ControlResult ($hookType.GetField('_captureMods', $instance).GetValue($hook) -eq 0) 'released Win key is not recorded'
@@ -74,7 +76,7 @@ try {
     Invoke-TestKey 0x78 0x100
     Invoke-TestKey 0x78 0x101
     Invoke-TestKey 0x11 0x101
-    $capture.Invoke($hook, @($onKey, $onCancel))
+    $capture.Invoke($hook, $captureArgs)
     Invoke-TestKey 0x1B 0x100
     Invoke-TestKey 0x1B 0x101
     Assert-ControlResult (($calls -join ',') -eq '120/1,cancel') 'Ctrl+F9 capture and Esc cancellation'

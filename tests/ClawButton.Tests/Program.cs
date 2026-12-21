@@ -30,6 +30,9 @@ Check(filter.Accept(0x00220029, 2) && !filter.Accept(0x29, 82) && filter.Accept(
 var rightFilter = new MsiClawButton.RightPressFilter();
 Check(!rightFilter.Accept(0x29, 0) && !rightFilter.Accept(0x2a, 1), "right filter ignores left and other events");
 Check(rightFilter.Accept(0x00220058, 2) && !rightFilter.Accept(0x58, 82) && rightFilter.Accept(0x58, 500), "right filter low byte and debounce");
+var rightLongFilter = new MsiClawButton.RightLongPressFilter();
+Check(!rightLongFilter.Accept(0x29, 0) && !rightLongFilter.Accept(0x58, 1), "right long filter ignores left and short right events");
+Check(rightLongFilter.Accept(0x0022002A, 2) && !rightLongFilter.Accept(0x2A, 82) && rightLongFilter.Accept(0x2A, 500), "right long filter low byte and debounce");
 
 var presses = 0;
 using var listener = new MsiClawButton(() => Interlocked.Increment(ref presses));
@@ -195,11 +198,13 @@ Check(MsiClawSession.Run(parent, view) == MsiClawButton.State.Failed
 widget.FailEnter = false;
 var activeAtDelivery = true;
 var rightPresses = 0;
+var rightLongPresses = 0;
 using var receiver = new MsiClawButton(() =>
 {
     activeAtDelivery = mainPackage.Active || server.Running;
     Interlocked.Increment(ref presses);
-}, () => Interlocked.Increment(ref rightPresses));
+}, () => Interlocked.Increment(ref rightPresses),
+   () => Interlocked.Increment(ref rightLongPresses));
 receiver.ReceiveFromHelper(true);
 var run = Task.Run(() => MsiClawSession.Run(parent, view));
 bool Ready() => view.ReadInt32(MsiClawSession.Status) == (int)MsiClawButton.State.Listening;
@@ -212,6 +217,9 @@ last.Emit(0x58);
 await Until(() => rightPresses == 1);
 await Task.Delay(150);
 Check(view.ReadInt32(MsiClawSession.Suppressions) == 0 && rightPresses == 1, "right button forwards to parent without starting Center M sweep");
+last.Emit(0x2A);
+await Until(() => rightLongPresses == 1);
+Check(rightLongPresses == 1, "full takeover forwards right long press (0x2A) to preserve task view");
 mainPackage.Active = true;
 server.Running = true;
 last.Emit(0x29);
@@ -220,6 +228,20 @@ Check(KeyboardHookService.Suppressed, "confirmed left press wakes elevated sweep
 await Until(() => presses == 3);
 Check(presses == 3, "session forwards only the Claw button");
 Check(!activeAtDelivery, "a restarted listener is stopped before the card receives a left press");
+view.Write(MsiClawSession.TakeoverMode, MsiClawSession.TakeoverListenOnly);
+await Until(() => server.Running && foundation.Running && !mainPackage.Blocked && !widget.Blocked);
+Check(Ready() && view.ReadInt32(MsiClawSession.PackageCount) == 0,
+    "switching to ListenOnly restores OEM components while staying Listening");
+await Task.Delay(320); // 等待上次 0x58 的 300ms 去抖窗口过期
+last.Emit(0x58);
+await Until(() => rightPresses == 2);
+last.Emit(0x29);
+last.Emit(0x2A);
+await Task.Delay(150);
+Check(presses == 3 && rightLongPresses == 1,
+    "ListenOnly forwards right short press but leaves left (0x29) and right long (0x2A) to native OEM");
+view.Write(MsiClawSession.TakeoverMode, MsiClawSession.TakeoverFull);
+await Until(() => !server.Running && !foundation.Running && mainPackage.Blocked && widget.Blocked);
 view.Write(MsiClawSession.Resume, 1);
 await Until(() => ManagementEventWatcher.Last != last && Ready());
 Check(!server.Running && !foundation.Running, "reconnect after resume");
@@ -292,8 +314,11 @@ Check(HandheldButtonService.IsMsiClawRight(HandheldButtonService.MsiClawRightId)
 Check(HandheldOemGuard.IsOemSurface(@"C:\Windows\System32\ApplicationFrameHost.exe", "Xbox Game Bar", includeGameBar: true)
     && HandheldOemGuard.IsOemSurface(@"C:\Windows\System32\ApplicationFrameHost.exe", "游戏栏", includeGameBar: true)
     && HandheldOemGuard.IsOemSurface(@"C:\Program Files\WindowsApps\XboxGameBar.exe", "", includeGameBar: true)
+    && HandheldOemGuard.IsOemSurface(@"C:\Program Files\MSI\MSI Center M\MSI_Center_M_Server.exe", "Quick Settings", includeGameBar: true)
+    && HandheldOemGuard.IsOemSurface(@"C:\Program Files\MSI\MSI Center M\MSI_Center_M_Server.exe", "快捷设置", includeGameBar: true)
+    && !HandheldOemGuard.IsOemSurface(@"C:\Program Files\MSI\MSI Center M\MSI_Center_M_Server.exe", "Quick Settings", includeGameBar: false)
     && !HandheldOemGuard.IsOemSurface(@"C:\Windows\System32\ApplicationFrameHost.exe", "Xbox Game Bar", includeGameBar: false),
-    "recognize Game Bar UWP and host surfaces only when Game Bar suppression is enabled");
+    "recognize Game Bar and MSI Quick Settings surfaces only when Game Bar suppression is enabled");
 
 var multiGbHits = new List<(nint hwnd, bool retry)>();
 var gbGuard = new HandheldOemGuard(
@@ -307,18 +332,22 @@ Check(multiGbHits.Count == 5 && multiGbHits[0] == (701, false) && multiGbHits[3]
 
 var fakeReg = new FakeGameBarRegistryStore();
 fakeReg.WriteDword(GameBarSuppression.GameDvrSubKey, GameBarSuppression.AppCaptureValue, 1);
+fakeReg.WriteDword(GameBarSuppression.GameBarSubKey, GameBarSuppression.UseNexusValue, 1);
 fakeReg.WriteDword(GameBarSuppression.GameConfigSubKey, GameBarSuppression.GameDvrEnabledValue, 1);
 GameBarSuppression.SetEnabled(true, fakeReg);
 Check(fakeReg.ReadDword(GameBarSuppression.GameDvrSubKey, GameBarSuppression.AppCaptureValue) == 0
-    && fakeReg.ReadDword(GameBarSuppression.GameBarSubKey, GameBarSuppression.UseNexusValue) == 0
+    && fakeReg.ReadDword(GameBarSuppression.GameBarSubKey, GameBarSuppression.UseNexusValue) == 1
     && fakeReg.ReadDword(GameBarSuppression.GameBarSubKey, GameBarSuppression.ShowStartupPanelValue) == 0
     && fakeReg.ReadDword(GameBarSuppression.GameConfigSubKey, GameBarSuppression.GameDvrEnabledValue) == 0,
-    "GameBarSuppression disables all 4 Game Bar HKCU keys when bound");
-// 重复开启（模拟异常退出后重启）不能覆盖最初快照里的原始值
+    "GameBarSuppression disables capture/startup keys while keeping UseNexusForGameBarEnabled intact");
+// 模拟旧版遗留快照（曾把 UseNexusForGameBarEnabled 写为 0）：再次启用时自动还原
+fakeReg.WriteDword(GameBarSuppression.GameBarSubKey, GameBarSuppression.UseNexusValue, 0);
 GameBarSuppression.SetEnabled(true, fakeReg);
+Check(fakeReg.ReadDword(GameBarSuppression.GameBarSubKey, GameBarSuppression.UseNexusValue) == 1,
+    "GameBarSuppression heals legacy UseNexusForGameBarEnabled=0 on upgrade");
 GameBarSuppression.SetEnabled(false, fakeReg);
 Check(fakeReg.ReadDword(GameBarSuppression.GameDvrSubKey, GameBarSuppression.AppCaptureValue) == 1
-    && fakeReg.ReadDword(GameBarSuppression.GameBarSubKey, GameBarSuppression.UseNexusValue) is null
+    && fakeReg.ReadDword(GameBarSuppression.GameBarSubKey, GameBarSuppression.UseNexusValue) == 1
     && fakeReg.ReadDword(GameBarSuppression.GameBarSubKey, GameBarSuppression.ShowStartupPanelValue) is null
     && fakeReg.ReadDword(GameBarSuppression.GameConfigSubKey, GameBarSuppression.GameDvrEnabledValue) == 1
     && fakeReg.ReadSnapshot() is null,

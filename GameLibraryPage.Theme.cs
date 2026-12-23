@@ -220,6 +220,15 @@ public sealed partial class GameLibraryPage
             SpotlightLaunchButton.CornerRadius = btnCorner;
             SpotlightLaunchButton.FontFamily = hintFont;
         }
+        if (SpotlightModButton is not null)
+        {
+            SpotlightModButton.CornerRadius = btnCorner;
+            SpotlightModButton.Background = pillBg;
+            SpotlightModButton.BorderBrush = pillBorder;
+            SpotlightModButton.Foreground = pillInk;
+            UpdateSpotlightModVisibility();
+        }
+        if (SpotlightModIcon is not null) SpotlightModIcon.Foreground = pillInk;
         if (SpotlightDetailButton is not null)
         {
             SpotlightDetailButton.CornerRadius = btnCorner;

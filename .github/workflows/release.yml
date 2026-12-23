@@ -9,7 +9,7 @@ on:
       release_tag:
         description: Release tag to publish
         required: true
-        default: v3.9.3
+        default: v4.0.0
         type: string
 
 permissions:
@@ -75,6 +75,8 @@ jobs:
           dotnet run --project tests/DockTouch.Tests/DockTouch.Tests.csproj -c Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet run --project tests/SettingsNav.Tests/SettingsNav.Tests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet run --project tests/ModManager.Tests/ModManager.Tests.csproj -c Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\tests\ProxyLifecycle.Tests\Test-ProxyLifecycleSource.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

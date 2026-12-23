@@ -1,6 +1,7 @@
 using GameLocker.Models;
 using GameLocker.Services;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -203,6 +204,7 @@ public sealed partial class GameLibraryPage
 
         SpotlightTitle.Text = game.DisplayName;
         SpotlightMeta.Text = BuildSpotlightMetaLine(game);
+        UpdateSpotlightModVisibility();
 
         var heroPath = game.HeroPath;
         var backdropKey = heroPath ?? $"__none__:{SettingsService.Current.TileTheme}";
@@ -493,6 +495,35 @@ public sealed partial class GameLibraryPage
         StopSpotlightVideo();
         if (game.IsAvailable) await LaunchAsync(game);
         else await RepairAsync(game);
+    }
+
+    private void UpdateSpotlightModVisibility()
+    {
+        if (SpotlightModButton is null) return;
+        var modInPack = GameLibraryCardCatalog.IsCardInPack(SettingsService.Current.GameLibraryCardPack, GameLibraryCardIds.Mod);
+        SpotlightModButton.Visibility = modInPack ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void SpotlightModClicked(object sender, RoutedEventArgs e)
+    {
+        _spotlightActionHandled = true;
+        if (_spotlightGame is not { } game) return;
+        if (!GameLibraryCardCatalog.IsCardInPack(SettingsService.Current.GameLibraryCardPack, GameLibraryCardIds.Mod))
+        {
+            UpdateSpotlightModVisibility();
+            return;
+        }
+        StopSpotlightVideo();
+        var running = ForegroundWatcherService.AutomaticPause?.GameId == game.Id
+            || await Task.Run(() => LaunchService.IsLibraryGameRunning(game));
+        if (running)
+        {
+            SetStatus("游戏运行中，关闭游戏后再进入 MOD 专区。");
+            FloatingToastService.Show("游戏运行中，关闭游戏后再进入 MOD 专区。", warning: true);
+            return;
+        }
+        OpenGame(game, animate: true, assumedRunning: false,
+            initialCardId: GameLibraryCardIds.Mod, openModBrowse: true);
     }
 
     private void SpotlightDetailClicked(object sender, RoutedEventArgs e)

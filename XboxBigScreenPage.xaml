@@ -588,6 +588,13 @@
                                         <FontIcon Glyph="&#xE9E9;" FontSize="18"/>
                                     </Button>
 
+                                    <Button x:Name="ModActionButton" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                            Padding="12,0" Click="OnModActionClicked"
+                                            AutomationProperties.Name="MOD 专区"
+                                            ToolTipService.ToolTip="MOD 专区">
+                                        <FontIcon Glyph="&#xEA86;" FontSize="18"/>
+                                    </Button>
+
                                     <Button x:Name="CloudSaveStatusButton" Style="{StaticResource PsSecondaryPillButtonStyle}"
                                             Padding="12,0" Visibility="Collapsed" Click="OnCloudSaveStatusClicked"
                                             AutomationProperties.Name="云存档状态" ToolTipService.ToolTip="云存档状态">

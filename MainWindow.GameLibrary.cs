@@ -344,8 +344,26 @@ public sealed partial class MainWindow
     }
 
     private long _lastLibrarySummonMs;
+    private BigScreenLibrarySummon? _pendingBigScreenSummon;
 
-    internal readonly record struct BigScreenLibrarySummon(Guid GameId, bool HideOverviewCard, bool AssumedRunning);
+    internal readonly record struct BigScreenLibrarySummon(
+        Guid GameId,
+        bool HideOverviewCard,
+        bool AssumedRunning,
+        string? InitialCardId = null,
+        bool OpenModBrowse = false);
+
+    internal void OpenGameModZoneFromBigScreen(Guid gameId)
+    {
+        if (_exiting || IsCapturingNow()) return;
+        _pendingBigScreenSummon = new BigScreenLibrarySummon(
+            gameId,
+            HideOverviewCard: true,
+            AssumedRunning: false,
+            InitialCardId: GameLibraryCardIds.Mod,
+            OpenModBrowse: true);
+        ShowFromTray(SummonPage.Library);
+    }
 
     internal void SummonGameLibrary()
     {
@@ -399,8 +417,9 @@ public sealed partial class MainWindow
 
     private bool PrepareGameLibraryForSummon(nint foregroundBeforeSummon)
     {
-        BigScreenLibrarySummon? bigScreenTarget = null;
-        if (IsBigScreenModeActive)
+        BigScreenLibrarySummon? bigScreenTarget = _pendingBigScreenSummon;
+        _pendingBigScreenSummon = null;
+        if (bigScreenTarget is null && IsBigScreenModeActive)
         {
             bigScreenTarget = ResolveBigScreenLibrarySummon(foregroundBeforeSummon);
             if (bigScreenTarget is null) return false;

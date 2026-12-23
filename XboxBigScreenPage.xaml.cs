@@ -1548,6 +1548,7 @@ public sealed partial class XboxBigScreenPage : Page
         if (StopGameButton.Visibility == Visibility.Visible) _detailActionButtons.Add(StopGameButton);
         _detailActionButtons.Add(FavoriteActionButton);
         _detailActionButtons.Add(GameSettingsActionButton);
+        if (ModActionButton.Visibility == Visibility.Visible) _detailActionButtons.Add(ModActionButton);
         if (CloudSaveStatusButton.Visibility == Visibility.Visible) _detailActionButtons.Add(CloudSaveStatusButton);
         _detailActionFocusIndex = Math.Clamp(_detailActionFocusIndex, 0, Math.Max(0, _detailActionButtons.Count - 1));
     }
@@ -1569,8 +1570,10 @@ public sealed partial class XboxBigScreenPage : Page
         if (game is null) return;
         var running = _runningGameIds.Contains(game.Id);
         _currentGameRunning = running;
+        var modInPack = GameLibraryCardCatalog.IsCardInPack(SettingsService.Current.GameLibraryCardPack, GameLibraryCardIds.Mod);
         DetailRunningBadge.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
         StopGameButton.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+        ModActionButton.Visibility = (!running && modInPack) ? Visibility.Visible : Visibility.Collapsed;
         PlayPrimaryLabel.Text = running ? "继续游戏" : "开始游玩";
         PlayPrimaryIcon.Glyph = "\uE768";
         RebuildDetailActionButtonsList();
@@ -2232,6 +2235,9 @@ public sealed partial class XboxBigScreenPage : Page
                 StripTileKind.AddGame => "添加游戏",
                 _ => SelectedGame is null ? "添加游戏" : (_currentGameRunning ? "继续游戏" : "开始游玩")
             },
+            FocusZone.DetailActions when _detailActionFocusIndex >= 0
+                && _detailActionFocusIndex < _detailActionButtons.Count
+                && ReferenceEquals(_detailActionButtons[_detailActionFocusIndex], ModActionButton) => "打开 MOD 专区",
             FocusZone.AllGamesPreviewActions => _allGamesPreviewActionIndex == 0 ? "查看全部游戏" : "添加游戏",
             FocusZone.DetailRow1 or FocusZone.DetailRow2News or FocusZone.DetailRow3Media => "打开查看",
             _ => "确认"
@@ -2277,6 +2283,7 @@ public sealed partial class XboxBigScreenPage : Page
         if (ReferenceEquals(btn, PlayPrimaryButton)) _ = LaunchSelectedGameAsync();
         else if (ReferenceEquals(btn, StopGameButton)) { PlayUiSound(UiSoundKind.Back); _ = StopSelectedGameAsync(); }
         else if (ReferenceEquals(btn, FavoriteActionButton)) OnToggleFavoriteClicked(this, new RoutedEventArgs());
+        else if (ReferenceEquals(btn, ModActionButton)) { PlayUiSound(UiSoundKind.Confirm); OnModActionClicked(this, new RoutedEventArgs()); }
         else if (ReferenceEquals(btn, GameSettingsActionButton)) { PlayUiSound(UiSoundKind.Confirm); OnGameSettingsActionClicked(this, new RoutedEventArgs()); }
         else if (ReferenceEquals(btn, CloudSaveStatusButton)) { PlayUiSound(UiSoundKind.Confirm); OnCloudSaveStatusClicked(this, new RoutedEventArgs()); }
     }
@@ -2396,6 +2403,23 @@ public sealed partial class XboxBigScreenPage : Page
         catch (Exception ex) { ShowToast("更新收藏失败：" + ex.Message, isWarning: true); }
     }
 
+    private void OnModActionClicked(object sender, RoutedEventArgs e)
+    {
+        if (SelectedGame is not { } game) return;
+        if (!GameLibraryCardCatalog.IsCardInPack(SettingsService.Current.GameLibraryCardPack, GameLibraryCardIds.Mod))
+        {
+            ApplyCachedRunningState();
+            UpdateFocusVisuals();
+            return;
+        }
+        if (_runningGameIds.Contains(game.Id) || ForegroundWatcherService.AutomaticPause?.GameId == game.Id)
+        {
+            ShowToast("游戏运行中，关闭游戏后再进入 MOD 专区。", isWarning: true);
+            return;
+        }
+        App.Main?.OpenGameModZoneFromBigScreen(game.Id);
+    }
+
     private void OnGameSettingsActionClicked(object sender, RoutedEventArgs e)
     {
         if (SelectedGame is not { } game) return;
@@ -2418,6 +2442,7 @@ public sealed partial class XboxBigScreenPage : Page
         _uiQueue.TryEnqueue(() =>
         {
             if (!IsLoaded) return;
+            ApplyCachedRunningState();
             UpdateCloudSaveStatusIndicator(SelectedGame);
             RebuildDetailActionButtonsList();
             UpdateFocusVisuals();

@@ -267,6 +267,14 @@
                                 Click="SpotlightDetailClicked" AutomationProperties.Name="查看游戏详情">
                             <TextBlock Text="详情" FontSize="12" FontWeight="SemiBold"/>
                         </Button>
+                        <Button x:Name="SpotlightModButton" Width="32" Height="32" Padding="0" CornerRadius="8"
+                                Background="#8A121620" Foreground="#F2FFFFFF"
+                                BorderBrush="#3EFFFFFF" BorderThickness="1"
+                                IsTabStop="False" AllowFocusOnInteraction="False"
+                                Click="SpotlightModClicked" AutomationProperties.Name="MOD 专区"
+                                ToolTipService.ToolTip="MOD 专区">
+                            <FontIcon x:Name="SpotlightModIcon" Glyph="&#xEA86;" FontSize="13.5"/>
+                        </Button>
                     </StackPanel>
                 </Grid>
             </Grid>
@@ -560,5 +568,8 @@
                 </Button>
             </Grid>
         </Grid>
+
+        <!-- 软件内自适应主题弹窗层（MOD 登录与下载内置弹窗，不跳出软件外） -->
+        <Grid x:Name="ModWebModalHost" Grid.RowSpan="3" Visibility="Collapsed" Canvas.ZIndex="90"/>
     </Grid>
 </Page>

@@ -24,6 +24,12 @@ public static class RedeemGiftService
                   && MascotWardrobeService.IsOutfitUnlocked(MascotWardrobeService.BrandAdaptiveOutfitId),
             () => MascotWardrobeService.UnlockOutfits("cyber", "kimono", MascotWardrobeService.BrandAdaptiveOutfitId)),
 
+        "来一个模组卡片" => new GiftDefinition(
+            GameLibraryCardCatalog.ModCardGiftId,
+            () => "MOD 专属卡片（可在仓库设置中装入卡包）",
+            () => GameLibraryCardCatalog.IsCardUnlocked(GameLibraryCardIds.Mod),
+            () => { }),
+
         _ => null
     };
 

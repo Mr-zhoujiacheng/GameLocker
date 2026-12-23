@@ -110,7 +110,7 @@ public sealed partial class GameLibraryPage
                     Spacing = 7,
                     Children =
                     {
-                        new FontIcon { Glyph = "\uE768", FontSize = 14, Foreground = new SolidColorBrush(duckColor), VerticalAlignment = VerticalAlignment.Center },
+                        CreateLosslessDuckIcon(19),
                         new TextBlock { Text = "小黄鸭参数设置", FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = LauncherPageTheme.Ink, VerticalAlignment = VerticalAlignment.Center }
                     }
                 },
@@ -198,11 +198,30 @@ public sealed partial class GameLibraryPage
             Text = !string.IsNullOrWhiteSpace(currentPath)
                 ? currentPath
                 : (detectedExe is not null ? $"自动检测：{detectedExe}" : "未检测到 LosslessScaling.exe，请手动选择"),
-            FontSize = 11.5,
+            FontSize = 11.2,
             Foreground = LauncherPageTheme.MutedInk,
-            TextWrapping = TextWrapping.Wrap
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
         };
-        pathStack.Children.Add(pathValueText);
+        var pathDisplayStrip = new Border
+        {
+            Background = LauncherPageTheme.Surface,
+            BorderBrush = LauncherPageTheme.Border,
+            BorderThickness = new Thickness(1),
+            CornerRadius = tileRadius,
+            Padding = new Thickness(10, 7, 10, 7),
+            Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 7,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE8B7", FontSize = 12, Foreground = new SolidColorBrush(duckColor), VerticalAlignment = VerticalAlignment.Center },
+                    pathValueText
+                }
+            }
+        };
+        pathStack.Children.Add(pathDisplayStrip);
 
         var pathBtnRow = new Grid { ColumnSpacing = 8 };
         pathBtnRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -499,7 +518,7 @@ public sealed partial class GameLibraryPage
             Background = LauncherPageTheme.Accent,
             Foreground = LauncherPageTheme.OnAccent,
             BorderBrush = LauncherPageTheme.Accent,
-            BorderThickness = new Thickness(1),
+            BorderThickness = new Thickness(1, 1, 1, 2),
             Content = new TextBlock
             {
                 Text = "完成并返回画面卡片",
@@ -522,11 +541,27 @@ public sealed partial class GameLibraryPage
     private static StackPanel BuildLosslessSubCardTitle(string title, string glyph) => new()
     {
         Orientation = Orientation.Horizontal,
-        Spacing = 7,
+        Spacing = 8,
         Children =
         {
-            new FontIcon { Glyph = glyph, FontSize = 13, Foreground = LauncherPageTheme.Accent, VerticalAlignment = VerticalAlignment.Center },
-            new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = LauncherPageTheme.Ink, VerticalAlignment = VerticalAlignment.Center }
+            new Border
+            {
+                Width = 22,
+                Height = 22,
+                CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 6)),
+                Background = LauncherPageTheme.AccentTint,
+                BorderBrush = LauncherPageTheme.AccentBorder,
+                BorderThickness = new Thickness(1),
+                Child = new FontIcon
+                {
+                    Glyph = glyph,
+                    FontSize = 11.5,
+                    Foreground = LauncherPageTheme.Accent,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            },
+            new TextBlock { Text = title, FontSize = 13.4, FontWeight = FontWeights.SemiBold, Foreground = LauncherPageTheme.Ink, VerticalAlignment = VerticalAlignment.Center }
         }
     };
 

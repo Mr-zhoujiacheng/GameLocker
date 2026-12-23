@@ -144,11 +144,13 @@ public sealed partial class GameLibraryPage
     private bool SyncDetailSections()
     {
         // 在全屏模式游戏库中呼出卡包时隐藏「详情」卡片（全屏游戏库本身即详情页）；
-        // 联网/反作弊游戏自动隐藏「存档」与「修改器」卡片（用不上）。
+        // 联网/反作弊游戏自动隐藏「存档」与「修改器」卡片（用不上）；
+        // 游戏运行中自动隐藏「MOD」卡片（避免运行期文件锁定或修改无法热生效）。
         var activeCards = GameLibraryCardCatalog.ResolveActiveCards(
             SettingsService.Current.GameLibraryCardPack,
             hideOverview: _hideOverviewCard,
-            hideOnlineIncompatible: _hideOnlineCards);
+            hideOnlineIncompatible: _hideOnlineCards,
+            hideMod: _heroGameRunning);
         var unchanged = _detailSections.Length == activeCards.Count;
         if (unchanged)
         {
@@ -163,6 +165,7 @@ public sealed partial class GameLibraryPage
         }
         if (unchanged) return false;
 
+        var prevCardId = CurrentDetailCardId;
         _detailNavigationMotion?.Stop();
         _detailNavigationMotion = null;
         DetailPages.Children.Clear();
@@ -172,7 +175,8 @@ public sealed partial class GameLibraryPage
         for (var i = 0; i < activeCards.Count; i++)
             list[i] = CreateDetailSection(i, activeCards[i]);
         _detailSections = list;
-        _detailSection = 0;
+        var keptIdx = !string.IsNullOrEmpty(prevCardId) ? FindDetailSectionIndex(prevCardId) : -1;
+        _detailSection = keptIdx >= 0 ? keptIdx : 0;
 
         var canCycle = _detailSections.Length > 1;
         PreviousDetailCard.IsEnabled = canCycle;
@@ -461,6 +465,7 @@ public sealed partial class GameLibraryPage
             GameLibraryCardIds.OptiScaler => BuildOptiSection(body, game),
             GameLibraryCardIds.Display => BuildDisplaySection(body, game),
             GameLibraryCardIds.GamepadMap => BuildGamepadMapSection(body, game),
+            GameLibraryCardIds.Mod => BuildModSection(body, game),
             _ => null
         };
         section.PrimaryFocusTarget = primary;
@@ -551,7 +556,7 @@ public sealed partial class GameLibraryPage
 
     private void SwitchDetailSection(int index, bool focusContent = true, int direction = 0)
     {
-        if (_game is null || _dialog is not null || _detailSections.Length == 0 || index < 0 || index >= _detailSections.Length || index == _detailSection) return;
+        if (_game is null || _dialog is not null || IsModWebModalOpen || _detailSections.Length == 0 || index < 0 || index >= _detailSections.Length || index == _detailSection) return;
         if (CurrentDetailCardId == GameLibraryCardIds.Save && _saveSettingsOpen)
         {
             _activeSaveSettingsControl?.CancelPendingOperations();
@@ -574,6 +579,12 @@ public sealed partial class GameLibraryPage
             StopGamepadMapCapture();
             _gamepadMapEditorOpen = false;
             RebuildGamepadMapSectionOnly(focusContent: false);
+        }
+        if (CurrentDetailCardId == GameLibraryCardIds.Mod && IsModInSubView)
+        {
+            CancelModOperations();
+            _modSubView = ModSubView.Manage;
+            RebuildModSectionOnly(focusContent: false);
         }
         var previousIndex = _detailSection;
         var dir = direction != 0 ? Math.Sign(direction) : (index > previousIndex ? 1 : -1);
@@ -635,6 +646,8 @@ public sealed partial class GameLibraryPage
             OnOptiSectionActivated();
         if (CurrentDetailCardId == GameLibraryCardIds.Display)
             OnDisplaySectionActivated();
+        if (CurrentDetailCardId == GameLibraryCardIds.Mod)
+            OnModSectionActivated();
         UpdateLibraryStatusVisibility();
     }
 
@@ -1420,6 +1433,11 @@ public sealed partial class GameLibraryPage
                 && name.Contains("绑定输出", StringComparison.Ordinal) => "绑定",
             Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
                 && name.Contains("完成映射编辑", StringComparison.Ordinal) => "完成",
+            Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
+                && (name.Contains("浏览 N 网 MOD", StringComparison.Ordinal)
+                    || name.Contains("查看 MOD 详情", StringComparison.Ordinal)) => "浏览",
+            Button button when AutomationProperties.GetName(button) is { Length: > 0 } name
+                && name.Contains("下载", StringComparison.Ordinal) => "下载",
             _ => "打开"
         };
         DetailHintPrimaryAction.Text = label;
@@ -1431,7 +1449,8 @@ public sealed partial class GameLibraryPage
             (CurrentDetailCardId == GameLibraryCardIds.Save && _saveSettingsOpen)
             || (CurrentDetailCardId == GameLibraryCardIds.OptiScaler && _optiSettingsOpen)
             || (CurrentDetailCardId == GameLibraryCardIds.Display && _displayLosslessSettingsOpen)
-            || (CurrentDetailCardId == GameLibraryCardIds.GamepadMap && _gamepadMapEditorOpen));
+            || (CurrentDetailCardId == GameLibraryCardIds.GamepadMap && _gamepadMapEditorOpen)
+            || (CurrentDetailCardId == GameLibraryCardIds.Mod && IsModInSubView));
 
     private void UpdateDetailBackHint()
     {
@@ -1543,6 +1562,12 @@ public sealed partial class GameLibraryPage
     /// <summary>详情页二维行感知手柄导航：支持跨行/同行到达主按钮、简介外链、横向单行新闻轨道与底部扇形卡片。</summary>
     private bool HandleDetailGamepad(GamepadButtons buttons)
     {
+        if (IsModWebModalOpen)
+        {
+            if (buttons.HasFlag(GamepadButtons.B) || buttons.HasFlag(GamepadButtons.View))
+                CloseModWebModal(cancelled: true);
+            return true;
+        }
         if (_detailSections.Length == 0) return false;
         var section = _detailSections[_detailSection];
         if (section.View.Content is not StackPanel body) return false;
@@ -1630,6 +1655,11 @@ public sealed partial class GameLibraryPage
             if (active is TextBox textBox)
             {
                 textBox.Focus(FocusState.Keyboard);
+                return true;
+            }
+            if (active is PasswordBox passwordBox)
+            {
+                passwordBox.Focus(FocusState.Keyboard);
                 return true;
             }
             return true;
@@ -2127,7 +2157,7 @@ public sealed partial class GameLibraryPage
                 if (sv.Content is DependencyObject content) CollectRecursive(content, output);
                 return;
             }
-            if (node is ButtonBase or ComboBox or TextBox or Slider or ToggleSwitch)
+            if (node is ButtonBase or ComboBox or TextBox or PasswordBox or Slider or ToggleSwitch)
             {
                 if (node is Control { IsEnabled: true, Visibility: Visibility.Visible } ctl)
                     output.Add(ctl);
@@ -2151,6 +2181,7 @@ public sealed partial class GameLibraryPage
         ResetTrainerViewState();
         ResetOptiViewState();
         ResetGamepadMapViewState();
+        ResetModViewState();
         _activePerformanceControl?.SetActive(false);
         _activePerformanceControl = null;
         StopDetailRunStateMonitor();

@@ -194,6 +194,8 @@ public sealed partial class GameLibraryPage
         var actionRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8));
         var badgeRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 5));
         var tileRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 9));
+        var iconRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8));
+        var cardCorner = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 12));
 
         var hdr = state?.Hdr;
         var hdrSupported = hdr?.Supported == true;
@@ -210,7 +212,7 @@ public sealed partial class GameLibraryPage
         var losslessInstalled = LosslessScalingService.IsInstalled(losslessWidget);
 
         // =====================================================================
-        // 1) 顶部操作行：左边大按钮「恢复默认」 + 右边显示器小按钮（打开显卡驱动软件）
+        // 1) 顶部主操作栏：恢复默认 + 显卡驱动软件（46px 立体描边，对齐 Opti / MOD 卡片）
         // =====================================================================
         var topRow = new Grid { ColumnSpacing = 8 };
         topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -218,25 +220,25 @@ public sealed partial class GameLibraryPage
 
         var resetTitleText = new TextBlock
         {
-            Text = "恢复默认",
-            FontSize = 14,
+            Text = hasAnyCustom ? "恢复默认画面" : "当前为默认画面",
+            FontSize = 13.8,
             FontWeight = FontWeights.SemiBold,
             Foreground = hasAnyCustom ? LauncherPageTheme.OnAccent : LauncherPageTheme.MutedInk,
             VerticalAlignment = VerticalAlignment.Center
         };
         var resetIcon = new FontIcon
         {
-            Glyph = "\uE777",
-            FontSize = 14,
+            Glyph = hasAnyCustom ? "\uE777" : "\uE73E",
+            FontSize = 13.5,
             Foreground = hasAnyCustom ? LauncherPageTheme.OnAccent : LauncherPageTheme.MutedInk,
             VerticalAlignment = VerticalAlignment.Center
         };
         var resetSubText = new TextBlock
         {
             Text = BuildResetSubtext(profile, overrideCount),
-            FontSize = 10.5,
+            FontSize = 10.4,
             Foreground = hasAnyCustom ? LauncherPageTheme.OnAccent : LauncherPageTheme.MutedInk,
-            Opacity = hasAnyCustom ? 0.88 : 0.82,
+            Opacity = hasAnyCustom ? 0.88 : 0.78,
             TextTrimming = TextTrimming.CharacterEllipsis,
             HorizontalAlignment = HorizontalAlignment.Center
         };
@@ -281,17 +283,30 @@ public sealed partial class GameLibraryPage
         };
         topRow.Children.Add(resetBtn);
 
+        var (vendorLabel, vendorAccent) = GetGpuVendorVisual(state?.BackendId, state?.VendorLabel);
         var driverBtn = new Button
         {
             Tag = GameThemeVisuals.PanelOptionTag,
-            Content = new FontIcon { Glyph = "\uE7F4", FontSize = 16, Foreground = LauncherPageTheme.Ink },
-            Width = 46,
             Height = 46,
-            Padding = new Thickness(0),
+            MinWidth = 78,
+            Padding = new Thickness(11, 0, 11, 0),
             CornerRadius = actionRadius,
             Background = LauncherPageTheme.Card,
+            Foreground = LauncherPageTheme.Ink,
             BorderBrush = LauncherPageTheme.Border,
-            BorderThickness = new Thickness(1, 1, 1, 2)
+            BorderThickness = new Thickness(1, 1, 1, 2),
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE7F4", FontSize = 13.5, Foreground = new SolidColorBrush(vendorAccent) },
+                    new TextBlock { Text = vendorLabel, FontSize = 12.6, FontWeight = FontWeights.SemiBold, Foreground = LauncherPageTheme.Ink }
+                }
+            }
         };
         var driverTipName = state?.BackendId switch
         {
@@ -312,30 +327,12 @@ public sealed partial class GameLibraryPage
         host.Children.Add(topRow);
 
         // =====================================================================
-        // 2) 自动功能开关组：自动 HDR + 小黄鸭插帧（右侧带「设置」按钮）
+        // 2) 自动增强开关组：自动 HDR + 小黄鸭插帧（统一高度与主题切角，开启高亮边框）
         // =====================================================================
-        var scopePillText = new TextBlock
-        {
-            Text = hasAnyCustom ? (isRunning ? "本游戏已实时生效" : "仅本游戏 · 启动后生效") : "跟随系统默认",
-            FontSize = 10,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = hasAnyCustom ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk
-        };
-        var scopePill = new Border
-        {
-            CornerRadius = badgeRadius,
-            Background = hasAnyCustom ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface,
-            BorderBrush = hasAnyCustom ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border,
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(7, 2, 7, 2),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = scopePillText
-        };
-
         var countPillText = new TextBlock
         {
-            Text = overrideCount > 0 ? $"{overrideCount} 项已改" : "默认",
-            FontSize = 10.5,
+            Text = overrideCount > 0 ? $"{overrideCount} 项已调" : "默认",
+            FontSize = 10.2,
             FontWeight = FontWeights.SemiBold,
             Foreground = overrideCount > 0 ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk
         };
@@ -350,6 +347,18 @@ public sealed partial class GameLibraryPage
             Child = countPillText
         };
 
+        var presetTileValueText = new TextBlock
+        {
+            Text = BuildCompactPresetSummary(profile, overrideCount),
+            FontSize = 12.4,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = hasAnyCustom ? LauncherPageTheme.Accent : LauncherPageTheme.Ink,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+
+        Border? hdrCardRef = null;
+        Border? losslessCardRef = null;
+
         void RefreshHeaderState()
         {
             var latestProfile = (_games.Find(g => g.Id == game.Id) ?? game).Profile.DisplayProfile ?? new GameDisplayProfile();
@@ -359,26 +368,36 @@ public sealed partial class GameLibraryPage
             resetBtn.IsEnabled = any;
             resetBtn.Background = any ? LauncherPageTheme.Accent : LauncherPageTheme.Card;
             resetBtn.BorderBrush = any ? LauncherPageTheme.Accent : LauncherPageTheme.Border;
+            resetIcon.Glyph = any ? "\uE777" : "\uE73E";
             resetIcon.Foreground = any ? LauncherPageTheme.OnAccent : LauncherPageTheme.MutedInk;
+            resetTitleText.Text = any ? "恢复默认画面" : "当前为默认画面";
             resetTitleText.Foreground = any ? LauncherPageTheme.OnAccent : LauncherPageTheme.MutedInk;
             resetSubText.Text = BuildResetSubtext(latestProfile, n);
             resetSubText.Foreground = any ? LauncherPageTheme.OnAccent : LauncherPageTheme.MutedInk;
-            resetSubText.Opacity = any ? 0.88 : 0.82;
+            resetSubText.Opacity = any ? 0.88 : 0.78;
 
-            countPillText.Text = n > 0 ? $"{n} 项已改" : "默认";
+            countPillText.Text = n > 0 ? $"{n} 项已调" : "默认";
             countPillText.Foreground = n > 0 ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
             countPill.Background = n > 0 ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface;
             countPill.BorderBrush = n > 0 ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border;
 
-            scopePillText.Text = any ? (_heroGameRunning ? "本游戏已实时生效" : "仅本游戏 · 启动后生效") : "跟随系统默认";
-            scopePillText.Foreground = any ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
-            scopePill.Background = any ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface;
-            scopePill.BorderBrush = any ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border;
+            presetTileValueText.Text = BuildCompactPresetSummary(latestProfile, n);
+            presetTileValueText.Foreground = any ? LauncherPageTheme.Accent : LauncherPageTheme.Ink;
+
+            if (hdrCardRef is not null)
+                hdrCardRef.BorderBrush = latestProfile.AutoHdr ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border;
+            if (losslessCardRef is not null)
+                losslessCardRef.BorderBrush = latestProfile.AutoLossless
+                    ? new SolidColorBrush(Color.FromArgb(0x99, 0xFB, 0xBF, 0x24))
+                    : LauncherPageTheme.Border;
         }
 
         // 开关卡 1：自动 HDR
         var hdrColor = hdrSupported
             ? Color.FromArgb(0xFF, 0x22, 0xC5, 0x5E)
+            : Color.FromArgb(0xFF, 0xF5, 0x9E, 0x0B);
+        var hdrIconColor = hdrSupported
+            ? Color.FromArgb(0xFF, 0x38, 0xBD, 0xF8)
             : Color.FromArgb(0xFF, 0xF5, 0x9E, 0x0B);
         var hdrToggle = new ToggleSwitch
         {
@@ -398,21 +417,35 @@ public sealed partial class GameLibraryPage
             RefreshHeaderState();
         };
 
+        var hdrGlyphVisual = new TextBlock
+        {
+            Text = "HDR",
+            FontSize = 10.5,
+            FontWeight = FontWeights.Bold,
+            Foreground = new SolidColorBrush(hdrIconColor),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
         var hdrRow = BuildDisplayToggleCard(
-            iconGlyph: "\uE706",
-            iconColor: hdrSupported ? Color.FromArgb(0xFF, 0x38, 0xBD, 0xF8) : Color.FromArgb(0xFF, 0xF5, 0x9E, 0x0B),
+            iconElement: hdrGlyphVisual,
+            iconColor: hdrIconColor,
+            iconRadius: iconRadius,
             title: "自动 HDR",
-            badgeText: hdr is null ? "检测中" : (hdrSupported ? (hdr.Enabled ? "已开启" : "支持") : "当前屏不支持"),
+            badgeText: hdr is null ? "检测中" : (hdrSupported ? (hdr.Enabled ? "已开启" : "支持") : "SDR 面板"),
             badgeColor: hdrColor,
             subtitle: hdrSupported
-                ? "进入此游戏时自动开启系统 HDR，关闭游戏时自动关闭 HDR"
-                : "当前面板为 SDR；开启后若接 HDR 显示器将自动生效",
+                ? "进游戏自动开 HDR，退游戏自动关闭"
+                : "当前为 SDR 屏；外接 HDR 屏时自动生效",
             rightControls: hdrToggle,
             badgeRadius: badgeRadius,
-            light: light);
+            light: light,
+            padding: new Thickness(13, 12, 13, 12),
+            minHeight: 66);
+        if (profile.AutoHdr) hdrRow.BorderBrush = LauncherPageTheme.AccentBorder;
+        hdrCardRef = hdrRow;
         host.Children.Add(hdrRow);
 
-        // 开关卡 2：小黄鸭插帧（左侧加宽大卡）+ 右侧独立「设置」按钮控件
+        // 开关卡 2：小黄鸭插帧（定制小黄鸭矢量图标 + 右侧对齐参数按钮）
         var duckColor = Color.FromArgb(0xFF, 0xFB, 0xBF, 0x24);
         var losslessToggle = new ToggleSwitch
         {
@@ -429,7 +462,7 @@ public sealed partial class GameLibraryPage
             var on = losslessToggle.IsOn;
             SaveDisplayProfile(game.Id, p => p with { AutoLossless = on });
             SetStatus(on
-                ? (losslessInstalled ? "已为本游戏开启自动小黄鸭插帧" : "已开启自动小黄鸭插帧（请点右侧「设置」指定安装路径）")
+                ? (losslessInstalled ? "已为本游戏开启自动小黄鸭插帧" : "已开启自动小黄鸭插帧（请点右侧「参数」指定安装路径）")
                 : "已关闭本游戏的自动小黄鸭插帧");
             RefreshHeaderState();
         };
@@ -438,36 +471,38 @@ public sealed partial class GameLibraryPage
             ? Color.FromArgb(0xFF, 0x22, 0xC5, 0x5E)
             : Color.FromArgb(0xFF, 0x94, 0xA3, 0xB8);
         var losslessCard = BuildDisplayToggleCard(
-            iconGlyph: "\uE768",
+            iconElement: CreateLosslessDuckIcon(22),
             iconColor: duckColor,
-            title: "小黄鸭软件",
+            iconRadius: iconRadius,
+            title: "小黄鸭插帧",
             badgeText: losslessInstalled ? "已安装" : "未检测到",
             badgeColor: losslessBadgeColor,
-            subtitle: "开启后，在进入此游戏时自动启动小黄鸭并开启插帧",
+            subtitle: "进游戏自动启动小黄鸭并开启帧生成",
             rightControls: losslessToggle,
             badgeRadius: badgeRadius,
             light: light,
-            padding: new Thickness(14, 14, 14, 14),
-            minHeight: 68);
+            padding: new Thickness(13, 12, 13, 12),
+            minHeight: 66);
+        if (profile.AutoLossless) losslessCard.BorderBrush = new SolidColorBrush(Color.FromArgb(0x99, 0xFB, 0xBF, 0x24));
+        losslessCardRef = losslessCard;
 
-        var cardCorner = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 12));
         var losslessSettingsBtn = new Button
         {
             Tag = GameThemeVisuals.PanelOptionTag,
             CornerRadius = cardCorner,
-            Width = 74,
-            MinHeight = 68,
-            Padding = new Thickness(6, 10, 6, 10),
+            Width = 70,
+            MinHeight = 66,
+            Padding = new Thickness(6, 8, 6, 8),
             VerticalAlignment = VerticalAlignment.Stretch,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
             Background = LauncherPageTheme.Card,
             BorderBrush = LauncherPageTheme.Border,
-            BorderThickness = new Thickness(1),
+            BorderThickness = new Thickness(1, 1, 1, 2),
             Content = new StackPanel
             {
-                Spacing = 4,
+                Spacing = 3,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 Children =
@@ -475,14 +510,14 @@ public sealed partial class GameLibraryPage
                     new FontIcon
                     {
                         Glyph = "\uE713",
-                        FontSize = 17,
+                        FontSize = 15.5,
                         Foreground = LauncherPageTheme.Ink,
                         HorizontalAlignment = HorizontalAlignment.Center
                     },
                     new TextBlock
                     {
-                        Text = "设置",
-                        FontSize = 12,
+                        Text = "参数",
+                        FontSize = 11.5,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = LauncherPageTheme.Ink,
                         HorizontalAlignment = HorizontalAlignment.Center
@@ -503,7 +538,7 @@ public sealed partial class GameLibraryPage
         host.Children.Add(losslessRow);
 
         // =====================================================================
-        // 3) 当前画面状态 2×2 概览卡（对齐 OptiScaler / 性能 卡片）
+        // 3) 显示输出状态 2×2 仪表盘卡（去重精简，高对比度语义图标）
         // =====================================================================
         var statusStack = new StackPanel { Spacing = 10 };
         var statusHeader = new Grid { ColumnSpacing = 8 };
@@ -522,15 +557,15 @@ public sealed partial class GameLibraryPage
             {
                 new Border
                 {
-                    Width = 22, Height = 22,
-                    CornerRadius = new CornerRadius(6),
+                    Width = 24, Height = 24,
+                    CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 6)),
                     Background = new SolidColorBrush(Color.FromArgb(0x24, 0x22, 0xD3, 0xEE)),
                     BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, 0x22, 0xD3, 0xEE)),
                     BorderThickness = new Thickness(1),
                     Child = new FontIcon
                     {
                         Glyph = "\uE7F4",
-                        FontSize = 11.5,
+                        FontSize = 12,
                         Foreground = new SolidColorBrush(light ? Color.FromArgb(0xFF, 0x0E, 0x74, 0x90) : Color.FromArgb(0xFF, 0x67, 0xE8, 0xF9)),
                         HorizontalAlignment = HorizontalAlignment.Center,
                         VerticalAlignment = VerticalAlignment.Center
@@ -538,44 +573,45 @@ public sealed partial class GameLibraryPage
                 },
                 new TextBlock
                 {
-                    Text = "当前画面状态",
-                    FontSize = 13.5,
+                    Text = "显示输出状态",
+                    FontSize = 13.4,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = LauncherPageTheme.Ink,
                     VerticalAlignment = VerticalAlignment.Center
-                },
-                new Border
-                {
-                    CornerRadius = badgeRadius,
-                    Background = new SolidColorBrush(Color.FromArgb(light ? (byte)0x20 : (byte)0x26, runColor.R, runColor.G, runColor.B)),
-                    BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, runColor.R, runColor.G, runColor.B)),
-                    BorderThickness = new Thickness(1),
-                    Padding = new Thickness(6, 1.5, 6, 1.5),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Child = new StackPanel
-                    {
-                        Orientation = Orientation.Horizontal,
-                        Spacing = 5,
-                        Children =
-                        {
-                            new Ellipse { Width = 5.5, Height = 5.5, Fill = new SolidColorBrush(runColor), VerticalAlignment = VerticalAlignment.Center },
-                            new TextBlock
-                            {
-                                Text = isRunning ? "游戏运行中" : "未启动",
-                                FontSize = 10,
-                                FontWeight = FontWeights.SemiBold,
-                                Foreground = new SolidColorBrush(runFg)
-                            }
-                        }
-                    }
                 }
             }
         });
-        Grid.SetColumn(scopePill, 1);
-        statusHeader.Children.Add(scopePill);
+
+        var runPill = new Border
+        {
+            CornerRadius = badgeRadius,
+            Background = new SolidColorBrush(Color.FromArgb(light ? (byte)0x1E : (byte)0x24, runColor.R, runColor.G, runColor.B)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, runColor.R, runColor.G, runColor.B)),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(7, 2, 7, 2),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                Children =
+                {
+                    new Ellipse { Width = 5.5, Height = 5.5, Fill = new SolidColorBrush(runColor), VerticalAlignment = VerticalAlignment.Center },
+                    new TextBlock
+                    {
+                        Text = isRunning ? "运行中 · 实时生效" : "未启动 · 仅本游戏",
+                        FontSize = 10,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = new SolidColorBrush(runFg)
+                    }
+                }
+            }
+        };
+        Grid.SetColumn(runPill, 1);
+        statusHeader.Children.Add(runPill);
         statusStack.Children.Add(statusHeader);
 
-        var metricGrid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+        var metricGrid = new Grid { ColumnSpacing = 7, RowSpacing = 7 };
         metricGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         metricGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         metricGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -586,16 +622,13 @@ public sealed partial class GameLibraryPage
         var hdrVal = hdr is null
             ? "检测中…"
             : hdr.Supported
-                ? $"{(hdr.Enabled ? "已开启" : "已关闭")} · {hdr.ColorModeLabel}{(hdr.BitsPerChannel > 0 ? $" {hdr.BitsPerChannel}-bit" : "")}"
-                : $"不支持 · {hdr.ColorModeLabel}{(hdr.BitsPerChannel > 0 ? $" {hdr.BitsPerChannel}-bit" : "")}";
-        var customSummaryVal = !hasAnyCustom
-            ? "未自定义（沿用系统）"
-            : BuildCompactPresetSummary(profile, overrideCount);
+                ? $"HDR {(hdr.Enabled ? "开" : "关")}{(hdr.BitsPerChannel > 0 ? $" · {hdr.BitsPerChannel}-bit" : "")}"
+                : $"{hdr.ColorModeLabel}{(hdr.BitsPerChannel > 0 ? $" · {hdr.BitsPerChannel}-bit" : "")}";
 
-        var m1 = BuildDisplayMetricTile("显卡后端", "\uE950", backendVal, tileRadius);
-        var m2 = BuildDisplayMetricTile("目标显示器", "\uE7F4", monitorVal, tileRadius);
-        var m3 = BuildDisplayMetricTile("HDR 能力", "\uE706", hdrVal, tileRadius);
-        var m4 = BuildDisplayMetricTile("预设范围", "\uE7FC", customSummaryVal, tileRadius);
+        var m1 = BuildDisplayMetricTile("显卡后端", "\uE950", vendorAccent, backendVal, tileRadius);
+        var m2 = BuildDisplayMetricTile("显示器", "\uE7F4", Color.FromArgb(0xFF, 0x38, 0xBD, 0xF8), monitorVal, tileRadius);
+        var m3 = BuildDisplayMetricTile("色彩输出", "\uE706", hdrSupported ? Color.FromArgb(0xFF, 0x22, 0xC5, 0x5E) : Color.FromArgb(0xFF, 0x94, 0xA3, 0xB8), hdrVal, tileRadius);
+        var m4 = BuildDisplayMetricTile("当前预设", "\uE790", Color.FromArgb(0xFF, 0xA8, 0x79, 0xFF), presetTileValueText, tileRadius);
 
         metricGrid.Children.Add(m1);
         Grid.SetColumn(m2, 1); metricGrid.Children.Add(m2);
@@ -606,7 +639,7 @@ public sealed partial class GameLibraryPage
         host.Children.Add(CreateDetailCard(statusStack));
 
         // =====================================================================
-        // 4) 色彩与画面调整区（2 列精致卡片格 + 左侧 3px 强调条）
+        // 4) 色彩与画面调整区（2 列精致卡片格 + 语义图标色 + 左侧 3px 强调条）
         // =====================================================================
         var sectionHeaderRow = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 2, 0, 0) };
         sectionHeaderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -619,11 +652,12 @@ public sealed partial class GameLibraryPage
 
         var scopeTip = new TextBlock
         {
-            Text = isRunning ? "当前调整实时生效 · 退出恢复" : "仅对本游戏生效 · 不会改动桌面",
+            Text = isRunning ? "实时生效 · 退出自动还原" : "进游戏自动应用 · 不影响桌面",
             FontSize = 10.5,
             Foreground = LauncherPageTheme.MutedInk,
             HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
         };
         Grid.SetColumn(scopeTip, 2);
         sectionHeaderRow.Children.Add(scopeTip);
@@ -680,7 +714,7 @@ public sealed partial class GameLibraryPage
 
             for (var i = 0; i < controls.Length; i++)
             {
-                var tile = BuildDisplayControlTile(game.Id, state.BackendId, controls[i], profile, tileRadius, badgeRadius, RefreshHeaderState);
+                var tile = BuildDisplayControlTile(game.Id, state.BackendId, controls[i], profile, tileRadius, badgeRadius, theme, RefreshHeaderState);
                 var rowIdx = i / 2;
                 var colIdx = i % 2;
                 Grid.SetRow(tile, rowIdx);
@@ -692,21 +726,119 @@ public sealed partial class GameLibraryPage
             adjustStack.Children.Add(grid);
         }
 
-        adjustStack.Children.Add(new TextBlock
+        adjustStack.Children.Add(new StackPanel
         {
-            Text = isRunning
-                ? "当前游戏正在运行：调整会即时生效，退出游戏或切回桌面后自动恢复原值。手柄左右方向键可微调。"
-                : "默认仅对当前游戏生效：未启动游戏时修改不会影响桌面显示，进入此游戏后自动应用，退出后自动恢复。",
-            FontSize = 11,
-            LineHeight = 16,
-            Foreground = LauncherPageTheme.MutedInk,
-            Opacity = 0.84,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(2, 2, 2, 0)
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            Margin = new Thickness(2, 2, 2, 0),
+            Children =
+            {
+                new FontIcon
+                {
+                    Glyph = "\uE946",
+                    FontSize = 11,
+                    Foreground = LauncherPageTheme.MutedInk,
+                    Opacity = 0.72,
+                    VerticalAlignment = VerticalAlignment.Center
+                },
+                new TextBlock
+                {
+                    Text = "支持手柄左右键精细微调 · 退出游戏自动恢复系统原值",
+                    FontSize = 10.8,
+                    Foreground = LauncherPageTheme.MutedInk,
+                    Opacity = 0.78,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            }
         });
 
         host.Children.Add(CreateDetailCard(adjustStack));
-        return resetBtn;
+        return hasAnyCustom ? resetBtn : hdrToggle;
+    }
+
+    private static (string Label, Color Accent) GetGpuVendorVisual(string? backendId, string? vendorLabel)
+    {
+        if (string.Equals(backendId, "amd-adlx", StringComparison.OrdinalIgnoreCase)
+            || vendorLabel?.Contains("AMD", StringComparison.OrdinalIgnoreCase) == true)
+            return ("AMD", Color.FromArgb(0xFF, 0xF8, 0x71, 0x71));
+        if (string.Equals(backendId, "nvidia-nvapi", StringComparison.OrdinalIgnoreCase)
+            || vendorLabel?.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) == true)
+            return ("NVIDIA", Color.FromArgb(0xFF, 0x4A, 0xDE, 0x80));
+        if (string.Equals(backendId, "intel-igcl", StringComparison.OrdinalIgnoreCase)
+            || vendorLabel?.Contains("Intel", StringComparison.OrdinalIgnoreCase) == true)
+            return ("Intel", Color.FromArgb(0xFF, 0x38, 0xBD, 0xF8));
+        return ("驱动", Color.FromArgb(0xFF, 0x22, 0xD3, 0xEE));
+    }
+
+    /// <summary>定制小黄鸭（Lossless Scaling）原生矢量图标，清晰耐看且无 SVG 跨窗体 COM 风险。</summary>
+    private static UIElement CreateLosslessDuckIcon(double size = 22)
+    {
+        var canvas = new Canvas { Width = 36, Height = 36 };
+        var bodyGold = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xD5, 0x4A));
+        var wingGold = new SolidColorBrush(Color.FromArgb(0xFF, 0xF5, 0x9E, 0x0B));
+        var beakOrange = new SolidColorBrush(Color.FromArgb(0xFF, 0xFB, 0x92, 0x3C));
+        var eyeDark = new SolidColorBrush(Color.FromArgb(0xFF, 0x14, 0x26, 0x2E));
+
+        // 尾羽
+        var tail = new Polygon
+        {
+            Points = new PointCollection
+            {
+                new Windows.Foundation.Point(26, 19),
+                new Windows.Foundation.Point(33, 15.5),
+                new Windows.Foundation.Point(30.2, 23)
+            },
+            Fill = bodyGold
+        };
+        canvas.Children.Add(tail);
+
+        // 鸭身
+        var body = new Ellipse { Width = 20.5, Height = 15, Fill = bodyGold };
+        Canvas.SetLeft(body, 9.5);
+        Canvas.SetTop(body, 15.5);
+        canvas.Children.Add(body);
+
+        // 翅膀点缀
+        var wing = new Ellipse { Width = 10.5, Height = 6, Fill = wingGold, Opacity = 0.78 };
+        Canvas.SetLeft(wing, 15);
+        Canvas.SetTop(wing, 20.5);
+        canvas.Children.Add(wing);
+
+        // 鸭嘴
+        var beak = new Polygon
+        {
+            Points = new PointCollection
+            {
+                new Windows.Foundation.Point(13.5, 11.2),
+                new Windows.Foundation.Point(4.5, 13.6),
+                new Windows.Foundation.Point(13.5, 16.0)
+            },
+            Fill = beakOrange
+        };
+        canvas.Children.Add(beak);
+
+        // 鸭头
+        var head = new Ellipse { Width = 12.8, Height = 12.8, Fill = bodyGold };
+        Canvas.SetLeft(head, 12.2);
+        Canvas.SetTop(head, 6.2);
+        canvas.Children.Add(head);
+
+        // 眼睛
+        var eye = new Ellipse { Width = 2.6, Height = 2.6, Fill = eyeDark };
+        Canvas.SetLeft(eye, 15.6);
+        Canvas.SetTop(eye, 10.4);
+        canvas.Children.Add(eye);
+
+        return new Viewbox
+        {
+            Width = size,
+            Height = size,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = canvas
+        };
     }
 
     private static string BuildResetSubtext(GameDisplayProfile profile, int overrideCount)
@@ -716,8 +848,8 @@ public sealed partial class GameLibraryPage
         if (profile.AutoLossless) parts.Add("小黄鸭");
         if (overrideCount > 0) parts.Add($"{overrideCount} 项画质");
         return parts.Count == 0
-            ? "当前已是默认 · 仅对本游戏生效"
-            : $"已设置 {string.Join(" + ", parts)} · 点击清空";
+            ? "未改动任何参数 · 拖动下方滑块即时定制"
+            : $"已启用 {string.Join(" + ", parts)} · 点击清空还原";
     }
 
     private static string BuildCompactPresetSummary(GameDisplayProfile profile, int overrideCount)
@@ -726,12 +858,13 @@ public sealed partial class GameLibraryPage
         if (overrideCount > 0) parts.Add($"{overrideCount} 项画质");
         if (profile.AutoHdr) parts.Add("HDR");
         if (profile.AutoLossless) parts.Add("小黄鸭");
-        return parts.Count == 0 ? "未自定义（沿用系统）" : string.Join(" + ", parts);
+        return parts.Count == 0 ? "系统默认" : string.Join(" + ", parts);
     }
 
     private static Border BuildDisplayToggleCard(
-        string iconGlyph,
+        UIElement iconElement,
         Color iconColor,
+        CornerRadius iconRadius,
         string title,
         string badgeText,
         Color badgeColor,
@@ -742,7 +875,7 @@ public sealed partial class GameLibraryPage
         Thickness? padding = null,
         double minHeight = 0)
     {
-        var grid = new Grid { ColumnSpacing = 10 };
+        var grid = new Grid { ColumnSpacing = 11 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -751,19 +884,12 @@ public sealed partial class GameLibraryPage
         {
             Width = 36,
             Height = 36,
-            CornerRadius = new CornerRadius(9),
-            Background = new SolidColorBrush(Color.FromArgb(light ? (byte)0x20 : (byte)0x28, iconColor.R, iconColor.G, iconColor.B)),
+            CornerRadius = iconRadius,
+            Background = new SolidColorBrush(Color.FromArgb(light ? (byte)0x20 : (byte)0x26, iconColor.R, iconColor.G, iconColor.B)),
             BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, iconColor.R, iconColor.G, iconColor.B)),
             BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new FontIcon
-            {
-                Glyph = iconGlyph,
-                FontSize = 16,
-                Foreground = new SolidColorBrush(iconColor),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            }
+            Child = iconElement
         };
         grid.Children.Add(iconBox);
 
@@ -776,7 +902,7 @@ public sealed partial class GameLibraryPage
                 new TextBlock
                 {
                     Text = title,
-                    FontSize = 14,
+                    FontSize = 13.6,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = LauncherPageTheme.Ink,
                     VerticalAlignment = VerticalAlignment.Center
@@ -810,7 +936,7 @@ public sealed partial class GameLibraryPage
                 new TextBlock
                 {
                     Text = subtitle,
-                    FontSize = 11.5,
+                    FontSize = 11.2,
                     Foreground = LauncherPageTheme.MutedInk,
                     TextTrimming = TextTrimming.CharacterEllipsis
                 }
@@ -828,7 +954,21 @@ public sealed partial class GameLibraryPage
         return card;
     }
 
-    private static Border BuildDisplayMetricTile(string label, string glyph, string value, CornerRadius radius)
+    private static Border BuildDisplayMetricTile(string label, string glyph, Color glyphAccent, string value, CornerRadius radius)
+    {
+        var valueBlock = new TextBlock
+        {
+            Text = value,
+            FontSize = 12.4,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Ink,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        ToolTipService.SetToolTip(valueBlock, value);
+        return BuildDisplayMetricTile(label, glyph, glyphAccent, valueBlock, radius);
+    }
+
+    private static Border BuildDisplayMetricTile(string label, string glyph, Color glyphAccent, TextBlock valueBlock, CornerRadius radius)
     {
         return new Border
         {
@@ -848,18 +988,11 @@ public sealed partial class GameLibraryPage
                         Spacing = 5,
                         Children =
                         {
-                            new FontIcon { Glyph = glyph, FontSize = 10.5, Foreground = LauncherPageTheme.MutedInk, VerticalAlignment = VerticalAlignment.Center },
-                            new TextBlock { Text = label, FontSize = 10.5, Foreground = LauncherPageTheme.MutedInk, VerticalAlignment = VerticalAlignment.Center }
+                            new FontIcon { Glyph = glyph, FontSize = 10.5, Foreground = new SolidColorBrush(glyphAccent), VerticalAlignment = VerticalAlignment.Center },
+                            new TextBlock { Text = label, FontSize = 10.4, Foreground = LauncherPageTheme.MutedInk, VerticalAlignment = VerticalAlignment.Center }
                         }
                     },
-                    new TextBlock
-                    {
-                        Text = value,
-                        FontSize = 12.5,
-                        FontWeight = FontWeights.SemiBold,
-                        Foreground = LauncherPageTheme.Ink,
-                        TextTrimming = TextTrimming.CharacterEllipsis
-                    }
+                    valueBlock
                 }
             }
         };
@@ -872,17 +1005,20 @@ public sealed partial class GameLibraryPage
         GameDisplayProfile profile,
         CornerRadius tileRadius,
         CornerRadius badgeRadius,
+        TileTheme theme,
         Action onChanged)
     {
         var saved = profile.GetValue(spec.Kind);
         var hasOverride = saved.HasValue;
         var initialValue = Math.Clamp(saved ?? spec.Default, spec.Min, spec.Max);
+        var controlAccent = AccentColorForDisplayControl(spec.Kind);
+        var controlAccentBrush = new SolidColorBrush(controlAccent);
 
         var leftBar = new Border
         {
             Width = 3,
-            CornerRadius = new CornerRadius(1.5),
-            Background = LauncherPageTheme.Accent,
+            CornerRadius = new CornerRadius(GameThemeVisuals.UsesSquareWindowCorners(theme) ? 0 : 1.5),
+            Background = controlAccentBrush,
             Margin = new Thickness(0, 6, 0, 6),
             HorizontalAlignment = HorizontalAlignment.Left,
             Opacity = hasOverride ? 1.0 : 0.0
@@ -891,9 +1027,9 @@ public sealed partial class GameLibraryPage
         var valueText = new TextBlock
         {
             Text = FormatDisplayValue(initialValue, spec.Unit),
-            FontSize = 12.5,
+            FontSize = 12.6,
             FontWeight = FontWeights.Bold,
-            Foreground = hasOverride ? LauncherPageTheme.Accent : LauncherPageTheme.Ink,
+            Foreground = hasOverride ? controlAccentBrush : LauncherPageTheme.Ink,
             VerticalAlignment = VerticalAlignment.Center
         };
 
@@ -911,7 +1047,7 @@ public sealed partial class GameLibraryPage
             BorderBrush = LauncherPageTheme.Border,
             BorderThickness = new Thickness(1),
             IsEnabled = hasOverride,
-            Opacity = hasOverride ? 1.0 : 0.35
+            Opacity = hasOverride ? 1.0 : 0.30
         };
         AutomationProperties.SetName(resetBtn, $"重置{spec.Label}");
         ToolTipService.SetToolTip(resetBtn, $"恢复{spec.Label}为默认（{FormatDisplayValue(spec.Default, spec.Unit)}）");
@@ -921,6 +1057,13 @@ public sealed partial class GameLibraryPage
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+        var iconEl = new FontIcon
+        {
+            Glyph = GlyphForDisplayControl(spec.Kind),
+            FontSize = 12,
+            Foreground = hasOverride ? controlAccentBrush : LauncherPageTheme.MutedInk,
+            VerticalAlignment = VerticalAlignment.Center
+        };
         var labelRow = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -928,39 +1071,18 @@ public sealed partial class GameLibraryPage
             VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                new FontIcon
-                {
-                    Glyph = GlyphForDisplayControl(spec.Kind),
-                    FontSize = 12,
-                    Foreground = hasOverride ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk,
-                    VerticalAlignment = VerticalAlignment.Center
-                },
+                iconEl,
                 new TextBlock
                 {
                     Text = spec.Label,
-                    FontSize = 12.5,
+                    FontSize = 12.6,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = LauncherPageTheme.Ink,
-                    VerticalAlignment = VerticalAlignment.Center
-                },
-                new Border
-                {
-                    CornerRadius = badgeRadius,
-                    Background = LauncherPageTheme.Card,
-                    BorderBrush = LauncherPageTheme.Border,
-                    BorderThickness = new Thickness(1),
-                    Padding = new Thickness(4.5, 0.5, 4.5, 0.5),
                     VerticalAlignment = VerticalAlignment.Center,
-                    Child = new TextBlock
-                    {
-                        Text = spec.SourceBadge,
-                        FontSize = 9,
-                        Foreground = LauncherPageTheme.MutedInk
-                    }
+                    TextTrimming = TextTrimming.CharacterEllipsis
                 }
             }
         };
-        var iconEl = (FontIcon)labelRow.Children[0];
         top.Children.Add(labelRow);
         Grid.SetColumn(valueText, 1);
         top.Children.Add(valueText);
@@ -979,7 +1101,7 @@ public sealed partial class GameLibraryPage
             Margin = new Thickness(0, -2, 0, -4)
         };
         AutomationProperties.SetName(slider, spec.Label);
-        ToolTipService.SetToolTip(slider, spec.Description);
+        ToolTipService.SetToolTip(slider, $"{spec.Description}（{spec.SourceBadge}）");
 
         var rangeRow = new Grid();
         rangeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -990,14 +1112,14 @@ public sealed partial class GameLibraryPage
             Text = FormatDisplayValue(spec.Min, spec.Unit),
             FontSize = 9.5,
             Foreground = LauncherPageTheme.MutedInk,
-            Opacity = 0.65
+            Opacity = 0.60
         });
         var defText = new TextBlock
         {
             Text = $"默认 {FormatDisplayValue(spec.Default, spec.Unit)}",
             FontSize = 9.5,
             Foreground = LauncherPageTheme.MutedInk,
-            Opacity = 0.72,
+            Opacity = 0.70,
             HorizontalAlignment = HorizontalAlignment.Center
         };
         Grid.SetColumn(defText, 1);
@@ -1007,7 +1129,7 @@ public sealed partial class GameLibraryPage
             Text = FormatDisplayValue(spec.Max, spec.Unit),
             FontSize = 9.5,
             Foreground = LauncherPageTheme.MutedInk,
-            Opacity = 0.65,
+            Opacity = 0.60,
             HorizontalAlignment = HorizontalAlignment.Right
         };
         Grid.SetColumn(maxText, 2);
@@ -1016,7 +1138,7 @@ public sealed partial class GameLibraryPage
         var cardBorder = new Border
         {
             Background = hasOverride ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface,
-            BorderBrush = hasOverride ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border,
+            BorderBrush = hasOverride ? new SolidColorBrush(Color.FromArgb(0x88, controlAccent.R, controlAccent.G, controlAccent.B)) : LauncherPageTheme.Border,
             BorderThickness = new Thickness(1),
             CornerRadius = tileRadius
         };
@@ -1036,13 +1158,15 @@ public sealed partial class GameLibraryPage
         void ApplyVisualAndSave(int val, bool isCustom)
         {
             valueText.Text = FormatDisplayValue(val, spec.Unit);
-            valueText.Foreground = isCustom ? LauncherPageTheme.Accent : LauncherPageTheme.Ink;
-            iconEl.Foreground = isCustom ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
+            valueText.Foreground = isCustom ? controlAccentBrush : LauncherPageTheme.Ink;
+            iconEl.Foreground = isCustom ? controlAccentBrush : LauncherPageTheme.MutedInk;
             leftBar.Opacity = isCustom ? 1.0 : 0.0;
             cardBorder.Background = isCustom ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface;
-            cardBorder.BorderBrush = isCustom ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border;
+            cardBorder.BorderBrush = isCustom
+                ? new SolidColorBrush(Color.FromArgb(0x88, controlAccent.R, controlAccent.G, controlAccent.B))
+                : LauncherPageTheme.Border;
             resetBtn.IsEnabled = isCustom;
-            resetBtn.Opacity = isCustom ? 1.0 : 0.35;
+            resetBtn.Opacity = isCustom ? 1.0 : 0.30;
 
             SaveDisplayProfile(gameId, p =>
             {
@@ -1077,6 +1201,18 @@ public sealed partial class GameLibraryPage
 
         return cardBorder;
     }
+
+    private static Color AccentColorForDisplayControl(DisplayAdjustmentKind kind) => kind switch
+    {
+        DisplayAdjustmentKind.Brightness => Color.FromArgb(0xFF, 0xFB, 0xBF, 0x24),
+        DisplayAdjustmentKind.Contrast => Color.FromArgb(0xFF, 0x38, 0xBD, 0xF8),
+        DisplayAdjustmentKind.Saturation => Color.FromArgb(0xFF, 0xF4, 0x72, 0xB6),
+        DisplayAdjustmentKind.Hue => Color.FromArgb(0xFF, 0xC0, 0x84, 0xFC),
+        DisplayAdjustmentKind.Temperature => Color.FromArgb(0xFF, 0xFB, 0x92, 0x3C),
+        DisplayAdjustmentKind.Sharpness => Color.FromArgb(0xFF, 0x2D, 0xD4, 0xBF),
+        DisplayAdjustmentKind.Gamma => Color.FromArgb(0xFF, 0x81, 0x8C, 0xF8),
+        _ => Color.FromArgb(0xFF, 0x38, 0xBD, 0xF8)
+    };
 
     private static string GlyphForDisplayControl(DisplayAdjustmentKind kind) => kind switch
     {

@@ -22,6 +22,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
 {
     private const double SummonTwoColMinWidth = 560;
     private const double DragStartThreshold = 7.0;
+    private const string LockedCardPrompt = "群友专属，加群获取";
     private static readonly SolidColorBrush ClearBrush = new(Microsoft.UI.Colors.Transparent);
     private static readonly SolidColorBrush PocketRestStroke = new(Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF));
 
@@ -127,6 +128,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
     private UIElement? _dragCaptureControl;
     private Point _dragStartPoint;
     private bool _isDragging;
+    private bool _lockedDragPrompted;
     private bool _dragOverPack;
     private bool _dragOutsidePack;
     private Border? _dragRemoveBadge;
@@ -1116,8 +1118,13 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
 
     private PoolCardSlot CreatePoolCardSlot(GameLibraryCardDefinition card)
     {
-        var outline = CreateFrostedBorderBrush(card.Accent, inPack: true);
+        var isLocked = GameLibraryCardCatalog.IsCardLocked(card);
+        Brush outline = isLocked
+            ? new SolidColorBrush(Color.FromArgb(0x4A, 0xFF, 0xFF, 0xFF))
+            : CreateFrostedBorderBrush(card.Accent, inPack: true);
         var accentBrush = new SolidColorBrush(card.Accent);
+        var lockedAccent = Color.FromArgb(0xFF, 0xE2, 0xE8, 0xF0);
+        var lockedAccentBrush = new SolidColorBrush(lockedAccent);
         var ink = new SolidColorBrush(Color.FromArgb(0xFF, 0xF5, 0xF7, 0xFC));
         var muted = new SolidColorBrush(Color.FromArgb(0xC2, 0xD4, 0xDE, 0xEC));
 
@@ -1136,7 +1143,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
                 RadiusY = 0.62,
                 GradientStops =
                 {
-                    new GradientStop { Color = WithAlpha(card.Accent, 0x2A), Offset = 0 },
+                    new GradientStop { Color = WithAlpha(card.Accent, isLocked ? (byte)0x14 : (byte)0x2A), Offset = 0 },
                     new GradientStop { Color = WithAlpha(card.Accent, 0x00), Offset = 1 }
                 }
             }
@@ -1153,7 +1160,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
                 EndPoint = new Point(0.85, 0.55),
                 GradientStops =
                 {
-                    new GradientStop { Color = Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF), Offset = 0 },
+                    new GradientStop { Color = Color.FromArgb(isLocked ? (byte)0x12 : (byte)0x20, 0xFF, 0xFF, 0xFF), Offset = 0 },
                     new GradientStop { Color = Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), Offset = 0.50 }
                 }
             }
@@ -1162,11 +1169,11 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         // 右下角大号低透明度水印，呼应展示卡片质感
         cardSurface.Children.Add(new FontIcon
         {
-            Glyph = card.Glyph,
+            Glyph = isLocked ? "\uE72E" : card.Glyph,
             FontFamily = new FontFamily("Segoe MDL2 Assets"),
             FontSize = 52,
             Foreground = ink,
-            Opacity = 0.07,
+            Opacity = isLocked ? 0.08 : 0.07,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Bottom,
             Margin = new Thickness(0, 0, -6, -8),
@@ -1197,9 +1204,9 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
                 EndPoint = new Point(1, 0),
                 GradientStops =
                 {
-                    new GradientStop { Color = WithAlpha(card.Accent, 0x00), Offset = 0 },
-                    new GradientStop { Color = card.Accent, Offset = 0.5 },
-                    new GradientStop { Color = WithAlpha(card.Accent, 0x00), Offset = 1 }
+                    new GradientStop { Color = WithAlpha(isLocked ? lockedAccent : card.Accent, 0x00), Offset = 0 },
+                    new GradientStop { Color = isLocked ? WithAlpha(lockedAccent, 0x88) : card.Accent, Offset = 0.5 },
+                    new GradientStop { Color = WithAlpha(isLocked ? lockedAccent : card.Accent, 0x00), Offset = 1 }
                 }
             }
         };
@@ -1211,8 +1218,9 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
             Height = 36,
             CornerRadius = new CornerRadius(10),
             HorizontalAlignment = HorizontalAlignment.Center,
-            Background = new SolidColorBrush(WithAlpha(card.Accent, 0x28)),
-            BorderBrush = new SolidColorBrush(WithAlpha(card.Accent, 0x7A)),
+            Opacity = isLocked ? 0.52 : 1.0,
+            Background = new SolidColorBrush(WithAlpha(card.Accent, isLocked ? (byte)0x18 : (byte)0x28)),
+            BorderBrush = new SolidColorBrush(WithAlpha(card.Accent, isLocked ? (byte)0x48 : (byte)0x7A)),
             BorderThickness = new Thickness(1),
             Child = new FontIcon
             {
@@ -1225,22 +1233,62 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
             }
         };
 
-        var actionPill = new Border
+        Border actionPill;
+        if (isLocked)
         {
-            Padding = new Thickness(8, 2, 8, 2),
-            CornerRadius = new CornerRadius(6),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Background = new SolidColorBrush(WithAlpha(card.Accent, card.ComingSoon ? (byte)0x1E : (byte)0x2C)),
-            BorderBrush = new SolidColorBrush(WithAlpha(card.Accent, card.ComingSoon ? (byte)0x55 : (byte)0x70)),
-            BorderThickness = new Thickness(1),
-            Child = new TextBlock
+            actionPill = new Border
             {
-                Text = card.ComingSoon ? "敬请期待" : "+ 装入卡包",
-                FontSize = 9.2,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = accentBrush
-            }
-        };
+                Padding = new Thickness(7, 2.5, 7, 2.5),
+                CornerRadius = new CornerRadius(6),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Background = new SolidColorBrush(Color.FromArgb(0xC8, 0x0F, 0x14, 0x1E)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(1),
+                Child = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 4,
+                    Children =
+                    {
+                        new FontIcon
+                        {
+                            Glyph = "\uE72E",
+                            FontFamily = new FontFamily("Segoe MDL2 Assets"),
+                            FontSize = 9.5,
+                            Foreground = lockedAccentBrush,
+                            VerticalAlignment = VerticalAlignment.Center
+                        },
+                        new TextBlock
+                        {
+                            Text = "群友专属",
+                            FontSize = 9.2,
+                            FontWeight = FontWeights.SemiBold,
+                            Foreground = lockedAccentBrush,
+                            VerticalAlignment = VerticalAlignment.Center
+                        }
+                    }
+                }
+            };
+        }
+        else
+        {
+            actionPill = new Border
+            {
+                Padding = new Thickness(8, 2, 8, 2),
+                CornerRadius = new CornerRadius(6),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Background = new SolidColorBrush(WithAlpha(card.Accent, card.ComingSoon ? (byte)0x1E : (byte)0x2C)),
+                BorderBrush = new SolidColorBrush(WithAlpha(card.Accent, card.ComingSoon ? (byte)0x55 : (byte)0x70)),
+                BorderThickness = new Thickness(1),
+                Child = new TextBlock
+                {
+                    Text = card.ComingSoon ? "敬请期待" : "+ 装入卡包",
+                    FontSize = 9.2,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = accentBrush
+                }
+            };
+        }
 
         var innerGrid = new Grid
         {
@@ -1258,6 +1306,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         {
             Spacing = 2,
             VerticalAlignment = VerticalAlignment.Center,
+            Opacity = isLocked ? 0.56 : 1.0,
             Children =
             {
                 new TextBlock
@@ -1293,9 +1342,59 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
             Padding = new Thickness(8, 10, 8, 8),
             Child = innerGrid
         };
+        if (isLocked)
+        {
+            // 锁定态半透明暗色覆层垫在内容下方，确保「群友专属」与「未解锁」胶囊清晰可读
+            cardSurface.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(11),
+                Background = new SolidColorBrush(Color.FromArgb(0x52, 0x0A, 0x0E, 0x16)),
+                IsHitTestVisible = false
+            });
+        }
         cardSurface.Children.Add(cardInner);
 
-        if (card.ComingSoon)
+        if (isLocked)
+        {
+            // 右上角「未解锁」锁胶囊（与看板娘衣橱锁定风格一致）
+            cardSurface.Children.Add(new Border
+            {
+                Padding = new Thickness(6, 2, 6, 2),
+                CornerRadius = new CornerRadius(7),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 7, 7, 0),
+                Background = new SolidColorBrush(Color.FromArgb(0xC8, 0x0F, 0x14, 0x1E)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(1),
+                IsHitTestVisible = false,
+                Child = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 3,
+                    Children =
+                    {
+                        new FontIcon
+                        {
+                            Glyph = "\uE72E",
+                            FontFamily = new FontFamily("Segoe MDL2 Assets"),
+                            FontSize = 9,
+                            Foreground = lockedAccentBrush,
+                            VerticalAlignment = VerticalAlignment.Center
+                        },
+                        new TextBlock
+                        {
+                            Text = "未解锁",
+                            FontSize = 8.5,
+                            FontWeight = FontWeights.SemiBold,
+                            Foreground = lockedAccentBrush,
+                            VerticalAlignment = VerticalAlignment.Center
+                        }
+                    }
+                }
+            });
+        }
+        else if (card.ComingSoon)
         {
             cardSurface.Children.Add(new Border
             {
@@ -1324,7 +1423,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
             Style = (Style)Resources["PoolCardButtonStyle"],
             Width = _poolCardWidth,
             Height = _poolCardHeight,
-            Background = CreateAtmosphericCardBrush(card.Accent, inPack: true),
+            Background = CreateAtmosphericCardBrush(card.Accent, inPack: !isLocked),
             BorderBrush = outline,
             CornerRadius = new CornerRadius(12),
             Content = cardSurface,
@@ -1332,7 +1431,11 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
             RenderTransformOrigin = new Point(0.5, 0.5),
             Tag = card.Id
         };
-        AutomationProperties.SetName(button, card.ComingSoon ? $"「{card.Title}」近期上线，敬请期待" : $"将「{card.Title}」加入卡包");
+        AutomationProperties.SetName(button, isLocked
+            ? $"「{card.Title}」未解锁，{LockedCardPrompt}"
+            : card.ComingSoon
+                ? $"「{card.Title}」近期上线，敬请期待"
+                : $"将「{card.Title}」加入卡包");
         AutomationProperties.SetHelpText(button, card.Description);
         button.Click += (_, _) =>
         {
@@ -1364,6 +1467,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         _dragCaptureControl = control;
         _dragStartPoint = point.Position;
         _isDragging = false;
+        _lockedDragPrompted = false;
         _dragOverPack = false;
         _dragOutsidePack = false;
         _dragInsertIndex = -1;
@@ -1400,6 +1504,18 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         }
         if (_swipingGallery)
         {
+            if (_dragSource == DragSource.Pool && _dragCardId is not null
+                && GameLibraryCardCatalog.IsCardLocked(_dragCardId)
+                && (GetBoundsInRoot(PackContainer).Contains(pos) || GetBoundsInRoot(PackStageCard).Contains(pos)))
+            {
+                if (!_lockedDragPrompted)
+                {
+                    _lockedDragPrompted = true;
+                    NotifyLockedCard();
+                }
+                e.Handled = true;
+                return;
+            }
             if (_poolSlots.Count > 1) PanGallery(dx);
             e.Handled = true;
             return;
@@ -1407,6 +1523,16 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
 
         if (!_isDragging && _dragCardId is not null)
         {
+            if (_dragSource == DragSource.Pool && GameLibraryCardCatalog.IsCardLocked(_dragCardId))
+            {
+                if (!_lockedDragPrompted)
+                {
+                    _lockedDragPrompted = true;
+                    NotifyLockedCard();
+                }
+                e.Handled = true;
+                return;
+            }
             if (_dragSource == DragSource.Pool && GameLibraryCardCatalog.Find(_dragCardId)?.ComingSoon == true)
             {
                 e.Handled = true;
@@ -1439,6 +1565,16 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         var dx = release.X - _dragStartPoint.X;
         var dy = release.Y - _dragStartPoint.Y;
         var swipeThreshold = Math.Min(30, GalleryStepSpacing * 0.22);
+        if (_dragSource == DragSource.Pool && _dragCardId is { } lockedMovingCard
+            && dx * dx + dy * dy >= DragStartThreshold * DragStartThreshold
+            && GameLibraryCardCatalog.IsCardLocked(lockedMovingCard)
+            && (!_swipingGallery || GetBoundsInRoot(PackContainer).Contains(release) || GetBoundsInRoot(PackStageCard).Contains(release)))
+        {
+            var shouldPrompt = !_lockedDragPrompted;
+            CancelActiveDrag(releaseCapture: false);
+            if (shouldPrompt) QueueCardPointerAction(NotifyLockedCard);
+            return;
+        }
         if (_dragSource == DragSource.Pool && _dragCardId is { } movingCard
             && !_swipingGallery && (_isDragging || Math.Abs(dy) > Math.Abs(dx) || !_stackCardAssembly)
             && dx * dx + dy * dy >= DragStartThreshold * DragStartThreshold
@@ -1497,9 +1633,18 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
             {
                 var tappedIdx = _poolSlots.FindIndex(s => string.Equals(s.CardId, cardId, StringComparison.OrdinalIgnoreCase));
                 if (tappedIdx >= 0 && tappedIdx != _galleryIndex)
-                    QueueCardPointerAction(() => SelectGalleryCardByShortestPath(tappedIdx));
+                {
+                    var tappedLocked = GameLibraryCardCatalog.IsCardLocked(cardId);
+                    QueueCardPointerAction(() =>
+                    {
+                        SelectGalleryCardByShortestPath(tappedIdx);
+                        if (tappedLocked) NotifyLockedCard();
+                    });
+                }
                 else
+                {
                     QueueCardPointerAction(() => AddCardToPack(cardId));
+                }
             }
             return;
         }
@@ -1809,6 +1954,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         _dragCardId = null;
         _dragRemoveBadge = null;
         _isDragging = false;
+        _lockedDragPrompted = false;
         _swipingGallery = false;
         _dragOverPack = false;
         _dragOutsidePack = false;
@@ -1844,9 +1990,21 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
 
     // ---- 卡包数据操作（加入、插入、调序、移出） ----
 
+    private void NotifyLockedCard()
+    {
+        SetNotice(LockedCardPrompt);
+        FloatingToastService.Show(LockedCardPrompt, warning: true);
+        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
+    }
+
     private void AddCardToPack(string cardId)
     {
         if (_busy || IsCapturing) return;
+        if (GameLibraryCardCatalog.IsCardLocked(cardId))
+        {
+            NotifyLockedCard();
+            return;
+        }
         if (GameLibraryCardCatalog.Find(cardId) is { ComingSoon: true } comingCard)
         {
             SetNotice($"「{comingCard.Title}」卡片近期上线，敬请期待，暂不能加入卡包。");
@@ -1873,6 +2031,11 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
     private void InsertOrMoveCardInPack(string cardId, int insertIndex)
     {
         if (_busy || IsCapturing) return;
+        if (GameLibraryCardCatalog.IsCardLocked(cardId))
+        {
+            NotifyLockedCard();
+            return;
+        }
         if (GameLibraryCardCatalog.Find(cardId) is { ComingSoon: true } comingCard)
         {
             SetNotice($"「{comingCard.Title}」卡片近期上线，敬请期待，暂不能加入卡包。");

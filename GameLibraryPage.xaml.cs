@@ -158,6 +158,7 @@ public sealed partial class GameLibraryPage : Page
             return;
         }
         if (_dialog is not null) return;
+        UpdateSpotlightModVisibility();
         Reload(refreshGrid: false);
         TryOpenRunningGameForSummon(foregroundWindow, bigScreenTarget);
     }
@@ -198,7 +199,6 @@ public sealed partial class GameLibraryPage : Page
             _hideOnlineCards = nextHideOnline;
             if (_game?.Id == game.Id && !modeChanged)
             {
-                if (SyncDetailSections()) RefreshDetailContent();
                 if (target.AssumedRunning)
                 {
                     ApplyHeroRunningState(game, running: true);
@@ -208,12 +208,24 @@ public sealed partial class GameLibraryPage : Page
                 {
                     ApplyHeroRunningState(game, running: false);
                 }
+                if (SyncDetailSections()) RefreshDetailContent();
+                if (!string.IsNullOrEmpty(target.InitialCardId))
+                {
+                    var targetIdx = FindDetailSectionIndex(target.InitialCardId);
+                    if (targetIdx >= 0)
+                    {
+                        if (_detailSection != targetIdx) SwitchDetailSection(targetIdx, focusContent: true);
+                        if (target.OpenModBrowse && !_heroGameRunning && CurrentDetailCardId == GameLibraryCardIds.Mod)
+                            OpenModBrowseView(game);
+                    }
+                }
                 if (CurrentDetailCardId == GameLibraryCardIds.Performance)
                     _activePerformanceControl?.SetActive(true);
                 if (_detailCursor is null && !_detailCursorOnNavBar) FocusDetailContent();
                 return true;
             }
-            OpenGame(game, animate: false, assumedRunning: target.AssumedRunning);
+            OpenGame(game, animate: false, assumedRunning: target.AssumedRunning,
+                initialCardId: target.InitialCardId, openModBrowse: target.OpenModBrowse);
             return true;
         }
 
@@ -343,6 +355,7 @@ public sealed partial class GameLibraryPage : Page
         ResetOptiViewState();
         ResetDisplayViewState();
         ResetGamepadMapViewState();
+        ResetModViewState();
         DisposeSpotlightPlayer();
         _activeSaveSettingsControl?.CancelPendingOperations();
         _activePerformanceControl?.SetActive(false);
@@ -386,6 +399,7 @@ public sealed partial class GameLibraryPage : Page
             && !_saveSettingsOpen
             && !_optiSettingsOpen
             && !_gamepadMapEditorOpen
+            && !IsModInSubView
             && CurrentDetailCardId == GameLibraryCardIds.Overview
             && (!string.Equals(previousDisplayName, current.DisplayName, StringComparison.Ordinal)
                 || !string.Equals(previousCover, current.CoverPath, StringComparison.Ordinal)
@@ -807,7 +821,12 @@ public sealed partial class GameLibraryPage : Page
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(nint hWnd, out uint lpdwProcessId);
 
-    private void OpenGame(GameLibraryEntry game, bool animate = true, bool assumedRunning = false)
+    private void OpenGame(
+        GameLibraryEntry game,
+        bool animate = true,
+        bool assumedRunning = false,
+        string? initialCardId = null,
+        bool openModBrowse = false)
     {
         StopSpotlightVideo();
         _restoreDetailNavAfterToast = false;
@@ -815,22 +834,28 @@ public sealed partial class GameLibraryPage : Page
         if (GameGrid.ItemsSource is not null) GameGrid.SelectedItem = game;
         _game = game;
         _hideOnlineCards = ResolveHideOnlineCards(game, assumedRunning ? _lastSummonForeground : 0, assumedRunning);
+        _heroGameRunning = assumedRunning || ForegroundWatcherService.AutomaticPause?.GameId == game.Id;
         ResetSaveViewState();
         ResetTrainerViewState();
         ResetOptiViewState();
         ResetDisplayViewState();
         ResetGamepadMapViewState();
+        ResetModViewState();
         SyncDetailSections();
+        var requestedIdx = !string.IsNullOrEmpty(initialCardId) ? FindDetailSectionIndex(initialCardId) : -1;
         var savedCardId = LastDetailCardByGame.TryGetValue(game.Id, out var rememberedCard) ? rememberedCard : null;
         var rememberedIdx = savedCardId is not null ? FindDetailSectionIndex(savedCardId) : -1;
-        _detailSection = rememberedIdx >= 0 ? rememberedIdx : 0;
+        _detailSection = requestedIdx >= 0 ? requestedIdx : (rememberedIdx >= 0 ? rememberedIdx : 0);
         if (!string.IsNullOrEmpty(CurrentDetailCardId)
             && !(_hideOverviewCard && string.Equals(savedCardId, GameLibraryCardIds.Overview, StringComparison.OrdinalIgnoreCase))
+            && !(_heroGameRunning && string.Equals(savedCardId, GameLibraryCardIds.Mod, StringComparison.OrdinalIgnoreCase))
             && !(_hideOnlineCards && (string.Equals(savedCardId, GameLibraryCardIds.Save, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(savedCardId, GameLibraryCardIds.Trainer, StringComparison.OrdinalIgnoreCase))))
             LastDetailCardByGame[game.Id] = CurrentDetailCardId;
         RefreshDetailContent();
         ApplyHeroRunningState(game, running: assumedRunning);
+        if (openModBrowse && !_heroGameRunning && CurrentDetailCardId == GameLibraryCardIds.Mod)
+            OpenModBrowseView(game);
         if (animate)
         {
             SetDetailNavExpanded(false, animate: false);
@@ -855,7 +880,7 @@ public sealed partial class GameLibraryPage : Page
         {
             if (App.Main?.IsCurrentPage(this) != true) return;
             Reload();
-            if (_game?.Id == targetId && !_saveSettingsOpen && !_optiSettingsOpen && !_gamepadMapEditorOpen && CurrentDetailCardId != GameLibraryCardIds.Performance) RefreshDetailContent();
+            if (_game?.Id == targetId && !_saveSettingsOpen && !_optiSettingsOpen && !_gamepadMapEditorOpen && !IsModInSubView && CurrentDetailCardId != GameLibraryCardIds.Performance) RefreshDetailContent();
         }));
     }
 
@@ -873,7 +898,7 @@ public sealed partial class GameLibraryPage : Page
 
     internal void SwitchCard(int delta)
     {
-        if (_dialog is not null) return;
+        if (_dialog is not null || IsModWebModalOpen) return;
         if (_game is not null)
         {
             if (delta != 0 && _detailSections.Length > 1)
@@ -1498,7 +1523,13 @@ public sealed partial class GameLibraryPage : Page
     {
         var paused = ForegroundWatcherService.AutomaticPause?.GameId == game.Id;
         running |= paused;
+        var wasRunning = _heroGameRunning;
         _heroGameRunning = running;
+        if (wasRunning != running && _game?.Id == game.Id)
+        {
+            if (running) ResetModViewState();
+            if (SyncDetailSections()) RefreshDetailContent();
+        }
         UpdateDetailBackHint();
         var launching = !running && (_launching || Environment.TickCount64 < _launchGraceUntilMs);
 
@@ -3642,6 +3673,11 @@ public sealed partial class GameLibraryPage : Page
             if (_saveSettingsOpen) CloseSaveSettings();
             if (_optiSettingsOpen) CloseOptiSettings();
             if (_gamepadMapEditorOpen) CloseGamepadMapEditor();
+            if (IsModInSubView)
+            {
+                CloseModSubView();
+                return;
+            }
         }
         GoBack();
     }
@@ -3663,6 +3699,7 @@ public sealed partial class GameLibraryPage : Page
     {
         if (TryCloseOpenComboBox()) return;
         if (_dialog is not null) { _dialog.Hide(); return; }
+        if (IsModWebModalOpen) { CloseModWebModal(cancelled: true); return; }
         if (IsCapturing)
         {
             _cancelMappingCapture?.Invoke();
@@ -3686,6 +3723,11 @@ public sealed partial class GameLibraryPage : Page
         if (_game is not null && CurrentDetailCardId == GameLibraryCardIds.GamepadMap && _gamepadMapEditorOpen)
         {
             CloseGamepadMapEditor();
+            return;
+        }
+        if (_game is not null && CurrentDetailCardId == GameLibraryCardIds.Mod && IsModInSubView)
+        {
+            CloseModSubView();
             return;
         }
         if (_game is null)
@@ -3723,6 +3765,7 @@ public sealed partial class GameLibraryPage : Page
         if (_saveSettingsOpen) CloseSaveSettings();
         if (_optiSettingsOpen) CloseOptiSettings();
         if (_gamepadMapEditorOpen) CloseGamepadMapEditor();
+        if (IsModInSubView) ResetModViewState();
         _game = null;
         _hideOnlineCards = false;
         EnsureLibraryGridRefreshed();

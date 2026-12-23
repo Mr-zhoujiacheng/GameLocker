@@ -156,18 +156,28 @@ public sealed partial class GameLibrarySettingsPage
 
     private void UpdateGalleryShowcaseChrome()
     {
-        var packablePoolCount = _poolSlots.Count(slot => GameLibraryCardCatalog.Find(slot.CardId)?.ComingSoon != true);
-        var comingSoonPoolCount = _poolSlots.Count - packablePoolCount;
+        var packablePoolCount = _poolSlots.Count(slot =>
+        {
+            var def = GameLibraryCardCatalog.Find(slot.CardId);
+            return def is not null && !def.ComingSoon && !GameLibraryCardCatalog.IsCardLocked(def);
+        });
+        var lockedPoolCount = _poolSlots.Count(slot => GameLibraryCardCatalog.IsCardLocked(slot.CardId));
+        var comingSoonPoolCount = _poolSlots.Count - packablePoolCount - lockedPoolCount;
         if (PoolCountBadge is not null)
         {
-            PoolCountBadge.Text = packablePoolCount > 0
-                ? (comingSoonPoolCount > 0 ? $"{packablePoolCount} 张可装 · {comingSoonPoolCount} 张预告" : $"{packablePoolCount} 张可装")
-                : (comingSoonPoolCount > 0 ? $"{comingSoonPoolCount} 张即将上线" : "全部已装入");
+            var parts = new List<string>(3);
+            if (packablePoolCount > 0) parts.Add($"{packablePoolCount} 张可装");
+            if (lockedPoolCount > 0) parts.Add($"{lockedPoolCount} 张未解锁");
+            if (comingSoonPoolCount > 0) parts.Add($"{comingSoonPoolCount} 张预告");
+            PoolCountBadge.Text = parts.Count > 0 ? string.Join(" · ", parts) : "全部已装入";
         }
 
         var hasMultiple = _poolSlots.Count > 1;
-        var focusedComingSoon = _poolSlots.Count > 0
-            && GameLibraryCardCatalog.Find(_poolSlots[Math.Clamp(_galleryIndex, 0, _poolSlots.Count - 1)].CardId)?.ComingSoon == true;
+        var focusedCard = _poolSlots.Count > 0
+            ? GameLibraryCardCatalog.Find(_poolSlots[Math.Clamp(_galleryIndex, 0, _poolSlots.Count - 1)].CardId)
+            : null;
+        var focusedLocked = GameLibraryCardCatalog.IsCardLocked(focusedCard);
+        var focusedComingSoon = !focusedLocked && focusedCard?.ComingSoon == true;
         if (GalleryPrevButton is not null) GalleryPrevButton.Visibility = hasMultiple ? Visibility.Visible : Visibility.Collapsed;
         if (GalleryNextButton is not null) GalleryNextButton.Visibility = hasMultiple ? Visibility.Visible : Visibility.Collapsed;
         if (PoolSwipeHint is not null)
@@ -175,11 +185,13 @@ public sealed partial class GameLibrarySettingsPage
             var showHint = _poolSlots.Count > 0 && (_showcaseColumnWidth <= 0 || _showcaseColumnWidth >= 310);
             PoolSwipeHint.Visibility = showHint ? Visibility.Visible : Visibility.Collapsed;
             var compact = _showcaseColumnWidth is > 0 and < 450;
-            PoolSwipeHint.Text = focusedComingSoon
-                ? (hasMultiple ? "◀ 滑选 · 近期上线，敬请期待" : "近期上线 · 敬请期待")
-                : (_stackCardAssembly
-                    ? (hasMultiple ? (compact ? "◀ 滑选 · 上拖装入" : "◀ 左右滑选 · 上拖装入") : "点按或上拖装入")
-                    : (hasMultiple ? (compact ? "◀ 滑选 · 点按装入" : "◀ 左右滑选 · 点按或拖入") : "点按或左拖装入"));
+            PoolSwipeHint.Text = focusedLocked
+                ? (hasMultiple ? $"◀ 滑选 · {LockedCardPrompt}" : LockedCardPrompt)
+                : focusedComingSoon
+                    ? (hasMultiple ? "◀ 滑选 · 近期上线，敬请期待" : "近期上线 · 敬请期待")
+                    : (_stackCardAssembly
+                        ? (hasMultiple ? (compact ? "◀ 滑选 · 上拖装入" : "◀ 左右滑选 · 上拖装入") : "点按或上拖装入")
+                        : (hasMultiple ? (compact ? "◀ 滑选 · 点按装入" : "◀ 左右滑选 · 点按或拖入") : "点按或左拖装入"));
         }
 
         var accent = _poolSlots.Count > 0

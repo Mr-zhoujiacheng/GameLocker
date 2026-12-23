@@ -23,11 +23,13 @@ internal sealed record GameLibraryCardDefinition(
     string Description,
     Color Accent,
     bool DefaultInPack = true,
-    bool ComingSoon = false);
+    bool ComingSoon = false,
+    string? UnlockGiftId = null);
 
 /// <summary>游戏详情页导航卡片注册表与卡包解析器。</summary>
 internal static class GameLibraryCardCatalog
 {
+    public const string ModCardGiftId = "mod_card";
     public static IReadOnlyList<GameLibraryCardDefinition> All { get; } =
     [
         new(
@@ -83,13 +85,38 @@ internal static class GameLibraryCardCatalog
             GameLibraryCardIds.Mod,
             "MOD",
             "\uEA86",
-            "近期上线，敬请期待",
+            "访问 N 网浏览、下载并按游戏管理 MOD",
             Color.FromArgb(0xFF, 0xFB, 0x92, 0x3C),
             DefaultInPack: false,
-            ComingSoon: true)
+            ComingSoon: false,
+            UnlockGiftId: ModCardGiftId)
     ];
 
-    public static int PackableCount { get; } = All.Count(card => !card.ComingSoon);
+    public static int PackableCount => All.Count(card => !card.ComingSoon && !IsCardLocked(card));
+
+    public static bool IsCardLocked(GameLibraryCardDefinition? card)
+        => card is not null
+           && !string.IsNullOrWhiteSpace(card.UnlockGiftId)
+           && !IsGiftRedeemed(card.UnlockGiftId);
+
+    public static bool IsCardLocked(string? cardId)
+        => IsCardLocked(Find(cardId));
+
+    public static bool IsCardUnlocked(GameLibraryCardDefinition? card)
+        => card is not null && !IsCardLocked(card);
+
+    public static bool IsCardUnlocked(string? cardId)
+        => IsCardUnlocked(Find(cardId));
+
+    private static bool IsGiftRedeemed(string giftId)
+    {
+        var redeemed = SettingsService.Current.RedeemedGifts;
+        if (redeemed is null || redeemed.Count == 0) return false;
+        foreach (var item in redeemed)
+            if (string.Equals(item, giftId, StringComparison.OrdinalIgnoreCase))
+                return true;
+        return false;
+    }
 
     public static GameLibraryCardDefinition? Find(string? id)
     {
@@ -105,18 +132,20 @@ internal static class GameLibraryCardCatalog
     /// 配置为 null 时返回默认全部卡片；
     /// hideOverview 为 true 时移除「详情」卡片（全屏游戏库本身即详情页）；
     /// hideOnlineIncompatible 为 true 时移除「存档」与「修改器」卡片（联网/反作弊游戏用不上）；
+    /// hideMod 为 true 时移除「MOD」卡片（游戏运行中避免文件被占用或热修改不生效）；
     /// 若过滤后为空则保底保留第一张卡片，确保游戏页始终可展示。
     /// </summary>
     public static List<GameLibraryCardDefinition> ResolveActiveCards(
         IReadOnlyList<string>? configuredIds,
         bool hideOverview = false,
-        bool hideOnlineIncompatible = false)
+        bool hideOnlineIncompatible = false,
+        bool hideMod = false)
     {
         var result = new List<GameLibraryCardDefinition>();
         if (configuredIds is null)
         {
             foreach (var card in All)
-                if (card.DefaultInPack && !card.ComingSoon) result.Add(card);
+                if (card.DefaultInPack && !card.ComingSoon && !IsCardLocked(card)) result.Add(card);
         }
         else
         {
@@ -124,7 +153,7 @@ internal static class GameLibraryCardCatalog
             foreach (var raw in configuredIds)
             {
                 var card = Find(raw);
-                if (card is not null && !card.ComingSoon && seen.Add(card.Id))
+                if (card is not null && !card.ComingSoon && !IsCardLocked(card) && seen.Add(card.Id))
                     result.Add(card);
             }
         }
@@ -146,9 +175,17 @@ internal static class GameLibraryCardCatalog
             if (filtered.Count > 0) result = filtered;
         }
 
+        if (hideMod)
+        {
+            var filtered = result
+                .Where(c => !string.Equals(c.Id, GameLibraryCardIds.Mod, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (filtered.Count > 0) result = filtered;
+        }
+
         if (result.Count == 0 && All.Count > 0)
         {
-            var fallback = All.FirstOrDefault(c => !c.ComingSoon) ?? All[0];
+            var fallback = All.FirstOrDefault(c => !c.ComingSoon && !IsCardLocked(c)) ?? All[0];
             result.Add(fallback);
         }
 
@@ -161,5 +198,15 @@ internal static class GameLibraryCardCatalog
         var ids = new List<string>(cards.Count);
         foreach (var card in cards) ids.Add(card.Id);
         return ids;
+    }
+
+    public static bool IsCardInPack(IReadOnlyList<string>? configuredIds, string cardId)
+    {
+        if (string.IsNullOrWhiteSpace(cardId)) return false;
+        var cards = ResolveActiveCards(configuredIds);
+        foreach (var card in cards)
+            if (string.Equals(card.Id, cardId, StringComparison.OrdinalIgnoreCase))
+                return true;
+        return false;
     }
 }

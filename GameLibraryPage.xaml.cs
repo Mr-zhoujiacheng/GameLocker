@@ -3322,13 +3322,25 @@ public sealed partial class GameLibraryPage : Page
                 FontSize = 11.5,
                 Foreground = LauncherPageTheme.Warning
             });
-        if (!string.IsNullOrWhiteSpace(game.Arguments) || !string.IsNullOrWhiteSpace(game.WorkingDirectory))
+        var hasLauncher = LaunchService.HasLauncherEntry(game);
+        var canBypassLauncher = LaunchService.CanBypassLauncher(game, out var realGameExe);
+        if (!string.IsNullOrWhiteSpace(game.Arguments) || !string.IsNullOrWhiteSpace(game.WorkingDirectory) || hasLauncher)
         {
             var extraRow = new GameLibraryWrapPanel();
             if (!string.IsNullOrWhiteSpace(game.Arguments))
                 extraRow.Children.Add(CreateQuickInfoChip("\uE756", $"参数：{game.Arguments}"));
             if (!string.IsNullOrWhiteSpace(game.WorkingDirectory))
                 extraRow.Children.Add(CreateQuickInfoChip("\uE8B7", $"目录：{Path.GetFileName(Path.TrimEndingDirectorySeparator(game.WorkingDirectory))}"));
+            if (canBypassLauncher && !string.IsNullOrWhiteSpace(realGameExe))
+            {
+                extraRow.Children.Add(CreateQuickInfoChip("\uE768", $"游戏本体：{Path.GetFileName(realGameExe)}"));
+                if (game.Profile.BypassLauncher)
+                    extraRow.Children.Add(CreateQuickInfoChip("\uE945", "已开启跳过启动器直启"));
+            }
+            else if (hasLauncher)
+            {
+                extraRow.Children.Add(CreateQuickInfoChip("\uE946", "启动器游戏 · 进一次游戏后自动识别本体"));
+            }
             targetCardBody.Children.Add(extraRow);
         }
         stack.Children.Add(new Border
@@ -3350,14 +3362,7 @@ public sealed partial class GameLibraryPage : Page
                 return Task.CompletedTask;
             }, danger: danger);
 
-        var actionsGrid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
-        actionsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        actionsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        actionsGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        actionsGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        actionsGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-        var items = new (string Label, string Subtitle, string Glyph, Func<Task> Action)[]
+        var items = new List<(string Label, string Subtitle, string Glyph, Func<Task> Action)>
         {
             ("编辑游戏资料", "名称、简介与启动项", "\uE70F", () => EditGameAsync(_games.Find(g => g.Id == game.Id) ?? game)),
             ("匹配资料壁纸", "在线搜索海报与简介", "\uE721", () => ScrapeManuallyAsync(_games.Find(g => g.Id == game.Id) ?? game)),
@@ -3366,12 +3371,28 @@ public sealed partial class GameLibraryPage : Page
             ("方形封面", "选择方图或恢复默认", "\uE8B9", () => PickSquareCoverAsync(_games.Find(g => g.Id == game.Id) ?? game)),
             ("重新选择入口", "修复失效路径或更换启动程序", "\uE8DA", () => RepairAsync(_games.Find(g => g.Id == game.Id) ?? game))
         };
-        for (var i = 0; i < items.Length; i++)
+        if (canBypassLauncher)
+        {
+            items.Add(game.Profile.BypassLauncher
+                ? ("关闭直启本体", "恢复为先打开游戏启动器", "\uE777", () => ToggleBypassLauncherAsync(_games.Find(g => g.Id == game.Id) ?? game))
+                : ("跳过启动器直启", "点击开始直接启动游戏本体", "\uE768", () => ToggleBypassLauncherAsync(_games.Find(g => g.Id == game.Id) ?? game)));
+            if (game.Profile.BypassLauncher)
+                items.Add(("打开游戏启动器", "用于更新版本或切换账号", "\uE8A7", () => LaunchOriginalLauncherAsync(_games.Find(g => g.Id == game.Id) ?? game)));
+        }
+
+        var actionsGrid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+        actionsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        actionsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var rowCount = (items.Count + 1) / 2;
+        for (var r = 0; r < rowCount; r++)
+            actionsGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        for (var i = 0; i < items.Count; i++)
         {
             var btn = DialogAction(items[i].Label, items[i].Subtitle, items[i].Glyph, items[i].Action);
             Grid.SetRow(btn, i / 2);
             Grid.SetColumn(btn, i % 2);
-            if (i == items.Length - 1 && items.Length % 2 == 1) Grid.SetColumnSpan(btn, 2);
+            if (i == items.Count - 1 && items.Count % 2 == 1) Grid.SetColumnSpan(btn, 2);
             actionsGrid.Children.Add(btn);
         }
         stack.Children.Add(actionsGrid);
@@ -3390,6 +3411,42 @@ public sealed partial class GameLibraryPage : Page
 
         await ShowDialogAsync(dialog);
         if (nextAction is not null) await nextAction();
+    }
+
+    private Task ToggleBypassLauncherAsync(GameLibraryEntry game)
+    {
+        var next = !game.Profile.BypassLauncher;
+        GameLibraryStore.Update(game.Id, current => current with
+        {
+            Profile = current.Profile with { BypassLauncher = next }
+        });
+        Reload();
+        SetStatus(next
+            ? $"已开启「{game.DisplayName}」跳过启动器直启；如需更新游戏，可在安装与管理中点「打开游戏启动器」。"
+            : $"已恢复「{game.DisplayName}」通过启动器启动。");
+        return Task.CompletedTask;
+    }
+
+    private async Task LaunchOriginalLauncherAsync(GameLibraryEntry game)
+    {
+        if (_launching) return;
+        if (App.Main is not { } main) return;
+        _launching = true;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        try
+        {
+            var hide = !main.IsFullscreen;
+            if (hide) await main.HideForLaunchAsync(timeout.Token);
+            else main.PrepareForExternalLaunch();
+            var result = await Task.Run(() => LaunchService.LaunchLibraryLauncherAsync(game, timeout.Token));
+            if (!result.Success) SetStatus($"打开启动器失败：{result.Message}");
+            else SetStatus(null);
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"打开启动器失败：{ex.Message}");
+        }
+        finally { _launching = false; }
     }
 
     private static Border CreateDetailCard(UIElement child) => new()

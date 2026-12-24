@@ -43,12 +43,67 @@ public static class LaunchService
     private static readonly ConcurrentDictionary<string, LaunchRecord> Records = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, byte> InFlight = new(StringComparer.OrdinalIgnoreCase);
 
+    internal static bool HasLauncherEntry(GameLibraryEntry game)
+    {
+        if (!string.IsNullOrWhiteSpace(game.Executable) && GameLibraryImport.IsLauncherExecutable(game.Executable))
+            return true;
+        if (!string.IsNullOrWhiteSpace(game.Target)
+            && game.Target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+            && GameLibraryImport.IsLauncherExecutable(game.Target))
+            return true;
+        return false;
+    }
+
+    /// <summary>
+    /// 判断该游戏是否具备“跳过启动器直启游戏本体”的条件，并返回已验证存在的真实游戏主程序路径。
+    /// 支持本地启动器游戏，以及穿透识别出与启动器不同本体的游戏。
+    /// </summary>
+    internal static bool CanBypassLauncher(GameLibraryEntry game, out string? realGameExe)
+    {
+        realGameExe = null;
+        if (!HasLauncherEntry(game)) return false;
+        var (resolved, _) = ResolveEffectiveGameTarget(game);
+        if (string.IsNullOrWhiteSpace(resolved) || !File.Exists(resolved)) return false;
+        if (GameLibraryImport.IsLauncherExecutable(resolved)) return false;
+        if (!string.IsNullOrWhiteSpace(game.Executable)
+            && string.Equals(resolved, game.Executable, StringComparison.OrdinalIgnoreCase))
+            return false;
+        realGameExe = Path.GetFullPath(resolved);
+        return true;
+    }
+
+    /// <summary>本次点击启动是否会先拉起游戏自带启动器（用于决定遮罩提示、Auto-HDR 与计时策略）。</summary>
+    internal static bool WillOpenLauncher(GameLibraryEntry game) =>
+        HasLauncherEntry(game) && !(game.Profile.BypassLauncher && CanBypassLauncher(game, out _));
+
     internal static async Task<LaunchResult> LaunchLibraryGameAsync(GameLibraryEntry game, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var running = AppWindows.Enumerate().FirstOrDefault(window => MatchesLibraryGame(game, window.Handle));
         if (running.Handle != IntPtr.Zero)
             return await ActivateResultAsync(running.Handle, token, expectedPid: running.WindowPid);
+
+        if (game.Profile.BypassLauncher && CanBypassLauncher(game, out var directExe) && directExe is not null)
+        {
+            DebugLog.Write($"[启动] 跳过启动器直启游戏本体：{game.DisplayName} -> {directExe}");
+            return await LaunchOrActivateAsync(game.CreateDirectGameLaunchItem(directExe), token);
+        }
+
+        // 启动器窗口已打开时直接唤醒已有启动器，避免重复拉起第二个实例
+        var existingLauncher = AppWindows.Enumerate().FirstOrDefault(window => MatchesLibraryGameLauncher(game, window.Handle));
+        if (existingLauncher.Handle != IntPtr.Zero)
+            return await ActivateResultAsync(existingLauncher.Handle, token, expectedPid: existingLauncher.WindowPid);
+
+        return await LaunchOrActivateAsync(game.CreateLaunchItem(), token);
+    }
+
+    /// <summary>显式打开/唤醒该游戏原有的启动器（开启「跳过启动器直启」后用于更新游戏或重新登录）。</summary>
+    internal static async Task<LaunchResult> LaunchLibraryLauncherAsync(GameLibraryEntry game, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var existingLauncher = AppWindows.Enumerate().FirstOrDefault(window => MatchesLibraryGameLauncher(game, window.Handle));
+        if (existingLauncher.Handle != IntPtr.Zero)
+            return await ActivateResultAsync(existingLauncher.Handle, token, expectedPid: existingLauncher.WindowPid);
         return await LaunchOrActivateAsync(game.CreateLaunchItem(), token);
     }
 
@@ -398,8 +453,8 @@ public static class LaunchService
         finally { foreach (var process in running) process.Dispose(); }
     }
 
-    internal static bool IsLibraryGameRunning(GameLibraryEntry game) =>
-        FindRunningLibraryGamePids(game).Count > 0;
+    internal static bool IsLibraryGameRunning(GameLibraryEntry game, bool includeLaunchers = false) =>
+        FindRunningLibraryGamePids(game, includeLaunchers).Count > 0;
 
     // 仅供同一轮状态查询复用。结束游戏、存档等操作仍用调用时的实时进程身份。
     private sealed class LibraryScan : IDisposable
@@ -450,10 +505,10 @@ public static class LaunchService
         return active;
     }
 
-    internal static HashSet<int> FindRunningLibraryGamePids(GameLibraryEntry game) =>
-        FindRunningLibraryGamePids(game, null);
+    internal static HashSet<int> FindRunningLibraryGamePids(GameLibraryEntry game, bool includeLaunchers = false) =>
+        FindRunningLibraryGamePids(game, null, includeLaunchers);
 
-    private static HashSet<int> FindRunningLibraryGamePids(GameLibraryEntry game, LibraryScan? scan)
+    private static HashSet<int> FindRunningLibraryGamePids(GameLibraryEntry game, LibraryScan? scan, bool includeLaunchers = false)
     {
         var pids = new HashSet<int>();
         var key = "game-library:" + game.Id.ToString("N");
@@ -463,6 +518,8 @@ public static class LaunchService
             lock (record) tracked = record.Processes.Values.ToArray();
             foreach (var known in tracked)
             {
+                if (!includeLaunchers && (IsIgnoredAuxiliaryProcess(known.Path) || GameLibraryImport.IsLauncherExecutable(known.Path)))
+                    continue;
                 if (ReadIdentity(known.Pid) == known)
                     pids.Add(known.Pid);
             }
@@ -506,11 +563,11 @@ public static class LaunchService
                 var actual = scan == null ? ReadIdentity(pid) : scan.Identity(pid);
                 if (actual is null) continue;
 
-                var exeMatch = MatchesKnownExecutable(game, actual.Path, excludeLauncher: false);
+                var exeMatch = MatchesKnownExecutable(game, actual.Path, excludeLauncher: !includeLaunchers);
                 var dirMatch = directory is not null
                     && actual.Path.StartsWith(directory, StringComparison.OrdinalIgnoreCase)
                     && !IsIgnoredAuxiliaryProcess(actual.Path)
-                    && !GameLibraryImport.IsLauncherExecutable(actual.Path);
+                    && (includeLaunchers || !GameLibraryImport.IsLauncherExecutable(actual.Path));
                 if (!exeMatch && !dirMatch) continue;
 
                 var ownedByOther = false;
@@ -603,7 +660,10 @@ public static class LaunchService
 
     internal static async Task<bool> StopLibraryGameAsync(GameLibraryEntry game, CancellationToken token = default)
     {
-        var pids = FindRunningLibraryGamePids(game);
+        var pids = FindRunningLibraryGamePids(game, includeLaunchers: false);
+        var includeLaunchers = pids.Count == 0;
+        if (includeLaunchers)
+            pids = FindRunningLibraryGamePids(game, includeLaunchers: true);
         if (pids.Count == 0) return true;
 
         // 1) 先礼貌请求关闭主窗口，让游戏有机会自动保存进度
@@ -621,7 +681,7 @@ public static class LaunchService
         for (var i = 0; i < 16; i++)
         {
             await Task.Delay(150, token).ConfigureAwait(false);
-            pids = FindRunningLibraryGamePids(game);
+            pids = FindRunningLibraryGamePids(game, includeLaunchers);
             if (pids.Count == 0) break;
         }
 
@@ -641,7 +701,7 @@ public static class LaunchService
             for (var i = 0; i < 6; i++)
             {
                 await Task.Delay(100, token).ConfigureAwait(false);
-                pids = FindRunningLibraryGamePids(game);
+                pids = FindRunningLibraryGamePids(game, includeLaunchers);
                 if (pids.Count == 0) break;
             }
         }
@@ -654,6 +714,54 @@ public static class LaunchService
     internal static bool MatchesLibraryGame(GameLibraryEntry game, nint window, bool trackedOnly = false)
     {
         return ReadLibraryWindowIdentity(window) is { } actual && MatchesLibraryGame(game, window, actual, trackedOnly);
+    }
+
+    /// <summary>
+    /// 判断指定窗口是否属于该游戏自带的启动器（例如 鸣潮 launcher_main.exe、HoYoPlay、REDprelauncher、LariLauncher 等）。
+    /// 用于封面过渡遮罩及时让位，以及启动器已开时直接激活而不重复启动。
+    /// </summary>
+    internal static bool MatchesLibraryGameLauncher(GameLibraryEntry game, nint window)
+    {
+        if (ReadLibraryWindowIdentity(window) is not { } actual) return false;
+        if (IsIgnoredAuxiliaryProcess(actual.Path)) return false;
+
+        var isLauncher = GameLibraryImport.IsLauncherExecutable(actual.Path);
+        var key = "game-library:" + game.Id.ToString("N");
+        if (Records.TryGetValue(key, out var record))
+        {
+            lock (record)
+            {
+                if (record.Processes.TryGetValue(actual.Pid, out var known) && known == actual && isLauncher)
+                    return true;
+            }
+        }
+
+        if (!isLauncher) return false;
+
+        if (!string.IsNullOrWhiteSpace(game.Executable)
+            && string.Equals(game.Executable, actual.Path, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        // 覆盖 launcher.exe -> launcher_main.exe 等同目录/子目录启动器派生进程
+        var launcherDir = !string.IsNullOrWhiteSpace(game.Executable)
+            ? Path.GetDirectoryName(game.Executable)
+            : null;
+        if (!string.IsNullOrWhiteSpace(launcherDir))
+        {
+            var prefix = Path.TrimEndingDirectorySeparator(launcherDir) + Path.DirectorySeparatorChar;
+            if (actual.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        var (_, effectiveRoot) = ResolveEffectiveGameTarget(game);
+        if (!string.IsNullOrWhiteSpace(effectiveRoot))
+        {
+            var rootPrefix = Path.TrimEndingDirectorySeparator(effectiveRoot) + Path.DirectorySeparatorChar;
+            if (actual.Path.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
     }
 
     internal static bool IsPointerOverWindowOfProcess(nint window)

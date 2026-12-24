@@ -487,6 +487,8 @@ internal static class CpuPowerService
             using var focusAssist = ElevatedFocusAssist.StartServer(parentPid);
             reader = CreateReader(pipe);
             writer = pipe;
+            // 先加载设置以同步 DebugLog.Enabled，避免初始化阶段的 [功耗/MSI] / [功耗/IPF] 日志漏记
+            _ = SettingsService.Current;
             backend = new CpuPowerBackend(installDriverIfMissing: true, cancellationToken: lifetime.Token, oneShot: false);
             // 轻量漂移巡检：若 EC / 原厂软件 / Intel DTT 在后台重置功耗墙，每 15 秒校验并维持一次。
             driftTimer = new System.Threading.Timer(_ =>

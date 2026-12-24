@@ -217,8 +217,12 @@ public static class TrainerService
         var cls = GetClassName(hwnd);
         if (GameWindowDetector.IsDesktopApp(exe, cls)) return false;
 
-        // 强证据 1：游戏库 / 平台安装目录（Steam、Epic、GOG、Xbox、WeGame 等）
+        // 排除游戏自带启动器（如 鸣潮 launcher_main、HoYoPlay、REDprelauncher 等），防止覆盖真实前台游戏记录
         var path = KeyboardHookService.ProcessImagePath(pid);
+        if (GameLibraryImport.IsLauncherExecutable(path) || GameLibraryImport.IsLauncherExecutable(exe + ".exe"))
+            return false;
+
+        // 强证据 1：游戏库 / 平台安装目录（Steam、Epic、GOG、Xbox、WeGame 等）
         if (path.Length > 0 && GameWindowDetector.IsGameLibraryPath(path)) return true;
 
         // 强证据 2：Unity / Unreal / SDL / Source 等游戏引擎窗口类

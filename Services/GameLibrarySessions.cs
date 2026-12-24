@@ -178,11 +178,15 @@ internal static class GameLibrarySessions
         }
         if (ShouldTrackLocalPlaytime(game))
         {
-            ActivePlaySessions[game.Id] = DateTimeOffset.UtcNow;
-            ActiveSessionSeconds[game.Id] = 0;
-            CountedSessions.Add(game.Id);
             if (!_playtimeTracked.Any(item => item.Id == game.Id))
                 _playtimeTracked = [.. _playtimeTracked, game];
+            // 走启动器的游戏等真实游戏本体启动后再开始计时，避免在启动器里更新/停留时把等待时间算作游玩时长
+            if (!LaunchService.WillOpenLauncher(game))
+            {
+                ActivePlaySessions[game.Id] = DateTimeOffset.UtcNow;
+                ActiveSessionSeconds[game.Id] = 0;
+                CountedSessions.Add(game.Id);
+            }
             EnsurePlaytimeTimer();
         }
         else if (SettingsService.Current.GameLibraryAutoBackup)

@@ -117,6 +117,21 @@ internal sealed record GameLibraryEntry
         };
     }
 
+    internal LaunchItem CreateDirectGameLaunchItem(string realExePath)
+    {
+        var full = Path.GetFullPath(realExePath);
+        var dir = Path.GetDirectoryName(full);
+        return new()
+        {
+            Name = DisplayName,
+            Target = full,
+            Kind = LaunchKind.App,
+            Arguments = "",
+            WorkingDirectory = Directory.Exists(dir) ? dir : InstallDirectory,
+            LaunchIdentity = "game-library:" + Id.ToString("N")
+        };
+    }
+
     internal GameLibraryEntry WithLaunchEntry(GameLibraryEntry replacement)
     {
         var keepOptions = !IsPlatformGame && !replacement.IsPlatformGame
@@ -173,6 +188,8 @@ internal sealed record GameLibraryProfile
     public string? LosslessProfile { get; init; }
     public string? TranslationLanguage { get; init; }
     public GameDisplayProfile? DisplayProfile { get; init; }
+    /// <summary>有启动器的游戏启用后，点击启动直接运行已识别的真实游戏本体（跳过启动器）。</summary>
+    public bool BypassLauncher { get; init; }
 }
 
 /// <summary>单游戏画面预设：显卡驱动级显示调整与进出游戏自动 HDR。</summary>

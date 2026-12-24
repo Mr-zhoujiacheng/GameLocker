@@ -38,6 +38,9 @@ internal static class GameDisplaySession
     {
         var dp = game.Profile.DisplayProfile;
         if (dp is null) return;
+        // 走启动器的游戏不要在打开启动器界面时提前切 HDR（避免启动器界面闪屏/10 秒后因本体未起又关回），
+        // 待真实游戏主窗口切入前台或后台扫描到本体进程后再自动开启。
+        if (LaunchService.WillOpenLauncher(game)) return;
         if (dp.AutoHdr)
         {
             lock (Gate) HdrActiveGames[game.Id] = 0;

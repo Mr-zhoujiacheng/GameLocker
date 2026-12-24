@@ -180,8 +180,9 @@ internal static partial class GameLibraryImport
     [
         "launcher", "prelauncher", "gamelauncher", "bootstrap", "bootstrapper",
         "start_protected_game", "eac_launcher", "dowser", "patcher", "updater",
-        "playgtav", "playrdr2", "krlauncher", "mihoyolauncher", "redprelauncher",
-        "larilauncher", "launcherpatcher", "startgame", "run_game", "hoyoplay"
+        "playgtav", "playrdr2", "krlauncher", "kr_starter", "mihoyolauncher", "redprelauncher",
+        "larilauncher", "launcherpatcher", "startgame", "run_game", "hoyoplay",
+        "ealauncher", "eadesktop", "ubisoftconnect", "riotclient", "nikkilauncher", "glauncher"
     ];
 
     private static readonly string[] AuxiliaryFileNameTokens =

@@ -30,6 +30,7 @@ internal sealed class MsiClawPower : IDisposable
     private const byte ShiftActiveBit = 0x40;
     private const byte ModeNibbleMask = 0x0F;
     private const byte ExtremeShiftNibble = 0x00;
+    private const byte TurboShiftNibble = 0x04;
 
     // Get_SlaveBattery / Set_SlaveBattery 子功能 1：字节 1 = PL1，字节 2 = PL2（W，1:1）
     private const byte SlaveBatterySubPower = 0x01;
@@ -45,7 +46,11 @@ internal sealed class MsiClawPower : IDisposable
         int MaxPl2,
         int MaxFppt,
         byte UserShiftNibble,
-        bool IsAmd);
+        bool IsAmd,
+        byte HighTdpShiftNibble = 0xFF)
+    {
+        internal byte EffectiveHighTdpNibble => HighTdpShiftNibble == 0xFF ? UserShiftNibble : HighTdpShiftNibble;
+    }
 
     private readonly ModelSpec _model;
     private readonly ManagementScope _scope;
@@ -66,6 +71,8 @@ internal sealed class MsiClawPower : IDisposable
     private byte _originalShiftByte;
     private bool _modeChanged;
     private byte _activeShiftNibble;
+    private byte? _verifiedHighTdpNibble;
+    private readonly bool _hasGetPower;
 
     private bool _limitsCaptured;
     private int _originalPl1;
@@ -80,6 +87,8 @@ internal sealed class MsiClawPower : IDisposable
 
     internal ModelSpec Model => _model;
     internal string TransportSummary { get; }
+    internal byte ActiveShiftNibble => _activeShiftNibble;
+    internal bool LastApplyChangedShift { get; private set; }
 
     private MsiClawPower(
         ModelSpec model,
@@ -100,6 +109,7 @@ internal sealed class MsiClawPower : IDisposable
         _hasSetSlaveBattery = methods.Contains("Set_SlaveBattery");
         _hasGetAp = methods.Contains("Get_AP");
         _hasSetAp = methods.Contains("Set_AP");
+        _hasGetPower = methods.Contains("Get_Power");
 
         _activeShiftNibble = model.UserShiftNibble;
 
@@ -140,9 +150,12 @@ internal sealed class MsiClawPower : IDisposable
         if (_hasSetSlaveBattery) paths.Add("Set_SlaveBattery");
         if (_hasSetAp) paths.Add("Set_AP");
         TransportSummary = $"{model.DisplayName} MSI_ACPI（{string.Join("+", paths)}）";
+        var apHex = apReadable ? FormatHexPrefix(ap, 12) : "-";
+        var powerProbe = ProbePowerSnapshot();
         DebugLog.Write($"[功耗/MSI] 初始化就绪：{TransportSummary} methods=[{string.Join(",", methods.OrderBy(x => x))}] "
             + $"slaveRead={_slaveBatteryReadable}({sbPl1}/{sbPl2}W) dataRead={_dataLimitsReadable}({dPl1}/{dPl2}W) "
-            + $"apRead={apReadable}(0x{(apReadable ? ap[ApModeByteIndex] : (byte)0):X2}) d2Read={d2Readable}(0x{d2Byte:X2})");
+            + $"apRead={apReadable}(0x{(apReadable ? ap[ApModeByteIndex] : (byte)0):X2} raw={apHex}) d2Read={d2Readable}(0x{d2Byte:X2})"
+            + (powerProbe.Length > 0 ? $" getPower=[{powerProbe}]" : ""));
     }
 
     /// <summary>识别是否为已校准功耗上限与 WMI 协议的微星 Claw 机型。</summary>
@@ -167,6 +180,7 @@ internal sealed class MsiClawPower : IDisposable
         }
 
         // MSI Claw 8 AI+ / Claw 7 AI+ (Lunar Lake A2VM / 258V / 256V / 228V / 226V, MS-1T52 / MS-1T42)
+        // MS-1T52 (EC 1T52EMS1) 实测：0xC3/0xC1 会让 Intel DTT 将 MMIO PL1 压在 17W，>17W 需切至 Turbo 档 0xC4
         if (mb is "MS1T52" or "MS1T42"
             || (model.Contains("A2VM", StringComparison.Ordinal) && model.Contains("CLAW", StringComparison.Ordinal))
             || (model.Contains("CLAW", StringComparison.Ordinal)
@@ -178,14 +192,14 @@ internal sealed class MsiClawPower : IDisposable
             var name = mb == "MS1T42" || model.Contains("CLAW7", StringComparison.Ordinal)
                 ? "MSI Claw 7 AI+"
                 : "MSI Claw 8 AI+";
-            return new("claw-a2vm", name, 8, 30, 10, 37, 0, 3, IsAmd: false);
+            return new("claw-a2vm", name, 8, 30, 10, 37, 0, 3, IsAmd: false, HighTdpShiftNibble: TurboShiftNibble);
         }
 
         // MSI Claw A1M (Meteor Lake 135H / 155H, MS-1T41)
         if (mb == "MS1T41"
             || (model.Contains("A1M", StringComparison.Ordinal) && model.Contains("CLAW", StringComparison.Ordinal)))
         {
-            return new("claw-a1m", "MSI Claw A1M", 8, 35, 10, 45, 0, 3, IsAmd: false);
+            return new("claw-a1m", "MSI Claw A1M", 8, 35, 10, 45, 0, 3, IsAmd: false, HighTdpShiftNibble: TurboShiftNibble);
         }
 
         // MSI Claw A8 (AMD Ryzen Z2 Extreme, BZ2EM / MS-1T8K)
@@ -321,6 +335,34 @@ internal sealed class MsiClawPower : IDisposable
         return true;
     }
 
+    internal void SetVerifiedHighTdpNibble(byte nibble)
+    {
+        _verifiedHighTdpNibble = (byte)(nibble & ModeNibbleMask);
+        _activeShiftNibble = _verifiedHighTdpNibble.Value;
+    }
+
+    /// <summary>
+    /// 供闭环探测使用：强制将 EC ShiftMode 切到指定档位（同时写 Set_Data(0xD2) 与 Set_AP(0) 触发 ACPI 通知），
+    /// 并同步下发 PL1/PL2。
+    /// </summary>
+    internal (bool Ok, byte AfterShift, string Note) ForceShiftAndApplyLimits(byte nibble, int pl1, int pl2)
+    {
+        pl1 = Math.Clamp(pl1, _model.MinPl1, _model.MaxPl1);
+        pl2 = ResolveEffectivePl2(pl1, pl2, _model);
+        var (modeOk, changed, afterShift, modeNote) = TrySwitchShiftNibble(nibble, $"Probe0x{nibble:X}", forceWrite: true);
+        LastApplyChangedShift = changed;
+        var (wrote, wroteData, wroteSb, writeDetail, lastError) = WriteLimitsToEc(pl1, pl2, null);
+        if (wrote)
+        {
+            _limitsChanged = true;
+            _wroteDataLimits |= wroteData;
+            _wroteSlaveBattery |= wroteSb;
+            _lastWrittenPl1 = pl1;
+            _lastWrittenPl2 = pl2;
+        }
+        return (modeOk && wrote, afterShift, $"{modeNote} {writeDetail}" + (lastError is not null ? $" err={lastError}" : ""));
+    }
+
     /// <summary>
     /// 将 EC 切到允许手动功耗的模式，并写入 PL1/PL2（W）。
     /// 返回是否成功写入以及可读诊断信息。
@@ -330,7 +372,8 @@ internal sealed class MsiClawPower : IDisposable
         pl1 = Math.Clamp(pl1, _model.MinPl1, _model.MaxPl1);
         pl2 = ResolveEffectivePl2(pl1, pl2, _model);
 
-        var (modeOk, modeNote) = EnsureManualMode(pl1);
+        var (modeOk, shiftChanged, _, modeNote) = EnsureManualMode(pl1);
+        LastApplyChangedShift = shiftChanged;
         var (wrote, wroteData, wroteSb, writeDetail, lastError) = WriteLimitsToEc(pl1, pl2, fppt);
 
         if (!wrote)
@@ -358,7 +401,8 @@ internal sealed class MsiClawPower : IDisposable
             // 若读回仍被压在低功耗（如 17W）且手动档尚未确认切换成功，尝试 Extreme(0xC0) 档位再补写一次
             if (!modeOk && !_model.IsAmd && pl1 > 17 && rbPl1 < pl1 - 1)
             {
-                var (extOk, extNote) = TrySwitchShiftNibble(ExtremeShiftNibble, "Extreme");
+                var (extOk, extChanged, _, extNote) = TrySwitchShiftNibble(ExtremeShiftNibble, "Extreme", forceWrite: true);
+                LastApplyChangedShift |= extChanged;
                 if (extOk)
                 {
                     var (_, wd2, wsb2, detail2, _) = WriteLimitsToEc(pl1, pl2, fppt);
@@ -537,25 +581,31 @@ internal sealed class MsiClawPower : IDisposable
 
     /// <summary>
     /// 检查 EC 的 ShiftMode（Get_AP(0) byte 3 及 Get_Data(0xD2)）：若当前处于 AI Engine / Balanced 等自动模式，
-    /// EC 会忽略手动 PL1/PL2 并继续按 17W 运行，因此切到手动/用户场景档位并记录原值以便恢复。
+    /// EC 会忽略手动 PL1/PL2 并继续按 17W 运行，因此切到对应档位（Claw A2VM >17W 为 0xC4）并记录原值以便恢复。
     /// </summary>
-    private (bool Confirmed, string Note) EnsureManualMode(int targetPl1)
+    private (bool Confirmed, bool Changed, byte AfterShift, string Note) EnsureManualMode(int targetPl1)
     {
-        var (ok, note) = TrySwitchShiftNibble(_model.UserShiftNibble, "Manual");
-        if (ok) return (true, note);
+        var desiredNibble = ResolveTargetShiftNibble(targetPl1, _model, _verifiedHighTdpNibble);
+        var label = desiredNibble == TurboShiftNibble ? "Turbo" : desiredNibble == ExtremeShiftNibble ? "Extreme" : "Manual";
+        var result = TrySwitchShiftNibble(desiredNibble, label, forceWrite: false);
+        if (result.Confirmed) return result;
 
-        // 若固件明确拒绝 UserShiftNibble（如部分 BIOS 仅认 Extreme=0xC0 才放开 >17W 墙），高功耗场景再尝试 Extreme 档
+        // 若固件明确拒绝目标档位且目标 >17W，依次尝试剩余标准高功耗档位
         if (!_model.IsAmd && targetPl1 > 17)
         {
-            var (extOk, extNote) = TrySwitchShiftNibble(ExtremeShiftNibble, "Extreme");
-            if (extOk) return (true, $"{note}; {extNote}");
-            return (false, $"{note}; {extNote}");
+            foreach (var fallback in GetHighTdpFallbackNibbles(_model, desiredNibble))
+            {
+                var fb = TrySwitchShiftNibble(fallback, $"Fallback0x{fallback:X}", forceWrite: true);
+                if (fb.Confirmed)
+                    return (true, fb.Changed, fb.AfterShift, $"{result.Note}; {fb.Note}");
+            }
         }
 
-        return (false, note);
+        return result;
     }
 
-    private (bool Confirmed, string Note) TrySwitchShiftNibble(byte nibble, string label)
+    private (bool Confirmed, bool Changed, byte AfterShift, string Note) TrySwitchShiftNibble(
+        byte nibble, string label, bool forceWrite)
     {
         var hasAp = TryReadApModePackage(out var beforeAp);
         var hasD2 = TryGetDataByte(DataBlockShiftMode, out var beforeD2);
@@ -569,43 +619,28 @@ internal sealed class MsiClawPower : IDisposable
             _originalShiftByte = beforeShift;
         }
 
-        if (hasCurrent && IsManualShiftActive(beforeShift, nibble))
+        if (!forceWrite && hasCurrent && IsManualShiftActive(beforeShift, nibble))
         {
             _activeShiftNibble = nibble;
-            // 若 Get_AP 已是目标档，但 Get_Data(0xD2) 不同步，一并同步
             if (hasD2 && !IsManualShiftActive(beforeD2, nibble) && _hasSetData)
                 InvokeSetData(DataBlockShiftMode, BuildManualShiftByte(beforeD2, nibble));
-            return (true, $"shift=0x{beforeShift:X2}(已{label})");
+            return (true, false, beforeShift, $"shift=0x{beforeShift:X2}(已{label})");
         }
 
         var targetShift = BuildManualShiftByte(hasCurrent ? beforeShift : (byte)0xC0, nibble);
-        var notes = new List<string>(3);
+        var notes = new List<string>(4);
+        var wroteAny = false;
 
-        // 1) 优先写 Set_Data(0xD2, targetShift) 并校验回包与读回（必须确认 ShiftActiveBit + 低 4 位均到位）
+        // 1) 写 Set_Data(0xD2, targetShift) 更新 EC RAM ShiftMode
         if (_hasSetData)
         {
             var (okD2, _, hexD2) = InvokeSetData(DataBlockShiftMode, targetShift);
             notes.Add($"Set_Data(D2=0x{targetShift:X2}:{okD2}:{hexD2})");
-            if (okD2) Thread.Sleep(60);
-
-            if (TryReadApModePackage(out var afterAp))
-            {
-                if (IsManualShiftActive(afterAp[ApModeByteIndex], nibble))
-                {
-                    _modeChanged = true;
-                    _activeShiftNibble = nibble;
-                    return (true, $"shift 0x{beforeShift:X2}->0x{afterAp[ApModeByteIndex]:X2}({string.Join(",", notes)})");
-                }
-            }
-            else if (okD2 && TryGetDataByte(DataBlockShiftMode, out var afterD2) && IsManualShiftActive(afterD2, nibble))
-            {
-                _modeChanged = true;
-                _activeShiftNibble = nibble;
-                return (true, $"shiftD2 0x{beforeShift:X2}->0x{afterD2:X2}({string.Join(",", notes)})");
-            }
+            if (okD2) wroteAny = true;
         }
 
-        // 2) 通过 Set_AP(0) 整包回写第 3 字节（必须带上 ShiftSupportedBit | ShiftActiveBit，避免 bit6 保持 0）
+        // 2) 同时调用 Set_AP(0) 整包回写第 3 字节：MSI ACPI 的 Set_AP 会触发 EC->BIOS->Intel DTT 通知，
+        //    避免仅写 0xD2 时 EC 字节已改但 DTT 仍停留在 17W 策略。
         if (_hasSetAp && hasAp)
         {
             var payload = (byte[])beforeAp.Clone();
@@ -614,7 +649,6 @@ internal sealed class MsiClawPower : IDisposable
             var (okAp, _, hexAp) = InvokeWrite("Set_AP", payload);
             notes.Add($"Set_AP(0x{targetShift:X2}:{okAp}:{hexAp})");
 
-            // 若固件在 Set_AP 中拒绝显式改高 4 位，退回仅改低 4 位再试一次
             if (!okAp)
             {
                 var nibbleOnly = (byte)((beforeAp[ApModeByteIndex] & ~ModeNibbleMask) | (nibble & ModeNibbleMask));
@@ -625,23 +659,69 @@ internal sealed class MsiClawPower : IDisposable
                     notes.Add($"Set_AP(0x{nibbleOnly:X2}:{okAp}:{hexAp})");
                 }
             }
+            if (okAp) wroteAny = true;
+        }
 
-            if (okAp)
+        if (wroteAny) Thread.Sleep(80);
+
+        byte afterShift = beforeShift;
+        if (TryReadApModePackage(out var afterAp))
+        {
+            afterShift = afterAp[ApModeByteIndex];
+            if (IsManualShiftActive(afterShift, nibble))
             {
-                Thread.Sleep(60);
                 _modeChanged = true;
-                if (TryReadApModePackage(out var apAfter))
-                {
-                    var confirmed = IsManualShiftActive(apAfter[ApModeByteIndex], nibble);
-                    if (confirmed) _activeShiftNibble = nibble;
-                    return (confirmed, $"shift 0x{beforeShift:X2}->0x{apAfter[ApModeByteIndex]:X2}({string.Join(",", notes)})");
-                }
                 _activeShiftNibble = nibble;
-                return (true, $"shift 0x{beforeShift:X2}->?({string.Join(",", notes)})");
+                return (true, true, afterShift, $"shift 0x{beforeShift:X2}->0x{afterShift:X2}({string.Join(",", notes)})");
+            }
+        }
+        else if (wroteAny && TryGetDataByte(DataBlockShiftMode, out var afterD2))
+        {
+            afterShift = afterD2;
+            if (IsManualShiftActive(afterD2, nibble))
+            {
+                _modeChanged = true;
+                _activeShiftNibble = nibble;
+                return (true, true, afterShift, $"shiftD2 0x{beforeShift:X2}->0x{afterD2:X2}({string.Join(",", notes)})");
             }
         }
 
-        return (false, $"shift=0x{beforeShift:X2}(未切换 {string.Join(",", notes)})");
+        return (false, wroteAny, afterShift, $"shift 0x{beforeShift:X2}->0x{afterShift:X2}(未确认 {string.Join(",", notes)})");
+    }
+
+    private string ProbePowerSnapshot()
+    {
+        if (!_hasGetPower) return "";
+        var items = new List<string>(4);
+        for (byte sub = 0; sub < 4; sub++)
+        {
+            var req = new byte[PackageSize];
+            req[0] = sub;
+            var (ok, _, data) = InvokeWithOutput("Get_Power", req);
+            if (ok && data is { Length: > 0 } && data[0] != 0)
+                items.Add($"[{sub}]={FormatHexPrefix(data, 8)}");
+        }
+        return string.Join(" ", items);
+    }
+
+    internal static byte ResolveTargetShiftNibble(int pl1, ModelSpec model, byte? verifiedHighTdpNibble = null)
+    {
+        if (!model.IsAmd && pl1 > 17)
+            return verifiedHighTdpNibble ?? model.EffectiveHighTdpNibble;
+        return model.UserShiftNibble;
+    }
+
+    internal static byte[] GetHighTdpFallbackNibbles(ModelSpec model, byte alreadyTried)
+    {
+        byte[] ordered = [model.EffectiveHighTdpNibble, TurboShiftNibble, ExtremeShiftNibble, 6, model.UserShiftNibble];
+        var result = new List<byte>(4);
+        foreach (var n in ordered)
+        {
+            var masked = (byte)(n & ModeNibbleMask);
+            if (masked == (alreadyTried & ModeNibbleMask) || result.Contains(masked)) continue;
+            result.Add(masked);
+        }
+        return result.ToArray();
     }
 
     internal static bool IsFirmwareSuccess(byte[]? output) =>

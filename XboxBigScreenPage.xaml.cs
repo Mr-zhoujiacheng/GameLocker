@@ -2657,7 +2657,9 @@ public sealed partial class XboxBigScreenPage : Page
         try
         {
             PlayUiSound(UiSoundKind.LaunchGame);
-            ShowToast($"正在启动「{game.DisplayName}」…");
+            ShowToast(LaunchService.WillOpenLauncher(game)
+                ? $"正在打开「{game.DisplayName}」启动器…"
+                : $"正在启动「{game.DisplayName}」…");
             GameLaunchTransitionService.Begin(game);
             await Task.Delay(160);
             GameLibrarySessions.Arm(game.Id, performance: true);
@@ -2676,8 +2678,11 @@ public sealed partial class XboxBigScreenPage : Page
             if (_libraryDetailGame is not null)
                 _launchedFromLibraryDetail = true;
 
-            _runningGameIds.Add(game.Id);
-            ApplyCachedRunningState();
+            if (!LaunchService.WillOpenLauncher(game))
+            {
+                _runningGameIds.Add(game.Id);
+                ApplyCachedRunningState();
+            }
             TriggerRunningStateScanAsync();
             if (SettingsService.Current.HideAfterLaunch)
                 App.Main?.HideToTray(animate: false);

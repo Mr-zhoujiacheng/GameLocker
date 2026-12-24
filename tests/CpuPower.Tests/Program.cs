@@ -74,7 +74,15 @@ Check(MsiClawPower.ResolveEffectivePl2(30, 30, claw8!) == 31, "Claw 8 AI+ 258V b
 Check(MsiClawPower.ResolveEffectivePl2(30, 37, claw8!) == 37, "Claw 8 AI+ 258V keeps PL2=37W");
 Check(MsiClawPower.ResolveEffectivePl2(30, 30, clawA8!) == 30, "Claw A8 AMD allows PL2 == PL1");
 
-// 10) Intel IPF DLL discovery smoke test (never throws)
+// 10) Claw 8 AI+ A2VM >17W ShiftMode routing (0xC4 Turbo) and fallback probe order
+Check(claw8!.EffectiveHighTdpNibble == 4, "Claw 8 AI+ A2VM HighTdpShiftNibble is 4 (0xC4)");
+Check(MsiClawPower.ResolveTargetShiftNibble(17, claw8!) == 3, "Claw 8 AI+ <=17W uses UserShiftNibble=3");
+Check(MsiClawPower.ResolveTargetShiftNibble(19, claw8!) == 4, "Claw 8 AI+ >17W switches to TurboShiftNibble=4 (0xC4)");
+Check(MsiClawPower.ResolveTargetShiftNibble(25, claw8!, verifiedHighTdpNibble: 0) == 0, "Verified high-TDP shift nibble overrides default");
+var fallbacks = MsiClawPower.GetHighTdpFallbackNibbles(claw8!, alreadyTried: 4);
+Check(fallbacks.SequenceEqual(new byte[] { 0, 6, 3 }), "Claw 8 AI+ fallback shift probe order after 4 is [0, 6, 3]");
+
+// 11) Intel IPF DLL discovery smoke test (never throws)
 var ipfPath = IntelIpfPower.ResolveIpcDllPath();
 Console.WriteLine("INFO Intel IPF DLL: " + (ipfPath ?? "(not installed)"));
 

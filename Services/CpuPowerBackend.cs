@@ -37,6 +37,7 @@ internal sealed class CpuPowerBackend : IDisposable
     private int _driftFailures;
     private bool _elevatedPowerMode;
     private PerformanceLevel? _previousPowerMode;
+    private bool _highTdpProbeExhausted;
 
     private static int Shift(int index) => index * 32;
     private static ulong PowerBits(int index) => 0x7FFFUL << Shift(index);
@@ -319,9 +320,11 @@ internal sealed class CpuPowerBackend : IDisposable
         //    否则卸载 MSI Center M 后系统停在平衡档会导致 Intel DTT 持续将 MCHBAR MMIO 0x59A0 压回 17W。
         var powerModeNote = EnsureHighTdpWindowsPowerMode(targetPl1);
 
-        // 1) 写微星 Claw EC（切手动模式 + 写 EC PL1/PL2，抬高 EC 与 MMIO 墙、联动风扇）
+        // 1) 写微星 Claw EC（>17W 切至 0xC4 Turbo/高功耗档 + 同步写 Set_Data 与 Set_SlaveBattery）
         var (ecOk, ecMsg) = _msiClaw!.ApplyLimits(targetPl1, targetPl2);
         if (!ecOk) return new(false, ecMsg);
+        if (_msiClaw.LastApplyChangedShift)
+            Thread.Sleep(200); // 给 EC -> ACPI SCI -> Intel DTT 传播新功耗上限的时间
 
         // 2) 同步写 MSR 0x610（避免此前低瓦数残留的 MSR 把功耗卡住，且确保低瓦数时 Enable+Clamp 生效）
         bool msrSynced = false;
@@ -333,20 +336,59 @@ internal sealed class CpuPowerBackend : IDisposable
             msrActualPl2 = Watts(msrAfter, 1);
         }
 
-        // 3) 若 Intel IPF 在线，一并同步目标瓦数（防止本客户端旧请求卡低 MMIO，并检测是否仍被 DTT 压在 17W）
+        // 3) 若 Intel IPF 在线，一并同步目标瓦数；若请求 >18W 且 MMIO/IPF 仍被压在 17W，
+        //    闭环探测其余 MSI EC ShiftMode（如 0xC0 / 0xC6 / 0xC3）直至 MMIO/IPF 真正抬升并锁定该档位。
         string ipfClampWarn = "";
         if (_ipf is { IsActive: true })
         {
             _ipf.WriteLimits(targetPl1, targetPl2);
+            if (targetPl1 > 18 && _ipf.LastReadbackPl1 > 17.5)
+            {
+                _msiClaw.SetVerifiedHighTdpNibble(_msiClaw.ActiveShiftNibble);
+                _highTdpProbeExhausted = false;
+            }
+            else if (!_msiClaw.Model.IsAmd && targetPl1 > 18 && _ipf.LastReadbackPl1 is >= 1 and <= 17.5 && !_highTdpProbeExhausted)
+            {
+                var initialNibble = _msiClaw.ActiveShiftNibble;
+                var unlocked = false;
+                foreach (var candidate in MsiClawPower.GetHighTdpFallbackNibbles(_msiClaw.Model, initialNibble))
+                {
+                    var (_, afterShift, probeNote) = _msiClaw.ForceShiftAndApplyLimits(candidate, targetPl1, targetPl2);
+                    Thread.Sleep(260);
+                    if (_hasMsr && PawnIoMsr.ReadMsr(MsrPkgPowerLimit, out var msrBefore) && (msrBefore & LockBit) == 0)
+                    {
+                        msrSynced = WriteMsrBoth(msrBefore, targetPl1, targetPl2, out var msrAfter2);
+                        msrActualPl1 = Watts(msrAfter2, 0);
+                        msrActualPl2 = Watts(msrAfter2, 1);
+                    }
+                    _ipf.WriteLimits(targetPl1, targetPl2);
+                    DebugLog.Write($"[功耗/Claw] 闭环探测 Shift=0x{afterShift:X2}(目标 0x{(0xC0 | candidate):X2}) -> IPF/MMIO={_ipf.LastReadbackPl1:0.#}/{_ipf.LastReadbackPl2:0.#}W ({probeNote})");
+                    if (_ipf.LastReadbackPl1 > 17.5)
+                    {
+                        _msiClaw.SetVerifiedHighTdpNibble(candidate);
+                        unlocked = true;
+                        DebugLog.Write($"[功耗/Claw] 已锁定解锁 >17W 的 ShiftMode=0x{afterShift:X2}，MMIO/IPF={_ipf.LastReadbackPl1:0.#}/{_ipf.LastReadbackPl2:0.#}W");
+                        break;
+                    }
+                }
+                if (!unlocked)
+                {
+                    _highTdpProbeExhausted = true;
+                    // 恢复首选高功耗档位，避免停留在最后一个探测档位
+                    _msiClaw.ForceShiftAndApplyLimits(_msiClaw.Model.EffectiveHighTdpNibble, targetPl1, targetPl2);
+                }
+            }
+
             if (targetPl1 > 18 && _ipf.LastReadbackPl1 is >= 1 and <= 17.5)
-                ipfClampWarn = $"；注意 Intel DTT/MMIO 仍读回 {_ipf.LastReadbackPl1:0.#}W（请确认电量 >30% 且 BIOS 未锁定节能档）";
+                ipfClampWarn = $"；注意 Intel DTT/MMIO 仍读回 {_ipf.LastReadbackPl1:0.#}W（请确认电量 >30% 且 BIOS User Scenario 未锁定平衡/节能档）";
         }
 
         _desiredPl1 = targetPl1;
         _desiredPl2 = targetPl2;
         _driftFailures = 0;
 
-        DebugLog.Write($"[功耗/Claw] 应用完成：目标={targetPl1}/{targetPl2}W MSR={(msrSynced ? $"{msrActualPl1:0.#}/{msrActualPl2:0.#}W" : "N/A")} "
+        DebugLog.Write($"[功耗/Claw] 应用完成：目标={targetPl1}/{targetPl2}W shift=0x{(0xC0 | _msiClaw.ActiveShiftNibble):X2} "
+            + $"MSR={(msrSynced ? $"{msrActualPl1:0.#}/{msrActualPl2:0.#}W" : "N/A")} "
             + $"IPF={(_ipf is { IsActive: true } ? $"{_ipf.LastReadbackPl1:0.#}/{_ipf.LastReadbackPl2:0.#}W" : "N/A")}{powerModeNote}");
 
         var syncTag = msrSynced ? "（EC + MSR 已同步）" : "（EC 已生效）";

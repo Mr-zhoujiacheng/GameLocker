@@ -351,7 +351,8 @@ public sealed partial class MainWindow
         bool HideOverviewCard,
         bool AssumedRunning,
         string? InitialCardId = null,
-        bool OpenModBrowse = false);
+        bool OpenModBrowse = false,
+        bool ReturnToBigScreenFromModBrowse = false);
 
     internal void OpenGameModZoneFromBigScreen(Guid gameId)
     {
@@ -361,7 +362,8 @@ public sealed partial class MainWindow
             HideOverviewCard: true,
             AssumedRunning: false,
             InitialCardId: GameLibraryCardIds.Mod,
-            OpenModBrowse: true);
+            OpenModBrowse: true,
+            ReturnToBigScreenFromModBrowse: true);
         ShowFromTray(SummonPage.Library);
     }
 
@@ -447,6 +449,8 @@ public sealed partial class MainWindow
         var returnToOnline = _onlineGameWindow;
         _onlineGameWindow = 0;
         _onlineGamePid = 0;
+        if (returnToOnline == 0 && IsInXboxBigScreen)
+            _activateXboxHomeAfterHide = true;
         CloseLibraryPanel(animate: true);
         if (returnToOnline != 0 && IsWindowVisibleForLaunch(returnToOnline) && !IsIconic(returnToOnline))
             SetForegroundWindow(returnToOnline);
@@ -529,18 +533,60 @@ public sealed partial class MainWindow
         }
     }
 
+    private void SchedulePrewarmGameLibrary()
+    {
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(1200).ConfigureAwait(false);
+            if (_exiting) return;
+            try { GameLibraryStore.Load(); } catch { }
+            if (_exiting) return;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (_exiting || _inGameLibrary || GameLibraryFrame.Content is GameLibraryPage) return;
+                if (!SettingsService.Current.GameLibraryEnabled && !SettingsService.Current.XboxBigScreenMode && !IsInXboxBigScreen) return;
+                try
+                {
+                    GameLibraryPage.NextInstanceIsPrewarm = true;
+                    GameLibraryFrame.NavigateToType(typeof(GameLibraryPage), null, new FrameNavigationOptions
+                    {
+                        IsNavigationStackEnabled = false,
+                        TransitionInfoOverride = new SuppressNavigationTransitionInfo()
+                    });
+                }
+                catch (Exception ex)
+                {
+                    DebugLog.Write("[卡包] 启动预热失败：" + ex.Message);
+                }
+                finally
+                {
+                    GameLibraryPage.NextInstanceIsPrewarm = false;
+                }
+            });
+        });
+    }
+
     private void FlushPendingLibraryRelease()
     {
         if (_inGameLibrary || _pendingLibraryRelease is not { } page) return;
         _pendingLibraryRelease = null;
-        if (ReferenceEquals(GameLibraryFrame.Content, page)) GameLibraryFrame.Content = null;
+        if (ReferenceEquals(GameLibraryFrame.Content, page))
+        {
+            if (page.HasOpenDialog || page.IsCapturing) GameLibraryFrame.Content = null;
+            else page.TrimParkedResources();
+        }
     }
 
     private async Task ReleaseParkedLibraryAsync(GameLibraryPage page, int version, int delayMs = 15000)
     {
         await Task.Delay(delayMs);
         if (_exiting || _inGameLibrary || version != _parkedLibraryVersion) return;
-        if (ReferenceEquals(GameLibraryFrame.Content, page)) GameLibraryFrame.Content = null;
+        if (ReferenceEquals(GameLibraryFrame.Content, page))
+        {
+            // 释放游戏详情内容与封面内存，但保留轻量 GameLibraryPage 壳体与已解析 XAML，避免再次呼出时冷启动卡顿。
+            if (page.HasOpenDialog || page.IsCapturing) GameLibraryFrame.Content = null;
+            else page.TrimParkedResources();
+        }
     }
 
     internal void ShowLauncherFromTray() => ShowFromTray(SummonPage.Launcher);

@@ -5,6 +5,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -61,6 +62,13 @@ public sealed partial class GameLibraryPage
     private string _modSearchQuery = "";
     private string? _modTranslatedSearchTerm;
     private NexusModSort _modBrowseSort = NexusModSort.Endorsements;
+    private string? _modBrowseCategory;
+    private List<NexusModCategoryFacet> _modBrowseCategories = [];
+    private string? _modBrowseCategoriesKey;
+    private MenuFlyout? _modCategoryFlyout;
+    private bool _modCategoryFlyoutOpen;
+    private readonly List<(ToggleMenuFlyoutItem Item, Action Select)> _modCategoryFlyoutEntries = [];
+    private int _modCategoryFlyoutFocusIndex = -1;
     private int _modBrowsePage;
     private int _modBrowseTotalCount;
     private bool _modBrowseLoading;
@@ -78,12 +86,14 @@ public sealed partial class GameLibraryPage
     private bool _modDetailLoading;
     private string? _modDetailError;
     private bool _modDetailReturnToManage;
+    private bool _modBrowseReturnToBigScreen;
     private string? _selectedModTranslatedDescription;
 
     private bool IsModInSubView => _modSubView != ModSubView.Manage;
 
     private void ResetModViewState()
     {
+        TryCloseModCategoryFlyout();
         CloseModWebModal(cancelled: true);
         CancelModOperations();
         CancelModTranslations();
@@ -96,6 +106,13 @@ public sealed partial class GameLibraryPage
         _modSearchQuery = "";
         _modTranslatedSearchTerm = null;
         _modBrowseSort = NexusModSort.Endorsements;
+        _modBrowseCategory = null;
+        _modBrowseCategories = [];
+        _modBrowseCategoriesKey = null;
+        _modCategoryFlyout = null;
+        _modCategoryFlyoutOpen = false;
+        _modCategoryFlyoutEntries.Clear();
+        _modCategoryFlyoutFocusIndex = -1;
         _modBrowsePage = 0;
         _modBrowseTotalCount = 0;
         _modBrowseLoading = false;
@@ -111,6 +128,7 @@ public sealed partial class GameLibraryPage
         _modDetailLoading = false;
         _modDetailError = null;
         _modDetailReturnToManage = false;
+        _modBrowseReturnToBigScreen = false;
         _selectedModTranslatedDescription = null;
     }
 
@@ -167,8 +185,9 @@ public sealed partial class GameLibraryPage
         }
     }
 
-    private void CloseModSubView()
+    private void CloseModSubView(bool controllerBack = false)
     {
+        TryCloseModCategoryFlyout();
         if (_modSubView == ModSubView.Manage) return;
         CancelModTranslations();
         if (_modSubView == ModSubView.ModDetail)
@@ -182,6 +201,14 @@ public sealed partial class GameLibraryPage
         }
         CancelModOperations();
         _modBrowseLoading = false;
+        if (_modSubView == ModSubView.Browse && _modBrowseReturnToBigScreen && IsBigScreenMode)
+        {
+            _modBrowseReturnToBigScreen = false;
+            _modSubView = ModSubView.Manage;
+            App.Main?.DismissGameLibrary(this, controllerBack);
+            return;
+        }
+        _modBrowseReturnToBigScreen = false;
         _modSubView = ModSubView.Manage;
         RebuildModSectionOnly(focusContent: true);
     }
@@ -1294,13 +1321,20 @@ public sealed partial class GameLibraryPage
     //  2. 子视图：N 网浏览与搜索
     // =========================================================================
 
-    private void OpenModBrowseView(GameLibraryEntry game)
+    private void OpenModBrowseView(GameLibraryEntry game, bool returnToBigScreen = false)
     {
         _modSubView = ModSubView.Browse;
+        _modBrowseReturnToBigScreen = returnToBigScreen;
         var config = GameLibraryModService.LoadConfig(game.Id);
         _currentModConfig = config;
         RebuildModSectionOnly(focusContent: true);
+        EnsureModBrowseLoaded(game, config);
+    }
 
+    private void EnsureModBrowseLoaded(GameLibraryEntry game, GameModConfig? config = null)
+    {
+        config ??= GameLibraryModService.LoadConfig(game.Id);
+        _currentModConfig = config;
         if (string.IsNullOrWhiteSpace(config.NexusGameDomain))
         {
             if (!_modAutoMatchAttempted)
@@ -1341,8 +1375,9 @@ public sealed partial class GameLibraryPage
             BorderThickness = new Thickness(1),
             Content = new FontIcon { Glyph = "\uE72B", FontSize = 14, Foreground = LauncherPageTheme.Ink }
         };
-        AutomationProperties.SetName(backBtn, "返回 MOD 管理");
-        ToolTipService.SetToolTip(backBtn, "返回 MOD 管理");
+        var backLabel = _modBrowseReturnToBigScreen && IsBigScreenMode ? "返回全屏游戏库" : "返回 MOD 管理";
+        AutomationProperties.SetName(backBtn, backLabel);
+        ToolTipService.SetToolTip(backBtn, backLabel);
         backBtn.Click += (_, _) => CloseModSubView();
         headerRow.Children.Add(backBtn);
 
@@ -1500,7 +1535,7 @@ public sealed partial class GameLibraryPage
         searchRow.Children.Add(searchBtn);
         host.Children.Add(searchRow);
 
-        // 3. 独立排序分段栏（一体化分段胶囊容器，4 等分横向标签切换）
+        // 3. 独立排序与类型分段栏（一体化分段胶囊容器：4 排序标签 + 更多分类下拉筛选）
         var sortBar = new Grid { ColumnSpacing = 3 };
         var sortInnerRadius = new CornerRadius(Math.Max(0, GameThemeVisuals.PanelCornerRadius(theme, 6)));
         var sortTabs = new (NexusModSort Sort, string Label)[]
@@ -1519,8 +1554,9 @@ public sealed partial class GameLibraryPage
             {
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Center,
+                MinWidth = 0,
                 MinHeight = 32,
-                Padding = new Thickness(6, 4, 6, 4),
+                Padding = new Thickness(4, 4, 4, 4),
                 CornerRadius = sortInnerRadius,
                 Background = active ? LauncherPageTheme.Accent : new SolidColorBrush(Color.FromArgb(0x00, 0x00, 0x00, 0x00)),
                 Foreground = active ? LauncherPageTheme.OnAccent : LauncherPageTheme.MutedInk,
@@ -1528,7 +1564,7 @@ public sealed partial class GameLibraryPage
                 Content = new TextBlock
                 {
                     Text = tab.Label,
-                    FontSize = 11.8,
+                    FontSize = 11.3,
                     FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
                     Foreground = active ? LauncherPageTheme.OnAccent : LauncherPageTheme.MutedInk,
                     TextTrimming = TextTrimming.CharacterEllipsis
@@ -1547,6 +1583,68 @@ public sealed partial class GameLibraryPage
             Grid.SetColumn(tabBtn, i);
             sortBar.Children.Add(tabBtn);
         }
+
+        // 第 5 个分类：更多分类（点击下拉按 MOD 类型筛选：界面与菜单、动作动画、模型与材质等）
+        sortBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.18, GridUnitType.Star) });
+        var hasCategoryFilter = !string.IsNullOrWhiteSpace(_modBrowseCategory);
+        var activeCategoryLabel = hasCategoryFilter
+            ? FormatModCategoryDisplayName(_modBrowseCategory!)
+            : "更多分类";
+        var moreCatForeground = hasCategoryFilter ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
+
+        var moreCatContent = new Grid
+        {
+            ColumnSpacing = 3,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        moreCatContent.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        moreCatContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var moreCatLabel = new TextBlock
+        {
+            Text = activeCategoryLabel,
+            FontSize = 11.3,
+            FontWeight = hasCategoryFilter ? FontWeights.SemiBold : FontWeights.Normal,
+            Foreground = moreCatForeground,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var moreCatChevron = new FontIcon
+        {
+            Glyph = "\uE70D",
+            FontSize = 8.5,
+            Foreground = moreCatForeground,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        moreCatContent.Children.Add(moreCatLabel);
+        Grid.SetColumn(moreCatChevron, 1);
+        moreCatContent.Children.Add(moreCatChevron);
+
+        var catFlyout = BuildModCategoryMenuFlyout(game, config, searchBox, controlRadius);
+        var moreCatBtn = new Button
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            MinWidth = 0,
+            MinHeight = 32,
+            Padding = new Thickness(5, 4, 5, 4),
+            CornerRadius = sortInnerRadius,
+            Background = hasCategoryFilter
+                ? LauncherPageTheme.AccentTint
+                : new SolidColorBrush(Color.FromArgb(0x00, 0x00, 0x00, 0x00)),
+            Foreground = moreCatForeground,
+            BorderBrush = hasCategoryFilter ? LauncherPageTheme.AccentBorder : null,
+            BorderThickness = hasCategoryFilter ? new Thickness(1) : new Thickness(0),
+            Content = moreCatContent,
+            Flyout = catFlyout
+        };
+        AutomationProperties.SetName(moreCatBtn, hasCategoryFilter ? $"更多分类：当前已选{activeCategoryLabel}" : "更多分类：下拉选择 MOD 类型");
+        ToolTipService.SetToolTip(moreCatBtn, hasCategoryFilter
+            ? $"当前 MOD 类型：{activeCategoryLabel}（点击下拉切换或清除）"
+            : "点击下拉选择 MOD 类型（界面菜单、动作动画、模型材质等）");
+        Grid.SetColumn(moreCatBtn, sortTabs.Length);
+        sortBar.Children.Add(moreCatBtn);
+
         host.Children.Add(new Border
         {
             Padding = new Thickness(3),
@@ -1619,17 +1717,37 @@ public sealed partial class GameLibraryPage
 
         if (_modBrowseItems.Count == 0)
         {
-            host.Children.Add(CreateDetailCard(new TextBlock
-            {
-                Text = string.IsNullOrWhiteSpace(_modSearchQuery)
+            var emptyStack = new StackPanel { Spacing = 8 };
+            var emptyMsg = hasCategoryFilter
+                ? (string.IsNullOrWhiteSpace(_modSearchQuery)
+                    ? $"「{activeCategoryLabel}」分类下暂无可显示的 MOD。"
+                    : (!string.IsNullOrWhiteSpace(_modTranslatedSearchTerm)
+                        ? $"在「{activeCategoryLabel}」分类下未找到与「{_modSearchQuery}」（译为 \"{_modTranslatedSearchTerm}\"）匹配的 MOD。"
+                        : $"在「{activeCategoryLabel}」分类下未找到包含「{_modSearchQuery}」的 MOD。"))
+                : (string.IsNullOrWhiteSpace(_modSearchQuery)
                     ? "该游戏在 Nexus Mods 暂无可显示的 MOD。"
                     : (!string.IsNullOrWhiteSpace(_modTranslatedSearchTerm)
                         ? $"未找到与「{_modSearchQuery}」（译为 \"{_modTranslatedSearchTerm}\"）匹配的 MOD，请尝试换个关键词。"
-                        : $"未找到包含「{_modSearchQuery}」的 MOD，请尝试更简短的关键词。"),
+                        : $"未找到包含「{_modSearchQuery}」的 MOD，请尝试更简短的关键词。"));
+            emptyStack.Children.Add(new TextBlock
+            {
+                Text = emptyMsg,
                 FontSize = 12,
                 Foreground = LauncherPageTheme.MutedInk,
                 TextWrapping = TextWrapping.Wrap
-            }));
+            });
+            if (hasCategoryFilter)
+            {
+                var clearCatBtn = SecondaryIconButton("查看全部类型", "\uE711", () =>
+                {
+                    _modBrowseCategory = null;
+                    _modSearchQuery = searchBox.Text.Trim();
+                    return LoadNexusBrowsePageAsync(game, page: 0);
+                });
+                clearCatBtn.HorizontalContentAlignment = HorizontalAlignment.Center;
+                emptyStack.Children.Add(clearCatBtn);
+            }
+            host.Children.Add(CreateDetailCard(emptyStack));
             return searchBox;
         }
 
@@ -1641,6 +1759,8 @@ public sealed partial class GameLibraryPage
         metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var countText = $"共 {_modBrowseTotalCount:N0} 个 · 第 {_modBrowsePage + 1}/{totalPages} 页";
+        if (hasCategoryFilter)
+            countText += $" · 类型：{activeCategoryLabel}";
         if (!string.IsNullOrWhiteSpace(_modTranslatedSearchTerm))
             countText += $" · 已译为 \"{_modTranslatedSearchTerm}\"";
         metaRow.Children.Add(new TextBlock
@@ -1738,6 +1858,156 @@ public sealed partial class GameLibraryPage
         }
 
         return firstModBtn ?? searchBox;
+    }
+
+    private string FormatModCategoryDisplayName(string rawCategory)
+    {
+        if (string.IsNullOrWhiteSpace(rawCategory)) return "更多分类";
+        return _modTranslateToChinese
+            ? ModTranslationService.TranslateCategoryInstant(rawCategory)
+            : rawCategory.Trim();
+    }
+
+    private MenuFlyout BuildModCategoryMenuFlyout(
+        GameLibraryEntry game,
+        GameModConfig config,
+        TextBox searchBox,
+        CornerRadius controlRadius)
+    {
+        TryCloseModCategoryFlyout();
+        _modCategoryFlyoutEntries.Clear();
+        _modCategoryFlyoutFocusIndex = -1;
+
+        var presenterStyle = new Style(typeof(MenuFlyoutPresenter));
+        presenterStyle.Setters.Add(new Setter(FrameworkElement.MaxHeightProperty, 360.0));
+        presenterStyle.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 196.0));
+        presenterStyle.Setters.Add(new Setter(Control.CornerRadiusProperty, controlRadius));
+        presenterStyle.Setters.Add(new Setter(Control.BackgroundProperty, LauncherPageTheme.Popup));
+        presenterStyle.Setters.Add(new Setter(Control.BorderBrushProperty, LauncherPageTheme.Border));
+        presenterStyle.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
+
+        var flyout = new MenuFlyout
+        {
+            Placement = FlyoutPlacementMode.BottomEdgeAlignedRight,
+            MenuFlyoutPresenterStyle = presenterStyle
+        };
+
+        void ApplyCategorySelection(string? targetCategory)
+        {
+            var same = string.Equals(_modBrowseCategory ?? "", targetCategory ?? "", StringComparison.OrdinalIgnoreCase);
+            if (same) return;
+            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
+            _modBrowseCategory = string.IsNullOrWhiteSpace(targetCategory) ? null : targetCategory;
+            _modSearchQuery = searchBox.Text.Trim();
+            _ = LoadNexusBrowsePageAsync(game, page: 0);
+        }
+
+        var allItem = new ToggleMenuFlyoutItem
+        {
+            Text = "全部类型（不限）",
+            IsChecked = string.IsNullOrWhiteSpace(_modBrowseCategory)
+        };
+        Action selectAll = () => ApplyCategorySelection(null);
+        allItem.Click += (_, _) => selectAll();
+        flyout.Items.Add(allItem);
+        _modCategoryFlyoutEntries.Add((allItem, selectAll));
+
+        flyout.Items.Add(new MenuFlyoutSeparator());
+
+        var catItemRefs = new List<(ToggleMenuFlyoutItem Item, NexusModCategoryFacet Facet)>();
+        if (_modBrowseCategories.Count > 0)
+        {
+            foreach (var cat in _modBrowseCategories)
+            {
+                var capturedName = cat.Name;
+                var displayName = FormatModCategoryDisplayName(cat.Name);
+                var item = new ToggleMenuFlyoutItem
+                {
+                    Text = $"{displayName}  ({cat.Count:N0})",
+                    IsChecked = string.Equals(_modBrowseCategory, capturedName, StringComparison.OrdinalIgnoreCase)
+                };
+                Action selectCat = () => ApplyCategorySelection(capturedName);
+                item.Click += (_, _) => selectCat();
+                flyout.Items.Add(item);
+                _modCategoryFlyoutEntries.Add((item, selectCat));
+                catItemRefs.Add((item, cat));
+            }
+        }
+        else
+        {
+            var placeholderText = _modBrowseLoading
+                ? "正在加载该游戏 MOD 类型…"
+                : (string.IsNullOrWhiteSpace(config.NexusGameDomain)
+                    ? "请先匹配 N 网游戏专区"
+                    : "暂无可选 MOD 类型");
+            flyout.Items.Add(new MenuFlyoutItem
+            {
+                Text = placeholderText,
+                IsEnabled = false
+            });
+        }
+
+        flyout.Opening += (_, _) =>
+        {
+            foreach (var (item, facet) in catItemRefs)
+            {
+                var displayName = FormatModCategoryDisplayName(facet.Name);
+                item.Text = $"{displayName}  ({facet.Count:N0})";
+            }
+        };
+
+        flyout.Opened += (_, _) =>
+        {
+            _modCategoryFlyoutOpen = true;
+            _modCategoryFlyoutFocusIndex = _modCategoryFlyoutEntries.FindIndex(e => e.Item.IsChecked);
+            if (_modCategoryFlyoutFocusIndex < 0 && _modCategoryFlyoutEntries.Count > 0)
+                _modCategoryFlyoutFocusIndex = 0;
+        };
+        flyout.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_modCategoryFlyout, flyout))
+                _modCategoryFlyoutOpen = false;
+        };
+
+        _modCategoryFlyout = flyout;
+        return flyout;
+    }
+
+    private bool TryCloseModCategoryFlyout()
+    {
+        if (!_modCategoryFlyoutOpen || _modCategoryFlyout is null) return false;
+        _modCategoryFlyoutOpen = false;
+        try { _modCategoryFlyout.Hide(); } catch { }
+        return true;
+    }
+
+    private void HandleModCategoryFlyoutGamepad(GamepadButtons buttons)
+    {
+        if (buttons.HasFlag(GamepadButtons.B) || buttons.HasFlag(GamepadButtons.View))
+        {
+            TryCloseModCategoryFlyout();
+            return;
+        }
+        if (_modCategoryFlyoutEntries.Count == 0) return;
+
+        if (buttons.HasFlag(GamepadButtons.DPadDown) || buttons.HasFlag(GamepadButtons.DPadUp))
+        {
+            var step = buttons.HasFlag(GamepadButtons.DPadDown) ? 1 : -1;
+            var cur = _modCategoryFlyoutFocusIndex < 0 ? 0 : _modCategoryFlyoutFocusIndex;
+            var next = Math.Clamp(cur + step, 0, _modCategoryFlyoutEntries.Count - 1);
+            _modCategoryFlyoutFocusIndex = next;
+            _modCategoryFlyoutEntries[next].Item.Focus(FocusState.Keyboard);
+            return;
+        }
+        if (buttons.HasFlag(GamepadButtons.A))
+        {
+            var idx = _modCategoryFlyoutFocusIndex >= 0 && _modCategoryFlyoutFocusIndex < _modCategoryFlyoutEntries.Count
+                ? _modCategoryFlyoutFocusIndex
+                : 0;
+            var select = _modCategoryFlyoutEntries[idx].Select;
+            TryCloseModCategoryFlyout();
+            select();
+        }
     }
 
     private static Grid CreateBigModCoverBanner(
@@ -2036,6 +2306,11 @@ public sealed partial class GameLibraryPage
                 && !ModTranslationService.ContainsChinese(ModTranslationService.TranslateCategoryInstant(b.Mod.Category)))
                 pendingTexts.Add(b.Mod.Category);
         }
+        foreach (var cat in _modBrowseCategories)
+        {
+            if (!ModTranslationService.ContainsChinese(ModTranslationService.TranslateCategoryInstant(cat.Name)))
+                pendingTexts.Add(cat.Name);
+        }
 
         if (pendingTexts.Count == 0) return;
 
@@ -2168,6 +2443,31 @@ public sealed partial class GameLibraryPage
                 }
             }
 
+            var catCacheKey = $"{config.NexusGameDomain!.Trim().ToLowerInvariant()}|{(config.IncludeAdultMods ? 1 : 0)}";
+            if (!string.Equals(_modBrowseCategoriesKey, catCacheKey, StringComparison.OrdinalIgnoreCase))
+            {
+                var cachedCats = NexusModsClient.GetCachedGameCategories(config.NexusGameDomain, config.IncludeAdultMods);
+                if (cachedCats is { Count: > 0 })
+                {
+                    _modBrowseCategories = cachedCats;
+                    _modBrowseCategoriesKey = catCacheKey;
+                }
+            }
+
+            var needCategories = !string.Equals(_modBrowseCategoriesKey, catCacheKey, StringComparison.OrdinalIgnoreCase)
+                                 || _modBrowseCategories.Count == 0;
+            var isUnfiltered = string.IsNullOrWhiteSpace(effectiveQuery) && string.IsNullOrWhiteSpace(_modBrowseCategory);
+            var fetchFacetsInline = needCategories && isUnfiltered;
+
+            Task<List<NexusModCategoryFacet>>? separateCategoriesTask = null;
+            if (needCategories && !fetchFacetsInline)
+            {
+                separateCategoriesTask = NexusModsClient.GetGameCategoriesAsync(
+                    config.NexusGameDomain!,
+                    config.IncludeAdultMods,
+                    ct);
+            }
+
             var res = await NexusModsClient.BrowseModsAsync(
                 config.NexusGameDomain!,
                 effectiveQuery,
@@ -2175,9 +2475,24 @@ public sealed partial class GameLibraryPage
                 offset: _modBrowsePage * ModBrowsePageSize,
                 count: ModBrowsePageSize,
                 includeAdult: config.IncludeAdultMods,
+                categoryName: _modBrowseCategory,
+                includeCategoryFacets: fetchFacetsInline,
                 ct: ct);
 
+            List<NexusModCategoryFacet>? loadedCategories = res.CategoryFacets;
+            if (separateCategoriesTask is not null)
+            {
+                try { loadedCategories = await separateCategoriesTask; }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch { }
+            }
+
             if (_game?.Id != game.Id || ct.IsCancellationRequested) return;
+            if (loadedCategories is { Count: > 0 })
+            {
+                _modBrowseCategories = loadedCategories;
+                _modBrowseCategoriesKey = catCacheKey;
+            }
             _modBrowseTotalCount = res.TotalCount;
             _modBrowseItems = res.Items;
             _modBrowseLoadedForDomain = config.NexusGameDomain;
@@ -3470,6 +3785,8 @@ public sealed partial class GameLibraryPage
             config.IncludeAdultMods = adultToggle.IsOn;
             GameLibraryModService.SaveConfig(game.Id, config);
             _modBrowseLoadedForDomain = null;
+            _modBrowseCategories = [];
+            _modBrowseCategoriesKey = null;
         };
         Grid.SetColumn(adultToggle, 1);
         prefRow.Children.Add(adultToggle);
@@ -4361,6 +4678,9 @@ public sealed partial class GameLibraryPage
             _currentModConfig = config;
             _modBrowseLoadedForDomain = null;
             _modSearchQuery = "";
+            _modBrowseCategory = null;
+            _modBrowseCategories = [];
+            _modBrowseCategoriesKey = null;
             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
             SetStatus($"已绑定 Nexus 游戏：{pickedGame.Name}");
             if (_modSubView == ModSubView.Browse)

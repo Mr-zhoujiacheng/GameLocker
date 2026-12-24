@@ -37,6 +37,7 @@ internal sealed class IntelIpfPower : IDisposable
 
     private readonly object _gate = new();
     private readonly List<Delegate> _rooted = [];
+    private readonly List<string> _seenParticipants = [];
     private IntPtr _library;
     private IntPtr _iface;
     private IntPtr _appSet;
@@ -53,6 +54,10 @@ internal sealed class IntelIpfPower : IDisposable
     private PrimitiveDelegate? _primitive;
     private ulong _cpuParticipant;
     private ulong _cpuDomain;
+    private ulong _fallbackParticipant;
+    private ulong _fallbackDomain;
+    private string _cpuParticipantName = CpuParticipant;
+    private string _fallbackParticipantName = "";
 
     private IpcExitDelegate? _ipcExit;
     private IpcSessionDestroyDelegate? _sessionDestroy;
@@ -63,6 +68,8 @@ internal sealed class IntelIpfPower : IDisposable
         && _cpuParticipant != 0 && _cpuDomain != 0 && _primitive is not null;
 
     internal bool HasWritten { get; private set; }
+    internal double LastReadbackPl1 { get; private set; }
+    internal double LastReadbackPl2 { get; private set; }
 
     private IntelIpfPower() { }
 
@@ -114,7 +121,7 @@ internal sealed class IntelIpfPower : IDisposable
         try
         {
             transport.Connect(dllPath);
-            DebugLog.Write($"[功耗/IPF] 已连接 Intel IPF 会话：TCPU={transport._cpuParticipant} domain={transport._cpuDomain}");
+            DebugLog.Write($"[功耗/IPF] 已连接 Intel IPF 会话：{transport._cpuParticipantName}={transport._cpuParticipant} domain={transport._cpuDomain}");
             return transport;
         }
         catch (Exception ex)
@@ -164,8 +171,29 @@ internal sealed class IntelIpfPower : IDisposable
                 SetValue(PrimitiveSetRaplPowerLimit, checked((uint)p2 * 1000u), EsifDataPower, InstancePl2);
                 SetValue(PrimitiveSetRaplPowerLimit, checked((uint)p1 * 1000u), EsifDataPower, InstancePl1);
                 HasWritten = true;
-                DebugLog.Write($"[功耗/IPF] 已请求 PL1={p1}W PL2={p2}W");
-                return (true, $"Intel IPF 已写入 PL1={p1}W / PL2={p2}W");
+
+                Thread.Sleep(40);
+                double rb1 = 0, rb2 = 0;
+                var rbOk = false;
+                try
+                {
+                    rb1 = GetPowerMilliwatts(InstancePl1) / 1000.0;
+                    rb2 = GetPowerMilliwatts(InstancePl2) / 1000.0;
+                    rbOk = rb1 is >= 1 and < 1000 && rb2 is >= 1 and < 1000;
+                    if (rbOk)
+                    {
+                        LastReadbackPl1 = rb1;
+                        LastReadbackPl2 = rb2;
+                    }
+                }
+                catch { }
+
+                DebugLog.Write(rbOk
+                    ? $"[功耗/IPF] 已请求 PL1={p1}W PL2={p2}W，回读 MMIO/IPF={rb1:0.#}/{rb2:0.#}W"
+                    : $"[功耗/IPF] 已请求 PL1={p1}W PL2={p2}W（未读回）");
+                return (true, rbOk
+                    ? $"Intel IPF 已写入 PL1={p1}W / PL2={p2}W（读回 {rb1:0.#}/{rb2:0.#}W）"
+                    : $"Intel IPF 已写入 PL1={p1}W / PL2={p2}W");
             }
             catch (Exception ex)
             {
@@ -235,8 +263,19 @@ internal sealed class IntelIpfPower : IDisposable
         while (!IsActive && Volatile.Read(ref _sessionLost) == 0 && DateTime.UtcNow < deadline)
             Thread.Sleep(25);
 
+        if (!IsActive && _fallbackParticipant != 0 && _fallbackDomain != 0)
+        {
+            _cpuParticipant = _fallbackParticipant;
+            _cpuDomain = _fallbackDomain;
+            _cpuParticipantName = _fallbackParticipantName;
+        }
+
         if (!IsActive)
-            throw new IOException("IPF 未在超时内返回 TCPU 封装域");
+        {
+            string seen;
+            lock (_gate) seen = string.Join(",", _seenParticipants);
+            throw new IOException($"IPF 未在超时内返回 TCPU 封装域（已见参与者：{(seen.Length > 0 ? seen : "无")}）");
+        }
     }
 
     private void RunPump(ulong currentSession, IpcSessionWaitForStopDelegate waitForStop)
@@ -305,8 +344,27 @@ internal sealed class IntelIpfPower : IDisposable
     {
         // AppParticipantData (pack 1): version+reserved(4), fDriverType(20), fDeviceType(20), fName(20)
         var name = ReadEsifString(data, 4 + 2 * Marshal.SizeOf<EsifData>());
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            lock (_gate)
+            {
+                if (_seenParticipants.Count < 32 && !_seenParticipants.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    _seenParticipants.Add(name);
+            }
+        }
         if (string.Equals(name, CpuParticipant, StringComparison.OrdinalIgnoreCase))
+        {
             _cpuParticipant = participant;
+            _cpuParticipantName = name;
+        }
+        else if (_fallbackParticipant == 0
+            && (string.Equals(name, "B0D4", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "PROC", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "INT3401", StringComparison.OrdinalIgnoreCase)))
+        {
+            _fallbackParticipant = participant;
+            _fallbackParticipantName = name;
+        }
         return EsifOk;
     }
 
@@ -314,6 +372,8 @@ internal sealed class IntelIpfPower : IDisposable
     {
         if (participant == _cpuParticipant && _cpuDomain == 0)
             _cpuDomain = domain;
+        else if (participant == _fallbackParticipant && _fallbackDomain == 0)
+            _fallbackDomain = domain;
         return EsifOk;
     }
 

@@ -60,20 +60,25 @@ internal static class CpuPowerService
     {
         var s = SettingsService.Current;
         if (s.CpuPowerPl1 <= 0 || !s.CpuPowerTakeover) return null;
+        var claw = MsiClawPower.DetectCurrentModel();
         var pl1 = s.CpuPowerPl1;
         var pl2 = s.CpuPowerPl2 > 0 ? s.CpuPowerPl2 : pl1;
         var fppt = s.CpuPowerFppt > 0 ? s.CpuPowerFppt : pl2;
-        Limit Make(string name, int watts, int firmwareMax) => new(
-            name, watts, Math.Min(watts, 5), Math.Max(watts, firmwareMax), true);
+        Limit Make(string name, int watts, int minWatts, int firmwareMax) => new(
+            name, watts, Math.Min(watts, minWatts), Math.Max(watts, firmwareMax), true);
+        var pl1Min = claw is { IsAmd: false } ? claw.MinPl1 : 5;
+        var pl2Min = claw is { IsAmd: false } ? claw.MinPl2 : 5;
+        var pl1Max = Math.Max(Math.Max(s.CpuPowerOriginalPl1, pl1), claw is { IsAmd: false } ? claw.MaxPl1 : 0);
+        var pl2Max = Math.Max(Math.Max(s.CpuPowerOriginalPl2, pl2), claw is { IsAmd: false } ? claw.MaxPl2 : 0);
         var limits = new List<Limit>
         {
-            Make("PL1 / 持续", pl1, Math.Max(s.CpuPowerOriginalPl1, pl1)),
-            Make("PL2 / 短时", pl2, Math.Max(s.CpuPowerOriginalPl2, pl2))
+            Make("PL1 / 持续", pl1, pl1Min, pl1Max),
+            Make("PL2 / 短时", pl2, pl2Min, pl2Max)
         };
         if (s.CpuPowerFppt > 0)
         {
-            var fpptMax = Math.Max(Math.Max(s.CpuPowerOriginalFppt, s.CpuPowerOriginalPl2), fppt);
-            limits.Add(Make("FPPT / 峰值", fppt, fpptMax));
+            var fpptMax = Math.Max(Math.Max(s.CpuPowerOriginalFppt, pl2Max), fppt);
+            limits.Add(Make("FPPT / 峰值", fppt, 5, fpptMax));
         }
         return new State(true, true, "已按保存值自动接管（调节时会再授权一次）", limits.ToArray());
     }

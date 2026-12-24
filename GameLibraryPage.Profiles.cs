@@ -23,6 +23,7 @@ public sealed partial class GameLibraryPage
     private CancellationTokenSource? _saveListCts;
     private CancellationTokenSource? _oneClickStatusResetCts;
     private GameLibrarySaveSettingsControl? _activeSaveSettingsControl;
+    private GameLibraryPerformanceControl? _cachedPerformanceControl;
     private GameLibraryPerformanceControl? _activePerformanceControl;
     private string? _resolvedSavePathSummary;
     private StackPanel? _saveRecordsHost;
@@ -883,7 +884,9 @@ public sealed partial class GameLibraryPage
     private Control BuildPerformanceCard(StackPanel card, GameLibraryEntry game, GameLibraryProfile profile)
     {
         _activePerformanceControl?.SetActive(false);
-        var control = new GameLibraryPerformanceControl();
+        var control = _cachedPerformanceControl ??= new GameLibraryPerformanceControl();
+        if (control.Parent is Panel oldParent && !ReferenceEquals(oldParent, card))
+            oldParent.Children.Remove(control);
         control.Bind(game, () => _heroGameRunning, async (useCustom, customProfile) =>
         {
             if (GameLibraryStore.Update(game.Id, current => current with

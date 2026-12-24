@@ -4367,7 +4367,9 @@ public sealed partial class MainPage : Page
             var result = await Task.Run(() => CpuPowerService.Apply(index, watts));
             _perfPowerState = await Task.Run(CpuPowerService.Read);
             bool confirmed = result.Ok && index < _perfPowerState.Limits.Length
-                && Math.Abs(_perfPowerState.Limits[index].Watts - watts) <= 0.25;
+                && (Math.Abs(_perfPowerState.Limits[index].Watts - watts) <= 0.25
+                    || (index == 1 && _perfPowerState.Limits[index].Watts >= watts - 0.25
+                        && _perfPowerState.Limits[index].Watts <= watts + 1.25));
             ShowToast(confirmed || !result.Ok ? result.Message : "未读到目标值，请检查固件或助手", confirmed ? ToastKind.Success : ToastKind.Warning);
             if (confirmed) await SaveCpuPowerSettingsAsync(profile);
         }

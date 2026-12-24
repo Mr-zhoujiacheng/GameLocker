@@ -521,6 +521,7 @@ public sealed partial class MainWindow : Window
         {
             GameLibrarySessions.Load();
             HandheldBackTakeoverService.RecoverOrphanedOnStartup();
+            SchedulePrewarmGameLibrary();
         });
         Gamepad.Start();
 
@@ -670,10 +671,14 @@ public sealed partial class MainWindow : Window
                     return;
                 }
                 if (TryResumeOnLauncherBack(animate: true)) return;
+                if (IsInXboxBigScreen)
+                {
+                    ReturnToXboxBigScreen(animate: true, resetLauncherToMain: _settingsOpenedFromBigScreen);
+                    return;
+                }
                 HideToTray();
-                if (!IsInXboxBigScreen)
-                    _ = Task.Delay(120).ContinueWith(_ => DispatcherQueue.TryEnqueue(
-                        () => KeySendService.SendMouse(KeySendService.MouseRight)));
+                _ = Task.Delay(120).ContinueWith(_ => DispatcherQueue.TryEnqueue(
+                    () => KeySendService.SendMouse(KeySendService.MouseRight)));
             }), handledEventsToo: true);
 
         StartXboxFseMonitoring();
@@ -2223,7 +2228,22 @@ public sealed partial class MainWindow : Window
         ReleaseTaskbar();
         if (_dismissingGameLibrary) SetGameLibraryActive(false);
         FlushPendingLibraryRelease();
+        if (_resetLauncherToMainAfterHide)
+        {
+            _resetLauncherToMainAfterHide = false;
+            _settingsOpenedFromBigScreen = false;
+            while (LauncherFrame.Content is not MainPage && LauncherFrame.CanGoBack)
+                LauncherFrame.GoBack();
+            if (LauncherFrame.Content is not MainPage)
+                LauncherFrame.Navigate(typeof(MainPage));
+        }
         _edgeGesture?.SetStripVisible(true);
+        if (_activateXboxHomeAfterHide)
+        {
+            _activateXboxHomeAfterHide = false;
+            if (_xboxHomeWindow is { IsClosed: false } home)
+                home.ActivateForeground();
+        }
         SyncXboxHomeGamepadRouting();
     }
 
@@ -2472,6 +2492,7 @@ public sealed partial class MainWindow : Window
     /// <summary>返回主页（从任意子页逐级回退到 MainPage）</summary>
     public void ShowMainPage()
     {
+        _settingsOpenedFromBigScreen = false;
         SetGameLibraryActive(false);
         while (Root.Content is not MainPage && Root.CanGoBack)
             Root.GoBack();
@@ -2509,8 +2530,13 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>设置主页 → 分类子页</summary>
-    public void NavigateSettings(Type page) => Root.Navigate(page);
+    /// <summary>设置主页 → 分类子页（或从非全屏入口进入设置主页）</summary>
+    public void NavigateSettings(Type page)
+    {
+        if (page == typeof(SettingsPage))
+            _settingsOpenedFromBigScreen = false;
+        Root.Navigate(page);
+    }
 
     /// <summary>主页选择遮罩确认后：进入添加快捷项页</summary>
     public void RootNavigateAddItem() => Root.Navigate(typeof(AddItemPage));
@@ -2580,9 +2606,15 @@ public sealed partial class MainWindow : Window
     /// 在小组件页/编辑页新建磁贴时消费——新磁贴直接放进该抽屉，而不是加在主页顶层；消费后由消费方置空。</summary>
     public (string Target, int Tab)? PendingDrawerInsert { get; set; }
 
-    /// <summary>设置页返回：回到进入设置前的页面（主页），无历史则回主页</summary>
+    /// <summary>设置页返回：全屏入口打开的设置直接回到全屏页面，其余入口照常回到主页</summary>
     public void SettingsBack()
     {
+        if (_settingsOpenedFromBigScreen && IsInXboxBigScreen)
+        {
+            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Back);
+            ReturnToXboxBigScreen(animate: true, resetLauncherToMain: true);
+            return;
+        }
         if (Root.CanGoBack) Root.GoBack();
         else ShowMainPage();
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Back);
@@ -2885,7 +2917,11 @@ public sealed partial class MainWindow : Window
         if (Root.Content is MainPage main && main.HandleGamepad(buttons))
             return;
 
-        if (buttons.HasFlag(GamepadButtons.View)) Root.Navigate(typeof(SettingsPage));
+        if (buttons.HasFlag(GamepadButtons.View))
+        {
+            _settingsOpenedFromBigScreen = false;
+            Root.Navigate(typeof(SettingsPage));
+        }
         else if (buttons.HasFlag(GamepadButtons.X))
         {
             // 添加：先弹出方式选择（自定义 / 小组件 / 副页块）
@@ -3312,6 +3348,9 @@ public sealed partial class MainWindow : Window
             }
             if (!TryResumeOnLauncherBack(animate: true)) HideToTray();
         }
+        else if (Root.Content is SettingsPage) SettingsBack();
+        else if (Root.Content is ISettingsGamepad) ShowSettingsHub();
+        else if (Root.Content is GameLibraryPage library) library.GoBackFromGesture();
         else if (Root.CanGoBack) Root.GoBack();
     }
 

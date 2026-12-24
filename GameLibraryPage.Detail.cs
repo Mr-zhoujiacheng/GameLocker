@@ -1575,6 +1575,11 @@ public sealed partial class GameLibraryPage
         // 正在展开的 ComboBox 下拉框优先拦截所有按键（方向上下切选项、A 确认收起、B 仅收起不退页）
         if (FindOpenComboBox(body) is { } openCombo)
             return HandleOpenComboGamepad(openCombo, buttons, inDialog: false);
+        if (_modCategoryFlyoutOpen)
+        {
+            HandleModCategoryFlyoutGamepad(buttons);
+            return true;
+        }
 
         // 光标位于底部扇形导航卡片栏时：左右切页，上键回到本页最末一行控件，A 键进入当前页内容
         if (_detailCursorOnNavBar)

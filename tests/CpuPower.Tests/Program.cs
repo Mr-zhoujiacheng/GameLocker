@@ -54,7 +54,27 @@ Check(!MsiClawPower.IsPlausibleWatts(0, 37), "0W PL1 rejected");
 Check(!MsiClawPower.IsPlausibleWatts(30, 25), "PL2 < PL1 rejected");
 Check(!MsiClawPower.IsPlausibleWatts(255, 255), "0xFF garbage rejected");
 
-// 7) Intel IPF DLL discovery smoke test (never throws)
+// 7) MSI_ACPI firmware status validation (bytes[0] == 0 means NG/rejected)
+Check(!MsiClawPower.IsFirmwareSuccess(null), "null output rejected");
+Check(!MsiClawPower.IsFirmwareSuccess([]), "empty output rejected");
+Check(!MsiClawPower.IsFirmwareSuccess([0x00, 0x19, 0x1B]), "NG status byte 0x00 rejected");
+Check(MsiClawPower.IsFirmwareSuccess([0x01, 0x19, 0x1B]), "OK status byte 0x01 accepted");
+
+// 8) ShiftMode manual bitmask (must always set ShiftSupportedBit | ShiftActiveBit = 0xC0)
+Check(MsiClawPower.BuildManualShiftByte(0x81, 3) == 0xC3, "0x81 (bit6=0) -> 0xC3 with ShiftActiveBit set");
+Check(MsiClawPower.BuildManualShiftByte(0xC1, 3) == 0xC3, "0xC1 (Balanced) -> 0xC3 (Manual)");
+Check(MsiClawPower.BuildManualShiftByte(0x80, 6) == 0xC6, "Claw 8 EX 0x80 -> 0xC6");
+Check(!MsiClawPower.IsManualShiftActive(0x83, 3), "0x83 without ShiftActiveBit (0x40) rejected as inactive");
+Check(!MsiClawPower.IsManualShiftActive(0xC1, 3), "0xC1 Balanced rejected as manual");
+Check(MsiClawPower.IsManualShiftActive(0xC3, 3), "0xC3 Manual active");
+
+// 9) Lunar Lake 258V / Intel Claw PL2 > PL1 enforcement
+Check(MsiClawPower.ResolveEffectivePl2(25, 25, claw8!) == 26, "Claw 8 AI+ 258V bumps PL2=PL1(25W) to 26W");
+Check(MsiClawPower.ResolveEffectivePl2(30, 30, claw8!) == 31, "Claw 8 AI+ 258V bumps PL2=PL1(30W) to 31W");
+Check(MsiClawPower.ResolveEffectivePl2(30, 37, claw8!) == 37, "Claw 8 AI+ 258V keeps PL2=37W");
+Check(MsiClawPower.ResolveEffectivePl2(30, 30, clawA8!) == 30, "Claw A8 AMD allows PL2 == PL1");
+
+// 10) Intel IPF DLL discovery smoke test (never throws)
 var ipfPath = IntelIpfPower.ResolveIpcDllPath();
 Console.WriteLine("INFO Intel IPF DLL: " + (ipfPath ?? "(not installed)"));
 

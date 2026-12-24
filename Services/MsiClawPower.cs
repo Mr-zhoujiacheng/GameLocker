@@ -29,9 +29,12 @@ internal sealed class MsiClawPower : IDisposable
     private const byte ShiftSupportedBit = 0x80;
     private const byte ShiftActiveBit = 0x40;
     private const byte ModeNibbleMask = 0x0F;
+    private const byte ExtremeShiftNibble = 0x00;
 
     // Get_SlaveBattery / Set_SlaveBattery 子功能 1：字节 1 = PL1，字节 2 = PL2（W，1:1）
     private const byte SlaveBatterySubPower = 0x01;
+
+    private enum LimitChannel { None, SlaveBattery, Data }
 
     internal sealed record ModelSpec(
         string Id,
@@ -62,11 +65,15 @@ internal sealed class MsiClawPower : IDisposable
     private byte[]? _originalApPackage;
     private byte _originalShiftByte;
     private bool _modeChanged;
+    private byte _activeShiftNibble;
 
     private bool _limitsCaptured;
     private int _originalPl1;
     private int _originalPl2;
     private bool _limitsChanged;
+    private bool _wroteDataLimits;
+    private bool _wroteSlaveBattery;
+    private LimitChannel _preferredChannel;
 
     private int _lastWrittenPl1;
     private int _lastWrittenPl2;
@@ -94,6 +101,8 @@ internal sealed class MsiClawPower : IDisposable
         _hasGetAp = methods.Contains("Get_AP");
         _hasSetAp = methods.Contains("Set_AP");
 
+        _activeShiftNibble = model.UserShiftNibble;
+
         _slaveBatteryReadable = TryReadSlaveBattery(out var sbPl1, out var sbPl2);
         _dataLimitsReadable = TryReadDataLimits(out var dPl1, out var dPl2);
 
@@ -102,27 +111,38 @@ internal sealed class MsiClawPower : IDisposable
             _limitsCaptured = true;
             _originalPl1 = sbPl1;
             _originalPl2 = sbPl2;
+            _preferredChannel = LimitChannel.SlaveBattery;
         }
         else if (_dataLimitsReadable)
         {
             _limitsCaptured = true;
             _originalPl1 = dPl1;
             _originalPl2 = dPl2;
+            _preferredChannel = LimitChannel.Data;
         }
 
-        if (TryReadApModePackage(out var ap))
+        var apReadable = TryReadApModePackage(out var ap);
+        var d2Readable = TryGetDataByte(DataBlockShiftMode, out var d2Byte);
+        if (apReadable)
         {
             _modeCaptured = true;
             _originalApPackage = (byte[])ap.Clone();
             _originalShiftByte = ap[ApModeByteIndex];
         }
+        else if (d2Readable)
+        {
+            _modeCaptured = true;
+            _originalShiftByte = d2Byte;
+        }
 
         var paths = new List<string>();
         if (_hasSetData) paths.Add("Set_Data");
         if (_hasSetSlaveBattery) paths.Add("Set_SlaveBattery");
+        if (_hasSetAp) paths.Add("Set_AP");
         TransportSummary = $"{model.DisplayName} MSI_ACPI（{string.Join("+", paths)}）";
-        DebugLog.Write($"[功耗/MSI] 初始化就绪：{TransportSummary} slaveRead={_slaveBatteryReadable}({sbPl1}/{sbPl2}W) "
-            + $"dataRead={_dataLimitsReadable}({dPl1}/{dPl2}W) shift=0x{_originalShiftByte:X2}");
+        DebugLog.Write($"[功耗/MSI] 初始化就绪：{TransportSummary} methods=[{string.Join(",", methods.OrderBy(x => x))}] "
+            + $"slaveRead={_slaveBatteryReadable}({sbPl1}/{sbPl2}W) dataRead={_dataLimitsReadable}({dPl1}/{dPl2}W) "
+            + $"apRead={apReadable}(0x{(apReadable ? ap[ApModeByteIndex] : (byte)0):X2}) d2Read={d2Readable}(0x{d2Byte:X2})");
     }
 
     /// <summary>识别是否为已校准功耗上限与 WMI 协议的微星 Claw 机型。</summary>
@@ -232,8 +252,8 @@ internal sealed class MsiClawPower : IDisposable
             {
                 foreach (ManagementObject obj in msiClass.GetInstances())
                 {
-                    instance = obj;
-                    break;
+                    if (instance is null) instance = obj;
+                    else obj.Dispose();
                 }
             }
             catch { instance = null; }
@@ -251,11 +271,28 @@ internal sealed class MsiClawPower : IDisposable
         }
     }
 
-    /// <summary>读取当前 EC 功耗限制（优先 Get_SlaveBattery，其次 Get_Data 80/81，最后回退上次写入值）。</summary>
+    /// <summary>直接从 EC 硬件读取当前功耗限制（不回退到上次写入缓存，供漂移巡检使用）。</summary>
+    internal bool TryReadHardwareLimits(out int pl1, out int pl2)
+    {
+        if (_preferredChannel == LimitChannel.Data)
+        {
+            if (TryReadDataLimits(out pl1, out pl2)) return true;
+            if (TryReadSlaveBattery(out pl1, out pl2)) return true;
+        }
+        else
+        {
+            if (TryReadSlaveBattery(out pl1, out pl2)) return true;
+            if (TryReadDataLimits(out pl1, out pl2)) return true;
+        }
+        pl1 = 0;
+        pl2 = 0;
+        return false;
+    }
+
+    /// <summary>读取当前 EC 功耗限制（优先硬件读回，最后回退上次写入值供 UI 展示）。</summary>
     internal bool TryReadLimits(out int pl1, out int pl2)
     {
-        if (TryReadSlaveBattery(out pl1, out pl2)) return true;
-        if (TryReadDataLimits(out pl1, out pl2)) return true;
+        if (TryReadHardwareLimits(out pl1, out pl2)) return true;
         if (_lastWrittenPl1 > 0 && _lastWrittenPl2 > 0)
         {
             pl1 = _lastWrittenPl1;
@@ -267,6 +304,23 @@ internal sealed class MsiClawPower : IDisposable
         return false;
     }
 
+    /// <summary>检查 EC 当前是否仍处于已切换的手动/高功耗 ShiftMode（若无法读取，返回 true 避免误触发漂移重写）。</summary>
+    internal bool IsManualModeActive(out byte currentShift)
+    {
+        currentShift = 0;
+        if (TryReadApModePackage(out var ap))
+        {
+            currentShift = ap[ApModeByteIndex];
+            return IsManualShiftActive(currentShift, _activeShiftNibble);
+        }
+        if (TryGetDataByte(DataBlockShiftMode, out var d2))
+        {
+            currentShift = d2;
+            return IsManualShiftActive(currentShift, _activeShiftNibble);
+        }
+        return true;
+    }
+
     /// <summary>
     /// 将 EC 切到允许手动功耗的模式，并写入 PL1/PL2（W）。
     /// 返回是否成功写入以及可读诊断信息。
@@ -274,21 +328,76 @@ internal sealed class MsiClawPower : IDisposable
     internal (bool Ok, string Message) ApplyLimits(int pl1, int pl2, int? fppt = null)
     {
         pl1 = Math.Clamp(pl1, _model.MinPl1, _model.MaxPl1);
-        pl2 = Math.Clamp(Math.Max(pl2, pl1), _model.MinPl2, _model.MaxPl2);
-        if (pl2 < pl1) pl2 = pl1;
+        pl2 = ResolveEffectivePl2(pl1, pl2, _model);
 
-        var modeNote = EnsureManualMode();
+        var (modeOk, modeNote) = EnsureManualMode(pl1);
+        var (wrote, wroteData, wroteSb, writeDetail, lastError) = WriteLimitsToEc(pl1, pl2, fppt);
 
-        var wrote = false;
+        if (!wrote)
+        {
+            DebugLog.Write($"[功耗/MSI] 写入 EC 全部失败：req={pl1}/{pl2}W {modeNote} {writeDetail} err={lastError}");
+            return (false, lastError ?? "MSI_ACPI 写入 EC 功耗失败");
+        }
+
+        _limitsChanged = true;
+        _wroteDataLimits |= wroteData;
+        _wroteSlaveBattery |= wroteSb;
+        _lastWrittenPl1 = pl1;
+        _lastWrittenPl2 = pl2;
+
+        // 给 EC 一小段生效时间，再回读确认（同时查 SlaveBattery 与 Set_Data 两条通道）
+        Thread.Sleep(100);
+        if (TryVerifyEcReadback(pl1, pl2, wroteSb, wroteData, out var rbPl1, out var rbPl2, out var matched, out var rbNote))
+        {
+            if (matched)
+            {
+                DebugLog.Write($"[功耗/MSI] 写入 EC 成功：req={pl1}/{pl2}W {rbNote} {modeNote} {writeDetail}");
+                return (true, $"{_model.DisplayName} EC 已写入 PL1={rbPl1}W / PL2={rbPl2}W");
+            }
+
+            // 若读回仍被压在低功耗（如 17W）且手动档尚未确认切换成功，尝试 Extreme(0xC0) 档位再补写一次
+            if (!modeOk && !_model.IsAmd && pl1 > 17 && rbPl1 < pl1 - 1)
+            {
+                var (extOk, extNote) = TrySwitchShiftNibble(ExtremeShiftNibble, "Extreme");
+                if (extOk)
+                {
+                    var (_, wd2, wsb2, detail2, _) = WriteLimitsToEc(pl1, pl2, fppt);
+                    _wroteDataLimits |= wd2;
+                    _wroteSlaveBattery |= wsb2;
+                    Thread.Sleep(100);
+                    if (TryVerifyEcReadback(pl1, pl2, wsb2, wd2, out var rb2Pl1, out var rb2Pl2, out var matched2, out var rbNote2)
+                        && matched2)
+                    {
+                        DebugLog.Write($"[功耗/MSI] 切换 Extreme 档后写入成功：req={pl1}/{pl2}W {rbNote2} {extNote} {detail2}");
+                        return (true, $"{_model.DisplayName} EC 已写入 PL1={rb2Pl1}W / PL2={rb2Pl2}W");
+                    }
+                    DebugLog.Write($"[功耗/MSI] Extreme 档补写仍未一致：req={pl1}/{pl2}W {extNote} {detail2}");
+                }
+            }
+
+            DebugLog.Write($"[功耗/MSI] 写入 EC 读回不一致：req={pl1}/{pl2}W {rbNote} {modeNote} {writeDetail}");
+            return (false, $"{_model.DisplayName} EC 读回不一致（请求 {pl1}/{pl2}W，读回 {rbPl1}/{rbPl2}W）");
+        }
+
+        DebugLog.Write($"[功耗/MSI] 已发送 EC 写入：req={pl1}/{pl2}W（当前 BIOS 未返回有效读回字节）{modeNote} {writeDetail}");
+        return (true, $"{_model.DisplayName} EC 已写入 PL1={pl1}W / PL2={pl2}W");
+    }
+
+    private (bool Wrote, bool WroteData, bool WroteSb, string Detail, string? LastError) WriteLimitsToEc(int pl1, int pl2, int? fppt)
+    {
+        var wroteData = false;
+        var wroteSb = false;
         string? lastError = null;
+        var parts = new List<string>(3);
 
         if (_hasSetData)
         {
-            var (ok1, err1) = InvokeSetData(DataBlockPl1, (byte)pl1);
-            var (ok2, err2) = InvokeSetData(DataBlockPl2, (byte)pl2);
+            var (ok1, err1, hex1) = InvokeSetData(DataBlockPl1, (byte)pl1);
+            var (ok2, err2, hex2) = InvokeSetData(DataBlockPl2, (byte)pl2);
+            parts.Add($"Set_Data(80={ok1}:{hex1},81={ok2}:{hex2})");
             if (ok1 && ok2)
             {
-                wrote = true;
+                wroteData = true;
             }
             else
             {
@@ -302,37 +411,76 @@ internal sealed class MsiClawPower : IDisposable
             }
         }
 
-        // 若固件支持 Set_SlaveBattery（Claw 8 EX 及部分新版 BIOS），一并同步写入，确保两条 EC 入口一致
-        if (_hasSetSlaveBattery && (_slaveBatteryReadable || !wrote))
+        // 只要固件提供 Set_SlaveBattery 就无条件同步写入，不能因为 Set_Data 返回值或启动时未读出而跳过
+        if (_hasSetSlaveBattery)
         {
             var payload = new byte[PackageSize];
             payload[0] = SlaveBatterySubPower;
             payload[1] = (byte)pl1;
             payload[2] = (byte)pl2;
-            var (okSb, errSb) = Invoke("Set_SlaveBattery", payload);
-            if (okSb) wrote = true;
-            else if (!wrote) lastError = "Set_SlaveBattery 失败：" + errSb;
+            var (okSb, errSb, hexSb) = InvokeWrite("Set_SlaveBattery", payload);
+            parts.Add($"Set_SlaveBattery({okSb}:{hexSb})");
+            if (okSb)
+            {
+                wroteSb = true;
+            }
+            else if (!wroteData)
+            {
+                lastError = lastError is null ? "Set_SlaveBattery 失败：" + errSb : $"{lastError}；Set_SlaveBattery 失败：{errSb}";
+            }
         }
 
-        if (!wrote)
-            return (false, lastError ?? "MSI_ACPI 写入 EC 功耗失败");
+        return (wroteData || wroteSb, wroteData, wroteSb, string.Join(" ", parts), lastError);
+    }
 
-        _limitsChanged = true;
-        _lastWrittenPl1 = pl1;
-        _lastWrittenPl2 = pl2;
+    private bool TryVerifyEcReadback(
+        int reqPl1, int reqPl2, bool wroteSb, bool wroteData,
+        out int rbPl1, out int rbPl2, out bool matched, out string note)
+    {
+        var hasSb = TryReadSlaveBattery(out var sb1, out var sb2);
+        var hasData = TryReadDataLimits(out var d1, out var d2);
+        note = $"rbSb={(hasSb ? $"{sb1}/{sb2}W" : "N/A")} rbData={(hasData ? $"{d1}/{d2}W" : "N/A")}";
 
-        // 给 EC 一小段生效时间，再回读确认（仅当该 BIOS 支持 EC 读回时做严格比对）
-        Thread.Sleep(100);
-        if (TryReadSlaveBattery(out var rbPl1, out var rbPl2) || TryReadDataLimits(out rbPl1, out rbPl2))
+        bool sbMatch = hasSb && Math.Abs(sb1 - reqPl1) <= 1 && Math.Abs(sb2 - reqPl2) <= 1;
+        bool dataMatch = hasData && Math.Abs(d1 - reqPl1) <= 1 && Math.Abs(d2 - reqPl2) <= 1;
+
+        if (sbMatch)
         {
-            DebugLog.Write($"[功耗/MSI] 写入 EC PL1={pl1}W PL2={pl2}W，回读 {rbPl1}/{rbPl2}W {modeNote}");
-            if (Math.Abs(rbPl1 - pl1) <= 1 && Math.Abs(rbPl2 - pl2) <= 1)
-                return (true, $"{_model.DisplayName} EC 已写入 PL1={rbPl1}W / PL2={rbPl2}W");
-            return (false, $"{_model.DisplayName} EC 读回不一致（请求 {pl1}/{pl2}W，读回 {rbPl1}/{rbPl2}W）");
+            _preferredChannel = LimitChannel.SlaveBattery;
+            rbPl1 = sb1;
+            rbPl2 = sb2;
+            matched = true;
+            return true;
+        }
+        if (dataMatch)
+        {
+            _preferredChannel = LimitChannel.Data;
+            rbPl1 = d1;
+            rbPl2 = d2;
+            matched = true;
+            return true;
         }
 
-        DebugLog.Write($"[功耗/MSI] 已发送 EC 写入 PL1={pl1}W PL2={pl2}W（当前 BIOS 未返回读回字节）{modeNote}");
-        return (true, $"{_model.DisplayName} EC 已写入 PL1={pl1}W / PL2={pl2}W");
+        // 优先展示实际写入成功的通道读回值
+        if (hasSb && (wroteSb || !hasData))
+        {
+            rbPl1 = sb1;
+            rbPl2 = sb2;
+            matched = false;
+            return true;
+        }
+        if (hasData)
+        {
+            rbPl1 = d1;
+            rbPl2 = d2;
+            matched = false;
+            return true;
+        }
+
+        rbPl1 = 0;
+        rbPl2 = 0;
+        matched = false;
+        return false;
     }
 
     /// <summary>恢复接管前的 EC 功耗与 ShiftMode。</summary>
@@ -341,22 +489,25 @@ internal sealed class MsiClawPower : IDisposable
         var errors = new List<string>();
         if (_limitsChanged && _limitsCaptured && _originalPl1 >= _model.MinPl1 && _originalPl2 >= _originalPl1)
         {
-            if (_hasSetData)
+            var restoredAny = false;
+            if (_hasSetData && _wroteDataLimits)
             {
-                var (ok1, err1) = InvokeSetData(DataBlockPl1, (byte)_originalPl1);
-                var (ok2, err2) = InvokeSetData(DataBlockPl2, (byte)_originalPl2);
-                if (!ok1) errors.Add("恢复 EC PL1 失败：" + err1);
-                if (!ok2) errors.Add("恢复 EC PL2 失败：" + err2);
+                var (ok1, err1, _) = InvokeSetData(DataBlockPl1, (byte)_originalPl1);
+                var (ok2, err2, _) = InvokeSetData(DataBlockPl2, (byte)_originalPl2);
+                if (ok1 && ok2) restoredAny = true;
+                else errors.Add(!ok1 ? "恢复 EC PL1 失败：" + err1 : "恢复 EC PL2 失败：" + err2);
             }
-            if (_hasSetSlaveBattery && _slaveBatteryReadable)
+            if (_hasSetSlaveBattery && (_wroteSlaveBattery || _slaveBatteryReadable))
             {
                 var payload = new byte[PackageSize];
                 payload[0] = SlaveBatterySubPower;
                 payload[1] = (byte)_originalPl1;
                 payload[2] = (byte)_originalPl2;
-                var (ok, err) = Invoke("Set_SlaveBattery", payload);
-                if (!ok) errors.Add("恢复 SlaveBattery 功耗失败：" + err);
+                var (ok, err, _) = InvokeWrite("Set_SlaveBattery", payload);
+                if (ok) restoredAny = true;
+                else if (!restoredAny) errors.Add("恢复 SlaveBattery 功耗失败：" + err);
             }
+            if (restoredAny) errors.Clear();
             _limitsChanged = false;
         }
 
@@ -365,17 +516,18 @@ internal sealed class MsiClawPower : IDisposable
             var restoredMode = false;
             if (_hasSetData)
             {
-                var (ok, _) = InvokeSetData(DataBlockShiftMode, _originalShiftByte);
+                var (ok, _, _) = InvokeSetData(DataBlockShiftMode, _originalShiftByte);
                 restoredMode = ok;
             }
             if (!restoredMode && _hasSetAp && _originalApPackage is not null)
             {
                 var payload = (byte[])_originalApPackage.Clone();
                 payload[0] = ApSubFunctionMode;
-                var (ok, err) = Invoke("Set_AP", payload);
+                var (ok, err, _) = InvokeWrite("Set_AP", payload);
                 if (!ok) errors.Add("恢复 EC 性能模式失败：" + err);
             }
             _modeChanged = false;
+            _activeShiftNibble = _model.UserShiftNibble;
         }
 
         return errors.Count == 0
@@ -384,57 +536,129 @@ internal sealed class MsiClawPower : IDisposable
     }
 
     /// <summary>
-    /// 检查 EC 的 ShiftMode（Get_AP(0) byte 3）：若当前处于 AI Engine / Endurance 等自动模式，
+    /// 检查 EC 的 ShiftMode（Get_AP(0) byte 3 及 Get_Data(0xD2)）：若当前处于 AI Engine / Balanced 等自动模式，
     /// EC 会忽略手动 PL1/PL2 并继续按 17W 运行，因此切到手动/用户场景档位并记录原值以便恢复。
     /// </summary>
-    private string EnsureManualMode()
+    private (bool Confirmed, string Note) EnsureManualMode(int targetPl1)
     {
-        if (!TryReadApModePackage(out var before)) return "";
-        var shift = before[ApModeByteIndex];
-        if ((shift & ShiftSupportedBit) == 0) return "";
+        var (ok, note) = TrySwitchShiftNibble(_model.UserShiftNibble, "Manual");
+        if (ok) return (true, note);
 
-        if (!_modeCaptured)
+        // 若固件明确拒绝 UserShiftNibble（如部分 BIOS 仅认 Extreme=0xC0 才放开 >17W 墙），高功耗场景再尝试 Extreme 档
+        if (!_model.IsAmd && targetPl1 > 17)
+        {
+            var (extOk, extNote) = TrySwitchShiftNibble(ExtremeShiftNibble, "Extreme");
+            if (extOk) return (true, $"{note}; {extNote}");
+            return (false, $"{note}; {extNote}");
+        }
+
+        return (false, note);
+    }
+
+    private (bool Confirmed, string Note) TrySwitchShiftNibble(byte nibble, string label)
+    {
+        var hasAp = TryReadApModePackage(out var beforeAp);
+        var hasD2 = TryGetDataByte(DataBlockShiftMode, out var beforeD2);
+        var hasCurrent = hasAp || hasD2;
+        byte beforeShift = hasAp ? beforeAp[ApModeByteIndex] : beforeD2;
+
+        if (!_modeCaptured && hasCurrent)
         {
             _modeCaptured = true;
-            _originalApPackage = (byte[])before.Clone();
-            _originalShiftByte = shift;
+            _originalApPackage = hasAp ? (byte[])beforeAp.Clone() : null;
+            _originalShiftByte = beforeShift;
         }
 
-        var currentNibble = (byte)(shift & ModeNibbleMask);
-        var active = (shift & ShiftActiveBit) != 0;
-        if (active && currentNibble == _model.UserShiftNibble)
-            return $"shift=0x{shift:X2}(已手动)";
+        if (hasCurrent && IsManualShiftActive(beforeShift, nibble))
+        {
+            _activeShiftNibble = nibble;
+            // 若 Get_AP 已是目标档，但 Get_Data(0xD2) 不同步，一并同步
+            if (hasD2 && !IsManualShiftActive(beforeD2, nibble) && _hasSetData)
+                InvokeSetData(DataBlockShiftMode, BuildManualShiftByte(beforeD2, nibble));
+            return (true, $"shift=0x{beforeShift:X2}(已{label})");
+        }
 
-        var targetShift = (byte)((shift & 0xF0) | ShiftSupportedBit | ShiftActiveBit | _model.UserShiftNibble);
+        var targetShift = BuildManualShiftByte(hasCurrent ? beforeShift : (byte)0xC0, nibble);
+        var notes = new List<string>(3);
+
+        // 1) 优先写 Set_Data(0xD2, targetShift) 并校验回包与读回（必须确认 ShiftActiveBit + 低 4 位均到位）
         if (_hasSetData)
         {
-            InvokeSetData(DataBlockShiftMode, targetShift);
-            Thread.Sleep(60);
-        }
+            var (okD2, _, hexD2) = InvokeSetData(DataBlockShiftMode, targetShift);
+            notes.Add($"Set_Data(D2=0x{targetShift:X2}:{okD2}:{hexD2})");
+            if (okD2) Thread.Sleep(60);
 
-        if (TryReadApModePackage(out var after) && (after[ApModeByteIndex] & ModeNibbleMask) == _model.UserShiftNibble)
-        {
-            _modeChanged = true;
-            return $"shift 0x{shift:X2}->0x{after[ApModeByteIndex]:X2}(Set_Data)";
-        }
-
-        // 部分 BIOS（如 Claw 8 EX）需通过 Set_AP(0) 整包回写修改第 3 字节低 4 位
-        if (_hasSetAp)
-        {
-            var payload = (byte[])before.Clone();
-            payload[0] = ApSubFunctionMode;
-            payload[ApModeByteIndex] = (byte)((before[ApModeByteIndex] & ~ModeNibbleMask) | _model.UserShiftNibble);
-            var (ok, _) = Invoke("Set_AP", payload);
-            if (ok)
+            if (TryReadApModePackage(out var afterAp))
             {
-                Thread.Sleep(60);
+                if (IsManualShiftActive(afterAp[ApModeByteIndex], nibble))
+                {
+                    _modeChanged = true;
+                    _activeShiftNibble = nibble;
+                    return (true, $"shift 0x{beforeShift:X2}->0x{afterAp[ApModeByteIndex]:X2}({string.Join(",", notes)})");
+                }
+            }
+            else if (okD2 && TryGetDataByte(DataBlockShiftMode, out var afterD2) && IsManualShiftActive(afterD2, nibble))
+            {
                 _modeChanged = true;
-                var afterHex = TryReadApModePackage(out var apAfter) ? $"0x{apAfter[ApModeByteIndex]:X2}" : "?";
-                return $"shift 0x{shift:X2}->{afterHex}(Set_AP)";
+                _activeShiftNibble = nibble;
+                return (true, $"shiftD2 0x{beforeShift:X2}->0x{afterD2:X2}({string.Join(",", notes)})");
             }
         }
 
-        return $"shift=0x{shift:X2}(未切换)";
+        // 2) 通过 Set_AP(0) 整包回写第 3 字节（必须带上 ShiftSupportedBit | ShiftActiveBit，避免 bit6 保持 0）
+        if (_hasSetAp && hasAp)
+        {
+            var payload = (byte[])beforeAp.Clone();
+            payload[0] = ApSubFunctionMode;
+            payload[ApModeByteIndex] = targetShift;
+            var (okAp, _, hexAp) = InvokeWrite("Set_AP", payload);
+            notes.Add($"Set_AP(0x{targetShift:X2}:{okAp}:{hexAp})");
+
+            // 若固件在 Set_AP 中拒绝显式改高 4 位，退回仅改低 4 位再试一次
+            if (!okAp)
+            {
+                var nibbleOnly = (byte)((beforeAp[ApModeByteIndex] & ~ModeNibbleMask) | (nibble & ModeNibbleMask));
+                if (nibbleOnly != targetShift)
+                {
+                    payload[ApModeByteIndex] = nibbleOnly;
+                    (okAp, _, hexAp) = InvokeWrite("Set_AP", payload);
+                    notes.Add($"Set_AP(0x{nibbleOnly:X2}:{okAp}:{hexAp})");
+                }
+            }
+
+            if (okAp)
+            {
+                Thread.Sleep(60);
+                _modeChanged = true;
+                if (TryReadApModePackage(out var apAfter))
+                {
+                    var confirmed = IsManualShiftActive(apAfter[ApModeByteIndex], nibble);
+                    if (confirmed) _activeShiftNibble = nibble;
+                    return (confirmed, $"shift 0x{beforeShift:X2}->0x{apAfter[ApModeByteIndex]:X2}({string.Join(",", notes)})");
+                }
+                _activeShiftNibble = nibble;
+                return (true, $"shift 0x{beforeShift:X2}->?({string.Join(",", notes)})");
+            }
+        }
+
+        return (false, $"shift=0x{beforeShift:X2}(未切换 {string.Join(",", notes)})");
+    }
+
+    internal static bool IsFirmwareSuccess(byte[]? output) =>
+        output is { Length: > 0 } && output[0] != 0;
+
+    internal static byte BuildManualShiftByte(byte current, byte userNibble) =>
+        (byte)((current & 0xF0) | ShiftSupportedBit | ShiftActiveBit | (userNibble & ModeNibbleMask));
+
+    internal static bool IsManualShiftActive(byte shift, byte userNibble) =>
+        (shift & ShiftActiveBit) != 0 && (shift & ModeNibbleMask) == (userNibble & ModeNibbleMask);
+
+    internal static int ResolveEffectivePl2(int pl1, int pl2, ModelSpec model)
+    {
+        pl1 = Math.Clamp(pl1, model.MinPl1, model.MaxPl1);
+        var minBurst = !model.IsAmd && pl1 < model.MaxPl2 ? Math.Min(model.MaxPl2, pl1 + 1) : pl1;
+        var resolved = Math.Clamp(Math.Max(pl2, minBurst), model.MinPl2, model.MaxPl2);
+        return resolved < pl1 ? pl1 : resolved;
     }
 
     private bool TryReadApModePackage(out byte[] bytes)
@@ -492,18 +716,29 @@ internal sealed class MsiClawPower : IDisposable
     internal static bool IsPlausibleWatts(int pl1, int pl2) =>
         pl1 is >= 4 and <= 100 && pl2 is >= 4 and <= 120 && pl2 >= pl1;
 
-    private (bool Ok, string Error) InvokeSetData(byte block, byte value)
+    private (bool Ok, string Error, string Hex) InvokeSetData(byte block, byte value)
     {
         var payload = new byte[PackageSize];
         payload[0] = block;
         payload[1] = value;
-        return Invoke("Set_Data", payload);
+        return InvokeWrite("Set_Data", payload);
     }
 
-    private (bool Ok, string Error) Invoke(string methodName, byte[] payload)
+    private (bool Ok, string Error, string Hex) InvokeWrite(string methodName, byte[] payload)
     {
-        var (ok, error, _) = InvokeWithOutput(methodName, payload);
-        return (ok, error);
+        var (ok, error, output) = InvokeWithOutput(methodName, payload);
+        var hex = FormatHexPrefix(output, 6);
+        if (!ok) return (false, error, hex);
+        if (!IsFirmwareSuccess(output))
+            return (false, $"固件返回 NG（{hex}）", hex);
+        return (true, "", hex);
+    }
+
+    private static string FormatHexPrefix(byte[]? bytes, int maxLen)
+    {
+        if (bytes is null || bytes.Length == 0) return "-";
+        var count = Math.Min(bytes.Length, maxLen);
+        return string.Join("", bytes.Take(count).Select(b => b.ToString("X2")));
     }
 
     private (bool Ok, string Error, byte[]? Output) InvokeWithOutput(string methodName, byte[] payload)

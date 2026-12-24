@@ -829,10 +829,11 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         if (ReferenceEquals(sender, Pl1Slider))
         {
             Pl1ReadText.Text = $"{e.NewValue:0} W";
-            if (Pl2Slider.IsEnabled && Pl2Slider.Value < e.NewValue)
+            var minBurst = Math.Clamp(e.NewValue + 2, Pl2Slider.Minimum, Pl2Slider.Maximum);
+            if (Pl2Slider.IsEnabled && Pl2Slider.Value < minBurst && (e.NewValue >= e.OldValue || Pl2Slider.Value <= e.NewValue))
             {
                 _syncing = true;
-                Pl2Slider.Value = Math.Clamp(e.NewValue, Pl2Slider.Minimum, Pl2Slider.Maximum);
+                Pl2Slider.Value = minBurst;
                 Pl2ReadText.Text = $"{Pl2Slider.Value:0} W";
                 _syncing = false;
             }

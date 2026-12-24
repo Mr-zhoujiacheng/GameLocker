@@ -65,6 +65,10 @@ public sealed partial class GameLibraryPage : Page
     private CancellationTokenSource? _newsCts;
     private CancellationTokenSource? _achievementsCts;
     private CancellationTokenSource? _mediaCts;
+    internal static bool NextInstanceIsPrewarm;
+    private bool _isPrewarming;
+    private bool _pendingScrapeAfterSummon;
+    private TileTheme? _appliedTheme;
     private bool _hasPendingSummon;
     private nint _pendingSummonForeground;
     private MainWindow.BigScreenLibrarySummon? _pendingBigScreenSummon;
@@ -82,6 +86,8 @@ public sealed partial class GameLibraryPage : Page
 
     public GameLibraryPage()
     {
+        _isPrewarming = NextInstanceIsPrewarm;
+        NextInstanceIsPrewarm = false;
         InitializeComponent();
         SelectLibraryTab(favoritesOnly: false);
         GameGrid.Loaded += (_, _) => QueueGameGridLayout();
@@ -89,6 +95,53 @@ public sealed partial class GameLibraryPage : Page
         Unloaded += OnPageUnloaded;
         InitializeSpotlight();
         InitializeDetailSections();
+        if (_isPrewarming)
+            SchedulePrewarmReusableControls();
+    }
+
+    private void SchedulePrewarmReusableControls()
+    {
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (_cachedPerformanceControl is null)
+            {
+                try { _cachedPerformanceControl = new GameLibraryPerformanceControl(); }
+                catch { }
+            }
+        });
+    }
+
+    /// <summary>驻留复用超时后裁剪重资源（详情内容、网格项与视频），保留轻量页面壳体与可复用性能控件以消除二次冷启动卡顿。</summary>
+    internal void TrimParkedResources()
+    {
+        SuspendForParkedReuse();
+        _game = null;
+        _selectedId = null;
+        _pendingScrapeAfterSummon = false;
+        if (_cachedPerformanceControl?.Parent is Panel oldPerfParent)
+            oldPerfParent.Children.Remove(_cachedPerformanceControl);
+        _activePerformanceControl = null;
+        ResetSaveViewState();
+        ResetTrainerViewState();
+        ResetOptiViewState();
+        ResetDisplayViewState();
+        ResetGamepadMapViewState();
+        ResetModViewState();
+        foreach (var section in _detailSections)
+        {
+            section.IsBuilt = false;
+            section.PrimaryFocusTarget = null;
+            section.CachedNavRows = null;
+            section.View.Content = null;
+            section.View.Visibility = Visibility.Collapsed;
+        }
+        if (GameGrid is not null)
+        {
+            GameGrid.ItemsSource = null;
+            _lastVisibleLibrarySignature = null;
+            _libraryGridDirty = true;
+        }
+        DisposeSpotlightPlayer();
     }
 
     private int _summonLookup;
@@ -141,6 +194,7 @@ public sealed partial class GameLibraryPage : Page
         bool deferHeavyWork = false,
         MainWindow.BigScreenLibrarySummon? bigScreenTarget = null)
     {
+        _isPrewarming = false;
         _deferSummonWork = deferHeavyWork;
         _deferredBackgroundLookup = null;
         if (bigScreenTarget.HasValue || IsBigScreenMode)
@@ -158,9 +212,18 @@ public sealed partial class GameLibraryPage : Page
             return;
         }
         if (_dialog is not null) return;
+        GameLibrarySessions.PlaytimeUpdated -= OnGamePlaytimeUpdated;
+        GameLibrarySessions.PlaytimeUpdated += OnGamePlaytimeUpdated;
+        GameLibrarySessions.SaveBackupsChanged -= OnGameSaveBackupsChanged;
+        GameLibrarySessions.SaveBackupsChanged += OnGameSaveBackupsChanged;
+        EnsureThemeApplied(SettingsService.Current.TileTheme);
         UpdateSpotlightModVisibility();
         Reload(refreshGrid: false);
         TryOpenRunningGameForSummon(foregroundWindow, bigScreenTarget);
+        if (_deferSummonWork)
+            _pendingScrapeAfterSummon = true;
+        else
+            GameLibraryScraper.Enqueue(_games, () => DispatcherQueue.TryEnqueue(OnScrapeUpdated));
     }
 
     internal void CompleteSummonWork()
@@ -168,6 +231,11 @@ public sealed partial class GameLibraryPage : Page
         if (!_deferSummonWork) return;
         _deferSummonWork = false;
         if (!IsLoaded || _dialog is not null) return;
+        if (_pendingScrapeAfterSummon)
+        {
+            _pendingScrapeAfterSummon = false;
+            GameLibraryScraper.Enqueue(_games, () => DispatcherQueue.TryEnqueue(OnScrapeUpdated));
+        }
         if (_deferredBackgroundLookup is { } pending && _game is null && pending.Version == _summonLookup)
         {
             _deferredBackgroundLookup = null;
@@ -216,7 +284,7 @@ public sealed partial class GameLibraryPage : Page
                     {
                         if (_detailSection != targetIdx) SwitchDetailSection(targetIdx, focusContent: true);
                         if (target.OpenModBrowse && !_heroGameRunning && CurrentDetailCardId == GameLibraryCardIds.Mod)
-                            OpenModBrowseView(game);
+                            OpenModBrowseView(game, returnToBigScreen: target.ReturnToBigScreenFromModBrowse);
                     }
                 }
                 if (CurrentDetailCardId == GameLibraryCardIds.Performance)
@@ -225,7 +293,8 @@ public sealed partial class GameLibraryPage : Page
                 return true;
             }
             OpenGame(game, animate: false, assumedRunning: target.AssumedRunning,
-                initialCardId: target.InitialCardId, openModBrowse: target.OpenModBrowse);
+                initialCardId: target.InitialCardId, openModBrowse: target.OpenModBrowse,
+                modBrowseReturnToBigScreen: target.ReturnToBigScreenFromModBrowse);
             return true;
         }
 
@@ -305,6 +374,13 @@ public sealed partial class GameLibraryPage : Page
             ApplyThemeVisuals(SettingsService.Current.TileTheme);
             return;
         }
+        if (_isPrewarming && !_hasPendingSummon)
+        {
+            EnsureThemeApplied(SettingsService.Current.TileTheme);
+            SchedulePrewarmReusableControls();
+            return;
+        }
+        _isPrewarming = false;
         GameLibrarySessions.PlaytimeUpdated -= OnGamePlaytimeUpdated;
         GameLibrarySessions.PlaytimeUpdated += OnGamePlaytimeUpdated;
         GameLibrarySessions.SaveBackupsChanged -= OnGameSaveBackupsChanged;
@@ -318,20 +394,22 @@ public sealed partial class GameLibraryPage : Page
             _pendingBigScreenSummon = null;
             // 直接呼出到具体游戏或全屏模式时跳过看不见的侧边栏 GameGrid 列表构建与封面解码，大幅加速首次呼出。
             Reload(refreshGrid: false);
-            ApplyThemeVisuals(SettingsService.Current.TileTheme);
+            EnsureThemeApplied(SettingsService.Current.TileTheme);
             if (_dialog is null && TryOpenRunningGameForSummon(fg, bigScreenTarget))
             {
-                GameLibraryScraper.Enqueue(_games, () => DispatcherQueue.TryEnqueue(OnScrapeUpdated));
+                if (_deferSummonWork) _pendingScrapeAfterSummon = true;
+                else GameLibraryScraper.Enqueue(_games, () => DispatcherQueue.TryEnqueue(OnScrapeUpdated));
                 return;
             }
             EnsureLibraryGridRefreshed();
-            GameLibraryScraper.Enqueue(_games, () => DispatcherQueue.TryEnqueue(OnScrapeUpdated));
+            if (_deferSummonWork) _pendingScrapeAfterSummon = true;
+            else GameLibraryScraper.Enqueue(_games, () => DispatcherQueue.TryEnqueue(OnScrapeUpdated));
         }
         else
         {
             Reload(refreshGrid: !IsBigScreenMode);
             GameLibraryScraper.Enqueue(_games, () => DispatcherQueue.TryEnqueue(OnScrapeUpdated));
-            ApplyThemeVisuals(SettingsService.Current.TileTheme);
+            EnsureThemeApplied(SettingsService.Current.TileTheme);
         }
         if (_game is { } openGame) StartDetailRunStateMonitor(openGame);
         FocusLibrary();
@@ -826,7 +904,8 @@ public sealed partial class GameLibraryPage : Page
         bool animate = true,
         bool assumedRunning = false,
         string? initialCardId = null,
-        bool openModBrowse = false)
+        bool openModBrowse = false,
+        bool modBrowseReturnToBigScreen = false)
     {
         StopSpotlightVideo();
         _restoreDetailNavAfterToast = false;
@@ -852,10 +931,16 @@ public sealed partial class GameLibraryPage : Page
             && !(_hideOnlineCards && (string.Equals(savedCardId, GameLibraryCardIds.Save, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(savedCardId, GameLibraryCardIds.Trainer, StringComparison.OrdinalIgnoreCase))))
             LastDetailCardByGame[game.Id] = CurrentDetailCardId;
+        var enterModBrowseDirectly = openModBrowse && !_heroGameRunning && CurrentDetailCardId == GameLibraryCardIds.Mod;
+        if (enterModBrowseDirectly)
+        {
+            _modSubView = ModSubView.Browse;
+            _modBrowseReturnToBigScreen = modBrowseReturnToBigScreen;
+        }
         RefreshDetailContent();
         ApplyHeroRunningState(game, running: assumedRunning);
-        if (openModBrowse && !_heroGameRunning && CurrentDetailCardId == GameLibraryCardIds.Mod)
-            OpenModBrowseView(game);
+        if (enterModBrowseDirectly)
+            EnsureModBrowseLoaded(game);
         if (animate)
         {
             SetDetailNavExpanded(false, animate: false);
@@ -3689,6 +3774,8 @@ public sealed partial class GameLibraryPage : Page
         if (DetailHintContent is not null) DetailHintContent.Opacity = 1.0;
     }
 
+    internal void GoBackFromGesture() => GoBack();
+
     private void GoBack() => GoBack(dismissWhileGameRunning: true);
 
     /// <param name="dismissWhileGameRunning">
@@ -3698,6 +3785,7 @@ public sealed partial class GameLibraryPage : Page
     private void GoBack(bool dismissWhileGameRunning, bool controllerBack = false)
     {
         if (TryCloseOpenComboBox()) return;
+        if (TryCloseModCategoryFlyout()) return;
         if (_dialog is not null) { _dialog.Hide(); return; }
         if (IsModWebModalOpen) { CloseModWebModal(cancelled: true); return; }
         if (IsCapturing)
@@ -3727,7 +3815,7 @@ public sealed partial class GameLibraryPage : Page
         }
         if (_game is not null && CurrentDetailCardId == GameLibraryCardIds.Mod && IsModInSubView)
         {
-            CloseModSubView();
+            CloseModSubView(controllerBack);
             return;
         }
         if (_game is null)
@@ -3813,6 +3901,11 @@ public sealed partial class GameLibraryPage : Page
         if (FindOpenComboBox() is { } openCombo)
         {
             HandleOpenComboGamepad(openCombo, buttons, inDialog: _dialog is not null);
+            return;
+        }
+        if (_modCategoryFlyoutOpen)
+        {
+            HandleModCategoryFlyoutGamepad(buttons);
             return;
         }
         if (buttons.HasFlag(GamepadButtons.B)) { GoBack(dismissWhileGameRunning: true, controllerBack: true); return; }

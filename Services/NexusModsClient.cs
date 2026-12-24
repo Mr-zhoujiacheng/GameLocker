@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -63,9 +64,14 @@ internal sealed record NexusModFile(
     DateTimeOffset? UploadedAt,
     bool IsPrimary);
 
+internal sealed record NexusModCategoryFacet(
+    string Name,
+    int Count);
+
 internal sealed record NexusModBrowsePage(
     int TotalCount,
-    List<NexusModSummary> Items);
+    List<NexusModSummary> Items,
+    List<NexusModCategoryFacet>? CategoryFacets = null);
 
 internal sealed record NexusUserInfo(
     long UserId,
@@ -141,6 +147,18 @@ internal static class NexusModsClient
     private static NexusUserInfo? _cachedUser;
     private static string? _cachedApiKeyFingerprint;
     private static readonly object UserCacheLock = new();
+    private static readonly ConcurrentDictionary<string, List<NexusModCategoryFacet>> CategoryFacetCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private static string BuildCategoryCacheKey(string gameDomain, bool includeAdult) =>
+        $"{gameDomain.Trim().ToLowerInvariant()}|{(includeAdult ? 1 : 0)}";
+
+    internal static List<NexusModCategoryFacet>? GetCachedGameCategories(string? gameDomain, bool includeAdult)
+    {
+        if (string.IsNullOrWhiteSpace(gameDomain)) return null;
+        return CategoryFacetCache.TryGetValue(BuildCategoryCacheKey(gameDomain, includeAdult), out var list)
+            ? list
+            : null;
+    }
 
     private sealed class SafeSystemProxy : IWebProxy
     {
@@ -539,22 +557,29 @@ internal static class NexusModsClient
         int offset = 0,
         int count = 12,
         bool includeAdult = false,
+        string? categoryName = null,
+        bool includeCategoryFacets = false,
         CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(gameDomain))
             return new NexusModBrowsePage(0, []);
 
+        var trimmedDomain = gameDomain.Trim();
         var trimmedKeyword = keyword?.Trim();
         var hasKeyword = !string.IsNullOrWhiteSpace(trimmedKeyword);
+        var trimmedCategory = categoryName?.Trim();
+        var hasCategory = !string.IsNullOrWhiteSpace(trimmedCategory);
 
         var filterObj = new Dictionary<string, object>
         {
-            ["gameDomainName"] = new[] { new { value = gameDomain.Trim(), op = "EQUALS" } }
+            ["gameDomainName"] = new[] { new { value = trimmedDomain, op = "EQUALS" } }
         };
         if (!includeAdult)
             filterObj["adultContent"] = new[] { new { value = false, op = "EQUALS" } };
         if (hasKeyword)
             filterObj["name"] = new[] { new { value = trimmedKeyword!, op = "WILDCARD" } };
+        if (hasCategory)
+            filterObj["categoryName"] = new[] { new { value = trimmedCategory!, op = "EQUALS" } };
 
         object[] sortArr = sort switch
         {
@@ -564,7 +589,7 @@ internal static class NexusModsClient
             _ => [new { endorsements = new { direction = "DESC" } }]
         };
 
-        const string query = @"query BrowseMods($filter: ModsFilter, $sort: [ModsSort!], $offset: Int, $count: Int) {
+        const string queryBase = @"query BrowseMods($filter: ModsFilter, $sort: [ModsSort!], $offset: Int, $count: Int) {
             mods(filter: $filter, sort: $sort, offset: $offset, count: $count) {
                 totalCount
                 nodes {
@@ -585,30 +610,106 @@ internal static class NexusModsClient
             }
         }";
 
-        var variables = new
-        {
-            filter = filterObj,
-            sort = sortArr,
-            offset = Math.Max(0, offset),
-            count = Math.Clamp(count, 1, 30)
-        };
+        const string queryWithFacets = @"query BrowseModsWithFacets($filter: ModsFilter, $facets: ModsFacet, $sort: [ModsSort!], $offset: Int, $count: Int) {
+            mods(filter: $filter, facets: $facets, sort: $sort, offset: $offset, count: $count) {
+                totalCount
+                facetsData
+                nodes {
+                    modId
+                    gameId
+                    name
+                    summary
+                    author
+                    version
+                    category
+                    endorsements
+                    downloads
+                    thumbnailUrl
+                    pictureUrl
+                    updatedAt
+                    adultContent
+                }
+            }
+        }";
 
-        using var doc = await PostGraphQlAsync(query, variables, ct);
+        object variables = includeCategoryFacets
+            ? new
+            {
+                filter = filterObj,
+                facets = new { categoryName = Array.Empty<string>() },
+                sort = sortArr,
+                offset = Math.Max(0, offset),
+                count = Math.Clamp(count, 1, 30)
+            }
+            : new
+            {
+                filter = filterObj,
+                sort = sortArr,
+                offset = Math.Max(0, offset),
+                count = Math.Clamp(count, 1, 30)
+            };
+
+        using var doc = await PostGraphQlAsync(includeCategoryFacets ? queryWithFacets : queryBase, variables, ct);
         var items = new List<NexusModSummary>();
+        List<NexusModCategoryFacet>? facets = null;
         var total = 0;
         if (TryNavigate(doc.RootElement, out var modsEl, "data", "mods") && modsEl.ValueKind == JsonValueKind.Object)
         {
             total = GetInt(modsEl, "totalCount");
+            if (includeCategoryFacets)
+            {
+                facets = ParseCategoryFacets(modsEl);
+                if (!hasKeyword && !hasCategory && facets.Count > 0)
+                    CategoryFacetCache[BuildCategoryCacheKey(trimmedDomain, includeAdult)] = facets;
+            }
             if (modsEl.TryGetProperty("nodes", out var nodes) && nodes.ValueKind == JsonValueKind.Array)
             {
                 foreach (var n in nodes.EnumerateArray())
                 {
-                    var item = ParseModSummary(n, gameDomain);
+                    var item = ParseModSummary(n, trimmedDomain);
                     if (item is not null) items.Add(item);
                 }
             }
         }
-        return new NexusModBrowsePage(total, items);
+        return new NexusModBrowsePage(total, items, facets);
+    }
+
+    internal static async Task<List<NexusModCategoryFacet>> GetGameCategoriesAsync(
+        string gameDomain,
+        bool includeAdult = false,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(gameDomain)) return [];
+        var key = BuildCategoryCacheKey(gameDomain, includeAdult);
+        if (CategoryFacetCache.TryGetValue(key, out var cached))
+            return cached;
+
+        var filterObj = new Dictionary<string, object>
+        {
+            ["gameDomainName"] = new[] { new { value = gameDomain.Trim(), op = "EQUALS" } }
+        };
+        if (!includeAdult)
+            filterObj["adultContent"] = new[] { new { value = false, op = "EQUALS" } };
+
+        const string query = @"query GameModCategories($filter: ModsFilter, $facets: ModsFacet) {
+            mods(filter: $filter, facets: $facets, count: 1) {
+                facetsData
+            }
+        }";
+
+        using var doc = await PostGraphQlAsync(
+            query,
+            new { filter = filterObj, facets = new { categoryName = Array.Empty<string>() } },
+            ct);
+
+        if (TryNavigate(doc.RootElement, out var modsEl, "data", "mods") && modsEl.ValueKind == JsonValueKind.Object)
+        {
+            var list = ParseCategoryFacets(modsEl);
+            if (list.Count > 0)
+                CategoryFacetCache[key] = list;
+            return list;
+        }
+        return [];
     }
 
     internal static async Task<NexusModDetail?> GetModDetailAsync(int gameId, int modId, string gameDomain, CancellationToken ct = default)
@@ -931,6 +1032,53 @@ internal static class NexusModsClient
             }
         }
         return doc;
+    }
+
+    internal static List<NexusModCategoryFacet> ParseCategoryFacets(JsonElement modsEl)
+    {
+        var result = new List<NexusModCategoryFacet>();
+        if (modsEl.ValueKind != JsonValueKind.Object || !modsEl.TryGetProperty("facetsData", out var facetsEl))
+            return result;
+
+        JsonDocument? parsedDoc = null;
+        try
+        {
+            if (facetsEl.ValueKind == JsonValueKind.String)
+            {
+                var raw = facetsEl.GetString();
+                if (string.IsNullOrWhiteSpace(raw)) return result;
+                parsedDoc = JsonDocument.Parse(raw);
+                facetsEl = parsedDoc.RootElement;
+            }
+
+            if (facetsEl.ValueKind != JsonValueKind.Object
+                || !facetsEl.TryGetProperty("categoryName", out var catMap)
+                || catMap.ValueKind != JsonValueKind.Object)
+                return result;
+
+            foreach (var prop in catMap.EnumerateObject())
+            {
+                var name = WebUtility.HtmlDecode(prop.Name)?.Trim();
+                if (string.IsNullOrWhiteSpace(name)) continue;
+                var count = 0;
+                if (prop.Value.ValueKind == JsonValueKind.Number && prop.Value.TryGetInt32(out var n))
+                    count = n;
+                else if (prop.Value.ValueKind == JsonValueKind.String && int.TryParse(prop.Value.GetString(), out var s))
+                    count = s;
+                if (count > 0)
+                    result.Add(new NexusModCategoryFacet(name, count));
+            }
+        }
+        catch { }
+        finally
+        {
+            parsedDoc?.Dispose();
+        }
+
+        return result
+            .OrderByDescending(c => c.Count)
+            .ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     private static NexusModSummary? ParseModSummary(JsonElement n, string fallbackDomain)

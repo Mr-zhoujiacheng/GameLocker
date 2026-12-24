@@ -22,11 +22,17 @@ internal static class GameLaunchTransitionService
     private const int FadeInMs = 280;
     private const int FadeOutMs = 420;
     private const int FastFadeOutMs = 180;
-    private const int MinDisplayMs = 700;
-    private const int GameSettleMs = 380;
+    private const int MinDisplayMs = 800;
+    private const int GameSettleMs = 480;
     private const int PollIntervalMs = 180;
+    private const int ProcessPollStride = 4;
     private const int SoftFocusAfterMs = 1800;
-    private const int MaxWaitMs = 12000;
+    private const int MaxWaitBeforeProcessMs = 35_000;
+    private const int MaxWaitWithActiveProcessMs = 90_000;
+    private const int ProcessGoneGraceMs = 2_600;
+    private const int ManualDismissRevealMs = 10_000;
+    private const int MinReadyWindowWidth = 400;
+    private const int MinReadyWindowHeight = 260;
 
     private static Window? _window;
     private static nint _hwnd;
@@ -44,6 +50,7 @@ internal static class GameLaunchTransitionService
     private static TextBlock? _platformText;
     private static Border? _platformBadge;
     private static TextBlock? _statusText;
+    private static Button? _manualDismissButton;
     private static Grid? _progressTrack;
     private static TranslateTransform? _glintTransform;
     private static Storyboard? _glintLoop;
@@ -82,8 +89,9 @@ internal static class GameLaunchTransitionService
         EnsureWindow();
         if (_window is null || _hwnd == 0) return;
 
+        var initialForeground = GetForegroundWindow();
         ApplyGameContent(game);
-        PositionOnMonitor(anchorHwnd != 0 ? anchorHwnd : GetForegroundWindow());
+        PositionOnMonitor(anchorHwnd != 0 ? anchorHwnd : initialForeground);
 
         // 确保窗口不抢焦点、不进任务栏，且展开期不穿透；淡出期再切换穿透
         SetClickThrough(false);
@@ -97,7 +105,7 @@ internal static class GameLaunchTransitionService
         else
             SetAlpha(255);
 
-        _ = WatchGameLaunchAsync(session, game);
+        _ = WatchGameLaunchAsync(session, game, initialForeground);
     }
 
     internal static void SetStatus(string status)
@@ -323,6 +331,28 @@ internal static class GameLaunchTransitionService
             }
         };
 
+        _manualDismissButton = new Button
+        {
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 28, 24),
+            Padding = new Thickness(12, 6, 12, 6),
+            CornerRadius = new CornerRadius(8),
+            Background = new SolidColorBrush(Color.FromArgb(130, 14, 20, 34)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(95, 196, 218, 255)),
+            BorderThickness = new Thickness(1),
+            Foreground = new SolidColorBrush(Color.FromArgb(220, 224, 236, 255)),
+            Visibility = Visibility.Collapsed,
+            Content = new TextBlock
+            {
+                Text = "隐藏遮罩",
+                FontSize = 12,
+                FontWeight = FontWeights.Medium,
+                Foreground = new SolidColorBrush(Color.FromArgb(220, 224, 236, 255))
+            }
+        };
+        _manualDismissButton.Click += (_, _) => DismissFast();
+
         _root = new Grid
         {
             RequestedTheme = ElementTheme.Dark,
@@ -332,7 +362,8 @@ internal static class GameLaunchTransitionService
                 _auroraBackdrop,
                 _wallpaperImage,
                 vignette,
-                _cardPanel
+                _cardPanel,
+                _manualDismissButton
             }
         };
 
@@ -407,6 +438,9 @@ internal static class GameLaunchTransitionService
         if (_statusText is not null)
             _statusText.Text = "正在启动游戏…";
 
+        if (_manualDismissButton is not null)
+            _manualDismissButton.Visibility = Visibility.Collapsed;
+
         if (_progressTrack is not null)
             _progressTrack.Visibility = _animationsEnabled ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -470,10 +504,44 @@ internal static class GameLaunchTransitionService
         _glintLoop?.Begin();
     }
 
-    private static async Task WatchGameLaunchAsync(int session, GameLibraryEntry game)
+    private static void SetManualDismissVisible(bool visible)
+    {
+        if (_exiting || !_isVisible || _uiQueue is null) return;
+        if (!_uiQueue.HasThreadAccess)
+        {
+            _uiQueue.TryEnqueue(() => SetManualDismissVisible(visible));
+            return;
+        }
+        if (_manualDismissButton is not null)
+            _manualDismissButton.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static bool IsReadyGameWindow(nint hwnd)
+    {
+        if (hwnd == 0 || hwnd == _hwnd || !IsWindowVisible(hwnd) || IsIconic(hwnd)) return false;
+        if (!GetWindowRect(hwnd, out var rc)) return false;
+        return (rc.Right - rc.Left) >= MinReadyWindowWidth && (rc.Bottom - rc.Top) >= MinReadyWindowHeight;
+    }
+
+    private static bool IsReadyNewFullscreenGame(nint fg, nint initialForeground)
+    {
+        if (fg == 0 || fg == _hwnd || fg == initialForeground || !IsReadyGameWindow(fg)) return false;
+        GetWindowThreadProcessId(fg, out var pid);
+        if (pid == 0 || pid == (uint)Environment.ProcessId) return false;
+        try { return GameWindowDetector.IsFullscreenGame(fg, pid); }
+        catch { return false; }
+    }
+
+    private static async Task WatchGameLaunchAsync(int session, GameLibraryEntry game, nint initialForeground)
     {
         var watch = Stopwatch.StartNew();
-        var gameSeenRunningAt = -1L;
+        var gameWindowSeenAt = -1L;
+        var lastSeenWindow = nint.Zero;
+        var processSeenAt = -1L;
+        var processGoneSince = -1L;
+        var pollCount = 0;
+        var manualDismissShown = false;
+        var waitHintShown = false;
 
         try
         {
@@ -482,47 +550,117 @@ internal static class GameLaunchTransitionService
                 await Task.Delay(PollIntervalMs).ConfigureAwait(false);
                 if (_exiting || session != Volatile.Read(ref _sessionId)) return;
 
+                pollCount++;
                 var elapsed = watch.ElapsedMilliseconds;
-                if (elapsed >= MaxWaitMs) break;
+                var maxWait = processSeenAt >= 0 ? MaxWaitWithActiveProcessMs : MaxWaitBeforeProcessMs;
+                if (elapsed >= maxWait) break;
 
-                var fg = GetForegroundWindow();
-                var fgIsGame = false;
-                try { fgIsGame = fg != 0 && fg != _hwnd && LaunchService.MatchesLibraryGame(game, fg); }
-                catch { }
-
-                if (fgIsGame)
+                if (!manualDismissShown && elapsed >= ManualDismissRevealMs)
                 {
-                    SetStatus("已启动，正在进入游戏…");
+                    manualDismissShown = true;
+                    SetManualDismissVisible(true);
+                }
+
+                // 1. 检查当前前台窗口是否已是就绪的目标游戏主窗口（过滤 0x0 初始化窗/极小启动条）
+                var fg = GetForegroundWindow();
+                var fgReadyGame = false;
+                if (IsReadyGameWindow(fg))
+                {
+                    try { fgReadyGame = LaunchService.MatchesLibraryGame(game, fg); }
+                    catch { }
+                    if (!fgReadyGame && elapsed >= 1500)
+                        fgReadyGame = IsReadyNewFullscreenGame(fg, initialForeground);
+                }
+
+                if (fgReadyGame)
+                {
+                    SetStatus("游戏已就绪，正在进入…");
                     var remainMin = MinDisplayMs - elapsed;
                     var waitMs = (int)Math.Max(GameSettleMs, remainMin);
                     await Task.Delay(waitMs).ConfigureAwait(false);
-                    break;
+                    if (_exiting || session != Volatile.Read(ref _sessionId)) return;
+
+                    // 再次确认窗口未在极短启动闪屏后关闭：若已关闭则继续等待真正的主游戏窗口出现
+                    var fgAfter = GetForegroundWindow();
+                    if (IsReadyGameWindow(fg) || (IsReadyGameWindow(fgAfter) && (LaunchService.MatchesLibraryGame(game, fgAfter) || IsReadyNewFullscreenGame(fgAfter, initialForeground))))
+                        break;
+
+                    SetStatus("游戏进程已启动，正在加载画面…");
+                    continue;
                 }
 
-                // 部分游戏（或经过平台启动器拉起后）窗口已可见但暂未夺得前台焦点
-                if (elapsed >= 500)
+                // 2. 部分游戏（或经过平台启动器拉起后）主窗口已可见但暂未夺得前台焦点
+                if (elapsed >= 600)
                 {
                     var matchingWin = nint.Zero;
                     try
                     {
-                        var found = AppWindows.Enumerate().FirstOrDefault(w => w.Handle != _hwnd && LaunchService.MatchesLibraryGame(game, w.Handle));
+                        var found = AppWindows.Enumerate().FirstOrDefault(w =>
+                            w.Handle != _hwnd
+                            && IsReadyGameWindow(w.Handle)
+                            && LaunchService.MatchesLibraryGame(game, w.Handle));
                         matchingWin = found.Handle;
                     }
                     catch { }
 
                     if (matchingWin != 0)
                     {
-                        if (gameSeenRunningAt < 0)
+                        if (gameWindowSeenAt < 0 || lastSeenWindow != matchingWin)
                         {
-                            gameSeenRunningAt = elapsed;
-                            SetStatus("已启动，正在跳转至游戏…");
+                            gameWindowSeenAt = elapsed;
+                            lastSeenWindow = matchingWin;
+                            SetStatus("游戏已启动，正在切换至游戏画面…");
                         }
-                        if (elapsed - gameSeenRunningAt >= SoftFocusAfterMs)
+                        if (elapsed - gameWindowSeenAt >= SoftFocusAfterMs)
                         {
                             SetForegroundWindow(matchingWin);
                             await Task.Delay(GameSettleMs).ConfigureAwait(false);
-                            break;
+                            if (_exiting || session != Volatile.Read(ref _sessionId)) return;
+                            if (IsReadyGameWindow(matchingWin))
+                                break;
+                            gameWindowSeenAt = -1;
+                            lastSeenWindow = nint.Zero;
+                            continue;
                         }
+                    }
+                    else if (gameWindowSeenAt >= 0)
+                    {
+                        // 之前看到的只是瞬态启动闪屏，现已关闭，复位继续等待真实游戏窗口
+                        gameWindowSeenAt = -1;
+                        lastSeenWindow = nint.Zero;
+                    }
+                }
+
+                // 3. 周期性探测游戏进程是否已经拉起（反作弊/着色器预编译期间无窗口但进程已存活，动态延长等待）
+                if (pollCount % ProcessPollStride == 0)
+                {
+                    var running = false;
+                    try { running = LaunchService.IsLibraryGameRunning(game); }
+                    catch { }
+
+                    if (running)
+                    {
+                        processGoneSince = -1;
+                        if (processSeenAt < 0)
+                        {
+                            processSeenAt = elapsed;
+                            SetStatus("游戏已启动，正在加载画面…");
+                        }
+                    }
+                    else if (processSeenAt >= 0)
+                    {
+                        if (processGoneSince < 0)
+                            processGoneSince = elapsed;
+                        else if (elapsed - processGoneSince >= ProcessGoneGraceMs)
+                            break; // 游戏进程已退出（取消或异常结束），不再继续遮挡
+                    }
+                    else if (!waitHintShown && elapsed >= 4000)
+                    {
+                        waitHintShown = true;
+                        var waitText = game.IsPlatformGame && !string.IsNullOrWhiteSpace(game.Platform)
+                            ? $"正在通过 {game.Platform} 启动游戏…"
+                            : "正在等待游戏启动…";
+                        SetStatus(waitText);
                     }
                 }
             }
@@ -577,6 +715,8 @@ internal static class GameLaunchTransitionService
         _isClosingFade = false;
         if (_hwnd != 0)
             ShowWindow(_hwnd, SW_HIDE);
+        if (_manualDismissButton is not null)
+            _manualDismissButton.Visibility = Visibility.Collapsed;
         // 及时释放壁纸引用，避免游戏运行期间占用显存
         if (_wallpaperImage is not null) _wallpaperImage.Source = null;
         if (_coverImage is not null) _coverImage.Source = null;
@@ -690,6 +830,10 @@ internal static class GameLaunchTransitionService
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint hWnd);
     [DllImport("user32.dll")] private static extern bool ShowWindow(nint hWnd, int nCmdShow);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hWnd);
+    [DllImport("user32.dll")] private static extern bool IsIconic(nint hWnd);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hWnd, out RECT lpRect);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hWnd, out uint lpdwProcessId);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(nint hWnd, nint insertAfter, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] private static extern bool SetLayeredWindowAttributes(nint hWnd, uint crKey, byte bAlpha, uint dwFlags);
     [DllImport("user32.dll")] private static extern nint MonitorFromWindow(nint hwnd, uint dwFlags);

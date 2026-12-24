@@ -106,6 +106,8 @@ internal static class ModTranslationService
         ["Modders Resources"] = "模组前置/框架",
         ["Modders Resources and Tutorials"] = "模组前置/教程",
         ["Utilities"] = "实用工具",
+        ["Tools"] = "实用工具",
+        ["Scripts"] = "脚本扩展",
         ["Gameplay"] = "玩法机制",
         ["Gameplay Changes"] = "玩法改动",
         ["Gameplay Effects and Changes"] = "玩法与效果",
@@ -114,50 +116,80 @@ internal static class ModTranslationService
         ["Visuals"] = "视觉表现",
         ["Models and Textures"] = "模型与材质",
         ["Textures"] = "高清材质",
+        ["Models"] = "模型资源",
+        ["Meshes"] = "模型网格",
         ["Reshade Presets"] = "ReShade 滤镜",
         ["ENB and ReShade Presets"] = "ENB / 滤镜预设",
-        ["User Interface"] = "界面 UI",
-        ["UI"] = "界面 UI",
+        ["Presets - ENB and ReShade"] = "ENB / 滤镜预设",
+        ["User Interface"] = "界面与菜单",
+        ["UI"] = "界面菜单",
         ["HUD"] = "界面 HUD",
+        ["Menus"] = "菜单界面",
+        ["Menu"] = "菜单界面",
+        ["Main Menu"] = "主菜单",
         ["Bug Fixes"] = "漏洞修复",
         ["Fixes"] = "问题修复",
         ["Patches"] = "兼容补丁",
         ["Armour"] = "服装护甲",
         ["Armor"] = "服装护甲",
+        ["Armour - Shields"] = "盾牌护甲",
         ["Armour and Clothing"] = "服装与护甲",
         ["Clothing"] = "服装外观",
+        ["Clothing and Accessories"] = "服装与饰品",
         ["Apparel"] = "服装外观",
         ["Weapons"] = "武器装备",
         ["Weapons and Armour"] = "武器与护甲",
         ["Characters"] = "角色外观",
         ["Character Presets"] = "捏脸预设",
         ["Appearance"] = "外观美化",
+        ["Appearance Change Unlocker Preset"] = "外观预设",
+        ["Appearance Menu Mod Preset"] = "外观菜单预设",
         ["Hair and Face Models"] = "发型与捏脸",
         ["NPC"] = "NPC 修改",
         ["Followers & Companions"] = "随从与同伴",
+        ["Followers & Companions - Creatures"] = "生物随从",
         ["Companions"] = "同伴",
         ["Creatures"] = "生物与怪物",
+        ["Creatures and Mounts"] = "生物与坐骑",
+        ["Monsters"] = "怪物修改",
         ["Audio"] = "音效与音乐",
         ["Audio - Music"] = "音乐替换",
         ["Audio - SFX"] = "音效替换",
+        ["Audio Replacer"] = "音频替换",
+        ["AI Voices"] = "AI 语音",
         ["Sounds and Music"] = "音效与音乐",
         ["Animation"] = "动作动画",
         ["Animations"] = "动作动画",
         ["Combat"] = "战斗系统",
+        ["Magic"] = "魔法系统",
+        ["Magic - Gameplay"] = "魔法玩法",
         ["Magic - Spells & Enchantments"] = "魔法与附魔",
+        ["Items"] = "物品道具",
         ["Items and Objects - Player"] = "玩家物品",
         ["Items and Objects - World"] = "世界物品",
         ["Collectibles"] = "收集品",
+        ["Collectables, Treasure Hunts, and Puzzles"] = "收集与解谜",
         ["Crafting"] = "制作与合成",
+        ["Alchemy"] = "炼金系统",
         ["Cheats and God items"] = "作弊与强力物品",
         ["Cheats"] = "作弊辅助",
         ["Save Games"] = "存档分享",
         ["Quests and Adventures"] = "任务与冒险",
+        ["Locations"] = "地点与地图",
         ["Locations - New"] = "新地点/地图",
+        ["Locations - Vanilla"] = "原版地点改造",
+        ["Dungeons"] = "地下城",
+        ["Buildings"] = "建筑设施",
+        ["Cities, Towns, Villages, and Hamlets"] = "城镇与聚落",
         ["Player homes"] = "玩家住宅",
+        ["Apartment"] = "公寓住宅",
+        ["Add-On Apartment"] = "扩展公寓",
+        ["Props and Decorations"] = "道具与装饰",
+        ["Guilds/Factions"] = "公会与阵营",
         ["Immersion"] = "沉浸感增强",
         ["Overhauls"] = "大型重制/大修",
         ["Environment"] = "环境与天气",
+        ["Environmental"] = "环境与天气",
         ["Weather and Lighting"] = "天气与光照",
         ["Lighting"] = "光照效果",
         ["Vehicles"] = "载具",
@@ -172,9 +204,36 @@ internal static class ModTranslationService
         ["Skills and Leveling"] = "技能与升级",
         ["Races, Classes, and Birthsigns"] = "种族与职业",
         ["Body, Face, and Hair"] = "体型与发型",
-        ["Poses"] = "拍照姿势",
-        ["Photo Mode"] = "拍照模式"
+        ["Poses"] = "动作姿势",
+        ["Photo Mode"] = "拍照模式",
+        ["Stealth"] = "潜行机制",
+        ["Shouts"] = "龙吼能力",
+        ["VR"] = "VR 适配",
+        ["Atelier Shop"] = "虚拟商店",
+        ["Adverts"] = "广告贴图"
     };
+
+    private static string NormalizeCategoryKey(string text)
+    {
+        var trimmed = text.Trim();
+        if (!trimmed.Contains("  ", StringComparison.Ordinal)) return trimmed;
+        var sb = new StringBuilder(trimmed.Length);
+        var prevSpace = false;
+        foreach (var ch in trimmed)
+        {
+            if (char.IsWhiteSpace(ch))
+            {
+                if (!prevSpace) sb.Append(' ');
+                prevSpace = true;
+            }
+            else
+            {
+                sb.Append(ch);
+                prevSpace = false;
+            }
+        }
+        return sb.ToString();
+    }
 
     private static void EnsureDiskCacheLoaded()
     {
@@ -271,8 +330,10 @@ internal static class ModTranslationService
         if (string.IsNullOrWhiteSpace(category)) return "";
         var trimmed = category.Trim();
         if (ContainsChinese(trimmed)) return trimmed;
-        if (CategoryGlossary.TryGetValue(trimmed, out var hit)) return hit;
+        var norm = NormalizeCategoryKey(trimmed);
+        if (CategoryGlossary.TryGetValue(norm, out var hit)) return hit;
         if (EnToZhCache.TryGetValue(trimmed, out var cached)) return cached;
+        if (!string.Equals(norm, trimmed, StringComparison.Ordinal) && EnToZhCache.TryGetValue(norm, out var cachedNorm)) return cachedNorm;
         return trimmed;
     }
 
@@ -282,7 +343,7 @@ internal static class ModTranslationService
         if (string.IsNullOrWhiteSpace(english)) return null;
         var key = english.Trim();
         if (IsPredominantlyChinese(key)) return key;
-        if (CategoryGlossary.TryGetValue(key, out var cat)) return cat;
+        if (CategoryGlossary.TryGetValue(NormalizeCategoryKey(key), out var cat)) return cat;
         return EnToZhCache.TryGetValue(key, out var hit) ? hit : null;
     }
 
@@ -308,7 +369,7 @@ internal static class ModTranslationService
                 result[key] = key;
                 continue;
             }
-            if (CategoryGlossary.TryGetValue(key, out var cat))
+            if (CategoryGlossary.TryGetValue(NormalizeCategoryKey(key), out var cat))
             {
                 result[key] = cat;
                 continue;

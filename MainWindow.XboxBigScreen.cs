@@ -17,6 +17,9 @@ public sealed partial class MainWindow
     private int _xboxKillCountInWindow;
     private int _xboxEnterSeq;
     private bool _xboxEntering;
+    private bool _settingsOpenedFromBigScreen;
+    private bool _resetLauncherToMainAfterHide;
+    private bool _activateXboxHomeAfterHide;
 
     private bool ShouldSuppressDefaultXbox =>
         XboxFullScreenStartupService.ShouldSuppressDefaultXboxHome(
@@ -483,6 +486,9 @@ public sealed partial class MainWindow
 
     internal void ExitXboxBigScreenMode(bool showClassic, bool exitSystemFse)
     {
+        _settingsOpenedFromBigScreen = false;
+        _resetLauncherToMainAfterHide = false;
+        _activateXboxHomeAfterHide = false;
         StopXboxFseForegroundGuard();
 
         if (exitSystemFse && XboxFullScreenStartupService.IsSystemFseActive() && XboxFullScreenStartupService.CanSetSystemFse())
@@ -504,11 +510,23 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>从全屏大屏主页打开设置：直接以原生右侧停靠主窗口打开设置页。</summary>
+    /// <summary>从全屏大屏主页打开设置：直接以原生右侧停靠主窗口打开设置页，返回时直接回到全屏页面。</summary>
     internal void OpenSettingsFromXboxBigScreen()
     {
+        _settingsOpenedFromBigScreen = true;
+        _resetLauncherToMainAfterHide = false;
         ShowLauncherFromTray();
+        while (LauncherFrame.Content is not MainPage and not SettingsPage && LauncherFrame.CanGoBack)
+            LauncherFrame.GoBack();
         if (LauncherFrame.Content is not SettingsPage)
             LauncherFrame.Navigate(typeof(SettingsPage));
+    }
+
+    internal void ReturnToXboxBigScreen(bool animate = true, bool resetLauncherToMain = false)
+    {
+        _settingsOpenedFromBigScreen = false;
+        _resetLauncherToMainAfterHide = resetLauncherToMain;
+        _activateXboxHomeAfterHide = IsInXboxBigScreen;
+        HideToTray(animate);
     }
 }

@@ -30,9 +30,16 @@ public sealed partial class GameLibraryPage
     /// 将软件当前主题完整应用到游戏卡包：顶栏与搜索条、正方形游戏卡片、主页与详情底部提示条、
     /// 扇形导航卡片、视频底部羽化以及详情内容区。整窗外框由 <see cref="GameThemeVisuals"/> 统一挂载。
     /// </summary>
+    private void EnsureThemeApplied(TileTheme theme)
+    {
+        if (_appliedTheme == theme) return;
+        ApplyThemeVisuals(theme);
+    }
+
     internal void ApplyThemeVisuals(TileTheme theme)
     {
         if (!IsLoaded && LibraryHintBar is null) return;
+        _appliedTheme = theme;
 
         var settings = SettingsService.Current;
         var palette = LauncherAppearance.HomeHints(settings);

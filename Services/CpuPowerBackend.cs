@@ -1,6 +1,7 @@
 using System.Management;
 using System.Runtime.Intrinsics.X86;
 using System.Text;
+using Microsoft.Win32;
 using static GameLocker.Services.CpuPowerService;
 
 namespace GameLocker.Services;
@@ -15,6 +16,9 @@ internal sealed class CpuPowerBackend : IDisposable
 
     private readonly AmdCpuPower? _amd;
     private readonly MsiClawPower? _msiClaw;
+    private readonly MsiClawPower.ModelSpec? _detectedClaw;
+    private readonly string? _clawOpenReason;
+    private readonly bool _isLunarLake;
     private IntelIpfPower? _ipf;
     private readonly bool _hasMsr;
     private readonly string? _error;
@@ -31,6 +35,8 @@ internal sealed class CpuPowerBackend : IDisposable
     private int _desiredPl1;
     private int _desiredPl2;
     private int _driftFailures;
+    private bool _elevatedPowerMode;
+    private PerformanceLevel? _previousPowerMode;
 
     private static int Shift(int index) => index * 32;
     private static ulong PowerBits(int index) => 0x7FFFUL << Shift(index);
@@ -66,7 +72,10 @@ internal sealed class CpuPowerBackend : IDisposable
 
             // 1) 微星 Claw 掌机（如 Claw 8 AI+ 258V / A2VM、Claw A1M、Claw 8 EX）：
             //    优先接入官方 MSI_ACPI WMI 控制 EC 功耗墙与性能模式，突破默认 17W 限制。
+            _detectedClaw = MsiClawPower.DetectCurrentModel();
+            _isLunarLake = DetectLunarLakeCpu();
             var claw = MsiClawPower.TryOpen(out var clawReason);
+            _clawOpenReason = clawReason;
             if (claw is { Model.IsAmd: false })
                 _msiClaw = claw;
             else
@@ -110,12 +119,17 @@ internal sealed class CpuPowerBackend : IDisposable
         var savedPl1 = SettingsService.Current.CpuPowerOriginalPl1;
         var savedPl2 = SettingsService.Current.CpuPowerOriginalPl2;
 
-        if (_msiClaw is not null)
+        var clawModel = _msiClaw?.Model ?? (_detectedClaw is { IsAmd: false } ? _detectedClaw : null);
+        if (clawModel is not null)
         {
-            _minPl1 = _msiClaw.Model.MinPl1;
-            _minPl2 = _msiClaw.Model.MinPl2;
-            _maxPl1 = _msiClaw.Model.MaxPl1;
-            _maxPl2 = _msiClaw.Model.MaxPl2;
+            _minPl1 = clawModel.MinPl1;
+            _minPl2 = clawModel.MinPl2;
+            _maxPl1 = clawModel.MaxPl1;
+            _maxPl2 = clawModel.MaxPl2;
+            if (_msiClaw is null)
+            {
+                DebugLog.Write($"[功耗/Intel] 检测到 {clawModel.DisplayName} 但 MSI_ACPI 未就绪（{_clawOpenReason}），保留硬件范围 {_minPl1:0}–{_maxPl1:0}W / {_minPl2:0}–{_maxPl2:0}W 并回退 MSR/IPF");
+            }
             if (_hasMsr)
             {
                 if (savedPl1 > Watts(_original, 0) && savedPl1 <= _maxPl1)
@@ -230,7 +244,18 @@ internal sealed class CpuPowerBackend : IDisposable
         };
 
         string desc;
-        if (msrLocked && _ipf is { IsActive: true })
+        if (_detectedClaw is { IsAmd: false } missingClaw)
+        {
+            string fallbackPath = (!msrLocked, _ipf is { IsActive: true }) switch
+            {
+                (true, true) => "MSR + IPF/MMIO",
+                (true, false) => "MSR",
+                (false, true) => "IPF/MMIO",
+                _ => "只读"
+            };
+            desc = $"{missingClaw.DisplayName} 缺少 MSI_ACPI WMI（可能因卸载 MSI Center M 被移除），已改用 {fallbackPath} 控制；若高功耗仍被机身 EC 压在 17W，请恢复 MSI_ACPI 驱动或开启系统最佳性能";
+        }
+        else if (msrLocked && _ipf is { IsActive: true })
             desc = "Intel IPF（MCHBAR MMIO） · MSR 已被 BIOS 锁定，改由 Intel 官方 IPF 通道控制";
         else if (msrLocked)
             desc = "Intel RAPL 已被 BIOS 锁定，无法修改";
@@ -269,10 +294,11 @@ internal sealed class CpuPowerBackend : IDisposable
         if (index == 0)
         {
             targetPl1 = Math.Clamp((int)Math.Round(watts), (int)_minPl1, (int)_maxPl1);
-            // 抬高 PL1 时确保 PL2 至少比 PL1 高 2W（Claw 固件要求 PL2 ≥ PL1 + 2，触顶时夹在 MaxPl2）
-            if (targetPl1 > targetPl2 || (targetPl1 > curPl1 && targetPl2 < Math.Min((int)_maxPl2, targetPl1 + 2)))
+            // Intel Claw / 258V 固件要求 PL2 严格高于 PL1（建议至少 +2W，触顶时夹在 MaxPl2），避免 PL1 == PL2 触发降频
+            var minBurst = Math.Min((int)_maxPl2, targetPl1 + 2);
+            if (targetPl2 < minBurst)
             {
-                targetPl2 = Math.Clamp(Math.Max(targetPl2, targetPl1 + 2), (int)_minPl2, (int)_maxPl2);
+                targetPl2 = Math.Clamp(minBurst, (int)_minPl2, (int)_maxPl2);
                 if (targetPl2 < targetPl1) targetPl2 = targetPl1;
                 followNote = $"；短时功耗同步为 {targetPl2} W";
             }
@@ -282,29 +308,49 @@ internal sealed class CpuPowerBackend : IDisposable
             targetPl2 = Math.Clamp((int)Math.Round(watts), (int)_minPl2, (int)_maxPl2);
             if (targetPl2 < curPl1)
                 return new(false, "短时功耗不能低于当前持续功耗，请先降低持续功耗");
+            if (targetPl2 == curPl1 && curPl1 < (int)_maxPl2)
+            {
+                targetPl2 = Math.Min((int)_maxPl2, curPl1 + 1);
+                followNote = $"（258V/Claw 要求短时功耗高于持续功耗，已自动设为 {targetPl2} W）";
+            }
         }
 
-        // 1) 先写微星 Claw EC（切手动模式 + 写 EC PL1/PL2，抬高 EC 与 MMIO 墙、联动风扇）
+        // 0) Intel Lunar Lake (258V) / Claw 在 >17W 时必须将 Windows 电源模式置于「最佳性能」，
+        //    否则卸载 MSI Center M 后系统停在平衡档会导致 Intel DTT 持续将 MCHBAR MMIO 0x59A0 压回 17W。
+        var powerModeNote = EnsureHighTdpWindowsPowerMode(targetPl1);
+
+        // 1) 写微星 Claw EC（切手动模式 + 写 EC PL1/PL2，抬高 EC 与 MMIO 墙、联动风扇）
         var (ecOk, ecMsg) = _msiClaw!.ApplyLimits(targetPl1, targetPl2);
         if (!ecOk) return new(false, ecMsg);
 
         // 2) 同步写 MSR 0x610（避免此前低瓦数残留的 MSR 把功耗卡住，且确保低瓦数时 Enable+Clamp 生效）
         bool msrSynced = false;
+        double msrActualPl1 = 0, msrActualPl2 = 0;
         if (_hasMsr && PawnIoMsr.ReadMsr(MsrPkgPowerLimit, out var before) && (before & LockBit) == 0)
         {
-            msrSynced = WriteMsrBoth(before, targetPl1, targetPl2, out _);
+            msrSynced = WriteMsrBoth(before, targetPl1, targetPl2, out var msrAfter);
+            msrActualPl1 = Watts(msrAfter, 0);
+            msrActualPl2 = Watts(msrAfter, 1);
         }
 
-        // 3) 若 Intel IPF 在线，一并同步目标瓦数（防止本客户端旧请求卡低 MMIO）
+        // 3) 若 Intel IPF 在线，一并同步目标瓦数（防止本客户端旧请求卡低 MMIO，并检测是否仍被 DTT 压在 17W）
+        string ipfClampWarn = "";
         if (_ipf is { IsActive: true })
+        {
             _ipf.WriteLimits(targetPl1, targetPl2);
+            if (targetPl1 > 18 && _ipf.LastReadbackPl1 is >= 1 and <= 17.5)
+                ipfClampWarn = $"；注意 Intel DTT/MMIO 仍读回 {_ipf.LastReadbackPl1:0.#}W（请确认电量 >30% 且 BIOS 未锁定节能档）";
+        }
 
         _desiredPl1 = targetPl1;
         _desiredPl2 = targetPl2;
         _driftFailures = 0;
 
+        DebugLog.Write($"[功耗/Claw] 应用完成：目标={targetPl1}/{targetPl2}W MSR={(msrSynced ? $"{msrActualPl1:0.#}/{msrActualPl2:0.#}W" : "N/A")} "
+            + $"IPF={(_ipf is { IsActive: true } ? $"{_ipf.LastReadbackPl1:0.#}/{_ipf.LastReadbackPl2:0.#}W" : "N/A")}{powerModeNote}");
+
         var syncTag = msrSynced ? "（EC + MSR 已同步）" : "（EC 已生效）";
-        return new(true, $"{_msiClaw.Model.DisplayName} {(index == 0 ? "PL1" : "PL2")} 已设置：{(index == 0 ? targetPl1 : targetPl2)} W {syncTag}{followNote}");
+        return new(true, $"{_msiClaw.Model.DisplayName} {(index == 0 ? "PL1" : "PL2")} 已设置：{(index == 0 ? targetPl1 : targetPl2)} W {syncTag}{followNote}{powerModeNote}{ipfClampWarn}");
     }
 
     private Result ApplyGenericIntel(int index, double watts, State currentState)
@@ -314,27 +360,36 @@ internal sealed class CpuPowerBackend : IDisposable
         double curPl1 = msrAvailable ? Watts(before, 0) : currentState.Limits[0].Watts;
         double curPl2 = msrAvailable ? Watts(before, 1) : currentState.Limits[1].Watts;
 
-        // 持续功耗发生变化时短时功耗可灵活跟随：抬高 PL1 时一起把 PL2 抬到不低于 PL1，
-        // 只有 PL1 超过 PL2 自身上限才拒绝；反向下调 PL2 低于 PL1 才报错
+        bool preferPl2AbovePl1 = _isLunarLake || _detectedClaw is { IsAmd: false };
+        var burstMax = Math.Max(1, Math.Floor(_maxPl2));
         bool raiseBurst = false;
-        if (index == 0 && watts > curPl2)
+        double desiredBurst = curPl2;
+        if (index == 0)
         {
-            var burstMax = Math.Max(1, Math.Floor(_maxPl2));
             if (watts > burstMax)
                 return new(false, $"持续功耗不能超过短时功耗上限（{burstMax:0} W）");
-            raiseBurst = true;
+            double minBurst = preferPl2AbovePl1 ? Math.Min(burstMax, watts + 2) : watts;
+            if (curPl2 < minBurst)
+            {
+                raiseBurst = true;
+                desiredBurst = minBurst;
+            }
         }
         if (index == 1 && watts < curPl1)
             return new(false, "短时功耗不能低于当前持续功耗，请先降低持续功耗");
 
         double targetPl1 = index == 0 ? watts : curPl1;
-        double targetPl2 = index == 1 ? watts : (raiseBurst ? watts : curPl2);
+        double targetPl2 = index == 1
+            ? (preferPl2AbovePl1 && Math.Abs(watts - curPl1) < 0.5 && curPl1 + 1 <= burstMax ? curPl1 + 1 : watts)
+            : (raiseBurst ? desiredBurst : curPl2);
         string followNote = raiseBurst ? $"；短时功耗同步为 {targetPl2:0.##} W" : "";
+
+        var powerModeNote = EnsureHighTdpWindowsPowerMode((int)Math.Round(targetPl1));
 
         bool msrOk = false;
         if (msrAvailable)
         {
-            ulong encoded = (ulong)Math.Floor(watts / _unit);
+            ulong encoded = (ulong)Math.Floor((index == 0 ? targetPl1 : targetPl2) / _unit);
             if (encoded == 0 || encoded > 0x7FFF) return new(false, "RAPL 编码超出范围");
 
             ulong mask = ControlMask(index);
@@ -342,8 +397,10 @@ internal sealed class CpuPowerBackend : IDisposable
             if (index == 0) target |= ClampBit(0); // 启用 PL1 Clamp，确保低瓦数限功真正卡住频率
             if (raiseBurst)
             {
+                ulong burstEncoded = (ulong)Math.Floor(targetPl2 / _unit);
+                if (burstEncoded == 0 || burstEncoded > 0x7FFF) return new(false, "RAPL 短时功耗编码超出范围");
                 mask |= ControlMask(1);
-                target = (target & ~PowerBits(1)) | (encoded << Shift(1)) | EnableBit(1);
+                target = (target & ~PowerBits(1)) | (burstEncoded << Shift(1)) | EnableBit(1);
             }
 
             _changedMask |= mask;
@@ -365,10 +422,17 @@ internal sealed class CpuPowerBackend : IDisposable
 
         // 同步写入 Intel IPF（驱动 MCHBAR MMIO 0x59A0）
         bool ipfOk = false;
+        string ipfClampWarn = "";
         if (_ipf is { IsActive: true })
         {
             var (ok, _) = _ipf.WriteLimits((int)Math.Round(targetPl1), (int)Math.Round(targetPl2));
             ipfOk = ok;
+            if (targetPl1 > 18 && _ipf.LastReadbackPl1 is >= 1 and <= 17.5)
+            {
+                ipfClampWarn = _detectedClaw is { IsAmd: false }
+                    ? $"；但 Intel DTT/MMIO 仍被压在 {_ipf.LastReadbackPl1:0.#}W（本机缺少 MSI_ACPI WMI，EC 可能锁定在 17W）"
+                    : $"；注意 Intel DTT/MMIO 仍读回 {_ipf.LastReadbackPl1:0.#}W";
+            }
         }
 
         if (!msrOk && !ipfOk)
@@ -384,7 +448,7 @@ internal sealed class CpuPowerBackend : IDisposable
             (true, false) => "MSR",
             _ => "IPF/MMIO"
         };
-        return new(true, $"Intel {(index == 0 ? "PL1" : "PL2")} 已写入（{pathTag}）：{watts:0.##} W{followNote}");
+        return new(true, $"Intel {(index == 0 ? "PL1" : "PL2")} 已写入（{pathTag}）：{(index == 0 ? targetPl1 : targetPl2):0.##} W{followNote}{powerModeNote}{ipfClampWarn}");
     }
 
     /// <summary>
@@ -403,12 +467,19 @@ internal sealed class CpuPowerBackend : IDisposable
         try
         {
             bool drifted = false;
+            string driftSource = "";
             if (_msiClaw is not null)
             {
-                if (_msiClaw.TryReadLimits(out var ec1, out var ec2)
+                if (!_msiClaw.IsManualModeActive(out var shiftByte))
+                {
+                    drifted = true;
+                    driftSource = $"EC ShiftMode=0x{shiftByte:X2}";
+                }
+                else if (_msiClaw.TryReadHardwareLimits(out var ec1, out var ec2)
                     && (Math.Abs(ec1 - _desiredPl1) > DriftThreshold || Math.Abs(ec2 - _desiredPl2) > DriftThreshold))
                 {
                     drifted = true;
+                    driftSource = $"EC={ec1}/{ec2}W";
                 }
             }
             if (!drifted && _hasMsr && PawnIoMsr.ReadMsr(MsrPkgPowerLimit, out var raw) && (raw & LockBit) == 0)
@@ -417,6 +488,15 @@ internal sealed class CpuPowerBackend : IDisposable
                     || Math.Abs(Watts(raw, 1) - _desiredPl2) > DriftThreshold)
                 {
                     drifted = true;
+                    driftSource = $"MSR={Watts(raw, 0):0.#}/{Watts(raw, 1):0.#}W";
+                }
+            }
+            if (!drifted && _ipf is { IsActive: true } && _ipf.TryReadLimits(out var ipf1, out var ipf2))
+            {
+                if (Math.Abs(ipf1 - _desiredPl1) > DriftThreshold)
+                {
+                    drifted = true;
+                    driftSource = $"IPF/MMIO={ipf1:0.#}/{ipf2:0.#}W";
                 }
             }
             if (!drifted)
@@ -424,6 +504,8 @@ internal sealed class CpuPowerBackend : IDisposable
                 _driftFailures = 0;
                 return;
             }
+
+            EnsureHighTdpWindowsPowerMode(_desiredPl1);
 
             bool ok = false;
             if (_msiClaw is not null)
@@ -435,20 +517,29 @@ internal sealed class CpuPowerBackend : IDisposable
             {
                 if (WriteMsrBoth(before, _desiredPl1, _desiredPl2, out _)) ok = true;
             }
+            bool ipfStillClamped = false;
             if (_ipf is { IsActive: true })
             {
                 var (ipfOk, _) = _ipf.WriteLimits(_desiredPl1, _desiredPl2);
                 if (ipfOk) ok = true;
+                if (driftSource.StartsWith("IPF/MMIO", StringComparison.Ordinal)
+                    && _ipf.LastReadbackPl1 >= 1
+                    && Math.Abs(_ipf.LastReadbackPl1 - _desiredPl1) > DriftThreshold)
+                {
+                    // IPF/MMIO 仍被固件/DTT 策略硬夹时按失败计次，连续 3 次后停止重复补写
+                    ipfStillClamped = true;
+                }
             }
 
-            if (ok)
+            if (ok && !ipfStillClamped)
             {
                 _driftFailures = 0;
-                DebugLog.Write($"[功耗/Intel] 检测到固件/EC 重置，已重新维持 PL1={_desiredPl1}W PL2={_desiredPl2}W");
+                DebugLog.Write($"[功耗/Intel] 检测到固件/EC 漂移（{driftSource}），已重新维持 PL1={_desiredPl1}W PL2={_desiredPl2}W");
             }
             else
             {
                 _driftFailures++;
+                DebugLog.Write($"[功耗/Intel] 漂移补写未解除限制（源={driftSource}，第 {_driftFailures} 次）");
             }
         }
         catch (Exception ex)
@@ -527,9 +618,69 @@ internal sealed class CpuPowerBackend : IDisposable
             if (!ok) errors.Add(msg);
         }
 
+        if (_elevatedPowerMode && _previousPowerMode is { } prevMode)
+        {
+            _elevatedPowerMode = false;
+            _previousPowerMode = null;
+            PerformanceService.ApplyLevel(prevMode);
+        }
+
         if (errors.Count > 0)
             return new(false, string.Join("；", errors) + "，请检查固件 / 重启");
         return new(true, "Intel 初始功耗限制已恢复并验证");
+    }
+
+    internal static bool IsLunarLakeProcessorName(string processorName)
+    {
+        if (string.IsNullOrWhiteSpace(processorName)) return false;
+        var compact = string.Concat(processorName.Where(char.IsLetterOrDigit)).ToUpperInvariant();
+        if (!compact.Contains("ULTRA", StringComparison.Ordinal)) return false;
+        return compact.Contains("288V", StringComparison.Ordinal)
+            || compact.Contains("268V", StringComparison.Ordinal)
+            || compact.Contains("266V", StringComparison.Ordinal)
+            || compact.Contains("258V", StringComparison.Ordinal)
+            || compact.Contains("256V", StringComparison.Ordinal)
+            || compact.Contains("238V", StringComparison.Ordinal)
+            || compact.Contains("236V", StringComparison.Ordinal)
+            || compact.Contains("228V", StringComparison.Ordinal)
+            || compact.Contains("226V", StringComparison.Ordinal);
+    }
+
+    internal static bool ShouldElevateWindowsPowerMode(bool isClawIntel, bool isLunarLake, int targetPl1Watts) =>
+        (isClawIntel || isLunarLake) && targetPl1Watts > 17;
+
+    private static bool DetectLunarLakeCpu()
+    {
+        try
+        {
+            using var cpu = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0");
+            return IsLunarLakeProcessorName(cpu?.GetValue("ProcessorNameString") as string ?? "");
+        }
+        catch { return false; }
+    }
+
+    private string EnsureHighTdpWindowsPowerMode(int targetPl1Watts)
+    {
+        bool isClawIntel = _msiClaw is not null || _detectedClaw is { IsAmd: false };
+        if (!ShouldElevateWindowsPowerMode(isClawIntel, _isLunarLake, targetPl1Watts))
+            return "";
+        try
+        {
+            var current = PerformanceService.GetState();
+            if (current.Available && current.Level == PerformanceLevel.Performance)
+                return "";
+            if (!_elevatedPowerMode && current.Available)
+                _previousPowerMode = current.Level;
+            var (ok, msg) = PerformanceService.ApplyLevel(PerformanceLevel.Performance);
+            if (ok) _elevatedPowerMode = true;
+            DebugLog.Write($"[功耗/Intel] PL1={targetPl1Watts}W > 17W，自动切换 Windows 电源模式为「最佳性能」以解除 DTT 17W 限制：{ok} {msg}");
+            return ok ? "；已联动系统「最佳性能」" : "";
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write("[功耗/Intel] 自动切换最佳性能电源模式失败：" + ex.Message);
+            return "";
+        }
     }
 
     public void Dispose()

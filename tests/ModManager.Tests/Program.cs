@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Text.Json;
 using GameLocker.Models;
 using GameLocker.Services;
 
@@ -280,6 +281,37 @@ var reCfg = GameLibraryModService.LoadConfig(reGame.Id);
 Check(GameLibraryModService.InferSmartTargetSubPath(reGame, reCfg, ["dps_meter.lua"]) == Path.Combine("reframework", "autorun"),
     "RE Engine .lua must route to reframework\\autorun");
 Console.WriteLine("PASS: Description path extraction, local validation, deduplication & multi-engine fallback");
+
+// 8. Category facet parsing tests
+using (var facetDoc = JsonDocument.Parse("""
+    {
+      "facetsData": {
+        "categoryName": {
+          "Animations": 692,
+          "User Interface": 1506,
+          "Models and Textures": 2400,
+          "EmptyCat": 0,
+          "Armour &amp; Clothing": 120
+        }
+      }
+    }
+    """))
+{
+    var facets = NexusModsClient.ParseCategoryFacets(facetDoc.RootElement);
+    Check(facets.Count == 4, $"Expected 4 non-zero category facets, got {facets.Count}");
+    Check(facets[0].Name == "Models and Textures" && facets[0].Count == 2400, "Highest count category must come first");
+    Check(facets[1].Name == "User Interface" && facets[1].Count == 1506, "Second category mismatch");
+    Check(facets[2].Name == "Animations" && facets[2].Count == 692, "Third category mismatch");
+    Check(facets[3].Name == "Armour & Clothing" && facets[3].Count == 120, "HTML entities in category name should be decoded");
+}
+
+using (var strFacetDoc = JsonDocument.Parse("""{"facetsData":"{\"categoryName\":{\"Textures\":320,\"Gameplay\":500}}"}"""))
+{
+    var facets = NexusModsClient.ParseCategoryFacets(strFacetDoc.RootElement);
+    Check(facets.Count == 2 && facets[0].Name == "Gameplay" && facets[1].Name == "Textures",
+        "String-encoded facetsData must also parse cleanly");
+}
+Console.WriteLine("PASS: Nexus category facet parsing");
 
 Console.WriteLine("ALL MOD MANAGER TESTS PASSED!");
 

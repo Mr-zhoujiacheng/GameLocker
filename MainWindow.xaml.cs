@@ -742,9 +742,8 @@ public sealed partial class MainWindow : Window
                 _edgeGesture?.SetStripVisible(true);
             }
             if (!_summonPending || e.WindowActivationState == WindowActivationState.Deactivated) return;
-            _summonPending = false;
             // 滑入结束再抢一次前台：Activate 是在窗口还在屏外时调的，系统有时因此不给键盘焦点
-            AnimateMove(_summonStart, _summonTarget, SummonInMs, easeOut: true, OnSummonDone);
+            StartPendingSummonAnimation();
         };
     }
 
@@ -1472,6 +1471,7 @@ public sealed partial class MainWindow : Window
     private bool _animFrameAligned;
     private bool _useCompositionSummon;
     private bool _compAnimating;
+    private bool _pageHostStaged;
     private int _compAnimSeq;
     private CompositionScopedBatch? _compAnimBatch;
     private IntPtr _hwnd;
@@ -1570,12 +1570,14 @@ public sealed partial class MainWindow : Window
             visual.StopAnimation("Opacity");
             visual.Properties.InsertVector3("Translation", InGameSlideOffset());
             visual.Opacity = 0.25f;
+            _pageHostStaged = true;
         }
         catch { }
     }
 
     private void ResetPageHostComposition()
     {
+        _pageHostStaged = false;
         try
         {
             var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(PageHost);
@@ -1585,6 +1587,16 @@ public sealed partial class MainWindow : Window
             visual.Opacity = 1f;
         }
         catch { }
+    }
+
+    private void StartPendingSummonAnimation()
+    {
+        if (!_summonPending) return;
+        _summonPending = false;
+        if (_useCompositionSummon)
+            AnimateInGameCompositionSummon(OnSummonDone);
+        else
+            AnimateMove(_summonStart, _summonTarget, SummonInMs, easeOut: true, OnSummonDone);
     }
 
     /// <summary>显示窗口前先摆到滑入起点；打断卡包滑出时，从窗口当前位置滑回。
@@ -1732,9 +1744,10 @@ public sealed partial class MainWindow : Window
     /// <summary>游戏内卡包专用：在 DWM 独立 GPU 合成线程上执行轻微滑入+淡入，全程 0 次额外 SetWindowPos 与 UI 线程帧循环。</summary>
     private void AnimateInGameCompositionSummon(Action done)
     {
-        StopMoveAnimation();
+        StopMoveAnimation(resetStagedHost: false);
         _animating = true;
         _compAnimating = true;
+        _pageHostStaged = true;
         var seq = ++_compAnimSeq;
         _acrylic?.SetSuspendedForAnimation(true);
         try
@@ -1797,7 +1810,9 @@ public sealed partial class MainWindow : Window
         done?.Invoke();
     }
 
-    private void StopMoveAnimation()
+    private void StopMoveAnimation() => StopMoveAnimation(resetStagedHost: true);
+
+    private void StopMoveAnimation(bool resetStagedHost)
     {
         if (_renderHandler != null)
         {
@@ -1816,7 +1831,7 @@ public sealed partial class MainWindow : Window
         }
         ++_compAnimSeq;
         _compAnimBatch = null;
-        if (_compAnimating)
+        if (_compAnimating || (resetStagedHost && _pageHostStaged))
         {
             _compAnimating = false;
             ResetPageHostComposition();
@@ -1912,8 +1927,6 @@ public sealed partial class MainWindow : Window
         }
         // 回前台：先退出效率模式，避免滑入动画与手柄响应被系统降频
         PowerModeService.SetEfficiencyMode(false);
-        // 在 3D 游戏上方打开卡包时暂停实时亚克力高斯模糊，改用同色纯底以消除与游戏抢占 GPU；回到桌面自动恢复磨砂质感。
-        _acrylic?.SetSuspendedForGame(IsInGameCardSummon);
         _shown = true;
         if (!_inGameLibrary && LauncherFrame.Content is null) LauncherFrame.Navigate(typeof(MainPage));
         var deferWork = CanAnimateSummon;
@@ -1939,12 +1952,8 @@ public sealed partial class MainWindow : Window
         // 窗口已处于激活状态时 Activated 不会再触发，这里兜底启动滑入动画
         if (_summonPending)
         {
-            _summonPending = false;
             // 滑入结束再抢一次前台：Activate 是在窗口还在屏外时调的，系统有时因此不给键盘焦点
-            if (_useCompositionSummon)
-                AnimateInGameCompositionSummon(OnSummonDone);
-            else
-                AnimateMove(_summonStart, _summonTarget, SummonInMs, easeOut: true, OnSummonDone);
+            StartPendingSummonAnimation();
         }
         else
         {
@@ -2000,6 +2009,7 @@ public sealed partial class MainWindow : Window
     private void OnSummonDone()
     {
         if (!_shown) return;
+        if (!_compAnimating) ResetPageHostComposition();
         FlushPendingLibraryRelease();
         if (!SettingsService.Current.StartMenuMode) GamePresence.Refresh();
         RevealTaskbar();

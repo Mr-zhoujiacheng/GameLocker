@@ -24,6 +24,7 @@ public sealed partial class GameLibraryPage
     private CancellationTokenSource? _oneClickStatusResetCts;
     private GameLibrarySaveSettingsControl? _activeSaveSettingsControl;
     private GameLibraryPerformanceControl? _cachedPerformanceControl;
+    private Panel? _cachedPerformanceHost;
     private GameLibraryPerformanceControl? _activePerformanceControl;
     private string? _resolvedSavePathSummary;
     private StackPanel? _saveRecordsHost;
@@ -881,12 +882,30 @@ public sealed partial class GameLibraryPage
             _activePerformanceControl?.RefreshGameStatus();
     }
 
-    private Control BuildPerformanceCard(StackPanel card, GameLibraryEntry game, GameLibraryProfile profile)
+    private void DetachCachedPerformanceControl()
     {
-        _activePerformanceControl?.SetActive(false);
-        var control = _cachedPerformanceControl ??= new GameLibraryPerformanceControl();
-        if (control.Parent is Panel oldParent && !ReferenceEquals(oldParent, card))
-            oldParent.Children.Remove(control);
+        if (_cachedPerformanceControl is not { } control)
+        {
+            _cachedPerformanceHost = null;
+            return;
+        }
+        if (_cachedPerformanceHost is { } trackedHost)
+        {
+            try { trackedHost.Children.Remove(control); } catch { }
+            _cachedPerformanceHost = null;
+        }
+        if (control.Parent is Panel parent)
+        {
+            try { parent.Children.Remove(control); } catch { }
+        }
+        if (VisualTreeHelper.GetParent(control) is Panel visualParent)
+        {
+            try { visualParent.Children.Remove(control); } catch { }
+        }
+    }
+
+    private void BindPerformanceControl(GameLibraryPerformanceControl control, GameLibraryEntry game)
+    {
         control.Bind(game, () => _heroGameRunning, async (useCustom, customProfile) =>
         {
             if (GameLibraryStore.Update(game.Id, current => current with
@@ -906,9 +925,35 @@ public sealed partial class GameLibraryPage
                 await GameLibrarySessions.SyncRunningGamePerformanceAsync(latest);
             }
         });
+    }
+
+    private Control BuildPerformanceCard(StackPanel card, GameLibraryEntry game, GameLibraryProfile profile)
+    {
+        _activePerformanceControl?.SetActive(false);
+        DetachCachedPerformanceControl();
+        var control = _cachedPerformanceControl ??= new GameLibraryPerformanceControl();
+        BindPerformanceControl(control, game);
+        try
+        {
+            card.Children.Add(control);
+            _cachedPerformanceHost = card;
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write("[卡包] 复用性能控件挂接失败，已重建实例：" + ex.Message);
+            _cachedPerformanceControl = null;
+            _cachedPerformanceHost = null;
+            control = new GameLibraryPerformanceControl();
+            _cachedPerformanceControl = control;
+            BindPerformanceControl(control, game);
+            card.Children.Add(control);
+            _cachedPerformanceHost = card;
+        }
         _activePerformanceControl = control;
-        control.SetActive(CurrentDetailCardId == GameLibraryCardIds.Performance);
-        card.Children.Add(control);
+        if (_deferSummonWork)
+            _pendingDetailSectionActivate = true;
+        else
+            control.SetActive(CurrentDetailCardId == GameLibraryCardIds.Performance);
         return control.PrimaryFocusTarget;
     }
 }

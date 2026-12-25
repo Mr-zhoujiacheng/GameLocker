@@ -417,6 +417,9 @@ public sealed partial class GameLibraryPage
         _heroActionLabel = null;
         _activePerformanceControl?.SetActive(false);
         _activePerformanceControl = null;
+        // 必须在释放 section.View.Content 前将复用性能控件从原父 Panel 摘除，
+        // 否则 WinUI 卸载子树后 control.Parent 变空但原生集合仍持有引用，二次 Add 会抛 COMException(0x800F1000)。
+        DetachCachedPerformanceControl();
         _detailGlow?.SetPageStyle(SettingsService.Current.TileTheme);
         _detailGlow?.Hide();
 
@@ -488,16 +491,23 @@ public sealed partial class GameLibraryPage
                 return;
             if (App.Main is not { IsShown: true } main || !main.IsCurrentPage(this))
                 return;
-            // 每次空闲只预热 1 张未建卡片，避免把后台帧拉长导致操作掉帧。
-            for (var offset = 1; offset < _detailSections.Length; offset++)
+            try
             {
-                var idx = (_detailSection + offset) % _detailSections.Length;
-                if (!_detailSections[idx].IsBuilt)
+                // 每次空闲只预热 1 张未建卡片，避免把后台帧拉长导致操作掉帧。
+                for (var offset = 1; offset < _detailSections.Length; offset++)
                 {
-                    EnsureDetailSectionBuilt(idx);
-                    ScheduleWarmRemainingDetailSections(buildSeq);
-                    return;
+                    var idx = (_detailSection + offset) % _detailSections.Length;
+                    if (!_detailSections[idx].IsBuilt)
+                    {
+                        EnsureDetailSectionBuilt(idx);
+                        ScheduleWarmRemainingDetailSections(buildSeq);
+                        return;
+                    }
                 }
+            }
+            catch (Exception ex)
+            {
+                DebugLog.Write("[卡包] 后台预热卡片异常：" + ex);
             }
         });
     }
@@ -2221,6 +2231,7 @@ public sealed partial class GameLibraryPage
     private void FinalizeClearDetailContent()
     {
         ++_detailBuildSeq;
+        DetachCachedPerformanceControl();
         SetDetailNavExpanded(false, animate: false);
         foreach (var section in _detailSections)
         {

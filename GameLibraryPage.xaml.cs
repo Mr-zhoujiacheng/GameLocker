@@ -119,8 +119,7 @@ public sealed partial class GameLibraryPage : Page
         _game = null;
         _selectedId = null;
         _pendingScrapeAfterSummon = false;
-        if (_cachedPerformanceControl?.Parent is Panel oldPerfParent)
-            oldPerfParent.Children.Remove(_cachedPerformanceControl);
+        DetachCachedPerformanceControl();
         _activePerformanceControl = null;
         ResetSaveViewState();
         ResetTrainerViewState();
@@ -463,6 +462,7 @@ public sealed partial class GameLibraryPage : Page
         DisposeSpotlightPlayer();
         _activeSaveSettingsControl?.CancelPendingOperations();
         _activePerformanceControl?.SetActive(false);
+        DetachCachedPerformanceControl();
         StopDetailRunStateMonitor();
         _statusToastTimer?.Stop();
         _statusToastActive = false;
@@ -484,9 +484,13 @@ public sealed partial class GameLibraryPage : Page
     {
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (App.Main?.IsCurrentPage(this) != true) return;
-            Reload();
-            if (_game?.Id == gameId && _dialog is null && !_saveSettingsOpen && CurrentDetailCardId == GameLibraryCardIds.Overview) RefreshDetailContent();
+            try
+            {
+                if (App.Main?.IsCurrentPage(this) != true) return;
+                Reload();
+                if (_game?.Id == gameId && _dialog is null && !_saveSettingsOpen && CurrentDetailCardId == GameLibraryCardIds.Overview) RefreshDetailContent();
+            }
+            catch (Exception ex) { DebugLog.Write("[卡包] 刷新游玩时长异常：" + ex); }
         });
     }
 

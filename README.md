@@ -4,7 +4,7 @@
 
 **Game Locker** 是专为 Windows 掌机、平板和游戏本打造的一体化启动器与游戏助手。常用游戏、日常应用、小组件、游戏库卡包和实时性能监控都能装进同一个界面里，用手柄就能流畅逛完每一页，手边有触屏或鼠标也一样顺手。
 
-**[下载最新版 Windows 安装包（v4.0.3）](https://github.com/Mr-zhoujiacheng/GameLocker/releases/latest)**
+**[下载最新版 Windows 安装包（v4.0.4）](https://github.com/Mr-zhoujiacheng/GameLocker/releases/latest)**
 
 ![Game Locker 主页，游戏和应用磁贴、天气、电源模式以及底部的抽屉卡片](docs/screenshots/home.png)
 

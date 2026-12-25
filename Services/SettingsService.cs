@@ -87,6 +87,19 @@ public static class SettingsService
                 loaded.SharedProfile = (PowerProfileService.OnAc ? loaded.AcProfile : loaded.BatteryProfile).Copy();
                 changed = true;
             }
+            // 旧版升级用户已有 settings.json，默认视为已完成首次引导，不打断原有配置；
+            // 全新安装（无 settings.json）则在上方 defaults 中保持 OnboardingCompleted = false。
+            if (!document.RootElement.TryGetProperty(nameof(AppSettings.OnboardingCompleted), out _))
+            {
+                loaded.OnboardingCompleted = true;
+                changed = true;
+            }
+            // 「弹出动画」开关已从常规设置移除，默认始终开启。
+            if (!loaded.SummonAnimation)
+            {
+                loaded.SummonAnimation = true;
+                changed = true;
+            }
             DebugLog.Enabled = loaded.DiagnosticLog;
             // 条高按图标推导，旧配置里的 DockHeight 不再使用。
             var beforeIcon = loaded.DockIconSize;

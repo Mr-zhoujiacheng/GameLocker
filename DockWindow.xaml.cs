@@ -149,9 +149,9 @@ public sealed partial class DockWindow : Window
 
 	private DispatcherTimer? _watchTimer;
 
-	private DispatcherTimer? _slideTimer;
-	private long _slideStartMs;
-	private int _slideFromY, _slideToY;
+	private bool _dockCompAnimating;
+	private int _dockCompSeq;
+	private Microsoft.UI.Composition.CompositionScopedBatch? _dockCompBatch;
 
 	private readonly List<(string Target, string Key, FrameworkElement Dot)> _indicators = new();
 
@@ -483,40 +483,112 @@ public sealed partial class DockWindow : Window
 		ApplyMove(x, y, width, height);
 	}
 
-	/// <summary>带轻快滑入/滑出动画的移动，仅用于自动隐藏的收起/呼出。</summary>
+	/// <summary>带轻快滑入/滑出动画的移动，仅用于自动隐藏的收起/呼出。
+	/// 呼出时统一采用单次落位 + DWM GPU 合成线程平移动画，零逐帧 SetWindowPos，桌面与游戏内均流畅。</summary>
 	public void MoveToAnimated(int x, int y, int width, int height)
 	{
-		// 首次显示和尺寸变化先直接落位，只有可见底栏的收起、展开才滑动。
+		// 首次显示和尺寸变化先直接落位，只有可见底栏的收起、展开才动画。
 		if (!_visible || !_autoHide || x != _x || width != _w || height != _h || Math.Abs(y - _y) < 2)
 		{
 			MoveTo(x, y, width, height);
 			return;
 		}
-		if (_slideTimer?.IsEnabled == true && _slideToY == y) return;
-
-		_slideFromY = _y;
-		_slideToY = y;
-		_slideStartMs = Environment.TickCount64;
-
-		_slideTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
-		_slideTimer.Tick -= OnSlideTick;
-		_slideTimer.Tick += OnSlideTick;
-		_slideTimer.Start();
+		var slidingIn = y < _y;
+		if (slidingIn)
+		{
+			MoveTo(x, y, width, height);
+			PlayDockCompositionSlideIn();
+			return;
+		}
+		PlayDockCompositionSlideOut(() =>
+		{
+			StopSlide();
+			ApplyMove(x, y, width, height);
+		});
 	}
 
-	private void OnSlideTick(object? sender, object e)
+	private void PlayDockCompositionSlideIn()
 	{
-		const double duration = 170.0;
-		var t = Math.Min(1.0, (Environment.TickCount64 - _slideStartMs) / duration);
-		var eased = 1 - Math.Pow(1 - t, 3);
-		var y = _slideFromY + (int)Math.Round((_slideToY - _slideFromY) * eased);
-		ApplyMove(_x, y, _w, _h);
-		if (t >= 1.0) StopSlide();
+		StopSlide();
+		try
+		{
+			Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetIsTranslationEnabled(Root, true);
+			var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(Root);
+			var compositor = visual.Compositor;
+			var easeOut = compositor.CreateCubicBezierEasingFunction(
+				new System.Numerics.Vector2(0.16f, 1.0f),
+				new System.Numerics.Vector2(0.30f, 1.0f));
+			visual.StopAnimation("Translation");
+			visual.StopAnimation("Opacity");
+			var slide = compositor.CreateVector3KeyFrameAnimation();
+			slide.Duration = TimeSpan.FromMilliseconds(140);
+			slide.InsertKeyFrame(0f, new System.Numerics.Vector3(0f, 24f, 0f));
+			slide.InsertKeyFrame(1f, System.Numerics.Vector3.Zero, easeOut);
+			var fade = compositor.CreateScalarKeyFrameAnimation();
+			fade.Duration = TimeSpan.FromMilliseconds(110);
+			fade.InsertKeyFrame(0f, 0.25f);
+			fade.InsertKeyFrame(1f, 1f, easeOut);
+			visual.StartAnimation("Translation", slide);
+			visual.StartAnimation("Opacity", fade);
+			_dockCompAnimating = true;
+		}
+		catch { }
+	}
+
+	private void PlayDockCompositionSlideOut(Action done)
+	{
+		StopSlide();
+		var seq = ++_dockCompSeq;
+		try
+		{
+			Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetIsTranslationEnabled(Root, true);
+			var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(Root);
+			var compositor = visual.Compositor;
+			var easeIn = compositor.CreateCubicBezierEasingFunction(
+				new System.Numerics.Vector2(0.40f, 0.0f),
+				new System.Numerics.Vector2(1.0f, 1.0f));
+			var slide = compositor.CreateVector3KeyFrameAnimation();
+			slide.Duration = TimeSpan.FromMilliseconds(115);
+			slide.InsertKeyFrame(0f, System.Numerics.Vector3.Zero);
+			slide.InsertKeyFrame(1f, new System.Numerics.Vector3(0f, 24f, 0f), easeIn);
+			var fade = compositor.CreateScalarKeyFrameAnimation();
+			fade.Duration = TimeSpan.FromMilliseconds(105);
+			fade.InsertKeyFrame(0f, 1f);
+			fade.InsertKeyFrame(1f, 0f, easeIn);
+
+			var batch = compositor.CreateScopedBatch(Microsoft.UI.Composition.CompositionBatchTypes.Animation);
+			visual.StartAnimation("Translation", slide);
+			visual.StartAnimation("Opacity", fade);
+			batch.End();
+			_dockCompBatch = batch;
+			_dockCompAnimating = true;
+			batch.Completed += (_, _) => _dispatcher?.TryEnqueue(() =>
+			{
+				if (seq != _dockCompSeq) return;
+				done();
+			});
+		}
+		catch
+		{
+			done();
+		}
 	}
 
 	private void StopSlide()
 	{
-		_slideTimer?.Stop();
+		++_dockCompSeq;
+		_dockCompBatch = null;
+		if (!_dockCompAnimating) return;
+		_dockCompAnimating = false;
+		try
+		{
+			var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(Root);
+			visual.StopAnimation("Translation");
+			visual.StopAnimation("Opacity");
+			visual.Properties.InsertVector3("Translation", System.Numerics.Vector3.Zero);
+			visual.Opacity = 1f;
+		}
+		catch { }
 	}
 
 	private void ApplyMove(int x, int y, int width, int height)

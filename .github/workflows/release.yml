@@ -9,7 +9,7 @@ on:
       release_tag:
         description: Release tag to publish
         required: true
-        default: v4.0.6
+        default: v4.0.7
         type: string
 
 permissions:

@@ -210,6 +210,8 @@ internal static class GameThemeVisuals
             typography.Theme = theme;
         }
         if (content is not Panel root) return;
+        // 首次引导页采用无边框通透玻璃样式，不叠加主题外框描边，也不覆盖其圆角布局。
+        if (page is OnboardingPage) return;
         foreach (var layer in root.Children.OfType<Canvas>())
             if (layer.Tag is WeakReference<SelectionGlow> reference && reference.TryGetTarget(out var glow))
                 glow.SetPageStyle(theme);

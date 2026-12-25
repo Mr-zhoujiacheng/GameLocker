@@ -114,7 +114,31 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
+
+                <!-- 首次使用引导（首位入口） -->
+                <Button x:Name="OnboardingRow" Style="{StaticResource SettingRowStyle}" Click="OnOnboardingRowClick" Background="{StaticResource LauncherPageCard}">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Border Width="3" Height="40" Background="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center"/>
+                        <Border Grid.Column="1" Width="34" Height="34" Background="{StaticResource LauncherPageAccentTint}"
+                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE897;" FontSize="16"/>
+                        </Border>
+                        <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Text="首次使用引导" FontSize="15" FontWeight="SemiBold"/>
+                            <TextBlock Text="重新打开交互式引导，调整储存功能、停靠位置与主题" FontSize="11.5"
+                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                        <FontIcon Grid.Column="3" Glyph="&#xE76C;" FontSize="12" Opacity="0.55" VerticalAlignment="Center"/>
+                    </Grid>
+                </Button>
 
                 <!-- 自启动 -->
                 <Button x:Name="AutoStartRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick" Background="{StaticResource LauncherPageCard}">
@@ -191,32 +215,6 @@
                                       IsHitTestVisible="False" VerticalAlignment="Center"
                                       OnContent="" OffContent=""
                                       Toggled="OnXboxBigScreenChanged"/>
-                    </Grid>
-                </Button>
-
-                <!-- 弹出动画 -->
-                <Button x:Name="AnimationRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick" Background="{StaticResource LauncherPageCard}">
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Border Width="3" Height="40" Background="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center"/>
-                        <Border Grid.Column="1" Width="34" Height="34" Background="{StaticResource LauncherPageAccentTint}"
-                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE768;" FontSize="16"/>
-                        </Border>
-                        <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="弹出动画" FontSize="15" FontWeight="SemiBold"/>
-                            <TextBlock Text="呼出/隐藏时窗口滑入滑出过渡效果" FontSize="11.5"
-                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
-                        </StackPanel>
-                        <ToggleSwitch x:Name="AnimationToggle" Grid.Column="3" Style="{StaticResource CleanToggleStyle}"
-                                      IsHitTestVisible="False" VerticalAlignment="Center"
-                                      OnContent="" OffContent=""
-                                      Toggled="OnToggleChanged"/>
                     </Grid>
                 </Button>
 

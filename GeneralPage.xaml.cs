@@ -37,7 +37,6 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
         HideAfterLaunchToggle.IsOn = s.HideAfterLaunch;
         XboxBigScreenToggle.IsOn = s.XboxBigScreenMode;
         UpdateXboxBigScreenHint();
-        AnimationToggle.IsOn = s.SummonAnimation;
         UiSoundToggle.IsOn = s.UiSoundEnabled;
         EdgeGestureToggle.IsOn = s.EdgeGestureSummon;
         UpdateEdgeGestureHint();
@@ -50,7 +49,6 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
             (AutoStartRow, AutoStartToggle),
             (HideAfterLaunchRow, HideAfterLaunchToggle),
             (XboxBigScreenRow, XboxBigScreenToggle),
-            (AnimationRow, AnimationToggle),
             (UiSoundRow, UiSoundToggle),
             (EdgeGestureRow, EdgeGestureToggle),
             (TabletModeRow, TabletModeToggle),
@@ -90,15 +88,23 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
             : new GridLength(0);
         SwitchGrid.VerticalAlignment = two ? VerticalAlignment.Center : VerticalAlignment.Top;
 
-        for (var i = 0; i < _switchRows.Length; i++)
+        // 首次使用引导排在首位，与 7 个开关卡组成对称 4×2 网格（窄窗口单列顺排）
+        Button[] topCards =
+        [
+            OnboardingRow,
+            AutoStartRow, HideAfterLaunchRow, XboxBigScreenRow,
+            UiSoundRow, EdgeGestureRow, TabletModeRow, StartMenuRow
+        ];
+
+        for (var i = 0; i < topCards.Length; i++)
         {
-            var card = _switchRows[i].row;
+            var card = topCards[i];
             Grid.SetRow(card, two ? i / 2 : i);
             Grid.SetColumn(card, two ? i % 2 : 0);
             Grid.SetColumnSpan(card, 1);
         }
 
-        var baseRow = two ? (_switchRows.Length + 1) / 2 : _switchRows.Length;
+        var baseRow = two ? (topCards.Length + 1) / 2 : topCards.Length;
         Grid.SetRow(DockSideCard, baseRow);
         Grid.SetColumn(DockSideCard, 0);
         Grid.SetColumnSpan(DockSideCard, 2);
@@ -109,9 +115,9 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
     {
         var list = new List<Control>
         {
+            OnboardingRow,
             AutoStartRow, HideAfterLaunchRow, XboxBigScreenRow,
-            AnimationRow, UiSoundRow,
-            EdgeGestureRow, TabletModeRow, StartMenuRow
+            UiSoundRow, EdgeGestureRow, TabletModeRow, StartMenuRow
         };
         if (!StartMenuToggle.IsOn) list.AddRange([LeftDockBtn, CenterDockBtn, RightDockBtn]);
         _controls = list.ToArray();
@@ -251,6 +257,11 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
     private void ActivateCurrent()
     {
         if (_controls[_index] is not Button btn) return;
+        if (ReferenceEquals(btn, OnboardingRow))
+        {
+            OnOnboardingRowClick(btn, new RoutedEventArgs());
+            return;
+        }
         foreach (var (side, optionBtn, _) in _dockOptions)
         {
             if (ReferenceEquals(optionBtn, btn))
@@ -348,6 +359,16 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
             EnsureVisible(btn);
             break;
         }
+    }
+
+    /// <summary>重新打开首次使用引导向导</summary>
+    private void OnOnboardingRowClick(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        _index = Math.Max(0, Array.IndexOf(_controls, OnboardingRow));
+        UpdateCursor(OnboardingRow);
+        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
+        App.Main?.OpenOnboarding(isFirstRun: false);
     }
 
     /// <summary>触屏/鼠标点击开关行卡片：先选中再切换（与手柄 A 一致）</summary>
@@ -508,7 +529,7 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
             s.AutoStart = AutoStartToggle.IsOn;
             s.HideAfterLaunch = HideAfterLaunchToggle.IsOn;
             s.XboxBigScreenMode = XboxBigScreenToggle.IsOn;
-            s.SummonAnimation = AnimationToggle.IsOn;
+            s.SummonAnimation = true;
             s.StartMenuMode = StartMenuToggle.IsOn;
             s.SidebarSide = StartMenuToggle.IsOn ? DockSide.Center : _selectedDockSide;
         });

@@ -11,6 +11,7 @@ public partial class App : Application
 
     private TrayHotkeyService? _tray;
     private Window? _fseHomeWindow;
+    private Window? _onboardingPreview;
     private Mutex? _instanceMutex;
     private readonly CancellationTokenSource _startupCancellation = new();
     private Task _startupWork = Task.CompletedTask;
@@ -189,6 +190,16 @@ public partial class App : Application
             preview.Content = CreateLauncherPreviewFrame(preview);
             if (preview.Content is Frame frame) frame.Navigate(typeof(AboutPage));
             preview.Activate();
+            return;
+        }
+
+        // 仅显示首次安装引导（--onboarding-preview）：不启动托盘常驻，便于直接预览与调试引导动效。
+        if (Array.IndexOf(argv, "--onboarding-preview") >= 0)
+        {
+            var onboarding = new OnboardingWindow(isFirstRun: true, previewStandalone: true);
+            _onboardingPreview = onboarding;
+            onboarding.Closed += (_, _) => _onboardingPreview = null;
+            onboarding.Activate();
             return;
         }
 
@@ -396,6 +407,8 @@ public partial class App : Application
 
         if (startupHome != null)
             main.CompleteXboxStartup(startupHome);
+        else if (!fromAutoStart && !launchXboxBigScreen && !settings.OnboardingCompleted)
+            main.DispatcherQueue.TryEnqueue(() => main.OpenOnboarding(isFirstRun: true));
 
         var token = _startupCancellation.Token;
         _startupWork = Task.Run(() => InitializeBackground(token));

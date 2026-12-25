@@ -250,30 +250,36 @@ public sealed partial class GameLibraryPage : Page
         if (!_deferSummonWork) return;
         _deferSummonWork = false;
         if (!IsLoaded || _dialog is not null) return;
-        if (_pendingRunStateMonitorGame is { } monitorGame)
+        var lookupVersion = _summonLookup;
+        // 让出 1 帧给 GPU 入场动画收尾与亚克力恢复，再启动硬件探测与卡片预热，避免落地瞬间卡顿。
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            _pendingRunStateMonitorGame = null;
-            if (_game?.Id == monitorGame.Id) StartDetailRunStateMonitor(monitorGame);
-        }
-        if (_pendingDetailSectionActivate)
-        {
-            if (_game is not null) ActivateCurrentDetailSection();
-            else _pendingDetailSectionActivate = false;
-        }
-        if (_pendingScrapeAfterSummon)
-        {
-            _pendingScrapeAfterSummon = false;
-            GameLibraryScraper.Enqueue(_games, () => DispatcherQueue.TryEnqueue(OnScrapeUpdated));
-        }
-        if (_deferredBackgroundLookup is { } pending && _game is null && pending.Version == _summonLookup)
-        {
-            _deferredBackgroundLookup = null;
-            _ = FindBackgroundGameAsync(_games.ToArray(), pending.Source, pending.Version);
-        }
-        if (_game is null && _spotlightGame is { } target)
-            UpdateSpotlight(target, scheduleVideo: true);
-        else if (_game is not null)
-            ScheduleWarmRemainingDetailSections(_detailBuildSeq);
+            if (!IsLoaded || _dialog is not null || _deferSummonWork || lookupVersion != _summonLookup) return;
+            if (_pendingRunStateMonitorGame is { } monitorGame)
+            {
+                _pendingRunStateMonitorGame = null;
+                if (_game?.Id == monitorGame.Id) StartDetailRunStateMonitor(monitorGame);
+            }
+            if (_pendingDetailSectionActivate)
+            {
+                if (_game is not null) ActivateCurrentDetailSection();
+                else _pendingDetailSectionActivate = false;
+            }
+            if (_pendingScrapeAfterSummon)
+            {
+                _pendingScrapeAfterSummon = false;
+                GameLibraryScraper.Enqueue(_games, () => DispatcherQueue.TryEnqueue(OnScrapeUpdated));
+            }
+            if (_deferredBackgroundLookup is { } pending && _game is null && pending.Version == _summonLookup)
+            {
+                _deferredBackgroundLookup = null;
+                _ = FindBackgroundGameAsync(_games.ToArray(), pending.Source, pending.Version);
+            }
+            if (_game is null && _spotlightGame is { } target)
+                UpdateSpotlight(target, scheduleVideo: true);
+            else if (_game is not null)
+                ScheduleWarmRemainingDetailSections(_detailBuildSeq);
+        });
     }
 
     private bool TryOpenRunningGameForSummon(

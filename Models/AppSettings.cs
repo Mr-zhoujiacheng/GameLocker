@@ -327,6 +327,9 @@ public class AppSettings
     /// <summary>用户已完整看过的首页通用手柄帮助版本。</summary>
     public int HomeGamepadHelpVersion { get; set; }
 
+    /// <summary>是否已完成首次安装引导向导（新安装默认为 false，完成后置为 true）</summary>
+    public bool OnboardingCompleted { get; set; }
+
     /// <summary>顶栏显示电池图标</summary>
     public bool ShowBattery { get; set; } = true;
 

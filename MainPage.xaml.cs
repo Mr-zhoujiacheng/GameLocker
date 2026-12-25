@@ -244,16 +244,6 @@ public sealed partial class MainPage : Page
         var version = ++_backgroundVersion;
         if (!background)
         {
-            if (_imagesReleased)
-            {
-                _imagesReleased = false;
-                if (_layoutPendingWhileHidden)
-                    LayoutTiles();
-                else
-                    foreach (var restore in _restoreTileImages) restore();
-                _restoreTileImages.Clear();
-                _layoutPendingWhileHidden = false;
-            }
             if (!_moving)
             {
                 var now = DateTime.Now;
@@ -263,8 +253,18 @@ public sealed partial class MainPage : Page
             if (deferWork)
             {
                 _summonWorkDeferred = true;
+                if (_imagesReleased)
+                {
+                    // 避免在呼出首帧 Activate 之前同步重解码整页磁贴图片导致掉帧，推后一帧按正常优先级恢复。
+                    DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+                    {
+                        if (version != _backgroundVersion || !_imagesReleased) return;
+                        RestoreReleasedTileImages();
+                    });
+                }
                 return;
             }
+            RestoreReleasedTileImages();
             _summonWorkDeferred = false;
             ResumeForegroundActivities();
             return;
@@ -272,8 +272,8 @@ public sealed partial class MainPage : Page
 
         _summonWorkDeferred = false;
         PausePageWork();
-        // 快速切换时保留图片；持续隐藏后再释放，避开收起动画。
-        await Task.Delay(TimeSpan.FromSeconds(10));
+        // 保留磁贴位图缓存 5 分钟，日常游玩/切窗再次呼出主页零重解码卡顿；长时间闲置隐藏后再释放内存。
+        await Task.Delay(TimeSpan.FromMinutes(5));
         if (version != _backgroundVersion || _pageWorkActive || _summonWorkDeferred || _imagesReleased) return;
         ReleaseTileImages(TileHost);
         ReleaseTileImages(DrawerInnerCanvas);
@@ -282,16 +282,35 @@ public sealed partial class MainPage : Page
         _imagesReleased = true;
     }
 
+    private void RestoreReleasedTileImages()
+    {
+        if (!_imagesReleased) return;
+        _imagesReleased = false;
+        if (_layoutPendingWhileHidden)
+            LayoutTiles();
+        else
+            foreach (var restore in _restoreTileImages) restore();
+        _restoreTileImages.Clear();
+        _layoutPendingWhileHidden = false;
+    }
+
     internal void CompleteSummonWork()
     {
         if (!_summonWorkDeferred) return;
         _summonWorkDeferred = false;
-        ResumeForegroundActivities();
-        if (_layoutGrid is null || Math.Abs(ActualWidth - _lastFocusedWidth) > 0.5)
+        var version = _backgroundVersion;
+        // 让出 1 帧给 GPU 入场动画收尾与亚克力恢复，再启动系统小组件/硬件/轮播刷新，杜绝落定瞬间微卡顿。
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            _lastFocusedWidth = ActualWidth;
-            QueueResizeLayout();
-        }
+            if (version != _backgroundVersion || _summonWorkDeferred) return;
+            RestoreReleasedTileImages();
+            ResumeForegroundActivities();
+            if (_layoutGrid is null || Math.Abs(ActualWidth - _lastFocusedWidth) > 0.5)
+            {
+                _lastFocusedWidth = ActualWidth;
+                QueueResizeLayout();
+            }
+        });
     }
 
     private void ResumeForegroundActivities()

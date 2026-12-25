@@ -7,12 +7,12 @@ namespace GameLocker.Services;
 /// 统一的前台焦点抢占服务（呼出软件本体 / 游戏卡包专用）。
 /// 在无法暂停的联网游戏、反作弊游戏、全屏/无边框窗口游戏中，仅靠 Activate + 单次 SetForegroundWindow
 /// 很容易被 Windows 前台锁（ForegroundLockTimeout）或反作弊/UIPI 拦截。
-/// 这里按副作用从低到高分层升级，只要窗口成为前台立即停止：
+/// 这里按延迟与副作用从低到高分层升级，只要窗口成为前台立即停止：
 /// 1) 保证窗口可见、非最小化并维持 TOPMOST，先直调 SetForegroundWindow；
-/// 2) 正确方向挂接当前线程到前台线程输入队列（带 IsHungAppWindow 保护，不拖死 UI）；
+/// 2) 非阻塞 SwitchToThisWindow(fAltTab: true) + 重申 TOPMOST / SetForegroundWindow（游戏内最常 <1ms 直接命中，避免被高负载游戏线程拖慢）；
 /// 3) 发送带扩展键与内部注入标记的 Alt（VK_MENU）解锁系统前台锁，再切前台并安全抬起（未切走时补 0xFC 防止游戏误开菜单栏）；
-/// 4) 若存在已运行的提权助手（监控 / Claw / 功耗），跨 UIPI 协助将父进程窗口切到前台；
-/// 5) SwitchToThisWindow + 重申 TOPMOST / SetForegroundWindow 兜底。
+/// 4) 仅当以上快速路径均未命中时，再安全挂接当前线程到前台线程输入队列（带 IsHungAppWindow 保护）；
+/// 5) 若存在已运行的提权助手（监控 / Claw / 功耗）且允许跨 UIPI 协助，最后交由助手切前台。
 /// </summary>
 [SupportedOSPlatform("windows")]
 internal static class WindowFocusService
@@ -73,24 +73,25 @@ internal static class WindowFocusService
         ActivateNative(hwnd);
         if (IsWindowForeground(hwnd)) return new(true, "direct");
 
-        // 阶段 2：将当前线程安全挂接到前台线程输入队列借用前台权（跳过卡死窗口，避免拖死 UI）
-        if (TryAttachAndActivate(hwnd)) return new(true, "attach");
-
-        // 阶段 3：用带 InjectMarker 的扩展 Alt 键解锁 Windows 200 秒前台锁
-        if (TryAltUnlockAndActivate(hwnd)) return new(true, "alt-unlock");
-
-        // 阶段 4：主进程未提权且前台为管理员权限游戏时，交由已运行的提权助手跨 UIPI 切前台
-        if (allowElevatedAssist && ElevatedFocusAssist.TryAssistForeground(hwnd))
-        {
-            ActivateNative(hwnd);
-            if (IsWindowForeground(hwnd)) return new(true, "elevated-assist");
-        }
-
-        // 阶段 5：SwitchToThisWindow + 重申 TOPMOST 兜底
+        // 阶段 2：优先尝试非阻塞 SwitchToThisWindow + 重申 TOPMOST（游戏内通常 <1ms 命中，
+        // 避免先走 AttachThreadInput 或提权助手 IPC 等待导致呼出首帧卡顿 140ms+）
         SwitchToThisWindow(hwnd, fAltTab: true);
         SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
         ActivateNative(hwnd);
         if (IsWindowForeground(hwnd)) return new(true, "switch");
+
+        // 阶段 3：用带 InjectMarker 的扩展 Alt 键解锁 Windows 200 秒前台锁
+        if (TryAltUnlockAndActivate(hwnd)) return new(true, "alt-unlock");
+
+        // 阶段 4：将当前线程安全挂接到前台线程输入队列借用前台权（跳过卡死窗口，避免拖死 UI）
+        if (TryAttachAndActivate(hwnd)) return new(true, "attach");
+
+        // 阶段 5：主进程未提权且前台为管理员权限游戏时，交由已运行的提权助手跨 UIPI 切前台
+        if (allowElevatedAssist && ElevatedFocusAssist.TryAssistForeground(hwnd, timeoutMs: aggressive ? 60 : 30))
+        {
+            ActivateNative(hwnd);
+            if (IsWindowForeground(hwnd)) return new(true, "elevated-assist");
+        }
 
         if (aggressive)
         {
@@ -117,12 +118,12 @@ internal static class WindowFocusService
         SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
 
         if (SetForegroundWindow(hwnd) && IsWindowForeground(hwnd)) return true;
-        if (TryAttachAndActivate(hwnd, grantPid: parentPid)) return true;
-        if (TryAltUnlockAndActivate(hwnd, grantPid: parentPid)) return true;
-
         SwitchToThisWindow(hwnd, fAltTab: true);
         SetForegroundWindow(hwnd);
         if (IsWindowForeground(hwnd)) return true;
+        if (TryAltUnlockAndActivate(hwnd, grantPid: parentPid)) return true;
+        if (TryAttachAndActivate(hwnd, grantPid: parentPid)) return true;
+
         Thread.Sleep(8);
         return IsWindowForeground(hwnd);
     }

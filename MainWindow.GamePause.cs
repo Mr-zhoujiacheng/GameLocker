@@ -15,7 +15,11 @@ public sealed partial class MainWindow
     private nint _summonSourceWindow;
     private long _summonFocusProtectUntil;
     private int _summonReclaimCount;
+    private Guid? _summonKnownGameId;
+    private bool _summonInGame;
     private const long SummonFocusProtectMs = 800;
+
+    partial void SyncSummonInGameState(nint source, bool openingLibrary, bool detectedInGame);
     private const int MaxSummonReclaims = 3;
 
     private enum SummonPage { Current, Launcher, Library }
@@ -109,6 +113,7 @@ public sealed partial class MainWindow
             ? preferredSource
             : currentForeground;
         LaunchService.PauseTarget? target = null;
+        Guid? knownGameId = null;
         nint onlineWindow = 0;
         var onlinePid = 0;
         // 重开卡包、切换页面或切回来时复用同一次暂停，不先恢复再挂起。
@@ -116,6 +121,7 @@ public sealed partial class MainWindow
         {
             try { target = GameLibrarySessions.FindPauseTarget(source); }
             catch (Exception ex) { DebugLog.Write("[自动暂停] 识别游戏失败：" + ex.Message); }
+            knownGameId = target?.GameId;
             if (target is { IsOnline: true } online)
             {
                 // 联网/反作弊游戏不挂起进程，保持运行并聚焦到面板，避免断线或触发风控。
@@ -130,7 +136,22 @@ public sealed partial class MainWindow
             }
         }
 
-        if (openingLibrary && !PrepareGameLibraryForSummon(source)) return false;
+        var detectedInGame = target is not null
+            || onlineWindow != 0
+            || ForegroundWatcherService.AutomaticPause is not null;
+        _summonInGame = detectedInGame;
+        SyncSummonInGameState(source, openingLibrary: false, detectedInGame);
+        _summonKnownGameId = knownGameId;
+        try
+        {
+            if (openingLibrary && !PrepareGameLibraryForSummon(source)) return false;
+        }
+        finally
+        {
+            _summonKnownGameId = null;
+        }
+        if (openingLibrary)
+            SyncSummonInGameState(source, openingLibrary: true, _summonInGame);
         if (page == SummonPage.Launcher && _inGameLibrary) ShowMainPage();
 
         ++_summonVersion;

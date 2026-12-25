@@ -1470,13 +1470,19 @@ public sealed partial class MainWindow : Window
     private bool _animating;
     /// <summary>动画是否已拿到第一帧（首帧只对齐起点并开始计时，不直接推进位置）</summary>
     private bool _animFrameAligned;
+    private bool _useCompositionSummon;
+    private bool _compAnimating;
+    private int _compAnimSeq;
+    private CompositionScopedBatch? _compAnimBatch;
     private IntPtr _hwnd;
 
     // 当前窗口移动动画状态（CompositionTarget.Rendering 每帧推进 + 定时器兜底）
     private const int SummonInMs = 240;
     private const int SummonOutMs = 200;
+    private const int InGameCompSummonMs = 150;
     private EventHandler<object>? _renderHandler;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _animTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _compFallbackTimer;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _focusRetryTimer;
     private bool _summonOnScreenFocusTried;
     private long _animLastRenderTicks; // 渲染帧最近一次推进的 Stopwatch 时间戳
@@ -1517,12 +1523,78 @@ public sealed partial class MainWindow : Window
     private bool CanAnimateSummon => SettingsService.Current.SummonAnimation
         && (!_inGameLibrary || new Windows.UI.ViewManagement.UISettings().AnimationsEnabled);
 
-    /// <summary>显示窗口前先摆到滑入起点；打断卡包滑出时，从窗口当前位置滑回。</summary>
+    private bool IsInGameCardSummon => _inGameLibrary && (
+        _summonInGame
+        || GamePresence.InGame
+        || _pauseTarget is not null
+        || _onlineGameWindow != 0
+        || ForegroundWatcherService.AutomaticPause is not null);
+
+    partial void SyncSummonInGameState(nint source, bool openingLibrary, bool detectedInGame)
+    {
+        _summonInGame = detectedInGame
+            || GamePresence.InGame
+            || IsSourceGameWindow(source)
+            || (openingLibrary && GameLibraryFrame.Content is GameLibraryPage { IsShowingRunningGame: true });
+    }
+
+    private bool IsSourceGameWindow(nint hwnd)
+    {
+        if (hwnd == 0 || hwnd == _hwnd || IsXboxHomeSummonSource(hwnd)) return false;
+        try
+        {
+            _ = GetWindowThreadProcessId(hwnd, out var pid);
+            if (pid <= 4 || pid == Environment.ProcessId) return false;
+            return GameWindowDetector.IsGameForSystemBars(hwnd, pid)
+                || GameWindowDetector.IsFullscreenGame(hwnd, pid);
+        }
+        catch { return false; }
+    }
+
+    private System.Numerics.Vector3 InGameSlideOffset()
+    {
+        if (_fullscreen || EffectiveSidebarSide == DockSide.Center)
+            return new System.Numerics.Vector3(0f, -24f, 0f);
+        return EffectiveSidebarSide == DockSide.Right
+            ? new System.Numerics.Vector3(32f, 0f, 0f)
+            : new System.Numerics.Vector3(-32f, 0f, 0f);
+    }
+
+    private void StagePageHostForCompositionSummon()
+    {
+        try
+        {
+            Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetIsTranslationEnabled(PageHost, true);
+            var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(PageHost);
+            visual.StopAnimation("Translation");
+            visual.StopAnimation("Opacity");
+            visual.Properties.InsertVector3("Translation", InGameSlideOffset());
+            visual.Opacity = 0.25f;
+        }
+        catch { }
+    }
+
+    private void ResetPageHostComposition()
+    {
+        try
+        {
+            var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(PageHost);
+            visual.StopAnimation("Translation");
+            visual.StopAnimation("Opacity");
+            visual.Properties.InsertVector3("Translation", System.Numerics.Vector3.Zero);
+            visual.Opacity = 1f;
+        }
+        catch { }
+    }
+
+    /// <summary>显示窗口前先摆到滑入起点；打断卡包滑出时，从窗口当前位置滑回。
+    /// 游戏内呼出卡包改用单次落位 + GPU 合成线程平移动画，避免在满载 3D 游戏上方连续调用 30 次 SetWindowPos 引发掉帧。</summary>
     private void PrepareSummon(Windows.Graphics.PointInt32? resumeFrom)
     {
         StopMoveAnimation();
         var size = AppWindow.Size;
         _summonTarget = _homePos;
+        _useCompositionSummon = false;
         if (!CanAnimateSummon)
         {
             MoveWindowTo(_summonTarget);
@@ -1531,6 +1603,15 @@ public sealed partial class MainWindow : Window
         }
         // 动画期间也保持软件置顶，避免下沿与任务栏交换层级。
         SetAlwaysOnTop(true);
+        if (IsInGameCardSummon)
+        {
+            _useCompositionSummon = true;
+            _summonStart = _summonTarget;
+            MoveWindowTo(_summonTarget);
+            StagePageHostForCompositionSummon();
+            _summonPending = true;
+            return;
+        }
         _summonStart = resumeFrom ?? OffscreenPos(_summonTarget, size);
         MoveWindowTo(_summonStart);
         _summonPending = true;
@@ -1648,6 +1729,74 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>游戏内卡包专用：在 DWM 独立 GPU 合成线程上执行轻微滑入+淡入，全程 0 次额外 SetWindowPos 与 UI 线程帧循环。</summary>
+    private void AnimateInGameCompositionSummon(Action done)
+    {
+        StopMoveAnimation();
+        _animating = true;
+        _compAnimating = true;
+        var seq = ++_compAnimSeq;
+        _acrylic?.SetSuspendedForAnimation(true);
+        try
+        {
+            Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetIsTranslationEnabled(PageHost, true);
+            var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(PageHost);
+            var compositor = visual.Compositor;
+            var easeOut = compositor.CreateCubicBezierEasingFunction(
+                new System.Numerics.Vector2(0.16f, 1.0f),
+                new System.Numerics.Vector2(0.30f, 1.0f));
+
+            var slide = compositor.CreateVector3KeyFrameAnimation();
+            slide.Duration = TimeSpan.FromMilliseconds(InGameCompSummonMs);
+            slide.InsertKeyFrame(0f, InGameSlideOffset());
+            slide.InsertKeyFrame(1f, System.Numerics.Vector3.Zero, easeOut);
+
+            var fade = compositor.CreateScalarKeyFrameAnimation();
+            fade.Duration = TimeSpan.FromMilliseconds(120);
+            fade.InsertKeyFrame(0f, 0.25f);
+            fade.InsertKeyFrame(1f, 1f, easeOut);
+
+            var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+            visual.StartAnimation("Translation", slide);
+            visual.StartAnimation("Opacity", fade);
+            batch.End();
+            _compAnimBatch = batch;
+            batch.Completed += (_, _) => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_exiting || seq != _compAnimSeq) return;
+                CompleteCompositionSummon(done);
+            });
+
+            _compFallbackTimer ??= DispatcherQueue.CreateTimer();
+            _compFallbackTimer.Stop();
+            _compFallbackTimer.IsRepeating = false;
+            _compFallbackTimer.Interval = TimeSpan.FromMilliseconds(InGameCompSummonMs + 70);
+            _compFallbackTimer.Tick -= OnCompFallbackTick;
+            _animDone = done;
+            _compFallbackTimer.Tick += OnCompFallbackTick;
+            _compFallbackTimer.Start();
+        }
+        catch
+        {
+            CompleteCompositionSummon(done);
+        }
+    }
+
+    private void OnCompFallbackTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        sender.Stop();
+        if (!_compAnimating) return;
+        var done = _animDone;
+        CompleteCompositionSummon(done);
+    }
+
+    private void CompleteCompositionSummon(Action? done)
+    {
+        if (!_compAnimating) return;
+        StopMoveAnimation();
+        done?.Invoke();
+    }
+
     private void StopMoveAnimation()
     {
         if (_renderHandler != null)
@@ -1659,6 +1808,18 @@ public sealed partial class MainWindow : Window
         {
             _animTimer.Stop();
             _animTimer.Tick -= OnAnimTimerTick;
+        }
+        if (_compFallbackTimer != null)
+        {
+            _compFallbackTimer.Stop();
+            _compFallbackTimer.Tick -= OnCompFallbackTick;
+        }
+        ++_compAnimSeq;
+        _compAnimBatch = null;
+        if (_compAnimating)
+        {
+            _compAnimating = false;
+            ResetPageHostComposition();
         }
         _animSw = null;
         _animDone = null;
@@ -1751,6 +1912,8 @@ public sealed partial class MainWindow : Window
         }
         // 回前台：先退出效率模式，避免滑入动画与手柄响应被系统降频
         PowerModeService.SetEfficiencyMode(false);
+        // 在 3D 游戏上方打开卡包时暂停实时亚克力高斯模糊，改用同色纯底以消除与游戏抢占 GPU；回到桌面自动恢复磨砂质感。
+        _acrylic?.SetSuspendedForGame(IsInGameCardSummon);
         _shown = true;
         if (!_inGameLibrary && LauncherFrame.Content is null) LauncherFrame.Navigate(typeof(MainPage));
         var deferWork = CanAnimateSummon;
@@ -1778,7 +1941,10 @@ public sealed partial class MainWindow : Window
         {
             _summonPending = false;
             // 滑入结束再抢一次前台：Activate 是在窗口还在屏外时调的，系统有时因此不给键盘焦点
-            AnimateMove(_summonStart, _summonTarget, SummonInMs, easeOut: true, OnSummonDone);
+            if (_useCompositionSummon)
+                AnimateInGameCompositionSummon(OnSummonDone);
+            else
+                AnimateMove(_summonStart, _summonTarget, SummonInMs, easeOut: true, OnSummonDone);
         }
         else
         {
@@ -2061,7 +2227,8 @@ public sealed partial class MainWindow : Window
     private void BringToForeground(bool aggressive = false)
     {
         if (_hwnd == IntPtr.Zero) return;
-        var result = WindowFocusService.ForceForeground(_hwnd, aggressive);
+        // 动画进行中禁用跨进程提权等待，避免 30-60ms IPC 阻塞掉帧；落地后由 OnSummonDone(aggressive: true) 兜底。
+        var result = WindowFocusService.ForceForeground(_hwnd, aggressive, allowElevatedAssist: aggressive && !_animating);
         if (!result.Focused || result.Stage is not ("already" or "direct"))
             DebugLog.Write($"[焦点] BringToForeground focused={result.Focused} stage={result.Stage} aggressive={aggressive}");
         RefreshRevealedTaskbar();
@@ -2196,6 +2363,7 @@ public sealed partial class MainWindow : Window
         _focusRetryTimer?.Stop();
         (Root.Content as GameLibrarySettingsPage)?.CancelPauseDialog();
         SetGamepadRouting(false);
+        var wasInGameCard = IsInGameCardSummon;
         ReturnPanelInput();
         DockGamepad.ClearFocusMode();
         _gameSwipeSource = IntPtr.Zero;
@@ -2204,7 +2372,8 @@ public sealed partial class MainWindow : Window
         var wasAnimating = _animating;
         StopMoveAnimation();
         (Root.Content as MainPage)?.SetBackground(true);
-        if (!animate || !CanAnimateSummon || (wasAnimating && !_inGameLibrary))
+        // 游戏内收起卡包直接干脆隐藏，避免在 3D 游戏上方连续调用 20 次 SetWindowPos 抢帧与拖慢回游戏速度。
+        if (!animate || !CanAnimateSummon || wasInGameCard || (wasAnimating && !_inGameLibrary))
         {
             CompleteHideToTray();
             return;
@@ -2221,6 +2390,10 @@ public sealed partial class MainWindow : Window
 
     private void CompleteHideToTray()
     {
+        _summonInGame = false;
+        _useCompositionSummon = false;
+        ResetPageHostComposition();
+        _acrylic?.SetSuspendedForGame(false);
         AppWindow.Hide();
         _captureOrder.Detach(_hwnd);
         PowerModeService.SetForegroundBoost(false);
@@ -3489,6 +3662,7 @@ internal sealed class AlwaysActiveAcrylicBackdrop : SystemBackdrop
     private Windows.UI.Color? _launcherTint;
     private bool _lightTint;
     private bool _suspendedForAnimation;
+    private bool _suspendedForGame;
 
     internal void SetLauncherTint(Windows.UI.Color color, bool lightTint)
     {
@@ -3501,8 +3675,20 @@ internal sealed class AlwaysActiveAcrylicBackdrop : SystemBackdrop
     {
         if (_suspendedForAnimation == suspended) return;
         _suspendedForAnimation = suspended;
+        UpdateActiveState();
+    }
+
+    internal void SetSuspendedForGame(bool suspended)
+    {
+        if (_suspendedForGame == suspended) return;
+        _suspendedForGame = suspended;
+        UpdateActiveState();
+    }
+
+    private void UpdateActiveState()
+    {
         if (_controller is null || _config is null) return;
-        _config.IsInputActive = !suspended;
+        _config.IsInputActive = !(_suspendedForAnimation || _suspendedForGame);
         _controller.SetSystemBackdropConfiguration(_config);
     }
 
@@ -3521,7 +3707,7 @@ internal sealed class AlwaysActiveAcrylicBackdrop : SystemBackdrop
         base.OnTargetConnected(target, xamlRoot);
         _config = new SystemBackdropConfiguration
         {
-            IsInputActive = !_suspendedForAnimation, // 平时恒定激活维持玻璃质感，仅在滑入/滑出动画期间短暂回退纯底保帧率
+            IsInputActive = !(_suspendedForAnimation || _suspendedForGame), // 平时恒定激活维持玻璃质感，仅在动画或 3D 游戏上方卡包时回退纯底保帧率
             Theme = _lightTint ? SystemBackdropTheme.Light : SystemBackdropTheme.Dark
         };
         _controller = new DesktopAcrylicController();

@@ -57,6 +57,7 @@ public sealed partial class GameLibraryPage : Page
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _detailRunStateTimer;
     private ContentDialog? _dialog;
     internal bool HasOpenDialog => _dialog is not null;
+    internal bool IsShowingRunningGame => _game is not null && _heroGameRunning;
     internal bool IsDialogHostOnly { get; set; }
     internal event Action? HostedDialogClosed;
     private Window? _externalHostWindow;
@@ -147,6 +148,8 @@ public sealed partial class GameLibraryPage : Page
     private int _summonLookup;
     private bool _gridLayoutQueued;
     private bool _deferSummonWork;
+    private bool _pendingDetailSectionActivate;
+    private GameLibraryEntry? _pendingRunStateMonitorGame;
     private (int Version, nint Source)? _deferredBackgroundLookup;
 
     internal bool ParkLibraryGrid()
@@ -154,6 +157,8 @@ public sealed partial class GameLibraryPage : Page
         if (_game is not null || _dialog is not null || IsCapturing) return false;
         ++_summonLookup;
         _deferSummonWork = false;
+        _pendingDetailSectionActivate = false;
+        _pendingRunStateMonitorGame = null;
         _deferredBackgroundLookup = null;
         _spotlightDebounceTimer?.Stop();
         StopSpotlightVideo();
@@ -165,6 +170,8 @@ public sealed partial class GameLibraryPage : Page
         ++_summonLookup;
         ++_detailBuildSeq;
         _deferSummonWork = false;
+        _pendingDetailSectionActivate = false;
+        _pendingRunStateMonitorGame = null;
         _deferredBackgroundLookup = null;
         _spotlightDebounceTimer?.Stop();
         StopSpotlightVideo();
@@ -178,6 +185,8 @@ public sealed partial class GameLibraryPage : Page
         ++_summonLookup;
         ++_detailBuildSeq;
         _deferSummonWork = false;
+        _pendingDetailSectionActivate = false;
+        _pendingRunStateMonitorGame = null;
         _deferredBackgroundLookup = null;
         _spotlightDebounceTimer?.Stop();
         StopSpotlightVideo();
@@ -196,6 +205,8 @@ public sealed partial class GameLibraryPage : Page
     {
         _isPrewarming = false;
         _deferSummonWork = deferHeavyWork;
+        _pendingDetailSectionActivate = false;
+        _pendingRunStateMonitorGame = null;
         _deferredBackgroundLookup = null;
         if (bigScreenTarget.HasValue || IsBigScreenMode)
         {
@@ -231,6 +242,16 @@ public sealed partial class GameLibraryPage : Page
         if (!_deferSummonWork) return;
         _deferSummonWork = false;
         if (!IsLoaded || _dialog is not null) return;
+        if (_pendingRunStateMonitorGame is { } monitorGame)
+        {
+            _pendingRunStateMonitorGame = null;
+            if (_game?.Id == monitorGame.Id) StartDetailRunStateMonitor(monitorGame);
+        }
+        if (_pendingDetailSectionActivate)
+        {
+            if (_game is not null) ActivateCurrentDetailSection();
+            else _pendingDetailSectionActivate = false;
+        }
         if (_pendingScrapeAfterSummon)
         {
             _pendingScrapeAfterSummon = false;
@@ -287,14 +308,17 @@ public sealed partial class GameLibraryPage : Page
                             OpenModBrowseView(game, returnToBigScreen: target.ReturnToBigScreenFromModBrowse);
                     }
                 }
-                if (CurrentDetailCardId == GameLibraryCardIds.Performance)
+                if (_deferSummonWork)
+                    _pendingDetailSectionActivate = true;
+                else if (CurrentDetailCardId == GameLibraryCardIds.Performance)
                     _activePerformanceControl?.SetActive(true);
                 if (_detailCursor is null && !_detailCursorOnNavBar) FocusDetailContent();
                 return true;
             }
             OpenGame(game, animate: false, assumedRunning: target.AssumedRunning,
                 initialCardId: target.InitialCardId, openModBrowse: target.OpenModBrowse,
-                modBrowseReturnToBigScreen: target.ReturnToBigScreenFromModBrowse);
+                modBrowseReturnToBigScreen: target.ReturnToBigScreenFromModBrowse,
+                precomputedHideOnline: nextHideOnline);
             return true;
         }
 
@@ -341,12 +365,14 @@ public sealed partial class GameLibraryPage : Page
             if (SyncDetailSections()) RefreshDetailContent();
             ApplyHeroRunningState(running, running: true);
             StartDetailRunStateMonitor(running);
-            if (CurrentDetailCardId == GameLibraryCardIds.Performance)
+            if (_deferSummonWork)
+                _pendingDetailSectionActivate = true;
+            else if (CurrentDetailCardId == GameLibraryCardIds.Performance)
                 _activePerformanceControl?.SetActive(true);
             if (_detailCursor is null && !_detailCursorOnNavBar) FocusDetailContent();
             return true;
         }
-        OpenGame(running, animate: false, assumedRunning: true);
+        OpenGame(running, animate: false, assumedRunning: true, precomputedHideOnline: runningHideOnline);
         return true;
     }
 
@@ -905,14 +931,16 @@ public sealed partial class GameLibraryPage : Page
         bool assumedRunning = false,
         string? initialCardId = null,
         bool openModBrowse = false,
-        bool modBrowseReturnToBigScreen = false)
+        bool modBrowseReturnToBigScreen = false,
+        bool? precomputedHideOnline = null)
     {
         StopSpotlightVideo();
         _restoreDetailNavAfterToast = false;
         _selectedId = game.Id;
         if (GameGrid.ItemsSource is not null) GameGrid.SelectedItem = game;
         _game = game;
-        _hideOnlineCards = ResolveHideOnlineCards(game, assumedRunning ? _lastSummonForeground : 0, assumedRunning);
+        _hideOnlineCards = precomputedHideOnline
+            ?? ResolveHideOnlineCards(game, assumedRunning ? _lastSummonForeground : 0, assumedRunning);
         _heroGameRunning = assumedRunning || ForegroundWatcherService.AutomaticPause?.GameId == game.Id;
         ResetSaveViewState();
         ResetTrainerViewState();
@@ -1552,6 +1580,12 @@ public sealed partial class GameLibraryPage : Page
 
     private void StartDetailRunStateMonitor(GameLibraryEntry game)
     {
+        if (_deferSummonWork)
+        {
+            _pendingRunStateMonitorGame = game;
+            return;
+        }
+        _pendingRunStateMonitorGame = null;
         if (_detailRunStateTimer is null)
         {
             _detailRunStateTimer = DispatcherQueue.CreateTimer();

@@ -3,7 +3,8 @@ namespace GameLocker
 {
     public sealed partial class MainWindow
     {
-        private bool _shown, _routing, _inGameLibrary, _dismissingGameLibrary;
+        private bool _shown, _routing, _inGameLibrary, _dismissingGameLibrary, _activateXboxHomeAfterHide;
+        private bool IsInXboxBigScreen => false;
         internal bool LibraryInputBlocked { get; set; }
         internal bool CardShown => _shown && _inGameLibrary;
         internal bool InLibrary => _inGameLibrary;

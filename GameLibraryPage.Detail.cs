@@ -641,6 +641,16 @@ public sealed partial class GameLibraryPage
             _detailCardTransitionActive = false;
 
         LayoutDetailNavigation(animate);
+        if (_deferSummonWork)
+            _pendingDetailSectionActivate = true;
+        else
+            ActivateCurrentDetailSection();
+        UpdateLibraryStatusVisibility();
+    }
+
+    private void ActivateCurrentDetailSection()
+    {
+        _pendingDetailSectionActivate = false;
         _activePerformanceControl?.SetActive(CurrentDetailCardId == GameLibraryCardIds.Performance);
         if (CurrentDetailCardId == GameLibraryCardIds.OptiScaler)
             OnOptiSectionActivated();
@@ -648,7 +658,6 @@ public sealed partial class GameLibraryPage
             OnDisplaySectionActivated();
         if (CurrentDetailCardId == GameLibraryCardIds.Mod)
             OnModSectionActivated();
-        UpdateLibraryStatusVisibility();
     }
 
     private void AnimateDetailSectionDeckSwitch(int previousIndex, int nextIndex, int direction, int seq)

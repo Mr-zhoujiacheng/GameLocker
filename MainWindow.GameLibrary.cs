@@ -399,6 +399,9 @@ public sealed partial class MainWindow
         if (ForegroundWatcherService.AutomaticPause?.GameId is { } pausedId && games.Any(g => g.Id == pausedId))
             return new BigScreenLibrarySummon(pausedId, HideOverviewCard: false, AssumedRunning: true);
 
+        if (_summonKnownGameId is { } knownId && games.Any(g => g.Id == knownId))
+            return new BigScreenLibrarySummon(knownId, HideOverviewCard: false, AssumedRunning: true);
+
         if (LaunchService.MatchUniqueLibraryGame(games, foregroundBeforeSummon) is { } matchedGame)
             return new BigScreenLibrarySummon(matchedGame.Id, HideOverviewCard: false, AssumedRunning: true);
 
@@ -426,6 +429,8 @@ public sealed partial class MainWindow
             bigScreenTarget = ResolveBigScreenLibrarySummon(foregroundBeforeSummon);
             if (bigScreenTarget is null) return false;
         }
+        if (bigScreenTarget is { AssumedRunning: true })
+            _summonInGame = true;
 
         if (!_inGameLibrary)
         {
@@ -476,7 +481,7 @@ public sealed partial class MainWindow
         GameLibraryFrame.IsHitTestVisible = true;
         ResetPageInput();
 
-        var moveOffscreenBeforeSwap = _shown && _summoning && CanAnimateSummon;
+        var moveOffscreenBeforeSwap = _shown && _summoning && CanAnimateSummon && !(active && IsInGameCardSummon);
         if (active)
         {
             _pendingLibraryRelease = null;

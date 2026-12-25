@@ -19,6 +19,7 @@ internal static class GameLibraryMediaCache
     {
         public DateTimeOffset? MetadataTriedUtc { get; set; }
         public DateTimeOffset? SquareRetryAfterUtc { get; set; }
+        public DateTimeOffset? PortraitRetryAfterUtc { get; set; }
         public DateTimeOffset? HeroTriedUtc { get; set; }
         public DateTimeOffset? DetailsTriedUtc { get; set; }
         public DateTimeOffset? TrailerTriedUtc { get; set; }

@@ -24,6 +24,7 @@ internal static partial class GameLibraryScraper
         Timeout = TimeSpan.FromSeconds(12)
     };
     private static readonly ConcurrentDictionary<Guid, byte> Pending = new();
+    private static readonly ConcurrentDictionary<Guid, byte> PortraitPending = new();
     private static readonly ConcurrentDictionary<Guid, long> MetadataRetryAfter = new();
     private static readonly ConcurrentDictionary<Guid, byte> HeroPending = new();
     private static readonly ConcurrentDictionary<Guid, long> HeroRetryAfter = new();
@@ -31,6 +32,7 @@ internal static partial class GameLibraryScraper
     private static readonly ConcurrentDictionary<Guid, long> DetailsRetryAfter = new();
     private static readonly ConcurrentDictionary<Guid, (TrailerInfo? Info, long ExpiresAtMs)> TrailerCache = new();
     private static readonly SemaphoreSlim AutomaticWorker = new(1);
+    private static readonly SemaphoreSlim PortraitWorker = new(1);
     private static string CoverDirectory => Path.Combine(GameLibraryStore.DirectoryPath, "game-library-covers");
 
     static GameLibraryScraper() => Http.DefaultRequestHeaders.UserAgent.ParseAdd(
@@ -58,10 +60,174 @@ internal static partial class GameLibraryScraper
     {
         var games = entries.ToArray();
         EnqueueSquareCovers(games, notify);
+        EnqueuePortraitCovers(games, notify);
         var added = games.Where(entry => NeedsAutomaticMetadata(entry) && Pending.TryAdd(entry.Id, 0)).ToArray();
         if (added.Length == 0) return;
         notify();
         _ = Task.Run(() => ProcessQueueAsync(added, notify));
+    }
+
+    /// <summary>快速读取本地 JPG/PNG 图片宽高（仅解析文件头，不完整解码位图）。</summary>
+    internal static bool TryReadImageDimensions(string? path, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return false;
+        try
+        {
+            using var fs = File.OpenRead(path);
+            Span<byte> head = stackalloc byte[24];
+            var read = fs.Read(head);
+            if (read < 24) return false;
+            // PNG: 8 字节签名 + 4 字节 IHDR 长度 + "IHDR" + 4 字节宽 + 4 字节高
+            if (head[0] == 137 && head[1] == 80 && head[2] == 78 && head[3] == 71)
+            {
+                width = (head[16] << 24) | (head[17] << 16) | (head[18] << 8) | head[19];
+                height = (head[20] << 24) | (head[21] << 16) | (head[22] << 8) | head[23];
+                return width > 0 && height > 0;
+            }
+            // JPEG: 扫描 SOF0..SOF15（排除 DHT/DAC/JPG）
+            if (head[0] == 0xFF && head[1] == 0xD8)
+            {
+                fs.Position = 2;
+                Span<byte> buf = stackalloc byte[9];
+                while (fs.Position < fs.Length)
+                {
+                    int b = fs.ReadByte();
+                    if (b < 0) break;
+                    if (b != 0xFF) continue;
+                    int marker;
+                    do { marker = fs.ReadByte(); } while (marker == 0xFF);
+                    if (marker < 0 || marker == 0xD9 || marker == 0xDA) break;
+                    if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) continue;
+                    if (fs.Read(buf[..2]) < 2) break;
+                    int len = (buf[0] << 8) | buf[1];
+                    if (len < 2) break;
+                    if ((marker >= 0xC0 && marker <= 0xC3) || (marker >= 0xC5 && marker <= 0xC7)
+                        || (marker >= 0xC9 && marker <= 0xCB) || (marker >= 0xCD && marker <= 0xCF))
+                    {
+                        if (fs.Read(buf[..5]) < 5) break;
+                        height = (buf[1] << 8) | buf[2];
+                        width = (buf[3] << 8) | buf[4];
+                        return width > 0 && height > 0;
+                    }
+                    fs.Seek(len - 2, SeekOrigin.Current);
+                }
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    internal static bool IsLandscapeImageFile(string? path) =>
+        TryReadImageDimensions(path, out var w, out var h) && w > h * 1.12;
+
+    private static bool IsPortraitOrSquareImageBytes(byte[] bytes)
+    {
+        if (bytes.Length < 24) return false;
+        if (bytes[0] == 137 && bytes[1] == 80 && bytes[2] == 78 && bytes[3] == 71)
+        {
+            int w = (bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19];
+            int h = (bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23];
+            return w > 0 && h > 0 && h >= w;
+        }
+        if (bytes[0] == 0xFF && bytes[1] == 0xD8)
+        {
+            var i = 2;
+            while (i + 4 < bytes.Length)
+            {
+                if (bytes[i++] != 0xFF) continue;
+                while (i < bytes.Length && bytes[i] == 0xFF) i++;
+                if (i >= bytes.Length) break;
+                var marker = bytes[i++];
+                if (marker == 0xD9 || marker == 0xDA) break;
+                if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) continue;
+                if (i + 2 > bytes.Length) break;
+                int len = (bytes[i] << 8) | bytes[i + 1];
+                if (len < 2 || i + len > bytes.Length) break;
+                if ((marker >= 0xC0 && marker <= 0xC3) || (marker >= 0xC5 && marker <= 0xC7)
+                    || (marker >= 0xC9 && marker <= 0xCB) || (marker >= 0xCD && marker <= 0xCF))
+                {
+                    if (i + 7 > bytes.Length) break;
+                    int h = (bytes[i + 3] << 8) | bytes[i + 4];
+                    int w = (bytes[i + 5] << 8) | bytes[i + 6];
+                    return w > 0 && h > 0 && h >= w;
+                }
+                i += len;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>后台静默把存量游戏中误存为横版 header_image 的详情封面自动升级为真正的竖版海报（600x900）。</summary>
+    private static void EnqueuePortraitCovers(GameLibraryEntry[] games, Action notify)
+    {
+        var pending = games.Where(g =>
+            string.IsNullOrWhiteSpace(g.CustomCover)
+            && g.CoverPath is { Length: > 0 } coverPath
+            && IsLandscapeImageFile(coverPath)
+            && !GameLibraryMediaCache.IsCooldownActive(g.Id, s => s.PortraitRetryAfterUtc, TimeSpan.Zero)
+            && PortraitPending.TryAdd(g.Id, 0)).ToArray();
+        if (pending.Length == 0) return;
+
+        _ = Task.Run(async () =>
+        {
+            await PortraitWorker.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                foreach (var game in pending)
+                {
+                    string? portrait = null;
+                    try
+                    {
+                        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                        var token = timeout.Token;
+                        var appId = await ResolveSteamAppIdAsync(game, token).ConfigureAwait(false);
+                        if (appId is not null)
+                            portrait = await DownloadSteamPortraitOnlyAsync(appId, token).ConfigureAwait(false);
+                        if (portrait is null && string.Equals(game.Platform, "Epic", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var epic = await TryDownloadEpicCoverAsync(game, token).ConfigureAwait(false);
+                            if (epic is not null && !IsLandscapeImageFile(Path.Combine(CoverDirectory, epic)))
+                                portrait = epic;
+                        }
+                        portrait ??= await FindStorePortraitCoverAsync(game, token).ConfigureAwait(false);
+
+                        GameLibraryMediaCache.UpdateState(game.Id, state =>
+                            state.PortraitRetryAfterUtc = portrait is null ? DateTimeOffset.UtcNow + PersistentRetryCooldown : null);
+
+                        if (portrait is not null && GameLibraryStore.Update(game.Id, current =>
+                        {
+                            if (current.Target != game.Target || !string.IsNullOrWhiteSpace(current.CustomCover))
+                                return current;
+                            if (current.Metadata is { } meta)
+                                return current with { Metadata = meta with { Cover = portrait } };
+                            return current with
+                            {
+                                Metadata = new(appId is not null ? "Steam" : (current.Platform ?? "Store"),
+                                    appId ?? current.PlatformId ?? current.Name,
+                                    current.Name, null, null, null, null, portrait)
+                            };
+                        }))
+                        {
+                            notify();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        DebugLog.Write($"[游戏库] 升级竖版封面失败({game.DisplayName})：{ex.GetType().Name}");
+                        GameLibraryMediaCache.UpdateState(game.Id, state =>
+                            state.PortraitRetryAfterUtc = DateTimeOffset.UtcNow.AddMinutes(15));
+                    }
+                    await Task.Delay(250).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                foreach (var game in pending) PortraitPending.TryRemove(game.Id, out _);
+                PortraitWorker.Release();
+            }
+        });
     }
 
     /// <summary>为尚无宽屏长背景壁纸的游戏在后台自动补刮 Hero 壁纸，完成后通知刷新。</summary>
@@ -648,15 +814,64 @@ internal static partial class GameLibraryScraper
         return stored;
     }
 
+    private sealed record SteamBrowseAssets(Uri? Capsule2x, Uri? Capsule, Uri? Hero2x, Uri? Hero);
+
     /// <summary>
-    /// 按优先级获取 Steam 封面：
-    /// 1) 在线竖版 library_600x900_2x / library_600x900；
-    /// 2) 本地 Steam appcache\librarycache（兼容新版哈希子目录 library_capsule.jpg）；
-    /// 3) 商店 appdetails 返回的带哈希 header_image；
-    /// 4) 本地 librarycache 的 library_header.jpg 兜底。
+    /// 通过 Steam 官方 IStoreBrowseService/GetItems/v1 获取带哈希子目录的精确资源 URL（适配 2024-2026+ 新游戏竖版海报与 Hero 壁纸）。
     /// </summary>
-    private static async Task<string?> DownloadSteamCoverAsync(string appId, Uri? fallbackHeader, CancellationToken token)
+    private static async Task<SteamBrowseAssets?> TryFetchSteamBrowseAssetsAsync(string appId, CancellationToken token)
     {
+        if (!uint.TryParse(appId, out var numericId)) return null;
+        try
+        {
+            var lang = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? "schinese" : "english";
+            var inputJson = $"{{\"ids\":[{{\"appid\":{numericId}}}],\"context\":{{\"language\":\"{lang}\",\"country_code\":\"US\"}},\"data_request\":{{\"include_assets\":true}}}}";
+            var url = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=" + Uri.EscapeDataString(inputJson);
+            using var doc = await GetJsonAsync(url, token).ConfigureAwait(false);
+            if (!doc.RootElement.TryGetProperty("response", out var resp)
+                || !resp.TryGetProperty("store_items", out var items)
+                || items.ValueKind != JsonValueKind.Array)
+                return null;
+            foreach (var item in items.EnumerateArray())
+            {
+                if (!item.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Object)
+                    continue;
+                var format = Text(assets, "asset_url_format");
+                if (string.IsNullOrWhiteSpace(format)) continue;
+
+                Uri? Build(string field)
+                {
+                    var file = Text(assets, field);
+                    if (string.IsNullOrWhiteSpace(file)) return null;
+                    var relative = format.Replace("${FILENAME}", file, StringComparison.Ordinal);
+                    if (relative.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                        || relative.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                        return SteamImage(relative);
+                    var full = "https://shared.fastly.steamstatic.com/store_item_assets/" + relative.TrimStart('/');
+                    return SteamImage(full);
+                }
+
+                return new SteamBrowseAssets(
+                    Build("library_capsule_2x"),
+                    Build("library_capsule"),
+                    Build("library_hero_2x"),
+                    Build("library_hero"));
+            }
+        }
+        catch (Exception error) when (error is HttpRequestException or JsonException or OperationCanceledException && !token.IsCancellationRequested) { }
+        return null;
+    }
+
+    private static async Task<string?> DownloadSteamPortraitOnlyAsync(string appId, CancellationToken token)
+    {
+        var browse = await TryFetchSteamBrowseAssetsAsync(appId, token).ConfigureAwait(false);
+        foreach (var uri in new[] { browse?.Capsule2x, browse?.Capsule })
+        {
+            if (uri is null) continue;
+            var saved = await TryDownloadImageAsync(uri, token, requirePortrait: true).ConfigureAwait(false);
+            if (saved is not null) return saved;
+        }
+
         var cdnVerticals = new[]
         {
             new Uri($"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appId}/library_600x900_2x.jpg"),
@@ -664,13 +879,25 @@ internal static partial class GameLibraryScraper
         };
         foreach (var uri in cdnVerticals)
         {
-            var saved = await TryDownloadImageAsync(uri, token).ConfigureAwait(false);
+            var saved = await TryDownloadImageAsync(uri, token, requirePortrait: true).ConfigureAwait(false);
             if (saved is not null) return saved;
         }
 
-        // 新版 Steam 游戏（2025/2026+）使用带 SHA1 哈希目录存放素材，旧版固定 URL 会 404，优先复用本地 Steam 缓存的竖版封面
-        var localCapsule = await TryImportLocalSteamArtworkAsync(appId, hero: false, includeHeaderFallback: false, token).ConfigureAwait(false);
-        if (localCapsule is not null) return localCapsule;
+        return await TryImportLocalSteamArtworkAsync(appId, hero: false, includeHeaderFallback: false, token).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 按优先级获取 Steam 封面：
+    /// 1) IStoreBrowseService 哈希路径竖版 library_capsule_2x / library_capsule；
+    /// 2) 传统在线竖版 library_600x900_2x / library_600x900；
+    /// 3) 本地 Steam appcache\librarycache（兼容新版哈希子目录与多语言 library_capsule*.jpg）；
+    /// 4) 商店 appdetails 返回的带哈希 header_image；
+    /// 5) 本地 librarycache 的 library_header.jpg 兜底。
+    /// </summary>
+    private static async Task<string?> DownloadSteamCoverAsync(string appId, Uri? fallbackHeader, CancellationToken token)
+    {
+        var portrait = await DownloadSteamPortraitOnlyAsync(appId, token).ConfigureAwait(false);
+        if (portrait is not null) return portrait;
 
         if (fallbackHeader is not null)
         {
@@ -681,14 +908,15 @@ internal static partial class GameLibraryScraper
         return await TryImportLocalSteamArtworkAsync(appId, hero: false, includeHeaderFallback: true, token).ConfigureAwait(false);
     }
 
-    /// <summary>按优先级下载 Steam 宽屏长背景壁纸（library_hero → library_hero_2x → 本地缓存 library_hero → background_raw → 游戏截图 → header_image）。</summary>
+    /// <summary>按优先级下载 Steam 宽屏长背景壁纸（IStoreBrowseService library_hero_2x → 传统 library_hero → 本地缓存 → background_raw → 游戏截图 → header_image）。</summary>
     private static async Task<string?> DownloadSteamHeroAsync(string appId, Candidate? details, CancellationToken token)
     {
-        var candidates = new List<Uri>
-        {
-            new($"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appId}/library_hero.jpg"),
-            new($"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appId}/library_hero_2x.jpg")
-        };
+        var browse = await TryFetchSteamBrowseAssetsAsync(appId, token).ConfigureAwait(false);
+        var candidates = new List<Uri>();
+        if (browse?.Hero2x is not null) candidates.Add(browse.Hero2x);
+        if (browse?.Hero is not null) candidates.Add(browse.Hero);
+        candidates.Add(new($"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appId}/library_hero.jpg"));
+        candidates.Add(new($"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appId}/library_hero_2x.jpg"));
         foreach (var uri in candidates)
         {
             var saved = await TryDownloadImageAsync(uri, token).ConfigureAwait(false);
@@ -720,10 +948,10 @@ internal static partial class GameLibraryScraper
             if (!Directory.Exists(cacheRoot)) return null;
 
             string[] preferredNames = hero
-                ? ["library_hero.jpg", "library_hero_2x.jpg", $"{appId}_library_hero.jpg"]
+                ? ["library_hero_2x.jpg", "library_hero.jpg", $"{appId}_library_hero.jpg"]
                 : includeHeaderFallback
                     ? ["library_header.jpg", "header.jpg", $"{appId}_header.jpg"]
-                    : ["library_capsule.jpg", "library_600x900_2x.jpg", "library_600x900.jpg", $"{appId}_library_600x900.jpg"];
+                    : ["library_capsule_schinese_2x.jpg", "library_capsule_2x.jpg", "library_capsule_schinese.jpg", "library_capsule.jpg", "library_600x900_2x.jpg", "library_600x900.jpg", $"{appId}_library_600x900.jpg"];
 
             var appDir = Path.Combine(cacheRoot, appId);
             string? match = null;
@@ -737,6 +965,16 @@ internal static partial class GameLibraryScraper
                     match = files.FirstOrDefault(f =>
                         Path.GetFileName(f).Equals(want, StringComparison.OrdinalIgnoreCase));
                     if (match is not null) break;
+                }
+                if (match is null && !hero && !includeHeaderFallback)
+                {
+                    match = files.FirstOrDefault(f =>
+                    {
+                        var fn = Path.GetFileName(f);
+                        return (fn.StartsWith("library_capsule", StringComparison.OrdinalIgnoreCase)
+                                || fn.Contains("600x900", StringComparison.OrdinalIgnoreCase))
+                            && !IsLandscapeImageFile(f);
+                    });
                 }
             }
             if (match is null)
@@ -752,6 +990,7 @@ internal static partial class GameLibraryScraper
             var info = new FileInfo(match);
             if (info.Length <= 0 || info.Length > MaxImageBytes) return null;
             var bytes = await File.ReadAllBytesAsync(match, token).ConfigureAwait(false);
+            if (!hero && !includeHeaderFallback && !IsPortraitOrSquareImageBytes(bytes)) return null;
             return await SaveImageAsync(bytes, token).ConfigureAwait(false);
         }
         catch { return null; }
@@ -776,9 +1015,9 @@ internal static partial class GameLibraryScraper
         { return null; }
     }
 
-    private static async Task<string?> TryDownloadImageAsync(Uri uri, CancellationToken token)
+    private static async Task<string?> TryDownloadImageAsync(Uri uri, CancellationToken token, bool requirePortrait = false)
     {
-        try { return await DownloadImageAsync(uri, token).ConfigureAwait(false); }
+        try { return await DownloadImageAsync(uri, token, requirePortrait).ConfigureAwait(false); }
         catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException && !token.IsCancellationRequested)
         { return null; }
     }
@@ -791,11 +1030,12 @@ internal static partial class GameLibraryScraper
             ?? throw new InvalidDataException("无法识别图片内容");
     }
 
-    private static async Task<string?> DownloadImageAsync(Uri uri, CancellationToken token)
+    private static async Task<string?> DownloadImageAsync(Uri uri, CancellationToken token, bool requirePortrait = false)
     {
         using var response = await Http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaxImageBytes) return null;
         var data = await ReadLimitedAsync(await response.Content.ReadAsStreamAsync(token), MaxImageBytes, token).ConfigureAwait(false);
+        if (requirePortrait && !IsPortraitOrSquareImageBytes(data)) return null;
         return await SaveImageAsync(data, token).ConfigureAwait(false);
     }
 

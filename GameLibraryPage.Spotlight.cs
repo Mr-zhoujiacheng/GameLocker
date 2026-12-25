@@ -1,10 +1,13 @@
+using System.Net.Http;
 using GameLocker.Models;
 using GameLocker.Services;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Foundation;
 using Windows.Media.Core;
@@ -18,15 +21,31 @@ public sealed partial class GameLibraryPage
 {
     private static readonly SolidColorBrush VideoLiveDotBrush = new(Color.FromArgb(255, 76, 217, 154));
     private static readonly SolidColorBrush VideoLoadingDotBrush = new(Color.FromArgb(220, 255, 209, 102));
+    private static readonly SolidColorBrush SpotlightCloudUploadingBrush = new(Color.FromArgb(255, 96, 200, 255));
+    private static readonly SolidColorBrush SpotlightCloudSyncedBrush = new(Color.FromArgb(255, 76, 217, 154));
+    private static readonly SolidColorBrush SpotlightCloudFailedBrush = new(Color.FromArgb(255, 255, 118, 118));
+    private static readonly SolidColorBrush SpotlightCloudWarnBrush = new(Color.FromArgb(255, 255, 209, 102));
+    private static readonly SolidColorBrush SpotlightCloudIdleBrush = new(Color.FromArgb(214, 224, 238, 255));
+    private static readonly SolidColorBrush SpotlightPureWhiteBrush = new(Color.FromArgb(255, 248, 250, 255));
+
+    private static readonly HttpClient SidebarNewsImageClient = new(new HttpClientHandler { MaxConnectionsPerServer = 6 })
+    {
+        Timeout = TimeSpan.FromSeconds(8),
+        MaxResponseContentBufferSize = 8 * 1024 * 1024
+    };
+    private readonly Dictionary<Uri, BitmapImage> _sidebarNewsImages = [];
 
     private MediaPlayer? _spotlightPlayer;
     private IMediaPlaybackSource? _spotlightSource;
     private CancellationTokenSource? _spotlightTrailerCts;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _spotlightDebounceTimer;
+    private Storyboard? _spotlightCloudPulse;
     private GameLibraryEntry? _spotlightGame;
     private Guid? _spotlightGameId;
     private Guid? _playingVideoGameId;
     private bool _playingFromLocalVideoCache;
+    private bool _spotlightUseVideo = true;
+    private bool _spotlightCloudManualBusy;
     private string? _spotlightBackdropKey;
     private bool _spotlightMuted = true;
     private bool _retriedTrailerForCurrent;
@@ -39,12 +58,42 @@ public sealed partial class GameLibraryPage
         _spotlightDebounceTimer.IsRepeating = false;
         _spotlightDebounceTimer.Tick += (_, _) =>
         {
-            if (_spotlightGame is { } game && _game is null && _dialog is null && IsLoaded)
+            if (_spotlightUseVideo && _spotlightGame is { } game && _game is null && _dialog is null && IsLoaded)
                 _ = LoadAndPlaySpotlightTrailerAsync(game, forceRefresh: false);
         };
+        ApplySpotlightBackgroundMode(XboxBackgroundPreference.Load());
         SizeChanged += (_, _) => ApplySpotlightThemeFade();
         ActualThemeChanged += (_, _) => ApplySpotlightThemeFade();
         ApplySpotlightThemeFade();
+    }
+
+    private void ApplySpotlightBackgroundMode(bool useVideo)
+    {
+        _spotlightUseVideo = useVideo;
+        if (SpotlightBgModeIcon is not null)
+            SpotlightBgModeIcon.Glyph = useVideo ? "\uE714" : "\uE8B9";
+        if (SpotlightBgModeButton is not null)
+        {
+            var label = useVideo ? "当前为视频背景，切换到图片" : "当前为图片背景，切换到视频";
+            AutomationProperties.SetName(SpotlightBgModeButton, label);
+            ToolTipService.SetToolTip(SpotlightBgModeButton, label);
+        }
+        if (!useVideo)
+            DisposeSpotlightPlayer();
+    }
+
+    private void SpotlightBgModeClicked(object sender, RoutedEventArgs e)
+    {
+        _spotlightActionHandled = true;
+        ApplySpotlightBackgroundMode(!_spotlightUseVideo);
+        if (_spotlightUseVideo && _spotlightGame is { } game && _game is null && _dialog is null && IsLoaded)
+            _ = LoadAndPlaySpotlightTrailerAsync(game, forceRefresh: false);
+        if (!XboxBackgroundPreference.Save(_spotlightUseVideo))
+        {
+            SetStatus("背景已切换，未能保存偏好");
+            return;
+        }
+        SetStatus(_spotlightUseVideo ? "已切换视频背景 · 无视频时显示图片" : "已切换图片背景");
     }
 
     private void ApplySpotlightThemeFade()
@@ -179,13 +228,14 @@ public sealed partial class GameLibraryPage
             SpotlightBackdropHost.Children.Clear();
             SpotlightCoverFallback.Source = null;
             SpotlightCoverFallbackHost.Visibility = Visibility.Collapsed;
+            UpdateSpotlightCloudSaveIndicator(null);
             StopSpotlightVideo();
             if (hadHero) ApplyThemeVisuals(SettingsService.Current.TileTheme);
             return;
         }
 
         _spotlightGame = game;
-        HomeHeroStage.Height = 224;
+        HomeHeroStage.Height = 228;
         HomeSpotlightContent.Visibility = Visibility.Visible;
         if (!hadHero) ApplyThemeVisuals(SettingsService.Current.TileTheme);
 
@@ -205,6 +255,7 @@ public sealed partial class GameLibraryPage
         SpotlightTitle.Text = game.DisplayName;
         SpotlightMeta.Text = BuildSpotlightMetaLine(game);
         UpdateSpotlightModVisibility();
+        UpdateSpotlightCloudSaveIndicator(game);
 
         var heroPath = game.HeroPath;
         var backdropKey = heroPath ?? $"__none__:{SettingsService.Current.TileTheme}";
@@ -212,7 +263,7 @@ public sealed partial class GameLibraryPage
         {
             _spotlightBackdropKey = backdropKey;
             SpotlightBackdropHost.Children.Clear();
-            SpotlightBackdropHost.Children.Add(CreateSeamlessHeroBackdrop(heroPath, minHeight: 224, compact: false));
+            SpotlightBackdropHost.Children.Add(CreateSeamlessHeroBackdrop(heroPath, minHeight: 228, compact: false));
         }
 
         if (heroPath is not null)
@@ -238,8 +289,7 @@ public sealed partial class GameLibraryPage
         var changed = _spotlightGameId != game.Id;
         if (!changed)
         {
-            // 同一游戏在切换「全部 / 喜欢」分页后若视频未处于播放或拉取中，确保继续播放
-            if (scheduleVideo && _game is null && _dialog is null && IsLoaded
+            if (scheduleVideo && _spotlightUseVideo && _game is null && _dialog is null && IsLoaded
                 && _playingVideoGameId != game.Id
                 && _spotlightTrailerCts is null
                 && !(_spotlightDebounceTimer?.IsRunning ?? false))
@@ -253,7 +303,7 @@ public sealed partial class GameLibraryPage
         _retriedTrailerForCurrent = false;
         StopSpotlightVideo();
 
-        if (scheduleVideo && _game is null && _dialog is null && IsLoaded)
+        if (scheduleVideo && _spotlightUseVideo && _game is null && _dialog is null && IsLoaded)
             _spotlightDebounceTimer?.Start();
     }
 
@@ -469,9 +519,9 @@ public sealed partial class GameLibraryPage
 
     private void SetSpotlightVideoPill(string text, bool loading)
     {
-        SpotlightVideoStatusText.Text = text;
-        SpotlightVideoDot.Fill = loading ? VideoLoadingDotBrush : VideoLiveDotBrush;
-        SpotlightVideoPill.Visibility = Visibility.Visible;
+        // 顶栏已提供壁纸/视频切换与静音图标，不再额外展开文字胶囊，保持顶部左右留白舒展。
+        if (SpotlightVideoPill is not null)
+            SpotlightVideoPill.Visibility = Visibility.Collapsed;
     }
 
     private void UpdateSpotlightMuteIcon()
@@ -526,6 +576,229 @@ public sealed partial class GameLibraryPage
             initialCardId: GameLibraryCardIds.Mod, openModBrowse: true);
     }
 
+    private void OnSpotlightSaveSyncStateChanged(Guid gameId)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!IsLoaded || _spotlightGame is not { } game || game.Id != gameId) return;
+            UpdateSpotlightCloudSaveIndicator(game);
+        });
+    }
+
+    private void OnSpotlightSettingsChanged()
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!IsLoaded) return;
+            UpdateSpotlightModVisibility();
+            UpdateSpotlightCloudSaveIndicator(_spotlightGame);
+        });
+    }
+
+    private static bool IsOnlineGameForSpotlightCloud(GameLibraryEntry game) =>
+        GameLibrarySessions.IsObservedOnline(game.Id)
+        || OnlineGameDetector.DetectForCardPack(
+            0,
+            game.GameExecutable ?? game.Executable ?? game.Target,
+            game.DisplayName,
+            game.MatchName,
+            game.InstallDirectory,
+            game.Metadata?.Genre).IsOnline;
+
+    private void UpdateSpotlightCloudSaveIndicator(GameLibraryEntry? game)
+    {
+        if (SpotlightCloudSaveButton is null) return;
+        if (game is null || !SettingsService.Current.GameLibraryAutoBackup || IsOnlineGameForSpotlightCloud(game))
+        {
+            SpotlightCloudSaveButton.Visibility = Visibility.Collapsed;
+            StopSpotlightCloudPulse();
+            return;
+        }
+
+        SpotlightCloudSaveButton.Visibility = Visibility.Visible;
+        var info = GameSaveSyncTracker.GetState(game);
+        if (info.State == GameSaveSyncState.Idle)
+            GameSaveSyncTracker.EnqueueProbeIfIdle(game);
+
+        SpotlightCloudMainIcon.Glyph = info.IsCloud ? "\uE753" : "\uE74E";
+        var targetLabel = info.IsCloud ? $"云存档（{info.ProviderName ?? CloudBackupProvider.DisplayName}）" : "本地自动存档";
+        var timeSuffix = info.UpdatedAtUtc is { } utc ? $" · {FormatSpotlightCloudTime(utc)}" : "";
+
+        string tooltip;
+        switch (info.State)
+        {
+            case GameSaveSyncState.Pending:
+            case GameSaveSyncState.Uploading:
+                SpotlightCloudMainIcon.Foreground = SpotlightCloudUploadingBrush;
+                SpotlightCloudBadgeHost.Visibility = Visibility.Visible;
+                SpotlightCloudBadgeIcon.Glyph = "\uE74A";
+                SpotlightCloudBadgeIcon.Foreground = SpotlightCloudUploadingBrush;
+                tooltip = $"{targetLabel} · {info.Detail ?? (info.IsCloud ? "上传中…" : "备份中…")}";
+                StartSpotlightCloudPulse();
+                break;
+
+            case GameSaveSyncState.Synced:
+                StopSpotlightCloudPulse();
+                SpotlightCloudMainIcon.Foreground = SpotlightPureWhiteBrush;
+                SpotlightCloudBadgeHost.Visibility = Visibility.Visible;
+                SpotlightCloudBadgeIcon.Glyph = "\uE73E";
+                SpotlightCloudBadgeIcon.Foreground = SpotlightCloudSyncedBrush;
+                tooltip = $"{targetLabel} · {(info.IsCloud ? "已上传" : "已备份")}{timeSuffix}";
+                break;
+
+            case GameSaveSyncState.Failed:
+                StopSpotlightCloudPulse();
+                SpotlightCloudMainIcon.Foreground = SpotlightCloudFailedBrush;
+                SpotlightCloudBadgeHost.Visibility = Visibility.Visible;
+                SpotlightCloudBadgeIcon.Glyph = "\uE711";
+                SpotlightCloudBadgeIcon.Foreground = SpotlightCloudFailedBrush;
+                tooltip = $"{targetLabel} · {(info.IsCloud ? "上传失败" : "备份失败")}：{info.Detail ?? "请重试"}（点击重试）";
+                break;
+
+            case GameSaveSyncState.NotSignedIn:
+                StopSpotlightCloudPulse();
+                SpotlightCloudMainIcon.Foreground = SpotlightCloudWarnBrush;
+                SpotlightCloudBadgeHost.Visibility = Visibility.Visible;
+                SpotlightCloudBadgeIcon.Glyph = "\uE7BA";
+                SpotlightCloudBadgeIcon.Foreground = SpotlightCloudWarnBrush;
+                tooltip = $"{targetLabel} · 网盘未登录，请在「存档」卡片中扫码登录";
+                break;
+
+            default:
+                StopSpotlightCloudPulse();
+                SpotlightCloudMainIcon.Foreground = SpotlightCloudIdleBrush;
+                SpotlightCloudBadgeHost.Visibility = Visibility.Collapsed;
+                tooltip = $"{targetLabel} · 自动存档已开启，尚未{(info.IsCloud ? "上传" : "备份")}（点击立即备份）";
+                break;
+        }
+
+        AutomationProperties.SetName(SpotlightCloudSaveButton, tooltip);
+        ToolTipService.SetToolTip(SpotlightCloudSaveButton, tooltip);
+    }
+
+    private void StartSpotlightCloudPulse()
+    {
+        if (SpotlightCloudMainIcon is null || _spotlightCloudPulse is not null) return;
+        var pulse = new DoubleAnimation
+        {
+            From = 1.0,
+            To = 0.42,
+            Duration = new Duration(TimeSpan.FromMilliseconds(750)),
+            AutoReverse = true,
+            RepeatBehavior = RepeatBehavior.Forever,
+            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+        };
+        Storyboard.SetTarget(pulse, SpotlightCloudMainIcon);
+        Storyboard.SetTargetProperty(pulse, "Opacity");
+        var sb = new Storyboard();
+        sb.Children.Add(pulse);
+        _spotlightCloudPulse = sb;
+        sb.Begin();
+    }
+
+    private void StopSpotlightCloudPulse()
+    {
+        if (_spotlightCloudPulse is not null)
+        {
+            _spotlightCloudPulse.Stop();
+            _spotlightCloudPulse = null;
+        }
+        if (SpotlightCloudMainIcon is not null)
+            SpotlightCloudMainIcon.Opacity = 1.0;
+    }
+
+    private static string FormatSpotlightCloudTime(DateTimeOffset utc)
+    {
+        var local = utc.ToLocalTime();
+        return local.Date == DateTime.Now.Date
+            ? local.ToString("HH:mm")
+            : local.ToString("MM/dd HH:mm");
+    }
+
+    private void SpotlightCloudSaveClicked(object sender, RoutedEventArgs e)
+    {
+        _spotlightActionHandled = true;
+        if (_spotlightGame is not { } game) return;
+        var info = GameSaveSyncTracker.GetState(game);
+        switch (info.State)
+        {
+            case GameSaveSyncState.Pending:
+            case GameSaveSyncState.Uploading:
+                SetStatus($"{(info.IsCloud ? "云存档上传中" : "自动存档备份中")} · {info.Detail ?? "请稍候…"}");
+                return;
+            case GameSaveSyncState.NotSignedIn:
+                SetStatus($"请先在「存档」卡片中登录{info.ProviderName ?? CloudBackupProvider.DisplayName}");
+                return;
+            case GameSaveSyncState.Synced:
+            {
+                var time = info.UpdatedAtUtc is { } utc ? $" · {FormatSpotlightCloudTime(utc)}" : "";
+                SetStatus($"{(info.IsCloud ? "云存档已上传" : "自动存档已备份")} · {info.ProviderName ?? "本地"}{time}");
+                return;
+            }
+            case GameSaveSyncState.Failed:
+            case GameSaveSyncState.Idle:
+                _ = TriggerSpotlightManualCloudSaveAsync(game);
+                return;
+        }
+    }
+
+    private async Task TriggerSpotlightManualCloudSaveAsync(GameLibraryEntry game)
+    {
+        if (_spotlightCloudManualBusy) return;
+        _spotlightCloudManualBusy = true;
+        try
+        {
+            var isCloud = SettingsService.Current.GameLibraryBackupMode == BackupMode.Cloud;
+            SetStatus(isCloud ? $"正在上传「{game.DisplayName}」云存档…" : $"正在备份「{game.DisplayName}」存档…");
+            var result = await SaveBackupService.BackupLibraryGameAsync(game, isAuto: false);
+            SetStatus($"「{game.DisplayName}」{result.Summary}");
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"存档同步失败：{ex.Message}");
+        }
+        finally
+        {
+            _spotlightCloudManualBusy = false;
+            UpdateSpotlightCloudSaveIndicator(_spotlightGame);
+        }
+    }
+
+    private async Task<BitmapImage?> LoadSidebarNewsImageAsync(Uri uri, CancellationToken token, int decodeWidth = 540)
+    {
+        if (_sidebarNewsImages.TryGetValue(uri, out var cached)) return cached;
+        foreach (var source in SteamNewsImages.Sources(uri))
+        {
+            if (token.IsCancellationRequested) return null;
+            try
+            {
+                var bytes = await SidebarNewsImageClient.GetByteArrayAsync(source, token);
+                if (token.IsCancellationRequested) return null;
+                using var stream = new MemoryStream(bytes).AsRandomAccessStream();
+                var image = new BitmapImage { DecodePixelWidth = decodeWidth };
+                await image.SetSourceAsync(stream);
+                if (token.IsCancellationRequested) return null;
+                if (image.PixelWidth <= 0 || image.PixelHeight <= 0) continue;
+
+                if (_sidebarNewsImages.Count >= 28) _sidebarNewsImages.Remove(_sidebarNewsImages.Keys.First());
+                _sidebarNewsImages[uri] = image;
+                return image;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { return null; }
+            catch { }
+        }
+        return null;
+    }
+
+    private static async Task ShowSidebarNewsImageAsync(Image target, Task<BitmapImage?> loading)
+    {
+        if (await loading is { } image)
+        {
+            target.Source = image;
+            target.Visibility = Visibility.Visible;
+        }
+    }
+
     private void SpotlightDetailClicked(object sender, RoutedEventArgs e)
     {
         _spotlightActionHandled = true;
@@ -539,9 +812,10 @@ public sealed partial class GameLibraryPage
             _spotlightActionHandled = false;
             return;
         }
-        // 点在顶部按钮/搜索栏上时不跳转详情
-        if (e.OriginalSource is DependencyObject src && IsInsideElement(src, LibraryNavigation)
-            || e.OriginalSource is DependencyObject src2 && IsInsideElement(src2, SearchBarHost))
+        // 点在顶部按钮/搜索栏/快捷操作栏上时不误跳转详情
+        if (e.OriginalSource is DependencyObject src && (IsInsideElement(src, LibraryNavigation)
+            || IsInsideElement(src, SearchBarHost)
+            || IsInsideElement(src, HomeSpotlightContent)))
             return;
         if (_spotlightGame is { } game) OpenGame(game);
     }

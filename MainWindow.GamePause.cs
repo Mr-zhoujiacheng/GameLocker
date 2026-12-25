@@ -76,10 +76,11 @@ public sealed partial class MainWindow
             var returnToOnline = _onlineGameWindow;
             _onlineGameWindow = 0;
             _onlineGamePid = 0;
-            if (returnToOnline == 0 && IsInXboxBigScreen)
+            var onlineAlive = returnToOnline != 0 && IsWindowVisibleForLaunch(returnToOnline) && !IsIconic(returnToOnline);
+            if (!onlineAlive && IsInXboxBigScreen)
                 _activateXboxHomeAfterHide = true;
             CloseLibraryPanel(animate: true);
-            if (returnToOnline != 0 && IsWindowVisibleForLaunch(returnToOnline) && !IsIconic(returnToOnline))
+            if (onlineAlive)
                 SetForegroundWindow(returnToOnline);
         }
         return true;

@@ -131,7 +131,7 @@ public sealed partial class XboxBigScreenPage
         MediaSectionSubText.Text = "官方壁纸 · 正在扫描本地截图…";
         var wallpaperVisual = BuildHeroGalleryCard(heroBmp ?? coverBmp, "官方壁纸", $"{game.DisplayName} · 按 A 查看高清预览");
         var wallpaperAction = new Action(() => PreviewImagePath(game.HeroPath ?? game.CoverPath, game.DisplayName));
-        var wallpaperBtn = CreateHorizontalShelfCard(336, 192, wallpaperVisual, FocusZone.DetailRow3Media, wallpaperAction);
+        var wallpaperBtn = CreateHorizontalShelfCard(320, 172, wallpaperVisual, FocusZone.DetailRow3Media, wallpaperAction);
         MediaRowPanel.Children.Add(wallpaperBtn);
         _row3MediaCards.Add(new DetailShelfEntry(wallpaperBtn, wallpaperAction));
 
@@ -188,7 +188,7 @@ public sealed partial class XboxBigScreenPage
     }
 
     private Button CreateNewsCard(UIElement content, Action onClick) =>
-        CreateHorizontalShelfCard(336, 212, content, FocusZone.DetailRow2News, onClick);
+        CreateHorizontalShelfCard(320, 186, content, FocusZone.DetailRow2News, onClick);
 
     private Button CreateHorizontalShelfCard(double width, double height, UIElement content, FocusZone zone, Action onClick)
     {
@@ -272,7 +272,16 @@ public sealed partial class XboxBigScreenPage
         };
         if (coverBmp is not null)
         {
-            thumbHost.Children.Add(new Image { Source = coverBmp, Stretch = Stretch.UniformToFill });
+            if (GameLibraryScraper.IsLandscapeImageFile(game.CoverPath))
+            {
+                // 若当前仅有横版封面，用低暗环境铺底 + 居中完整缩放展示，避免左右裁切标题；后台升级竖版封面后自动替换。
+                thumbHost.Children.Add(new Image { Source = coverBmp, Stretch = Stretch.UniformToFill, Opacity = 0.28 });
+                thumbHost.Children.Add(new Image { Source = coverBmp, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center });
+            }
+            else
+            {
+                thumbHost.Children.Add(new Image { Source = coverBmp, Stretch = Stretch.UniformToFill });
+            }
             thumbHost.Children.Add(new Border
             {
                 IsHitTestVisible = false,
@@ -1594,7 +1603,7 @@ public sealed partial class XboxBigScreenPage
                         {
                             var coverPreviewAction = new Action(() => PreviewImagePath(game.CoverPath, game.DisplayName));
                             var coverCard = CreateHorizontalShelfCard(
-                                336, 192,
+                                320, 172,
                                 BuildHeroGalleryCard(coverBmp, "官方封面", "按 A 查看高清封面"),
                                 FocusZone.DetailRow3Media,
                                 coverPreviewAction);
@@ -1609,7 +1618,7 @@ public sealed partial class XboxBigScreenPage
                     foreach (var shot in shots.Take(12))
                     {
                         var path = shot.FilePath;
-                        var shotBtn = CreateHorizontalShelfCard(336, 192, BuildScreenshotPhotoCard(shot), FocusZone.DetailRow3Media, () => OpenLocalMediaFile(path));
+                        var shotBtn = CreateHorizontalShelfCard(320, 172, BuildScreenshotPhotoCard(shot), FocusZone.DetailRow3Media, () => OpenLocalMediaFile(path));
                         MediaRowPanel.Children.Add(shotBtn);
                         _row3MediaCards.Add(new DetailShelfEntry(shotBtn, () => OpenLocalMediaFile(path)));
                     }
@@ -1671,12 +1680,12 @@ public sealed partial class XboxBigScreenPage
         }
         else if (_focusZone == FocusZone.DetailRow2News)
         {
-            ScrollDetailSectionVertically(Row2NewsSection);
+            ScrollDetailPairIntoView(Row2NewsSection, Row3MediaSection, focusBottom: false);
             ScrollHorizontalCardIntoView(NewsRowScroll, NewsRowPanel, _row2NewsCards, _row2FocusIndex);
         }
         else if (_focusZone == FocusZone.DetailRow3Media)
         {
-            ScrollDetailSectionVertically(Row3MediaSection);
+            ScrollDetailPairIntoView(Row2NewsSection, Row3MediaSection, focusBottom: true);
             ScrollHorizontalCardIntoView(MediaRowScroll, MediaRowPanel, _row3MediaCards, _row3FocusIndex);
         }
     }
@@ -1687,12 +1696,29 @@ public sealed partial class XboxBigScreenPage
         catch { }
     }
 
-    private void ScrollDetailSectionVertically(UIElement section)
+    /// <summary>让游戏新闻与官方壁纸/截图相册优先同屏完整展示；仅当视口高度不足容纳两排时才贴齐当前排。</summary>
+    private void ScrollDetailPairIntoView(FrameworkElement topSection, FrameworkElement bottomSection, bool focusBottom)
     {
         try
         {
-            var pt = section.TransformToVisual(DetailShelfStage).TransformPoint(new Windows.Foundation.Point(0, 0));
-            DetailRowsScroll.ChangeView(null, Math.Max(0, pt.Y - 12), null, disableAnimation: false);
+            var topY = topSection.TransformToVisual(DetailShelfStage).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+            var bottomY = bottomSection.TransformToVisual(DetailShelfStage).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+            var bottomEnd = bottomY + bottomSection.ActualHeight;
+            var viewport = DetailRowsScroll.ViewportHeight;
+            double desired;
+            if (viewport > 0 && bottomEnd - topY <= viewport + 8)
+            {
+                desired = Math.Max(0, topY - 4);
+            }
+            else if (focusBottom && viewport > 0)
+            {
+                desired = Math.Max(0, bottomEnd - viewport + 8);
+            }
+            else
+            {
+                desired = Math.Max(0, topY - 8);
+            }
+            DetailRowsScroll.ChangeView(null, desired, null, disableAnimation: false);
         }
         catch { }
     }
@@ -2228,15 +2254,25 @@ public sealed partial class XboxBigScreenPage
 
         if (coverBmp is not null)
         {
-            topRow.Children.Add(new Border
+            var coverHost = new Grid
             {
                 Width = 88,
                 Height = 124,
                 CornerRadius = new CornerRadius(12),
+                Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x15, 0x1D, 0x30)),
                 BorderBrush = LauncherPageTheme.Border,
-                BorderThickness = new Thickness(1),
-                Child = new Image { Source = coverBmp, Stretch = Stretch.UniformToFill }
-            });
+                BorderThickness = new Thickness(1)
+            };
+            if (GameLibraryScraper.IsLandscapeImageFile(game.CoverPath))
+            {
+                coverHost.Children.Add(new Image { Source = coverBmp, Stretch = Stretch.UniformToFill, Opacity = 0.28 });
+                coverHost.Children.Add(new Image { Source = coverBmp, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center });
+            }
+            else
+            {
+                coverHost.Children.Add(new Image { Source = coverBmp, Stretch = Stretch.UniformToFill });
+            }
+            topRow.Children.Add(coverHost);
         }
 
         var metaStack = new StackPanel { Spacing = 7, VerticalAlignment = VerticalAlignment.Center };

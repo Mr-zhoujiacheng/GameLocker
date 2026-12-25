@@ -160,6 +160,7 @@ public sealed partial class GameLibraryPage : Page
         _pendingRunStateMonitorGame = null;
         _deferredBackgroundLookup = null;
         _spotlightDebounceTimer?.Stop();
+        StopSpotlightCloudPulse();
         StopSpotlightVideo();
         return true;
     }
@@ -173,6 +174,7 @@ public sealed partial class GameLibraryPage : Page
         _pendingRunStateMonitorGame = null;
         _deferredBackgroundLookup = null;
         _spotlightDebounceTimer?.Stop();
+        StopSpotlightCloudPulse();
         StopSpotlightVideo();
         StopDetailRunStateMonitor();
         _activePerformanceControl?.SetActive(false);
@@ -188,6 +190,7 @@ public sealed partial class GameLibraryPage : Page
         _pendingRunStateMonitorGame = null;
         _deferredBackgroundLookup = null;
         _spotlightDebounceTimer?.Stop();
+        StopSpotlightCloudPulse();
         StopSpotlightVideo();
         StopDetailRunStateMonitor();
         CancelNewsFetch();
@@ -226,8 +229,14 @@ public sealed partial class GameLibraryPage : Page
         GameLibrarySessions.PlaytimeUpdated += OnGamePlaytimeUpdated;
         GameLibrarySessions.SaveBackupsChanged -= OnGameSaveBackupsChanged;
         GameLibrarySessions.SaveBackupsChanged += OnGameSaveBackupsChanged;
+        GameSaveSyncTracker.StateChanged -= OnSpotlightSaveSyncStateChanged;
+        GameSaveSyncTracker.StateChanged += OnSpotlightSaveSyncStateChanged;
+        SettingsService.Changed -= OnSpotlightSettingsChanged;
+        SettingsService.Changed += OnSpotlightSettingsChanged;
+        ApplySpotlightBackgroundMode(XboxBackgroundPreference.Load());
         EnsureThemeApplied(SettingsService.Current.TileTheme);
         UpdateSpotlightModVisibility();
+        UpdateSpotlightCloudSaveIndicator(_spotlightGame);
         Reload(refreshGrid: false);
         TryOpenRunningGameForSummon(foregroundWindow, bigScreenTarget);
         if (_deferSummonWork)
@@ -410,6 +419,11 @@ public sealed partial class GameLibraryPage : Page
         GameLibrarySessions.PlaytimeUpdated += OnGamePlaytimeUpdated;
         GameLibrarySessions.SaveBackupsChanged -= OnGameSaveBackupsChanged;
         GameLibrarySessions.SaveBackupsChanged += OnGameSaveBackupsChanged;
+        GameSaveSyncTracker.StateChanged -= OnSpotlightSaveSyncStateChanged;
+        GameSaveSyncTracker.StateChanged += OnSpotlightSaveSyncStateChanged;
+        SettingsService.Changed -= OnSpotlightSettingsChanged;
+        SettingsService.Changed += OnSpotlightSettingsChanged;
+        ApplySpotlightBackgroundMode(XboxBackgroundPreference.Load());
         if (_hasPendingSummon)
         {
             _hasPendingSummon = false;
@@ -450,6 +464,9 @@ public sealed partial class GameLibraryPage : Page
         _detailCardTransitionActive = false;
         GameLibrarySessions.PlaytimeUpdated -= OnGamePlaytimeUpdated;
         GameLibrarySessions.SaveBackupsChanged -= OnGameSaveBackupsChanged;
+        GameSaveSyncTracker.StateChanged -= OnSpotlightSaveSyncStateChanged;
+        SettingsService.Changed -= OnSpotlightSettingsChanged;
+        StopSpotlightCloudPulse();
         CancelNewsFetch();
         CancelAchievementsFetch();
         CancelMediaFetch();
@@ -939,6 +956,7 @@ public sealed partial class GameLibraryPage : Page
         bool? precomputedHideOnline = null)
     {
         StopSpotlightVideo();
+        StopSpotlightCloudPulse();
         _restoreDetailNavAfterToast = false;
         _selectedId = game.Id;
         if (GameGrid.ItemsSource is not null) GameGrid.SelectedItem = game;
@@ -1745,28 +1763,53 @@ public sealed partial class GameLibraryPage : Page
         _launchGraceUntilMs = 0;
         SetStatus(null);
         ApplyHeroRunningState(game, running: true);
+        var stopped = false;
         try
         {
             // 先让游戏线程恢复，才能处理正常关闭请求并保存进度。
             if (ForegroundWatcherService.AutomaticPause?.GameId == game.Id)
                 App.Main?.ReleasePanelPause();
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            var stopped = await Task.Run(() => LaunchService.StopLibraryGameAsync(game, timeout.Token));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(14));
+            stopped = await Task.Run(() => LaunchService.StopLibraryGameAsync(game, timeout.Token));
+        }
+        catch (OperationCanceledException)
+        {
+            try { stopped = await Task.Run(() => !LaunchService.IsLibraryGameRunning(game)); }
+            catch { stopped = false; }
+        }
+        catch (Exception error)
+        {
+            try { stopped = await Task.Run(() => !LaunchService.IsLibraryGameRunning(game)); }
+            catch { stopped = false; }
+            if (!stopped)
+            {
+                _closingGame = false;
+                SetStatus($"关闭游戏失败：{error.Message}");
+                if (_game?.Id == game.Id) _ = RefreshHeroRunningStateAsync(game);
+                return;
+            }
+        }
+
+        try
+        {
             if (_game?.Id != game.Id) return;
             GameLibraryPlatformDataService.InvalidateAchievements(game.Id);
             _closingGame = false;
             ApplyHeroRunningState(game, running: !stopped);
-            if (!stopped) SetStatus($"未能完全关闭 {game.DisplayName}，请检查游戏窗口。");
-        }
-        catch (Exception error)
-        {
-            _closingGame = false;
-            SetStatus($"关闭游戏失败：{error.Message}");
+            if (!stopped)
+            {
+                SetStatus($"未能完全关闭 {game.DisplayName}，请检查游戏窗口。");
+            }
+            else if (IsBigScreenMode)
+            {
+                // 全屏模式下通过卡包关闭游戏后自动收起卡包并回到全屏主页。
+                App.Main?.DismissGameLibrary(this);
+            }
         }
         finally
         {
             _closingGame = false;
-            if (_game?.Id == game.Id) _ = RefreshHeroRunningStateAsync(game);
+            if (!stopped && _game?.Id == game.Id) _ = RefreshHeroRunningStateAsync(game);
         }
     }
 
@@ -2453,18 +2496,18 @@ public sealed partial class GameLibraryPage : Page
         {
             var items = await GameLibraryNewsService.FetchAsync(game, timeoutCts.Token, forceRefresh);
             if (cancelToken.IsCancellationRequested || _game?.Id != game.Id) return;
-            RenderNewsList(host, game, items);
+            RenderNewsList(host, game, items, cancelToken);
         }
         catch (OperationCanceledException) when (cancelToken.IsCancellationRequested) { }
         catch (Exception error)
         {
             if (cancelToken.IsCancellationRequested || _game?.Id != game.Id) return;
             DebugLog.Write($"[游戏新闻] 加载失败：{error.Message}");
-            RenderNewsList(host, game, []);
+            RenderNewsList(host, game, [], cancelToken);
         }
     }
 
-    private void RenderNewsList(StackPanel host, GameLibraryEntry game, IReadOnlyList<GameNewsItem> items)
+    private void RenderNewsList(StackPanel host, GameLibraryEntry game, IReadOnlyList<GameNewsItem> items, CancellationToken token)
     {
         host.Children.Clear();
         if (items.Count == 0)
@@ -2499,6 +2542,12 @@ public sealed partial class GameLibraryPage : Page
             return;
         }
 
+        var fallbackBmp = !string.IsNullOrWhiteSpace(game.HeroPath)
+            ? GameLibraryMediaCache.GetOrCreateBitmap(game.HeroPath, decodePixelWidth: 540)
+            : (!string.IsNullOrWhiteSpace(game.CoverPath)
+                ? GameLibraryMediaCache.GetOrCreateBitmap(game.CoverPath, decodePixelWidth: 540)
+                : null);
+
         // 单行横向滑动轨道：每张卡片宽度按可视区自动算为 (宽 - 26) / 1.5，精确呈现「一个半新闻」并向右延伸
         var cards = new List<Button>(items.Count);
         var row = new StackPanel
@@ -2509,7 +2558,7 @@ public sealed partial class GameLibraryPage : Page
         };
         foreach (var item in items)
         {
-            var card = CreateNewsCard(item);
+            var card = CreateNewsCard(item, fallbackBmp, token);
             cards.Add(card);
             row.Children.Add(card);
         }
@@ -2536,92 +2585,123 @@ public sealed partial class GameLibraryPage : Page
         host.Children.Add(rail);
     }
 
-    private Button CreateNewsCard(GameNewsItem item)
+    private Button CreateNewsCard(GameNewsItem item, ImageSource? fallbackBmp, CancellationToken token)
     {
-        var body = new Grid { RowSpacing = 7 };
-        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-
-        var top = new Grid { ColumnSpacing = 6 };
-        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var badge = new Border
+        var root = new Grid
         {
-            Padding = new Thickness(7, 2, 7, 2),
-            CornerRadius = new CornerRadius(5),
-            Background = item.IsOfficial ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface,
-            BorderBrush = item.IsOfficial ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border,
-            BorderThickness = new Thickness(1),
-            Child = new TextBlock
-            {
-                Text = item.Source,
-                FontSize = 10.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = item.IsOfficial ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk
-            }
+            CornerRadius = new CornerRadius(12),
+            Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x0C, 0x12, 0x20))
         };
-        top.Children.Add(badge);
+
+        // 全屏同款全出血封面图 + 电影感底部可读渐变遮罩
+        var poster = new Image
+        {
+            Source = fallbackBmp,
+            Stretch = Stretch.UniformToFill,
+            Opacity = 0.92,
+            Visibility = fallbackBmp is not null ? Visibility.Visible : Visibility.Collapsed
+        };
+        root.Children.Add(poster);
+        if (item.ImageUri is { } uri)
+            _ = ShowSidebarNewsImageAsync(poster, LoadSidebarNewsImageAsync(uri, token, decodeWidth: 560));
+
+        root.Children.Add(new Border
+        {
+            IsHitTestVisible = false,
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(0, 1),
+                GradientStops =
+                {
+                    new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x78, 0x08, 0x0C, 0x16) },
+                    new GradientStop { Offset = 0.36, Color = Color.FromArgb(0x36, 0x08, 0x0C, 0x16) },
+                    new GradientStop { Offset = 0.66, Color = Color.FromArgb(0xC8, 0x08, 0x0C, 0x16) },
+                    new GradientStop { Offset = 1.00, Color = Color.FromArgb(0xF2, 0x06, 0x0A, 0x12) }
+                }
+            }
+        });
+
+        var overlay = new Grid { Padding = new Thickness(12, 10, 12, 12) };
+        overlay.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        overlay.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        overlay.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         var dateLabel = GameLibraryNewsService.FormatRelativeDate(item.PublishedAt);
-        if (dateLabel.Length > 0)
+        var badgeText = string.IsNullOrEmpty(dateLabel) ? item.Source : $"{item.Source} · {dateLabel}";
+        var badge = new Border
         {
-            var dateText = new TextBlock
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Padding = new Thickness(8, 2.5, 8, 2.5),
+            CornerRadius = new CornerRadius(7),
+            Background = new SolidColorBrush(Color.FromArgb(0xB4, 0x0B, 0x11, 0x1E)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(1),
+            Child = new StackPanel
             {
-                Text = dateLabel,
-                FontSize = 10.5,
-                Foreground = LauncherPageTheme.MutedInk,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            Grid.SetColumn(dateText, 2);
-            top.Children.Add(dateText);
-        }
-        body.Children.Add(top);
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                Children =
+                {
+                    new FontIcon
+                    {
+                        Glyph = "\uE8A1",
+                        FontSize = 10,
+                        Foreground = item.IsOfficial ? LauncherPageTheme.Accent : new SolidColorBrush(Color.FromArgb(0xFF, 0x38, 0xBD, 0xF8)),
+                        VerticalAlignment = VerticalAlignment.Center
+                    },
+                    new TextBlock
+                    {
+                        Text = badgeText,
+                        FontSize = 10,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = new SolidColorBrush(Color.FromArgb(0xF2, 0xF4, 0xF8, 0xFF)),
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                }
+            }
+        };
+        Grid.SetRow(badge, 0);
+        overlay.Children.Add(badge);
 
-        var titleText = new TextBlock
+        var bottomStack = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Bottom };
+        bottomStack.Children.Add(new TextBlock
         {
             Text = item.Title,
-            FontSize = 14,
-            FontWeight = FontWeights.SemiBold,
+            FontSize = 13.5,
+            FontWeight = FontWeights.Bold,
             TextWrapping = TextWrapping.Wrap,
             MaxLines = 2,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Foreground = LauncherPageTheme.Ink
-        };
-        Grid.SetRow(titleText, 1);
-        body.Children.Add(titleText);
-
+            Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xF8, 0xFA, 0xFF))
+        });
         if (!string.IsNullOrWhiteSpace(item.Summary))
         {
-            var summaryText = new TextBlock
+            bottomStack.Children.Add(new TextBlock
             {
-                Text = item.Summary,
-                FontSize = 12,
-                LineHeight = 18.5,
-                TextWrapping = TextWrapping.Wrap,
-                MaxLines = 3,
+                Text = item.Summary.Trim(),
+                FontSize = 11,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                Foreground = LauncherPageTheme.MutedInk,
-                VerticalAlignment = VerticalAlignment.Top
-            };
-            Grid.SetRow(summaryText, 2);
-            body.Children.Add(summaryText);
+                MaxLines = 1,
+                Foreground = new SolidColorBrush(Color.FromArgb(0xCC, 0xD8, 0xE6, 0xF8))
+            });
         }
+        Grid.SetRow(bottomStack, 2);
+        overlay.Children.Add(bottomStack);
+        root.Children.Add(overlay);
 
         var cardBtn = new Button
         {
-            Content = body,
+            Content = root,
             Width = 296,
-            Height = 152,
+            Height = 166,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Stretch,
-            Padding = new Thickness(14, 12, 14, 12),
-            CornerRadius = new CornerRadius(10),
-            Background = LauncherPageTheme.Card,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(13),
+            Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x0C, 0x12, 0x20)),
             BorderBrush = LauncherPageTheme.Border,
-            BorderThickness = new Thickness(1.5)
+            BorderThickness = new Thickness(1.2)
         };
         AutomationProperties.SetName(cardBtn, $"{item.Source}：{item.Title}");
         ToolTipService.SetToolTip(cardBtn, "点击或在手柄按 A 预览新闻全文");

@@ -7,14 +7,14 @@
     Background="{StaticResource LauncherPageBackground}">
     <Page.Resources>
         <Style x:Key="LibraryTriggerStyle" TargetType="Button" BasedOn="{StaticResource LauncherPageTriggerStyle}">
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="9"/>
-            <Setter Property="MinWidth" Value="38"/>
-            <Setter Property="MinHeight" Value="30"/>
-            <Setter Property="Height" Value="30"/>
-            <Setter Property="FontSize" Value="10.5"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="CornerRadius" Value="7"/>
+            <Setter Property="MinWidth" Value="24"/>
+            <Setter Property="MinHeight" Value="24"/>
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="FontSize" Value="9.5"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Padding" Value="8,0"/>
+            <Setter Property="Padding" Value="5,0"/>
         </Style>
         <Style x:Key="LibraryTabStyle" TargetType="Button">
             <Setter Property="Background" Value="Transparent"/>
@@ -23,9 +23,9 @@
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="7"/>
             <Setter Property="MinWidth" Value="0"/>
-            <Setter Property="MinHeight" Value="26"/>
-            <Setter Property="Padding" Value="10,3"/>
-            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="MinHeight" Value="24"/>
+            <Setter Property="Padding" Value="8,2"/>
+            <Setter Property="FontSize" Value="11.5"/>
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
         </Style>
         <Style x:Key="LibraryToolbarIconStyle" TargetType="Button">
@@ -92,11 +92,11 @@
     <Grid RowDefinitions="Auto,*,Auto" RowSpacing="0" KeyDown="PageKeyDown" AllowDrop="True"
           DragOver="LibraryDragOver" Drop="LibraryDrop">
 
-        <!-- 游戏库主页：顶部固定全出血壁纸/视频舞台（融入所有顶栏按钮与标题）+ 实体游戏卡片墙 + 底部悬浮按键提示条 -->
+        <!-- 游戏库主页：顶部固定全出血壁纸/视频舞台（融入顶栏与快捷操作）+ 实体游戏卡片墙 + 底部悬浮按键提示条 -->
         <Grid x:Name="LibraryView" Grid.RowSpan="3" RowDefinitions="Auto,*">
 
             <!-- 1. 固定在顶部的全出血壁纸 / 预告视频播放舞台（无外框，底部平滑融进页面背景） -->
-            <Grid x:Name="HomeHeroStage" Grid.Row="0" Height="224" Tapped="SpotlightBannerTapped">
+            <Grid x:Name="HomeHeroStage" Grid.Row="0" Height="228" Tapped="SpotlightBannerTapped">
                 <!-- 壁纸层（由 CreateSeamlessHeroBackdrop 或回退底图填充） -->
                 <Grid x:Name="SpotlightBackdropHost" IsHitTestVisible="False"/>
 
@@ -180,33 +180,43 @@
                             </Grid>
                         </Border>
 
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                            <Border x:Name="SpotlightVideoPill" Height="32" CornerRadius="9" Padding="9,0"
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <Border x:Name="SpotlightVideoPill" Height="28" CornerRadius="8" Padding="6,0"
                                     Background="#7A0E121B" BorderBrush="#32FFFFFF" BorderThickness="1"
                                     Visibility="Collapsed" IsHitTestVisible="False">
-                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                    <Ellipse x:Name="SpotlightVideoDot" Width="6" Height="6" Fill="#FF4CD99A" VerticalAlignment="Center"/>
-                                    <TextBlock x:Name="SpotlightVideoStatusText" Text="预览中" FontSize="10.5"
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <Ellipse x:Name="SpotlightVideoDot" Width="5.5" Height="5.5" Fill="#FF4CD99A" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="SpotlightVideoStatusText" Text="预览" FontSize="10"
                                                FontWeight="SemiBold" Foreground="#F0FFFFFF" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Border>
 
                             <Button x:Name="SpotlightMuteButton" Style="{StaticResource LibraryToolbarIconStyle}"
+                                    Width="30" Height="30"
                                     Visibility="Collapsed" Click="SpotlightMuteClicked"
                                     AutomationProperties.Name="切换预览视频静音" ToolTipService.ToolTip="切换视频声音">
-                                <FontIcon x:Name="SpotlightMuteIcon" Glyph="&#xE74F;" FontSize="13" Foreground="#F2FFFFFF"/>
+                                <FontIcon x:Name="SpotlightMuteIcon" Glyph="&#xE74F;" FontSize="12.5" Foreground="#F2FFFFFF"/>
+                            </Button>
+
+                            <Button x:Name="SpotlightBgModeButton" Style="{StaticResource LibraryToolbarIconStyle}"
+                                    Width="30" Height="30"
+                                    Click="SpotlightBgModeClicked"
+                                    AutomationProperties.Name="切换壁纸与视频背景" ToolTipService.ToolTip="当前为视频背景，切换到图片">
+                                <FontIcon x:Name="SpotlightBgModeIcon" Glyph="&#xE714;" FontSize="12.5" Foreground="#F2FFFFFF"/>
                             </Button>
 
                             <Button x:Name="AddToolbarButton" Style="{StaticResource LibraryToolbarIconStyle}"
+                                    Width="30" Height="30"
                                     AutomationProperties.Name="添加游戏" AutomationProperties.AcceleratorKey="X"
                                     ToolTipService.ToolTip="添加游戏 (X)" Click="AddClicked">
-                                <FontIcon x:Name="AddToolbarIcon" Glyph="&#xE710;" FontSize="13" Foreground="#F2FFFFFF"/>
+                                <FontIcon x:Name="AddToolbarIcon" Glyph="&#xE710;" FontSize="12.5" Foreground="#F2FFFFFF"/>
                             </Button>
 
                             <Button x:Name="SearchButton" Style="{StaticResource LibraryToolbarIconStyle}"
+                                    Width="30" Height="30"
                                     AutomationProperties.Name="搜索游戏"
                                     ToolTipService.ToolTip="搜索游戏" Click="SearchClicked">
-                                <FontIcon x:Name="SearchToolbarIcon" Glyph="&#xE721;" FontSize="13" Foreground="#F2FFFFFF"/>
+                                <FontIcon x:Name="SearchToolbarIcon" Glyph="&#xE721;" FontSize="12.5" Foreground="#F2FFFFFF"/>
                             </Button>
                         </StackPanel>
                     </Grid>
@@ -230,12 +240,12 @@
                     </Border>
                 </StackPanel>
 
-                <!-- 融入舞台底部的当前选中/上次游玩游戏标题、游玩信息与快捷启动/详情入口 -->
-                <Grid x:Name="HomeSpotlightContent" VerticalAlignment="Bottom" Margin="16,0,16,28"
-                      ColumnDefinitions="*,Auto" ColumnSpacing="10" Visibility="Collapsed">
-                    <StackPanel Spacing="4" VerticalAlignment="Bottom" IsHitTestVisible="False">
+                <!-- 融入舞台底部的当前选中游戏信息与简洁主机快捷操作栏（启动 / 详情 / MOD / 云存档） -->
+                <StackPanel x:Name="HomeSpotlightContent" VerticalAlignment="Bottom" Margin="16,0,16,20"
+                            Spacing="8" Visibility="Collapsed">
+                    <StackPanel Spacing="3" IsHitTestVisible="False">
                         <Border x:Name="SpotlightStatusBadge" HorizontalAlignment="Left" CornerRadius="7"
-                                Padding="7,2.5" Background="#7A0E121B" BorderBrush="#2EFFFFFF" BorderThickness="1">
+                                Padding="7,2" Background="#7A0E121B" BorderBrush="#2EFFFFFF" BorderThickness="1">
                             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                                 <Ellipse x:Name="SpotlightStatusDot" Width="5.5" Height="5.5"
                                          Fill="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
@@ -249,25 +259,25 @@
                                    TextTrimming="CharacterEllipsis" MaxLines="1"/>
                     </StackPanel>
 
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Bottom">
-                        <Button x:Name="SpotlightLaunchButton" Height="32" Padding="12,0" CornerRadius="8"
+                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                        <Button x:Name="SpotlightLaunchButton" Height="32" Padding="14,0" CornerRadius="16"
                                 Background="{StaticResource LauncherPageAccent}"
                                 Foreground="{StaticResource LauncherPageOnAccent}"
                                 BorderThickness="0" IsTabStop="False" AllowFocusOnInteraction="False"
                                 Click="SpotlightLaunchClicked" AutomationProperties.Name="启动游戏">
                             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                                 <FontIcon Glyph="&#xE768;" FontSize="11"/>
-                                <TextBlock Text="启动" FontSize="12" FontWeight="SemiBold"/>
+                                <TextBlock Text="启动" FontSize="12" FontWeight="Bold"/>
                             </StackPanel>
                         </Button>
-                        <Button x:Name="SpotlightDetailButton" Height="32" Padding="10,0" CornerRadius="8"
+                        <Button x:Name="SpotlightDetailButton" Height="32" Padding="12,0" CornerRadius="16"
                                 Background="#8A121620" Foreground="#F2FFFFFF"
                                 BorderBrush="#3EFFFFFF" BorderThickness="1"
                                 IsTabStop="False" AllowFocusOnInteraction="False"
                                 Click="SpotlightDetailClicked" AutomationProperties.Name="查看游戏详情">
                             <TextBlock Text="详情" FontSize="12" FontWeight="SemiBold"/>
                         </Button>
-                        <Button x:Name="SpotlightModButton" Width="32" Height="32" Padding="0" CornerRadius="8"
+                        <Button x:Name="SpotlightModButton" Width="32" Height="32" Padding="0" CornerRadius="16"
                                 Background="#8A121620" Foreground="#F2FFFFFF"
                                 BorderBrush="#3EFFFFFF" BorderThickness="1"
                                 IsTabStop="False" AllowFocusOnInteraction="False"
@@ -275,8 +285,28 @@
                                 ToolTipService.ToolTip="MOD 专区">
                             <FontIcon x:Name="SpotlightModIcon" Glyph="&#xEA86;" FontSize="13.5"/>
                         </Button>
+                        <Button x:Name="SpotlightCloudSaveButton" Width="32" Height="32" Padding="0" CornerRadius="16"
+                                Background="#8A121620" Foreground="#F2FFFFFF"
+                                BorderBrush="#3EFFFFFF" BorderThickness="1"
+                                Visibility="Collapsed" IsTabStop="False" AllowFocusOnInteraction="False"
+                                Click="SpotlightCloudSaveClicked" AutomationProperties.Name="云存档状态"
+                                ToolTipService.ToolTip="云存档状态">
+                            <Grid Width="18" Height="18">
+                                <FontIcon x:Name="SpotlightCloudMainIcon" Glyph="&#xE753;" FontSize="14.5"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"
+                                          Foreground="#D8E6F5FF"/>
+                                <Border x:Name="SpotlightCloudBadgeHost" Width="10" Height="10" CornerRadius="5"
+                                        HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                        Margin="0,0,-2,-1" Background="#E60B1220"
+                                        BorderThickness="1" BorderBrush="#34FFFFFF"
+                                        Visibility="Collapsed">
+                                    <FontIcon x:Name="SpotlightCloudBadgeIcon" Glyph="&#xE73E;" FontSize="6"
+                                              FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                            </Grid>
+                        </Button>
                     </StackPanel>
-                </Grid>
+                </StackPanel>
             </Grid>
 
             <!-- 2. 下方质感游戏卡片墙（向上轻叠 14px 自然承接顶部羽化壁纸/视频） -->

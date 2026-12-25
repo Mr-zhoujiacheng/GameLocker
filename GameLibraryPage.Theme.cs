@@ -182,7 +182,7 @@ public sealed partial class GameLibraryPage
             SpotlightVideoStatusText.FontFamily = hintFont;
         }
 
-        foreach (var iconBtn in new[] { SpotlightMuteButton, AddToolbarButton, SearchButton })
+        foreach (var iconBtn in new[] { SpotlightMuteButton, SpotlightBgModeButton, AddToolbarButton, SearchButton })
         {
             if (iconBtn is null) continue;
             iconBtn.CornerRadius = btnCorner;
@@ -194,6 +194,7 @@ public sealed partial class GameLibraryPage
             iconBtn.Foreground = pillInk;
         }
         if (SpotlightMuteIcon is not null) SpotlightMuteIcon.Foreground = pillInk;
+        if (SpotlightBgModeIcon is not null) SpotlightBgModeIcon.Foreground = pillInk;
         if (AddToolbarIcon is not null) AddToolbarIcon.Foreground = pillInk;
         if (SearchToolbarIcon is not null) SearchToolbarIcon.Foreground = pillInk;
 
@@ -222,14 +223,15 @@ public sealed partial class GameLibraryPage
         }
         if (SpotlightTitle is not null) SpotlightTitle.FontFamily = headingFont;
         if (SpotlightMeta is not null) SpotlightMeta.FontFamily = hintFont;
+        var pillActionCorner = new CornerRadius(theme is TileTheme.Cyberpunk or TileTheme.PixelArcade or TileTheme.RetroCrt ? buttonRadius : 16);
         if (SpotlightLaunchButton is not null)
         {
-            SpotlightLaunchButton.CornerRadius = btnCorner;
+            SpotlightLaunchButton.CornerRadius = pillActionCorner;
             SpotlightLaunchButton.FontFamily = hintFont;
         }
         if (SpotlightModButton is not null)
         {
-            SpotlightModButton.CornerRadius = btnCorner;
+            SpotlightModButton.CornerRadius = pillActionCorner;
             SpotlightModButton.Background = pillBg;
             SpotlightModButton.BorderBrush = pillBorder;
             SpotlightModButton.Foreground = pillInk;
@@ -238,11 +240,18 @@ public sealed partial class GameLibraryPage
         if (SpotlightModIcon is not null) SpotlightModIcon.Foreground = pillInk;
         if (SpotlightDetailButton is not null)
         {
-            SpotlightDetailButton.CornerRadius = btnCorner;
+            SpotlightDetailButton.CornerRadius = pillActionCorner;
             SpotlightDetailButton.Background = pillBg;
             SpotlightDetailButton.BorderBrush = pillBorder;
             SpotlightDetailButton.Foreground = pillInk;
             SpotlightDetailButton.FontFamily = hintFont;
+        }
+        if (SpotlightCloudSaveButton is not null)
+        {
+            SpotlightCloudSaveButton.CornerRadius = pillActionCorner;
+            SpotlightCloudSaveButton.Background = pillBg;
+            SpotlightCloudSaveButton.BorderBrush = pillBorder;
+            UpdateSpotlightCloudSaveIndicator(_spotlightGame);
         }
 
         ApplyLibraryTabVisuals(lightNoHero);

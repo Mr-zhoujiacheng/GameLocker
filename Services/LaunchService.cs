@@ -651,9 +651,23 @@ public static class LaunchService
             || name.StartsWith("UE4Prereq", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("UEPrereq", StringComparison.OrdinalIgnoreCase)
             || name.Contains("EasyAntiCheat", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("AntiCheat", StringComparison.OrdinalIgnoreCase)
             || name.Contains("BattlEye", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("ACE-", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("SGuard", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("KRSDK", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("KRInstall", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("HoYoKProtect", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("mhyprot", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("GameGuard", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("nProtect", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("XIGNCODE", StringComparison.OrdinalIgnoreCase)
             || name.Equals("BEService", StringComparison.OrdinalIgnoreCase)
             || name.Equals("ZFGameBrowser", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("UnrealCEF", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("QtWebEngine", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("WebHelper", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("EOSOverlay", StringComparison.OrdinalIgnoreCase)
             || name.Equals("cefprocess", StringComparison.OrdinalIgnoreCase)
             || name.Equals("DXSETUP", StringComparison.OrdinalIgnoreCase);
     }
@@ -666,7 +680,13 @@ public static class LaunchService
             pids = FindRunningLibraryGamePids(game, includeLaunchers: true);
         if (pids.Count == 0) return true;
 
-        // 1) 先礼貌请求关闭主窗口，让游戏有机会自动保存进度
+        // 1) 先礼貌请求关闭所有归属顶层窗口（兼容无边框/DX12/多窗口 UE 游戏 MainWindowHandle 为 0 的情况）
+        foreach (var window in AppWindows.Enumerate())
+        {
+            GetWindowThreadProcessId(window.Handle, out var wpid);
+            if (wpid != 0 && pids.Contains((int)wpid))
+                PostMessageW(window.Handle, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+        }
         foreach (var pid in pids)
         {
             try
@@ -677,15 +697,16 @@ public static class LaunchService
             catch { }
         }
 
-        // 等待最多 2.5 秒看是否正常退出
-        for (var i = 0; i < 16; i++)
+        // 等待最多 3 秒看是否正常退出（一旦退出立刻返回）
+        for (var i = 0; i < 20; i++)
         {
             await Task.Delay(150, token).ConfigureAwait(false);
             pids = FindRunningLibraryGamePids(game, includeLaunchers);
             if (pids.Count == 0) break;
         }
 
-        // 2) 仍驻留的进程直接结束进程树
+        // 2) 仍驻留的进程尝试结束进程树（带反作弊/提权游戏可能拒绝 Kill，但 WM_CLOSE 已触发平滑退出，
+        //    继续轮询最多 4.5 秒等待其彻底退出，避免像鸣潮一样游戏已关却误报关闭失败）
         if (pids.Count > 0)
         {
             foreach (var pid in pids)
@@ -698,12 +719,43 @@ public static class LaunchService
                 }
                 catch { }
             }
-            for (var i = 0; i < 6; i++)
+            for (var i = 0; i < 30; i++)
             {
-                await Task.Delay(100, token).ConfigureAwait(false);
+                await Task.Delay(150, token).ConfigureAwait(false);
                 pids = FindRunningLibraryGamePids(game, includeLaunchers);
                 if (pids.Count == 0) break;
             }
+        }
+
+        // 3) 过滤已经退出但句柄尚未完全回收的进程，并确认是否仍有可见游戏窗口或真实游戏主进程
+        if (pids.Count > 0)
+        {
+            var alive = new HashSet<int>();
+            foreach (var pid in pids)
+            {
+                try
+                {
+                    using var process = Process.GetProcessById(pid);
+                    if (!process.HasExited) alive.Add(pid);
+                }
+                catch { }
+            }
+            pids = alive;
+        }
+
+        if (pids.Count > 0 && !includeLaunchers)
+        {
+            var (realExe, _) = ResolveEffectiveGameTarget(game);
+            var hasVisibleGameWindow = AppWindows.Enumerate().Any(w =>
+            {
+                GetWindowThreadProcessId(w.Handle, out var wpid);
+                return wpid != 0 && pids.Contains((int)wpid);
+            });
+            var hasPrimaryExe = !string.IsNullOrWhiteSpace(realExe) && pids.Any(pid =>
+                ReadIdentity(pid) is { } id && string.Equals(id.Path, realExe, StringComparison.OrdinalIgnoreCase));
+            // 游戏主程序和全部可见窗口均已退出时，残留的通常是后台 SDK/反作弊收尾进程，视为已关闭
+            if (!hasVisibleGameWindow && (string.IsNullOrWhiteSpace(realExe) || !hasPrimaryExe))
+                pids.Clear();
         }
 
         var key = "game-library:" + game.Id.ToString("N");
@@ -1403,5 +1455,7 @@ public static class LaunchService
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
     [DllImport("user32.dll")] private static extern IntPtr GetWindowLongPtrW(IntPtr hwnd, int index);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextW(IntPtr hwnd, System.Text.StringBuilder text, int size);
+    private const uint WM_CLOSE = 0x0010;
+    [DllImport("user32.dll")] private static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(IntPtr hwnd, System.Text.StringBuilder text, int size);
 }

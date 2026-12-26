@@ -70,11 +70,15 @@ internal sealed class SelectionGlow
     private Microsoft.UI.Xaml.Shapes.Path? _arcadeFrame;
     private Canvas? _comicFrame;
     private Canvas? _crtFrame;
+    private Canvas? _crimsonFrame;
+    private Canvas? _auroraFrame;
     private bool _mechaStyle;
     private bool _cyberStyle;
     private bool _arcadeStyle;
     private bool _comicStyle;
     private bool _crtStyle;
+    private bool _crimsonStyle;
+    private bool _auroraStyle;
     private bool _compactStyle;
     private readonly double[] _thickness;
     private readonly byte[] _alpha;
@@ -232,7 +236,8 @@ internal sealed class SelectionGlow
     /// <summary>滚动后由页面主动刷新一次（程序化滚动时 ViewChanged 可能早于布局，自己那次算出来还是旧位置）</summary>
     public void Refresh() => Move();
 
-    private double PageCursorThickness => _cyberStyle || _arcadeStyle || _comicStyle || _crtStyle ? 0 : _mechaStyle ? 1 : _compactStyle ? 1.5 : CursorThickness;
+    private double PageCursorThickness => _cyberStyle || _arcadeStyle || _comicStyle || _crtStyle || _crimsonStyle || _auroraStyle
+        ? 0 : _mechaStyle ? 1 : _compactStyle ? 1.5 : CursorThickness;
 
     internal void SetPageStyle(Models.TileTheme theme)
     {
@@ -241,15 +246,20 @@ internal sealed class SelectionGlow
         var arcade = theme == Models.TileTheme.PixelArcade;
         var comic = theme == Models.TileTheme.PopComic;
         var crt = theme == Models.TileTheme.RetroCrt;
+        var crimson = theme == Models.TileTheme.CrimsonObsidian;
+        var aurora = theme == Models.TileTheme.AuroraEmerald;
         var compact = theme is Models.TileTheme.BlackGold or Models.TileTheme.NightVoyage
             or Models.TileTheme.NeonCyber or Models.TileTheme.WarmPaper or Models.TileTheme.SilverMist;
         if (_mechaStyle == mecha && _cyberStyle == cyber && _arcadeStyle == arcade
-            && _comicStyle == comic && _crtStyle == crt && _compactStyle == compact) return;
+            && _comicStyle == comic && _crtStyle == crt
+            && _crimsonStyle == crimson && _auroraStyle == aurora && _compactStyle == compact) return;
         _mechaStyle = mecha;
         _cyberStyle = cyber;
         _arcadeStyle = arcade;
         _comicStyle = comic;
         _crtStyle = crt;
+        _crimsonStyle = crimson;
+        _auroraStyle = aurora;
         _compactStyle = compact;
         if (_target is not null && _adjustTargetBorder) WriteThickness(_target, new Thickness(PageCursorThickness));
         _drawnBounds = null;
@@ -284,6 +294,8 @@ internal sealed class SelectionGlow
         if (_arcadeFrame is not null) _arcadeFrame.Visibility = Visibility.Collapsed;
         if (_comicFrame is not null) _comicFrame.Visibility = Visibility.Collapsed;
         if (_crtFrame is not null) _crtFrame.Visibility = Visibility.Collapsed;
+        if (_crimsonFrame is not null) _crimsonFrame.Visibility = Visibility.Collapsed;
+        if (_auroraFrame is not null) _auroraFrame.Visibility = Visibility.Collapsed;
         foreach (var ring in _rings)
             if (ring is not null) ring.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -397,6 +409,34 @@ internal sealed class SelectionGlow
             return;
         }
 
+        if (_crimsonStyle)
+        {
+            if (_crimsonFrame is null)
+            {
+                _crimsonFrame = CrimsonBladeVisuals.CreateFocusOverlay();
+                _layer.Children.Add(_crimsonFrame);
+            }
+            CrimsonBladeVisuals.PositionFocusOverlay(_crimsonFrame, rect.Width, rect.Height);
+            Canvas.SetLeft(_crimsonFrame, rect.X);
+            Canvas.SetTop(_crimsonFrame, rect.Y);
+            _crimsonFrame.Visibility = Visibility.Visible;
+            return;
+        }
+
+        if (_auroraStyle)
+        {
+            if (_auroraFrame is null)
+            {
+                _auroraFrame = AuroraPrismVisuals.CreateFocusOverlay();
+                _layer.Children.Add(_auroraFrame);
+            }
+            AuroraPrismVisuals.PositionFocusOverlay(_auroraFrame, rect.Width, rect.Height, _radius);
+            Canvas.SetLeft(_auroraFrame, rect.X);
+            Canvas.SetTop(_auroraFrame, rect.Y);
+            _auroraFrame.Visibility = Visibility.Visible;
+            return;
+        }
+
         if (!_adjustTargetBorder)
         {
             _crispBorder ??= new Border
@@ -414,7 +454,7 @@ internal sealed class SelectionGlow
             Canvas.SetTop(_crispBorder, rect.Y);
             _crispBorder.Visibility = Visibility.Visible;
         }
-        var ringCount = _compactStyle ? 1 : _thickness.Length;
+        var ringCount = _compactStyle ? Math.Min(2, _thickness.Length) : _thickness.Length;
         for (var i = 0; i < ringCount; i++)
         {
             var grow = _thickness[i];

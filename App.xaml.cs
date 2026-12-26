@@ -389,6 +389,8 @@ public partial class App : Application
         XboxBigScreenHomeWindow? startupHome = null;
         if (launchXboxBigScreen)
         {
+            // 开机直达大屏模式：第一时间清理系统可能拉起的原版 Xbox 客户端进程，避免闪现抢屏
+            _ = Task.Run(() => XboxFullScreenStartupService.CloseDefaultXboxHomeProcesses());
             // 先让合成器显示过渡动画，再初始化托盘、手柄、侧边栏和游戏库。
             startupHome = new XboxBigScreenHomeWindow(embeddedInMain: true, showStartup: true, startupStatus: "正在启动大屏幕模式…");
             startupHome.ActivateForeground();

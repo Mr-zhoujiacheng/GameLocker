@@ -57,6 +57,16 @@ internal static class MechaConsole
             RetroCrtVisuals.SetTileOutline(tile, color, thickness);
             return;
         }
+        if (CrimsonBladeVisuals.HasFace(tile))
+        {
+            CrimsonBladeVisuals.SetTileOutline(tile, color, thickness);
+            return;
+        }
+        if (AuroraPrismVisuals.HasFace(tile))
+        {
+            AuroraPrismVisuals.SetTileOutline(tile, color, thickness);
+            return;
+        }
         tile.BorderBrush = new SolidColorBrush(color);
         tile.BorderThickness = new Thickness(thickness);
     }

@@ -235,8 +235,9 @@ public sealed partial class GameLibraryPage
         var theme = SettingsService.Current.TileTheme;
         return theme switch
         {
-            TileTheme.Cyberpunk or TileTheme.PixelArcade => new CornerRadius(0),
+            TileTheme.Cyberpunk or TileTheme.PixelArcade or TileTheme.RetroCrt => new CornerRadius(0),
             TileTheme.MechaWorkshop => new CornerRadius(2),
+            TileTheme.CrimsonObsidian => new CornerRadius(2.5),
             _ => new CornerRadius(3)
         };
     }
@@ -2742,7 +2743,7 @@ public sealed partial class GameLibraryPage
     {
         var current = initial;
         var theme = SettingsService.Current.TileTheme;
-        var sharpTrack = theme is TileTheme.Cyberpunk or TileTheme.PixelArcade;
+        var sharpTrack = theme is TileTheme.Cyberpunk or TileTheme.PixelArcade or TileTheme.RetroCrt;
         var track = new Border
         {
             Width = 38,

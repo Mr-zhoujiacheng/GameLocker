@@ -35,7 +35,8 @@ public sealed partial class GamepadHintBar : UserControl
     {
         TileTheme.PixelArcade or TileTheme.RetroCrt => 0,
         TileTheme.PopComic => 3,
-        TileTheme.NeonCyber => 4,
+        TileTheme.CrimsonObsidian => 2,
+        TileTheme.NeonCyber or TileTheme.AuroraEmerald => 4,
         TileTheme.NightVoyage or TileTheme.MechaWorkshop => 1,
         _ => null
     };

@@ -29,6 +29,8 @@ public static class TileStyle
         TileTheme.Cyberpunk => 2,
         TileTheme.PopComic => 4,
         TileTheme.RetroCrt => 0,
+        TileTheme.CrimsonObsidian => 4,
+        TileTheme.AuroraEmerald => 9,
         _ => 6
     };
 
@@ -39,6 +41,8 @@ public static class TileStyle
 
     private static readonly Color NeutralDarkInk = Color.FromArgb(255, 22, 32, 46);
     internal static readonly Color BlackGoldGlyph = Color.FromArgb(255, 245, 211, 138);
+    internal static readonly Color CrimsonGlyph = Color.FromArgb(255, 255, 92, 120);
+    internal static readonly Color AuroraGlyph = Color.FromArgb(255, 62, 242, 188);
 
     private static Color DarkInkColor => IsPaperTheme
         ? Color.FromArgb(255, 43, 33, 26)
@@ -177,6 +181,20 @@ public static class TileStyle
                 Mix(Color.FromArgb(0xE6, 22, 21, 27), backdrop, 0.14),
                 Mix(Color.FromArgb(0xEE, 13, 13, 17), backdrop, 0.14));
         }
+        if (theme == TileTheme.CrimsonObsidian)
+        {
+            var backdrop = ParseTileColor(settings?.BackgroundColor) ?? ParseTileColor(LauncherAppearance.CrimsonObsidianBackground)!.Value;
+            return AngledFill(Mix(Mix(Color.FromArgb(0xE4, 48, 28, 40), backdrop, 0.14), accent, 0.18),
+                Mix(Color.FromArgb(0xEA, 24, 21, 31), backdrop, 0.14),
+                Mix(Color.FromArgb(0xF2, 13, 12, 18), backdrop, 0.14));
+        }
+        if (theme == TileTheme.AuroraEmerald)
+        {
+            var backdrop = ParseTileColor(settings?.BackgroundColor) ?? ParseTileColor(LauncherAppearance.AuroraEmeraldBackground)!.Value;
+            return AngledFill(Mix(Mix(Color.FromArgb(0xE0, 24, 62, 70), backdrop, 0.14), accent, 0.16),
+                Mix(Color.FromArgb(0xE8, 14, 38, 46), backdrop, 0.14),
+                Mix(Color.FromArgb(0xF0, 7, 20, 26), backdrop, 0.14));
+        }
         if (LauncherAppearance.IsGameTheme(theme))
             return GameTileFill(theme, accent, settings);
 
@@ -277,6 +295,8 @@ public static class TileStyle
             TileTheme.Cyberpunk => (Color.FromArgb(0xB8, 10, 26, 44), Color.FromArgb(0xC6, 5, 10, 20)),
             TileTheme.PopComic => (Color.FromArgb(0x36, 255, 212, 38), Color.FromArgb(0x18, 250, 243, 223)),
             TileTheme.RetroCrt => (Color.FromArgb(0xC8, 8, 26, 14), Color.FromArgb(0xE8, 3, 9, 5)),
+            TileTheme.CrimsonObsidian => (Color.FromArgb(0x36, 184, 36, 68), Color.FromArgb(0x6E, 10, 10, 15)),
+            TileTheme.AuroraEmerald => (Color.FromArgb(0x42, 26, 128, 118), Color.FromArgb(0x76, 6, 17, 20)),
             _ => (Microsoft.UI.Colors.Transparent, Microsoft.UI.Colors.Transparent)
         };
         if (settings.TileTheme == TileTheme.NightVoyage)
@@ -326,6 +346,8 @@ public static class TileStyle
         TileTheme.Cyberpunk => CyberInventorySlot.FocusColor,
         TileTheme.PopComic => PopComicVisuals.PopRed,
         TileTheme.RetroCrt => RetroCrtVisuals.Phosphor,
+        TileTheme.CrimsonObsidian => LauncherAppearance.CrimsonBlade,
+        TileTheme.AuroraEmerald => LauncherAppearance.AuroraJade,
         _ => Color.FromArgb(255, 155, 226, 255)
     };
 
@@ -339,6 +361,8 @@ public static class TileStyle
         TileTheme.BlackGold => Color.FromArgb(alpha, 245, 211, 138),
         TileTheme.PopComic => Color.FromArgb(alpha, 255, 59, 48),
         TileTheme.RetroCrt => Color.FromArgb(alpha, 57, 255, 122),
+        TileTheme.CrimsonObsidian => Color.FromArgb(alpha, 255, 59, 92),
+        TileTheme.AuroraEmerald => Color.FromArgb(alpha, 46, 232, 165),
         _ => Color.FromArgb(alpha, 76, 194, 255)
     };
 
@@ -362,6 +386,8 @@ public static class TileStyle
         TileTheme.Cyberpunk => Mix(CyberInventorySlot.SelectedTop, accent, 0.14),
         TileTheme.PopComic => Mix(PopComicVisuals.PopBlue, accent, 0.28),
         TileTheme.RetroCrt => Color.FromArgb(255, 14, 52, 28),
+        TileTheme.CrimsonObsidian => Mix(Color.FromArgb(255, 154, 34, 58), accent, 0.16),
+        TileTheme.AuroraEmerald => Mix(Color.FromArgb(255, 20, 108, 98), accent, 0.18),
         _ => Mix(Color.FromArgb(255, 34, 46, 62), accent, 0.22)
     };
 
@@ -383,6 +409,8 @@ public static class TileStyle
         TileTheme.Cyberpunk => CyberInventorySlot.Seam,
         TileTheme.PopComic => PopComicVisuals.Ink,
         TileTheme.RetroCrt => RetroCrtVisuals.Wire,
+        TileTheme.CrimsonObsidian => Color.FromArgb(0xCC, 186, 56, 80),
+        TileTheme.AuroraEmerald => Color.FromArgb(0xCC, 46, 146, 134),
         _ => Color.FromArgb(0xC0, 56, 70, 90)
     };
 
@@ -411,6 +439,8 @@ public static class TileStyle
         {
             TileTheme.SilverMist when !noColor => new SolidColorBrush(SilverGlyphColor(accent, darkInk)),
             TileTheme.BlackGold when !darkInk && !noColor => new SolidColorBrush(BlackGoldGlyph),
+            TileTheme.CrimsonObsidian when !darkInk && !noColor => new SolidColorBrush(CrimsonGlyph),
+            TileTheme.AuroraEmerald when !darkInk && !noColor => new SolidColorBrush(AuroraGlyph),
             TileTheme.PopComic when darkInk => new SolidColorBrush(PopComicVisuals.Ink),
             TileTheme.RetroCrt => new SolidColorBrush(RetroCrtVisuals.Phosphor),
             _ => TileInk(darkInk)

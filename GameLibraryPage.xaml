@@ -135,7 +135,7 @@
                 </Grid>
 
                 <!-- 顶部与文字区柔和可读性保护层：底端自然归零，杜绝中下段黑带与底边硬切线 -->
-                <Border IsHitTestVisible="False">
+                <Border x:Name="SpotlightReadabilityScrim" IsHitTestVisible="False">
                     <Border.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                             <GradientStop Offset="0.00" Color="#8A080B12"/>
@@ -148,7 +148,7 @@
                         </LinearGradientBrush>
                     </Border.Background>
                 </Border>
-                <Border IsHitTestVisible="False">
+                <Border x:Name="SpotlightRadialScrim" IsHitTestVisible="False">
                     <Border.Background>
                         <RadialGradientBrush Center="0.08,0.72" GradientOrigin="0.08,0.72" RadiusX="0.62" RadiusY="0.46">
                             <GradientStop Offset="0.00" Color="#6E080B12"/>
@@ -471,6 +471,8 @@
                     Background="{StaticResource LauncherPopupBackground}" BorderBrush="{StaticResource LauncherPageBorder}"
                     IsHitTestVisible="False">
                 <Grid>
+                    <Border x:Name="LibraryHintTopSheen" Height="1" VerticalAlignment="Top" Margin="6,0"
+                            Background="#2AFFFFFF" IsHitTestVisible="False"/>
                     <StackPanel x:Name="LibraryHintKeysPanel" Orientation="Horizontal" Spacing="13" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                             <Border x:Name="HomeHintKeyA" Width="17" Height="17" CornerRadius="8.5" Background="#FF22C55E" VerticalAlignment="Center">

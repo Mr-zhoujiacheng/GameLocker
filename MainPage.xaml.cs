@@ -6698,6 +6698,8 @@ public sealed partial class MainPage : Page
     private Microsoft.UI.Xaml.Shapes.Path? _mechaFocusFrame;
     private Microsoft.UI.Xaml.Shapes.Path? _cyberSlotFrame;
     private Microsoft.UI.Xaml.Shapes.Path? _arcadeTileFrame;
+    private Canvas? _crimsonTileFrame;
+    private Canvas? _auroraTileFrame;
 
     private void UpdateSelectionHalo()
     {
@@ -6729,6 +6731,8 @@ public sealed partial class MainPage : Page
         var armored = mecha && MechaConsole.HasFace(tile);
         var cyber = SettingsService.Current.TileTheme == TileTheme.Cyberpunk;
         var arcade = SettingsService.Current.TileTheme == TileTheme.PixelArcade;
+        var crimson = SettingsService.Current.TileTheme == TileTheme.CrimsonObsidian && CrimsonBladeVisuals.HasFace(tile);
+        var aurora = SettingsService.Current.TileTheme == TileTheme.AuroraEmerald && AuroraPrismVisuals.HasFace(tile);
         var quiet = cyber || SettingsService.Current.TileTheme is TileTheme.BlackGold or TileTheme.NightVoyage;
         var slot = cyber ? GameThemeVisuals.HomeSlot(tile) : null;
         for (var i = 0; i < SelectionRings.Length; i++)
@@ -6736,7 +6740,7 @@ public sealed partial class MainPage : Page
             var (outset, stroke, alpha, keyline) = SelectionRings[i];
             var ring = (Border)halo.Children[i];
             var visible = mecha ? !armored && outset == 0 : !quiet || outset == 0;
-            ring.Visibility = visible && slot is null && !arcade ? Visibility.Visible : Visibility.Collapsed;
+            ring.Visibility = visible && slot is null && !arcade && !crimson && !aurora ? Visibility.Visible : Visibility.Collapsed;
             ring.BorderThickness = new Thickness(quiet ? (keyline ? 2 : 1.5) : mecha && keyline ? 2.25 : stroke);
             ring.Width = tile.Width + outset * 2;
             ring.Height = tile.Height + outset * 2;
@@ -6780,6 +6784,26 @@ public sealed partial class MainPage : Page
         {
             frame.Visibility = armored ? Visibility.Visible : Visibility.Collapsed;
             if (armored) MechaConsole.PositionFocusFrame(frame, tile.Width, tile.Height);
+        }
+        if (crimson && _crimsonTileFrame is null)
+        {
+            _crimsonTileFrame = CrimsonBladeVisuals.CreateFocusOverlay();
+            halo.Children.Add(_crimsonTileFrame);
+        }
+        if (_crimsonTileFrame is { } crimsonFrame)
+        {
+            crimsonFrame.Visibility = crimson ? Visibility.Visible : Visibility.Collapsed;
+            if (crimson) CrimsonBladeVisuals.PositionFocusOverlay(crimsonFrame, tile.Width, tile.Height);
+        }
+        if (aurora && _auroraTileFrame is null)
+        {
+            _auroraTileFrame = AuroraPrismVisuals.CreateFocusOverlay();
+            halo.Children.Add(_auroraTileFrame);
+        }
+        if (_auroraTileFrame is { } auroraFrame)
+        {
+            auroraFrame.Visibility = aurora ? Visibility.Visible : Visibility.Collapsed;
+            if (aurora) AuroraPrismVisuals.PositionFocusOverlay(auroraFrame, tile.Width, tile.Height, radius > 0 ? radius : 9);
         }
         if (!host.Children.Contains(halo)) host.Children.Add(halo);
         _selectionHaloHost = host;

@@ -38,6 +38,8 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         new(TileTheme.Cyberpunk, "赛博朋克", "夜城深蓝切角槽 · 电光青描边与霓虹黄导轨"),
         new(TileTheme.PopComic, "漫绘波普", "美漫波普硬黑影 · 粗墨描边与三原色色块"),
         new(TileTheme.RetroCrt, "荧光终端", "纯黑荧光终端 · 边缘示波刻度与荧光绿线框"),
+        new(TileTheme.CrimsonObsidian, "绯红暗刃", "双斜切碳纤装甲 · 绯红刀锋倒角与隐匿双翼"),
+        new(TileTheme.AuroraEmerald, "极光秘境", "极夜三色极光光谱 · 晶面折射与四芒星芒"),
     ];
 
     /// <summary>主题预览用的示例颜色（固定，避免预览随磁贴随机配色变化）</summary>
@@ -46,7 +48,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
 
     /// <summary>展开列表中的选项行（光标高亮 + 选中标记用）</summary>
     private readonly Dictionary<TileTheme, Border> _themeOptionBorders = [];
-    private readonly Dictionary<TileTheme, FontIcon> _themeChecks = [];
+    private readonly Dictionary<TileTheme, UIElement> _themeChecks = [];
     private readonly List<Border> _themeRows = [];
     private bool _themeExpanded;
     private TileTheme _currentTheme = TileTheme.MechaWorkshop;
@@ -76,13 +78,13 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         [
             (LauncherAppearance.LiquidGlassBackground, DarkGrayCard, DarkGrayCheck),
             (LauncherAppearance.CyberpunkBackground, BlackCard, BlackCheck),
-            ("#102A43", BlueCard, BlueCheck),
+            (LauncherAppearance.CrimsonObsidianBackground, BlueCard, BlueCheck),
             (LauncherAppearance.PixelArcadeBackground, PurpleCard, PurpleCheck),
             (LauncherAppearance.RetroCrtBackground, GreenCard, GreenCheck),
             (LauncherAppearance.BlackGoldBackground, BrownCard, BrownCheck),
             (LauncherAppearance.NightVoyageBackground, InkBlueCard, InkBlueCheck),
             (LauncherAppearance.MechaBackground, WineCard, WineCheck),
-            ("#16323A", TealCard, TealCheck),
+            (LauncherAppearance.AuroraEmeraldBackground, TealCard, TealCheck),
             AddLightColorCard(1, LauncherAppearance.PopComicBackground, "漫绘米"),
             AddLightColorCard(2, LauncherAppearance.SilverMistBackground, "霜银"),
             AddLightColorCard(3, LauncherAppearance.WarmPaperBackground, "象牙白"),
@@ -136,6 +138,8 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         swatch.Children.Add(new Border
         {
             Background = new SolidColorBrush(TileStyle.ParseTileColor(hex)!.Value),
+            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x34, 26, 39, 48)),
+            BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6)
         });
         swatch.Children.Add(check);
@@ -540,10 +544,11 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         // 卡片与 ± 步进按钮统一自绘白框（系统焦点框在这些小按钮上几乎看不见）
         c is Border or Button;
 
-    /// <summary>高亮当前光标所在控件：卡片/步进按钮=白框；色卡未被选中时恢复浅紫框</summary>
+    /// <summary>高亮当前光标所在控件：卡片/步进按钮=强调色框；未聚焦卡片保留主题质感边</summary>
     private void UpdateCursor(FrameworkElement? cursor)
     {
         var idleCard = LauncherPageTheme.MaterialCardEdge ?? TransparentBrush;
+        _themeOptionBorders.TryGetValue(_currentTheme, out var activeThemeRow);
         foreach (var ctl in _controls)
         {
             var on = ReferenceEquals(ctl, cursor);
@@ -555,11 +560,19 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
                         if (ReferenceEquals(card, b) &&
                             string.Equals(hex, _selectedColorHex, StringComparison.OrdinalIgnoreCase))
                             selected = true;
-                    b.BorderBrush = on ? CursorBrush : selected ? SelectedBrush : TransparentBrush;
+                    var isSettingCard = ReferenceEquals(b.Background, LauncherPageTheme.Card);
+                    b.BorderBrush = on ? CursorBrush : selected ? SelectedBrush : isSettingCard ? idleCard : TransparentBrush;
                     break;
                 // 主题卡片与展开的选项行：描边直接画在该行 Border 上
                 case Border bd:
-                    bd.BorderBrush = on ? CursorBrush : ReferenceEquals(bd.Background, LauncherPageTheme.Card) ? idleCard : TransparentBrush;
+                    if (on)
+                        bd.BorderBrush = CursorBrush;
+                    else if (ReferenceEquals(bd, activeThemeRow))
+                        bd.BorderBrush = SelectedBrush;
+                    else if (_themeRows.Contains(bd))
+                        bd.BorderBrush = idleCard;
+                    else
+                        bd.BorderBrush = ReferenceEquals(bd.Background, LauncherPageTheme.Card) ? idleCard : TransparentBrush;
                     break;
             }
         }
@@ -746,18 +759,20 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
             TileTheme.Cyberpunk => 2,
             TileTheme.PopComic => 4,
             TileTheme.RetroCrt => 0,
+            TileTheme.CrimsonObsidian => 4,
+            TileTheme.AuroraEmerald => 7,
             _ => 7
         };
 
         var miniTile = new Border
         {
-            Width = 34,
+            Width = 36,
             Height = 34,
             CornerRadius = new CornerRadius(tileRadius),
             Background = TileStyle.FillFor(opt.Theme, PreviewAccent, previewSettings),
             Child = BuildThemeSwatchGlyph(opt.Theme, 15),
             BorderBrush = new SolidColorBrush(TileStyle.TileBorderColorFor(opt.Theme, PreviewAccent)),
-            BorderThickness = new Thickness(TileStyle.TileBorderThicknessFor(opt.Theme)),
+            BorderThickness = new Thickness(opt.Theme == TileTheme.PopComic ? 1.8 : TileStyle.TileBorderThicknessFor(opt.Theme)),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Bottom
         };
@@ -765,47 +780,53 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
 
         var accentChip = new Border
         {
-            Width = 14,
+            Width = 17,
             Height = 34,
-            CornerRadius = new CornerRadius(Math.Min(tileRadius, 4)),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x38, previewPalette.Accent.R, previewPalette.Accent.G, previewPalette.Accent.B)),
-            BorderBrush = new SolidColorBrush(previewPalette.Accent),
-            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(opt.Theme is TileTheme.PixelArcade or TileTheme.Cyberpunk or TileTheme.RetroCrt ? 0 : Math.Min(tileRadius, 4)),
+            Background = new SolidColorBrush(opt.Theme == TileTheme.PopComic
+                ? PopComicVisuals.PopYellow
+                : Windows.UI.Color.FromArgb(0x3C, previewPalette.Accent.R, previewPalette.Accent.G, previewPalette.Accent.B)),
+            BorderBrush = new SolidColorBrush(opt.Theme == TileTheme.PopComic ? PopComicVisuals.Ink : previewPalette.Accent),
+            BorderThickness = new Thickness(opt.Theme == TileTheme.PopComic ? 1.5 : 1),
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Bottom,
             Child = new Border
             {
                 Width = 6,
                 Height = 6,
-                CornerRadius = new CornerRadius(opt.Theme is TileTheme.PixelArcade or TileTheme.Cyberpunk ? 0 : 3),
-                Background = new SolidColorBrush(previewPalette.Accent),
+                CornerRadius = new CornerRadius(opt.Theme is TileTheme.PixelArcade or TileTheme.Cyberpunk or TileTheme.RetroCrt ? 0 : 3),
+                Background = new SolidColorBrush(opt.Theme == TileTheme.PopComic ? PopComicVisuals.PopRed : previewPalette.Accent),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Top,
                 Margin = new Thickness(0, 4, 0, 0)
             }
         };
 
-        var headerBar = new Border
-        {
-            Height = 3,
-            CornerRadius = new CornerRadius(opt.Theme is TileTheme.PixelArcade or TileTheme.Cyberpunk ? 0 : 1.5),
-            Background = new SolidColorBrush(previewPalette.Accent),
-            Width = 26,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Top
-        };
+        var headerBar = BuildThemePreviewHeader(opt.Theme, previewPalette);
 
         var previewContent = new Grid { Padding = new Thickness(5) };
         previewContent.Children.Add(headerBar);
         previewContent.Children.Add(miniTile);
         previewContent.Children.Add(accentChip);
 
+        var swatchRadius = opt.Theme is TileTheme.PixelArcade or TileTheme.Cyberpunk or TileTheme.RetroCrt
+            ? 0
+            : opt.Theme is TileTheme.PopComic or TileTheme.CrimsonObsidian ? 4 : opt.Theme == TileTheme.MechaWorkshop ? 2 : 9;
         var swatch = new Border
         {
-            Width = 62,
-            Height = 52,
-            CornerRadius = new CornerRadius(opt.Theme is TileTheme.PixelArcade or TileTheme.Cyberpunk or TileTheme.RetroCrt ? 0 : opt.Theme == TileTheme.PopComic ? 4 : 9),
-            Background = new SolidColorBrush(backdropColor),
+            Width = 70,
+            Height = 54,
+            CornerRadius = new CornerRadius(swatchRadius),
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(1, 1),
+                GradientStops =
+                {
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(0xFF, previewPalette.Top.R, previewPalette.Top.G, previewPalette.Top.B), Offset = 0 },
+                    new GradientStop { Color = backdropColor, Offset = 1 }
+                }
+            },
             BorderBrush = new SolidColorBrush(previewPalette.Edge),
             BorderThickness = new Thickness(opt.Theme == TileTheme.PopComic ? 2 : 1.2),
             VerticalAlignment = VerticalAlignment.Center,
@@ -816,8 +837,35 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         {
             Text = opt.Name,
             FontSize = 14,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center
         };
+
+        // 迷你三色色点（底色 / 强调色 / 边框色），直观呈现每套主题的配色语言
+        var dotRadius = new CornerRadius(opt.Theme is TileTheme.PixelArcade or TileTheme.Cyberpunk or TileTheme.RetroCrt ? 0 : 3);
+        var paletteDots = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 3,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        foreach (var dotColor in new[] { backdropColor, previewPalette.Accent, previewPalette.Edge })
+        {
+            paletteDots.Children.Add(new Border
+            {
+                Width = 6,
+                Height = 6,
+                CornerRadius = dotRadius,
+                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, dotColor.R, dotColor.G, dotColor.B)),
+                BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x40, 255, 255, 255)),
+                BorderThickness = new Thickness(0.6)
+            });
+        }
+
+        var nameRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
+        nameRow.Children.Add(name);
+        nameRow.Children.Add(paletteDots);
+
         var desc = new TextBlock
         {
             Text = opt.Desc,
@@ -827,16 +875,41 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
             MaxLines = 2
         };
         var text = new StackPanel { Spacing = 3, Margin = new Thickness(12, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-        text.Children.Add(name);
+        text.Children.Add(nameRow);
         text.Children.Add(desc);
 
-        var check = new FontIcon
+        var activeBadge = new Border
         {
-            Glyph = "\uE73E",
-            FontSize = 14,
-            Foreground = LauncherPageTheme.Accent,
+            Padding = new Thickness(6, 2, 6, 2),
+            CornerRadius = new CornerRadius(5),
+            Background = LauncherPageTheme.AccentTint,
+            BorderBrush = LauncherPageTheme.AccentBorder,
+            BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center,
-            Visibility = Visibility.Collapsed
+            Visibility = Visibility.Collapsed,
+            Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 3,
+                Children =
+                {
+                    new FontIcon
+                    {
+                        Glyph = "\uE73E",
+                        FontSize = 10.5,
+                        Foreground = LauncherPageTheme.Accent,
+                        VerticalAlignment = VerticalAlignment.Center
+                    },
+                    new TextBlock
+                    {
+                        Text = "当前",
+                        FontSize = 10.5,
+                        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                        Foreground = LauncherPageTheme.Accent,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                }
+            }
         };
 
         var grid = new Grid();
@@ -844,10 +917,10 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(text, 1);
-        Grid.SetColumn(check, 2);
+        Grid.SetColumn(activeBadge, 2);
         grid.Children.Add(swatch);
         grid.Children.Add(text);
-        grid.Children.Add(check);
+        grid.Children.Add(activeBadge);
 
         var row = new Border
         {
@@ -869,7 +942,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
 
         _themeRows.Add(row);
         _themeOptionBorders[opt.Theme] = row;
-        _themeChecks[opt.Theme] = check;
+        _themeChecks[opt.Theme] = activeBadge;
         return row;
     }
 
@@ -887,6 +960,8 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
             TileTheme.BlackGold => "\uE735",
             TileTheme.PopComic => "\uE734",
             TileTheme.RetroCrt => "\uE756",
+            TileTheme.CrimsonObsidian => "\uE9D9",
+            TileTheme.AuroraEmerald => "\uE706",
             _ => null
         };
         if (glyph is null) return null;
@@ -907,6 +982,8 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
                 TileTheme.BlackGold => TileStyle.BlackGoldGlyph,
                 TileTheme.PopComic => PopComicVisuals.Ink,
                 TileTheme.RetroCrt => RetroCrtVisuals.Phosphor,
+                TileTheme.CrimsonObsidian => TileStyle.CrimsonGlyph,
+                TileTheme.AuroraEmerald => TileStyle.AuroraGlyph,
                 _ => Microsoft.UI.Colors.White
             }),
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -915,18 +992,161 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         };
     }
 
-    /// <summary>刷新选中状态（选项行底色 + 勾）+ 标题行的当前主题名称与预览</summary>
+    /// <summary>生成每个主题的专属迷你顶部标饰，让预览图一眼辨认主题语言。</summary>
+    private static UIElement BuildThemePreviewHeader(TileTheme theme, LauncherAppearance.HintPalette palette)
+    {
+        if (theme == TileTheme.PopComic)
+        {
+            var strip = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 2,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top
+            };
+            strip.Children.Add(new Border { Width = 14, Height = 4, Background = new SolidColorBrush(PopComicVisuals.PopRed), BorderBrush = new SolidColorBrush(PopComicVisuals.Ink), BorderThickness = new Thickness(0.8) });
+            strip.Children.Add(new Border { Width = 10, Height = 4, Background = new SolidColorBrush(PopComicVisuals.PopYellow), BorderBrush = new SolidColorBrush(PopComicVisuals.Ink), BorderThickness = new Thickness(0.8) });
+            strip.Children.Add(new Border { Width = 7, Height = 4, Background = new SolidColorBrush(PopComicVisuals.PopBlue), BorderBrush = new SolidColorBrush(PopComicVisuals.Ink), BorderThickness = new Thickness(0.8) });
+            return strip;
+        }
+        if (theme == TileTheme.PixelArcade)
+        {
+            var strip = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 2,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top
+            };
+            strip.Children.Add(new Border { Width = 12, Height = 3, Background = new SolidColorBrush(PixelArcadeVisuals.Mint) });
+            strip.Children.Add(new Border { Width = 10, Height = 3, Background = new SolidColorBrush(PixelArcadeVisuals.Focus) });
+            strip.Children.Add(new Border { Width = 7, Height = 3, Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 95, 162)) });
+            return strip;
+        }
+        if (theme == TileTheme.Cyberpunk)
+        {
+            var row = new Grid { VerticalAlignment = VerticalAlignment.Top };
+            row.Children.Add(new Border { Width = 22, Height = 3, Background = new SolidColorBrush(CyberInventorySlot.FocusColor), HorizontalAlignment = HorizontalAlignment.Left });
+            row.Children.Add(new Border { Width = 14, Height = 3, Background = new SolidColorBrush(CyberInventorySlot.ActiveRail), HorizontalAlignment = HorizontalAlignment.Right });
+            return row;
+        }
+        if (theme == TileTheme.RetroCrt)
+        {
+            var strip = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 2,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top
+            };
+            strip.Children.Add(new Border { Width = 16, Height = 2.5, Background = new SolidColorBrush(RetroCrtVisuals.Phosphor) });
+            strip.Children.Add(new Border { Width = 6, Height = 2.5, Background = new SolidColorBrush(RetroCrtVisuals.Wire) });
+            strip.Children.Add(new Border { Width = 3, Height = 2.5, Background = new SolidColorBrush(RetroCrtVisuals.AlertAmber) });
+            return strip;
+        }
+        if (theme == TileTheme.BlackGold)
+        {
+            var row = new Grid { Height = 5, VerticalAlignment = VerticalAlignment.Top };
+            row.Children.Add(new Border
+            {
+                Height = 1,
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = new LinearGradientBrush
+                {
+                    StartPoint = new Windows.Foundation.Point(0, 0),
+                    EndPoint = new Windows.Foundation.Point(1, 0),
+                    GradientStops =
+                    {
+                        new GradientStop { Color = Windows.UI.Color.FromArgb(0x10, 0xF5, 0xD3, 0x8A), Offset = 0 },
+                        new GradientStop { Color = Windows.UI.Color.FromArgb(0xF0, 0xF5, 0xD3, 0x8A), Offset = 0.5 },
+                        new GradientStop { Color = Windows.UI.Color.FromArgb(0x10, 0xF5, 0xD3, 0x8A), Offset = 1 }
+                    }
+                }
+            });
+            row.Children.Add(new Border
+            {
+                Width = 4, Height = 4,
+                Background = new SolidColorBrush(TileStyle.BlackGoldGlyph),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5),
+                RenderTransform = new RotateTransform { Angle = 45 }
+            });
+            return row;
+        }
+        if (theme == TileTheme.CrimsonObsidian)
+        {
+            var strip = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 2.5,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top
+            };
+            strip.Children.Add(new Border { Width = 14, Height = 3, Background = new SolidColorBrush(CrimsonBladeVisuals.BladeRed) });
+            strip.Children.Add(new Border
+            {
+                Width = 4, Height = 4,
+                Background = new SolidColorBrush(CrimsonBladeVisuals.BladeHot),
+                RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5),
+                RenderTransform = new RotateTransform { Angle = 45 }
+            });
+            strip.Children.Add(new Border { Width = 10, Height = 3, Background = new SolidColorBrush(CrimsonBladeVisuals.EmberOrange) });
+            return strip;
+        }
+        if (theme == TileTheme.AuroraEmerald)
+        {
+            var row = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 3,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top
+            };
+            row.Children.Add(new Border
+            {
+                Height = 3,
+                Width = 30,
+                CornerRadius = new CornerRadius(1.5),
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = AuroraPrismVisuals.CreateAuroraSpectrumBrush(0xF5)
+            });
+            row.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+            {
+                Fill = new SolidColorBrush(AuroraPrismVisuals.Starlight),
+                VerticalAlignment = VerticalAlignment.Center,
+                Data = AuroraPrismVisuals.BuildFourPointStar(3.5, 3.5, 3.2, 0.9)
+            });
+            return row;
+        }
+        return new Border
+        {
+            Height = 3,
+            CornerRadius = new CornerRadius(theme is TileTheme.MechaWorkshop or TileTheme.NightVoyage ? 1 : 1.5),
+            Background = new SolidColorBrush(palette.Accent),
+            Width = 28,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top
+        };
+    }
+
+    /// <summary>刷新选中状态（选项行底色 + 描边 + 勾）+ 标题行的当前主题名称与预览</summary>
     private void ApplyThemeSelection(TileTheme current)
     {
         _currentTheme = current;
+        var rowRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(current, 8));
+        var idleBorder = LauncherPageTheme.MaterialCardEdge ?? TransparentBrush;
         foreach (var (theme, row) in _themeOptionBorders)
         {
             var on = theme == current;
+            row.CornerRadius = rowRadius;
             row.Background = on ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface;
+            row.BorderBrush = on ? SelectedBrush : idleBorder;
             _themeChecks[theme].Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         }
         UpdateCurrentThemeSwatch();
-        ThemeCurrentSwatch.Child = BuildThemeSwatchGlyph(current, 11);
+        ThemeCurrentSwatch.CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(current, 5));
+        ThemeCurrentSwatch.Child = BuildThemeSwatchGlyph(current, 12);
         ThemeCurrentSwatch.BorderBrush = new SolidColorBrush(TileStyle.TileBorderColorFor(current, PreviewAccent));
         ThemeCurrentText.Text = System.Array.Find(ThemeOptions, o => o.Theme == current)?.Name
                                 ?? ThemeOptions[0].Name;

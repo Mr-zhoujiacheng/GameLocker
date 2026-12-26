@@ -27,7 +27,8 @@ public sealed partial class MainPage
         var mecha = settings.TileTheme == Models.TileTheme.MechaWorkshop;
         var flatKeycaps = mecha || LauncherAppearance.UsesSharedPanelMaterial(settings.TileTheme) ||
             settings.TileTheme is Models.TileTheme.Cyberpunk or Models.TileTheme.BlackGold or Models.TileTheme.PixelArcade
-                or Models.TileTheme.PopComic or Models.TileTheme.RetroCrt;
+                or Models.TileTheme.PopComic or Models.TileTheme.RetroCrt
+                or Models.TileTheme.CrimsonObsidian or Models.TileTheme.AuroraEmerald;
         var background = new LinearGradientBrush
         {
             StartPoint = new Point(0, 0),

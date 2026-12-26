@@ -68,6 +68,8 @@ internal static class GameLaunchTransitionService
     private static bool _exiting;
     private static bool _animationsEnabled = true;
 
+    internal static bool IsActive => _isVisible && !_isClosingFade;
+
     internal static void Begin(GameLibraryEntry game, nint anchorHwnd = 0)
     {
         if (_exiting) return;
@@ -106,6 +108,131 @@ internal static class GameLaunchTransitionService
             SetAlpha(255);
 
         _ = WatchGameLaunchAsync(session, game, initialForeground);
+    }
+
+    internal static void BeginReturn(GameLibraryEntry game, nint targetHomeHwnd = 0, int holdMs = 760)
+    {
+        if (_exiting) return;
+        var queue = DispatcherQueue.GetForCurrentThread() ?? App.Main?.DispatcherQueue;
+        if (queue is null) return;
+        _uiQueue = queue;
+
+        if (!queue.HasThreadAccess)
+        {
+            queue.TryEnqueue(() => BeginReturn(game, targetHomeHwnd, holdMs));
+            return;
+        }
+
+        _animationsEnabled = ReadAnimationsEnabled();
+        var session = ++_sessionId;
+        _isClosingFade = false;
+        _shownAtMs = Environment.TickCount64;
+
+        EnsureWindow();
+        if (_window is null || _hwnd == 0) return;
+
+        ApplyGameContent(game, statusOverride: "正在返回游戏库…");
+        PositionOnMonitor(targetHomeHwnd != 0 ? targetHomeHwnd : GetForegroundWindow());
+
+        SetClickThrough(false);
+        SetAlpha(0);
+        SetWindowPos(_hwnd, HWND_TOPMOST, _winX, _winY, _winW, _winH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        _isVisible = true;
+
+        StartReturnEntranceAnimation();
+        if (_animationsEnabled)
+            StartAlphaFade(from: 0, to: 255, durationMs: 160, onDone: null);
+        else
+            SetAlpha(255);
+
+        _ = FinishReturnAfterHoldAsync(session, targetHomeHwnd, Math.Clamp(holdMs, 360, 1800));
+    }
+
+    internal static void BeginClosing(GameLibraryEntry game, nint anchorHwnd = 0)
+    {
+        if (_exiting) return;
+        var queue = DispatcherQueue.GetForCurrentThread() ?? App.Main?.DispatcherQueue;
+        if (queue is null) return;
+        _uiQueue = queue;
+
+        if (!queue.HasThreadAccess)
+        {
+            queue.TryEnqueue(() => BeginClosing(game, anchorHwnd));
+            return;
+        }
+
+        _animationsEnabled = ReadAnimationsEnabled();
+        var session = ++_sessionId;
+        _isClosingFade = false;
+        _shownAtMs = Environment.TickCount64;
+
+        EnsureWindow();
+        if (_window is null || _hwnd == 0) return;
+
+        ApplyGameContent(game, statusOverride: "正在退出游戏…");
+        PositionOnMonitor(anchorHwnd != 0 ? anchorHwnd : GetForegroundWindow());
+
+        SetClickThrough(false);
+        SetAlpha(0);
+        SetWindowPos(_hwnd, HWND_TOPMOST, _winX, _winY, _winW, _winH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        _isVisible = true;
+
+        StartReturnEntranceAnimation();
+        if (_animationsEnabled)
+            StartAlphaFade(from: 0, to: 255, durationMs: 180, onDone: null);
+        else
+            SetAlpha(255);
+
+        // 安全兜底：避免极端情况下调用方未收尾导致遮罩常驻
+        _ = AutoDismissIfStaleAsync(session, 18_000);
+    }
+
+    internal static void CompleteClosing(nint targetHomeHwnd = 0, int settleMs = 460)
+    {
+        if (_exiting || !_isVisible || _uiQueue is null) return;
+        if (!_uiQueue.HasThreadAccess)
+        {
+            _uiQueue.TryEnqueue(() => CompleteClosing(targetHomeHwnd, settleMs));
+            return;
+        }
+        var session = Volatile.Read(ref _sessionId);
+        SetStatus("正在返回游戏库…");
+        _ = FinishReturnAfterHoldAsync(session, targetHomeHwnd, Math.Clamp(settleMs, 260, 1200));
+    }
+
+    private static async Task FinishReturnAfterHoldAsync(int session, nint targetHomeHwnd, int holdMs)
+    {
+        try
+        {
+            await Task.Delay(holdMs).ConfigureAwait(false);
+            if (_exiting || session != Volatile.Read(ref _sessionId)) return;
+            if (targetHomeHwnd != 0 && IsWindowVisible(targetHomeHwnd))
+                SetForegroundWindow(targetHomeHwnd);
+        }
+        catch { }
+
+        if (!_exiting && session == Volatile.Read(ref _sessionId))
+        {
+            _uiQueue?.TryEnqueue(() =>
+            {
+                if (!_exiting && session == Volatile.Read(ref _sessionId))
+                    BeginFadeOut(session, FadeOutMs);
+            });
+        }
+    }
+
+    private static async Task AutoDismissIfStaleAsync(int session, int timeoutMs)
+    {
+        try { await Task.Delay(timeoutMs).ConfigureAwait(false); }
+        catch { return; }
+        if (!_exiting && session == Volatile.Read(ref _sessionId))
+        {
+            _uiQueue?.TryEnqueue(() =>
+            {
+                if (!_exiting && session == Volatile.Read(ref _sessionId))
+                    BeginFadeOut(session, FadeOutMs);
+            });
+        }
     }
 
     internal static void SetStatus(string status)
@@ -383,7 +510,7 @@ internal static class GameLaunchTransitionService
         _glintLoop.Children.Add(sweep);
     }
 
-    private static void ApplyGameContent(GameLibraryEntry game)
+    private static void ApplyGameContent(GameLibraryEntry game, string? statusOverride = null)
     {
         var heroPath = game.HeroPath;
         var coverPath = game.CoverPath ?? game.SquareCoverPath;
@@ -413,7 +540,7 @@ internal static class GameLaunchTransitionService
         }
 
         if (_statusText is not null)
-            _statusText.Text = LaunchService.WillOpenLauncher(game) ? "正在打开游戏启动器…" : "正在启动游戏…";
+            _statusText.Text = statusOverride ?? (LaunchService.WillOpenLauncher(game) ? "正在打开游戏启动器…" : "正在启动游戏…");
 
         if (_progressTrack is not null)
             _progressTrack.Visibility = _animationsEnabled ? Visibility.Visible : Visibility.Collapsed;
@@ -472,6 +599,41 @@ internal static class GameLaunchTransitionService
             _cardPanel.Opacity = 0;
             AddDoubleAnim(sb, _cardTransform, "TranslateY", 18, 0, 400, easeOut);
             AddDoubleAnim(sb, _cardPanel, "Opacity", 0, 1, 340, easeOut);
+        }
+        _contentAnim = sb;
+        sb.Begin();
+        _glintLoop?.Begin();
+    }
+
+    private static void StartReturnEntranceAnimation()
+    {
+        _contentAnim?.Stop();
+        _glintLoop?.Stop();
+
+        if (!_animationsEnabled)
+        {
+            if (_wallpaperScale is not null) { _wallpaperScale.ScaleX = 1; _wallpaperScale.ScaleY = 1; }
+            if (_cardTransform is not null) { _cardTransform.TranslateY = 0; }
+            if (_cardPanel is not null) { _cardPanel.Opacity = 1; }
+            return;
+        }
+
+        var easeOut = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var sb = new Storyboard();
+
+        if (_wallpaperScale is not null)
+        {
+            _wallpaperScale.ScaleX = 1.0;
+            _wallpaperScale.ScaleY = 1.0;
+            AddDoubleAnim(sb, _wallpaperScale, "ScaleX", 1.0, 1.035, 520, easeOut);
+            AddDoubleAnim(sb, _wallpaperScale, "ScaleY", 1.0, 1.035, 520, easeOut);
+        }
+        if (_cardTransform is not null && _cardPanel is not null)
+        {
+            _cardTransform.TranslateY = -12;
+            _cardPanel.Opacity = 0;
+            AddDoubleAnim(sb, _cardTransform, "TranslateY", -12, 0, 320, easeOut);
+            AddDoubleAnim(sb, _cardPanel, "Opacity", 0, 1, 240, easeOut);
         }
         _contentAnim = sb;
         sb.Begin();

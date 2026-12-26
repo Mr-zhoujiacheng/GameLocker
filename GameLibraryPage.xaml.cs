@@ -1773,6 +1773,9 @@ public sealed partial class GameLibraryPage : Page
         SetStatus(null);
         ApplyHeroRunningState(game, running: true);
         var stopped = false;
+        var bigScreenExitOverlay = IsBigScreenMode;
+        if (bigScreenExitOverlay)
+            GameLaunchTransitionService.BeginClosing(game);
         try
         {
             // 先让游戏线程恢复，才能处理正常关闭请求并保存进度。
@@ -1792,11 +1795,18 @@ public sealed partial class GameLibraryPage : Page
             catch { stopped = false; }
             if (!stopped)
             {
+                if (bigScreenExitOverlay) GameLaunchTransitionService.DismissFast();
                 _closingGame = false;
                 SetStatus($"关闭游戏失败：{error.Message}");
                 if (_game?.Id == game.Id) _ = RefreshHeroRunningStateAsync(game);
                 return;
             }
+        }
+
+        if (bigScreenExitOverlay)
+        {
+            if (stopped) GameLaunchTransitionService.CompleteClosing();
+            else GameLaunchTransitionService.DismissFast();
         }
 
         try

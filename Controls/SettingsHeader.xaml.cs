@@ -65,7 +65,12 @@ public sealed partial class SettingsHeader : UserControl
 
     internal void ApplyPanelStyle(TileTheme theme)
     {
-        MechaHeaderRule.Visibility = theme == TileTheme.MechaWorkshop ? Visibility.Visible : Visibility.Collapsed;
+        var showRule = theme is TileTheme.MechaWorkshop or TileTheme.BlackGold
+            or TileTheme.Cyberpunk or TileTheme.RetroCrt or TileTheme.PopComic
+            or TileTheme.CrimsonObsidian or TileTheme.AuroraEmerald;
+        MechaHeaderRule.Visibility = showRule ? Visibility.Visible : Visibility.Collapsed;
+        MechaHeaderRule.Opacity = theme is TileTheme.BlackGold or TileTheme.AuroraEmerald ? 0.55
+            : theme == TileTheme.PopComic ? 0.85 : 0.75;
         if (theme is TileTheme.MechaWorkshop or TileTheme.PixelArcade or TileTheme.PopComic or TileTheme.RetroCrt
             || LauncherAppearance.UsesSharedPanelMaterial(theme))
         {
@@ -75,8 +80,8 @@ public sealed partial class SettingsHeader : UserControl
         {
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         }
-        if (theme is TileTheme.PixelArcade or TileTheme.RetroCrt) BackButton.CornerRadius = new CornerRadius(0);
-        else BackButton.ClearValue(Control.CornerRadiusProperty);
+        var backRadius = GameThemeVisuals.PanelCornerRadius(theme, 11);
+        BackButton.CornerRadius = new CornerRadius(backRadius);
         HintBar.ApplyPanelStyle(theme);
     }
 

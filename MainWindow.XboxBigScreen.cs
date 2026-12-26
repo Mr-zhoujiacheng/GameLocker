@@ -83,7 +83,7 @@ public sealed partial class MainWindow
                 {
                     if (SettingsService.Current.XboxBigScreenMode)
                     {
-                        XboxFullScreenStartupService.EnsureRegistrationSynced(true, SettingsService.ResolveInstalledExecutablePath() ?? Environment.ProcessPath);
+                        XboxFullScreenStartupService.EnsureRegistrationSynced(true, SettingsService.ResolveInstalledExecutablePath() ?? Environment.ProcessPath, checkHomePackage: true);
                         XboxFullScreenStartupService.CloseDefaultXboxHomeProcesses();
                         EnterXboxBigScreenMode(requestSystemFse: false);
                         StartXboxFseForegroundGuard();
@@ -205,16 +205,16 @@ public sealed partial class MainWindow
     }
 
     /// <summary>
-    /// 进入系统级 Xbox 全屏体验后的 10 秒快速前台守护：
-    /// 以 120ms 间隔持续拦截并关闭系统顺带拉起的默认 Xbox 应用，确保 Game Locker 本体稳居前台。
+    /// 进入系统级 Xbox 全屏体验或开机直达后的 30 秒快速前台守护：
+    /// 以 150ms 间隔持续拦截并关闭系统顺带拉起的默认 Xbox 应用（覆盖冷开机后延迟 15~25 秒拉起的 Xbox WebView 窗口），确保 Game Locker 本体稳居前台。
     /// </summary>
     private void StartXboxFseForegroundGuard()
     {
-        _xboxFseGuardUntilMs = Environment.TickCount64 + 10000;
+        _xboxFseGuardUntilMs = Environment.TickCount64 + 30000;
         if (_xboxFseGuardTimer is null)
         {
             _xboxFseGuardTimer = DispatcherQueue.CreateTimer();
-            _xboxFseGuardTimer.Interval = TimeSpan.FromMilliseconds(120);
+            _xboxFseGuardTimer.Interval = TimeSpan.FromMilliseconds(150);
             _xboxFseGuardTimer.Tick += (_, _) => TickXboxFseForegroundGuard();
         }
         _xboxFseGuardTimer.Start();
@@ -259,6 +259,7 @@ public sealed partial class MainWindow
                 || name.Equals("XboxPcAppFeO", StringComparison.OrdinalIgnoreCase)
                 || name.Equals("XboxPcAppCE", StringComparison.OrdinalIgnoreCase)
                 || name.Equals("XboxPcAppFT", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("XboxApp", StringComparison.OrdinalIgnoreCase)
                 || (name.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase)
                     && string.Equals(GetXboxWindowTitle(hwnd), "Xbox", StringComparison.OrdinalIgnoreCase));
         }
@@ -441,9 +442,9 @@ public sealed partial class MainWindow
                 var entered = false;
                 if (requestSystemFse && !XboxFullScreenStartupService.IsSystemFseActive())
                 {
-                    // 登录时主页配置可能尚未同步，先恢复配置再查询 Windows 是否允许切换。
+                    // 登录时主页配置可能尚未同步，先核验并同步主页包，确保优先直达 Game Locker 而非原版 Xbox。
                     if (bigScreenEnabled)
-                        XboxFullScreenStartupService.EnsureRegistrationSynced(true, exePath);
+                        XboxFullScreenStartupService.EnsureRegistrationSynced(true, exePath, checkHomePackage: true);
                     entered = XboxFullScreenStartupService.TryEnterGamingHome();
                     if (!entered)
                         DebugLog.Write("[Xbox FSE] 系统暂不可切换，打开全屏游戏库。");
@@ -455,7 +456,7 @@ public sealed partial class MainWindow
 
             if (_exiting || seq != _xboxEnterSeq || home.IsClosed) return;
 
-            if (enteredFseNow || XboxFullScreenStartupService.IsSystemFseActive())
+            if (enteredFseNow || XboxFullScreenStartupService.IsSystemFseActive() || SettingsService.Current.XboxBigScreenMode)
                 StartXboxFseForegroundGuard();
 
             home.SetStartupStatus("正在加载游戏库…");

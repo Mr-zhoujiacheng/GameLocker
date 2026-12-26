@@ -26,7 +26,9 @@ public enum TileTheme
     PixelArcade = 10,
     Cyberpunk = 11,
     PopComic = 12,
-    RetroCrt = 13
+    RetroCrt = 13,
+    CrimsonObsidian = 14,
+    AuroraEmerald = 15
 }
 
 /// <summary>迁移已移除的主题，保留同一配置文件的其他设置。</summary>

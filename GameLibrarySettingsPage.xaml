@@ -573,8 +573,8 @@
                                     <!-- 居中实体卡包主体（顶部留足上抽余量，避免悬停/排序卡头顶到标题栏） -->
                                     <Grid Grid.Row="1" HorizontalAlignment="Stretch" VerticalAlignment="Center" Padding="0,12,0,4">
                                         <!-- 底座柔光台面反光条 -->
-                                        <Border x:Name="PackStageFloorLine" Height="1.5" MaxWidth="290" VerticalAlignment="Bottom"
-                                                Margin="24,0,24,2" CornerRadius="1" IsHitTestVisible="False"/>
+                                        <Border x:Name="PackStageFloorLine" Height="1.5" MaxWidth="540" VerticalAlignment="Bottom"
+                                                Margin="16,0,16,2" CornerRadius="1" IsHitTestVisible="False"/>
 
                                         <!-- 底部柔和投影，增强卡包立体悬浮感 -->
                                         <Ellipse x:Name="PackDropShadow" Width="220" Height="16" VerticalAlignment="Bottom" HorizontalAlignment="Center"

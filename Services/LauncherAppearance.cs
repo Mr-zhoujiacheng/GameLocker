@@ -17,6 +17,8 @@ internal static class LauncherAppearance
     internal const string CyberpunkBackground = "#080C18";
     internal const string PopComicBackground = "#FAF3DF";
     internal const string RetroCrtBackground = "#040B06";
+    internal const string CrimsonObsidianBackground = "#0B0B10";
+    internal const string AuroraEmeraldBackground = "#061114";
     internal const byte GlassSurfaceAlpha = 0x72;
     internal const byte GlassCardAlpha = 0xA6;
     internal const float GlassTintOpacity = 0.22f;
@@ -33,6 +35,8 @@ internal static class LauncherAppearance
         TileTheme.Cyberpunk => CyberpunkBackground,
         TileTheme.PopComic => PopComicBackground,
         TileTheme.RetroCrt => RetroCrtBackground,
+        TileTheme.CrimsonObsidian => CrimsonObsidianBackground,
+        TileTheme.AuroraEmerald => AuroraEmeraldBackground,
         _ => LiquidGlassBackground
     };
 
@@ -121,6 +125,10 @@ internal static class LauncherAppearance
 
     internal static readonly Color GlassHighlight = FromArgb(0xFF9BE2FF);
     internal static readonly Color VoyageSignal = FromArgb(0xFFFFB946);
+    internal static readonly Color CrimsonBlade = FromArgb(0xFFFF3B5C);
+    internal static readonly Color CrimsonEmber = FromArgb(0xFFFF8A5B);
+    internal static readonly Color AuroraJade = FromArgb(0xFF2EE8A5);
+    internal static readonly Color AuroraCyan = FromArgb(0xFF38D9F5);
 
     internal static Color GlassPanelAccent(AppSettings settings) =>
         Blend(BackgroundColor(settings), FromArgb(0xFF7CA7D1), 0.24);
@@ -166,6 +174,8 @@ internal static class LauncherAppearance
             TileTheme.RetroCrt => new(
                 TintSurface(0xF208190E), TintSurface(0xF6040D07), RetroCrtVisuals.Wire,
                 RetroCrtVisuals.Ink, FromArgb(0xFF0E2B18), RetroCrtVisuals.Phosphor, RetroCrtVisuals.AlertAmber, 0),
+            TileTheme.CrimsonObsidian => Palette(0xF41C1823, 0xF70D0C12, 0xCCA83B4E, 0xFFFAF6F8, 0xFF2A212E, 0xFFFF3B5C, 0xFFFF9457, 4),
+            TileTheme.AuroraEmerald => Palette(0xF2112830, 0xF607141A, 0xCC2C7E76, 0xFFF0FBF8, 0xFF16363E, 0xFF2EE8A5, 0xFFFFD066, 10),
             _ => Palette(0xEE2B3340, 0xEF181D26, 0x8A76879E, 0xFFF6FAFF, 0xFF394454, 0xFF9BE2FF, 0xFFFFD17A, 8)
         };
 

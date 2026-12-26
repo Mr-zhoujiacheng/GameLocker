@@ -22,6 +22,8 @@ internal sealed partial class OnScreenKeyboardWindow
             TileTheme.Cyberpunk => new(KeyShape.CutRight, 8, 13, 3, "Cascadia Mono", "Cascadia Mono"),
             TileTheme.PopComic => new(KeyShape.Rounded, 4, 6, 5, "Bahnschrift", "Bahnschrift"),
             TileTheme.RetroCrt => new(KeyShape.Rounded, 0, 0, 2, "Cascadia Mono", "Cascadia Mono"),
+            TileTheme.CrimsonObsidian => new(KeyShape.Chamfered, 5, 9, 4, "Bahnschrift", "Bahnschrift"),
+            TileTheme.AuroraEmerald => new(KeyShape.Rounded, 10, 16, 3, "Segoe UI Variable Display", "Segoe UI"),
             _ => new(KeyShape.Rounded, 10, 18, 2, "Microsoft YaHei UI", "Segoe UI")
         };
     }
@@ -206,6 +208,14 @@ internal sealed partial class OnScreenKeyboardWindow
                 FillSolid(Box(x, y, Px(18), Px(2)), _colors.Accent);
                 FillSolid(Box(x + Px(22), y, Px(6), Px(2)), _colors.Edge);
                 FillSolid(Box(x + Px(31), y, Px(3), Px(2)), _colors.Accent);
+                break;
+            case TileTheme.CrimsonObsidian:
+                FillSolid(Box(x, y, Px(32), Px(2)), _colors.Accent);
+                FillSolid(Box(x + Px(36), y, Px(10), Px(2)), _colors.Edge);
+                break;
+            case TileTheme.AuroraEmerald:
+                FillSolid(Box(x, y, Px(28), Px(2)), _colors.Accent);
+                FillSolid(Box(x + Px(30), y, Px(22), Px(2)), ToColorRef(LauncherAppearance.AuroraCyan));
                 break;
         }
     }

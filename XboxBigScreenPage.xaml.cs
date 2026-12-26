@@ -130,6 +130,10 @@ public sealed partial class XboxBigScreenPage : Page
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _detailRebuildTimer;
     private GameLibraryEntry? _pendingDetailGame;
     private HashSet<Guid> _runningGameIds = [];
+    private GameLibraryEntry? _lastLaunchedGame;
+    private long _lastLaunchedAtMs;
+    private Guid? _lastReturnTransitionGameId;
+    private long _lastReturnTransitionAtMs;
     private int _runningScanBusy;
     private Storyboard? _detailTransitionStoryboard;
     private Storyboard? _expandStoryboard;
@@ -339,7 +343,11 @@ public sealed partial class XboxBigScreenPage : Page
 
     private void SetDetailExpanded(bool expanded, bool animate = true)
     {
-        if (expanded) FlushPendingDetail();
+        if (expanded)
+        {
+            FlushPendingDetail();
+            UpdateDetailRowsViewportLayout(preserveCurrentPage: false);
+        }
         var wasExpanded = _detailExpanded;
         _detailExpanded = expanded;
         var targetDetailY = expanded ? 4.0 : GetCollapsedDetailOffset();
@@ -1606,8 +1614,27 @@ public sealed partial class XboxBigScreenPage : Page
                 _uiQueue.TryEnqueue(() =>
                 {
                     if (!IsLoaded || !_pageActive || generation != _activityGeneration || _runningGameIds.SetEquals(active)) return;
+                    var previousRunning = _runningGameIds;
                     _runningGameIds = active;
                     ApplyCachedRunningState();
+
+                    // 检测全屏模式下之前正在运行的游戏刚刚退出：触发返回游戏库的平滑过渡遮罩
+                    if (App.Main?.IsShown != true)
+                    {
+                        foreach (var prevId in previousRunning)
+                        {
+                            if (active.Contains(prevId)) continue;
+                            var exitedGame = _visibleGames.Find(g => g.Id == prevId)
+                                ?? (_libraryDetailGame?.Id == prevId ? _libraryDetailGame : null)
+                                ?? (_lastLaunchedGame?.Id == prevId ? _lastLaunchedGame : null)
+                                ?? GameLibraryStore.Load().Find(g => g.Id == prevId);
+                            if (exitedGame is not null)
+                            {
+                                TryPlayReturnTransition(exitedGame);
+                                break;
+                            }
+                        }
+                    }
                 });
             }
             catch { }
@@ -2675,6 +2702,8 @@ public sealed partial class XboxBigScreenPage : Page
             try { GameLibraryStore.Update(game.Id, cur => cur.RecordLaunch(DateTimeOffset.Now)); }
             catch { }
             _selectedGameId = game.Id;
+            _lastLaunchedGame = game;
+            _lastLaunchedAtMs = Environment.TickCount64;
             if (_libraryDetailGame is not null)
                 _launchedFromLibraryDetail = true;
 
@@ -2698,6 +2727,23 @@ public sealed partial class XboxBigScreenPage : Page
         }
     }
 
+    private nint HostWindowHwnd => HostWindow is { } host
+        ? WinRT.Interop.WindowNative.GetWindowHandle(host)
+        : IntPtr.Zero;
+
+    private void TryPlayReturnTransition(GameLibraryEntry game)
+    {
+        if (GameLaunchTransitionService.IsActive) return;
+        var now = Environment.TickCount64;
+        if (_lastReturnTransitionGameId == game.Id && now - _lastReturnTransitionAtMs < 4000)
+            return;
+        _lastReturnTransitionGameId = game.Id;
+        _lastReturnTransitionAtMs = now;
+        if (_lastLaunchedGame?.Id == game.Id)
+            _lastLaunchedGame = null;
+        GameLaunchTransitionService.BeginReturn(game, HostWindowHwnd);
+    }
+
     private async Task StopSelectedGameAsync()
     {
         if (_closingGame || SelectedGame is not { } game) return;
@@ -2705,13 +2751,30 @@ public sealed partial class XboxBigScreenPage : Page
         try
         {
             ShowToast($"正在关闭「{game.DisplayName}」…");
+            var hostHwnd = HostWindowHwnd;
+            _lastReturnTransitionGameId = game.Id;
+            _lastReturnTransitionAtMs = Environment.TickCount64;
+            GameLaunchTransitionService.BeginClosing(game, hostHwnd);
             var stopped = await LaunchService.StopLibraryGameAsync(game);
+            if (stopped)
+            {
+                _runningGameIds.Remove(game.Id);
+                if (_lastLaunchedGame?.Id == game.Id) _lastLaunchedGame = null;
+                GameLaunchTransitionService.CompleteClosing(hostHwnd);
+            }
+            else
+            {
+                GameLaunchTransitionService.DismissFast();
+            }
             ShowToast(stopped ? $"已关闭「{game.DisplayName}」" : "未能自动关闭游戏进程，请手动退出", isWarning: !stopped);
-            if (stopped) _runningGameIds.Remove(game.Id);
             ApplyCachedRunningState();
             TriggerRunningStateScanAsync();
         }
-        catch (Exception ex) { ShowToast("关闭失败：" + ex.Message, isWarning: true); }
+        catch (Exception ex)
+        {
+            GameLaunchTransitionService.DismissFast();
+            ShowToast("关闭失败：" + ex.Message, isWarning: true);
+        }
         finally { _closingGame = false; }
     }
 

@@ -25,6 +25,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
     private const string LockedCardPrompt = "群友专属，加群获取";
     private static readonly SolidColorBrush ClearBrush = new(Microsoft.UI.Colors.Transparent);
     private static readonly SolidColorBrush PocketRestStroke = new(Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF));
+    private Brush _themedPocketRestStroke = PocketRestStroke;
 
     private enum NavItemKind
     {
@@ -258,92 +259,137 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
 
     private void ApplyCardAssemblyTheme()
     {
-        var light = LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+        var settings = SettingsService.Current;
+        var theme = settings.TileTheme;
+        var palette = LauncherAppearance.HomeHints(settings);
+        var light = LauncherAppearance.UsesLightPages(theme);
         var accent = LauncherPageTheme.Accent.Color;
+        var stageRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 14));
+        var innerRadius = new CornerRadius(Math.Max(0, stageRadius.TopLeft - 1));
+        var stageBorderThickness = new Thickness(theme == TileTheme.PopComic ? 2 : 1);
+
+        static Color MixColor(Color a, Color b, double t) => Color.FromArgb(
+            0xFF,
+            (byte)Math.Clamp(a.R * (1 - t) + b.R * t, 0, 255),
+            (byte)Math.Clamp(a.G * (1 - t) + b.G * t, 0, 255),
+            (byte)Math.Clamp(a.B * (1 - t) + b.B * t, 0, 255));
+
+        var baseTop = Color.FromArgb(0xFF, palette.Top.R, palette.Top.G, palette.Top.B);
+        var baseBottom = Color.FromArgb(0xFF, palette.Bottom.R, palette.Bottom.G, palette.Bottom.B);
+        var stageMid = MixColor(baseTop, baseBottom, 0.56);
+        var stageDeep = light ? MixColor(baseBottom, palette.Edge, 0.14) : MixColor(baseBottom, Microsoft.UI.Colors.Black, 0.24);
+
+        var stageBrush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0.5, 0),
+            EndPoint = new Point(0.5, 1),
+            GradientStops =
+            {
+                new GradientStop { Color = Color.FromArgb(light ? (byte)0xF2 : (byte)0xEC, baseTop.R, baseTop.G, baseTop.B), Offset = 0 },
+                new GradientStop { Color = Color.FromArgb(light ? (byte)0xF6 : (byte)0xF4, stageMid.R, stageMid.G, stageMid.B), Offset = 0.56 },
+                new GradientStop { Color = Color.FromArgb(light ? (byte)0xFA : (byte)0xF8, stageDeep.R, stageDeep.G, stageDeep.B), Offset = 1 }
+            }
+        };
 
         if (PackStageCard is not null)
         {
-            PackStageCard.Background = light
-                ? new LinearGradientBrush
-                {
-                    StartPoint = new Point(0.5, 0),
-                    EndPoint = new Point(0.5, 1),
-                    GradientStops =
-                    {
-                        new GradientStop { Color = Color.FromArgb(0xE8, 0xF7, 0xF8, 0xFB), Offset = 0 },
-                        new GradientStop { Color = Color.FromArgb(0xF2, 0xEC, 0xF0, 0xF6), Offset = 1 }
-                    }
-                }
-                : new LinearGradientBrush
-                {
-                    StartPoint = new Point(0.5, 0),
-                    EndPoint = new Point(0.5, 1),
-                    GradientStops =
-                    {
-                        new GradientStop { Color = Color.FromArgb(0xEA, 0x1C, 0x22, 0x30), Offset = 0 },
-                        new GradientStop { Color = Color.FromArgb(0xF2, 0x14, 0x19, 0x24), Offset = 0.55 },
-                        new GradientStop { Color = Color.FromArgb(0xF7, 0x10, 0x14, 0x1E), Offset = 1 }
-                    }
-                };
+            PackStageCard.Background = stageBrush;
+            PackStageCard.CornerRadius = stageRadius;
+            PackStageCard.BorderThickness = stageBorderThickness;
         }
+        if (PackStageGlow is not null) PackStageGlow.CornerRadius = innerRadius;
 
         if (PoolShowcaseCard is not null)
         {
-            PoolShowcaseCard.Background = light
-                ? new LinearGradientBrush
-                {
-                    StartPoint = new Point(0.5, 0),
-                    EndPoint = new Point(0.5, 1),
-                    GradientStops =
-                    {
-                        new GradientStop { Color = Color.FromArgb(0xE8, 0xF6, 0xF7, 0xFA), Offset = 0 },
-                        new GradientStop { Color = Color.FromArgb(0xF4, 0xE9, 0xED, 0xF4), Offset = 1 }
-                    }
-                }
-                : new LinearGradientBrush
-                {
-                    StartPoint = new Point(0.5, 0),
-                    EndPoint = new Point(0.5, 1),
-                    GradientStops =
-                    {
-                        new GradientStop { Color = Color.FromArgb(0xEB, 0x1B, 0x20, 0x2C), Offset = 0 },
-                        new GradientStop { Color = Color.FromArgb(0xF2, 0x14, 0x18, 0x23), Offset = 0.58 },
-                        new GradientStop { Color = Color.FromArgb(0xF7, 0x0F, 0x13, 0x1C), Offset = 1 }
-                    }
-                };
+            PoolShowcaseCard.Background = stageBrush;
+            PoolShowcaseCard.CornerRadius = stageRadius;
+            PoolShowcaseCard.BorderThickness = stageBorderThickness;
         }
 
         if (PoolTrayBody is not null)
         {
-            PoolTrayBody.BorderBrush = new SolidColorBrush(light
-                ? Color.FromArgb(0x36, 0x26, 0x32, 0x44)
-                : Color.FromArgb(0x48, 0x6E, 0x82, 0x9C));
-            PoolTrayBody.Background = light
-                ? new LinearGradientBrush
+            PoolTrayBody.BorderBrush = new SolidColorBrush(WithAlpha(palette.Edge, light ? (byte)0x8C : (byte)0x6E));
+            var trayTop = light ? MixColor(baseBottom, palette.Edge, 0.18) : MixColor(baseTop, palette.Edge, 0.14);
+            var trayBottom = light ? MixColor(baseBottom, palette.Edge, 0.32) : MixColor(baseBottom, Microsoft.UI.Colors.Black, 0.36);
+            PoolTrayBody.Background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(0, 1),
+                GradientStops =
                 {
-                    StartPoint = new Point(0, 0),
-                    EndPoint = new Point(0, 1),
-                    GradientStops =
-                    {
-                        new GradientStop { Color = Color.FromArgb(0xC8, 0xD8, 0xE0, 0xEC), Offset = 0 },
-                        new GradientStop { Color = Color.FromArgb(0xDC, 0xC6, 0xD0, 0xDF), Offset = 1 }
-                    }
+                    new GradientStop { Color = Color.FromArgb(0xDC, trayTop.R, trayTop.G, trayTop.B), Offset = 0 },
+                    new GradientStop { Color = Color.FromArgb(0xF2, trayBottom.R, trayBottom.G, trayBottom.B), Offset = 1 }
                 }
-                : new LinearGradientBrush
-                {
-                    StartPoint = new Point(0, 0),
-                    EndPoint = new Point(0, 1),
-                    GradientStops =
-                    {
-                        new GradientStop { Color = Color.FromArgb(0xD4, 0x35, 0x41, 0x54), Offset = 0 },
-                        new GradientStop { Color = Color.FromArgb(0xEC, 0x20, 0x28, 0x38), Offset = 0.42 },
-                        new GradientStop { Color = Color.FromArgb(0xF5, 0x12, 0x17, 0x22), Offset = 1 }
-                    }
-                };
+            };
         }
 
-        var subtleBg = new SolidColorBrush(light ? Color.FromArgb(0x14, 0x10, 0x18, 0x28) : Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF));
-        var subtleBorder = new SolidColorBrush(light ? Color.FromArgb(0x22, 0x10, 0x18, 0x28) : Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
+        // 实体卡包背壁与前景袋身同步融入当前主题色系（浅色主题呈现温润纸革/银雾袋身，深色主题呈现对应主题装甲/曜石/终端质感）
+        var pocketTop = light ? MixColor(baseTop, Microsoft.UI.Colors.White, 0.25) : MixColor(baseTop, Microsoft.UI.Colors.White, 0.10);
+        var pocketMid = light ? MixColor(baseBottom, palette.Edge, 0.10) : stageMid;
+        var pocketBottom = light ? MixColor(baseBottom, palette.Edge, 0.24) : stageDeep;
+
+        if (PackBackShell is not null)
+        {
+            PackBackShell.CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 14));
+            PackBackShell.BorderBrush = new SolidColorBrush(WithAlpha(palette.Edge, light ? (byte)0x96 : (byte)0x62));
+            var shellTop = light ? MixColor(baseBottom, palette.Edge, 0.26) : MixColor(baseBottom, Microsoft.UI.Colors.Black, 0.44);
+            var shellBottom = light ? MixColor(baseBottom, palette.Edge, 0.14) : MixColor(baseBottom, Microsoft.UI.Colors.Black, 0.26);
+            PackBackShell.Background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(0, 1),
+                GradientStops =
+                {
+                    new GradientStop { Color = Color.FromArgb(0xF2, shellTop.R, shellTop.G, shellTop.B), Offset = 0 },
+                    new GradientStop { Color = Color.FromArgb(0xF8, shellBottom.R, shellBottom.G, shellBottom.B), Offset = 1 }
+                }
+            };
+        }
+
+        _themedPocketRestStroke = new SolidColorBrush(theme == TileTheme.PopComic
+            ? PopComicVisuals.Ink
+            : WithAlpha(theme is TileTheme.BlackGold or TileTheme.Cyberpunk or TileTheme.RetroCrt
+                or TileTheme.CrimsonObsidian or TileTheme.AuroraEmerald ? palette.Accent : palette.Edge, light ? (byte)0xB8 : (byte)0x8C));
+
+        if (PackPocketShape is not null)
+        {
+            PackPocketShape.Fill = new LinearGradientBrush
+            {
+                StartPoint = new Point(0.08, 0),
+                EndPoint = new Point(0.92, 1),
+                GradientStops =
+                {
+                    new GradientStop { Color = Color.FromArgb(0xF8, pocketTop.R, pocketTop.G, pocketTop.B), Offset = 0 },
+                    new GradientStop { Color = Color.FromArgb(0xFA, pocketMid.R, pocketMid.G, pocketMid.B), Offset = 0.52 },
+                    new GradientStop { Color = Color.FromArgb(0xFC, pocketBottom.R, pocketBottom.G, pocketBottom.B), Offset = 1 }
+                }
+            };
+            PackPocketShape.Stroke = _themedPocketRestStroke;
+            PackPocketShape.StrokeThickness = theme == TileTheme.PopComic ? 2.0 : 1.25;
+        }
+        if (PackPocketInnerFrame is not null)
+            PackPocketInnerFrame.Stroke = new SolidColorBrush(WithAlpha(light ? palette.Ink : Microsoft.UI.Colors.White, light ? (byte)0x22 : (byte)0x24));
+        if (PackPocketInnerLip is not null)
+            PackPocketInnerLip.Stroke = new SolidColorBrush(WithAlpha(theme is TileTheme.BlackGold or TileTheme.Cyberpunk or TileTheme.RetroCrt
+                or TileTheme.CrimsonObsidian or TileTheme.AuroraEmerald ? accent : (light ? palette.Edge : Microsoft.UI.Colors.White), light ? (byte)0x94 : (byte)0x76));
+
+        if (PackBadgeIcon is not null)
+        {
+            PackBadgeIcon.CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 7));
+            PackBadgeIcon.Background = LauncherPageTheme.AccentTint;
+            PackBadgeIcon.BorderBrush = LauncherPageTheme.AccentBorder;
+        }
+        if (PackLogo is not null) PackLogo.Foreground = LauncherPageTheme.Accent;
+        if (PackTitleText is not null)
+        {
+            PackTitleText.Foreground = LauncherPageTheme.Ink;
+            PackTitleText.FontFamily = GameThemeVisuals.HeadingFont(theme);
+        }
+        if (PackCountText is not null) PackCountText.Foreground = LauncherPageTheme.MutedInk;
+        if (PackFooterHint is not null) PackFooterHint.Foreground = LauncherPageTheme.MutedInk;
+
+        var subtleBg = LauncherPageTheme.Surface;
+        var subtleBorder = new SolidColorBrush(WithAlpha(palette.Edge, light ? (byte)0x68 : (byte)0x48));
         if (PackStageHintPill is not null) { PackStageHintPill.Background = subtleBg; PackStageHintPill.BorderBrush = subtleBorder; }
         if (PoolCountPill is not null) { PoolCountPill.Background = subtleBg; PoolCountPill.BorderBrush = subtleBorder; }
 
@@ -356,7 +402,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
                 GradientStops =
                 {
                     new GradientStop { Color = WithAlpha(accent, 0x00), Offset = 0 },
-                    new GradientStop { Color = WithAlpha(accent, light ? (byte)0x7A : (byte)0x98), Offset = 0.5 },
+                    new GradientStop { Color = WithAlpha(accent, light ? (byte)0x84 : (byte)0xA4), Offset = 0.5 },
                     new GradientStop { Color = WithAlpha(accent, 0x00), Offset = 1 }
                 }
             };
@@ -535,7 +581,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         }
         else
         {
-            leftColWidth = Math.Round(Math.Clamp(usable * 0.43, 254, 360));
+            leftColWidth = Math.Round(Math.Clamp(usable * 0.55, 340, 560));
             rightColWidth = Math.Max(220, usable - leftColWidth - 12);
             AssemblyLeftCol.Width = new GridLength(leftColWidth, GridUnitType.Pixel);
             AssemblyRightCol.Width = new GridLength(1, GridUnitType.Star);
@@ -572,24 +618,26 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         }
 
         PackContainer.Margin = new Thickness(0);
-        var packInnerWidth = Math.Max(168, leftColWidth - 26);
+        var packInnerWidth = Math.Max(220, leftColWidth - 14);
+        // 让设置页的实体卡包横向充分舒展拉长，方便直观预览与拖拽 6~7 张卡
         var packWidth = stacked
-            ? Math.Min(packInnerWidth, Math.Clamp(usable * 0.54, 196, 286))
-            : Math.Min(packInnerWidth, Math.Clamp(packInnerWidth * 0.90, 184, 276));
-        packWidth = Math.Max(168, packWidth);
+            ? Math.Min(packInnerWidth, Math.Clamp(usable * 0.90, 290, 560))
+            : Math.Min(packInnerWidth, Math.Clamp(packInnerWidth * 0.97, 300, 520));
+        packWidth = Math.Max(220, packWidth);
         PackContainer.Width = packWidth;
-        PackContainer.Height = Math.Round(Math.Clamp(packWidth * 0.55 + 64, 176, 210));
+        PackContainer.Height = Math.Round(Math.Clamp(packWidth * 0.22 + 124, 186, 218));
         PackFanCanvas.Height = Math.Round(PackContainer.Height * 0.70);
         PackPocketFront.Height = Math.Round(PackContainer.Height * 0.50);
-        if (PackDropShadow is not null) PackDropShadow.Width = Math.Round(packWidth * 0.88);
+        if (PackDropShadow is not null) PackDropShadow.Width = Math.Round(packWidth * 0.92);
+        if (PackStageFloorLine is not null) PackStageFloorLine.MaxWidth = Math.Round(packWidth * 0.96);
 
-        var logoSize = Math.Clamp(packWidth * 0.12, 22, 32);
+        var logoSize = Math.Clamp(packWidth * 0.085, 24, 32);
         PackBadgeIcon.Width = PackBadgeIcon.Height = logoSize;
         PackLogo.FontSize = logoSize * 0.50;
         PackBadgeIcon.Visibility = packWidth < 140 ? Visibility.Collapsed : Visibility.Visible;
-        PackTitleText.FontSize = Math.Clamp(packWidth * 0.060, 12.5, 16);
-        PackCountText.FontSize = Math.Clamp(packWidth * 0.047, 10, 12.5);
-        PackFooterHint.FontSize = Math.Clamp(packWidth * 0.041, 9, 10.8);
+        PackTitleText.FontSize = Math.Clamp(packWidth * 0.042, 13, 16);
+        PackCountText.FontSize = Math.Clamp(packWidth * 0.032, 10.5, 12.5);
+        PackFooterHint.FontSize = Math.Clamp(packWidth * 0.028, 9.5, 10.8);
 
         var poolInnerWidth = Math.Max(180, rightColWidth - 26);
         var gap = Math.Clamp(poolInnerWidth * 0.030, 10, 18);
@@ -757,7 +805,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         {
             var text = canRemove ? "拖动调序 · 拖出移出" : "至少保留 1 张卡片";
             PackFooterHint.Text = text;
-            PackFooterHint.Foreground = new SolidColorBrush(Color.FromArgb(0xB8, 0xE4, 0xEB, 0xF5));
+            PackFooterHint.Foreground = LauncherPageTheme.MutedInk;
             if (PackStageHintText is not null)
             {
                 PackStageHintText.Text = text;
@@ -780,14 +828,14 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         var previewExtraSlot = _isDragging && _dragSource == DragSource.Pool && _dragOverPack && _dragInsertIndex >= 0;
         var visualCount = Math.Max(1, previewExtraSlot ? visibleCount + 1 : visibleCount);
 
-        var widthRatio = visualCount switch { <= 2 => 0.52, <= 4 => 0.44, _ => 0.40 };
-        var cardWidth = Math.Clamp(width * widthRatio, 46, 114);
-        var cardHeight = Math.Round(cardWidth * 1.34);
+        var widthRatio = visualCount switch { <= 2 => 0.34, <= 4 => 0.30, _ => 0.27 };
+        var cardWidth = Math.Clamp(width * widthRatio, 58, 126);
+        var cardHeight = Math.Round(cardWidth * 1.32);
         var center = (visualCount - 1) / 2.0;
-        var maxTilt = visualCount switch { 1 => 0.0, 2 => 4.0, 3 => 6.0, _ => 7.5 };
-        var usable = Math.Max(cardWidth, width - 14);
+        var maxTilt = visualCount switch { 1 => 0.0, 2 => 3.5, 3 => 5.0, _ => 6.0 };
+        var usable = Math.Max(cardWidth, width - 16);
         var intervals = Math.Max(0, visualCount - 1);
-        var spacing = intervals > 0 ? Math.Clamp((usable - cardWidth) / intervals, 8, cardWidth * 0.62) : 0;
+        var spacing = intervals > 0 ? Math.Clamp((usable - cardWidth) / intervals, 10, cardWidth * 0.88) : 0;
         var totalSpan = cardWidth + spacing * intervals;
         var firstLeft = (width - totalSpan) / 2.0;
         var restTop = Math.Clamp(PackContainer.Height * 0.11, 16, 28);
@@ -880,15 +928,27 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         LayoutCardGallery();
     }
 
-    /// <summary>生成与设置主页一致的「深炭底 + 柔和低饱和色晕」磨砂卡面渐变。</summary>
+    /// <summary>生成融合当前主题底色与卡片专属色晕的质感卡面渐变。</summary>
     private static LinearGradientBrush CreateAtmosphericCardBrush(Color accent, bool inPack)
     {
-        var mix = inPack ? 0.24 : 0.17;
-        Color Blend(byte r, byte g, byte b) => Color.FromArgb(
-            0xF4,
-            (byte)Math.Clamp(r * (1 - mix) + accent.R * mix, 0, 255),
-            (byte)Math.Clamp(g * (1 - mix) + accent.G * mix, 0, 255),
-            (byte)Math.Clamp(b * (1 - mix) + accent.B * mix, 0, 255));
+        var settings = SettingsService.Current;
+        var palette = LauncherAppearance.HomeHints(settings);
+        var light = LauncherAppearance.UsesLightPages(settings.TileTheme);
+        var mix = inPack ? 0.26 : 0.19;
+
+        Color Blend(Color baseColor, double m) => Color.FromArgb(
+            0xF6,
+            (byte)Math.Clamp(baseColor.R * (1 - m) + accent.R * m, 0, 255),
+            (byte)Math.Clamp(baseColor.G * (1 - m) + accent.G * m, 0, 255),
+            (byte)Math.Clamp(baseColor.B * (1 - m) + accent.B * m, 0, 255));
+
+        // 实体卡片自身维持深色高反差收藏卡面，但底色向当前主题靠拢（不再一刀切灰炭色）
+        var topBase = light ? Color.FromArgb(0xFF, 0x2B, 0x33, 0x42) : Color.FromArgb(0xFF, palette.Top.R, palette.Top.G, palette.Top.B);
+        var bottomBase = light ? Color.FromArgb(0xFF, 0x1A, 0x21, 0x2E) : Color.FromArgb(0xFF, palette.Bottom.R, palette.Bottom.G, palette.Bottom.B);
+        var midBase = Color.FromArgb(0xFF,
+            (byte)((topBase.R + bottomBase.R) / 2),
+            (byte)((topBase.G + bottomBase.G) / 2),
+            (byte)((topBase.B + bottomBase.B) / 2));
 
         return new LinearGradientBrush
         {
@@ -896,9 +956,9 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
             EndPoint = new Point(0.92, 1),
             GradientStops =
             {
-                new GradientStop { Color = Color.FromArgb(0xF0, 0x32, 0x37, 0x42), Offset = 0 },
-                new GradientStop { Color = Color.FromArgb(0xF4, 0x26, 0x2B, 0x35), Offset = 0.52 },
-                new GradientStop { Color = Blend(0x1D, 0x22, 0x2C), Offset = 1 }
+                new GradientStop { Color = Blend(topBase, mix * 0.45), Offset = 0 },
+                new GradientStop { Color = Blend(midBase, mix * 0.65), Offset = 0.52 },
+                new GradientStop { Color = Blend(bottomBase, mix), Offset = 1 }
             }
         };
     }
@@ -1806,8 +1866,8 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
             _dragOverPack = isOver;
             _dragInsertIndex = insertIdx;
 
-            PackPocketShape.Stroke = isOver ? LauncherPageTheme.Accent : PocketRestStroke;
-            PackPocketShape.StrokeThickness = isOver ? 1.8 : 1.25;
+            PackPocketShape.Stroke = isOver ? LauncherPageTheme.Accent : _themedPocketRestStroke;
+            PackPocketShape.StrokeThickness = isOver ? 1.8 : (SettingsService.Current.TileTheme == TileTheme.PopComic ? 2.0 : 1.25);
             UpdatePackStageGlow(LauncherPageTheme.Accent.Color, isOver ? (byte)0x46 : (byte)0x28);
 
             if (_dragGhostHint is not null)
@@ -1978,8 +2038,8 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
 
         if (PackPocketShape is not null)
         {
-            PackPocketShape.Stroke = PocketRestStroke;
-            PackPocketShape.StrokeThickness = 1.25;
+            PackPocketShape.Stroke = _themedPocketRestStroke;
+            PackPocketShape.StrokeThickness = SettingsService.Current.TileTheme == TileTheme.PopComic ? 2.0 : 1.25;
         }
         UpdatePackStageGlow(LauncherPageTheme.Accent.Color, 0x28);
         ResetPoolEmptyVisual();

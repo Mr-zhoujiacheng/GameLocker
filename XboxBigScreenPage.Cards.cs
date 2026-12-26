@@ -31,6 +31,107 @@ public sealed partial class XboxBigScreenPage
     private Task? _overviewWork;
     private int _newsImageLoads;
 
+    // 详情页两排一屏自适应尺寸（由 DetailRowsScroll 视口高度动态计算，确保任意分辨率下每屏严格仅显示 2 排）
+    private double _detailRow1Height = 236;
+    private double _detailNewsCardWidth = 342;
+    private double _detailNewsCardHeight = 206;
+    private double _detailMediaCardWidth = 342;
+    private double _detailMediaCardHeight = 201;
+    private Grid? _aboutPosterShell;
+
+    private void OnDetailRowsScrollSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.NewSize.Height > 100)
+            UpdateDetailRowsViewportLayout(preserveCurrentPage: true);
+    }
+
+    private void UpdateDetailRowsViewportLayout(bool preserveCurrentPage = false)
+    {
+        if (DetailRowsScroll is null || DetailShelfStage is null) return;
+        var viewport = DetailRowsScroll.ViewportHeight > 100
+            ? DetailRowsScroll.ViewportHeight
+            : (DetailRowsScroll.ActualHeight > 100 ? DetailRowsScroll.ActualHeight : 525.0);
+
+        // 详情页展开时 DetailStageTransform.TranslateY = 4，扣除底部被 MainStage.Clip 裁去的 4px
+        var visH = Math.Max(360.0, viewport - 4.0);
+        var padTop = Math.Clamp(Math.Round(visH * 0.016), 8.0, 20.0);
+        var defaultGap = Math.Max(padTop + 12.0, Math.Clamp(Math.Round(visH * 0.044), 20.0, 32.0));
+        var pairTarget = Math.Max(320.0, visH + 12.0 - padTop - 2.0 * defaultGap);
+
+        var row1H = Math.Clamp(Math.Round(pairTarget * 0.495), 196.0, 330.0);
+        var row2H = Math.Clamp(Math.Round(pairTarget * 0.505), 200.0, 340.0);
+        var row3H = Math.Clamp(Math.Round(pairTarget * 0.495), 196.0, 330.0);
+
+        // 恒等式：padTop + row1H + gap + row2H + gap = visH + 12
+        // → 第一页：第1排+第2排完整展示且底部留白 >=10px，第3排起点 >= visH+12（首屏 0px 露头）
+        // → 第二页（滚动到 Row2TopY - padTop）：第1排底边 <= -12px（顶边 0px 残留），第2排+第3排完整同屏
+        var gap = Math.Max(padTop + 12.0, Math.Ceiling((visH + 12.0 - padTop - row1H - row2H) / 2.0));
+
+        var header2H = Row2NewsHeader?.ActualHeight > 4 ? Row2NewsHeader.ActualHeight : 22.0;
+        var header3H = Row3MediaHeader?.ActualHeight > 4 ? Row3MediaHeader.ActualHeight : 22.0;
+        var chrome2 = header2H + 14.0; // Section Spacing(2) + NewsRowPanel 竖向 Margin(6+6)
+        var chrome3 = header3H + 14.0;
+
+        var newsCardH = Math.Max(150.0, Math.Floor(row2H - chrome2));
+        var mediaCardH = Math.Max(146.0, Math.Floor(row3H - chrome3));
+        var newsCardW = Math.Clamp(Math.Round(newsCardH * 1.66), 300.0, 460.0);
+        var mediaCardW = Math.Clamp(Math.Round(mediaCardH * 1.70), 300.0, 460.0);
+
+        var actualRow2H = Math.Max(row2H, newsCardH + chrome2);
+        var actualRow3H = Math.Max(row3H, mediaCardH + chrome3);
+
+        // 保证最大可滚距离 >= Row2TopY - padTop，避免 ScrollViewer 回弹导致第1排底部残留
+        var padBottom = Math.Max(16.0, Math.Ceiling(viewport - (actualRow2H + gap + actualRow3H) - padTop + 6.0));
+
+        _detailRow1Height = row1H;
+        _detailNewsCardWidth = newsCardW;
+        _detailNewsCardHeight = newsCardH;
+        _detailMediaCardWidth = mediaCardW;
+        _detailMediaCardHeight = mediaCardH;
+
+        DetailShelfStage.Spacing = gap;
+        DetailShelfStage.Padding = new Thickness(0, padTop, 0, padBottom);
+        if (Row2NewsSection is not null) Row2NewsSection.MinHeight = row2H;
+        if (Row3MediaSection is not null) Row3MediaSection.MinHeight = row3H;
+
+        ApplyDetailRowCardSizes();
+
+        if (preserveCurrentPage && _detailExpanded && Row2NewsSection is not null && Row3MediaSection is not null)
+        {
+            if (_focusZone == FocusZone.DetailRow1)
+                ScrollDetailSectionVertically(0);
+            else if (_focusZone == FocusZone.DetailRow2News)
+                ScrollDetailPairIntoView(Row2NewsSection, Row3MediaSection, focusBottom: false);
+            else if (_focusZone == FocusZone.DetailRow3Media)
+                ScrollDetailPairIntoView(Row2NewsSection, Row3MediaSection, focusBottom: true);
+        }
+    }
+
+    private void ApplyDetailRowCardSizes()
+    {
+        foreach (var entry in _row1Cards)
+            entry.Button.Height = _detailRow1Height;
+
+        if (_aboutPosterShell is not null)
+        {
+            var posterH = Math.Clamp(Math.Round(_detailRow1Height - 34.0), 154.0, 236.0);
+            _aboutPosterShell.Height = posterH;
+            _aboutPosterShell.Width = Math.Round(posterH * 0.656);
+        }
+
+        foreach (var entry in _row2NewsCards)
+        {
+            entry.Button.Width = _detailNewsCardWidth;
+            entry.Button.Height = _detailNewsCardHeight;
+        }
+
+        foreach (var entry in _row3MediaCards)
+        {
+            entry.Button.Width = _detailMediaCardWidth;
+            entry.Button.Height = _detailMediaCardHeight;
+        }
+    }
+
     private void CancelOverviewLoads()
     {
         _overviewLoadCts?.Cancel();
@@ -61,6 +162,9 @@ public sealed partial class XboxBigScreenPage
         Row1RightTrophyHost.Children.Clear();
         NewsRowPanel.Children.Clear();
         MediaRowPanel.Children.Clear();
+        _aboutPosterShell = null;
+
+        UpdateDetailRowsViewportLayout(preserveCurrentPage: false);
 
         DetailRowsScroll.ChangeView(null, 0, null, disableAnimation: true);
         NewsRowScroll.ChangeView(0, null, null, disableAnimation: true);
@@ -131,7 +235,7 @@ public sealed partial class XboxBigScreenPage
         MediaSectionSubText.Text = "官方壁纸 · 正在扫描本地截图…";
         var wallpaperVisual = BuildHeroGalleryCard(heroBmp ?? coverBmp, "官方壁纸", $"{game.DisplayName} · 按 A 查看高清预览");
         var wallpaperAction = new Action(() => PreviewImagePath(game.HeroPath ?? game.CoverPath, game.DisplayName));
-        var wallpaperBtn = CreateHorizontalShelfCard(320, 172, wallpaperVisual, FocusZone.DetailRow3Media, wallpaperAction);
+        var wallpaperBtn = CreateHorizontalShelfCard(_detailMediaCardWidth, _detailMediaCardHeight, wallpaperVisual, FocusZone.DetailRow3Media, wallpaperAction);
         MediaRowPanel.Children.Add(wallpaperBtn);
         _row3MediaCards.Add(new DetailShelfEntry(wallpaperBtn, wallpaperAction));
 
@@ -152,7 +256,7 @@ public sealed partial class XboxBigScreenPage
         var btn = new Button
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            Height = 220,
+            Height = _detailRow1Height,
             MinWidth = 0,
             MinHeight = 0,
             Padding = new Thickness(0),
@@ -188,7 +292,7 @@ public sealed partial class XboxBigScreenPage
     }
 
     private Button CreateNewsCard(UIElement content, Action onClick) =>
-        CreateHorizontalShelfCard(320, 186, content, FocusZone.DetailRow2News, onClick);
+        CreateHorizontalShelfCard(_detailNewsCardWidth, _detailNewsCardHeight, content, FocusZone.DetailRow2News, onClick);
 
     private Button CreateHorizontalShelfCard(double width, double height, UIElement content, FocusZone zone, Action onClick)
     {
@@ -256,8 +360,10 @@ public sealed partial class XboxBigScreenPage
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        // 左侧实体圆角海报封面（含底影 + 玻璃高光描边）
-        var posterShell = new Grid { Width = 122, Height = 186, VerticalAlignment = VerticalAlignment.Center };
+        // 左侧实体圆角海报封面（含底影 + 玻璃高光描边，随第一排卡片高度自适应）
+        var posterH = Math.Clamp(Math.Round(_detailRow1Height - 34.0), 154.0, 236.0);
+        var posterShell = new Grid { Width = Math.Round(posterH * 0.656), Height = posterH, VerticalAlignment = VerticalAlignment.Center };
+        _aboutPosterShell = posterShell;
         posterShell.Children.Add(new Border
         {
             Margin = new Thickness(4, 8, 4, -2),
@@ -1603,7 +1709,7 @@ public sealed partial class XboxBigScreenPage
                         {
                             var coverPreviewAction = new Action(() => PreviewImagePath(game.CoverPath, game.DisplayName));
                             var coverCard = CreateHorizontalShelfCard(
-                                320, 172,
+                                _detailMediaCardWidth, _detailMediaCardHeight,
                                 BuildHeroGalleryCard(coverBmp, "官方封面", "按 A 查看高清封面"),
                                 FocusZone.DetailRow3Media,
                                 coverPreviewAction);
@@ -1618,7 +1724,7 @@ public sealed partial class XboxBigScreenPage
                     foreach (var shot in shots.Take(12))
                     {
                         var path = shot.FilePath;
-                        var shotBtn = CreateHorizontalShelfCard(320, 172, BuildScreenshotPhotoCard(shot), FocusZone.DetailRow3Media, () => OpenLocalMediaFile(path));
+                        var shotBtn = CreateHorizontalShelfCard(_detailMediaCardWidth, _detailMediaCardHeight, BuildScreenshotPhotoCard(shot), FocusZone.DetailRow3Media, () => OpenLocalMediaFile(path));
                         MediaRowPanel.Children.Add(shotBtn);
                         _row3MediaCards.Add(new DetailShelfEntry(shotBtn, () => OpenLocalMediaFile(path)));
                     }
@@ -1696,7 +1802,7 @@ public sealed partial class XboxBigScreenPage
         catch { }
     }
 
-    /// <summary>让游戏新闻与官方壁纸/截图相册优先同屏完整展示；仅当视口高度不足容纳两排时才贴齐当前排。</summary>
+    /// <summary>让游戏新闻与官方壁纸/截图相册同屏完整展示，且将第一排完全滚出顶部视野（每屏严格仅显示两排）。</summary>
     private void ScrollDetailPairIntoView(FrameworkElement topSection, FrameworkElement bottomSection, bool focusBottom)
     {
         try
@@ -1705,10 +1811,11 @@ public sealed partial class XboxBigScreenPage
             var bottomY = bottomSection.TransformToVisual(DetailShelfStage).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
             var bottomEnd = bottomY + bottomSection.ActualHeight;
             var viewport = DetailRowsScroll.ViewportHeight;
+            var padTop = DetailShelfStage.Padding.Top;
             double desired;
             if (viewport > 0 && bottomEnd - topY <= viewport + 8)
             {
-                desired = Math.Max(0, topY - 4);
+                desired = Math.Max(0, topY - padTop);
             }
             else if (focusBottom && viewport > 0)
             {
@@ -1716,7 +1823,7 @@ public sealed partial class XboxBigScreenPage
             }
             else
             {
-                desired = Math.Max(0, topY - 8);
+                desired = Math.Max(0, topY - padTop);
             }
             DetailRowsScroll.ChangeView(null, desired, null, disableAnimation: false);
         }

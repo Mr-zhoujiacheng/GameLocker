@@ -93,6 +93,8 @@ public sealed class OnboardingProfile
         TileTheme.Cyberpunk => "赛博朋克",
         TileTheme.PopComic => "漫绘波普",
         TileTheme.RetroCrt => "荧光终端",
+        TileTheme.CrimsonObsidian => "绯红暗刃",
+        TileTheme.AuroraEmerald => "极光秘境",
         _ => "机甲装备"
     };
 

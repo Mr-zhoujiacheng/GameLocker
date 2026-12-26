@@ -523,15 +523,24 @@ internal static class XboxFullScreenStartupService
                 }
 
                 // 2) 优先复用现有主页包。仅对 AppContainer 路径错误使用已有的登录任务。
+                var alreadyRegistered = FindReusableHome(executablePath) is not null;
                 var registration = await RegisterSparseHomePackageAsync(executablePath);
                 if (registration.CheckStartup(HasLogonTask) is { } failure) return failure;
 
-                // 3) 写入系统 GamingConfiguration：设为主页应用 + 开启启动时进入全屏体验 + 桌面切换器显示
-                ApplyGamingConfigurationRegistry(enable: true);
+                // 3) 写入系统 GamingConfiguration：有有效稀疏包时直接将主页应用替换为 Game Locker，
+                //    不再保留原版 Xbox；若系统阻止稀疏包注册（仅登录任务启动），关闭系统自动拉起 Xbox，避免开机弹出 Xbox 应用。
+                if (!string.IsNullOrWhiteSpace(registration.Aumid))
+                {
+                    ClearDirectHomeAttempt();
+                    if (!alreadyRegistered)
+                        await Task.Delay(350); // 给 Windows AppModel 索引新注册的 GamingHome 扩展留出短缓冲，避免误判回退到 Xbox
+                }
+                ApplyGamingConfigurationRegistry(enable: true, registeredAumid: registration.Aumid);
                 PreferRegisteredHome(registration.Aumid);
 
                 // 4) 调用原生 SetGamingFullScreenExperience(true) 真正切入 Windows 11 Xbox 全屏模式
                 var enteredFse = switchOsPostureNow && TryEnterGamingHome();
+                CloseDefaultXboxHomeProcesses();
 
                 if (registration.ProfilePathBlocked)
                     return new(true, false, enteredFse, null, "Windows 未能注册主页（0x800701C0），已改用登录任务启动全屏游戏库。");
@@ -570,13 +579,16 @@ internal static class XboxFullScreenStartupService
             return;
         try
         {
-            ApplyGamingConfigurationRegistry(enable: true);
-            // 已开启全屏的旧版用户在升级后首次启动时迁移。普通设置保存不枚举应用包。
+            string? registeredAumid = null;
+            // 校验或迁移已注册的 Game Locker 主页包，确保直接替换原版 Xbox。
             if (checkHomePackage && FindReusableHome(executablePath) is { } registered)
             {
                 CopyPriIfPresent(Path.GetDirectoryName(executablePath)!, registered.Directory);
-                PreferRegisteredHome(registered.Aumid);
+                registeredAumid = registered.Aumid;
             }
+            ApplyGamingConfigurationRegistry(enable: true, registeredAumid: registeredAumid);
+            if (registeredAumid is not null)
+                PreferRegisteredHome(registeredAumid);
         }
         catch (Exception ex)
         {
@@ -858,6 +870,16 @@ internal static class XboxFullScreenStartupService
         bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
     }
 
+    private static void ClearDirectHomeAttempt()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(GamingConfigKey, writable: true);
+            key?.DeleteValue(DirectHomeValue, false);
+        }
+        catch { }
+    }
+
     internal static bool ShouldPreferRegisteredHome(string? current, string? registered, string? attempted) =>
         !string.IsNullOrWhiteSpace(registered)
         && string.Equals(current, DefaultXboxHomeApp, StringComparison.OrdinalIgnoreCase)
@@ -898,7 +920,10 @@ internal static class XboxFullScreenStartupService
             if (!string.IsNullOrWhiteSpace(current) && !string.Equals(current, attempted, StringComparison.OrdinalIgnoreCase))
                 return false;
             key.SetValue(GamingHomeAppValue, DefaultXboxHomeApp);
-            DebugLog.Write("[Xbox FSE] Windows 未能使用 Game Locker 主页，已恢复 Xbox 兼容启动");
+            // 若已有登录计划任务，关闭系统开机自动拉起原版 Xbox，由登录任务直接启动 Game Locker，杜绝开机出现 Xbox 应用
+            if (HasLogonTask())
+                key.SetValue(StartupToGamingHomeValue, 0, RegistryValueKind.DWord);
+            DebugLog.Write("[Xbox FSE] Windows 未能使用 Game Locker 主页，已回退兼容切换并由登录任务接管开机直达");
             return true;
         }
         catch (Exception ex) { DebugLog.Write("[Xbox FSE] 恢复 Xbox 主页失败：" + ex.Message); }
@@ -919,7 +944,7 @@ internal static class XboxFullScreenStartupService
         return active() || (restoreFallback() && enter());
     }
 
-    private static void ApplyGamingConfigurationRegistry(bool enable)
+    private static void ApplyGamingConfigurationRegistry(bool enable, string? registeredAumid = null)
     {
         using var key = Registry.CurrentUser.CreateSubKey(GamingConfigKey, writable: true);
         if (key is null) return;
@@ -940,10 +965,23 @@ internal static class XboxFullScreenStartupService
                 key.SetValue(BackupSwitcherValue, prevSwitcher, RegistryValueKind.DWord);
             }
 
-            // 先建立可用的兼容主页，再根据包验证结果尝试直接启动。
-            if (string.IsNullOrWhiteSpace(prevHome))
-                key.SetValue(GamingHomeAppValue, DefaultXboxHomeApp, RegistryValueKind.String);
-            key.SetValue(StartupToGamingHomeValue, 1, RegistryValueKind.DWord);
+            if (!string.IsNullOrWhiteSpace(registeredAumid))
+            {
+                // 直接将系统游戏主页替换为 Game Locker，开机由 Windows FSE 原生直达本体，不再启动原版 Xbox 应用
+                key.SetValue(DirectHomeValue, registeredAumid, RegistryValueKind.String);
+                key.SetValue(GamingHomeAppValue, registeredAumid, RegistryValueKind.String);
+                key.SetValue(StartupToGamingHomeValue, 1, RegistryValueKind.DWord);
+            }
+            else
+            {
+                if (string.IsNullOrWhiteSpace(prevHome))
+                    key.SetValue(GamingHomeAppValue, DefaultXboxHomeApp, RegistryValueKind.String);
+                var currentHome = key.GetValue(GamingHomeAppValue) as string;
+                var isDefaultXbox = string.Equals(currentHome, DefaultXboxHomeApp, StringComparison.OrdinalIgnoreCase);
+                // 若当前主页仍是原版 Xbox 且本机已有登录任务，绝不开启系统级 StartupToGamingHome，防止开机拉起 Xbox 应用
+                var enableSystemStartup = !isDefaultXbox || !HasLogonTask();
+                key.SetValue(StartupToGamingHomeValue, enableSystemStartup ? 1 : 0, RegistryValueKind.DWord);
+            }
             key.SetValue(ShowOnDesktopSwitcherValue, 1, RegistryValueKind.DWord);
         }
         else
@@ -993,7 +1031,7 @@ internal static class XboxFullScreenStartupService
         }
 
         var closed = 0;
-        foreach (var name in new[] { "XboxPcApp", "XboxPcAppFeO", "XboxPcAppCE" })
+        foreach (var name in new[] { "XboxPcApp", "XboxPcAppFeO", "XboxPcAppCE", "XboxPcAppFT", "XboxApp" })
         {
             try
             {

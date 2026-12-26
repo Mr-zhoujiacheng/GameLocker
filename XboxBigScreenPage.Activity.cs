@@ -1,3 +1,4 @@
+using GameLocker.Models;
 using GameLocker.Services;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -127,6 +128,7 @@ public sealed partial class XboxBigScreenPage
             _foregroundRetryTimer?.Stop();
             _clockTimer?.Start();
             _runStateTimer?.Start();
+            CheckGameExitTransitionOnReturn();
             RefreshOnShow();
         }
         else
@@ -216,5 +218,52 @@ public sealed partial class XboxBigScreenPage
                 session.Position = point.Position;
         }
         catch (Exception ex) { DebugLog.Write($"[Xbox FSE] 无法恢复视频进度 0x{ex.HResult:X8}"); }
+    }
+
+    /// <summary>
+    /// 从全屏游戏自然退出回到大屏主页时，检测刚游玩的游戏进程是否已结束；
+    /// 若已退出则立刻播放平滑的返回游戏库遮罩过渡，消除分辨率/HDR 切换时的生硬闪屏。
+    /// </summary>
+    private void CheckGameExitTransitionOnReturn()
+    {
+        if (GameLaunchTransitionService.IsActive || App.Main?.IsShown == true) return;
+
+        GameLibraryEntry? candidate = null;
+        if (_runningGameIds.Count > 0)
+        {
+            foreach (var id in _runningGameIds)
+            {
+                candidate = _visibleGames.Find(g => g.Id == id)
+                    ?? (_libraryDetailGame?.Id == id ? _libraryDetailGame : null)
+                    ?? (_lastLaunchedGame?.Id == id ? _lastLaunchedGame : null)
+                    ?? GameLibraryStore.Load().Find(g => g.Id == id);
+                if (candidate is not null) break;
+            }
+        }
+        if (candidate is null && _lastLaunchedGame is { } launched
+            && Environment.TickCount64 - _lastLaunchedAtMs >= 2500)
+        {
+            candidate = launched;
+        }
+        if (candidate is null) return;
+
+        var target = candidate;
+        var generation = _activityGeneration;
+        _ = Task.Run(() =>
+        {
+            var stillRunning = true;
+            try { stillRunning = LaunchService.IsLibraryGameRunning(target); }
+            catch { return; }
+            if (stillRunning) return;
+
+            _uiQueue.TryEnqueue(() =>
+            {
+                if (!IsLoaded || !_pageActive || generation != _activityGeneration || App.Main?.IsShown == true)
+                    return;
+                _runningGameIds.Remove(target.Id);
+                ApplyCachedRunningState();
+                TryPlayReturnTransition(target);
+            });
+        });
     }
 }

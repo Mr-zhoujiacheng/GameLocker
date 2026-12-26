@@ -372,8 +372,9 @@ public sealed partial class GameLibraryPage
         var theme = SettingsService.Current.TileTheme;
         return theme switch
         {
-            TileTheme.Cyberpunk or TileTheme.PixelArcade => new CornerRadius(0),
+            TileTheme.Cyberpunk or TileTheme.PixelArcade or TileTheme.RetroCrt => new CornerRadius(0),
             TileTheme.MechaWorkshop => new CornerRadius(2),
+            TileTheme.CrimsonObsidian => new CornerRadius(3),
             _ => new CornerRadius(4)
         };
     }

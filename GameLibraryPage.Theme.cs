@@ -52,9 +52,11 @@ public sealed partial class GameLibraryPage
         var headingFont = GameThemeVisuals.HeadingFont(theme);
 
         var barFill = BuildOpaqueThemedSurfaceBrush(palette, light);
-        var barBorder = theme is TileTheme.Cyberpunk or TileTheme.BlackGold
+        var barBorder = theme is TileTheme.Cyberpunk or TileTheme.BlackGold or TileTheme.RetroCrt or TileTheme.PopComic
+            or TileTheme.CrimsonObsidian or TileTheme.AuroraEmerald
             ? LauncherPageTheme.AccentBorder
             : LauncherPageTheme.Border;
+        var barBorderThickness = new Thickness(theme == TileTheme.PopComic ? 2 : 1);
 
         // 1. 主页底部悬浮操作提示条
         if (LibraryHintBar is not null)
@@ -63,7 +65,13 @@ public sealed partial class GameLibraryPage
             LibraryHintBar.BorderBrush = _statusToastActive && _game is null
                 ? (_statusIsWarning ? LauncherPageTheme.Warning : LauncherPageTheme.AccentBorder)
                 : barBorder;
+            LibraryHintBar.BorderThickness = barBorderThickness;
             LibraryHintBar.CornerRadius = new CornerRadius(barRadius);
+            if (LibraryHintTopSheen is not null)
+            {
+                LibraryHintTopSheen.Visibility = light || theme is TileTheme.PixelArcade ? Visibility.Collapsed : Visibility.Visible;
+                LibraryHintTopSheen.Background = BuildThemedTopSheenBrush(theme);
+            }
 
             var keyRadius = new CornerRadius(keycapRadius);
             foreach (var badge in new[] { HomeHintKeyA, HomeHintKeyY, HomeHintKeyX, HomeHintKeyB })
@@ -85,8 +93,18 @@ public sealed partial class GameLibraryPage
         // 2. 主页顶部控件（融入壁纸/视频时使用主题色调深色半透胶囊；空库浅色主题切回浅色表面）
         ApplyHomeChromeThemeVisuals(theme, palette, light, panelRadius, buttonRadius, hintFont, headingFont);
 
-        // 3. 空状态圆角
-        if (EmptyState is not null) EmptyState.CornerRadius = new CornerRadius(panelRadius);
+        // 3. 空状态圆角、描边与字体
+        if (EmptyState is not null)
+        {
+            EmptyState.CornerRadius = new CornerRadius(panelRadius);
+            EmptyState.BorderThickness = new Thickness(theme == TileTheme.PopComic ? 2 : 1);
+            EmptyState.BorderBrush = theme is TileTheme.PopComic or TileTheme.BlackGold or TileTheme.Cyberpunk
+                or TileTheme.RetroCrt or TileTheme.CrimsonObsidian or TileTheme.AuroraEmerald
+                ? LauncherPageTheme.AccentBorder
+                : LauncherPageTheme.Border;
+        }
+        if (EmptyTitle is not null) EmptyTitle.FontFamily = headingFont;
+        if (EmptyText is not null) EmptyText.FontFamily = hintFont;
         if (AddButton is not null) AddButton.CornerRadius = new CornerRadius(buttonRadius);
 
         // 4. 所有已呈现的正方形游戏卡片
@@ -131,6 +149,11 @@ public sealed partial class GameLibraryPage
         var hasHeroVisual = _spotlightGame is not null;
         var lightNoHero = light && !hasHeroVisual;
 
+        // 浅色主题在空库无壁纸时隐藏暗纱保护层，避免顶部出现突兀灰影
+        var scrimVisibility = lightNoHero ? Visibility.Collapsed : Visibility.Visible;
+        if (SpotlightReadabilityScrim is not null) SpotlightReadabilityScrim.Visibility = scrimVisibility;
+        if (SpotlightRadialScrim is not null) SpotlightRadialScrim.Visibility = scrimVisibility;
+
         Brush pillBg;
         Brush pillBorder;
         Brush pillInk;
@@ -139,7 +162,7 @@ public sealed partial class GameLibraryPage
         if (lightNoHero)
         {
             pillBg = LauncherPageTheme.Surface;
-            pillBorder = LauncherPageTheme.Border;
+            pillBorder = theme == TileTheme.PopComic ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border;
             pillInk = LauncherPageTheme.Ink;
             pillMutedInk = LauncherPageTheme.MutedInk;
         }
@@ -147,7 +170,8 @@ public sealed partial class GameLibraryPage
         {
             var tintBase = light ? Color.FromArgb(255, 16, 20, 28) : palette.Bottom;
             pillBg = new SolidColorBrush(Color.FromArgb(0xB4, tintBase.R, tintBase.G, tintBase.B));
-            pillBorder = theme is TileTheme.Cyberpunk or TileTheme.BlackGold or TileTheme.PixelArcade
+            pillBorder = theme is TileTheme.Cyberpunk or TileTheme.BlackGold or TileTheme.PixelArcade or TileTheme.RetroCrt
+                or TileTheme.CrimsonObsidian or TileTheme.AuroraEmerald
                 ? LauncherPageTheme.AccentBorder
                 : new SolidColorBrush(Color.FromArgb(0x3A, 255, 255, 255));
             pillInk = new SolidColorBrush(Color.FromArgb(0xF5, 248, 250, 253));
@@ -223,7 +247,8 @@ public sealed partial class GameLibraryPage
         }
         if (SpotlightTitle is not null) SpotlightTitle.FontFamily = headingFont;
         if (SpotlightMeta is not null) SpotlightMeta.FontFamily = hintFont;
-        var pillActionCorner = new CornerRadius(theme is TileTheme.Cyberpunk or TileTheme.PixelArcade or TileTheme.RetroCrt ? buttonRadius : 16);
+        var pillActionCorner = new CornerRadius(theme is TileTheme.Cyberpunk or TileTheme.PixelArcade or TileTheme.RetroCrt or TileTheme.CrimsonObsidian
+            ? buttonRadius : 16);
         if (SpotlightLaunchButton is not null)
         {
             SpotlightLaunchButton.CornerRadius = pillActionCorner;
@@ -291,7 +316,8 @@ public sealed partial class GameLibraryPage
                 TileTheme.Cyberpunk or TileTheme.PixelArcade or TileTheme.RetroCrt => 0.0,
                 TileTheme.MechaWorkshop => 2.0,
                 TileTheme.NightVoyage => 3.0,
-                TileTheme.PopComic => 4.0,
+                TileTheme.PopComic or TileTheme.CrimsonObsidian => 4.0,
+                TileTheme.AuroraEmerald => 10.0,
                 TileTheme.BlackGold or TileTheme.WarmPaper or TileTheme.SilverMist => 11.0,
                 _ => 12.0
             };
@@ -300,6 +326,13 @@ public sealed partial class GameLibraryPage
 
         cardRoot.CornerRadius = outerCorner;
         cardRoot.Background = new SolidColorBrush(Color.FromArgb(255, palette.Bottom.R, palette.Bottom.G, palette.Bottom.B));
+
+        if (cardRoot.FindName("FavoriteBadge") is Border favBadge)
+            favBadge.CornerRadius = new CornerRadius(theme is TileTheme.Cyberpunk or TileTheme.PixelArcade or TileTheme.RetroCrt ? 0
+                : theme is TileTheme.MechaWorkshop or TileTheme.CrimsonObsidian ? 4 : 11);
+        if (cardRoot.FindName("PlatformBadge") is Border platformBadge)
+            platformBadge.CornerRadius = new CornerRadius(theme is TileTheme.Cyberpunk or TileTheme.PixelArcade or TileTheme.RetroCrt ? 0
+                : theme is TileTheme.MechaWorkshop or TileTheme.CrimsonObsidian ? 3 : 6);
 
         if (cardRoot.FindName("FallbackPosterBg") is Border fallbackBg)
         {
@@ -319,38 +352,85 @@ public sealed partial class GameLibraryPage
         {
             glassBorder.CornerRadius = outerCorner;
             glassBorder.BorderThickness = new Thickness(theme == TileTheme.PopComic ? 2 : 1);
-            if (theme == TileTheme.NeonCyber)
+            glassBorder.BorderBrush = theme switch
             {
-                glassBorder.BorderBrush = new LinearGradientBrush
-                {
-                    StartPoint = new Point(0, 0),
-                    EndPoint = new Point(1, 1),
-                    GradientStops =
-                    {
-                        new GradientStop { Offset = 0, Color = Color.FromArgb(0x6E, 224, 242, 255) },
-                        new GradientStop { Offset = 1, Color = Color.FromArgb(0x22, 155, 226, 255) }
-                    }
-                };
-            }
-            else
-            {
-                glassBorder.BorderBrush = LauncherPageTheme.Border;
-            }
+                TileTheme.NeonCyber => CreateDiagonalGradient(Color.FromArgb(0x86, 232, 246, 255), Color.FromArgb(0x2E, 155, 226, 255)),
+                TileTheme.BlackGold => CreateDiagonalGradient(Color.FromArgb(0xC6, 245, 211, 138), Color.FromArgb(0x48, 168, 133, 71)),
+                TileTheme.CrimsonObsidian => CreateDiagonalGradient(Color.FromArgb(0xB8, 255, 59, 92), Color.FromArgb(0x38, 92, 34, 48)),
+                TileTheme.AuroraEmerald => CreateDiagonalGradient(Color.FromArgb(0xA8, 46, 232, 165), Color.FromArgb(0x4C, 56, 217, 245)),
+                TileTheme.Cyberpunk => CreateDiagonalGradient(Color.FromArgb(0xB4, 60, 245, 255), Color.FromArgb(0x44, 46, 126, 148)),
+                TileTheme.NightVoyage => CreateDiagonalGradient(Color.FromArgb(0xAE, 90, 136, 190), Color.FromArgb(0x3A, 43, 69, 104)),
+                _ => LauncherPageTheme.Border
+            };
         }
 
         if (cardRoot.FindName("SelectedOuterBorder") is Border outerSel)
+        {
             outerSel.CornerRadius = outerCorner;
+            outerSel.BorderThickness = new Thickness(theme == TileTheme.PopComic ? 2.6 : 2.2);
+        }
         if (cardRoot.FindName("SelectedInnerBorder") is Border innerSel)
+        {
             innerSel.CornerRadius = innerCorner;
+            innerSel.BorderBrush = theme switch
+            {
+                TileTheme.PopComic => new SolidColorBrush(PopComicVisuals.PopYellow),
+                TileTheme.RetroCrt => new SolidColorBrush(Color.FromArgb(0x9A, RetroCrtVisuals.AlertAmber.R, RetroCrtVisuals.AlertAmber.G, RetroCrtVisuals.AlertAmber.B)),
+                TileTheme.Cyberpunk => new SolidColorBrush(Color.FromArgb(0x98, CyberInventorySlot.ActiveRail.R, CyberInventorySlot.ActiveRail.G, CyberInventorySlot.ActiveRail.B)),
+                TileTheme.BlackGold => new SolidColorBrush(Color.FromArgb(0x88, 255, 242, 201)),
+                TileTheme.CrimsonObsidian => new SolidColorBrush(Color.FromArgb(0x9A, 255, 166, 182)),
+                TileTheme.AuroraEmerald => new SolidColorBrush(Color.FromArgb(0x98, 56, 217, 245)),
+                TileTheme.NightVoyage => new SolidColorBrush(Color.FromArgb(0x8C, 255, 185, 70)),
+                _ => new SolidColorBrush(Color.FromArgb(0x66, 255, 255, 255))
+            };
+        }
 
         if (cardRoot.FindName("CardTitleText") is TextBlock titleText)
             PixelArcadeVisuals.ApplyLabel(titleText, theme == TileTheme.PixelArcade);
     }
 
+    private static LinearGradientBrush CreateDiagonalGradient(Color start, Color end) => new()
+    {
+        StartPoint = new Point(0, 0),
+        EndPoint = new Point(1, 1),
+        GradientStops =
+        {
+            new GradientStop { Offset = 0, Color = start },
+            new GradientStop { Offset = 1, Color = end }
+        }
+    };
+
+    private static LinearGradientBrush BuildThemedTopSheenBrush(TileTheme theme)
+    {
+        var (mid, tail) = theme switch
+        {
+            TileTheme.AuroraEmerald => (Color.FromArgb(0xAA, 46, 232, 165), Color.FromArgb(0x98, 56, 217, 245)),
+            TileTheme.CrimsonObsidian => (Color.FromArgb(0xB8, 255, 59, 92), Color.FromArgb(0x80, 255, 138, 91)),
+            TileTheme.BlackGold => (Color.FromArgb(0x94, 245, 211, 138), Color.FromArgb(0x94, 245, 211, 138)),
+            TileTheme.Cyberpunk => (Color.FromArgb(0x96, 60, 245, 255), Color.FromArgb(0x80, 255, 232, 56)),
+            TileTheme.RetroCrt => (Color.FromArgb(0x98, 57, 255, 122), Color.FromArgb(0x98, 57, 255, 122)),
+            TileTheme.NightVoyage => (Color.FromArgb(0x88, 255, 185, 70), Color.FromArgb(0x64, 90, 136, 190)),
+            TileTheme.NeonCyber => (Color.FromArgb(0x8A, 224, 244, 255), Color.FromArgb(0x74, 155, 226, 255)),
+            _ => (Color.FromArgb(0x4C, 255, 255, 255), Color.FromArgb(0x4C, 255, 255, 255))
+        };
+        return new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(1, 0),
+            GradientStops =
+            {
+                new GradientStop { Offset = 0, Color = Color.FromArgb(0, mid.R, mid.G, mid.B) },
+                new GradientStop { Offset = 0.35, Color = mid },
+                new GradientStop { Offset = 0.65, Color = tail },
+                new GradientStop { Offset = 1, Color = Color.FromArgb(0, tail.R, tail.G, tail.B) }
+            }
+        };
+    }
+
     private static double ThemeKeycapRadius(TileTheme theme) => theme switch
     {
         TileTheme.PixelArcade or TileTheme.RetroCrt => 0.0,
-        TileTheme.Cyberpunk or TileTheme.MechaWorkshop or TileTheme.NightVoyage => 2.0,
+        TileTheme.Cyberpunk or TileTheme.MechaWorkshop or TileTheme.NightVoyage or TileTheme.CrimsonObsidian => 2.0,
         TileTheme.PopComic => 3.0,
         _ => 8.5
     };

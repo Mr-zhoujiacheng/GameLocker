@@ -164,7 +164,7 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Border Width="34" Height="34" Background="{StaticResource LauncherPageAccentTint}" BorderThickness="1"
+                        <Border Width="34" Height="34" CornerRadius="8" Background="{StaticResource LauncherPageAccentTint}" BorderThickness="1"
                                 BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
                             <FontIcon Glyph="&#xE790;" FontSize="16"/>
                         </Border>
@@ -197,7 +197,7 @@
                                         Click="OnOpacityDown" Content="&#xE738;"
                                         FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="{StaticResource LauncherPageInk}"/>
                                 <Grid x:Name="OpacityTrack" Grid.Column="1" Height="8" VerticalAlignment="Center">
-                                    <Border Background="{StaticResource LauncherPageSurface}" CornerRadius="4"/>
+                                    <Border Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" CornerRadius="4"/>
                                     <Border x:Name="OpacityFill" Background="{StaticResource LauncherPageAccent}" CornerRadius="4"
                                             HorizontalAlignment="Left" Width="60"/>
                                 </Grid>
@@ -224,7 +224,7 @@
                                         Click="OnWidthDown" Content="&#xE738;"
                                         FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="{StaticResource LauncherPageInk}"/>
                                 <Grid x:Name="WidthTrack" Grid.Column="1" Height="8" VerticalAlignment="Center">
-                                    <Border Background="{StaticResource LauncherPageSurface}" CornerRadius="4"/>
+                                    <Border Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" CornerRadius="4"/>
                                     <Border x:Name="WidthFill" Background="{StaticResource LauncherPageAccent}" CornerRadius="4"
                                             HorizontalAlignment="Left" Width="60"/>
                                 </Grid>
@@ -261,7 +261,7 @@
                             <Button x:Name="DarkGrayCard" Grid.Row="0" Grid.Column="0" Style="{StaticResource ColorCardStyle}"
                                     Click="OnColorCardClick" Tag="#141923">
                                 <Grid>
-                                    <Border Background="#141923" CornerRadius="6"/>
+                                    <Border Background="#141923" BorderBrush="#2EFFFFFF" BorderThickness="1" CornerRadius="6"/>
                                     <FontIcon x:Name="DarkGrayCheck" Glyph="&#xE73E;" FontSize="13" Foreground="{StaticResource DarkSwatchInk}" Visibility="Collapsed"
                                               VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
                                     <TextBlock Text="冰晶灰" FontSize="11.5" Foreground="{StaticResource DarkSwatchInk}" VerticalAlignment="Bottom" HorizontalAlignment="Left"
@@ -271,7 +271,7 @@
                             <Button x:Name="BlackCard" Grid.Row="0" Grid.Column="1" Style="{StaticResource ColorCardStyle}"
                                     Click="OnColorCardClick" Tag="#080C18">
                                 <Grid>
-                                    <Border Background="#080C18" CornerRadius="6"/>
+                                    <Border Background="#080C18" BorderBrush="#2EFFFFFF" BorderThickness="1" CornerRadius="6"/>
                                     <FontIcon x:Name="BlackCheck" Glyph="&#xE73E;" FontSize="13" Foreground="{StaticResource DarkSwatchInk}" Visibility="Collapsed"
                                               VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
                                     <TextBlock Text="夜城黑" FontSize="11.5" Foreground="{StaticResource DarkSwatchInk}" VerticalAlignment="Bottom" HorizontalAlignment="Left"
@@ -279,19 +279,19 @@
                                 </Grid>
                             </Button>
                             <Button x:Name="BlueCard" Grid.Row="0" Grid.Column="2" Style="{StaticResource ColorCardStyle}"
-                                    Click="OnColorCardClick" Tag="#102A43">
+                                    Click="OnColorCardClick" Tag="#0B0B10">
                                 <Grid>
-                                    <Border Background="#102A43" CornerRadius="6"/>
+                                    <Border Background="#0B0B10" BorderBrush="#2EFFFFFF" BorderThickness="1" CornerRadius="6"/>
                                     <FontIcon x:Name="BlueCheck" Glyph="&#xE73E;" FontSize="13" Foreground="{StaticResource DarkSwatchInk}" Visibility="Collapsed"
                                               VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
-                                    <TextBlock Text="深海蓝" FontSize="11.5" Foreground="{StaticResource DarkSwatchInk}" VerticalAlignment="Bottom" HorizontalAlignment="Left"
+                                    <TextBlock Text="暗刃炭" FontSize="11.5" Foreground="{StaticResource DarkSwatchInk}" VerticalAlignment="Bottom" HorizontalAlignment="Left"
                                                Margin="8,0,0,5"/>
                                 </Grid>
                             </Button>
                             <Button x:Name="PurpleCard" Grid.Row="0" Grid.Column="3" Style="{StaticResource ColorCardStyle}"
                                     Click="OnColorCardClick" Tag="#191036">
                                 <Grid>
-                                    <Border Background="#191036" CornerRadius="6"/>
+                                    <Border Background="#191036" BorderBrush="#2EFFFFFF" BorderThickness="1" CornerRadius="6"/>
                                     <FontIcon x:Name="PurpleCheck" Glyph="&#xE73E;" FontSize="13" Foreground="{StaticResource DarkSwatchInk}" Visibility="Collapsed"
                                               VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
                                     <TextBlock Text="街机紫" FontSize="11.5" Foreground="{StaticResource DarkSwatchInk}" VerticalAlignment="Bottom" HorizontalAlignment="Left"
@@ -301,7 +301,7 @@
                             <Button x:Name="GreenCard" Grid.Row="1" Grid.Column="0" Style="{StaticResource ColorCardStyle}"
                                     Click="OnColorCardClick" Tag="#040B06">
                                 <Grid>
-                                    <Border Background="#040B06" CornerRadius="6"/>
+                                    <Border Background="#040B06" BorderBrush="#2EFFFFFF" BorderThickness="1" CornerRadius="6"/>
                                     <FontIcon x:Name="GreenCheck" Glyph="&#xE73E;" FontSize="13" Foreground="{StaticResource DarkSwatchInk}" Visibility="Collapsed"
                                               VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
                                     <TextBlock Text="终端黑" FontSize="11.5" Foreground="{StaticResource DarkSwatchInk}" VerticalAlignment="Bottom" HorizontalAlignment="Left"
@@ -311,7 +311,7 @@
                             <Button x:Name="BrownCard" Grid.Row="1" Grid.Column="1" Style="{StaticResource ColorCardStyle}"
                                     Click="OnColorCardClick" Tag="#0C0C0F">
                                 <Grid>
-                                    <Border Background="#0C0C0F" CornerRadius="6"/>
+                                    <Border Background="#0C0C0F" BorderBrush="#2EFFFFFF" BorderThickness="1" CornerRadius="6"/>
                                     <FontIcon x:Name="BrownCheck" Glyph="&#xE73E;" FontSize="13" Foreground="{StaticResource DarkSwatchInk}" Visibility="Collapsed"
                                               VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
                                     <TextBlock Text="曜石黑" FontSize="11.5" Foreground="{StaticResource DarkSwatchInk}" VerticalAlignment="Bottom" HorizontalAlignment="Left"
@@ -321,7 +321,7 @@
                             <Button x:Name="InkBlueCard" Grid.Row="1" Grid.Column="2" Style="{StaticResource ColorCardStyle}"
                                     Click="OnColorCardClick" Tag="#091322">
                                 <Grid>
-                                    <Border Background="#091322" CornerRadius="6"/>
+                                    <Border Background="#091322" BorderBrush="#2EFFFFFF" BorderThickness="1" CornerRadius="6"/>
                                     <FontIcon x:Name="InkBlueCheck" Glyph="&#xE73E;" FontSize="13" Foreground="{StaticResource DarkSwatchInk}" Visibility="Collapsed"
                                               VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
                                     <TextBlock Text="星海蓝" FontSize="11.5" Foreground="{StaticResource DarkSwatchInk}" VerticalAlignment="Bottom" HorizontalAlignment="Left"
@@ -331,7 +331,7 @@
                             <Button x:Name="WineCard" Grid.Row="1" Grid.Column="3" Style="{StaticResource ColorCardStyle}"
                                     Click="OnColorCardClick" Tag="#141821">
                                 <Grid>
-                                    <Border Background="#141821" CornerRadius="6"/>
+                                    <Border Background="#141821" BorderBrush="#2EFFFFFF" BorderThickness="1" CornerRadius="6"/>
                                     <FontIcon x:Name="WineCheck" Glyph="&#xE73E;" FontSize="13" Foreground="{StaticResource DarkSwatchInk}" Visibility="Collapsed"
                                               VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
                                     <TextBlock Text="钛枪灰" FontSize="11.5" Foreground="{StaticResource DarkSwatchInk}" VerticalAlignment="Bottom" HorizontalAlignment="Left"
@@ -339,12 +339,12 @@
                                 </Grid>
                             </Button>
                             <Button x:Name="TealCard" Grid.Row="2" Grid.Column="0" Style="{StaticResource ColorCardStyle}"
-                                    Click="OnColorCardClick" Tag="#16323A">
+                                    Click="OnColorCardClick" Tag="#061114">
                                 <Grid>
-                                    <Border Background="#16323A" CornerRadius="6"/>
+                                    <Border Background="#061114" BorderBrush="#2EFFFFFF" BorderThickness="1" CornerRadius="6"/>
                                     <FontIcon x:Name="TealCheck" Glyph="&#xE73E;" FontSize="13" Foreground="{StaticResource DarkSwatchInk}" Visibility="Collapsed"
                                               VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
-                                    <TextBlock Text="青黛" FontSize="11.5" Foreground="{StaticResource DarkSwatchInk}" VerticalAlignment="Bottom" HorizontalAlignment="Left"
+                                    <TextBlock Text="极夜绿" FontSize="11.5" Foreground="{StaticResource DarkSwatchInk}" VerticalAlignment="Bottom" HorizontalAlignment="Left"
                                                Margin="8,0,0,5"/>
                                 </Grid>
                             </Button>
@@ -372,8 +372,8 @@
                             <StackPanel Spacing="3">
                                 <TextBlock Text="启动器主题" FontSize="14" FontWeight="SemiBold"/>
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Border x:Name="ThemeCurrentSwatch" Width="26" Height="18"
-                                            CornerRadius="3" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                    <Border x:Name="ThemeCurrentSwatch" Width="34" Height="22"
+                                            CornerRadius="5" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
                                             VerticalAlignment="Center"/>
                                     <TextBlock x:Name="ThemeCurrentText" FontSize="12" Foreground="{StaticResource LauncherPageMutedInk}"
                                                VerticalAlignment="Center"/>
@@ -402,7 +402,7 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Border Width="34" Height="34" Background="{StaticResource LauncherPageAccentTint}" BorderThickness="1"
+                        <Border Width="34" Height="34" CornerRadius="8" Background="{StaticResource LauncherPageAccentTint}" BorderThickness="1"
                                 BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
                             <FontIcon Glyph="&#xE7C3;" FontSize="16"/>
                         </Border>
@@ -425,7 +425,7 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Border Width="34" Height="34" Background="{StaticResource LauncherPageAccentTint}" BorderThickness="1"
+                        <Border Width="34" Height="34" CornerRadius="8" Background="{StaticResource LauncherPageAccentTint}" BorderThickness="1"
                                 BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
                             <FontIcon Glyph="&#xE8D2;" FontSize="16"/>
                         </Border>
@@ -448,7 +448,7 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Border Width="34" Height="34" Background="{StaticResource LauncherPageAccentTint}" BorderThickness="1"
+                        <Border Width="34" Height="34" CornerRadius="8" Background="{StaticResource LauncherPageAccentTint}" BorderThickness="1"
                                 BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
                             <FontIcon Glyph="&#xE768;" FontSize="16"/>
                         </Border>
@@ -471,7 +471,7 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Border Width="34" Height="34" Background="{StaticResource LauncherPageAccentTint}" BorderThickness="1"
+                        <Border Width="34" Height="34" CornerRadius="8" Background="{StaticResource LauncherPageAccentTint}" BorderThickness="1"
                                 BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
                             <FontIcon Glyph="&#xE790;" FontSize="16"/>
                         </Border>
@@ -503,7 +503,7 @@
                                     Click="OnTileOpacityDown" Content="&#xE738;"
                                     FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="{StaticResource LauncherPageInk}"/>
                             <Grid x:Name="TileOpacityTrack" Grid.Column="1" Height="8" VerticalAlignment="Center">
-                                <Border Background="{StaticResource LauncherPageSurface}" CornerRadius="4"/>
+                                <Border Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" CornerRadius="4"/>
                                 <Border x:Name="TileOpacityFill" Background="{StaticResource LauncherPageAccent}" CornerRadius="4"
                                         HorizontalAlignment="Left" Width="60"/>
                             </Grid>
@@ -531,7 +531,7 @@
                                     Click="OnSpacingDown" Content="&#xE738;"
                                     FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="{StaticResource LauncherPageInk}"/>
                             <Grid x:Name="SpacingTrack" Grid.Column="1" Height="8" VerticalAlignment="Center">
-                                <Border Background="{StaticResource LauncherPageSurface}" CornerRadius="4"/>
+                                <Border Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" CornerRadius="4"/>
                                 <Border x:Name="SpacingFill" Background="{StaticResource LauncherPageAccent}" CornerRadius="4"
                                         HorizontalAlignment="Left" Width="60"/>
                             </Grid>

@@ -1050,7 +1050,8 @@ public sealed partial class GameLibraryPage
             Models.TileTheme.Cyberpunk or Models.TileTheme.PixelArcade or Models.TileTheme.RetroCrt => 0.0,
             Models.TileTheme.MechaWorkshop => 2.0,
             Models.TileTheme.NightVoyage => 3.0,
-            Models.TileTheme.PopComic => 4.0,
+            Models.TileTheme.PopComic or Models.TileTheme.CrimsonObsidian => 4.0,
+            Models.TileTheme.AuroraEmerald => 10.0,
             _ => 11.0
         };
         var innerRadius = new CornerRadius(Math.Max(0, cardRadius - 2.5));
@@ -1124,12 +1125,14 @@ public sealed partial class GameLibraryPage
                 if (selected && _detailCursorOnNavBar)
                 {
                     card.BorderBrush = LauncherPageTheme.Accent;
-                    card.BorderThickness = new Thickness(2.2);
+                    card.BorderThickness = new Thickness(theme == Models.TileTheme.PopComic ? 2.5 : 2.2);
                 }
                 else
                 {
-                    card.BorderBrush = BuildDetailNavCardBorder(section.Accent, palette, lightTheme, selected, hovered);
-                    card.BorderThickness = new Thickness(selected ? 1.6 : 1.0);
+                    card.BorderBrush = BuildDetailNavCardBorder(section.Accent, palette, theme, lightTheme, selected, hovered);
+                    card.BorderThickness = new Thickness(theme == Models.TileTheme.PopComic
+                        ? (selected ? 2.2 : 1.8)
+                        : (selected ? 1.6 : 1.0));
                 }
             }
             section.TopRibbon.Opacity = selected ? 1.0 : (hovered ? 0.88 : 0.56);
@@ -1208,13 +1211,19 @@ public sealed partial class GameLibraryPage
     }
 
     /// <summary>生成斜向高光描边：融合当前主题边色与卡片专属色。</summary>
-    private static LinearGradientBrush BuildDetailNavCardBorder(
+    private static Brush BuildDetailNavCardBorder(
         Windows.UI.Color accent,
         LauncherAppearance.HintPalette palette,
+        Models.TileTheme theme,
         bool lightTheme,
         bool selected,
         bool hovered)
     {
+        if (theme == Models.TileTheme.PopComic)
+            return new SolidColorBrush(selected ? PopComicVisuals.PopRed : PopComicVisuals.Ink);
+        if (theme == Models.TileTheme.RetroCrt)
+            return new SolidColorBrush(selected ? RetroCrtVisuals.Phosphor : RetroCrtVisuals.Wire);
+
         var head = lightTheme
             ? Windows.UI.Color.FromArgb(selected ? (byte)0xD8 : (hovered ? (byte)0x9E : (byte)0x7A), palette.Edge.R, palette.Edge.G, palette.Edge.B)
             : Windows.UI.Color.FromArgb(selected ? (byte)0xDC : (hovered ? (byte)0x90 : (byte)0x56), palette.Accent.R, palette.Accent.G, palette.Accent.B);
@@ -1251,9 +1260,11 @@ public sealed partial class GameLibraryPage
         var light = LauncherAppearance.UsesLightPages(theme);
         var palette = LauncherAppearance.HomeHints(settings);
         var barFill = BuildOpaqueThemedSurfaceBrush(palette, light);
-        var barBorder = theme is Models.TileTheme.Cyberpunk or Models.TileTheme.BlackGold
+        var barBorder = theme is Models.TileTheme.Cyberpunk or Models.TileTheme.BlackGold or Models.TileTheme.RetroCrt or Models.TileTheme.PopComic
+            or Models.TileTheme.CrimsonObsidian or Models.TileTheme.AuroraEmerald
             ? LauncherPageTheme.AccentBorder
             : LauncherPageTheme.Border;
+        var barBorderThickness = new Thickness(theme == Models.TileTheme.PopComic ? 2 : 1);
         var barRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8));
         var triggerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 7));
         var keycapRadius = new CornerRadius(ThemeKeycapRadius(theme));
@@ -1261,6 +1272,7 @@ public sealed partial class GameLibraryPage
 
         PreviousDetailCard.Background = barFill;
         PreviousDetailCard.BorderBrush = barBorder;
+        PreviousDetailCard.BorderThickness = barBorderThickness;
         PreviousDetailCard.Foreground = LauncherPageTheme.Ink;
         PreviousDetailCard.CornerRadius = triggerRadius;
         PreviousDetailCard.FontFamily = hintFont;
@@ -1273,6 +1285,7 @@ public sealed partial class GameLibraryPage
 
         NextDetailCard.Background = barFill;
         NextDetailCard.BorderBrush = barBorder;
+        NextDetailCard.BorderThickness = barBorderThickness;
         NextDetailCard.Foreground = LauncherPageTheme.Ink;
         NextDetailCard.CornerRadius = triggerRadius;
         NextDetailCard.FontFamily = hintFont;
@@ -1287,9 +1300,13 @@ public sealed partial class GameLibraryPage
         DetailActionHintBar.BorderBrush = _statusToastActive
             ? (_statusIsWarning ? LauncherPageTheme.Warning : LauncherPageTheme.AccentBorder)
             : barBorder;
+        DetailActionHintBar.BorderThickness = barBorderThickness;
         DetailActionHintBar.CornerRadius = barRadius;
         if (DetailHintTopSheen is not null)
+        {
             DetailHintTopSheen.Visibility = light || theme is Models.TileTheme.PixelArcade ? Visibility.Collapsed : Visibility.Visible;
+            DetailHintTopSheen.Background = BuildThemedTopSheenBrush(theme);
+        }
 
         DetailHintKeyA.CornerRadius = keycapRadius;
         DetailHintKeyB.CornerRadius = keycapRadius;

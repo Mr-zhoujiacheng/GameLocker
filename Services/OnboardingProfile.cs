@@ -16,9 +16,10 @@ public enum OnboardingWindowStyle
 /// </summary>
 public sealed class OnboardingProfile
 {
-    // 步骤 1：储存内容（多选，至少选一项）
+    // 步骤 1：核心功能（多选，至少选一项）
     public bool StoreSoftware { get; set; } = true;
     public bool StoreGames { get; set; } = true;
+    public bool SystemEnabled { get; set; }
 
     // 步骤 3：窗口停靠形态（单选）
     public OnboardingWindowStyle WindowStyle { get; set; } = OnboardingWindowStyle.StartMenu;
@@ -32,9 +33,8 @@ public sealed class OnboardingProfile
     public bool HideAfterLaunch { get; set; } = true;
     public bool UiSoundEnabled { get; set; } = true;
     public bool TabletMode { get; set; }
-    public bool SystemEnabled { get; set; }
 
-    public bool HasAnyStorageTarget => StoreSoftware || StoreGames;
+    public bool HasAnyStorageTarget => StoreSoftware || StoreGames || SystemEnabled;
 
     /// <summary>根据窗口停靠位置推断卡包默认呼出边（与主页停靠边错开）。</summary>
     public DockSide PredictedCardPackSide
@@ -51,13 +51,17 @@ public sealed class OnboardingProfile
         }
     }
 
-    public string StorageSummary => (StoreSoftware, StoreGames) switch
+    public string StorageSummary
     {
-        (true, true) => "软件 + 游戏（抽屉 & 卡包全开）",
-        (true, false) => "日常软件（开启抽屉）",
-        (false, true) => "游戏库（开启卡包）",
-        _ => "未选择"
-    };
+        get
+        {
+            var parts = new List<string>(3);
+            if (StoreSoftware) parts.Add("抽屉");
+            if (StoreGames) parts.Add("卡包");
+            if (SystemEnabled) parts.Add("系统顶栏/底栏");
+            return parts.Count > 0 ? string.Join(" + ", parts) : "未选择";
+        }
+    }
 
     public string WindowStyleName => WindowStyle switch
     {
@@ -106,16 +110,16 @@ public sealed class OnboardingProfile
 
         return new OnboardingProfile
         {
-            StoreSoftware = isFirstRun ? true : (settings.DrawerEnabled || !settings.GameLibraryEnabled),
+            StoreSoftware = isFirstRun ? true : (settings.DrawerEnabled || (!settings.GameLibraryEnabled && !settings.SystemEnabled)),
             StoreGames = isFirstRun ? true : settings.GameLibraryEnabled,
+            SystemEnabled = settings.SystemEnabled,
             WindowStyle = windowStyle,
             Theme = settings.TileTheme,
             GlassEffect = settings.GlassEffect,
             AutoStart = settings.AutoStart,
             HideAfterLaunch = settings.HideAfterLaunch,
             UiSoundEnabled = settings.UiSoundEnabled,
-            TabletMode = settings.TabletMode,
-            SystemEnabled = settings.SystemEnabled
+            TabletMode = settings.TabletMode
         };
     }
 
@@ -155,6 +159,7 @@ public sealed class OnboardingProfile
         settings.UiSoundEnabled = UiSoundEnabled;
         settings.TabletMode = TabletMode;
         settings.SystemEnabled = SystemEnabled;
+        if (SystemEnabled) settings.DockTaskbarMode = 0;
         settings.OnboardingCompleted = true;
     }
 }

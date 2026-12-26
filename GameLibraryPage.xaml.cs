@@ -940,13 +940,16 @@ public sealed partial class GameLibraryPage : Page
                 runningPid = (int)pid;
         }
 
-        return OnlineGameDetector.DetectForCardPack(
+        var detected = OnlineGameDetector.DetectForCardPack(
             runningPid,
             game.GameExecutable ?? game.Executable ?? game.Target,
             game.DisplayName,
             game.MatchName,
             game.InstallDirectory,
-            game.Metadata?.Genre).IsOnline;
+            game.Metadata?.Genre);
+        if (detected.IsOnline)
+            DebugLog.Write($"[卡包] 隐藏联网游戏存档/修改器卡片：{game.DisplayName}（{detected.Reason ?? "联网特征"}）");
+        return detected.IsOnline;
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]

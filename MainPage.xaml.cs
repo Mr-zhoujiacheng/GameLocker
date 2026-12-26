@@ -250,21 +250,12 @@ public sealed partial class MainPage : Page
                 ClockText.Text = now.ToString("HH:mm");
                 DateText.Text = now.ToString("M月d日 dddd");
             }
+            RestoreReleasedTileImages();
             if (deferWork)
             {
                 _summonWorkDeferred = true;
-                if (_imagesReleased)
-                {
-                    // 避免在呼出首帧 Activate 之前同步重解码整页磁贴图片导致掉帧，推后一帧按正常优先级恢复。
-                    DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
-                    {
-                        if (version != _backgroundVersion || !_imagesReleased) return;
-                        RestoreReleasedTileImages();
-                    });
-                }
                 return;
             }
-            RestoreReleasedTileImages();
             _summonWorkDeferred = false;
             ResumeForegroundActivities();
             return;

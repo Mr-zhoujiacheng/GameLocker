@@ -1471,20 +1471,13 @@ public sealed partial class MainWindow : Window
     private bool _animating;
     /// <summary>动画是否已拿到第一帧（首帧只对齐起点并开始计时，不直接推进位置）</summary>
     private bool _animFrameAligned;
-    private bool _useCompositionSummon;
-    private bool _compAnimating;
-    private bool _pageHostStaged;
-    private int _compAnimSeq;
-    private CompositionScopedBatch? _compAnimBatch;
     private IntPtr _hwnd;
 
     // 当前窗口移动动画状态（CompositionTarget.Rendering 每帧推进 + 定时器兜底）
     private const int SummonInMs = 240;
     private const int SummonOutMs = 200;
-    private const int InGameCompSummonMs = 150;
     private EventHandler<object>? _renderHandler;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _animTimer;
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _compFallbackTimer;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _focusRetryTimer;
     private bool _summonOnScreenFocusTried;
     private long _animLastRenderTicks; // 渲染帧最近一次推进的 Stopwatch 时间戳
@@ -1525,13 +1518,6 @@ public sealed partial class MainWindow : Window
     private bool CanAnimateSummon => SettingsService.Current.SummonAnimation
         && new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
 
-    private bool IsInGameCardSummon => _inGameLibrary && (
-        _summonInGame
-        || GamePresence.InGame
-        || _pauseTarget is not null
-        || _onlineGameWindow != 0
-        || ForegroundWatcherService.AutomaticPause is not null);
-
     partial void SyncSummonInGameState(nint source, bool openingLibrary, bool detectedInGame)
     {
         _summonInGame = detectedInGame
@@ -1553,75 +1539,20 @@ public sealed partial class MainWindow : Window
         catch { return false; }
     }
 
-    /// <summary>按当前停靠边缘 / 开始菜单方向计算 GPU 合成入场轻微偏移，覆盖主页、卡包、开始菜单与全屏等全部呼出场景。</summary>
-    private System.Numerics.Vector3 SummonSlideOffset()
-    {
-        if (SettingsService.Current.StartMenuMode && !_inGameLibrary && !SettingsService.Current.XboxBigScreenMode)
-        {
-            return StartMenuEdge() switch
-            {
-                SummonEdge.Top => new System.Numerics.Vector3(0f, -24f, 0f),
-                SummonEdge.Left => new System.Numerics.Vector3(-32f, 0f, 0f),
-                SummonEdge.Right => new System.Numerics.Vector3(32f, 0f, 0f),
-                _ => new System.Numerics.Vector3(0f, 28f, 0f)
-            };
-        }
-        if (_fullscreen || EffectiveSidebarSide == DockSide.Center)
-            return new System.Numerics.Vector3(0f, -24f, 0f);
-        return EffectiveSidebarSide == DockSide.Right
-            ? new System.Numerics.Vector3(32f, 0f, 0f)
-            : new System.Numerics.Vector3(-32f, 0f, 0f);
-    }
-
-    private void StagePageHostForCompositionSummon()
-    {
-        try
-        {
-            Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetIsTranslationEnabled(PageHost, true);
-            var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(PageHost);
-            visual.StopAnimation("Translation");
-            visual.StopAnimation("Opacity");
-            visual.Properties.InsertVector3("Translation", SummonSlideOffset());
-            visual.Opacity = 0.25f;
-            _pageHostStaged = true;
-        }
-        catch { }
-    }
-
-    private void ResetPageHostComposition()
-    {
-        _pageHostStaged = false;
-        try
-        {
-            var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(PageHost);
-            visual.StopAnimation("Translation");
-            visual.StopAnimation("Opacity");
-            visual.Properties.InsertVector3("Translation", System.Numerics.Vector3.Zero);
-            visual.Opacity = 1f;
-            var bgVisual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(BackgroundRect);
-            bgVisual.StopAnimation("Opacity");
-            bgVisual.Opacity = 1f;
-        }
-        catch { }
-    }
-
     private void StartPendingSummonAnimation()
     {
         if (!_summonPending) return;
         _summonPending = false;
-        if (_useCompositionSummon)
-            AnimateCompositionSummon(OnSummonDone);
-        else
-            AnimateMove(_summonStart, _summonTarget, SummonInMs, easeOut: true, OnSummonDone);
+        AnimateMove(_summonStart, _summonTarget, SummonInMs, easeOut: true, OnSummonDone);
     }
 
-    /// <summary>所有呼出入口（主页 / 卡包 / 开始菜单 / 全屏 / 游戏内与桌面）统一使用单次落位 + DWM GPU 合成线程入场动画，
-    /// 全程零逐帧 SetWindowPos 与 UI 线程帧循环，确保处处丝滑跟手。</summary>
+    /// <summary>显示窗口前先摆到屏外起点，让软件边框与内容作为整体一同滑入；
+    /// 打断收起滑出时，直接从窗口当前位置滑回。</summary>
     private void PrepareSummon(Windows.Graphics.PointInt32? resumeFrom)
     {
         StopMoveAnimation();
+        var size = AppWindow.Size;
         _summonTarget = _homePos;
-        _useCompositionSummon = false;
         if (!CanAnimateSummon)
         {
             MoveWindowTo(_summonTarget);
@@ -1630,10 +1561,8 @@ public sealed partial class MainWindow : Window
         }
         // 动画期间也保持软件置顶，避免下沿与任务栏交换层级。
         SetAlwaysOnTop(true);
-        _useCompositionSummon = true;
-        _summonStart = _summonTarget;
-        MoveWindowTo(_summonTarget);
-        StagePageHostForCompositionSummon();
+        _summonStart = resumeFrom ?? OffscreenPos(_summonTarget, size);
+        MoveWindowTo(_summonStart);
         _summonPending = true;
     }
 
@@ -1749,140 +1678,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>统一 GPU 合成呼出入场：在 DWM 独立合成线程上执行轻微滑入+淡入，全程 0 次额外 SetWindowPos 与 UI 线程帧循环。</summary>
-    private void AnimateCompositionSummon(Action done)
-    {
-        StopMoveAnimation(resetStagedHost: false);
-        _animating = true;
-        _compAnimating = true;
-        _pageHostStaged = true;
-        var seq = ++_compAnimSeq;
-        _acrylic?.SetSuspendedForAnimation(true);
-        try
-        {
-            Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetIsTranslationEnabled(PageHost, true);
-            var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(PageHost);
-            var compositor = visual.Compositor;
-            var easeOut = compositor.CreateCubicBezierEasingFunction(
-                new System.Numerics.Vector2(0.16f, 1.0f),
-                new System.Numerics.Vector2(0.30f, 1.0f));
-
-            var slide = compositor.CreateVector3KeyFrameAnimation();
-            slide.Duration = TimeSpan.FromMilliseconds(InGameCompSummonMs);
-            slide.InsertKeyFrame(0f, SummonSlideOffset());
-            slide.InsertKeyFrame(1f, System.Numerics.Vector3.Zero, easeOut);
-
-            var fade = compositor.CreateScalarKeyFrameAnimation();
-            fade.Duration = TimeSpan.FromMilliseconds(120);
-            fade.InsertKeyFrame(0f, 0.25f);
-            fade.InsertKeyFrame(1f, 1f, easeOut);
-
-            var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
-            visual.StartAnimation("Translation", slide);
-            visual.StartAnimation("Opacity", fade);
-            batch.End();
-            _compAnimBatch = batch;
-            batch.Completed += (_, _) => DispatcherQueue.TryEnqueue(() =>
-            {
-                if (_exiting || seq != _compAnimSeq) return;
-                CompleteCompositionSummon(done);
-            });
-
-            _compFallbackTimer ??= DispatcherQueue.CreateTimer();
-            _compFallbackTimer.Stop();
-            _compFallbackTimer.IsRepeating = false;
-            _compFallbackTimer.Interval = TimeSpan.FromMilliseconds(InGameCompSummonMs + 70);
-            _compFallbackTimer.Tick -= OnCompFallbackTick;
-            _animDone = done;
-            _compFallbackTimer.Tick += OnCompFallbackTick;
-            _compFallbackTimer.Start();
-        }
-        catch
-        {
-            CompleteCompositionSummon(done);
-        }
-    }
-
-    private const int CompDismissMs = 115;
-
-    /// <summary>统一 GPU 合成收起退场：在 DWM 独立合成线程上反向轻滑并淡出，全程 0 次 SetWindowPos，落地后立即隐藏窗口。</summary>
-    private void AnimateCompositionDismiss(System.Numerics.Vector3 exitOffset, Action done)
-    {
-        StopMoveAnimation();
-        _animating = true;
-        _compAnimating = true;
-        _pageHostStaged = true;
-        var seq = ++_compAnimSeq;
-        try
-        {
-            Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetIsTranslationEnabled(PageHost, true);
-            var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(PageHost);
-            var bgVisual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(BackgroundRect);
-            var compositor = visual.Compositor;
-            var easeIn = compositor.CreateCubicBezierEasingFunction(
-                new System.Numerics.Vector2(0.40f, 0.0f),
-                new System.Numerics.Vector2(1.0f, 1.0f));
-
-            var slide = compositor.CreateVector3KeyFrameAnimation();
-            slide.Duration = TimeSpan.FromMilliseconds(CompDismissMs);
-            slide.InsertKeyFrame(0f, System.Numerics.Vector3.Zero);
-            slide.InsertKeyFrame(1f, exitOffset, easeIn);
-
-            var fade = compositor.CreateScalarKeyFrameAnimation();
-            fade.Duration = TimeSpan.FromMilliseconds(CompDismissMs - 10);
-            fade.InsertKeyFrame(0f, 1f);
-            fade.InsertKeyFrame(1f, 0f, easeIn);
-
-            var bgFade = compositor.CreateScalarKeyFrameAnimation();
-            bgFade.Duration = TimeSpan.FromMilliseconds(CompDismissMs - 10);
-            bgFade.InsertKeyFrame(0f, 1f);
-            bgFade.InsertKeyFrame(1f, 0f, easeIn);
-
-            var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
-            visual.StartAnimation("Translation", slide);
-            visual.StartAnimation("Opacity", fade);
-            bgVisual.StartAnimation("Opacity", bgFade);
-            batch.End();
-            _compAnimBatch = batch;
-            batch.Completed += (_, _) => DispatcherQueue.TryEnqueue(() =>
-            {
-                if (_exiting || seq != _compAnimSeq) return;
-                CompleteCompositionSummon(done);
-            });
-
-            _compFallbackTimer ??= DispatcherQueue.CreateTimer();
-            _compFallbackTimer.Stop();
-            _compFallbackTimer.IsRepeating = false;
-            _compFallbackTimer.Interval = TimeSpan.FromMilliseconds(CompDismissMs + 65);
-            _compFallbackTimer.Tick -= OnCompFallbackTick;
-            _animDone = done;
-            _compFallbackTimer.Tick += OnCompFallbackTick;
-            _compFallbackTimer.Start();
-        }
-        catch
-        {
-            CompleteCompositionSummon(done);
-        }
-    }
-
-    private void OnCompFallbackTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
-    {
-        sender.Stop();
-        if (!_compAnimating) return;
-        var done = _animDone;
-        CompleteCompositionSummon(done);
-    }
-
-    private void CompleteCompositionSummon(Action? done)
-    {
-        if (!_compAnimating) return;
-        StopMoveAnimation();
-        done?.Invoke();
-    }
-
-    private void StopMoveAnimation() => StopMoveAnimation(resetStagedHost: true);
-
-    private void StopMoveAnimation(bool resetStagedHost)
+    private void StopMoveAnimation()
     {
         if (_renderHandler != null)
         {
@@ -1893,18 +1689,6 @@ public sealed partial class MainWindow : Window
         {
             _animTimer.Stop();
             _animTimer.Tick -= OnAnimTimerTick;
-        }
-        if (_compFallbackTimer != null)
-        {
-            _compFallbackTimer.Stop();
-            _compFallbackTimer.Tick -= OnCompFallbackTick;
-        }
-        ++_compAnimSeq;
-        _compAnimBatch = null;
-        if (_compAnimating || (resetStagedHost && _pageHostStaged))
-        {
-            _compAnimating = false;
-            ResetPageHostComposition();
         }
         _animSw = null;
         _animDone = null;
@@ -1982,6 +1766,8 @@ public sealed partial class MainWindow : Window
         {
             try { await StatusBarHost.ApplyAsync(); } catch (Exception ex) { DebugLog.Write("[引导] 顶栏同步失败：" + ex.Message); }
             try { await DockHost.ApplyAsync(); } catch (Exception ex) { DebugLog.Write("[引导] 底栏同步失败：" + ex.Message); }
+            SyncKeyboardHook();
+            if (SettingsService.Current.StartMenuMode) ApplySidebarLayout();
         }
 
         ShowMainPage();
@@ -2044,9 +1830,10 @@ public sealed partial class MainWindow : Window
         }
         var wasVisibleForeground = _shown && IsWindowVisibleForLaunch(_hwnd) && !IsIconic(_hwnd) && IsLauncherForeground;
         Windows.Graphics.PointInt32? resumeFrom = null;
+        if (!_shown && _animating && IsWindowVisibleForLaunch(_hwnd))
+            resumeFrom = AppWindow.Position;
         if (_inGameLibrary)
         {
-            if (_animating && IsWindowVisibleForLaunch(_hwnd)) resumeFrom = AppWindow.Position;
             _dismissingGameLibrary = false;
             GameLibraryFrame.IsHitTestVisible = true;
         }
@@ -2147,7 +1934,6 @@ public sealed partial class MainWindow : Window
     private void OnSummonDone()
     {
         if (!_shown) return;
-        if (!_compAnimating) ResetPageHostComposition();
         FlushPendingLibraryRelease();
         if (!SettingsService.Current.StartMenuMode) GamePresence.Refresh();
         RevealTaskbar();
@@ -2513,7 +2299,6 @@ public sealed partial class MainWindow : Window
         _focusRetryTimer?.Stop();
         (Root.Content as GameLibrarySettingsPage)?.CancelPauseDialog();
         SetGamepadRouting(false);
-        var exitOffset = SummonSlideOffset();
         ReturnPanelInput();
         DockGamepad.ClearFocusMode();
         _gameSwipeSource = IntPtr.Zero;
@@ -2526,7 +2311,11 @@ public sealed partial class MainWindow : Window
             CompleteHideToTray();
             return;
         }
-        AnimateCompositionDismiss(exitOffset, () =>
+        var target = AppWindow.Position;
+        var size = AppWindow.Size;
+        var off = OffscreenPos(_homePos, size);
+        // 滑出期间同样移动真实窗口，边框与内容一起滑出屏外后再隐藏。
+        AnimateMove(target, off, SummonOutMs, easeOut: false, () =>
         {
             if (!_shown) CompleteHideToTray();
         });
@@ -2535,8 +2324,6 @@ public sealed partial class MainWindow : Window
     private void CompleteHideToTray()
     {
         _summonInGame = false;
-        _useCompositionSummon = false;
-        ResetPageHostComposition();
         _acrylic?.SetSuspendedForGame(false);
         AppWindow.Hide();
         _captureOrder.Detach(_hwnd);

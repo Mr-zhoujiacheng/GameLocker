@@ -442,19 +442,16 @@ internal static class GameLibrarySessions
     {
         var exe = game.GameExecutable ?? game.Executable;
         var genre = game.Metadata?.Genre;
-        var staticHit = OnlineGameDetector.DetectByStaticHints(exe, game.DisplayName, game.InstallDirectory, genre);
+        var staticHit = OnlineGameDetector.DetectForCardPack(
+            0, exe, game.DisplayName, game.MatchName, game.InstallDirectory, genre);
         if (staticHit.IsOnline) return staticHit;
-        if (!string.Equals(game.MatchName, game.DisplayName, StringComparison.OrdinalIgnoreCase))
-        {
-            staticHit = OnlineGameDetector.DetectByStaticHints(exe, game.MatchName, game.InstallDirectory, genre);
-            if (staticHit.IsOnline) return staticHit;
-        }
         try
         {
             var pids = LaunchService.FindRunningLibraryGamePids(game);
             foreach (var pid in pids)
             {
-                var live = OnlineGameDetector.Detect(pid, exe, game.DisplayName, game.InstallDirectory, genre);
+                var live = OnlineGameDetector.DetectForCardPack(
+                    pid, exe, game.DisplayName, game.MatchName, game.InstallDirectory, genre);
                 if (live.IsOnline) return live;
             }
         }

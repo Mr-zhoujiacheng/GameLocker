@@ -350,10 +350,14 @@ try
         "card pack detects online game by Chinese display name or original match name");
     Check(!OnlineGameDetector.DetectForCardPack(0, @"C:\Games\Sandrock\Sandrock.exe", "沙石镇时光", "My Time at Sandrock", null, "冒险 / 角色扮演 / 模拟").IsOnline,
         "card pack keeps single-player games with Save and Trainer visible");
+    Check(!OnlineGameDetector.DetectForCardPack(Environment.ProcessId, @"C:\Games\Sandrock\Sandrock.exe", "沙石镇时光", "My Time at Sandrock", null, "冒险 / 角色扮演 / 模拟").IsOnline,
+        "card pack keeps running single-player games with Save and Trainer visible regardless of TCP sockets");
+    Check(!OnlineGameDetector.DetectForCardPack(Environment.ProcessId, @"D:\Games\SomeUEGame\Game\Binaries\Win64\Game-Win64-Shipping.exe", "某单机动作游戏", null, @"D:\Games\SomeUEGame", "动作 / 冒险").IsOnline,
+        "generic UE Game-Win64-Shipping single-player game is not misclassified as online");
     Check(OnlineGameDetector.IsGameServerPort(22101) && !OnlineGameDetector.IsGameServerPort(443) && !OnlineGameDetector.IsGameServerPort(80),
         "distinguish game server ports from HTTP/HTTPS");
-    Check(!OnlineGameDetector.IsExternalIpv4(0x0100007Fu) && OnlineGameDetector.IsExternalIpv4(0x08080808u),
-        "exclude loopback IPv4 and accept external server IPv4");
+    Check(!OnlineGameDetector.IsExternalIpv4(0x0100007Fu) && !OnlineGameDetector.IsExternalIpv4(0x010012C6u) && OnlineGameDetector.IsExternalIpv4(0x08080808u),
+        "exclude loopback and TUN fake-IP IPv4 and accept external server IPv4");
 
     var savedTarget = GameLibrarySessions.Target;
     FloatingToastService.LastInfo = null;

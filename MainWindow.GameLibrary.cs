@@ -482,7 +482,7 @@ public sealed partial class MainWindow
         GameLibraryFrame.IsHitTestVisible = true;
         ResetPageInput();
 
-        // 统一采用 GPU 合成入场，切换页面前无需把真实窗口挪到屏外。
+        var moveOffscreenBeforeSwap = _shown && _summoning && CanAnimateSummon;
         if (active)
         {
             _pendingLibraryRelease = null;
@@ -495,6 +495,8 @@ public sealed partial class MainWindow
                 else ApplySidebarLayout();
             }
             finally { _preparingSummon = false; }
+            if (moveOffscreenBeforeSwap)
+                MoveWindowTo(OffscreenPos(_homePos, AppWindow.Size));
             LauncherFrame.Visibility = Visibility.Collapsed;
             GameLibraryFrame.Visibility = Visibility.Visible;
         }
@@ -523,12 +525,15 @@ public sealed partial class MainWindow
             else GameLibraryFrame.Content = null;
             var restoreFullscreen = _restoreFullscreenAfterGameLibrary;
             _restoreFullscreenAfterGameLibrary = false;
+            _preparingSummon = moveOffscreenBeforeSwap;
             try
             {
                 if (restoreFullscreen && !SettingsService.Current.StartMenuMode && !_fullscreen) ToggleFullscreen();
                 else ApplySidebarLayout();
             }
             finally { _preparingSummon = false; }
+            if (moveOffscreenBeforeSwap)
+                MoveWindowTo(OffscreenPos(_homePos, AppWindow.Size));
             LauncherFrame.Visibility = Visibility.Visible;
             GameLibraryFrame.Visibility = Visibility.Collapsed;
         }

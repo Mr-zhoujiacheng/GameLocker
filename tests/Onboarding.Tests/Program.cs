@@ -103,10 +103,17 @@ void Check(string name, bool condition, string? detail = null)
     Check("开始菜单模式开启 StartMenuMode 并设 SidebarSide=Center", s.StartMenuMode && s.SidebarSide == DockSide.Center);
 }
 
-// 6. 两者都未选时 HasAnyStorageTarget 为 false
+// 6. 仅选系统功能 -> HasAnyStorageTarget 为 true，应用时开启系统顶栏/底栏；三项都未选时为 false
 {
-    var p = new OnboardingProfile { StoreSoftware = false, StoreGames = false };
-    Check("未选储存内容时 HasAnyStorageTarget 为 false", !p.HasAnyStorageTarget);
+    var s = new AppSettings { DrawerEnabled = true, GameLibraryEnabled = true, SystemEnabled = false, DockTaskbarMode = 1 };
+    var sysOnly = new OnboardingProfile { StoreSoftware = false, StoreGames = false, SystemEnabled = true };
+    Check("仅选系统功能时 HasAnyStorageTarget 为 true", sysOnly.HasAnyStorageTarget);
+    Check("仅选系统功能摘要包含系统顶栏/底栏", sysOnly.StorageSummary.Contains("系统"));
+    sysOnly.ApplyTo(s);
+    Check("仅选系统功能会开启 SystemEnabled 并重置 DockTaskbarMode", s.SystemEnabled && s.DockTaskbarMode == 0 && !s.DrawerEnabled && !s.GameLibraryEnabled);
+
+    var empty = new OnboardingProfile { StoreSoftware = false, StoreGames = false, SystemEnabled = false };
+    Check("三项核心功能均未选时 HasAnyStorageTarget 为 false", !empty.HasAnyStorageTarget);
 }
 
 if (failures > 0)

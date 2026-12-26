@@ -32,7 +32,7 @@ internal static class OnlineGameDetector
         "yysls", // 燕云十六声
         "dnf", "crossfire", "league of legends", "valorant-win64-shipping", "valorant",
         "tslgame", // PUBG
-        "lostark", "snowbreak", "game-win64-shipping",
+        "lostark", "snowbreak",
         "gf2_exilium", // 少前2
         // 全球热门竞技 / MMO / 服务型网游
         "cs2", "csgo", "dota2", "r5apex", "r5apex_dx12",
@@ -97,6 +97,7 @@ internal static class OnlineGameDetector
     private readonly record struct CachedDetection(DetectionResult Result, long ExpiresAtMs);
     private static readonly ConcurrentDictionary<string, CachedDetection> DetectionCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, CachedDetection> StaticAntiCheatCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, CachedDetection> ActiveAntiCheatCache = new(StringComparer.OrdinalIgnoreCase);
     private const long PositiveCacheTtlMs = 60_000;
     private const long NegativeCacheTtlMs = 15_000;
     private static int _lastWarmupPid;
@@ -150,7 +151,7 @@ internal static class OnlineGameDetector
         }
 
         DetectionResult result;
-        if (HasActiveAntiCheat(exePath, installDirectory))
+        if (HasCachedActiveAntiCheat(exePath, installDirectory))
             result = new(true, "检测到活跃反作弊保护");
         else if (pid > 4 && HasActiveGameServerTcpConnection(pid))
             result = new(true, "检测到实时游戏服务器连接");
@@ -202,10 +203,11 @@ internal static class OnlineGameDetector
     }
 
     /// <summary>
-    /// 供游戏卡包判断是否隐藏「存档」与「修改器」卡片：
+    /// 供游戏卡包与自动存档判断是否属于「联网/反作弊游戏」（从而隐藏「存档」与「修改器」卡片或跳过自动存档）：
     /// 1) 静态特征命中（可执行文件名、中英文标题/原名、安装目录、MMO/网游分类）；
     /// 2) 安装目录存在强在线内核反作弊标记（带缓存，零重复磁盘阻塞）；
-    /// 3) 游戏正在运行时结合进程反作弊与实时游戏服连接探测（命中预热缓存 O(1) 返回）。
+    /// 3) 游戏正在运行时检查其安装目录对应的反作弊进程（如 EAC / BattlEye / ACE）是否处于活跃状态。
+    /// 注意：不依据进程普通 TCP 连接隐藏存档与修改器，避免单机游戏因 Steamworks / EOS / 代理 / 遥测连接被误判。
     /// </summary>
     internal static DetectionResult DetectForCardPack(
         int runningPid,
@@ -228,10 +230,27 @@ internal static class OnlineGameDetector
         if (HasCachedStaticAlwaysOnlineAntiCheat(exePath, installDirectory))
             return new(true, "检测到强在线反作弊组件");
 
-        if (runningPid > 4)
-            return Detect(runningPid, exePath, displayName ?? matchName, installDirectory, genre);
+        if (runningPid > 4 && HasCachedActiveAntiCheat(exePath, installDirectory))
+            return new(true, "检测到活跃反作弊保护");
 
         return new(false, null);
+    }
+
+    private static bool HasCachedActiveAntiCheat(string? exePath, string? installDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(exePath) && string.IsNullOrWhiteSpace(installDirectory))
+            return false;
+        var key = $"{installDirectory ?? ""}|{exePath ?? ""}";
+        var now = Environment.TickCount64;
+        if (ActiveAntiCheatCache.TryGetValue(key, out var cached) && now < cached.ExpiresAtMs)
+            return cached.Result.IsOnline;
+
+        var found = HasActiveAntiCheat(exePath, installDirectory);
+        if (ActiveAntiCheatCache.Count > 128) ActiveAntiCheatCache.Clear();
+        ActiveAntiCheatCache[key] = new CachedDetection(
+            new(found, null),
+            now + (found ? PositiveCacheTtlMs : NegativeCacheTtlMs));
+        return found;
     }
 
     private static bool HasCachedStaticAlwaysOnlineAntiCheat(string? exePath, string? installDirectory)
@@ -267,18 +286,50 @@ internal static class OnlineGameDetector
         return false;
     }
 
+    private static readonly HashSet<string> SharedLibraryFolderNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "common", "steamapps", "steam", "epic games", "games", "xboxgames",
+        "program files", "program files (x86)", "users"
+    };
+
+    private static bool IsSharedContainerOrRoot(string dir)
+    {
+        try
+        {
+            var full = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var root = Path.GetPathRoot(full)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (string.Equals(full, root, StringComparison.OrdinalIgnoreCase)) return true;
+            var name = Path.GetFileName(full);
+            return string.IsNullOrEmpty(name) || SharedLibraryFolderNames.Contains(name);
+        }
+        catch { return true; }
+    }
+
     private static List<string> CollectProbeRoots(string? exePath, string? installDirectory)
     {
         var roots = new List<string>();
+        string? normalizedInstall = null;
         if (!string.IsNullOrWhiteSpace(installDirectory) && Directory.Exists(installDirectory))
-            roots.Add(installDirectory);
+        {
+            try { normalizedInstall = Path.GetFullPath(installDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar); }
+            catch { normalizedInstall = installDirectory; }
+            if (!IsSharedContainerOrRoot(normalizedInstall))
+                roots.Add(normalizedInstall);
+        }
         if (!string.IsNullOrWhiteSpace(exePath))
         {
             var dir = Path.GetDirectoryName(exePath);
             for (var i = 0; i < 4 && !string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir); i++)
             {
-                if (!roots.Contains(dir, StringComparer.OrdinalIgnoreCase))
-                    roots.Add(dir);
+                if (IsSharedContainerOrRoot(dir)) break;
+                string normalizedDir;
+                try { normalizedDir = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar); }
+                catch { normalizedDir = dir; }
+                if (!roots.Contains(normalizedDir, StringComparer.OrdinalIgnoreCase))
+                    roots.Add(normalizedDir);
+                if (normalizedInstall is not null
+                    && string.Equals(normalizedDir, normalizedInstall, StringComparison.OrdinalIgnoreCase))
+                    break;
                 dir = Path.GetDirectoryName(dir);
             }
         }
@@ -415,7 +466,8 @@ internal static class OnlineGameDetector
         var b1 = (addr >> 8) & 0xFF;
         if (b0 == 127 || b0 == 0) return false; // loopback / unspecified
         if (b0 == 169 && b1 == 254) return false; // link-local
-        // 注：保留局域网联机（10.x / 192.168.x / 172.16-31.x）也视为联机状态，仅排除本机环回与链路本地
+        if (b0 == 198 && (b1 == 18 || b1 == 19)) return false; // RFC 2544 / 代理 TUN 虚拟网段（Clash / Mihomo Fake-IP）
+        // 注：保留局域网联机（10.x / 192.168.x / 172.16-31.x）也视为联机状态，仅排除本机环回、链路本地与代理虚拟网段
         return true;
     }
 

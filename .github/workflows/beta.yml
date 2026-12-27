@@ -192,7 +192,7 @@ jobs:
           }
 
           # 清理旧测试包，始终只保留最新一个安装包
-          $existingAssets = @(Invoke-GitHubJson GET "$api/releases/$($release.id)/assets" $null)
+          $existingAssets = @(Invoke-GitHubJson GET "$api/releases/$($release.id)/assets" $null | Where-Object { $null -ne $_ -and $null -ne $_.id })
           foreach ($asset in $existingAssets) {
             Invoke-GitHubJson DELETE "$api/releases/assets/$($asset.id)" $null | Out-Null
           }

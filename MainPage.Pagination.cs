@@ -40,10 +40,13 @@ public sealed partial class MainPage
     private LaunchItem? SelectedHomeTile() =>
         _selected >= 0 && _selected < _display.Count ? _display[_selected].item : null;
 
+    // 上下留白：给首行/末行磁贴聚焦 1.028× 微抬与外圈柔光留出呼吸空间，避免贴着 ScrollViewer 顶缘被硬裁。
+    private const double TileTopInset = 8.0;
+
     private bool TryMeasureHomeGrid(out double width, out HomeTileGrid grid)
     {
         width = TileAvailWidth();
-        var height = TileArea.ActualHeight - TileScroll.Padding.Top - TileScroll.Padding.Bottom;
+        var height = TileArea.ActualHeight - TileScroll.Padding.Top - TileScroll.Padding.Bottom - TileTopInset * 2;
         grid = default;
         if (width <= 0 || height <= 0) return false;
         grid = HomeTileGrid.Measure(width, height, Unit, Gap);
@@ -106,7 +109,7 @@ public sealed partial class MainPage
                 return;
             }
             PositionPlacedHomeTiles(width, grid);
-            UpdateSelectionHalo();
+            UpdateSelectionHalo(animateScale: false);
             PositionMascot();
         });
     }
@@ -122,7 +125,7 @@ public sealed partial class MainPage
         foreach (var (tile, column, row) in _placedTiles)
         {
             Canvas.SetLeft(tile, offset + column * pitch);
-            Canvas.SetTop(tile, row * pitch);
+            Canvas.SetTop(tile, TileTopInset + row * pitch);
         }
 
         var rightInset = Math.Max(0, availableWidth - offset - usedWidth);

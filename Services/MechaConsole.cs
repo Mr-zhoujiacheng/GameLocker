@@ -67,8 +67,19 @@ internal static class MechaConsole
             AuroraPrismVisuals.SetTileOutline(tile, color, thickness);
             return;
         }
-        tile.BorderBrush = new SolidColorBrush(color);
-        tile.BorderThickness = new Thickness(thickness);
+        if (tile.BorderBrush is SolidColorBrush existing)
+        {
+            if (existing.Color != color) existing.Color = color;
+        }
+        else
+        {
+            tile.BorderBrush = new SolidColorBrush(color);
+        }
+        if (tile.BorderThickness.Left != thickness || tile.BorderThickness.Top != thickness
+            || tile.BorderThickness.Right != thickness || tile.BorderThickness.Bottom != thickness)
+        {
+            tile.BorderThickness = new Thickness(thickness);
+        }
     }
 
     internal static Path CreateFocusFrame() => new()

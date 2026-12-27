@@ -2331,7 +2331,7 @@ public sealed partial class MainPage
         ShowToast($"已移入「{page.Name}」{moved} 个磁贴");
     }
 
-    private void UpdateDrawerSelection()
+    private void UpdateDrawerSelection(bool animateHalo = true)
     {
         for (var i = 0; i < _drawerInnerTiles.Count; i++)
         {
@@ -2345,7 +2345,7 @@ public sealed partial class MainPage
                     : TileStyle.HomeIdleBorderColor, focused ? 2.5 : isAdd ? 1.5 : 1);
             Canvas.SetZIndex(t, focused ? 2 : 0);
         }
-        UpdateSelectionHalo();
+        UpdateSelectionHalo(animateScale: animateHalo);
         SyncPerformanceFocus();
         UpdateDrawerPeekVisual();
         if (_inDrawer && !_drawerExpanded && Environment.TickCount64 >= _fanEntranceUntil)

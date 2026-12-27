@@ -480,12 +480,13 @@ public static class TileStyle
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Border, Border> CoverTitleBars = new();
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Border, Border> RunningAppDots = new();
 
-    /// <summary>控制封面图磁贴底部的聚焦标题栏显隐（平时纯享无字封面，聚焦时平滑浮现名称）。</summary>
+    /// <summary>控制封面图磁贴底部的聚焦标题栏显隐（平时纯享无字封面，聚焦时由 GPU OpacityTransition 平滑浮现名称）。</summary>
     public static void SetCoverTitleVisible(Border tile, bool visible)
     {
         if (!CoverTitleBars.TryGetValue(tile, out var bar)) return;
-        bar.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        bar.Opacity = visible ? 1.0 : 0.0;
+        var target = visible ? 1.0 : 0.0;
+        if (Math.Abs(bar.Opacity - target) > 0.001)
+            bar.Opacity = target;
     }
 
     /// <summary>更新应用磁贴右上角的「运行中」极简光点。</summary>
@@ -695,8 +696,9 @@ public static class TileStyle
                     HorizontalAlignment = HorizontalAlignment.Stretch,
                     Padding = small ? new Thickness(6, 12, 6, 5) : new Thickness(10, 18, 10, 7),
                     CornerRadius = new CornerRadius(0, 0, Math.Max(0, radius - 0.5), Math.Max(0, radius - 0.5)),
-                    Visibility = Visibility.Collapsed,
+                    Visibility = Visibility.Visible,
                     Opacity = 0.0,
+                    OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(140) },
                     IsHitTestVisible = false,
                     Background = new LinearGradientBrush
                     {

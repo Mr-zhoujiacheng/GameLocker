@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Numerics;
 using Windows.Devices.Radios;
 using GameLocker.Models;
 using GameLocker.Services;
@@ -7,6 +8,7 @@ using GameLocker.Controls;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Data;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
@@ -139,7 +141,6 @@ public sealed partial class MainPage : Page
             ApplyDrawerWidth(); // 全屏/居中模式下抽屉按窗口宽度比例收窄并居中（须在首次重排之前生效）
             LayoutTiles();
             ShowHomePageNavigation();
-            UpdateSelection();
             RefreshPerformanceCacheAsync(); // 磁贴建好后立即补读性能缓存（含 CPU 频率/睿频），避免显示“不可用”
             await UpgradeIconCacheAsync();
         };
@@ -943,7 +944,7 @@ public sealed partial class MainPage : Page
         // 页面实例可能重建：主动同步手柄连接状态，避免图标回退默认白色
         SetGamepadStatus(App.Main?.Gamepad.HasGamepad ?? false);
         ApplyTopbarVisibility();
-        ResumePageWork();
+        ResumePageWork(refreshSelection: false);
         ShowHomeGamepadHelp(firstVisit: true);
     }
 
@@ -959,7 +960,7 @@ public sealed partial class MainPage : Page
         GameThemeVisuals.ApplyTypography(DownloadRunningPanel, SettingsService.Current.TileTheme);
     }
 
-    private void ResumePageWork()
+    private void ResumePageWork(bool refreshSelection = true)
     {
         if (_pageWorkActive) return;
         // 供电切换由全局 PowerProfileWatcher 应用，页面只负责在应用后同步读数
@@ -1003,7 +1004,7 @@ public sealed partial class MainPage : Page
         ForegroundWatcherService.StateChanged += OnForegroundChanged;
         ForegroundWatcherService.Start();
         RefreshForegroundTiles();
-        RefreshAppRunningDotsAsync();
+        RefreshAppRunningDotsAsync(force: true);
         // 系统小组件：定时刷新读数（音量/亮度/射频被外部改动时同步磁贴）
         _nextRadioSampleAt = 0;
         if (_sysRefs.Count > 0) _sysTimer.Start();
@@ -1014,8 +1015,8 @@ public sealed partial class MainPage : Page
         // 全局锁帧：启动时后台读一次，读完刷新磁贴（磁贴可直接显示当前锁帧值）
         _ = FrameLimitService.RefreshCacheAsync().ContinueWith(_ => QueuePageRefresh(RefreshPerformanceTiles));
 
-        // 从设置页返回/首次进入：恢复当前选中框。
-        UpdateSelection(scrollToSelection: false);
+        // 从托盘呼出恢复：确保当前选中框状态同步（OnNavigatedTo 刚走过 Reload 时不重复全量遍历）。
+        if (refreshSelection) UpdateSelection(scrollToSelection: false, animate: false);
     }
 
     private async Task SampleSystemTilesAsync()
@@ -1149,6 +1150,14 @@ public sealed partial class MainPage : Page
 
     private void PausePageWork()
     {
+        if (_pageSlideSb is not null)
+        {
+            PageSlide.X = 0;
+            TileScroll.Opacity = 1;
+            _pageSlideSb.Stop();
+            _pageSlideSb = null;
+            _pageAnimating = false;
+        }
         HideHomeGamepadHelp();
         HideHomePageNavigation();
         if (!_pageWorkActive) return;
@@ -1208,8 +1217,11 @@ public sealed partial class MainPage : Page
         _drawerEditing = false;
         _drawerOwner = null;
         LayoutTiles();
-        if (keepDrawer) RestoreDrawerFocus(keepPos, keepEditing, keepExpanded);
-        UpdateSelection();
+        if (keepDrawer)
+        {
+            RestoreDrawerFocus(keepPos, keepEditing, keepExpanded);
+            UpdateSelection(animate: false);
+        }
     }
 
     // ---- 桌面拖入：快捷方式/程序/网站/文件夹 → 自动识别生成磁贴 ----
@@ -1618,8 +1630,8 @@ public sealed partial class MainPage : Page
             if (group is not null || item.Kind == LaunchKind.Group) return; // 组成员/组本体不可抓取
             _grabbed = item;
         }
-        LayoutTiles();
-        UpdateSelection();
+        RefreshSettingsBadge();
+        UpdateSelection(scrollToSelection: false, animate: false);
     }
 
     /// <summary>A 键：组磁贴展开/收起，成员/顶层磁贴启动</summary>
@@ -1656,7 +1668,11 @@ public sealed partial class MainPage : Page
         _layoutGrid = grid;
 
         if (_lpTile is { } pressed && _tiles.Contains(pressed)) CancelLongPress();
-        StopHaloGlide();
+        if (_selectionHalo is not null && (_selectionHaloHost is null || ReferenceEquals(_selectionHaloHost, TileHost)))
+        {
+            _selectionHalo.DataContext = null;
+            _selectionHaloHost = null;
+        }
         TileHost.Children.Clear();
         _placedTiles.Clear();
         _tiles.Clear();
@@ -1744,11 +1760,14 @@ public sealed partial class MainPage : Page
 
         // 清掉上次切页动画可能残留的横向位移：动画被打断（切页途中呼出/隐藏启动器）时
         // PageSlide.X 会停在非零值，导致整块磁贴偏移、最右列被窗口边缘遮住。
-        // 切页流程在 LayoutTiles 之后会重新设置滑入起点，因此这里归零不影响切页动画。
-        PageSlide.X = 0;
-        TileScroll.Opacity = 1;
+        // 切页动画进行中时保持由 SwitchPage 接管，避免重建瞬间闪回 X=0 / Opacity=1。
+        if (!_pageAnimating)
+        {
+            PageSlide.X = 0;
+            TileScroll.Opacity = 1;
+        }
 
-        TileHost.Height = Math.Max(0, ((maxRow + 1) * (Unit + grid.Gap) - grid.Gap) * grid.Scale);
+        TileHost.Height = Math.Max(0, TileTopInset * 2 + ((maxRow + 1) * (Unit + grid.Gap) - grid.Gap) * grid.Scale);
         PositionMascot();
 
         // 回收已移除小组件的轮播状态，避免后台继续扫描目录/补下载
@@ -1762,9 +1781,9 @@ public sealed partial class MainPage : Page
         // 磁贴是每次重排新建的 Border，CreateTile 只画默认/标记/抓取描边；
         // 选中框由 UpdateSelection 叠加。呼出显示、组展开/收起、返回主页等都会触发
         // SizeChanged→LayoutTiles 重建磁贴，若不在此重绘选中框，手柄选中框就会丢失。
-        UpdateSelection(scrollToSelection);
+        UpdateSelection(scrollToSelection, animate: false);
         RefreshSettingsBadge();
-        RefreshAppRunningDotsAsync();
+        RefreshAppRunningDotsAsync(force: true);
     }
 
     private void SyncMediaConsumers()
@@ -2453,8 +2472,9 @@ public sealed partial class MainPage : Page
             if (_dragTile is null || !ReferenceEquals(_dragTile, tile) || e.Pointer.PointerId != _dragPointerId) return;
             if (!_dragMoved && Dist(p, _dragStart) < 10) return; // 未超过阈值仍是轻点
             CancelLongPress();
+            var justStarted = !_dragMoved;
             _dragMoved = true;
-            StopTileScaleAnim(tile);
+            if (justStarted) ResetTileScale(tile);
             tile.RenderTransform = new CompositeTransform
             {
                 TranslateX = p.X - _dragStart.X,
@@ -5707,49 +5727,63 @@ public sealed partial class MainPage : Page
     private long _lastAppRunScanMs;
 
     /// <summary>后台轻量扫描正在运行的进程，为对应应用磁贴点亮右上角极简呼吸状态点（不阻塞 UI 线程）。</summary>
-    private void RefreshAppRunningDotsAsync()
+    private void RefreshAppRunningDotsAsync(bool force = false)
     {
         if (!_pageWorkActive || _appRunDotTargets.Count == 0) return;
         var now = Environment.TickCount64;
-        if (now - _lastAppRunScanMs < 900) return;
+        if (!force && now - _lastAppRunScanMs < 2500) return;
         if (Interlocked.CompareExchange(ref _appRunScanBusy, 1, 0) != 0) return;
         _lastAppRunScanMs = now;
 
         var snapshot = _appRunDotTargets.ToArray();
         _ = Task.Run(() =>
         {
-            var runningNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var enqueued = false;
             try
             {
-                foreach (var proc in System.Diagnostics.Process.GetProcesses())
+                var runningNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                try
                 {
-                    try { runningNames.Add(proc.ProcessName); }
-                    catch { }
-                    finally { proc.Dispose(); }
+                    foreach (var proc in System.Diagnostics.Process.GetProcesses())
+                    {
+                        try { runningNames.Add(proc.ProcessName); }
+                        catch { }
+                        finally { proc.Dispose(); }
+                    }
                 }
-            }
-            catch { }
+                catch { }
 
-            var states = new bool[snapshot.Length];
-            for (var i = 0; i < snapshot.Length; i++)
-            {
-                var target = snapshot[i].Item.Target;
-                if (string.IsNullOrWhiteSpace(target)) continue;
-                var procName = ResolveAppProcessName(target);
-                if (!string.IsNullOrEmpty(procName) && runningNames.Contains(procName))
-                    states[i] = true;
-            }
-
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                Interlocked.Exchange(ref _appRunScanBusy, 0);
-                if (!_pageWorkActive) return;
+                var states = new bool[snapshot.Length];
                 for (var i = 0; i < snapshot.Length; i++)
                 {
-                    if (ReferenceEquals(snapshot[i].Tile.Parent, TileHost))
-                        TileStyle.SetAppRunningIndicator(snapshot[i].Tile, states[i]);
+                    var target = snapshot[i].Item.Target;
+                    if (string.IsNullOrWhiteSpace(target)) continue;
+                    var procName = ResolveAppProcessName(target);
+                    if (!string.IsNullOrEmpty(procName) && runningNames.Contains(procName))
+                        states[i] = true;
                 }
-            });
+
+                enqueued = DispatcherQueue.TryEnqueue(() =>
+                {
+                    try
+                    {
+                        if (!_pageWorkActive) return;
+                        for (var i = 0; i < snapshot.Length; i++)
+                        {
+                            if (ReferenceEquals(snapshot[i].Tile.Parent, TileHost))
+                                TileStyle.SetAppRunningIndicator(snapshot[i].Tile, states[i]);
+                        }
+                    }
+                    finally
+                    {
+                        Interlocked.Exchange(ref _appRunScanBusy, 0);
+                    }
+                });
+            }
+            finally
+            {
+                if (!enqueued) Interlocked.Exchange(ref _appRunScanBusy, 0);
+            }
         });
     }
 
@@ -6764,83 +6798,141 @@ public sealed partial class MainPage : Page
 
     // ---- 选择 / 导航 ----
 
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Border, Microsoft.UI.Xaml.Media.Animation.Storyboard> TileScaleAnims = new();
-    private Microsoft.UI.Xaml.Media.Animation.Storyboard? _haloGlideSb;
-
-    private static void StopTileScaleAnim(Border tile)
+    private sealed class TileScaleState
     {
-        if (!TileScaleAnims.TryGetValue(tile, out var sb)) return;
-        double curX = 1.0, curY = 1.0;
-        if (tile.RenderTransform is ScaleTransform st)
+        public float From = 1f;
+        public float To = 1f;
+        public long StartTick;
+        public int DurationMs;
+
+        public float Current()
         {
-            curX = st.ScaleX;
-            curY = st.ScaleY;
-        }
-        sb.Stop();
-        TileScaleAnims.Remove(tile);
-        if (tile.RenderTransform is ScaleTransform stAfter)
-        {
-            stAfter.ScaleX = curX;
-            stAfter.ScaleY = curY;
+            if (DurationMs <= 0) return To;
+            var elapsed = Environment.TickCount64 - StartTick;
+            if (elapsed >= DurationMs) return To;
+            if (elapsed <= 0) return From;
+            var t = (float)elapsed / DurationMs;
+            var k = 1f - (1f - t) * (1f - t) * (1f - t);
+            return From + (To - From) * k;
         }
     }
 
-    private void AnimateTileScale(Border tile, double toScale, int durationMs = 140)
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Border, TileScaleState> TileScaleStates = new();
+    private Storyboard? _pageSlideSb;
+    private float _haloVisualScaleTarget = 1f;
+
+    private static void ApplyVisualScale(UIElement element, double width, double height, float? fromScale, float toScale, int durationMs, bool animate)
+    {
+        try
+        {
+            var visual = ElementCompositionPreview.GetElementVisual(element);
+            if (width > 0 && height > 0)
+                visual.CenterPoint = new Vector3((float)(width / 2.0), (float)(height / 2.0), 0f);
+            if (!animate || durationMs <= 0)
+            {
+                visual.StopAnimation("Scale");
+                visual.Scale = new Vector3(toScale, toScale, 1f);
+                return;
+            }
+            var compositor = visual.Compositor;
+            var anim = compositor.CreateVector3KeyFrameAnimation();
+            var ease = compositor.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1.0f), new Vector2(0.36f, 1.0f));
+            anim.Duration = TimeSpan.FromMilliseconds(durationMs);
+            if (fromScale is { } start)
+                anim.InsertKeyFrame(0.0f, new Vector3(start, start, 1f));
+            anim.InsertKeyFrame(1.0f, new Vector3(toScale, toScale, 1f), ease);
+            visual.StartAnimation("Scale", anim);
+        }
+        catch { }
+    }
+
+    private void ResetTileScale(Border tile)
+    {
+        var state = TileScaleStates.GetOrCreateValue(tile);
+        var w = tile.Width > 0 ? tile.Width : tile.ActualWidth;
+        var h = tile.Height > 0 ? tile.Height : tile.ActualHeight;
+        if (MathF.Abs(state.To - 1f) > 0.0005f || state.DurationMs > 0)
+        {
+            state.From = 1f;
+            state.To = 1f;
+            state.DurationMs = 0;
+            ApplyVisualScale(tile, w, h, null, 1f, 0, animate: false);
+        }
+        if (!_inDrawer && _selectionHalo is { } halo && ReferenceEquals(halo.DataContext, tile))
+        {
+            _haloVisualScaleTarget = 1f;
+            ApplyVisualScale(halo, w, h, null, 1f, 0, animate: false);
+        }
+    }
+
+    private void AnimateTileScale(Border tile, double toScale, int durationMs = 140, bool animate = true, bool syncHalo = true)
     {
         if (ReferenceEquals(_dragTile, tile) && _dragMoved) return;
         if (_groupAnimating) return;
-        StopTileScaleAnim(tile);
 
-        ScaleTransform st;
-        if (tile.RenderTransform is ScaleTransform existing)
+        var target = (float)toScale;
+        var state = TileScaleStates.GetOrCreateValue(tile);
+        var w = tile.Width > 0 ? tile.Width : tile.ActualWidth;
+        var h = tile.Height > 0 ? tile.Height : tile.ActualHeight;
+        if (animate && MathF.Abs(state.To - target) < 0.0005f) return;
+
+        var cur = state.Current();
+        if (!animate || durationMs <= 0 || MathF.Abs(cur - target) < 0.0005f)
         {
-            st = existing;
-        }
-        else if (tile.RenderTransform is null)
-        {
-            st = new ScaleTransform { ScaleX = 1.0, ScaleY = 1.0 };
-            tile.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
-            tile.RenderTransform = st;
-        }
-        else
-        {
+            state.From = target;
+            state.To = target;
+            state.DurationMs = 0;
+            ApplyVisualScale(tile, w, h, null, target, 0, animate: false);
+            if (syncHalo && !_inDrawer && _selectionHalo is { } haloStatic && ReferenceEquals(haloStatic.DataContext, tile))
+            {
+                _haloVisualScaleTarget = target;
+                ApplyVisualScale(haloStatic, w, h, null, target, 0, animate: false);
+            }
             return;
         }
 
-        if (Math.Abs(st.ScaleX - toScale) < 0.002 && Math.Abs(st.ScaleY - toScale) < 0.002)
+        state.From = cur;
+        state.To = target;
+        state.StartTick = Environment.TickCount64;
+        state.DurationMs = durationMs;
+        ApplyVisualScale(tile, w, h, null, target, durationMs, animate: true);
+        if (syncHalo && !_inDrawer && _selectionHalo is { } haloAnim && ReferenceEquals(haloAnim.DataContext, tile))
         {
-            st.ScaleX = st.ScaleY = toScale;
+            _haloVisualScaleTarget = target;
+            ApplyVisualScale(haloAnim, w, h, null, target, durationMs, animate: true);
+        }
+    }
+
+    private void SyncHaloScale(Border tile, bool tileChanged, bool sizeChanged, bool animate)
+    {
+        if (_selectionHalo is not { } halo) return;
+        var w = tile.Width > 0 ? tile.Width : tile.ActualWidth;
+        var h = tile.Height > 0 ? tile.Height : tile.ActualHeight;
+        var dragging = _moving && ReferenceEquals(_dragTile, tile) && _dragMoved;
+        if (_inDrawer || dragging)
+        {
+            _haloVisualScaleTarget = 1f;
+            ApplyVisualScale(halo, w, h, null, 1f, 0, animate: false);
             return;
         }
 
-        var ease = new Microsoft.UI.Xaml.Media.Animation.CubicEase
+        var state = TileScaleStates.GetOrCreateValue(tile);
+        if (!animate || state.DurationMs <= 0)
         {
-            EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut
-        };
-        var dur = new Duration(TimeSpan.FromMilliseconds(durationMs));
-        var sx = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
+            _haloVisualScaleTarget = state.To;
+            ApplyVisualScale(halo, w, h, null, state.To, 0, animate: false);
+            return;
+        }
+        var remaining = (int)(state.DurationMs - (Environment.TickCount64 - state.StartTick));
+        if (remaining <= 8)
         {
-            From = st.ScaleX, To = toScale, Duration = dur, EasingFunction = ease
-        };
-        var sy = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
-        {
-            From = st.ScaleY, To = toScale, Duration = dur, EasingFunction = ease
-        };
-        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(sx, st);
-        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(sx, "ScaleX");
-        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(sy, st);
-        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(sy, "ScaleY");
-        var sb = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
-        sb.Children.Add(sx);
-        sb.Children.Add(sy);
-        sb.Completed += (_, _) =>
-        {
-            st.ScaleX = st.ScaleY = toScale;
-            if (TileScaleAnims.TryGetValue(tile, out var cur) && ReferenceEquals(cur, sb))
-                TileScaleAnims.Remove(tile);
-        };
-        TileScaleAnims.Add(tile, sb);
-        sb.Begin();
+            _haloVisualScaleTarget = state.To;
+            ApplyVisualScale(halo, w, h, null, state.To, 0, animate: false);
+            return;
+        }
+        if (!tileChanged && !sizeChanged && MathF.Abs(_haloVisualScaleTarget - state.To) < 0.0005f) return;
+        _haloVisualScaleTarget = state.To;
+        ApplyVisualScale(halo, w, h, tileChanged ? state.Current() : null, state.To, remaining, animate: true);
     }
 
     private void PulseTilePress(Border tile)
@@ -6862,26 +6954,7 @@ public sealed partial class MainPage : Page
         catch { }
     }
 
-    private void StopHaloGlide()
-    {
-        if (_haloGlideSb is null) return;
-        if (_selectionHalo is { } halo)
-        {
-            var curL = Canvas.GetLeft(halo);
-            var curT = Canvas.GetTop(halo);
-            _haloGlideSb.Stop();
-            _haloGlideSb = null;
-            if (!double.IsNaN(curL)) Canvas.SetLeft(halo, curL);
-            if (!double.IsNaN(curT)) Canvas.SetTop(halo, curT);
-        }
-        else
-        {
-            _haloGlideSb.Stop();
-            _haloGlideSb = null;
-        }
-    }
-
-    private void UpdateSelection(bool scrollToSelection = true, int? previousSelection = null)
+    private void UpdateSelection(bool scrollToSelection = true, int? previousSelection = null, bool animate = true)
     {
         // 手柄光标是磁贴描边：先撤掉可能残留的系统焦点框（呼出/重建磁贴后音乐播放键等
         // 控件若曾拿到焦点，会多出一圈框，且随页面滚动和选中框一起移动）
@@ -6903,7 +6976,7 @@ public sealed partial class MainPage : Page
                     MechaConsole.SetTileOutline(t, TileStyle.HomeFocusColor, 2);
                 Microsoft.UI.Xaml.Controls.Canvas.SetZIndex(t, 2);
                 if (!(_moving && ReferenceEquals(_dragTile, t) && _dragMoved))
-                    AnimateTileScale(t, 1.028, 140);
+                    AnimateTileScale(t, 1.028, 140, animate: animate, syncHalo: false);
             }
             else
             {
@@ -6923,18 +6996,30 @@ public sealed partial class MainPage : Page
                 }
                 Microsoft.UI.Xaml.Controls.Canvas.SetZIndex(t, 0);
                 if (!(_moving && ReferenceEquals(_dragTile, t) && _dragMoved))
-                    AnimateTileScale(t, 1.0, 140);
+                    AnimateTileScale(t, 1.0, 140, animate: animate, syncHalo: false);
             }
         }
         if (scrollToSelection && !HomeViewportLocked && !_inDrawer && _selected >= 0 && _selected < _tiles.Count)
         {
-            var offset = Math.Max(0, Canvas.GetTop(_tiles[_selected]) - 40);
-            if (previousSelection.HasValue)
-                offset = Math.Min(offset, TileScroll.ScrollableHeight);
-            if (!previousSelection.HasValue || Math.Abs(offset - TileScroll.VerticalOffset) > 0.5)
-                TileScroll.ChangeView(null, offset, null, disableAnimation: previousSelection.HasValue);
+            var selectedTile = _tiles[_selected];
+            var tileTop = Canvas.GetTop(selectedTile);
+            var tileHeight = selectedTile.Height > 0 ? selectedTile.Height : selectedTile.ActualHeight;
+            var tileBottom = tileTop + tileHeight;
+            var viewport = TileScroll.ViewportHeight;
+            var curOffset = TileScroll.VerticalOffset;
+            const double margin = 24;
+
+            var targetOffset = curOffset;
+            if (viewport <= 0 || tileTop < curOffset + margin || tileHeight + margin * 2 > viewport)
+                targetOffset = Math.Max(0, tileTop - margin);
+            else if (tileBottom > curOffset + viewport - margin)
+                targetOffset = tileBottom - viewport + margin;
+
+            targetOffset = Math.Clamp(targetOffset, 0, Math.Max(0, TileScroll.ScrollableHeight));
+            if (Math.Abs(targetOffset - curOffset) > 0.5)
+                TileScroll.ChangeView(null, targetOffset, null, disableAnimation: previousSelection.HasValue);
         }
-        UpdateDrawerSelection(); // 区域内部焦点描边 / 面板"在区域内"强调色
+        UpdateDrawerSelection(animateHalo: animate); // 区域内部焦点描边 / 面板"在区域内"强调色
         UpdateWallpaperInfo();   // 壁纸磁贴：选中时显示标题与壁纸信息，光标移开即隐藏
         SyncPerformanceFocus();  // 性能磁贴：光标移开后恢复当前已生效的电源模式
         RefreshHomeHints();      // 顶部提示条动态区：随选中磁贴换文案（固定区不动）
@@ -6958,7 +7043,7 @@ public sealed partial class MainPage : Page
     private Canvas? _crimsonTileFrame;
     private Canvas? _auroraTileFrame;
 
-    private void UpdateSelectionHalo()
+    private void UpdateSelectionHalo(bool animateScale = true)
     {
         var tiles = _inDrawer ? _drawerInnerTiles : _tiles;
         var index = _inDrawer ? _drawerFocusPos : _selected;
@@ -6967,84 +7052,29 @@ public sealed partial class MainPage : Page
 
         if (_selectionHalo is { } existing && _selectionHaloHost is { } previousHost && !ReferenceEquals(previousHost, host))
         {
-            StopHaloGlide();
             previousHost.Children.Remove(existing);
             _selectionHaloHost = null;
         }
         if (tile is null || host is null)
         {
-            StopHaloGlide();
             if (_selectionHalo is not null) _selectionHalo.DataContext = null;
             return;
         }
 
         var halo = _selectionHalo ??= CreateSelectionHalo();
+        var hostChanged = !ReferenceEquals(_selectionHaloHost, host) || !host.Children.Contains(halo);
+        var tileChanged = hostChanged || !ReferenceEquals(halo.DataContext, tile);
+        var sizeChanged = double.IsNaN(halo.Width) || double.IsNaN(halo.Height)
+            || Math.Abs(halo.Width - tile.Width) > 0.1 || Math.Abs(halo.Height - tile.Height) > 0.1;
+
         var targetLeft = Canvas.GetLeft(tile);
         var targetTop = Canvas.GetTop(tile);
-        var canGlide = !_dragMoved
-            && host.Children.Contains(halo)
-            && halo.DataContext is Border prevTile
-            && !ReferenceEquals(prevTile, tile)
-            && ReferenceEquals(prevTile.Parent, host);
-
         halo.Width = tile.Width;
         halo.Height = tile.Height;
-        if (canGlide)
-        {
-            var fromLeft = Canvas.GetLeft(halo);
-            var fromTop = Canvas.GetTop(halo);
-            StopHaloGlide();
-            if (!double.IsNaN(fromLeft) && !double.IsNaN(fromTop)
-                && (Math.Abs(fromLeft - targetLeft) > 0.5 || Math.Abs(fromTop - targetTop) > 0.5))
-            {
-                Canvas.SetLeft(halo, fromLeft);
-                Canvas.SetTop(halo, fromTop);
-                var ease = new Microsoft.UI.Xaml.Media.Animation.CubicEase
-                {
-                    EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut
-                };
-                var dur = new Duration(TimeSpan.FromMilliseconds(110));
-                var ax = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
-                {
-                    From = fromLeft, To = targetLeft, Duration = dur, EasingFunction = ease, EnableDependentAnimation = true
-                };
-                var ay = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
-                {
-                    From = fromTop, To = targetTop, Duration = dur, EasingFunction = ease, EnableDependentAnimation = true
-                };
-                Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(ax, halo);
-                Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(ax, "(Canvas.Left)");
-                Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(ay, halo);
-                Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(ay, "(Canvas.Top)");
-                var sb = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
-                sb.Children.Add(ax);
-                sb.Children.Add(ay);
-                sb.Completed += (_, _) =>
-                {
-                    if (ReferenceEquals(_haloGlideSb, sb))
-                    {
-                        Canvas.SetLeft(halo, targetLeft);
-                        Canvas.SetTop(halo, targetTop);
-                        sb.Stop();
-                        _haloGlideSb = null;
-                    }
-                };
-                _haloGlideSb = sb;
-                sb.Begin();
-            }
-            else
-            {
-                Canvas.SetLeft(halo, targetLeft);
-                Canvas.SetTop(halo, targetTop);
-            }
-        }
-        else
-        {
-            StopHaloGlide();
-            Canvas.SetLeft(halo, targetLeft);
-            Canvas.SetTop(halo, targetTop);
-        }
+        Canvas.SetLeft(halo, targetLeft);
+        Canvas.SetTop(halo, targetTop);
         halo.DataContext = tile;
+
         var radius = tile.CornerRadius.TopLeft;
         var focus = TileStyle.HomeFocusColor;
         var mecha = SettingsService.Current.TileTheme == TileTheme.MechaWorkshop;
@@ -7093,7 +7123,11 @@ public sealed partial class MainPage : Page
         if (_arcadeTileFrame is { } arcadeFrame)
         {
             arcadeFrame.Visibility = arcade ? Visibility.Visible : Visibility.Collapsed;
-            if (arcade) arcadeFrame.Data = PixelArcadeVisuals.CursorGeometry(tile.Width, tile.Height);
+            if (arcade && !(arcadeFrame.Tag is ValueTuple<double, double> cur && Math.Abs(cur.Item1 - tile.Width) <= 0.1 && Math.Abs(cur.Item2 - tile.Height) <= 0.1))
+            {
+                arcadeFrame.Tag = (tile.Width, tile.Height);
+                arcadeFrame.Data = PixelArcadeVisuals.CursorGeometry(tile.Width, tile.Height);
+            }
         }
         if (armored && _mechaFocusFrame is null)
         {
@@ -7103,7 +7137,11 @@ public sealed partial class MainPage : Page
         if (_mechaFocusFrame is { } frame)
         {
             frame.Visibility = armored ? Visibility.Visible : Visibility.Collapsed;
-            if (armored) MechaConsole.PositionFocusFrame(frame, tile.Width, tile.Height);
+            if (armored && !(frame.Tag is ValueTuple<double, double> cur && Math.Abs(cur.Item1 - tile.Width) <= 0.1 && Math.Abs(cur.Item2 - tile.Height) <= 0.1))
+            {
+                frame.Tag = (tile.Width, tile.Height);
+                MechaConsole.PositionFocusFrame(frame, tile.Width, tile.Height);
+            }
         }
         if (crimson && _crimsonTileFrame is null)
         {
@@ -7113,7 +7151,11 @@ public sealed partial class MainPage : Page
         if (_crimsonTileFrame is { } crimsonFrame)
         {
             crimsonFrame.Visibility = crimson ? Visibility.Visible : Visibility.Collapsed;
-            if (crimson) CrimsonBladeVisuals.PositionFocusOverlay(crimsonFrame, tile.Width, tile.Height);
+            if (crimson && !(crimsonFrame.Tag is ValueTuple<double, double> cur && Math.Abs(cur.Item1 - tile.Width) <= 0.1 && Math.Abs(cur.Item2 - tile.Height) <= 0.1))
+            {
+                crimsonFrame.Tag = (tile.Width, tile.Height);
+                CrimsonBladeVisuals.PositionFocusOverlay(crimsonFrame, tile.Width, tile.Height);
+            }
         }
         if (aurora && _auroraTileFrame is null)
         {
@@ -7123,10 +7165,16 @@ public sealed partial class MainPage : Page
         if (_auroraTileFrame is { } auroraFrame)
         {
             auroraFrame.Visibility = aurora ? Visibility.Visible : Visibility.Collapsed;
-            if (aurora) AuroraPrismVisuals.PositionFocusOverlay(auroraFrame, tile.Width, tile.Height, radius > 0 ? radius : 9);
+            var auroraRadius = radius > 0 ? radius : 9;
+            if (aurora && !(auroraFrame.Tag is ValueTuple<double, double, double> cur && Math.Abs(cur.Item1 - tile.Width) <= 0.1 && Math.Abs(cur.Item2 - tile.Height) <= 0.1 && Math.Abs(cur.Item3 - auroraRadius) <= 0.1))
+            {
+                auroraFrame.Tag = (tile.Width, tile.Height, auroraRadius);
+                AuroraPrismVisuals.PositionFocusOverlay(auroraFrame, tile.Width, tile.Height, auroraRadius);
+            }
         }
         if (!host.Children.Contains(halo)) host.Children.Add(halo);
         _selectionHaloHost = host;
+        SyncHaloScale(tile, tileChanged, sizeChanged, animateScale);
     }
 
     private static Canvas CreateSelectionHalo()
@@ -7309,8 +7357,8 @@ public sealed partial class MainPage : Page
         if (DrawerService.IsDrawer(item)) return; // 抽屉组件不参与标记/组合（避免自指容器）
         if (_marked.Contains(item)) _marked.Remove(item);
         else _marked.Add(item);
-        LayoutTiles();
-        UpdateSelection();
+        RefreshSettingsBadge();
+        UpdateSelection(scrollToSelection: false, animate: false);
     }
 
     /// <summary>移动模式 A 键：把已标记（≥2）的磁贴组合为一个组磁贴（放在第一个标记项的位置）</summary>
@@ -7513,6 +7561,8 @@ public sealed partial class MainPage : Page
         if (n <= 1) return;
         var next = _homePages[(_visiblePageIndex + dir + n) % n];
 
+        _pageSlideSb?.Stop();
+        _pageSlideSb = null;
         _pageAnimating = true;
         PositionMascot();
         var width = TileScroll.ViewportWidth > 0 ? TileScroll.ViewportWidth : TileHost.ActualWidth;
@@ -7531,6 +7581,13 @@ public sealed partial class MainPage : Page
 
         outSb.Completed += (_, _) =>
         {
+            if (!ReferenceEquals(_pageSlideSb, outSb)) return;
+            // 先落盘隐藏态再停止滑出时钟，避免新页在 X=0/Opacity=1 处闪现 1 帧
+            PageSlide.X = dir * width;
+            TileScroll.Opacity = 0;
+            outSb.Stop();
+            _pageSlideSb = null;
+
             // 换页：更新页号并重建本页磁贴（回到顶部）
             if (next.SourcePage != _page) _expanded = null;
             _page = next.SourcePage;
@@ -7542,7 +7599,7 @@ public sealed partial class MainPage : Page
             _selected = 0;
             _display.Clear();
             _addTile = null;
-            LayoutTiles();
+            LayoutTiles(scrollToSelection: false);
             TileScroll.ChangeView(null, 0, null, true);
 
             // 第 2 段：从反方向滑入 + 淡入
@@ -7560,14 +7617,19 @@ public sealed partial class MainPage : Page
             inSb.Children.Add(inOp);
             inSb.Completed += (_, _) =>
             {
+                if (!ReferenceEquals(_pageSlideSb, inSb)) return;
                 PageSlide.X = 0;
                 TileScroll.Opacity = 1;
+                inSb.Stop();
+                _pageSlideSb = null;
                 _pageAnimating = false;
                 PositionMascot();
                 QueueResizeLayout();
             };
+            _pageSlideSb = inSb;
             inSb.Begin();
         };
+        _pageSlideSb = outSb;
         outSb.Begin();
     }
 
@@ -7623,10 +7685,12 @@ public sealed partial class MainPage : Page
     {
         // 呼出主页时兜底复位：切页/组展开动画若在启动器隐藏期间被打断，状态会卡在"动画中"，
         // 造成后续切页无响应、磁贴停在半滑出位置；重新呼出时按静止状态恢复。
-        _pageAnimating = false;
-        _groupAnimating = false;
         PageSlide.X = 0;
         TileScroll.Opacity = 1;
+        _pageSlideSb?.Stop();
+        _pageSlideSb = null;
+        _pageAnimating = false;
+        _groupAnimating = false;
         if (deferLayout) return;
         // 首次启动时窗口尺寸可能还没定下来，磁贴按早期宽度排过一次会整块偏右；
         // 尺寸变化或尚未排布时按当前实际尺寸复核容量和居中位置。
@@ -7635,7 +7699,7 @@ public sealed partial class MainPage : Page
             _lastFocusedWidth = ActualWidth;
             QueueResizeLayout();
         }
-        if (_tiles.Count > 0) UpdateSelection();
+        if (_tiles.Count > 0) UpdateSelection(animate: false);
     }
 }
 

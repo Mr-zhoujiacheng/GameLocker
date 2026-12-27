@@ -151,14 +151,10 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
 
     private static readonly FontFamily FooterSansFont = new("Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI");
 
-    /// <summary>按当前主题同步底部「永久免费」胶囊与版权行的字体、材质、同心圆角与渐隐细线。</summary>
+    /// <summary>按当前主题同步底部「永久免费」主标语与版权声明的字体与细节圆角。</summary>
     internal void ApplyThemeVisuals(TileTheme theme)
     {
         if (FooterSection is null) return;
-        var light = LauncherAppearance.UsesLightPages(theme);
-        var comic = theme == TileTheme.PopComic;
-        var accent = LauncherPageTheme.Accent.Color;
-        var muted = LauncherPageTheme.MutedInk.Color;
 
         var footerFont = theme switch
         {
@@ -166,97 +162,28 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
             TileTheme.RetroCrt => RetroCrtVisuals.MonoFont,
             _ => FooterSansFont
         };
-        var badgeFontSize = theme == TileTheme.PixelArcade ? 13.5 : theme == TileTheme.RetroCrt ? 14.0 : 15.0;
-        var thanksFontSize = theme == TileTheme.PixelArcade ? 14.0 : theme == TileTheme.RetroCrt ? 14.5 : 16.0;
-        var copyrightFontSize = theme == TileTheme.PixelArcade ? 11.0 : 12.0;
+        var sloganSize = theme == TileTheme.PixelArcade ? 17.0 : theme == TileTheme.RetroCrt ? 18.0 : 20.0;
+        var copyrightSize = theme == TileTheme.PixelArcade ? 10.5 : 11.5;
 
-        if (FreeBadgeText is not null)
+        if (FreeText is not null)
         {
-            FreeBadgeText.FontFamily = footerFont;
-            FreeBadgeText.FontSize = badgeFontSize;
+            FreeText.FontFamily = footerFont;
+            FreeText.FontSize = sloganSize;
         }
         if (ThanksText is not null)
         {
             ThanksText.FontFamily = footerFont;
-            ThanksText.FontSize = thanksFontSize;
+            ThanksText.FontSize = sloganSize;
         }
         if (CopyrightText is not null)
         {
             CopyrightText.FontFamily = footerFont;
-            CopyrightText.FontSize = copyrightFontSize;
+            CopyrightText.FontSize = copyrightSize;
         }
-
-        // 同心圆角：外胶囊 = 内标签圆角 + 6px 内边距，几何主题保持锋利方角/小切角
-        var (outerRadius, innerRadius) = theme switch
+        if (SloganDivider is not null)
         {
-            TileTheme.PixelArcade or TileTheme.RetroCrt or TileTheme.Cyberpunk => (0.0, 0.0),
-            TileTheme.MechaWorkshop => (4.0, 2.0),
-            TileTheme.NightVoyage => (5.0, 3.0),
-            TileTheme.PopComic or TileTheme.CrimsonObsidian => (6.0, 4.0),
-            _ => (20.0, 14.0)
-        };
-
-        if (SloganPill is not null)
-        {
-            SloganPill.CornerRadius = new CornerRadius(outerRadius);
-            SloganPill.BorderThickness = new Thickness(comic ? 1.5 : 1.0);
-            if (comic)
-            {
-                SloganPill.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xF8, 0xE4));
-                SloganPill.BorderBrush = new SolidColorBrush(PopComicVisuals.Ink);
-            }
-            else if (light)
-            {
-                SloganPill.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF));
-                SloganPill.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x5C, accent.R, accent.G, accent.B));
-            }
-            else
-            {
-                var cardStop = LauncherPageTheme.Card.GradientStops.Count > 0
-                    ? LauncherPageTheme.Card.GradientStops[0].Color
-                    : Windows.UI.Color.FromArgb(0xFF, 0x20, 0x24, 0x2E);
-                var tinted = LauncherAppearance.CompositeLayer(
-                    Windows.UI.Color.FromArgb(0x18, accent.R, accent.G, accent.B),
-                    Windows.UI.Color.FromArgb(0xFF, cardStop.R, cardStop.G, cardStop.B));
-                SloganPill.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xD6, tinted.R, tinted.G, tinted.B));
-                SloganPill.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x66, accent.R, accent.G, accent.B));
-            }
-        }
-
-        if (FreeBadge is not null)
-        {
-            FreeBadge.CornerRadius = new CornerRadius(innerRadius);
-            FreeBadge.BorderThickness = new Thickness(comic ? 1.0 : 0.0);
-            FreeBadge.BorderBrush = comic ? new SolidColorBrush(PopComicVisuals.Ink) : ClearBrush;
-        }
-
-        var rulePeak = Windows.UI.Color.FromArgb(light ? (byte)0x5C : (byte)0x68, muted.R, muted.G, muted.B);
-        var ruleZero = Windows.UI.Color.FromArgb(0, muted.R, muted.G, muted.B);
-        if (CopyrightLeftRule is not null)
-        {
-            CopyrightLeftRule.Background = new LinearGradientBrush
-            {
-                StartPoint = new Windows.Foundation.Point(0, 0),
-                EndPoint = new Windows.Foundation.Point(1, 0),
-                GradientStops =
-                {
-                    new GradientStop { Offset = 0, Color = ruleZero },
-                    new GradientStop { Offset = 1, Color = rulePeak }
-                }
-            };
-        }
-        if (CopyrightRightRule is not null)
-        {
-            CopyrightRightRule.Background = new LinearGradientBrush
-            {
-                StartPoint = new Windows.Foundation.Point(0, 0),
-                EndPoint = new Windows.Foundation.Point(1, 0),
-                GradientStops =
-                {
-                    new GradientStop { Offset = 0, Color = rulePeak },
-                    new GradientStop { Offset = 1, Color = ruleZero }
-                }
-            };
+            var sharp = theme is TileTheme.PixelArcade or TileTheme.RetroCrt or TileTheme.Cyberpunk;
+            SloganDivider.CornerRadius = new CornerRadius(sharp ? 0 : 1);
         }
     }
 

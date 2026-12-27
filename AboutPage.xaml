@@ -472,39 +472,27 @@
                     </Button>
                 </Grid>
 
-                <!-- 底部落款：醒目极简「永久免费」胶囊 + 对称版权行，在下方留白区动态居中 -->
-                <StackPanel x:Name="FooterSection" HorizontalAlignment="Center" Spacing="13"
+                <!-- 底部落款：极简双色主标语 + 版权声明，在下方留白区动态居中 -->
+                <StackPanel x:Name="FooterSection" HorizontalAlignment="Center" Spacing="8"
                             IsHitTestVisible="False" Margin="12,24,12,8">
-                    <!-- 主标语胶囊：高对比主题色标签「永久免费」+ 清晰正文「谢谢支持 :)」 -->
-                    <Border x:Name="SloganPill" HorizontalAlignment="Center"
-                            CornerRadius="20" Padding="6,6,18,6" BorderThickness="1"
-                            Background="{StaticResource LauncherPageSurface}"
-                            BorderBrush="{StaticResource LauncherPageAccentBorder}">
-                        <StackPanel Orientation="Horizontal" Spacing="13" VerticalAlignment="Center">
-                            <Border x:Name="FreeBadge" CornerRadius="14" Padding="14,5"
-                                    Background="{StaticResource LauncherPageAccent}"
-                                    VerticalAlignment="Center">
-                                <TextBlock x:Name="FreeBadgeText" Text="永久免费"
-                                           FontSize="15" FontWeight="Bold" CharacterSpacing="100"
-                                           Foreground="{StaticResource LauncherPageOnAccent}"
-                                           VerticalAlignment="Center"/>
-                            </Border>
-                            <TextBlock x:Name="ThanksText" Text="谢谢支持 :)"
-                                       FontSize="16" FontWeight="SemiBold" CharacterSpacing="50"
-                                       Foreground="{StaticResource LauncherPageInk}"
-                                       VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- 版权声明：对称渐隐细线 + 清晰易读的版权文字 -->
-                    <StackPanel Orientation="Horizontal" Spacing="10"
+                    <StackPanel Orientation="Horizontal" Spacing="12"
                                 HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <Border x:Name="CopyrightLeftRule" Width="28" Height="1" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="CopyrightText" FontSize="12" CharacterSpacing="40"
-                                   Foreground="{StaticResource LauncherPageMutedInk}"
+                        <TextBlock x:Name="FreeText" Text="永久免费"
+                                   FontSize="20" FontWeight="Bold" CharacterSpacing="100"
+                                   Foreground="{StaticResource LauncherPageAccent}"
                                    VerticalAlignment="Center"/>
-                        <Border x:Name="CopyrightRightRule" Width="28" Height="1" VerticalAlignment="Center"/>
+                        <Border x:Name="SloganDivider" Width="1.5" Height="15" CornerRadius="1"
+                                Background="{StaticResource LauncherPageMutedInk}" Opacity="0.38"
+                                VerticalAlignment="Center"/>
+                        <TextBlock x:Name="ThanksText" Text="谢谢支持 :)"
+                                   FontSize="20" FontWeight="SemiBold" CharacterSpacing="50"
+                                   Foreground="{StaticResource LauncherPageInk}"
+                                   VerticalAlignment="Center"/>
                     </StackPanel>
+
+                    <TextBlock x:Name="CopyrightText" FontSize="11.5" CharacterSpacing="60"
+                               Foreground="{StaticResource LauncherPageMutedInk}" Opacity="0.75"
+                               HorizontalAlignment="Center"/>
                 </StackPanel>
             </StackPanel>
         </ScrollViewer>

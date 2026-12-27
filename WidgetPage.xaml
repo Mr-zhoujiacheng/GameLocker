@@ -27,6 +27,107 @@
             </Setter>
         </Style>
 
+        <!-- 分类栏左右 LT / RT 键帽按钮 -->
+        <Style x:Key="CategoryTriggerButtonStyle" TargetType="Button">
+            <Setter Property="Height" Value="26"/>
+            <Setter Property="MinWidth" Value="30"/>
+            <Setter Property="Padding" Value="7,0"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="FontSize" Value="10.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageKeycap}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="IsTabStop" Value="False"/>
+            <Setter Property="AllowFocusOnInteraction" Value="False"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="KeycapRoot"
+                                Height="{TemplateBinding Height}"
+                                MinWidth="{TemplateBinding MinWidth}"
+                                Padding="{TemplateBinding Padding}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal"/>
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="KeycapRoot.BorderBrush" Value="{StaticResource LauncherPageAccentBorder}"/>
+                                            <Setter Target="KeycapHover.Opacity" Value="0.16"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="KeycapRoot.BorderBrush" Value="{StaticResource LauncherPageAccent}"/>
+                                            <Setter Target="KeycapHover.Opacity" Value="0.28"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <Grid>
+                                <Border x:Name="KeycapHover" Margin="-7,0"
+                                        CornerRadius="{TemplateBinding CornerRadius}"
+                                        Background="{StaticResource LauncherPageAccent}" Opacity="0" IsHitTestVisible="False"/>
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Grid>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 分类标签按钮 -->
+        <Style x:Key="CategoryTabButtonStyle" TargetType="Button">
+            <Setter Property="Height" Value="26"/>
+            <Setter Property="Padding" Value="11,0"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="IsTabStop" Value="False"/>
+            <Setter Property="AllowFocusOnInteraction" Value="False"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="TabRoot"
+                                Height="{TemplateBinding Height}"
+                                Padding="{TemplateBinding Padding}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal"/>
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="TabHover.Opacity" Value="0.12"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="TabHover.Opacity" Value="0.22"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <Grid>
+                                <Border x:Name="TabHover" Margin="-11,0"
+                                        CornerRadius="{TemplateBinding CornerRadius}"
+                                        Background="{StaticResource LauncherPageAccent}" Opacity="0" IsHitTestVisible="False"/>
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Grid>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- 底部焦点栏右侧操作按钮 -->
         <Style x:Key="SpotlightActionButtonStyle" TargetType="Button">
             <Setter Property="Height" Value="34"/>
@@ -79,12 +180,13 @@
     <Grid Background="{StaticResource LauncherPageBackground}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- 顶栏：与设置页统一视觉语言（返回按钮 + 标题/英文副标 + 手柄提示） -->
-        <Grid Grid.Row="0" Padding="18,14,20,10" Background="{StaticResource LauncherGalleryHeader}">
+        <!-- 顶栏：返回按钮 + 标题/英文副标 + 含 LT/RT 切分类的手柄提示 -->
+        <Grid Grid.Row="0" Padding="18,14,20,8" Background="{StaticResource LauncherGalleryHeader}">
             <ctl:PageHeaderPanel>
                 <Grid ColumnSpacing="10">
                     <Grid.ColumnDefinitions>
@@ -109,20 +211,38 @@
                                    TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
                 </Grid>
-                <ctl:GamepadHintBar x:Name="HeaderHints" CompactHeader="True" Hints="DPAD:选择|A:添加|B:返回"/>
+                <ctl:GamepadHintBar x:Name="HeaderHints" CompactHeader="True" Hints="LT/RT:切换分类|DPAD:选择|A:添加|B:返回"/>
             </ctl:PageHeaderPanel>
         </Grid>
 
-        <!-- 组件画廊：真实 2×2 / 2×1 磁贴比例自由拼接，无多余外框与文字干扰 -->
-        <ScrollViewer x:Name="FormScroll" Grid.Row="1" Padding="16,4,16,6"
+        <!-- 分类标签栏：左右 LT / RT 键帽提示 + 分段分类标签，支持手柄 LT/RT 与触控点击切换 -->
+        <Border x:Name="CategoryBar" Grid.Row="1" HorizontalAlignment="Center"
+                Margin="16,0,16,6" Padding="4,3" CornerRadius="10" BorderThickness="1"
+                Background="{StaticResource LauncherPageSurface}"
+                BorderBrush="{StaticResource LauncherPageBorder}">
+            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <Button x:Name="PrevCategoryButton" Content="LT"
+                        Style="{StaticResource CategoryTriggerButtonStyle}"
+                        Click="OnPrevCategoryClick"
+                        AutomationProperties.Name="上一个分类" AutomationProperties.AcceleratorKey="LT"/>
+                <StackPanel x:Name="CategoryTabsHost" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center"/>
+                <Button x:Name="NextCategoryButton" Content="RT"
+                        Style="{StaticResource CategoryTriggerButtonStyle}"
+                        Click="OnNextCategoryClick"
+                        AutomationProperties.Name="下一个分类" AutomationProperties.AcceleratorKey="RT"/>
+            </StackPanel>
+        </Border>
+
+        <!-- 纯净组件画廊：1:1 真实 2×2 / 2×1 磁贴比例自由拼贴，无重复标题与文字角标 -->
+        <ScrollViewer x:Name="FormScroll" Grid.Row="2" Padding="16,4,16,6"
                       HorizontalContentAlignment="Left"
                       VerticalScrollMode="Auto" VerticalScrollBarVisibility="Hidden"
                       HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
             <Canvas x:Name="FormPanel"/>
         </ScrollViewer>
 
-        <!-- 底部聚焦说明栏：仅展示当前聚焦/选中组件的图标、规格、状态与完整说明 -->
-        <Border x:Name="InfoDock" Grid.Row="2" Margin="16,6,16,14" Padding="14,11"
+        <!-- 底部聚焦说明栏：仅展示当前聚焦组件的图标、名称、规格与说明；已添加状态只保留在组件角标符号，不重复出现 -->
+        <Border x:Name="InfoDock" Grid.Row="3" Margin="16,6,16,14" Padding="14,11"
                 CornerRadius="12" BorderThickness="1"
                 Background="{StaticResource LauncherPageCard}"
                 BorderBrush="{StaticResource LauncherPageBorder}">
@@ -158,9 +278,12 @@
                                        Foreground="{StaticResource LauncherPageMutedInk}"
                                        VerticalAlignment="Center"/>
                         </Border>
-                        <Border x:Name="InfoStatusBadge" CornerRadius="5" Padding="6,1"
-                                BorderThickness="1" VerticalAlignment="Center" Visibility="Collapsed">
-                            <TextBlock x:Name="InfoStatusText" FontSize="10" FontWeight="SemiBold"
+                        <Border x:Name="InfoMultiBadge" CornerRadius="5" Padding="6,1"
+                                Background="{StaticResource LauncherPageAccentTint}"
+                                BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1"
+                                VerticalAlignment="Center" Visibility="Collapsed">
+                            <TextBlock Text="可多个" FontSize="10" FontWeight="SemiBold"
+                                       Foreground="{StaticResource LauncherPageAccent}"
                                        VerticalAlignment="Center"/>
                         </Border>
                     </StackPanel>
@@ -176,7 +299,7 @@
                         Foreground="{StaticResource LauncherPageOnAccent}"
                         Click="OnInfoAddClick">
                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                        <FontIcon x:Name="InfoAddIcon" Glyph="&#xE710;" FontSize="11.5" VerticalAlignment="Center"/>
+                        <FontIcon Glyph="&#xE710;" FontSize="11.5" VerticalAlignment="Center"/>
                         <TextBlock x:Name="InfoAddLabel" Text="添加" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Button>

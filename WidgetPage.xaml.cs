@@ -16,15 +16,27 @@ using Windows.UI;
 namespace GameLocker;
 
 /// <summary>
-/// 小组件画廊页：以真实 2×2 / 2×1 主页磁贴比例展示可添加的小组件，去除了每张卡片上堆砌的说明文字；
-/// 底部固定聚焦说明栏仅展示当前聚焦/选中组件的图标、规格、状态与完整说明。
-/// 手柄：方向=二维空间移动焦点，A/X=添加，B/View=返回。
+/// 小组件画廊页：以真实 2×2 / 2×1 主页磁贴比例展示可添加的小组件，支持顶部分类标签与 LT/RT 快速切换；
+/// 已添加组件仅在磁贴右上角以「✓」符号标识（无重复文字），底部聚焦说明栏仅展示当前聚焦组件的完整说明。
+/// 手柄：LT/RT=切换分类，方向=二维空间移动焦点，A/X=添加，B/View=返回。
 /// 鼠标：悬停聚焦查看说明，点击添加；触屏：首次轻点聚焦看说明，再次轻点或点「添加」按钮完成添加。
 /// </summary>
 public sealed partial class WidgetPage : Page
 {
+    private enum WidgetCategory
+    {
+        All,
+        Gaming,
+        Performance,
+        Media,
+        Tools
+    }
+
+    private sealed record CategoryTab(WidgetCategory Category, string Label, Button Button);
+
     private sealed record WidgetMeta(
         WidgetKind Kind,
+        WidgetCategory Category,
         string Tag,
         string Title,
         string Glyph,
@@ -39,9 +51,8 @@ public sealed partial class WidgetPage : Page
         public required Button Button { get; init; }
         public required Grid TileShell { get; init; }
         public required ContentPresenter PreviewHost { get; init; }
-        public required TextBlock Caption { get; init; }
-        public required Border CornerBadge { get; init; }
-        public required TextBlock CornerBadgeText { get; init; }
+        public required Border AddedBadge { get; init; }
+        public required FontIcon AddedBadgeIcon { get; init; }
         public bool IsAdded { get; set; }
         public int GridCol { get; set; }
         public int GridRow { get; set; }
@@ -49,75 +60,84 @@ public sealed partial class WidgetPage : Page
     }
 
     /// <summary>
-    /// 精选排布顺序：在 2/3/4 列 Bento 网格及底栏 11 项筛选下均能紧密拼合，避免空洞。
+    /// 精选排布顺序与分类归属：在「全部」及各分类下均能自然拼合 2×2 / 2×1 Bento 网格。
     /// </summary>
     private static readonly WidgetMeta[] Catalog =
     [
-        new(WidgetKind.Music, "music", "音乐控制器", "\uE8D6",
+        new(WidgetKind.Music, WidgetCategory.Media, "music", "音乐控制器", "\uE8D6",
             "实时显示专辑封面与曲目，控制播放暂停与切歌，在主页按 A 快速播放/暂停",
             TileSize.Large),
-        new(WidgetKind.Weather, "weather", "天气", "\uE706",
+        new(WidgetKind.Weather, WidgetCategory.Media, "weather", "天气", "\uE706",
             "显示当地实时天气、温度与风力，点按或按 A 刷新最新天气预报",
             TileSize.Wide),
-        new(WidgetKind.System, "system", "系统", "\uE770",
+        new(WidgetKind.System, WidgetCategory.Performance, "system", "系统", "\uE770",
             "快捷调节音量亮度、Wi-Fi、蓝牙与电源计划，右摇杆左右切换项目",
             TileSize.Wide),
 
-        new(WidgetKind.Performance, "performance", "性能控制", "\uE945",
+        new(WidgetKind.Performance, WidgetCategory.Performance, "performance", "性能控制", "\uE945",
             "按设备硬件型号实时调节 TDP 功耗、帧率上限、睿频与性能调度档位",
             TileSize.Large),
-        new(WidgetKind.Monitor, "monitor", "性能监控", "\uE7F4",
+        new(WidgetKind.Monitor, WidgetCategory.Performance, "monitor", "性能监控", "\uE7F4",
             "一键开启置顶性能监控条，实时查看帧率、整机功耗、温度与内存占用",
             TileSize.Wide),
-        new(WidgetKind.DownloadMode, "downloadmode", "下载模式", "\uE896",
+        new(WidgetKind.DownloadMode, WidgetCategory.Performance, "downloadmode", "下载模式", "\uE896",
             "定时熄屏并静音挂机下载，仅留极简进度与时钟显示，省电不打扰",
             TileSize.Wide),
 
-        new(WidgetKind.Trainer, "trainer", "修改器", "\uE90F",
+        new(WidgetKind.Trainer, WidgetCategory.Gaming, "trainer", "修改器", "\uE90F",
             "自动识别当前运行中的游戏，一键下载并启动对应风灵月影修改器",
             TileSize.Wide),
-        new(WidgetKind.Backup, "backup", "游戏存档", "\uE74E",
+        new(WidgetKind.Backup, WidgetCategory.Gaming, "backup", "游戏存档", "\uE74E",
             "一键备份当前游戏的本地与云端存档，按 Y 键随时快速同步与恢复",
             TileSize.Wide),
-        new(WidgetKind.OptiScaler, "optiscaler", "OptiScaler", "\uE8C8",
+        new(WidgetKind.OptiScaler, WidgetCategory.Gaming, "optiscaler", "OptiScaler", "\uE8C8",
             "自动检测正在运行的游戏适配情况，一键注入或还原超分与帧生成",
             TileSize.Wide),
-        new(WidgetKind.LosslessScaling, "lossless", "小黄鸭", "\uE768",
+        new(WidgetKind.LosslessScaling, WidgetCategory.Gaming, "lossless", "小黄鸭", "\uE768",
             "一键启动小黄鸭（Lossless Scaling）并自动触发当前游戏窗口补帧",
             TileSize.Wide),
 
-        new(WidgetKind.Photos, "photo", "图片组", "\uE91B",
+        new(WidgetKind.Photos, WidgetCategory.Media, "photo", "图片组", "\uE91B",
             "在主页轮播本地文件夹中的照片，按 R3 选择目录并支持自定义切换速度",
             TileSize.Large),
-        new(WidgetKind.Wallpaper, "wallpaper", "壁纸", "\uE91B",
+        new(WidgetKind.Wallpaper, WidgetCategory.Media, "wallpaper", "壁纸", "\uE91B",
             "自动轮播精选高清壁纸，在主页按 A 可直接设为桌面或锁屏壁纸",
             TileSize.Large),
 
-        new(WidgetKind.Mapping, "mapping", "磁贴映射", "\uE765",
+        new(WidgetKind.Mapping, WidgetCategory.Tools, "mapping", "磁贴映射", "\uE765",
             "将常用组合键绑定为磁贴快捷宏，点按即刻触发，支持添加多个独立磁贴",
             TileSize.Wide, AllowMultiple: true),
-        new(WidgetKind.GamepadMap, "gamepadmap", "手柄映射", "\uE7FC",
+        new(WidgetKind.GamepadMap, WidgetCategory.Gaming, "gamepadmap", "手柄映射", "\uE7FC",
             "将手柄按键映射为键盘鼠标操作，按 A 一键启停，支持添加多套方案",
             TileSize.Wide, AllowMultiple: true),
 
-        new(WidgetKind.Foreground, "foreground", "前台应用", "\uE7C4",
+        new(WidgetKind.Foreground, WidgetCategory.Performance, "foreground", "前台应用", "\uE7C4",
             "实时监测当前前台窗口与进程，支持一键冻结挂起或强制结束进程",
             TileSize.Wide),
-        new(WidgetKind.ScreenTranslate, "screentranslate", "屏幕翻译", "\uE8C1",
+        new(WidgetKind.ScreenTranslate, WidgetCategory.Gaming, "screentranslate", "屏幕翻译", "\uE8C1",
             "实时识别并翻译当前游戏窗口文字，在画面上方悬浮显示译文字幕",
             TileSize.Wide),
-        new(WidgetKind.Clash, "clash", "Clash", "\uE774",
+        new(WidgetKind.Clash, WidgetCategory.Tools, "clash", "Clash", "\uE774",
             "快速开关系统代理并查看连接状态，按 Y 键一键测速选择最佳节点",
             TileSize.Wide),
-        new(WidgetKind.FileTransfer, "filetransfer", "文件传输", "\uE8B7",
+        new(WidgetKind.FileTransfer, WidgetCategory.Tools, "filetransfer", "文件传输", "\uE8B7",
             "局域网跨设备扫码高速互传文件，掌机、手机与电脑传档一步到位",
             TileSize.Wide),
-        new(WidgetKind.Keyboard, "keyboard", "屏幕键盘", "\uE765",
+        new(WidgetKind.Keyboard, WidgetCategory.Tools, "keyboard", "屏幕键盘", "\uE765",
             "贴边弹出竖向触控软键盘，不切出当前窗口即可直接输入文字",
             TileSize.Wide),
-        new(WidgetKind.RecycleBin, "recyclebin", "回收站", "\uE74D",
+        new(WidgetKind.RecycleBin, WidgetCategory.Tools, "recyclebin", "回收站", "\uE74D",
             "按 A 快速打开系统回收站查看文件，按 Y 一键清空释放磁盘空间",
             TileSize.Wide),
+    ];
+
+    private static readonly (WidgetCategory Category, string Label)[] CategorySpecs =
+    [
+        (WidgetCategory.All, "全部"),
+        (WidgetCategory.Gaming, "游戏"),
+        (WidgetCategory.Performance, "性能"),
+        (WidgetCategory.Media, "影音"),
+        (WidgetCategory.Tools, "工具"),
     ];
 
     /// <summary>支持放进底栏的组件；从开始图标进入添加页时，其余组件隐藏。</summary>
@@ -132,8 +152,11 @@ public sealed partial class WidgetPage : Page
     public static bool PendingDockAdd;
     private readonly bool _dockAdd;
     private readonly List<WidgetEntry> _entries = [];
+    private readonly List<WidgetEntry> _visibleEntries = [];
+    private readonly List<CategoryTab> _categoryTabs = [];
+    private int _categoryIndex;
     private int _formIndex;
-    private int _lastInfoIndex = -1;
+    private WidgetEntry? _lastInfoEntry;
     private double _navAnchorRow;
 
     private SelectionGlow? _glow;
@@ -141,13 +164,12 @@ public sealed partial class WidgetPage : Page
     private TileStyle.WeatherTileRefs? _weatherPreviewRefs;
     private TileStyle.PerformanceTileRefs? _perfPreviewRefs;
 
-    // 真实磁贴标准预览比例（Wide 200×88 ≈ 2.27:1，Large 200×208 ≈ 1:1，确保 2 个 Wide + 标题 + 间距 == 1 个 Large）
+    // 纯粹真实磁贴标准比例：Wide 200×94，Large 200×200（94*2 + 12 = 200 完美正方形）
     private const double CanonicalW = 200;
-    private const double CanonicalWideH = 88;
-    private const double CaptionH = 22;
+    private const double CanonicalWideH = 94;
     private const double CardGap = 12;
     private const double EdgePad = 12;
-    private const double CanonicalLargeH = CanonicalWideH * 2 + CaptionH + CardGap;
+    private const double CanonicalLargeH = CanonicalWideH * 2 + CardGap;
 
     // 各组件预览用稳定 LaunchItem（按真实默认尺寸渲染，与主页完全一致）
     private static readonly LaunchItem MusicPreviewItem = new()
@@ -164,7 +186,7 @@ public sealed partial class WidgetPage : Page
     };
     private static readonly LaunchItem MappingPreviewItem = new()
     {
-        Name = "Win + D", Target = "widget:mapping", Kind = LaunchKind.Widget, WidgetKind = WidgetKind.Mapping, Size = TileSize.Wide
+        Name = "磁贴映射", Target = "widget:mapping", Kind = LaunchKind.Widget, WidgetKind = WidgetKind.Mapping, Size = TileSize.Wide
     };
     private static readonly LaunchItem TrainerPreviewItem = new()
     {
@@ -256,10 +278,12 @@ public sealed partial class WidgetPage : Page
         {
             WidgetTitle.Text = "底栏小组件";
             WidgetSubtitle.Text = "DOCK WIDGETS";
-            HeaderHints.Hints = "DPAD:选择|A:加到底栏|B:返回";
+            HeaderHints.Hints = "LT/RT:切换分类|DPAD:选择|A:加到底栏|B:返回";
+            InfoAddLabel.Text = "加到底栏";
         }
 
         BuildEntries();
+        BuildCategoryTabs();
 
         FormScroll.SizeChanged += (_, _) =>
         {
@@ -271,7 +295,7 @@ public sealed partial class WidgetPage : Page
             ApplyThemeVisuals(SettingsService.Current.TileTheme);
             LayoutCards();
             AnimateTitle();
-            if (_entries.Count > 0)
+            if (_visibleEntries.Count > 0)
             {
                 UpdateCursor(_formIndex);
                 DispatcherQueue.TryEnqueue(() => _glow?.Refresh());
@@ -301,23 +325,26 @@ public sealed partial class WidgetPage : Page
                 Child = previewHost
             };
 
-            var cornerText = new TextBlock
+            // 已添加符号角标：纯「✓」图标，不带任何重复文字
+            var addedIcon = new FontIcon
             {
-                FontSize = 9.5,
-                FontWeight = FontWeights.SemiBold,
+                Glyph = "\uE73E",
+                FontSize = 11,
+                HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            var cornerBadge = new Border
+            var addedBadge = new Border
             {
+                Width = 22,
+                Height = 22,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Top,
                 Margin = new Thickness(0, 7, 7, 0),
-                Padding = new Thickness(6, 1.5, 6, 2),
-                CornerRadius = new CornerRadius(6),
+                CornerRadius = new CornerRadius(11),
                 BorderThickness = new Thickness(1),
                 Visibility = Visibility.Collapsed,
                 IsHitTestVisible = false,
-                Child = cornerText
+                Child = addedIcon
             };
 
             var tileShell = new Grid
@@ -326,39 +353,14 @@ public sealed partial class WidgetPage : Page
                 VerticalAlignment = VerticalAlignment.Stretch
             };
             tileShell.Children.Add(viewbox);
-            tileShell.Children.Add(cornerBadge);
-
-            var caption = new TextBlock
-            {
-                Text = meta.Title,
-                FontSize = 12,
-                FontWeight = FontWeights.Normal,
-                Foreground = LauncherPageTheme.MutedInk,
-                Opacity = 0.84,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                Margin = new Thickness(4, 5, 4, 0),
-                IsHitTestVisible = false
-            };
-
-            var cell = new Grid();
-            cell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            cell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(CaptionH) });
-            Grid.SetRow(tileShell, 0);
-            Grid.SetRow(caption, 1);
-            cell.Children.Add(tileShell);
-            cell.Children.Add(caption);
+            tileShell.Children.Add(addedBadge);
 
             var button = new Button
             {
                 Tag = meta.Tag,
                 Style = style,
-                Content = cell
+                Content = tileShell
             };
-            var entryIndex = _entries.Count;
-            button.Click += OnWidgetClick;
-            button.PointerEntered += (_, e) => OnWidgetPointerEntered(entryIndex, e);
 
             var frame = new Grid
             {
@@ -368,47 +370,146 @@ public sealed partial class WidgetPage : Page
             frame.Children.Add(button);
             FormPanel.Children.Add(frame);
 
-            _entries.Add(new WidgetEntry
+            var entry = new WidgetEntry
             {
                 Meta = meta,
                 Frame = frame,
                 Button = button,
                 TileShell = tileShell,
                 PreviewHost = previewHost,
-                Caption = caption,
-                CornerBadge = cornerBadge,
-                CornerBadgeText = cornerText
-            });
+                AddedBadge = addedBadge,
+                AddedBadgeIcon = addedIcon
+            };
+            button.Click += (_, _) => OnWidgetClick(entry);
+            button.PointerEntered += (_, e) => OnWidgetPointerEntered(entry, e);
+
+            _entries.Add(entry);
         }
     }
 
-    /// <summary>同步页面与底部聚焦栏的主题圆角与字体。</summary>
+    private void BuildCategoryTabs()
+    {
+        var tabStyle = (Style)Resources["CategoryTabButtonStyle"];
+        CategoryTabsHost.Children.Clear();
+        _categoryTabs.Clear();
+
+        foreach (var (category, label) in CategorySpecs)
+        {
+            if (category != WidgetCategory.All && !_entries.Any(e => e.Meta.Category == category))
+                continue;
+
+            var idx = _categoryTabs.Count;
+            var btn = new Button
+            {
+                Content = label,
+                Style = tabStyle
+            };
+            btn.Click += (_, _) => SelectCategory(idx, animateInfo: true, playSound: true);
+            CategoryTabsHost.Children.Add(btn);
+            _categoryTabs.Add(new CategoryTab(category, label, btn));
+        }
+    }
+
+    private void SelectCategory(int index, bool animateInfo, bool playSound = false)
+    {
+        if (_categoryTabs.Count == 0) return;
+        var target = (index % _categoryTabs.Count + _categoryTabs.Count) % _categoryTabs.Count;
+        var changed = target != _categoryIndex || _visibleEntries.Count == 0;
+        _categoryIndex = target;
+
+        if (playSound && changed && SettingsService.Current.UiSoundEnabled)
+            UiSound.Play(UiSoundKind.Move);
+
+        var activeCategory = _categoryTabs[_categoryIndex].Category;
+        _visibleEntries.Clear();
+        foreach (var entry in _entries)
+        {
+            var show = activeCategory == WidgetCategory.All || entry.Meta.Category == activeCategory;
+            entry.Frame.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (show) _visibleEntries.Add(entry);
+        }
+
+        UpdateCategoryTabStyles();
+        FormScroll.ChangeView(null, 0, null, disableAnimation: true);
+        LayoutCards();
+
+        _formIndex = 0;
+        _navAnchorRow = 0;
+        if (_visibleEntries.Count > 0)
+        {
+            FocusForm(0, animateInfo: animateInfo);
+            DispatcherQueue.TryEnqueue(() => _glow?.Refresh());
+        }
+        else
+        {
+            _glow?.Hide();
+        }
+    }
+
+    private void SwitchCategory(int delta, bool playSound) => SelectCategory(_categoryIndex + delta, animateInfo: true, playSound: playSound);
+
+    private void UpdateCategoryTabStyles()
+    {
+        var transparent = new SolidColorBrush(Colors.Transparent);
+        for (var i = 0; i < _categoryTabs.Count; i++)
+        {
+            var active = i == _categoryIndex;
+            var btn = _categoryTabs[i].Button;
+            btn.Background = active ? LauncherPageTheme.AccentTint : transparent;
+            btn.BorderBrush = active ? LauncherPageTheme.AccentBorder : transparent;
+            btn.BorderThickness = new Thickness(1);
+            btn.Foreground = active ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
+            btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+        }
+    }
+
+    private void OnPrevCategoryClick(object sender, RoutedEventArgs e) => SwitchCategory(-1, playSound: true);
+    private void OnNextCategoryClick(object sender, RoutedEventArgs e) => SwitchCategory(1, playSound: true);
+
+    /// <summary>同步页面、分类栏与底部聚焦栏的主题圆角。</summary>
     internal void ApplyThemeVisuals(TileTheme theme)
     {
         var radius = GameThemeVisuals.PanelCornerRadius(theme, 8);
-        var smallRadius = GameThemeVisuals.PanelCornerRadius(theme, 5);
+        var smallRadius = GameThemeVisuals.PanelCornerRadius(theme, 6);
+        var barRadius = GameThemeVisuals.PanelCornerRadius(theme, 10);
         var backRadius = GameThemeVisuals.PanelCornerRadius(theme, 11);
+        var badgeRadius = theme is TileTheme.PixelArcade or TileTheme.RetroCrt or TileTheme.Cyberpunk
+            ? 0.0
+            : theme is TileTheme.MechaWorkshop or TileTheme.NightVoyage
+                ? 3.0
+                : 11.0;
 
         if (BackButton is not null)
             BackButton.CornerRadius = new CornerRadius(backRadius);
+        if (CategoryBar is not null)
+            CategoryBar.CornerRadius = new CornerRadius(barRadius);
+        if (PrevCategoryButton is not null)
+            PrevCategoryButton.CornerRadius = new CornerRadius(smallRadius);
+        if (NextCategoryButton is not null)
+            NextCategoryButton.CornerRadius = new CornerRadius(smallRadius);
+        foreach (var tab in _categoryTabs)
+            tab.Button.CornerRadius = new CornerRadius(smallRadius);
+
         if (InfoIconBox is not null)
             InfoIconBox.CornerRadius = new CornerRadius(Math.Min(radius + 1, 10));
         if (InfoAddButton is not null)
             InfoAddButton.CornerRadius = new CornerRadius(radius);
         if (InfoSizeBadge is not null)
             InfoSizeBadge.CornerRadius = new CornerRadius(smallRadius);
-        if (InfoStatusBadge is not null)
-            InfoStatusBadge.CornerRadius = new CornerRadius(smallRadius);
+        if (InfoMultiBadge is not null)
+            InfoMultiBadge.CornerRadius = new CornerRadius(smallRadius);
 
         foreach (var entry in _entries)
-            entry.CornerBadge.CornerRadius = new CornerRadius(smallRadius);
+            entry.AddedBadge.CornerRadius = new CornerRadius(badgeRadius);
+
+        UpdateCategoryTabStyles();
     }
 
-    // ---- Bento 二维紧密网格排布（2×2 大组件与 2×1 长组件严丝合缝）----
+    // ---- Bento 二维紧密网格排布（2×2 大组件与 2×1 长组件 1:1 严丝合缝）----
 
     private void LayoutCards()
     {
-        if (FormPanel is null || FormScroll is null || _entries.Count == 0) return;
+        if (FormPanel is null || FormScroll is null || _visibleEntries.Count == 0) return;
         var avail = FormScroll.ViewportWidth;
         if (avail <= 0) return;
 
@@ -418,18 +519,16 @@ public sealed partial class WidgetPage : Page
             : Math.Clamp((int)((avail + CardGap) / (184 + CardGap)), 2, 4);
 
         var colW = Math.Clamp((avail - (cols - 1) * CardGap) / cols, 152, 218);
-        var wideTileH = Math.Round(colW * (CanonicalWideH / CanonicalW));
-        var wideItemH = wideTileH + CaptionH;
-        var largeItemH = wideItemH * 2 + CardGap;
+        var wideH = Math.Round((colW - CardGap) / 2.0);
+        var largeH = wideH * 2 + CardGap;
 
         var totalW = cols * colW + (cols - 1) * CardGap;
         var offsetX = Math.Max(0, (avail - totalW) / 2);
 
-        // 2D 占位网格：1 行 = 1 个 Wide 高度，Large 占连续 2 行
         var occupied = new List<bool[]>();
         double bottom = 0;
 
-        foreach (var entry in _entries)
+        foreach (var entry in _visibleEntries)
         {
             var span = entry.RowSpan;
             var placedRow = 0;
@@ -457,8 +556,8 @@ public sealed partial class WidgetPage : Page
             entry.GridRow = placedRow;
 
             var x = offsetX + placedCol * (colW + CardGap);
-            var y = EdgePad + placedRow * (wideItemH + CardGap);
-            var h = span == 2 ? largeItemH : wideItemH;
+            var y = EdgePad + placedRow * (wideH + CardGap);
+            var h = span == 2 ? largeH : wideH;
 
             entry.Frame.Width = colW;
             entry.Frame.Height = h;
@@ -490,11 +589,9 @@ public sealed partial class WidgetPage : Page
         SystemMediaService.StateChanged += OnMediaChanged;
         WeatherService.EnsureFresh();
 
-        _formIndex = 0;
-        _lastInfoIndex = -1;
-        _navAnchorRow = 0;
-        if (_entries.Count > 0)
-            FocusForm(0, animateInfo: false);
+        _lastInfoEntry = null;
+        _categoryIndex = 0;
+        SelectCategory(0, animateInfo: false);
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -658,7 +755,7 @@ public sealed partial class WidgetPage : Page
         }
     }
 
-    /// <summary>标准小组件（回收站/文件传输/屏幕键盘）在无颜色模式下也保持左图标+右名称的横排组件质感。</summary>
+    /// <summary>标准小组件（回收站/文件传输/屏幕键盘）在画廊内统一呈现左图标+右名称的清晰横排组件样式。</summary>
     private static Border BuildStandardWidePreview(LaunchItem item, double w, double h)
     {
         var tile = TileStyle.BuildStandardTile(
@@ -705,7 +802,7 @@ public sealed partial class WidgetPage : Page
     private static void FillMusicPreview(TileStyle.MusicTileRefs refs)
     {
         var hasTrack = !string.IsNullOrWhiteSpace(SystemMediaService.Title);
-        refs.Title.Text = hasTrack ? SystemMediaService.Title : "正在播放 · 音乐控制";
+        refs.Title.Text = hasTrack ? SystemMediaService.Title : "音乐控制器";
         refs.PlayGlyph.Glyph = SystemMediaService.IsPlaying ? "\uE769" : "\uE768";
         refs.CoverBox.Visibility = Visibility.Visible;
 
@@ -742,7 +839,7 @@ public sealed partial class WidgetPage : Page
         };
     }
 
-    /// <summary>图片组小组件矢量风景微缩画面：避免空白灰底，直观呈现相册轮播质感。</summary>
+    /// <summary>图片组小组件矢量风景微缩画面。</summary>
     private static void AttachPhotoGalleryMiniature(Border tile)
     {
         if (tile.Child is not Grid host) return;
@@ -761,33 +858,31 @@ public sealed partial class WidgetPage : Page
         };
 
         var canvas = new Canvas { Width = CanonicalW, Height = CanonicalLargeH, IsHitTestVisible = false };
-        // 暖阳微光
         var sunHalo = new Ellipse
         {
-            Width = 68, Height = 68,
+            Width = 66, Height = 66,
             Fill = new SolidColorBrush(Color.FromArgb(0x36, 0xFF, 0xD5, 0x99))
         };
         Canvas.SetLeft(sunHalo, 114);
-        Canvas.SetTop(sunHalo, 26);
+        Canvas.SetTop(sunHalo, 24);
         canvas.Children.Add(sunHalo);
 
         var sun = new Ellipse
         {
-            Width = 30, Height = 30,
+            Width = 28, Height = 28,
             Fill = new SolidColorBrush(Color.FromArgb(0xEC, 0xFF, 0xE1, 0xA8))
         };
         Canvas.SetLeft(sun, 133);
-        Canvas.SetTop(sun, 45);
+        Canvas.SetTop(sun, 43);
         canvas.Children.Add(sun);
 
-        // 远山与近峰剪影
         canvas.Children.Add(new Polygon
         {
             Fill = new SolidColorBrush(Color.FromArgb(0xCC, 0x33, 0x22, 0x45)),
             Points = new PointCollection
             {
-                new Point(0, 152), new Point(56, 98), new Point(112, 136),
-                new Point(158, 108), new Point(CanonicalW, 146),
+                new Point(0, 146), new Point(56, 94), new Point(112, 132),
+                new Point(158, 104), new Point(CanonicalW, 140),
                 new Point(CanonicalW, CanonicalLargeH), new Point(0, CanonicalLargeH)
             }
         });
@@ -796,15 +891,14 @@ public sealed partial class WidgetPage : Page
             Fill = new SolidColorBrush(Color.FromArgb(0xF0, 0x1C, 0x15, 0x29)),
             Points = new PointCollection
             {
-                new Point(0, 174), new Point(74, 126), new Point(136, 166),
-                new Point(CanonicalW, 136), new Point(CanonicalW, CanonicalLargeH),
+                new Point(0, 168), new Point(74, 122), new Point(136, 160),
+                new Point(CanonicalW, 132), new Point(CanonicalW, CanonicalLargeH),
                 new Point(0, CanonicalLargeH)
             }
         });
 
         scene.Children.Add(canvas);
 
-        // 底部毛玻璃标签
         var pill = new Border
         {
             HorizontalAlignment = HorizontalAlignment.Left,
@@ -822,7 +916,7 @@ public sealed partial class WidgetPage : Page
                 Children =
                 {
                     new FontIcon { Glyph = "\uE91B", FontSize = 11.5, Foreground = new SolidColorBrush(Colors.White), VerticalAlignment = VerticalAlignment.Center },
-                    new TextBlock { Text = "相册轮播", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Colors.White), VerticalAlignment = VerticalAlignment.Center }
+                    new TextBlock { Text = "图片组", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Colors.White), VerticalAlignment = VerticalAlignment.Center }
                 }
             }
         };
@@ -831,7 +925,7 @@ public sealed partial class WidgetPage : Page
         host.Children.Insert(0, scene);
     }
 
-    /// <summary>壁纸小组件极光山峦微缩画面：呈现精选壁纸与底部半透明信息条质感。</summary>
+    /// <summary>壁纸小组件极光山峦微缩画面。</summary>
     private static void AttachWallpaperMiniature(Border tile)
     {
         if (tile.Child is not Grid host) return;
@@ -850,11 +944,9 @@ public sealed partial class WidgetPage : Page
         };
 
         var canvas = new Canvas { Width = CanonicalW, Height = CanonicalLargeH, IsHitTestVisible = false };
-
-        // 极光柔带
         var aurora = new Ellipse
         {
-            Width = 170, Height = 56,
+            Width = 170, Height = 54,
             Fill = new LinearGradientBrush
             {
                 StartPoint = new Point(0, 0),
@@ -869,11 +961,10 @@ public sealed partial class WidgetPage : Page
             RenderTransform = new RotateTransform { Angle = -14 }
         };
         Canvas.SetLeft(aurora, 16);
-        Canvas.SetTop(aurora, 34);
+        Canvas.SetTop(aurora, 32);
         canvas.Children.Add(aurora);
 
-        // 星点
-        foreach (var (sx, sy, sz) in new[] { (34.0, 26.0, 3.0), (88.0, 18.0, 2.5), (154.0, 30.0, 3.5), (126.0, 52.0, 2.0), (54.0, 58.0, 2.0) })
+        foreach (var (sx, sy, sz) in new[] { (34.0, 24.0, 3.0), (88.0, 16.0, 2.5), (154.0, 28.0, 3.5), (126.0, 50.0, 2.0), (54.0, 56.0, 2.0) })
         {
             var star = new Ellipse { Width = sz, Height = sz, Fill = new SolidColorBrush(Color.FromArgb(0xCC, 0xE6, 0xFA, 0xFF)) };
             Canvas.SetLeft(star, sx);
@@ -881,14 +972,13 @@ public sealed partial class WidgetPage : Page
             canvas.Children.Add(star);
         }
 
-        // 雪峰剪影
         canvas.Children.Add(new Polygon
         {
             Fill = new SolidColorBrush(Color.FromArgb(0xD8, 0x0E, 0x26, 0x38)),
             Points = new PointCollection
             {
-                new Point(0, 148), new Point(44, 102), new Point(92, 134),
-                new Point(146, 92), new Point(CanonicalW, 142),
+                new Point(0, 142), new Point(44, 98), new Point(92, 130),
+                new Point(146, 88), new Point(CanonicalW, 136),
                 new Point(CanonicalW, CanonicalLargeH), new Point(0, CanonicalLargeH)
             }
         });
@@ -897,15 +987,14 @@ public sealed partial class WidgetPage : Page
             Fill = new SolidColorBrush(Color.FromArgb(0xF0, 0x08, 0x16, 0x22)),
             Points = new PointCollection
             {
-                new Point(0, 170), new Point(68, 128), new Point(128, 160),
-                new Point(CanonicalW, 124), new Point(CanonicalW, CanonicalLargeH),
+                new Point(0, 164), new Point(68, 124), new Point(128, 154),
+                new Point(CanonicalW, 120), new Point(CanonicalW, CanonicalLargeH),
                 new Point(0, CanonicalLargeH)
             }
         });
 
         scene.Children.Add(canvas);
 
-        // 底部半透明信息条（呼应主页壁纸磁贴的 InfoBar）
         var bar = new Border
         {
             VerticalAlignment = VerticalAlignment.Bottom,
@@ -916,7 +1005,7 @@ public sealed partial class WidgetPage : Page
                 Spacing = 1,
                 Children =
                 {
-                    new TextBlock { Text = "精选壁纸", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Colors.White) },
+                    new TextBlock { Text = "壁纸", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Colors.White) },
                     new TextBlock { Text = "桌面 / 锁屏自动轮播", FontSize = 10, Foreground = new SolidColorBrush(Color.FromArgb(0xBF, 255, 255, 255)) }
                 }
             }
@@ -931,8 +1020,10 @@ public sealed partial class WidgetPage : Page
         var items = ConfigService.Load();
         var light = LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
         var badgeBg = new SolidColorBrush(light
-            ? Color.FromArgb(0xE8, 0xFF, 0xFF, 0xFF)
-            : Color.FromArgb(0xCC, 0x10, 0x14, 0x1C));
+            ? Color.FromArgb(0xEC, 0xFF, 0xFF, 0xFF)
+            : Color.FromArgb(0xD6, 0x10, 0x16, 0x1C));
+        var sc = LauncherPageTheme.Success.Color;
+        var badgeBorder = new SolidColorBrush(Color.FromArgb(0x96, sc.R, sc.G, sc.B));
 
         foreach (var entry in _entries)
         {
@@ -941,26 +1032,14 @@ public sealed partial class WidgetPage : Page
 
             if (added)
             {
-                entry.CornerBadgeText.Text = "✓ 已添加";
-                entry.CornerBadgeText.Foreground = LauncherPageTheme.Success;
-                entry.CornerBadge.Background = badgeBg;
-                entry.CornerBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x88,
-                    LauncherPageTheme.Success.Color.R,
-                    LauncherPageTheme.Success.Color.G,
-                    LauncherPageTheme.Success.Color.B));
-                entry.CornerBadge.Visibility = Visibility.Visible;
-            }
-            else if (entry.Meta.AllowMultiple)
-            {
-                entry.CornerBadgeText.Text = "可多个";
-                entry.CornerBadgeText.Foreground = LauncherPageTheme.Accent;
-                entry.CornerBadge.Background = badgeBg;
-                entry.CornerBadge.BorderBrush = LauncherPageTheme.AccentBorder;
-                entry.CornerBadge.Visibility = Visibility.Visible;
+                entry.AddedBadgeIcon.Foreground = LauncherPageTheme.Success;
+                entry.AddedBadge.Background = badgeBg;
+                entry.AddedBadge.BorderBrush = badgeBorder;
+                entry.AddedBadge.Visibility = Visibility.Visible;
             }
             else
             {
-                entry.CornerBadge.Visibility = Visibility.Collapsed;
+                entry.AddedBadge.Visibility = Visibility.Collapsed;
             }
         }
     }
@@ -977,15 +1056,15 @@ public sealed partial class WidgetPage : Page
             if (_musicPreviewRefs is not null) FillMusicPreview(_musicPreviewRefs);
         });
 
-    // ---- 聚焦说明栏更新 ----
+    // ---- 底部聚焦说明栏（零重复：仅展示当前聚焦组件的详情）----
 
-    private void UpdateInfoDock(int index, bool animate)
+    private void UpdateInfoDock(int visibleIndex, bool animate)
     {
-        if (index < 0 || index >= _entries.Count) return;
-        var entry = _entries[index];
+        if (visibleIndex < 0 || visibleIndex >= _visibleEntries.Count) return;
+        var entry = _visibleEntries[visibleIndex];
         var meta = entry.Meta;
-        var changed = index != _lastInfoIndex;
-        _lastInfoIndex = index;
+        var changed = !ReferenceEquals(entry, _lastInfoEntry);
+        _lastInfoEntry = entry;
 
         InfoIcon.Glyph = meta.Glyph;
         InfoTitle.Text = meta.Title;
@@ -993,55 +1072,17 @@ public sealed partial class WidgetPage : Page
 
         if (_dockAdd)
         {
-            InfoSizeText.Text = "底栏组件";
+            InfoSizeBadge.Visibility = Visibility.Collapsed;
         }
         else
         {
-            InfoSizeText.Text = meta.PreviewSize == TileSize.Large ? "2×2 大磁贴" : "2×1 长磁贴";
+            InfoSizeText.Text = meta.PreviewSize == TileSize.Large ? "2×2" : "2×1";
+            InfoSizeBadge.Visibility = Visibility.Visible;
         }
 
-        if (entry.IsAdded)
-        {
-            InfoStatusText.Text = "已添加";
-            InfoStatusText.Foreground = LauncherPageTheme.Success;
-            var sc = LauncherPageTheme.Success.Color;
-            InfoStatusBadge.Background = new SolidColorBrush(Color.FromArgb(0x22, sc.R, sc.G, sc.B));
-            InfoStatusBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, sc.R, sc.G, sc.B));
-            InfoStatusBadge.Visibility = Visibility.Visible;
-
-            InfoAddIcon.Glyph = "\uE73E";
-            InfoAddLabel.Text = "已添加";
-            InfoAddButton.Background = LauncherPageTheme.Surface;
-            InfoAddButton.BorderBrush = LauncherPageTheme.Border;
-            InfoAddButton.BorderThickness = new Thickness(1);
-            InfoAddButton.Foreground = LauncherPageTheme.MutedInk;
-        }
-        else if (meta.AllowMultiple)
-        {
-            InfoStatusText.Text = "可多个";
-            InfoStatusText.Foreground = LauncherPageTheme.Accent;
-            InfoStatusBadge.Background = LauncherPageTheme.AccentTint;
-            InfoStatusBadge.BorderBrush = LauncherPageTheme.AccentBorder;
-            InfoStatusBadge.Visibility = Visibility.Visible;
-
-            InfoAddIcon.Glyph = "\uE710";
-            InfoAddLabel.Text = _dockAdd ? "加到底栏" : "添加";
-            InfoAddButton.Background = LauncherPageTheme.Accent;
-            InfoAddButton.BorderBrush = new SolidColorBrush(Colors.Transparent);
-            InfoAddButton.BorderThickness = new Thickness(0);
-            InfoAddButton.Foreground = LauncherPageTheme.OnAccent;
-        }
-        else
-        {
-            InfoStatusBadge.Visibility = Visibility.Collapsed;
-
-            InfoAddIcon.Glyph = "\uE710";
-            InfoAddLabel.Text = _dockAdd ? "加到底栏" : "添加";
-            InfoAddButton.Background = LauncherPageTheme.Accent;
-            InfoAddButton.BorderBrush = new SolidColorBrush(Colors.Transparent);
-            InfoAddButton.BorderThickness = new Thickness(0);
-            InfoAddButton.Foreground = LauncherPageTheme.OnAccent;
-        }
+        // 「可多个」只在底部栏展示一次；「已添加」已用磁贴右上角 ✓ 符号标识，底部不再重复显示
+        InfoMultiBadge.Visibility = meta.AllowMultiple ? Visibility.Visible : Visibility.Collapsed;
+        InfoAddButton.Visibility = entry.IsAdded ? Visibility.Collapsed : Visibility.Visible;
 
         if (animate && changed)
             AnimateInfoSwap();
@@ -1077,15 +1118,28 @@ public sealed partial class WidgetPage : Page
         sb.Begin();
     }
 
-    // ---- 手柄二维空间导航 ----
+    // ---- 手柄：LT/RT 切换分类 + 二维空间方向导航 ----
 
     public void HandleGamepad(GamepadButtons b)
     {
-        if (_entries.Count == 0)
+        if (b.HasFlag(GamepadButtons.B) || b.HasFlag(GamepadButtons.View))
         {
-            if (b.HasFlag(GamepadButtons.B) || b.HasFlag(GamepadButtons.View)) ReturnBack();
+            ReturnBack();
             return;
         }
+
+        if (b.HasFlag(GamepadButtons.LeftTrigger))
+        {
+            SwitchCategory(-1, playSound: false);
+            return;
+        }
+        if (b.HasFlag(GamepadButtons.RightTrigger))
+        {
+            SwitchCategory(1, playSound: false);
+            return;
+        }
+
+        if (_visibleEntries.Count == 0) return;
 
         if (b.HasFlag(GamepadButtons.DPadUp)) MoveRow(-1);
         else if (b.HasFlag(GamepadButtons.DPadDown)) MoveRow(1);
@@ -1093,19 +1147,18 @@ public sealed partial class WidgetPage : Page
         else if (b.HasFlag(GamepadButtons.DPadRight)) MoveCol(1);
 
         if (b.HasFlag(GamepadButtons.A) || b.HasFlag(GamepadButtons.X)) ActivateCurrent();
-        else if (b.HasFlag(GamepadButtons.B) || b.HasFlag(GamepadButtons.View)) ReturnBack();
     }
 
     private void MoveRow(int delta)
     {
-        var cur = _entries[_formIndex];
+        var cur = _visibleEntries[_formIndex];
         var bestIdx = -1;
         var bestScore = double.MaxValue;
 
-        for (var i = 0; i < _entries.Count; i++)
+        for (var i = 0; i < _visibleEntries.Count; i++)
         {
             if (i == _formIndex) continue;
-            var cand = _entries[i];
+            var cand = _visibleEntries[i];
             int rowDist;
             if (delta > 0)
             {
@@ -1120,7 +1173,6 @@ public sealed partial class WidgetPage : Page
                 rowDist = cur.GridRow - candEnd;
             }
 
-            // 优先同列紧邻项，其次最近列
             var colDist = Math.Abs(cand.GridCol - cur.GridCol);
             var score = colDist * 100.0 + rowDist;
             if (score < bestScore)
@@ -1133,14 +1185,14 @@ public sealed partial class WidgetPage : Page
         if (bestIdx >= 0)
         {
             _formIndex = bestIdx;
-            _navAnchorRow = _entries[bestIdx].GridRow + (_entries[bestIdx].RowSpan - 1) * 0.5;
+            _navAnchorRow = _visibleEntries[bestIdx].GridRow + (_visibleEntries[bestIdx].RowSpan - 1) * 0.5;
             FocusForm(bestIdx);
         }
     }
 
     private void MoveCol(int delta)
     {
-        var cur = _entries[_formIndex];
+        var cur = _visibleEntries[_formIndex];
         var targetCol = cur.GridCol + delta;
         var curStart = cur.GridRow;
         var curEnd = cur.GridRow + cur.RowSpan;
@@ -1148,10 +1200,10 @@ public sealed partial class WidgetPage : Page
         var bestIdx = -1;
         var bestScore = double.MaxValue;
 
-        for (var i = 0; i < _entries.Count; i++)
+        for (var i = 0; i < _visibleEntries.Count; i++)
         {
             if (i == _formIndex) continue;
-            var cand = _entries[i];
+            var cand = _visibleEntries[i];
             if (cand.GridCol != targetCol) continue;
 
             var candStart = cand.GridRow;
@@ -1171,44 +1223,38 @@ public sealed partial class WidgetPage : Page
         if (bestIdx >= 0)
         {
             _formIndex = bestIdx;
-            // 若是从单行落到大组件，保留锚点行；否则更新锚点行
-            if (_entries[bestIdx].RowSpan == 1)
-                _navAnchorRow = _entries[bestIdx].GridRow;
+            if (_visibleEntries[bestIdx].RowSpan == 1)
+                _navAnchorRow = _visibleEntries[bestIdx].GridRow;
             FocusForm(bestIdx);
         }
     }
 
-    private void FocusForm(int i, bool animateInfo = true, bool takeKeyboardFocus = true, bool scrollIntoView = true)
+    private void FocusForm(int visibleIndex, bool animateInfo = true, bool takeKeyboardFocus = true, bool scrollIntoView = true)
     {
-        if (i < 0 || i >= _entries.Count) return;
-        var entry = _entries[i];
+        if (visibleIndex < 0 || visibleIndex >= _visibleEntries.Count) return;
+        var entry = _visibleEntries[visibleIndex];
         FocusRing.HideCurrent(XamlRoot);
-        UpdateCursor(i);
-        UpdateInfoDock(i, animate: animateInfo);
+        UpdateCursor(visibleIndex);
+        UpdateInfoDock(visibleIndex, animate: animateInfo);
         if (takeKeyboardFocus)
             entry.Button.Focus(FocusState.Keyboard);
         if (scrollIntoView)
             EnsureVisible(entry.Frame);
     }
 
-    /// <summary>高亮当前聚焦的真实小组件：外框光晕贴合磁贴本体、轻微上浮、标题点亮。</summary>
     private void UpdateCursor(int activeIndex)
     {
-        for (var i = 0; i < _entries.Count; i++)
+        for (var i = 0; i < _visibleEntries.Count; i++)
         {
-            var entry = _entries[i];
+            var entry = _visibleEntries[i];
             var on = i == activeIndex;
             Canvas.SetZIndex(entry.Frame, on ? 2 : 0);
             AnimateLift(entry.Frame, on ? -3 : 0, refreshGlow: on);
-
-            entry.Caption.Foreground = on ? LauncherPageTheme.Ink : LauncherPageTheme.MutedInk;
-            entry.Caption.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
-            entry.Caption.Opacity = on ? 1.0 : 0.80;
-            entry.TileShell.Opacity = !on && entry.IsAdded ? 0.72 : 1.0;
+            entry.TileShell.Opacity = !on && entry.IsAdded ? 0.76 : 1.0;
         }
 
-        if (activeIndex >= 0 && activeIndex < _entries.Count)
-            _glow?.Show(_entries[activeIndex].TileShell, TileStyle.Radius);
+        if (activeIndex >= 0 && activeIndex < _visibleEntries.Count)
+            _glow?.Show(_visibleEntries[activeIndex].TileShell, TileStyle.Radius);
         else
             _glow?.Hide();
     }
@@ -1298,27 +1344,26 @@ public sealed partial class WidgetPage : Page
         else App.Main?.ShowMainPage();
     }
 
-    private void OnWidgetPointerEntered(int index, PointerRoutedEventArgs e)
+    private void OnWidgetPointerEntered(WidgetEntry entry, PointerRoutedEventArgs e)
     {
-        // 鼠标悬停即时切换聚焦并展示该组件说明；触屏走点按选中再点按添加
         if (e.Pointer.PointerDeviceType != PointerDeviceType.Mouse) return;
-        if (index < 0 || index >= _entries.Count || index == _formIndex) return;
-        _formIndex = index;
-        _navAnchorRow = _entries[index].GridRow + (_entries[index].RowSpan - 1) * 0.5;
-        FocusForm(index, animateInfo: true, takeKeyboardFocus: false, scrollIntoView: false);
+        var idx = _visibleEntries.IndexOf(entry);
+        if (idx < 0 || idx == _formIndex) return;
+        _formIndex = idx;
+        _navAnchorRow = entry.GridRow + (entry.RowSpan - 1) * 0.5;
+        FocusForm(idx, animateInfo: true, takeKeyboardFocus: false, scrollIntoView: false);
     }
 
-    private void OnWidgetClick(object sender, RoutedEventArgs e)
+    private void OnWidgetClick(WidgetEntry entry)
     {
-        if (sender is not Button b) return;
-        var idx = _entries.FindIndex(entry => ReferenceEquals(entry.Button, b));
+        var idx = _visibleEntries.IndexOf(entry);
         if (idx < 0) return;
 
-        // 触屏首次轻点只聚焦并显示该组件说明，再次轻点才执行添加
+        // 触屏首次轻点聚焦并展示底部说明，再次轻点才添加
         if (idx != _formIndex)
         {
             _formIndex = idx;
-            _navAnchorRow = _entries[idx].GridRow + (_entries[idx].RowSpan - 1) * 0.5;
+            _navAnchorRow = entry.GridRow + (entry.RowSpan - 1) * 0.5;
             FocusForm(idx);
             return;
         }
@@ -1330,13 +1375,13 @@ public sealed partial class WidgetPage : Page
 
     private void ActivateCurrent()
     {
-        if (_formIndex < 0 || _formIndex >= _entries.Count) return;
-        var entry = _entries[_formIndex];
+        if (_formIndex < 0 || _formIndex >= _visibleEntries.Count) return;
+        var entry = _visibleEntries[_formIndex];
         AnimatePress(entry.Frame);
         AddWidget(entry.Meta.Kind);
     }
 
-    // ---- 添加小组件逻辑（与原有主页/底栏/抽屉行为完全一致）----
+    // ---- 添加小组件逻辑 ----
 
     private static void ShowStatusFeedback(string message)
         => FloatingToastService.Show(message, warning: true);

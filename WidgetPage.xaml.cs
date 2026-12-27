@@ -894,13 +894,30 @@ public sealed partial class WidgetPage : Page
         };
     }
 
+    private static Grid? FindHostGrid(DependencyObject? node, UIElement target)
+    {
+        if (node is null) return null;
+        if (node is Grid g && g.Children.Contains(target)) return g;
+        if (node is Border b) return FindHostGrid(b.Child, target);
+        if (node is Panel p)
+        {
+            foreach (var child in p.Children)
+            {
+                var found = FindHostGrid(child, target);
+                if (found is not null) return found;
+            }
+        }
+        return null;
+    }
+
     /// <summary>
-    /// 图片组内嵌微缩卡片：挂在 refs.Placeholder.Parent（主题装甲板之上）避免被底板遮挡，
+    /// 图片组内嵌微缩卡片：通过 FindHostGrid 从顶向下定位主题装甲板内部的真正内容 Grid（不依赖 Loaded 前为空的 Parent），
     /// 并采用与音乐控制器统一的内嵌圆角画框比例，不溢出任何主题的斜切角。
     /// </summary>
     private static void AttachPhotoGalleryMiniature(TileStyle.PhotoTileRefs refs, Border tile)
     {
-        if (refs.Placeholder.Parent is not Grid host) return;
+        var host = FindHostGrid(tile.Child, refs.Placeholder);
+        if (host is null) return;
         refs.Placeholder.Visibility = Visibility.Collapsed;
 
         var darkInk = tile.RequestedTheme == ElementTheme.Light;
@@ -1017,11 +1034,12 @@ public sealed partial class WidgetPage : Page
     }
 
     /// <summary>
-    /// 壁纸内嵌微缩卡片：挂在 refs.Placeholder.Parent 之上，以精致圆角极光壁纸画框呈现，不溢出斜切角。
+    /// 壁纸内嵌微缩卡片：通过 FindHostGrid 定位内容 Grid，以精致圆角极光壁纸画框呈现，不溢出斜切角。
     /// </summary>
     private static void AttachWallpaperMiniature(TileStyle.WallpaperTileRefs refs, Border tile)
     {
-        if (refs.Placeholder.Parent is not Grid host) return;
+        var host = FindHostGrid(tile.Child, refs.Placeholder);
+        if (host is null) return;
         refs.Placeholder.Visibility = Visibility.Collapsed;
 
         var darkInk = tile.RequestedTheme == ElementTheme.Light;

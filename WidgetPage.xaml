@@ -184,8 +184,8 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- 顶栏：留出充足横向呼吸空间，去掉冗余的 LT/RT 文字提示（下方分类条已带 LT/RT 键帽） -->
-        <Grid Grid.Row="0" Padding="18,14,20,10" Background="{StaticResource LauncherGalleryHeader}">
+        <!-- 顶栏：透明背景与下方分类条完全融为一体，不再出现上暗下亮色差 -->
+        <Grid Grid.Row="0" Padding="18,14,20,10" Background="Transparent">
             <ctl:PageHeaderPanel>
                 <Grid ColumnSpacing="10">
                     <Grid.ColumnDefinitions>
@@ -248,8 +248,8 @@
             <Canvas x:Name="FormPanel"/>
         </ScrollViewer>
 
-        <!-- 底部聚焦说明栏：仅展示当前聚焦组件的图标、名称、规格与说明；已添加状态只保留在组件角标符号，不重复出现 -->
-        <Border x:Name="InfoDock" Grid.Row="3" Margin="16,6,16,14" Padding="14,11"
+        <!-- 底部聚焦说明栏：固定 82px 高度，说明文本 1~2 行切换时绝不引发上方画廊晃动 -->
+        <Border x:Name="InfoDock" Grid.Row="3" Height="82" Margin="16,6,16,14" Padding="14,10"
                 CornerRadius="12" BorderThickness="1"
                 Background="{StaticResource LauncherPageCard}"
                 BorderBrush="{StaticResource LauncherPageBorder}">
@@ -273,7 +273,7 @@
                     <StackPanel.RenderTransform>
                         <CompositeTransform/>
                     </StackPanel.RenderTransform>
-                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                    <StackPanel Height="22" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
                         <TextBlock x:Name="InfoTitle" FontSize="15" FontWeight="SemiBold"
                                    Foreground="{StaticResource LauncherPageInk}"
                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
@@ -294,7 +294,7 @@
                                        VerticalAlignment="Center"/>
                         </Border>
                     </StackPanel>
-                    <TextBlock x:Name="InfoDesc" FontSize="12" LineHeight="17"
+                    <TextBlock x:Name="InfoDesc" Height="34" FontSize="12" LineHeight="17"
                                Foreground="{StaticResource LauncherPageMutedInk}"
                                TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>

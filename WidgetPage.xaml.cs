@@ -32,7 +32,7 @@ public sealed partial class WidgetPage : Page
         Tools
     }
 
-    private sealed record CategoryTab(WidgetCategory Category, string Label, Button Button);
+    private sealed record CategoryTab(WidgetCategory Category, string Label, Button Button, TextBlock LabelText, Border Indicator);
 
     private sealed record WidgetMeta(
         WidgetKind Kind,
@@ -278,7 +278,7 @@ public sealed partial class WidgetPage : Page
         {
             WidgetTitle.Text = "底栏小组件";
             WidgetSubtitle.Text = "DOCK WIDGETS";
-            HeaderHints.Hints = "LT/RT:切换分类|DPAD:选择|A:加到底栏|B:返回";
+            HeaderHints.Hints = "DPAD:选择|A:加到底栏|B:返回";
             InfoAddLabel.Text = "加到底栏";
         }
 
@@ -339,7 +339,7 @@ public sealed partial class WidgetPage : Page
                 Height = 22,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, 7, 7, 0),
+                Margin = new Thickness(0, 10, 10, 0),
                 CornerRadius = new CornerRadius(11),
                 BorderThickness = new Thickness(1),
                 Visibility = Visibility.Collapsed,
@@ -399,14 +399,41 @@ public sealed partial class WidgetPage : Page
                 continue;
 
             var idx = _categoryTabs.Count;
+            var labelText = new TextBlock
+            {
+                Text = label,
+                FontSize = 13,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var indicator = new Border
+            {
+                Width = 20,
+                Height = 2.5,
+                CornerRadius = new CornerRadius(1.25),
+                Background = LauncherPageTheme.Accent,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 3, 0, 0),
+                Opacity = 0
+            };
+            var stack = new StackPanel
+            {
+                Spacing = 0,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            stack.Children.Add(labelText);
+            stack.Children.Add(indicator);
+
             var btn = new Button
             {
-                Content = label,
+                Content = stack,
                 Style = tabStyle
             };
             btn.Click += (_, _) => SelectCategory(idx, animateInfo: true, playSound: true);
             CategoryTabsHost.Children.Add(btn);
-            _categoryTabs.Add(new CategoryTab(category, label, btn));
+            _categoryTabs.Add(new CategoryTab(category, label, btn, labelText, indicator));
         }
     }
 
@@ -450,30 +477,28 @@ public sealed partial class WidgetPage : Page
 
     private void UpdateCategoryTabStyles()
     {
-        var transparent = new SolidColorBrush(Colors.Transparent);
         for (var i = 0; i < _categoryTabs.Count; i++)
         {
             var active = i == _categoryIndex;
-            var btn = _categoryTabs[i].Button;
-            btn.Background = active ? LauncherPageTheme.AccentTint : transparent;
-            btn.BorderBrush = active ? LauncherPageTheme.AccentBorder : transparent;
-            btn.BorderThickness = new Thickness(1);
-            btn.Foreground = active ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
-            btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+            var tab = _categoryTabs[i];
+            tab.LabelText.Foreground = active ? LauncherPageTheme.Ink : LauncherPageTheme.MutedInk;
+            tab.LabelText.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+            tab.LabelText.Opacity = active ? 1.0 : 0.72;
+            tab.Indicator.Opacity = active ? 1.0 : 0.0;
         }
     }
 
     private void OnPrevCategoryClick(object sender, RoutedEventArgs e) => SwitchCategory(-1, playSound: true);
     private void OnNextCategoryClick(object sender, RoutedEventArgs e) => SwitchCategory(1, playSound: true);
 
-    /// <summary>同步页面、分类栏与底部聚焦栏的主题圆角。</summary>
+    /// <summary>同步页面、分类条与底部聚焦栏的主题圆角。</summary>
     internal void ApplyThemeVisuals(TileTheme theme)
     {
         var radius = GameThemeVisuals.PanelCornerRadius(theme, 8);
-        var smallRadius = GameThemeVisuals.PanelCornerRadius(theme, 6);
-        var barRadius = GameThemeVisuals.PanelCornerRadius(theme, 10);
+        var smallRadius = GameThemeVisuals.PanelCornerRadius(theme, 5);
         var backRadius = GameThemeVisuals.PanelCornerRadius(theme, 11);
-        var badgeRadius = theme is TileTheme.PixelArcade or TileTheme.RetroCrt or TileTheme.Cyberpunk
+        var sharp = theme is TileTheme.PixelArcade or TileTheme.RetroCrt or TileTheme.Cyberpunk;
+        var badgeRadius = sharp
             ? 0.0
             : theme is TileTheme.MechaWorkshop or TileTheme.NightVoyage
                 ? 3.0
@@ -481,14 +506,12 @@ public sealed partial class WidgetPage : Page
 
         if (BackButton is not null)
             BackButton.CornerRadius = new CornerRadius(backRadius);
-        if (CategoryBar is not null)
-            CategoryBar.CornerRadius = new CornerRadius(barRadius);
         if (PrevCategoryButton is not null)
             PrevCategoryButton.CornerRadius = new CornerRadius(smallRadius);
         if (NextCategoryButton is not null)
             NextCategoryButton.CornerRadius = new CornerRadius(smallRadius);
         foreach (var tab in _categoryTabs)
-            tab.Button.CornerRadius = new CornerRadius(smallRadius);
+            tab.Indicator.CornerRadius = new CornerRadius(sharp ? 0 : 1.25);
 
         if (InfoIconBox is not null)
             InfoIconBox.CornerRadius = new CornerRadius(Math.Min(radius + 1, 10));
@@ -631,14 +654,14 @@ public sealed partial class WidgetPage : Page
             }
             case WidgetKind.Photos:
             {
-                var (tile, _) = TileStyle.BuildPhotoTile(PhotoPreviewItem, w, hLarge, null, "");
-                AttachPhotoGalleryMiniature(tile);
+                var (tile, refs) = TileStyle.BuildPhotoTile(PhotoPreviewItem, w, hLarge, null, "");
+                AttachPhotoGalleryMiniature(refs, tile);
                 return tile;
             }
             case WidgetKind.Wallpaper:
             {
-                var (tile, _) = TileStyle.BuildWallpaperTile(w, hLarge, null, "");
-                AttachWallpaperMiniature(tile);
+                var (tile, refs) = TileStyle.BuildWallpaperTile(w, hLarge, null, "");
+                AttachWallpaperMiniature(refs, tile);
                 return tile;
             }
             case WidgetKind.Performance:
@@ -695,6 +718,11 @@ public sealed partial class WidgetPage : Page
                     ForegroundPreviewItem, w, hWide, TileStyle.AccentFor(ForegroundPreviewItem),
                     TileStyle.IsNoColor(ForegroundPreviewItem));
                 TileStyle.FillForegroundTile(refs);
+                if (ForegroundWatcherService.Current is null)
+                {
+                    refs.Name.Text = "前台应用";
+                    refs.State.Text = "实时监测窗口";
+                }
                 return tile;
             }
             case WidgetKind.System:
@@ -755,14 +783,18 @@ public sealed partial class WidgetPage : Page
         }
     }
 
-    /// <summary>标准小组件（回收站/文件传输/屏幕键盘）在画廊内统一呈现左图标+右名称的清晰横排组件样式。</summary>
+    /// <summary>
+    /// 标准小组件（回收站/文件传输/屏幕键盘）在画廊内统一呈现左图标+右名称的清晰横排组件样式；
+    /// 递归定位主题装甲外壳（如 BladeTileFace/MechaTileFace）内部真正的内容 Grid。
+    /// </summary>
     private static Border BuildStandardWidePreview(LaunchItem item, double w, double h)
     {
         var tile = TileStyle.BuildStandardTile(
             item, null, w, h, TileStyle.AccentFor(item), TileStyle.IsNoColor(item));
-        if (tile.Child is Grid g && g.Children.Count == 1 && g.Children[0] is FontIcon icon)
+        var host = FindLoneFontIconHost(tile.Child, out var icon);
+        if (host is not null && icon is not null)
         {
-            g.Children.Remove(icon);
+            host.Children.Remove(icon);
             icon.FontSize = 30;
             icon.Margin = new Thickness(0);
             icon.VerticalAlignment = VerticalAlignment.Center;
@@ -793,9 +825,32 @@ public sealed partial class WidgetPage : Page
                 MaxWidth = w - 84,
                 IsHitTestVisible = false
             });
-            g.Children.Add(row);
+            host.Children.Add(row);
         }
         return tile;
+    }
+
+    private static Grid? FindLoneFontIconHost(DependencyObject? node, out FontIcon? loneIcon)
+    {
+        loneIcon = null;
+        if (node is null) return null;
+
+        if (node is Grid g && g.Children.Count == 1 && g.Children[0] is FontIcon fi)
+        {
+            loneIcon = fi;
+            return g;
+        }
+        if (node is Border b)
+            return FindLoneFontIconHost(b.Child, out loneIcon);
+        if (node is Panel p)
+        {
+            foreach (var child in p.Children)
+            {
+                var found = FindLoneFontIconHost(child, out loneIcon);
+                if (found is not null) return found;
+            }
+        }
+        return null;
     }
 
     /// <summary>填充音乐控制器预览：正在播放时显示真实封面与曲名，空闲时呈现精致唱片封套示意。</summary>
@@ -839,114 +894,164 @@ public sealed partial class WidgetPage : Page
         };
     }
 
-    /// <summary>图片组小组件矢量风景微缩画面。</summary>
-    private static void AttachPhotoGalleryMiniature(Border tile)
+    /// <summary>
+    /// 图片组内嵌微缩卡片：挂在 refs.Placeholder.Parent（主题装甲板之上）避免被底板遮挡，
+    /// 并采用与音乐控制器统一的内嵌圆角画框比例，不溢出任何主题的斜切角。
+    /// </summary>
+    private static void AttachPhotoGalleryMiniature(TileStyle.PhotoTileRefs refs, Border tile)
     {
-        if (tile.Child is not Grid host) return;
+        if (refs.Placeholder.Parent is not Grid host) return;
+        refs.Placeholder.Visibility = Visibility.Collapsed;
 
-        var scene = new Grid { IsHitTestVisible = false };
-        scene.Background = new LinearGradientBrush
+        var darkInk = tile.RequestedTheme == ElementTheme.Light;
+        var titleInk = darkInk ? LauncherPageTheme.Ink : new SolidColorBrush(Colors.White);
+        var subInk = darkInk ? LauncherPageTheme.MutedInk : new SolidColorBrush(Color.FromArgb(0xBF, 255, 255, 255));
+
+        var layout = new Grid { IsHitTestVisible = false };
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var title = new TextBlock
         {
-            StartPoint = new Point(0, 0),
-            EndPoint = new Point(0.2, 1),
-            GradientStops =
-            {
-                new GradientStop { Offset = 0.0, Color = Color.FromArgb(0xFF, 0x26, 0x1F, 0x3D) },
-                new GradientStop { Offset = 0.52, Color = Color.FromArgb(0xFF, 0x6B, 0x3A, 0x66) },
-                new GradientStop { Offset = 1.0, Color = Color.FromArgb(0xFF, 0xD4, 0x7A, 0x6A) }
-            }
+            Text = "图片组",
+            FontSize = 14,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = titleInk,
+            Opacity = 0.92,
+            Margin = new Thickness(12, 11, 12, 0),
+            HorizontalAlignment = HorizontalAlignment.Center
         };
+        Grid.SetRow(title, 0);
+        layout.Children.Add(title);
 
-        var canvas = new Canvas { Width = CanonicalW, Height = CanonicalLargeH, IsHitTestVisible = false };
-        var sunHalo = new Ellipse
+        // 中部叠放相片微缩卡（后方微倾相纸 + 前景落日山峦画框）
+        var cardCluster = new Grid
         {
-            Width = 66, Height = 66,
-            Fill = new SolidColorBrush(Color.FromArgb(0x36, 0xFF, 0xD5, 0x99))
+            Width = 114,
+            Height = 84,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
         };
-        Canvas.SetLeft(sunHalo, 114);
-        Canvas.SetTop(sunHalo, 24);
-        canvas.Children.Add(sunHalo);
-
-        var sun = new Ellipse
+        var backCard = new Border
         {
-            Width = 28, Height = 28,
-            Fill = new SolidColorBrush(Color.FromArgb(0xEC, 0xFF, 0xE1, 0xA8))
-        };
-        Canvas.SetLeft(sun, 133);
-        Canvas.SetTop(sun, 43);
-        canvas.Children.Add(sun);
-
-        canvas.Children.Add(new Polygon
-        {
-            Fill = new SolidColorBrush(Color.FromArgb(0xCC, 0x33, 0x22, 0x45)),
-            Points = new PointCollection
-            {
-                new Point(0, 146), new Point(56, 94), new Point(112, 132),
-                new Point(158, 104), new Point(CanonicalW, 140),
-                new Point(CanonicalW, CanonicalLargeH), new Point(0, CanonicalLargeH)
-            }
-        });
-        canvas.Children.Add(new Polygon
-        {
-            Fill = new SolidColorBrush(Color.FromArgb(0xF0, 0x1C, 0x15, 0x29)),
-            Points = new PointCollection
-            {
-                new Point(0, 168), new Point(74, 122), new Point(136, 160),
-                new Point(CanonicalW, 132), new Point(CanonicalW, CanonicalLargeH),
-                new Point(0, CanonicalLargeH)
-            }
-        });
-
-        scene.Children.Add(canvas);
-
-        var pill = new Border
-        {
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(12, 0, 0, 12),
-            Padding = new Thickness(9, 4, 9, 4),
-            CornerRadius = new CornerRadius(8),
-            Background = new SolidColorBrush(Color.FromArgb(0x88, 0x12, 0x10, 0x1C)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x44, 0xFF, 0xFF, 0xFF)),
+            Width = 104,
+            Height = 76,
+            CornerRadius = new CornerRadius(7),
+            Background = new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xD2, 0xA6)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF)),
             BorderThickness = new Thickness(1),
-            Child = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 6,
-                Children =
-                {
-                    new FontIcon { Glyph = "\uE91B", FontSize = 11.5, Foreground = new SolidColorBrush(Colors.White), VerticalAlignment = VerticalAlignment.Center },
-                    new TextBlock { Text = "图片组", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Colors.White), VerticalAlignment = VerticalAlignment.Center }
-                }
-            }
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = new RotateTransform { Angle = 6 }
         };
-        scene.Children.Add(pill);
+        cardCluster.Children.Add(backCard);
 
-        host.Children.Insert(0, scene);
+        const double pw = 108;
+        const double ph = 78;
+        var photoCanvas = new Canvas { Width = pw, Height = ph };
+        var sunHalo = new Ellipse { Width = 34, Height = 34, Fill = new SolidColorBrush(Color.FromArgb(0x42, 0xFF, 0xDF, 0xA0)) };
+        Canvas.SetLeft(sunHalo, 64);
+        Canvas.SetTop(sunHalo, 10);
+        photoCanvas.Children.Add(sunHalo);
+
+        var sun = new Ellipse { Width = 16, Height = 16, Fill = new SolidColorBrush(Color.FromArgb(0xF0, 0xFF, 0xE6, 0xB3)) };
+        Canvas.SetLeft(sun, 73);
+        Canvas.SetTop(sun, 19);
+        photoCanvas.Children.Add(sun);
+
+        photoCanvas.Children.Add(new Polygon
+        {
+            Fill = new SolidColorBrush(Color.FromArgb(0xD2, 0x3A, 0x24, 0x4E)),
+            Points = new PointCollection
+            {
+                new Point(0, 56), new Point(30, 34), new Point(60, 50),
+                new Point(86, 38), new Point(pw, 52), new Point(pw, ph), new Point(0, ph)
+            }
+        });
+        photoCanvas.Children.Add(new Polygon
+        {
+            Fill = new SolidColorBrush(Color.FromArgb(0xF2, 0x1F, 0x16, 0x2E)),
+            Points = new PointCollection
+            {
+                new Point(0, 66), new Point(42, 46), new Point(76, 62),
+                new Point(pw, 50), new Point(pw, ph), new Point(0, ph)
+            }
+        });
+
+        var frontCard = new Border
+        {
+            Width = pw,
+            Height = ph,
+            CornerRadius = new CornerRadius(7),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x78, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(1),
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(0.2, 1),
+                GradientStops =
+                {
+                    new GradientStop { Offset = 0.0, Color = Color.FromArgb(0xFF, 0x2B, 0x22, 0x46) },
+                    new GradientStop { Offset = 0.55, Color = Color.FromArgb(0xFF, 0x7A, 0x41, 0x6E) },
+                    new GradientStop { Offset = 1.0, Color = Color.FromArgb(0xFF, 0xE2, 0x85, 0x6E) }
+                }
+            },
+            Child = photoCanvas
+        };
+        cardCluster.Children.Add(frontCard);
+        Grid.SetRow(cardCluster, 1);
+        layout.Children.Add(cardCluster);
+
+        var sub = new TextBlock
+        {
+            Text = "本地相册轮播",
+            FontSize = 11.5,
+            Foreground = subInk,
+            Margin = new Thickness(12, 0, 12, 14),
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        Grid.SetRow(sub, 2);
+        layout.Children.Add(sub);
+
+        host.Children.Add(layout);
     }
 
-    /// <summary>壁纸小组件极光山峦微缩画面。</summary>
-    private static void AttachWallpaperMiniature(Border tile)
+    /// <summary>
+    /// 壁纸内嵌微缩卡片：挂在 refs.Placeholder.Parent 之上，以精致圆角极光壁纸画框呈现，不溢出斜切角。
+    /// </summary>
+    private static void AttachWallpaperMiniature(TileStyle.WallpaperTileRefs refs, Border tile)
     {
-        if (tile.Child is not Grid host) return;
+        if (refs.Placeholder.Parent is not Grid host) return;
+        refs.Placeholder.Visibility = Visibility.Collapsed;
 
-        var scene = new Grid { IsHitTestVisible = false };
-        scene.Background = new LinearGradientBrush
+        var darkInk = tile.RequestedTheme == ElementTheme.Light;
+        var titleInk = darkInk ? LauncherPageTheme.Ink : new SolidColorBrush(Colors.White);
+        var subInk = darkInk ? LauncherPageTheme.MutedInk : new SolidColorBrush(Color.FromArgb(0xBF, 255, 255, 255));
+
+        var layout = new Grid { IsHitTestVisible = false };
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var title = new TextBlock
         {
-            StartPoint = new Point(0, 0),
-            EndPoint = new Point(1, 1),
-            GradientStops =
-            {
-                new GradientStop { Offset = 0.0, Color = Color.FromArgb(0xFF, 0x0B, 0x19, 0x2E) },
-                new GradientStop { Offset = 0.52, Color = Color.FromArgb(0xFF, 0x12, 0x3B, 0x4E) },
-                new GradientStop { Offset = 1.0, Color = Color.FromArgb(0xFF, 0x1F, 0x6F, 0x6C) }
-            }
+            Text = "壁纸",
+            FontSize = 14,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = titleInk,
+            Opacity = 0.92,
+            Margin = new Thickness(12, 11, 12, 0),
+            HorizontalAlignment = HorizontalAlignment.Center
         };
+        Grid.SetRow(title, 0);
+        layout.Children.Add(title);
 
-        var canvas = new Canvas { Width = CanonicalW, Height = CanonicalLargeH, IsHitTestVisible = false };
+        const double ww = 122;
+        const double wh = 78;
+        var canvas = new Canvas { Width = ww, Height = wh };
         var aurora = new Ellipse
         {
-            Width = 170, Height = 54,
+            Width = 104, Height = 30,
             Fill = new LinearGradientBrush
             {
                 StartPoint = new Point(0, 0),
@@ -954,19 +1059,19 @@ public sealed partial class WidgetPage : Page
                 GradientStops =
                 {
                     new GradientStop { Offset = 0, Color = Color.FromArgb(0x00, 0x3E, 0xF2, 0xBC) },
-                    new GradientStop { Offset = 0.5, Color = Color.FromArgb(0x5A, 0x3E, 0xF2, 0xBC) },
+                    new GradientStop { Offset = 0.5, Color = Color.FromArgb(0x78, 0x3E, 0xF2, 0xBC) },
                     new GradientStop { Offset = 1, Color = Color.FromArgb(0x00, 0x6B, 0xC8, 0xFF) }
                 }
             },
-            RenderTransform = new RotateTransform { Angle = -14 }
+            RenderTransform = new RotateTransform { Angle = -12 }
         };
-        Canvas.SetLeft(aurora, 16);
-        Canvas.SetTop(aurora, 32);
+        Canvas.SetLeft(aurora, 10);
+        Canvas.SetTop(aurora, 14);
         canvas.Children.Add(aurora);
 
-        foreach (var (sx, sy, sz) in new[] { (34.0, 24.0, 3.0), (88.0, 16.0, 2.5), (154.0, 28.0, 3.5), (126.0, 50.0, 2.0), (54.0, 56.0, 2.0) })
+        foreach (var (sx, sy, sz) in new[] { (18.0, 12.0, 2.5), (56.0, 9.0, 2.0), (96.0, 14.0, 2.8), (78.0, 26.0, 2.0) })
         {
-            var star = new Ellipse { Width = sz, Height = sz, Fill = new SolidColorBrush(Color.FromArgb(0xCC, 0xE6, 0xFA, 0xFF)) };
+            var star = new Ellipse { Width = sz, Height = sz, Fill = new SolidColorBrush(Color.FromArgb(0xDD, 0xE8, 0xFA, 0xFF)) };
             Canvas.SetLeft(star, sx);
             Canvas.SetTop(star, sy);
             canvas.Children.Add(star);
@@ -974,45 +1079,60 @@ public sealed partial class WidgetPage : Page
 
         canvas.Children.Add(new Polygon
         {
-            Fill = new SolidColorBrush(Color.FromArgb(0xD8, 0x0E, 0x26, 0x38)),
+            Fill = new SolidColorBrush(Color.FromArgb(0xDC, 0x0F, 0x2B, 0x3D)),
             Points = new PointCollection
             {
-                new Point(0, 142), new Point(44, 98), new Point(92, 130),
-                new Point(146, 88), new Point(CanonicalW, 136),
-                new Point(CanonicalW, CanonicalLargeH), new Point(0, CanonicalLargeH)
+                new Point(0, 56), new Point(28, 36), new Point(58, 50),
+                new Point(90, 32), new Point(ww, 52), new Point(ww, wh), new Point(0, wh)
             }
         });
         canvas.Children.Add(new Polygon
         {
-            Fill = new SolidColorBrush(Color.FromArgb(0xF0, 0x08, 0x16, 0x22)),
+            Fill = new SolidColorBrush(Color.FromArgb(0xF2, 0x08, 0x16, 0x22)),
             Points = new PointCollection
             {
-                new Point(0, 164), new Point(68, 124), new Point(128, 154),
-                new Point(CanonicalW, 120), new Point(CanonicalW, CanonicalLargeH),
-                new Point(0, CanonicalLargeH)
+                new Point(0, 66), new Point(44, 48), new Point(82, 60),
+                new Point(ww, 46), new Point(ww, wh), new Point(0, wh)
             }
         });
 
-        scene.Children.Add(canvas);
-
-        var bar = new Border
+        var frameCard = new Border
         {
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Padding = new Thickness(12, 8, 12, 9),
-            Background = new SolidColorBrush(Color.FromArgb(0x94, 0x08, 0x10, 0x18)),
-            Child = new StackPanel
+            Width = ww,
+            Height = wh,
+            CornerRadius = new CornerRadius(7),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 0x6E, 0xF5, 0xD2)),
+            BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = new LinearGradientBrush
             {
-                Spacing = 1,
-                Children =
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(1, 1),
+                GradientStops =
                 {
-                    new TextBlock { Text = "壁纸", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Colors.White) },
-                    new TextBlock { Text = "桌面 / 锁屏自动轮播", FontSize = 10, Foreground = new SolidColorBrush(Color.FromArgb(0xBF, 255, 255, 255)) }
+                    new GradientStop { Offset = 0.0, Color = Color.FromArgb(0xFF, 0x0C, 0x1B, 0x30) },
+                    new GradientStop { Offset = 0.55, Color = Color.FromArgb(0xFF, 0x14, 0x41, 0x55) },
+                    new GradientStop { Offset = 1.0, Color = Color.FromArgb(0xFF, 0x22, 0x7A, 0x74) }
                 }
-            }
+            },
+            Child = canvas
         };
-        scene.Children.Add(bar);
+        Grid.SetRow(frameCard, 1);
+        layout.Children.Add(frameCard);
 
-        host.Children.Insert(0, scene);
+        var sub = new TextBlock
+        {
+            Text = "桌面 · 锁屏轮播",
+            FontSize = 11.5,
+            Foreground = subInk,
+            Margin = new Thickness(12, 0, 12, 14),
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        Grid.SetRow(sub, 2);
+        layout.Children.Add(sub);
+
+        host.Children.Add(layout);
     }
 
     private void RefreshAddedStates()

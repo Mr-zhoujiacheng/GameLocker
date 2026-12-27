@@ -1767,7 +1767,7 @@ public sealed partial class MainPage : Page
             TileScroll.Opacity = 1;
         }
 
-        TileHost.Height = Math.Max(0, TileTopInset * 2 + ((maxRow + 1) * (Unit + grid.Gap) - grid.Gap) * grid.Scale);
+        TileHost.Height = Math.Max(0, _tileTopInset * 2 + ((maxRow + 1) * (Unit + grid.Gap) - grid.Gap) * grid.Scale);
         PositionMascot();
 
         // 回收已移除小组件的轮播状态，避免后台继续扫描目录/补下载

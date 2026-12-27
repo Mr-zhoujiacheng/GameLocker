@@ -29,7 +29,7 @@ public static class TileStyle
         TileTheme.Cyberpunk => 2,
         TileTheme.PopComic => 4,
         TileTheme.RetroCrt => 0,
-        TileTheme.CrimsonObsidian => 4,
+        TileTheme.CrimsonObsidian => 6,
         TileTheme.AuroraEmerald => 9,
         _ => 6
     };
@@ -184,9 +184,9 @@ public static class TileStyle
         if (theme == TileTheme.CrimsonObsidian)
         {
             var backdrop = ParseTileColor(settings?.BackgroundColor) ?? ParseTileColor(LauncherAppearance.CrimsonObsidianBackground)!.Value;
-            return AngledFill(Mix(Mix(Color.FromArgb(0xE4, 48, 28, 40), backdrop, 0.14), accent, 0.18),
-                Mix(Color.FromArgb(0xEA, 24, 21, 31), backdrop, 0.14),
-                Mix(Color.FromArgb(0xF2, 13, 12, 18), backdrop, 0.14));
+            return AngledFill(Mix(Mix(Color.FromArgb(0xEC, 28, 23, 33), backdrop, 0.14), accent, 0.12),
+                Mix(Color.FromArgb(0xF0, 16, 14, 21), backdrop, 0.14),
+                Mix(Color.FromArgb(0xF5, 9, 9, 14), backdrop, 0.14));
         }
         if (theme == TileTheme.AuroraEmerald)
         {

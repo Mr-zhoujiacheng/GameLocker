@@ -11,6 +11,7 @@ public sealed partial class MainWindow
 {
     private bool _gameLibrarySideConflict;
     private bool _dismissingGameLibrary;
+    private bool _closingBigScreenGame;
     private int _edgeRequest;
     private int _parkedLibraryVersion;
     private GameLibraryPage? _pendingLibraryRelease;
@@ -21,7 +22,7 @@ public sealed partial class MainWindow
         var request = Interlocked.Increment(ref _edgeRequest);
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_exiting || request != Volatile.Read(ref _edgeRequest) || LibraryInputBlocked) return;
+            if (_exiting || request != Volatile.Read(ref _edgeRequest) || LibraryInputBlocked || _closingBigScreenGame) return;
             try
             {
                 if (page == SummonPage.Library)
@@ -369,7 +370,7 @@ public sealed partial class MainWindow
 
     internal void SummonGameLibrary()
     {
-        if (_exiting || (!SettingsService.Current.GameLibraryEnabled && !SettingsService.Current.XboxBigScreenMode && !IsInXboxBigScreen) || IsCapturingNow()) return;
+        if (_exiting || _closingBigScreenGame || (!SettingsService.Current.GameLibraryEnabled && !SettingsService.Current.XboxBigScreenMode && !IsInXboxBigScreen) || IsCapturingNow()) return;
         // 卡包已打开时优先允许收起；未打开时检查大屏主页是否因选中「全部游戏」禁止呼出。
         if ((!_shown || !_inGameLibrary) && BlockLibraryOnXboxHome()) return;
         // 跨通道 350ms 防抖：避免 HID / WMI / 键盘钩子同时到达时瞬间呼出又立刻收起
@@ -460,6 +461,50 @@ public sealed partial class MainWindow
         CloseLibraryPanel(animate: true);
         if (onlineAlive)
             SetForegroundWindow(returnToOnline);
+    }
+
+    /// <summary>
+    /// 全屏模式下从卡包点击「关闭游戏」时立刻开启退出遮罩并同步隐藏卡包（无滑出动画、不抢焦），
+    /// 彻底杜绝关闭期间或退出完成后卡包再次浮出又收起的闪烁问题。
+    /// </summary>
+    internal void BeginBigScreenGameClose(GameLibraryPage page, GameLibraryEntry game)
+    {
+        if (_exiting) return;
+        _closingBigScreenGame = true;
+        var home = _xboxHomeWindow is { IsClosed: false } w ? w : null;
+        home?.NotifyGameClosingFromLibrary(game.Id);
+        GameLaunchTransitionService.BeginClosing(game, home?.Hwnd ?? IntPtr.Zero);
+        if (ForegroundWatcherService.AutomaticPause?.GameId == game.Id)
+            ReleasePanelPause();
+        _onlineGameWindow = 0;
+        _onlineGamePid = 0;
+        _activateXboxHomeAfterHide = false;
+        if (_shown && IsCurrentPage(page))
+            CloseLibraryPanel(animate: false);
+        SyncXboxHomeGamepadRouting();
+    }
+
+    /// <summary>全屏模式下通过卡包关闭游戏结束后的统一收尾：在遮罩后方拉起全屏主页并平滑淡出遮罩。</summary>
+    internal void CompleteBigScreenGameClose(GameLibraryEntry game, bool stopped, string? errorMessage = null)
+    {
+        _closingBigScreenGame = false;
+        if (_exiting) return;
+        if (stopped)
+        {
+            var home = _xboxHomeWindow is { IsClosed: false } w ? w : null;
+            home?.NotifyGameClosedFromLibrary(game.Id);
+            home?.ActivateForeground();
+            GameLaunchTransitionService.CompleteClosing(home?.Hwnd ?? IntPtr.Zero);
+        }
+        else
+        {
+            GameLaunchTransitionService.DismissFast();
+            var message = string.IsNullOrWhiteSpace(errorMessage)
+                ? $"未能完全关闭 {game.DisplayName}，请检查游戏窗口。"
+                : $"关闭游戏失败：{errorMessage}";
+            FloatingToastService.Show(message, warning: true);
+        }
+        SyncXboxHomeGamepadRouting();
     }
 
     private bool LibraryInputBlocked => IsCapturingNow() || Root.Content is GameLibraryPage { HasOpenDialog: true };

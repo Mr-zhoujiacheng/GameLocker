@@ -31,7 +31,7 @@ public sealed partial class MainWindow
     internal bool IsXboxHomeSummonSource(nint source) =>
         _xboxHomeWindow is { IsClosed: false, IsHomePage: true } home
         && (source == home.Hwnd || (source != _hwnd && home.IsWindowForeground));
-    internal bool IsXboxHomeAcceptingGamepad => !_shown && _xboxHomeWindow is { IsClosed: false, IsWindowForeground: true };
+    internal bool IsXboxHomeAcceptingGamepad => !_shown && !_closingBigScreenGame && _xboxHomeWindow is { IsClosed: false, IsWindowForeground: true };
     internal string? XboxBigScreenError { get; private set; }
 
     internal void CompleteXboxStartup(XboxBigScreenHomeWindow startupHome)

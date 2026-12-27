@@ -9,9 +9,9 @@ using Path = Microsoft.UI.Xaml.Shapes.Path;
 namespace GameLocker.Services;
 
 /// <summary>
-/// 绯红暗刃（Stealth Carbon &amp; Katana Blade）专属视觉引擎：
-/// 不对称 45° 双斜切多边形磁贴（右上+左下锋刃切角）+ 微细碳纤维斜纹 +
-/// 右上发光绯红刀锋倒角 + 双翼隐匿机箱外框 + 不对称双刃战术选框。
+/// 绯红暗刃（Obsidian Katana）专属视觉引擎：
+/// 曜石黑金属渐变磁贴 + 顶部居中灼亮绯红刃光 + 柔光反射与玻璃内倒角 +
+/// 双翼隐匿机箱外框 + 四角亮绯精控选框。
 /// </summary>
 internal static class CrimsonBladeVisuals
 {
@@ -30,20 +30,18 @@ internal static class CrimsonBladeVisuals
     private static readonly SolidColorBrush HotBrush = new(BladeHot);
     private static readonly SolidColorBrush EmberBrush = new(EmberOrange);
     private static readonly SolidColorBrush SteelEdgeBrush = new(SteelEdge);
-    private static readonly SolidColorBrush WeaveBrush = new(Color.FromArgb(0x16, 255, 255, 255));
-    private static readonly SolidColorBrush SubtleRailBrush = new(Color.FromArgb(0x3A, 255, 59, 92));
 
-    /// <summary>将标准磁贴改造为不对称双斜切（右上/左下 45° 刀锋切角）碳纤维战术磁贴。</summary>
+    /// <summary>将标准磁贴改造为曜黑暗刃磁贴：深邃曜石黑金属质感 + 顶部发光绯红刃光 + 柔光反射。</summary>
     internal static void MountTile(Border tile)
     {
         if (tile is not { Background: { } faceBrush, Child: { } content }) return;
         var padding = tile.Padding;
+        var radius = TileStyle.IsSquareRadius ? 0.0 : (tile.CornerRadius.TopLeft > 0 ? tile.CornerRadius.TopLeft : 6.0);
         tile.Child = null;
         tile.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         tile.BorderThickness = new Thickness(0);
         tile.Padding = new Thickness(0);
-        tile.CornerRadius = new CornerRadius(0);
-        tile.Child = new BladeTileFace(faceBrush, content, padding);
+        tile.Child = new BladeTileFace(faceBrush, content, padding, radius);
     }
 
     internal static bool HasFace(Border tile) => tile.Child is BladeTileFace;
@@ -52,6 +50,28 @@ internal static class CrimsonBladeVisuals
     {
         if (tile.Child is BladeTileFace face)
             face.SetOutline(color, thickness);
+    }
+
+    internal static LinearGradientBrush CreateObsidianEdgeBrush(bool focused)
+    {
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0.5, 0),
+            EndPoint = new Point(0.5, 1)
+        };
+        if (focused)
+        {
+            brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xFF, 255, 122, 146), Offset = 0 });
+            brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xFF, 255, 59, 92), Offset = 0.45 });
+            brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xD8, 168, 38, 66), Offset = 1 });
+        }
+        else
+        {
+            brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xC8, 255, 59, 92), Offset = 0 });
+            brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x7C, 124, 46, 66), Offset = 0.42 });
+            brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x64, 54, 34, 46), Offset = 1 });
+        }
+        return brush;
     }
 
     /// <summary>
@@ -206,212 +226,213 @@ internal static class CrimsonBladeVisuals
         return canvas;
     }
 
-    /// <summary>专属暗刃选框：不对称斜切双刃角标（右上/左下粗红刀锋 + 左上/右下细精控线）+ 左侧灼红光轨。</summary>
+    /// <summary>专属暗刃选框：外圈绯红柔光晕 + 利落绯红锋刃框 + 四角亮绯精控角标。</summary>
     internal static Canvas CreateFocusOverlay()
     {
         var host = new Canvas { IsHitTestVisible = false };
-        var subtleOutline = new Path
+        var outerGlow = new Border
         {
-            Stroke = SubtleRailBrush,
-            StrokeThickness = 1.2,
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 255, 59, 92)),
+            BorderThickness = new Thickness(4)
+        };
+        var rimBorder = new Border
+        {
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderBrush = CreateObsidianEdgeBrush(focused: true),
+            BorderThickness = new Thickness(2)
+        };
+        var cornerBlades = new Path
+        {
+            Stroke = HotBrush,
+            StrokeThickness = 2.0,
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top
         };
-        var blades = new Path
-        {
-            Stroke = BladeBrush,
-            StrokeThickness = 2.4,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Top
-        };
-        var hotSlash = new Path
-        {
-            Fill = HotBrush,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Top
-        };
-        host.Children.Add(subtleOutline);
-        host.Children.Add(blades);
-        host.Children.Add(hotSlash);
+        host.Children.Add(outerGlow);
+        host.Children.Add(rimBorder);
+        host.Children.Add(cornerBlades);
         return host;
     }
 
     internal static void PositionFocusOverlay(Canvas host, double width, double height)
     {
         if (host.Children.Count < 3 || width < 8 || height < 8) return;
-        var subtleOutline = (Path)host.Children[0];
-        var blades = (Path)host.Children[1];
-        var hotSlash = (Path)host.Children[2];
+        var outerGlow = (Border)host.Children[0];
+        var rimBorder = (Border)host.Children[1];
+        var cornerBlades = (Path)host.Children[2];
+
+        var r = TileStyle.IsSquareRadius ? 0.0 : 6.0;
+        outerGlow.Width = width + 8;
+        outerGlow.Height = height + 8;
+        outerGlow.CornerRadius = new CornerRadius(r > 0 ? r + 3 : 0);
+        Canvas.SetLeft(outerGlow, -4);
+        Canvas.SetTop(outerGlow, -4);
+
+        rimBorder.Width = width + 2;
+        rimBorder.Height = height + 2;
+        rimBorder.CornerRadius = new CornerRadius(r > 0 ? r + 1 : 0);
+        Canvas.SetLeft(rimBorder, -1);
+        Canvas.SetTop(rimBorder, -1);
 
         var w = width + 4;
         var h = height + 4;
-        var cut = Math.Clamp(Math.Min(w, h) * 0.16, 5, 11);
-        var arm = Math.Clamp(Math.Min(w, h) * 0.28, 10, 24);
-
-        subtleOutline.Data = BuildBladePolygon(w, h, 0.8, cut);
-        Canvas.SetLeft(subtleOutline, -2);
-        Canvas.SetTop(subtleOutline, -2);
-
-        // 右上斜切刀锋 + 左下斜切刀锋 + 其余两角短准星
-        blades.Data = new PathGeometry
+        var arm = Math.Clamp(Math.Min(w, h) * 0.16, 7, 15);
+        var inset = r > 0 ? 2.5 : 1.0;
+        cornerBlades.Data = new PathGeometry
         {
             Figures =
             {
-                Trace(new(w - cut - arm, 1), new(w - cut, 1), new(w - 1, cut), new(w - 1, cut + arm)),
-                Trace(new(cut + arm, h - 1), new(cut, h - 1), new(1, h - cut), new(1, h - cut - arm)),
-                Trace(new(1, Math.Min(10, arm * 0.6)), new(1, 1), new(Math.Min(10, arm * 0.6), 1)),
-                Trace(new(w - 1, h - Math.Min(10, arm * 0.6)), new(w - 1, h - 1), new(w - Math.Min(10, arm * 0.6), h - 1))
+                Trace(new(inset, inset + arm), new(inset, inset), new(inset + arm, inset)),
+                Trace(new(w - inset - arm, inset), new(w - inset, inset), new(w - inset, inset + arm)),
+                Trace(new(w - inset, h - inset - arm), new(w - inset, h - inset), new(w - inset - arm, h - inset)),
+                Trace(new(inset + arm, h - inset), new(inset, h - inset), new(inset, h - inset - arm))
             }
         };
-        Canvas.SetLeft(blades, -2);
-        Canvas.SetTop(blades, -2);
-
-        // 左侧垂直高亮刀锋能量条
-        var railH = Math.Clamp(h * 0.38, 10, 26);
-        var railY = (h - railH) * 0.5;
-        hotSlash.Data = new PathGeometry
-        {
-            Figures =
-            {
-                Closed(new(0, railY + 2), new(3, railY), new(3, railY + railH - 2), new(0, railY + railH))
-            }
-        };
-        Canvas.SetLeft(hotSlash, -3);
-        Canvas.SetTop(hotSlash, -2);
-    }
-
-    private static PathGeometry BuildBladePolygon(double width, double height, double inset, double cut)
-    {
-        var l = inset;
-        var t = inset;
-        var r = width - inset;
-        var b = height - inset;
-        cut = Math.Min(cut, Math.Max(2, Math.Min(r - l, b - t) * 0.34));
-        const double micro = 2.0;
-        // 右上大斜切 + 左下大斜切，左上与右下为利落极微切角
-        return new PathGeometry
-        {
-            Figures =
-            {
-                Closed(
-                    new(l + micro, t),
-                    new(r - cut, t),
-                    new(r, t + cut),
-                    new(r, b - micro),
-                    new(r - micro, b),
-                    new(l + cut, b),
-                    new(l, b - cut),
-                    new(l, t + micro))
-            }
-        };
-    }
-
-    private static GeometryGroup BuildCarbonWeave(double width, double height, double inset, double cut)
-    {
-        var group = new GeometryGroup();
-        var step = 12.0;
-        var maxSpan = width + height;
-        for (var d = step; d < maxSpan; d += step)
-        {
-            var x1 = Math.Max(inset + 2, d - (height - inset - 2));
-            var y1 = d - x1;
-            var y2 = Math.Max(inset + 2, d - (width - inset - 2));
-            var x2 = d - y2;
-            if (x2 <= x1 + 4 || y1 <= y2 + 4) continue;
-            // 裁离右上与左下切角外部区域，保持碳纹严格落在多边形内
-            if (x1 > width - cut - inset && y2 < cut + inset) continue;
-            if (x2 < cut + inset && y1 > height - cut - inset) continue;
-            group.Children.Add(new LineGeometry { StartPoint = new Point(x1, y1), EndPoint = new Point(x2, y2) });
-        }
-        return group;
+        Canvas.SetLeft(cornerBlades, -2);
+        Canvas.SetTop(cornerBlades, -2);
     }
 
     private sealed class BladeTileFace : Grid
     {
-        private readonly Path _plate;
-        private readonly Path _weave;
-        private readonly Path _katanaBevel;
-        private readonly Path _bottomNotch;
-        private readonly SolidColorBrush _strokeBrush = new(SteelEdge);
-        private readonly SolidColorBrush _bevelBrush = new(BladeRed);
+        private readonly Border _outer;
+        private readonly Border _crimsonMist;
+        private readonly Border _topBlade;
+        private readonly Border _bottomAccent;
+        private readonly bool _isCover;
 
-        internal BladeTileFace(Brush background, UIElement content, Thickness padding)
+        internal BladeTileFace(Brush background, UIElement content, Thickness padding, double radius)
         {
-            _plate = new Path
+            _isCover = background is ImageBrush;
+
+            // 顶部极柔和绯红 OLED 反光雾（封面磁贴克制降透明，不抢画面）
+            _crimsonMist = new Border
             {
-                Fill = background,
-                Stroke = _strokeBrush,
-                StrokeThickness = 1.2,
-                IsHitTestVisible = false
-            };
-            _weave = new Path
-            {
-                Stroke = WeaveBrush,
-                StrokeThickness = 0.8,
-                IsHitTestVisible = false
-            };
-            _katanaBevel = new Path
-            {
-                Stroke = _bevelBrush,
-                StrokeThickness = 2.0,
-                IsHitTestVisible = false
-            };
-            _bottomNotch = new Path
-            {
-                Fill = EmberBrush,
-                Opacity = 0.82,
-                IsHitTestVisible = false
+                CornerRadius = new CornerRadius(Math.Max(0, radius - 1)),
+                Opacity = _isCover ? 0.30 : 0.78,
+                IsHitTestVisible = false,
+                Background = new RadialGradientBrush
+                {
+                    Center = new Point(0.5, 0.0),
+                    GradientOrigin = new Point(0.5, 0.0),
+                    RadiusX = 0.82,
+                    RadiusY = 0.56,
+                    GradientStops =
+                    {
+                        new GradientStop { Color = Color.FromArgb(0x2E, 255, 59, 92), Offset = 0 },
+                        new GradientStop { Color = Color.FromArgb(0x0E, 255, 59, 92), Offset = 0.52 },
+                        new GradientStop { Color = Color.FromArgb(0x00, 255, 59, 92), Offset = 1 }
+                    }
+                }
             };
 
-            Children.Add(_plate);
-            Children.Add(_weave);
-            Children.Add(_katanaBevel);
-            Children.Add(_bottomNotch);
-            Children.Add(new Border
+            // 精致内倒角玻璃微光（1px 上亮下暗，增强曜黑金属立体质感）
+            var innerBevel = new Border
             {
-                Padding = padding,
-                Margin = new Thickness(3, 3, 4, 3),
-                Child = content
-            });
+                Margin = new Thickness(1),
+                CornerRadius = new CornerRadius(Math.Max(0, radius - 1)),
+                BorderThickness = new Thickness(0.8),
+                IsHitTestVisible = false,
+                BorderBrush = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0.5, 0),
+                    EndPoint = new Point(0.5, 1),
+                    GradientStops =
+                    {
+                        new GradientStop { Color = Color.FromArgb(0x24, 255, 224, 232), Offset = 0 },
+                        new GradientStop { Color = Color.FromArgb(0x06, 255, 255, 255), Offset = 0.45 },
+                        new GradientStop { Color = Color.FromArgb(0x00, 255, 255, 255), Offset = 1 }
+                    }
+                }
+            };
+
+            // 顶部居中绯红刃光条（核心视觉标志：两头渐隐、中央灼亮）
+            _topBlade = new Border
+            {
+                Height = 2.0,
+                VerticalAlignment = VerticalAlignment.Top,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Margin = new Thickness(10, 0, 10, 0),
+                CornerRadius = new CornerRadius(1),
+                Opacity = 0.90,
+                IsHitTestVisible = false,
+                Background = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 0),
+                    GradientStops =
+                    {
+                        new GradientStop { Color = Color.FromArgb(0x00, 255, 59, 92), Offset = 0 },
+                        new GradientStop { Color = Color.FromArgb(0xE0, 255, 59, 92), Offset = 0.22 },
+                        new GradientStop { Color = Color.FromArgb(0xFF, 255, 174, 190), Offset = 0.50 },
+                        new GradientStop { Color = Color.FromArgb(0xE0, 255, 59, 92), Offset = 0.78 },
+                        new GradientStop { Color = Color.FromArgb(0x00, 255, 59, 92), Offset = 1 }
+                    }
+                }
+            };
+
+            // 右下角极克制暗刃微细指示条（封面磁贴隐藏，保证纯图干净）
+            _bottomAccent = new Border
+            {
+                Width = 14,
+                Height = 2.0,
+                CornerRadius = new CornerRadius(1),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, 8, 5),
+                Opacity = _isCover ? 0.0 : 0.72,
+                IsHitTestVisible = false,
+                Background = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 0),
+                    GradientStops =
+                    {
+                        new GradientStop { Color = Color.FromArgb(0xCC, 255, 59, 92), Offset = 0 },
+                        new GradientStop { Color = Color.FromArgb(0xE0, 255, 148, 87), Offset = 1 }
+                    }
+                }
+            };
+
+            var faceGrid = new Grid();
+            faceGrid.Children.Add(_crimsonMist);
+            faceGrid.Children.Add(innerBevel);
+            faceGrid.Children.Add(new Border { Padding = padding, Child = content });
+            faceGrid.Children.Add(_topBlade);
+            faceGrid.Children.Add(_bottomAccent);
+
+            _outer = new Border
+            {
+                Background = background,
+                CornerRadius = new CornerRadius(radius),
+                BorderThickness = new Thickness(1.2),
+                BorderBrush = CreateObsidianEdgeBrush(focused: false),
+                Child = faceGrid
+            };
+
+            Children.Add(_outer);
 
             SizeChanged += (_, e) =>
             {
                 var w = Math.Floor(e.NewSize.Width);
-                var h = Math.Floor(e.NewSize.Height);
-                if (w < 18 || h < 18) return;
-                var cut = Math.Clamp(Math.Min(w, h) * 0.22, 6, 15);
-                _plate.Data = BuildBladePolygon(w, h, 0.8, cut);
-                _weave.Data = w >= 48 && h >= 48 ? BuildCarbonWeave(w, h, 3, cut) : null;
-                // 右上发光刀锋倒角沿
-                _katanaBevel.Data = new PathGeometry
-                {
-                    Figures =
-                    {
-                        Trace(new(w - cut - Math.Min(14, w * 0.2), 1.4), new(w - cut + 0.5, 1.4),
-                            new(w - 1.4, cut - 0.5), new(w - 1.4, cut + Math.Min(10, h * 0.16)))
-                    }
-                };
-                // 左下角微细战术指示块
-                _bottomNotch.Data = w >= 42
-                    ? new PathGeometry
-                    {
-                        Figures =
-                        {
-                            Closed(new(cut + 3, h - 4), new(cut + 12, h - 4),
-                                new(cut + 10, h - 1.6), new(cut + 1, h - 1.6))
-                        }
-                    }
-                    : null;
+                if (w < 18) return;
+                var inset = w < 100 ? 6.0 : 12.0;
+                _topBlade.Margin = new Thickness(inset, 0, inset, 0);
+                _bottomAccent.Visibility = !_isCover && w >= 64 ? Visibility.Visible : Visibility.Collapsed;
             };
         }
 
         internal void SetOutline(Color color, double thickness)
         {
             var focused = thickness > 1.4;
-            _strokeBrush.Color = focused ? color : SteelEdge;
-            _plate.StrokeThickness = focused ? 2.2 : 1.2;
-            _bevelBrush.Color = focused ? BladeHot : BladeRed;
-            _katanaBevel.StrokeThickness = focused ? 2.6 : 2.0;
+            _outer.BorderBrush = CreateObsidianEdgeBrush(focused);
+            _outer.BorderThickness = new Thickness(focused ? 2.0 : 1.2);
+            _topBlade.Opacity = focused ? 1.0 : 0.90;
+            _crimsonMist.Opacity = _isCover
+                ? (focused ? 0.45 : 0.30)
+                : (focused ? 1.0 : 0.78);
+            if (!_isCover)
+                _bottomAccent.Opacity = focused ? 1.0 : 0.72;
         }
     }
 

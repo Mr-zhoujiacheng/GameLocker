@@ -233,6 +233,20 @@ internal sealed class XboxBigScreenHomeWindow : Window
             page.NotifyHostForeground();
     }
 
+    internal void NotifyGameClosingFromLibrary(Guid gameId)
+    {
+        if (_closing) return;
+        if (_frame.Content is XboxBigScreenPage page)
+            page.NotifyGameClosingFromLibrary(gameId);
+    }
+
+    internal void NotifyGameClosedFromLibrary(Guid gameId)
+    {
+        if (_closing) return;
+        if (_frame.Content is XboxBigScreenPage page)
+            page.NotifyGameClosedFromLibrary(gameId);
+    }
+
     internal void HandleGamepad(GamepadButtons buttons)
     {
         if (_closing) return;

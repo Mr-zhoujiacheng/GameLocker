@@ -54,6 +54,8 @@ public sealed partial class GameLibraryPage : Page
     private static readonly Dictionary<Guid, string> LastDetailCardByGame = [];
     private FontIcon? _heroActionGlyph;
     private TextBlock? _heroActionLabel;
+    private FontIcon? _heroCloseGlyph;
+    private TextBlock? _heroCloseLabel;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _detailRunStateTimer;
     private ContentDialog? _dialog;
     internal bool HasOpenDialog => _dialog is not null;
@@ -1508,13 +1510,13 @@ public sealed partial class GameLibraryPage : Page
         _heroCloseColumn = new ColumnDefinition { Width = new GridLength(0) };
         actions.ColumnDefinitions.Add(_heroCloseColumn);
         actions.Children.Add(playButton);
-        var close = HeroLaunchButton("关闭游戏", "\uE711", () => StopGameAsync(game), out _, out _);
+        var close = HeroLaunchButton("关闭游戏", "\uE711", () => StopGameAsync(game), out var closeGlyph, out var closeLabel);
         close.Visibility = Visibility.Collapsed;
         close.Margin = new Thickness(4, 0, 0, 0);
-        close.Background = CreateHeroLaunchBrush(warning: false, running: true);
-        close.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
-        close.BorderBrush = new SolidColorBrush(Color.FromArgb(110, 255, 168, 174));
         _heroCloseButton = close;
+        _heroCloseGlyph = closeGlyph;
+        _heroCloseLabel = closeLabel;
+        ApplyHeroCloseButtonStyle(close, closeGlyph, closeLabel);
         Grid.SetColumn(close, 1);
         actions.Children.Add(close);
         actionBar.Children.Add(actions);
@@ -1609,6 +1611,97 @@ public sealed partial class GameLibraryPage : Page
         };
     }
 
+    /// <summary>
+    /// 为「关闭游戏」按钮应用按主题适配的高对比度样式：
+    /// 绯红暗刃 / 波普漫画 / 暖纸等红系强调色主题下，避开与左侧主操作键同色撞红，
+    /// 改用深曜黑底 + 暖琥珀余烬描边与图标，一眼区分主次与危险操作。
+    /// </summary>
+    private void ApplyHeroCloseButtonStyle(Button close, FontIcon? glyph, TextBlock? label)
+    {
+        var theme = SettingsService.Current.TileTheme;
+        Brush bg;
+        Brush restBorder;
+        Brush focusBorder;
+        Brush glyphBrush;
+        Brush labelBrush;
+        Thickness borderThickness;
+
+        switch (theme)
+        {
+            case TileTheme.CrimsonObsidian:
+                bg = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(0, 1),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.0, Color = Color.FromArgb(0xEA, 26, 23, 36) },
+                        new GradientStop { Offset = 1.0, Color = Color.FromArgb(0xF5, 14, 13, 22) }
+                    }
+                };
+                restBorder = new SolidColorBrush(Color.FromArgb(216, 255, 155, 84));
+                focusBorder = new SolidColorBrush(Color.FromArgb(255, 255, 186, 118));
+                glyphBrush = new SolidColorBrush(Color.FromArgb(255, 255, 168, 92));
+                labelBrush = new SolidColorBrush(Color.FromArgb(255, 255, 246, 238));
+                borderThickness = new Thickness(1.2);
+                break;
+
+            case TileTheme.PopComic:
+                bg = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(0, 1),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.0, Color = Color.FromArgb(0xF2, 30, 33, 43) },
+                        new GradientStop { Offset = 1.0, Color = Color.FromArgb(0xF8, 18, 20, 27) }
+                    }
+                };
+                restBorder = new SolidColorBrush(Color.FromArgb(230, 255, 214, 89));
+                focusBorder = new SolidColorBrush(Color.FromArgb(255, 255, 232, 128));
+                glyphBrush = new SolidColorBrush(Color.FromArgb(255, 255, 224, 102));
+                labelBrush = new SolidColorBrush(Microsoft.UI.Colors.White);
+                borderThickness = new Thickness(1.5);
+                break;
+
+            case TileTheme.WarmPaper:
+                bg = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(0, 1),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.0, Color = Color.FromArgb(0xEA, 40, 30, 24) },
+                        new GradientStop { Offset = 1.0, Color = Color.FromArgb(0xF5, 27, 20, 16) }
+                    }
+                };
+                restBorder = new SolidColorBrush(Color.FromArgb(216, 255, 168, 92));
+                focusBorder = new SolidColorBrush(Color.FromArgb(255, 255, 196, 128));
+                glyphBrush = new SolidColorBrush(Color.FromArgb(255, 255, 184, 112));
+                labelBrush = new SolidColorBrush(Color.FromArgb(255, 255, 248, 240));
+                borderThickness = new Thickness(1.2);
+                break;
+
+            default:
+                bg = CreateHeroLaunchBrush(warning: false, running: true);
+                restBorder = new SolidColorBrush(Color.FromArgb(110, 255, 168, 174));
+                focusBorder = LauncherPageTheme.Accent;
+                glyphBrush = new SolidColorBrush(Microsoft.UI.Colors.White);
+                labelBrush = new SolidColorBrush(Microsoft.UI.Colors.White);
+                borderThickness = new Thickness(1);
+                break;
+        }
+
+        close.Background = bg;
+        close.Foreground = labelBrush;
+        if (glyph is not null) glyph.Foreground = glyphBrush;
+        if (label is not null) label.Foreground = labelBrush;
+        RestControlBorders.Remove(close);
+        RestControlBorders.Add(close, new RestBorder(restBorder, borderThickness));
+        close.BorderThickness = borderThickness;
+        close.BorderBrush = ReferenceEquals(_detailCursor, close) ? focusBorder : restBorder;
+    }
+
     private void StartDetailRunStateMonitor(GameLibraryEntry game)
     {
         if (_deferSummonWork)
@@ -1642,13 +1735,13 @@ public sealed partial class GameLibraryPage : Page
 
     private async Task RefreshHeroRunningStateAsync(GameLibraryEntry game)
     {
-        if (_runStateCheckBusy || _game?.Id != game.Id) return;
+        if (_runStateCheckBusy || _closingGame || _game?.Id != game.Id) return;
         _runStateCheckBusy = true;
         try
         {
             var running = ForegroundWatcherService.AutomaticPause?.GameId == game.Id
                 || await Task.Run(() => LaunchService.IsLibraryGameRunning(game));
-            if (_game?.Id != game.Id) return;
+            if (_closingGame || _game?.Id != game.Id) return;
             if (running) _launchGraceUntilMs = 0;
             var wasRunning = _heroGameRunning;
             ApplyHeroRunningState(game, running);
@@ -1666,7 +1759,7 @@ public sealed partial class GameLibraryPage : Page
 
     internal void RefreshPauseState()
     {
-        if (_game is { } game) ApplyHeroRunningState(game, _heroGameRunning);
+        if (_game is { } game && !_closingGame) ApplyHeroRunningState(game, _heroGameRunning);
     }
 
     private void ApplyHeroRunningState(GameLibraryEntry game, bool running)
@@ -1708,6 +1801,7 @@ public sealed partial class GameLibraryPage : Page
                 btn.Margin = running ? new Thickness(0, 0, 4, 0) : new Thickness(0);
                 close.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
                 close.IsEnabled = btn.IsEnabled = !_closingGame;
+                ApplyHeroCloseButtonStyle(close, _heroCloseGlyph, _heroCloseLabel);
             }
             glyph.Glyph = running ? (paused ? "\uE768" : "\uE769") : (game.IsAvailable ? "\uE768" : "\uE8DA");
             label.Text = paused ? "恢复游戏"
@@ -1771,15 +1865,23 @@ public sealed partial class GameLibraryPage : Page
         _closingGame = true;
         _launchGraceUntilMs = 0;
         SetStatus(null);
-        ApplyHeroRunningState(game, running: true);
+        StopDetailRunStateMonitor();
         var stopped = false;
-        var bigScreenExitOverlay = IsBigScreenMode;
-        if (bigScreenExitOverlay)
-            GameLaunchTransitionService.BeginClosing(game);
+        string? stopError = null;
+        var bigScreenClose = IsBigScreenMode && App.Main is not null;
+        if (bigScreenClose)
+        {
+            // 全屏模式下立即拉起退出遮罩并同步隐藏卡包（无滑出动画、不抢焦），避免关闭期间或结束后卡包再次浮出。
+            App.Main!.BeginBigScreenGameClose(this, game);
+        }
+        else
+        {
+            ApplyHeroRunningState(game, running: true);
+        }
         try
         {
             // 先让游戏线程恢复，才能处理正常关闭请求并保存进度。
-            if (ForegroundWatcherService.AutomaticPause?.GameId == game.Id)
+            if (!bigScreenClose && ForegroundWatcherService.AutomaticPause?.GameId == game.Id)
                 App.Main?.ReleasePanelPause();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(14));
             stopped = await Task.Run(() => LaunchService.StopLibraryGameAsync(game, timeout.Token));
@@ -1793,20 +1895,19 @@ public sealed partial class GameLibraryPage : Page
         {
             try { stopped = await Task.Run(() => !LaunchService.IsLibraryGameRunning(game)); }
             catch { stopped = false; }
-            if (!stopped)
-            {
-                if (bigScreenExitOverlay) GameLaunchTransitionService.DismissFast();
-                _closingGame = false;
-                SetStatus($"关闭游戏失败：{error.Message}");
-                if (_game?.Id == game.Id) _ = RefreshHeroRunningStateAsync(game);
-                return;
-            }
+            if (!stopped) stopError = error.Message;
         }
 
-        if (bigScreenExitOverlay)
+        if (bigScreenClose)
         {
-            if (stopped) GameLaunchTransitionService.CompleteClosing();
-            else GameLaunchTransitionService.DismissFast();
+            if (stopped)
+            {
+                GameLibraryPlatformDataService.InvalidateAchievements(game.Id);
+                if (_game?.Id == game.Id) _heroGameRunning = false;
+            }
+            _closingGame = false;
+            App.Main?.CompleteBigScreenGameClose(game, stopped, stopError);
+            return;
         }
 
         try
@@ -1817,18 +1918,15 @@ public sealed partial class GameLibraryPage : Page
             ApplyHeroRunningState(game, running: !stopped);
             if (!stopped)
             {
-                SetStatus($"未能完全关闭 {game.DisplayName}，请检查游戏窗口。");
-            }
-            else if (IsBigScreenMode)
-            {
-                // 全屏模式下通过卡包关闭游戏后自动收起卡包并回到全屏主页。
-                App.Main?.DismissGameLibrary(this);
+                SetStatus(string.IsNullOrWhiteSpace(stopError)
+                    ? $"未能完全关闭 {game.DisplayName}，请检查游戏窗口。"
+                    : $"关闭游戏失败：{stopError}");
             }
         }
         finally
         {
             _closingGame = false;
-            if (!stopped && _game?.Id == game.Id) _ = RefreshHeroRunningStateAsync(game);
+            if (_game?.Id == game.Id) StartDetailRunStateMonitor(game);
         }
     }
 

@@ -2744,6 +2744,22 @@ public sealed partial class XboxBigScreenPage : Page
         GameLaunchTransitionService.BeginReturn(game, HostWindowHwnd);
     }
 
+    internal void NotifyGameClosingFromLibrary(Guid gameId)
+    {
+        _lastReturnTransitionGameId = gameId;
+        _lastReturnTransitionAtMs = Environment.TickCount64;
+    }
+
+    internal void NotifyGameClosedFromLibrary(Guid gameId)
+    {
+        _lastReturnTransitionGameId = gameId;
+        _lastReturnTransitionAtMs = Environment.TickCount64;
+        _runningGameIds.Remove(gameId);
+        if (_lastLaunchedGame?.Id == gameId) _lastLaunchedGame = null;
+        ApplyCachedRunningState();
+        TriggerRunningStateScanAsync();
+    }
+
     private async Task StopSelectedGameAsync()
     {
         if (_closingGame || SelectedGame is not { } game) return;

@@ -415,6 +415,8 @@ public sealed partial class GameLibraryPage
         _heroCloseColumn = null;
         _heroActionGlyph = null;
         _heroActionLabel = null;
+        _heroCloseGlyph = null;
+        _heroCloseLabel = null;
         _activePerformanceControl?.SetActive(false);
         _activePerformanceControl = null;
         // 必须在释放 section.View.Content 前将复用性能控件从原父 Panel 摘除，
@@ -2233,6 +2235,8 @@ public sealed partial class GameLibraryPage
         _heroCloseColumn = null;
         _heroActionGlyph = null;
         _heroActionLabel = null;
+        _heroCloseGlyph = null;
+        _heroCloseLabel = null;
         _heroGameRunning = false;
         _launchGraceUntilMs = 0;
         RestoreDetailCursorVisual();

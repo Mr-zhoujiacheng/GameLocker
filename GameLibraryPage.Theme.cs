@@ -134,6 +134,7 @@ public sealed partial class GameLibraryPage
                     GameThemeVisuals.ApplyTypography(body, theme);
                 }
             }
+            RefreshPauseState();
         }
     }
 

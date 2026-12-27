@@ -477,9 +477,198 @@ public static class TileStyle
         GameThemeVisuals.ApplyTile(tile, SettingsService.Current.TileTheme, accent);
     }
 
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Border, Border> CoverTitleBars = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Border, Border> RunningAppDots = new();
+
+    /// <summary>控制封面图磁贴底部的聚焦标题栏显隐（平时纯享无字封面，聚焦时平滑浮现名称）。</summary>
+    public static void SetCoverTitleVisible(Border tile, bool visible)
+    {
+        if (!CoverTitleBars.TryGetValue(tile, out var bar)) return;
+        bar.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        bar.Opacity = visible ? 1.0 : 0.0;
+    }
+
+    /// <summary>更新应用磁贴右上角的「运行中」极简光点。</summary>
+    public static void SetAppRunningIndicator(Border tile, bool running)
+    {
+        if (!RunningAppDots.TryGetValue(tile, out var dot)) return;
+        dot.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static Border CreateRunningAppDot(bool small)
+    {
+        var size = small ? 6.0 : 7.0;
+        var dot = new Border
+        {
+            Width = size,
+            Height = size,
+            CornerRadius = new CornerRadius(size / 2),
+            Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x4C, 0xE8, 0x8D)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0xCC, 0x0A, 0x22, 0x16)),
+            BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, small ? 5 : 7, small ? 5 : 7, 0),
+            Visibility = Visibility.Collapsed,
+            IsHitTestVisible = false
+        };
+        return dot;
+    }
+
+    private static bool UsesCustomMountedFace(TileTheme theme) => theme is
+        TileTheme.MechaWorkshop or TileTheme.PixelArcade or TileTheme.PopComic
+        or TileTheme.RetroCrt or TileTheme.CrimsonObsidian or TileTheme.AuroraEmerald;
+
+    private static Border CreateSubtleTopSheen(double radius, bool darkInk) => new()
+    {
+        CornerRadius = new CornerRadius(Math.Max(0, radius - 0.5)),
+        BorderThickness = new Thickness(0.8),
+        IsHitTestVisible = false,
+        BorderBrush = new LinearGradientBrush
+        {
+            StartPoint = new Windows.Foundation.Point(0.5, 0),
+            EndPoint = new Windows.Foundation.Point(0.5, 1),
+            GradientStops =
+            {
+                new GradientStop { Color = darkInk ? Color.FromArgb(0x40, 255, 255, 255) : Color.FromArgb(0x28, 255, 255, 255), Offset = 0 },
+                new GradientStop { Color = Color.FromArgb(0x00, 255, 255, 255), Offset = 0.42 },
+                new GradientStop { Color = Color.FromArgb(0x00, 255, 255, 255), Offset = 1 }
+            }
+        }
+    };
+
+    private static Grid WrapIconWithGlow(UIElement icon, double size, Color accent, bool darkInk, bool noColor,
+        VerticalAlignment align, Thickness margin)
+    {
+        var glowDiameter = size * 1.65;
+        var glowColor = noColor
+            ? (darkInk ? Color.FromArgb(0x14, 0, 0, 0) : Color.FromArgb(0x18, 255, 255, 255))
+            : (darkInk ? Color.FromArgb(0x18, accent.R, accent.G, accent.B) : Color.FromArgb(0x24, 255, 255, 255));
+        var halo = new Border
+        {
+            Width = glowDiameter,
+            Height = glowDiameter,
+            CornerRadius = new CornerRadius(glowDiameter / 2),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
+            Background = new RadialGradientBrush
+            {
+                Center = new Windows.Foundation.Point(0.5, 0.5),
+                GradientOrigin = new Windows.Foundation.Point(0.5, 0.5),
+                RadiusX = 0.5,
+                RadiusY = 0.5,
+                GradientStops =
+                {
+                    new GradientStop { Color = glowColor, Offset = 0 },
+                    new GradientStop { Color = Color.FromArgb(0, glowColor.R, glowColor.G, glowColor.B), Offset = 1 }
+                }
+            }
+        };
+        var host = new Grid
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = align,
+            Margin = margin,
+            IsHitTestVisible = false
+        };
+        host.Children.Add(halo);
+        host.Children.Add(icon);
+        return host;
+    }
+
+    private static UIElement BuildGroupMosaic(LaunchItem item, bool small, bool large, bool showName,
+        bool darkInk, Color accent, bool noColor)
+    {
+        var boxSize = small ? (showName ? 46.0 : 56.0) : large ? 96.0 : 54.0;
+        var cellGap = small ? 3.0 : large ? 6.0 : 4.0;
+        var cellSize = (boxSize - cellGap) / 2.0;
+        var cellRadius = small ? 5.0 : large ? 9.0 : 6.0;
+        var wellBg = darkInk
+            ? new SolidColorBrush(Color.FromArgb(0x18, 0, 0, 0))
+            : new SolidColorBrush(Color.FromArgb(0x22, 255, 255, 255));
+        var wellBorder = darkInk
+            ? new SolidColorBrush(Color.FromArgb(0x1A, 0, 0, 0))
+            : new SolidColorBrush(Color.FromArgb(0x24, 255, 255, 255));
+
+        var mosaic = new Grid
+        {
+            Width = boxSize,
+            Height = boxSize,
+            ColumnSpacing = cellGap,
+            RowSpacing = cellGap,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = small && showName ? VerticalAlignment.Top : VerticalAlignment.Center,
+            Margin = small && showName ? new Thickness(0, 8, 0, 0) : (showName ? new Thickness(0, 0, 0, large ? 14 : 10) : new Thickness(0)),
+            IsHitTestVisible = false
+        };
+        mosaic.ColumnDefinitions.Add(new ColumnDefinition());
+        mosaic.ColumnDefinitions.Add(new ColumnDefinition());
+        mosaic.RowDefinitions.Add(new RowDefinition());
+        mosaic.RowDefinitions.Add(new RowDefinition());
+
+        var count = Math.Min(4, item.Members.Count);
+        for (var i = 0; i < count; i++)
+        {
+            var member = item.Members[i];
+            var cell = new Border
+            {
+                CornerRadius = new CornerRadius(cellRadius),
+                Background = wellBg,
+                BorderBrush = wellBorder,
+                BorderThickness = new Thickness(0.6),
+                IsHitTestVisible = false
+            };
+
+            if (member.HasCover && member.CoverImage is { } cover)
+            {
+                cell.Background = new ImageBrush
+                {
+                    ImageSource = cover,
+                    Stretch = Stretch.UniformToFill
+                };
+            }
+            else if (member.HasIcon && member.IconImage is { } iconImg)
+            {
+                var pad = small ? 2.5 : large ? 6.0 : 3.5;
+                cell.Child = new Image
+                {
+                    Source = iconImg,
+                    Margin = new Thickness(pad),
+                    Stretch = Stretch.Uniform,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    IsHitTestVisible = false
+                };
+            }
+            else if (member.Kind == LaunchKind.Widget)
+            {
+                cell.Child = WidgetIcons.Create(member.WidgetKind, cellSize * 0.62, TileGlyphInk(darkInk, accent, noColor));
+            }
+            else
+            {
+                cell.Child = new FontIcon
+                {
+                    Glyph = member.Glyph,
+                    FontSize = Math.Max(10, cellSize * 0.52),
+                    Foreground = TileGlyphInk(darkInk, accent, noColor),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    IsHitTestVisible = false
+                };
+            }
+
+            Grid.SetRow(cell, i / 2);
+            Grid.SetColumn(cell, i % 2);
+            mosaic.Children.Add(cell);
+        }
+
+        return mosaic;
+    }
+
     /// <summary>
-    /// 构建标准磁贴（主页 / 小组件页预览共用）：背景图片铺满 或 强调色底+图标+名称，
-    /// Win10 磁贴风格；不含选中/标记描边与事件（由调用方附加）。
+    /// 构建标准磁贴（主页 / 小组件页预览共用）：纯净封面图+聚焦标题浮层 或 强调色底+矢量/应用图标+名称，
+    /// 磁贴组支持 2×2 成员缩略预览；不含选中/标记描边与事件（由调用方附加）。
     /// </summary>
     public static Border BuildStandardTile(
         LaunchItem item, LaunchItem? group, double width, double height, Windows.UI.Color accent, bool noColor,
@@ -487,14 +676,67 @@ public static class TileStyle
     {
         // 抽屉"统一磁贴大小"开启时传 forceSmall：忽略磁贴自身大小，一律按小磁贴渲染
         var small = forceSmall || item.Size == TileSize.Small;
-        // 背景图片磁贴：铺满图片，不显示图标与名称（组成员同样保留原样式）
+        var large = !small && item.Size == TileSize.Large;
+        var radius = Radius;
+
+        // 背景图片磁贴：保留原图通透质感（去掉偏色蒙版），聚焦时底部浮现半透暗渐变标题栏
         if (item.HasCover)
         {
+            var coverGrid = new Grid();
+            if (!UsesCustomMountedFace(SettingsService.Current.TileTheme))
+                coverGrid.Children.Add(CreateSubtleTopSheen(radius, darkInk: false));
+
+            Border? titleBar = null;
+            if (!string.IsNullOrWhiteSpace(item.Name))
+            {
+                titleBar = new Border
+                {
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    Padding = small ? new Thickness(6, 12, 6, 5) : new Thickness(10, 18, 10, 7),
+                    CornerRadius = new CornerRadius(0, 0, Math.Max(0, radius - 0.5), Math.Max(0, radius - 0.5)),
+                    Visibility = Visibility.Collapsed,
+                    Opacity = 0.0,
+                    IsHitTestVisible = false,
+                    Background = new LinearGradientBrush
+                    {
+                        StartPoint = new Windows.Foundation.Point(0.5, 0),
+                        EndPoint = new Windows.Foundation.Point(0.5, 1),
+                        GradientStops =
+                        {
+                            new GradientStop { Color = Color.FromArgb(0x00, 8, 10, 16), Offset = 0 },
+                            new GradientStop { Color = Color.FromArgb(0xC6, 8, 10, 16), Offset = 0.62 },
+                            new GradientStop { Color = Color.FromArgb(0xE8, 8, 10, 16), Offset = 1 }
+                        }
+                    },
+                    Child = new TextBlock
+                    {
+                        Text = item.Name,
+                        FontSize = small ? 11 : 12.5,
+                        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                        Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+                        HorizontalAlignment = small ? HorizontalAlignment.Center : HorizontalAlignment.Left,
+                        TextAlignment = small ? Microsoft.UI.Xaml.TextAlignment.Center : Microsoft.UI.Xaml.TextAlignment.Left,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        MaxWidth = Math.Max(20, width - (small ? 12 : 20)),
+                        IsHitTestVisible = false
+                    }
+                };
+                coverGrid.Children.Add(titleBar);
+            }
+
+            Border? coverRunDot = null;
+            if (item.Kind == LaunchKind.App)
+            {
+                coverRunDot = CreateRunningAppDot(small);
+                coverGrid.Children.Add(coverRunDot);
+            }
+
             var coverTile = new Border
             {
                 Width = width,
                 Height = height,
-                CornerRadius = new CornerRadius(Radius),
+                CornerRadius = new CornerRadius(radius),
                 Background = new ImageBrush
                 {
                     ImageSource = item.CoverImage,
@@ -502,59 +744,57 @@ public static class TileStyle
                 },
                 BorderBrush = new SolidColorBrush(TileBorderColorFor(noColor ? null : accent)),
                 BorderThickness = new Thickness(TileBorderThickness),
-                Child = noColor ? null : new Border
-                {
-                    Background = AngledFill(Color.FromArgb(0x46, accent.R, accent.G, accent.B),
-                        Color.FromArgb(0x0D, accent.R, accent.G, accent.B),
-                        Color.FromArgb(0, accent.R, accent.G, accent.B)),
-                    IsHitTestVisible = false
-                }
+                Child = coverGrid,
+                RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5)
             };
+            if (titleBar is not null) CoverTitleBars.Add(coverTile, titleBar);
+            if (coverRunDot is not null) RunningAppDots.Add(coverTile, coverRunDot);
             ApplyTileAppearance(coverTile, false);
             return coverTile;
         }
 
         var (background, darkInk) = TileLook(accent, noColor);
         var grid = new Grid();
+        if (!noColor && !UsesCustomMountedFace(SettingsService.Current.TileTheme))
+            grid.Children.Add(CreateSubtleTopSheen(radius, darkInk));
 
         // 名称开关关闭 / 无颜色磁贴时不显示名称；小磁贴从图标下方居中显示标题
         var showName = SettingsService.Current.ShowTileName && !noColor;
         var smallWithName = small && showName;
 
-        // 图标：默认居中；小磁贴上要留出标题位置，图标整体上移
-        double iconSize = small ? 40 : 48;
-        var iconMargin = smallWithName ? new Thickness(0, 10, 0, 0) : new Thickness(0);
+        // 图标尺寸按小/长/大三档比例自适应，大磁贴不再空旷
+        double iconSize = small ? (smallWithName ? 34 : 40) : large ? 58 : 46;
+        var iconMargin = smallWithName
+            ? new Thickness(0, 10, 0, 0)
+            : (showName ? new Thickness(0, 0, 0, large ? 14 : 8) : new Thickness(0));
         var iconAlign = smallWithName ? VerticalAlignment.Top : VerticalAlignment.Center;
-        var isClash = item.Kind == LaunchKind.Widget && item.WidgetKind == WidgetKind.Clash;
+        var isGroupMosaic = item.Kind == LaunchKind.Group && group is null && item.Members.Count > 0;
         // 文件传输：图标在左、名称在右的横排布局
         var rowLayout = item.Kind == LaunchKind.Widget
             && item.WidgetKind == WidgetKind.FileTransfer
             && showName;
         if (rowLayout)
         {
+            var glyphBrush = TileGlyphInk(darkInk, accent, noColor);
             FrameworkElement rowIcon = item.HasIcon
                 ? new Image { Source = item.IconImage, Width = small ? 26 : 32, Height = small ? 26 : 32 }
-                : new FontIcon
-                {
-                    Glyph = item.Glyph,
-                    FontSize = small ? 24 : 30,
-                    Foreground = TileGlyphInk(darkInk, accent, noColor)
-                };
+                : (FrameworkElement)WidgetIcons.Create(WidgetKind.FileTransfer, small ? 26 : 32, glyphBrush);
             rowIcon.VerticalAlignment = VerticalAlignment.Center;
             var rowText = new TextBlock
             {
                 Text = item.Name,
                 FontSize = small ? 12 : 15,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = TileInk(darkInk),
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = width - (small ? 58 : 78)
+                MaxWidth = Math.Max(24, width - (small ? 58 : 78))
             };
             var row = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                Spacing = small ? 8 : 12,
-                Margin = new Thickness(small ? 10 : 16, 0, 10, 0),
+                Spacing = small ? 8 : 11,
+                Margin = new Thickness(small ? 10 : 14, 0, 10, 0),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false
@@ -563,87 +803,107 @@ public static class TileStyle
             row.Children.Add(rowText);
             grid.Children.Add(row);
         }
+        else if (isGroupMosaic)
+        {
+            grid.Children.Add(BuildGroupMosaic(item, small, large, showName, darkInk, accent, noColor));
+        }
         else
         {
+            var glyphBrush = TileGlyphInk(darkInk, accent, noColor);
             UIElement icon;
+            var keepRawFontIcon = item.Kind == LaunchKind.Widget && item.WidgetKind == WidgetKind.Settings && !item.HasIcon;
             if (item.HasIcon)
+            {
                 icon = new Image
                 {
                     Source = item.IconImage,
                     Width = iconSize,
                     Height = iconSize,
                     HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = iconAlign,
-                    Margin = iconMargin
+                    VerticalAlignment = VerticalAlignment.Center,
+                    IsHitTestVisible = false
                 };
-            else if (isClash)
+            }
+            else if (item.Kind == LaunchKind.Widget && !keepRawFontIcon)
             {
-                var cat = MakeCatIcon(small ? 34 : 46, TileGlyphInk(darkInk, accent, noColor));
-                cat.VerticalAlignment = iconAlign;
-                cat.Margin = iconMargin;
-                icon = cat;
+                var vecSize = small ? (smallWithName ? 30 : 34) : large ? 48 : 38;
+                icon = WidgetIcons.Create(item.WidgetKind, vecSize, glyphBrush);
             }
             else
+            {
                 icon = new FontIcon
                 {
                     Glyph = item.Glyph,
-                    FontSize = small ? 30 : 40,
-                    Foreground = TileGlyphInk(darkInk, accent, noColor),
+                    FontSize = small ? (smallWithName ? 28 : 32) : large ? 46 : 38,
+                    Foreground = glyphBrush,
                     HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = iconAlign,
-                    Margin = iconMargin
+                    VerticalAlignment = VerticalAlignment.Center,
+                    IsHitTestVisible = false
                 };
-            grid.Children.Add(icon);
+            }
+            grid.Children.Add(WrapIconWithGlow(icon, iconSize, accent, darkInk, noColor, iconAlign, iconMargin));
         }
 
-        // 组磁贴：右上角成员数量角标
-        if (item.Kind == LaunchKind.Group && group is null)
+        // 组磁贴角标：2×2 缩略图已直观展示前 4 项，仅在成员超过 4 个或空组时显示精巧数量胶囊
+        if (item.Kind == LaunchKind.Group && group is null && (!isGroupMosaic || item.Members.Count > 4))
             grid.Children.Add(new Border
             {
-                Width = 22,
-                Height = 22,
-                CornerRadius = new CornerRadius(11),
-                Background = darkInk ? TileInk(darkInk, 0x22) : new SolidColorBrush(Color.FromArgb(0x66, 0, 0, 0)),
+                MinWidth = 22,
+                Height = 20,
+                Padding = new Thickness(5, 0, 5, 0),
+                CornerRadius = new CornerRadius(10),
+                Background = darkInk ? TileInk(darkInk, 0x22) : new SolidColorBrush(Color.FromArgb(0x78, 0, 0, 0)),
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Top,
                 Margin = new Thickness(0, 6, 6, 0),
                 Child = new TextBlock
                 {
-                    Text = item.Members.Count.ToString(),
-                    FontSize = 12,
+                    Text = isGroupMosaic ? $"+{item.Members.Count - 4}" : item.Members.Count.ToString(),
+                    FontSize = 11,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Foreground = TileInk(darkInk),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
                 },
                 IsHitTestVisible = false
             });
 
-        // 名称：小磁贴底部居中（字号略小），其余磁贴左下角；组成员同样显示
-        // 文件传输已在上面用"图标左 + 名称右"渲染，这里不再叠加底部名称
+        // 名称：小磁贴底部居中（字号略小），其余磁贴左下角，SemiBold 更锐利
         if (showName && !rowLayout)
             grid.Children.Add(new TextBlock
             {
                 Text = item.Name,
                 FontSize = small ? 11 : 13,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = TileInk(darkInk),
                 Margin = small ? new Thickness(6, 0, 6, 6) : new Thickness(10, 0, 8, 8),
                 HorizontalAlignment = small ? HorizontalAlignment.Center : HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Bottom,
                 TextAlignment = small ? Microsoft.UI.Xaml.TextAlignment.Center : Microsoft.UI.Xaml.TextAlignment.Left,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = width - (small ? 12 : 20)
+                MaxWidth = Math.Max(20, width - (small ? 12 : 20)),
+                IsHitTestVisible = false
             });
+
+        Border? appRunDot = null;
+        if (item.Kind == LaunchKind.App)
+        {
+            appRunDot = CreateRunningAppDot(small);
+            grid.Children.Add(appRunDot);
+        }
 
         var tile = new Border
         {
             Width = width,
             Height = height,
-            CornerRadius = new CornerRadius(Radius),
+            CornerRadius = new CornerRadius(radius),
             Background = background,
             BorderBrush = new SolidColorBrush(TileBorderColorFor(noColor ? null : accent)),
             BorderThickness = new Thickness(TileBorderThickness),
             Child = grid,
             RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5)
         };
+        if (appRunDot is not null) RunningAppDots.Add(tile, appRunDot);
         ApplyTileAppearance(tile, darkInk, IsFixedTile(item) ? null : accent);
         return tile;
     }
@@ -1138,6 +1398,7 @@ public static class TileStyle
         // 标题：自定义标题（显示名称）非空时覆盖显示，留空则显示映射的按键名
         var label = string.IsNullOrWhiteSpace(item.Name) ? item.MappingLabel : item.Name;
 
+        var glyphBrush = TileGlyphInk(darkInk, accent, noColor);
         var grid = new Grid();
         if (item.Size == TileSize.Small)
         {
@@ -1148,14 +1409,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            stack.Children.Add(new FontIcon
-            {
-                Glyph = "\uE71B",
-                FontSize = 24,
-                Foreground = TileGlyphInk(darkInk, accent, noColor),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            stack.Children.Add(WidgetIcons.Create(WidgetKind.Mapping, 26, glyphBrush));
             stack.Children.Add(new TextBlock
             {
                 Text = label,
@@ -1178,14 +1432,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            row.Children.Add(new FontIcon
-            {
-                Glyph = "\uE71B",
-                FontSize = 30,
-                Foreground = TileGlyphInk(darkInk, accent, noColor),
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            row.Children.Add(WidgetIcons.Create(WidgetKind.Mapping, 32, glyphBrush));
             row.Children.Add(new TextBlock
             {
                 Text = label,
@@ -1209,14 +1456,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            stack.Children.Add(new FontIcon
-            {
-                Glyph = "\uE71B",
-                FontSize = 38,
-                Foreground = TileGlyphInk(darkInk, accent, noColor),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            stack.Children.Add(WidgetIcons.Create(WidgetKind.Mapping, 40, glyphBrush));
             stack.Children.Add(new TextBlock
             {
                 Text = label,
@@ -1265,8 +1505,7 @@ public static class TileStyle
         var (background, darkInk) = TileLook(accent, noColor);
         var ink = TileInk(darkInk);
         var label = string.IsNullOrWhiteSpace(item.Name) ? "修改器" : item.Name;
-        const string glyph = "\uE90F"; // 扳手（Repair）
-
+        var glyphBrush = TileGlyphInk(darkInk, accent, noColor);
         var grid = new Grid();
         if (item.Size == TileSize.Small)
         {
@@ -1277,14 +1516,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            stack.Children.Add(new FontIcon
-            {
-                Glyph = glyph,
-                FontSize = 24,
-                Foreground = TileGlyphInk(darkInk, accent, noColor),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            stack.Children.Add(WidgetIcons.Create(WidgetKind.Trainer, 26, glyphBrush));
             stack.Children.Add(new TextBlock
             {
                 Text = label,
@@ -1307,14 +1539,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            row.Children.Add(new FontIcon
-            {
-                Glyph = glyph,
-                FontSize = 30,
-                Foreground = TileGlyphInk(darkInk, accent, noColor),
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            row.Children.Add(WidgetIcons.Create(WidgetKind.Trainer, 32, glyphBrush));
             row.Children.Add(new TextBlock
             {
                 Text = label,
@@ -1338,14 +1563,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            stack.Children.Add(new FontIcon
-            {
-                Glyph = glyph,
-                FontSize = 38,
-                Foreground = TileGlyphInk(darkInk, accent, noColor),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            stack.Children.Add(WidgetIcons.Create(WidgetKind.Trainer, 40, glyphBrush));
             stack.Children.Add(new TextBlock
             {
                 Text = label,
@@ -1385,7 +1603,7 @@ public static class TileStyle
 
     /// <summary>
     /// 构建 OptiScaler 小组件磁贴：外壳（圆角/描边/填充/透明度/立体边缘）与普通磁贴完全一致，
-    /// 内容按尺寸分档——小(1×1)=胶片图标+名称；长(2×1)=图标 + 名称（居中横排）；
+    /// 内容按尺寸分档——小(1×1)=超分图标+名称；长(2×1)=图标 + 名称（居中横排）；
     /// 大(2×2)=图标 + 名称 + 提示"A 呼出菜单 · Y 注入"。内容仅随编辑变化，无需刷新引用。
     /// </summary>
     public static Border BuildOptiScalerTile(
@@ -1394,7 +1612,7 @@ public static class TileStyle
         var (background, darkInk) = TileLook(accent, noColor);
         var ink = TileInk(darkInk);
         var label = string.IsNullOrWhiteSpace(item.Name) ? "OptiScaler" : item.Name;
-        const string glyph = "\uE8C8"; // 层叠帧
+        var glyphBrush = TileGlyphInk(darkInk, accent, noColor);
 
         var grid = new Grid();
         if (item.Size == TileSize.Small)
@@ -1405,14 +1623,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            stack.Children.Add(new FontIcon
-            {
-                Glyph = glyph,
-                FontSize = 24,
-                Foreground = TileGlyphInk(darkInk, accent, noColor),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            stack.Children.Add(WidgetIcons.Create(WidgetKind.OptiScaler, 26, glyphBrush));
             stack.Children.Add(new TextBlock
             {
                 Text = label,
@@ -1434,14 +1645,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            row.Children.Add(new FontIcon
-            {
-                Glyph = glyph,
-                FontSize = 30,
-                Foreground = TileGlyphInk(darkInk, accent, noColor),
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            row.Children.Add(WidgetIcons.Create(WidgetKind.OptiScaler, 32, glyphBrush));
             row.Children.Add(new TextBlock
             {
                 Text = label,
@@ -1464,14 +1668,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            stack.Children.Add(new FontIcon
-            {
-                Glyph = glyph,
-                FontSize = 38,
-                Foreground = TileGlyphInk(darkInk, accent, noColor),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            stack.Children.Add(WidgetIcons.Create(WidgetKind.OptiScaler, 40, glyphBrush));
             stack.Children.Add(new TextBlock
             {
                 Text = label,
@@ -1520,7 +1717,7 @@ public static class TileStyle
         var (background, darkInk) = TileLook(accent, noColor);
         var ink = TileInk(darkInk);
         var label = string.IsNullOrWhiteSpace(item.Name) ? "游戏存档" : item.Name;
-        const string glyph = "\uE74E"; // 保存（Save）
+        var glyphBrush = TileGlyphInk(darkInk, accent, noColor);
 
         var grid = new Grid();
         if (item.Size == TileSize.Small)
@@ -1532,14 +1729,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            stack.Children.Add(new FontIcon
-            {
-                Glyph = glyph,
-                FontSize = 24,
-                Foreground = TileGlyphInk(darkInk, accent, noColor),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            stack.Children.Add(WidgetIcons.Create(WidgetKind.Backup, 26, glyphBrush));
             stack.Children.Add(new TextBlock
             {
                 Text = label,
@@ -1562,14 +1752,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            row.Children.Add(new FontIcon
-            {
-                Glyph = glyph,
-                FontSize = 30,
-                Foreground = TileGlyphInk(darkInk, accent, noColor),
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            row.Children.Add(WidgetIcons.Create(WidgetKind.Backup, 32, glyphBrush));
             row.Children.Add(new TextBlock
             {
                 Text = label,
@@ -1593,14 +1776,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            stack.Children.Add(new FontIcon
-            {
-                Glyph = glyph,
-                FontSize = 38,
-                Foreground = TileGlyphInk(darkInk, accent, noColor),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            stack.Children.Add(WidgetIcons.Create(WidgetKind.Backup, 40, glyphBrush));
             stack.Children.Add(new TextBlock
             {
                 Text = label,
@@ -1685,7 +1861,7 @@ public static class TileStyle
         var (background, darkInk) = TileLook(accent, noColor);
         var ink = TileInk(darkInk);
         var label = string.IsNullOrWhiteSpace(item.Name) ? "手柄映射" : item.Name;
-        const string glyph = "\uE7FC"; // 手柄（Gamepad）
+        var glyphBrush = TileGlyphInk(darkInk, accent, noColor);
 
         var refs = new GamepadMapTileRefs();
 
@@ -1699,14 +1875,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            stack.Children.Add(new FontIcon
-            {
-                Glyph = glyph,
-                FontSize = 24,
-                Foreground = TileGlyphInk(darkInk, accent, noColor),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            stack.Children.Add(WidgetIcons.Create(WidgetKind.GamepadMap, 26, glyphBrush));
             stack.Children.Add(BuildSwitchIcon(26, 14, 8, darkInk, out refs.Track, out refs.Knob));
             grid.Children.Add(stack);
         }
@@ -1720,14 +1889,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            row.Children.Add(new FontIcon
-            {
-                Glyph = glyph,
-                FontSize = 30,
-                Foreground = TileGlyphInk(darkInk, accent, noColor),
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            row.Children.Add(WidgetIcons.Create(WidgetKind.GamepadMap, 32, glyphBrush));
             var col = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
             col.Children.Add(new TextBlock
             {
@@ -1753,14 +1915,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            stack.Children.Add(new FontIcon
-            {
-                Glyph = glyph,
-                FontSize = 38,
-                Foreground = TileGlyphInk(darkInk, accent, noColor),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            stack.Children.Add(WidgetIcons.Create(WidgetKind.GamepadMap, 40, glyphBrush));
             stack.Children.Add(new TextBlock
             {
                 Text = label,
@@ -1831,7 +1986,7 @@ public static class TileStyle
         var (background, darkInk) = TileLook(accent, noColor);
         var ink = TileInk(darkInk);
         var label = string.IsNullOrWhiteSpace(item.Name) ? "性能监控" : item.Name;
-        const string glyph = "\uE9D9"; // 诊断（性能监控）
+        var glyphBrush = TileGlyphInk(darkInk, accent, noColor);
 
         var refs = new MonitorTileRefs();
 
@@ -1876,14 +2031,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            stack.Children.Add(new FontIcon
-            {
-                Glyph = glyph,
-                FontSize = 24,
-                Foreground = TileGlyphInk(darkInk, accent, noColor),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            stack.Children.Add(WidgetIcons.Create(WidgetKind.Monitor, 26, glyphBrush));
             stack.Children.Add(StatusRow(refs, 10));
             grid.Children.Add(stack);
         }
@@ -1896,14 +2044,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            row.Children.Add(new FontIcon
-            {
-                Glyph = glyph,
-                FontSize = 30,
-                Foreground = TileGlyphInk(darkInk, accent, noColor),
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            row.Children.Add(WidgetIcons.Create(WidgetKind.Monitor, 32, glyphBrush));
             var col = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
             col.Children.Add(new TextBlock
             {
@@ -1929,14 +2070,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            stack.Children.Add(new FontIcon
-            {
-                Glyph = glyph,
-                FontSize = 38,
-                Foreground = TileGlyphInk(darkInk, accent, noColor),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            stack.Children.Add(WidgetIcons.Create(WidgetKind.Monitor, 40, glyphBrush));
             stack.Children.Add(new TextBlock
             {
                 Text = label,
@@ -1997,7 +2131,7 @@ public static class TileStyle
         var (background, darkInk) = TileLook(accent, noColor);
         var ink = TileInk(darkInk);
         var label = string.IsNullOrWhiteSpace(item.Name) ? "下载模式" : item.Name;
-        const string glyph = "\uE896"; // 下载箭头
+        var glyphBrush = TileGlyphInk(darkInk, accent, noColor);
 
         var refs = new DownloadModeTileRefs();
         var grid = new Grid();
@@ -2023,14 +2157,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            stack.Children.Add(new FontIcon
-            {
-                Glyph = glyph,
-                FontSize = 24,
-                Foreground = TileGlyphInk(darkInk, accent, noColor),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            stack.Children.Add(WidgetIcons.Create(WidgetKind.DownloadMode, 26, glyphBrush));
             refs.Status = Status(10);
             refs.Status.MaxWidth = width - 12;
             stack.Children.Add(refs.Status);
@@ -2046,14 +2173,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            row.Children.Add(new FontIcon
-            {
-                Glyph = glyph,
-                FontSize = 30,
-                Foreground = TileGlyphInk(darkInk, accent, noColor),
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            row.Children.Add(WidgetIcons.Create(WidgetKind.DownloadMode, 32, glyphBrush));
             var col = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
             col.Children.Add(new TextBlock
             {
@@ -2080,14 +2200,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            stack.Children.Add(new FontIcon
-            {
-                Glyph = glyph,
-                FontSize = 36,
-                Foreground = TileGlyphInk(darkInk, accent, noColor),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            stack.Children.Add(WidgetIcons.Create(WidgetKind.DownloadMode, 38, glyphBrush));
             stack.Children.Add(new TextBlock
             {
                 Text = label,
@@ -2222,49 +2335,8 @@ public static class TileStyle
     {
         var (background, darkInk) = TileLook(accent, noColor);
         var ink = TileInk(darkInk);
-        // 小黄鸭线条使用当前磁贴的前景色。
-        Viewbox Duck(double size)
-        {
-            Microsoft.UI.Xaml.Shapes.Path Line(string data) => new()
-            {
-                Data = (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Geometry), data),
-                Stroke = ink,
-                StrokeThickness = 1.7,
-                StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round,
-                StrokeLineJoin = PenLineJoin.Round
-            };
-
-            var eye = new Ellipse
-            {
-                Width = 1.5,
-                Height = 1.5,
-                Fill = ink
-            };
-            Canvas.SetLeft(eye, 6.25);
-            Canvas.SetTop(eye, 5.65);
-
-            var canvas = new Canvas { Width = 24, Height = 24 };
-            // 身体：胸部 → 腹部 → 上翘的尾巴 → 背部，一笔闭合（朝左的橡皮鸭）
-            canvas.Children.Add(Line("M5.4,9.9 C3.2,11.0 2.4,13.2 2.6,15.2 C2.9,18.4 5.8,20.6 9.8,20.6 C13.4,20.6 16.6,19.3 18.9,16.9 C20.3,15.5 21.6,13.8 21.7,12.0 C21.8,10.6 20.7,9.8 19.6,10.2 C17.8,10.8 15.2,10.6 12.8,10.5 C10.4,10.4 7.6,10.0 5.4,9.9 Z"));
-            // 翅膀
-            canvas.Children.Add(Line("M7.8,12.8 C10.0,12.4 12.6,13.0 14.4,14.4 C15.7,15.5 16.3,16.6 15.9,17.4 C15.5,18.1 14.3,18.0 13.3,17.5 C11.3,16.5 9.2,14.7 7.8,12.8 Z"));
-            // 头部（下缘开口，与身体自然衔接）
-            canvas.Children.Add(Line("M5.7,9.8 A3.4,3.4 0 1,1 10.7,9.8"));
-            // 嘴
-            canvas.Children.Add(Line("M5.2,6.2 L2.4,6.8 L5.2,7.4"));
-            canvas.Children.Add(eye);
-
-            return new Viewbox
-            {
-                Width = size,
-                Height = size,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false,
-                Child = canvas
-            };
-        }
+        var glyphBrush = TileGlyphInk(darkInk, accent, noColor);
+        FrameworkElement Duck(double size) => (FrameworkElement)WidgetIcons.Create(WidgetKind.LosslessScaling, size, glyphBrush);
 
         var refs = new LosslessTileRefs();
 
@@ -2453,85 +2525,9 @@ public static class TileStyle
         public TextBlock Summary = null!;
     }
 
-    /// <summary>
-    /// 屏幕翻译自绘图标：一个显示器外框 + 底部两行字幕条（白色描边/填充，按传入尺寸等比缩放）。
-    /// 比字体图标更贴合"屏幕 + 译文"，小尺寸下也更清晰。
-    /// </summary>
-    private static FrameworkElement ScreenTranslateIcon(double size, bool darkInk)
-    {
-        var ink = TileInk(darkInk);
-        var stroke = Math.Max(1.2, size / 22);
-        var canvas = new Canvas
-        {
-            Width = size,
-            Height = size,
-            IsHitTestVisible = false,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-
-        var screen = new Border
-        {
-            Width = size,
-            Height = size * 0.66,
-            CornerRadius = new CornerRadius(size * 0.12),
-            BorderBrush = ink,
-            BorderThickness = new Thickness(stroke),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF))
-        };
-        Canvas.SetLeft(screen, 0);
-        Canvas.SetTop(screen, 0);
-        canvas.Children.Add(screen);
-
-        // 字幕条：两条白色圆角横线，居中排在"屏幕"下半部分
-        double barHeight = Math.Max(2, size / 16);
-        Rectangle Bar(double widthRatio) => new()
-        {
-            Width = size * widthRatio,
-            Height = barHeight,
-            RadiusX = barHeight / 2,
-            RadiusY = barHeight / 2,
-            Fill = ink,
-            Opacity = 0.95
-        };
-
-        var line1 = Bar(0.56);
-        Canvas.SetLeft(line1, size * 0.22);
-        Canvas.SetTop(line1, size * 0.38);
-        canvas.Children.Add(line1);
-
-        var line2 = Bar(0.36);
-        Canvas.SetLeft(line2, size * 0.32);
-        Canvas.SetTop(line2, size * 0.52);
-        canvas.Children.Add(line2);
-
-        // 底座：细支架 + 底座横线
-        var stand = new Rectangle
-        {
-            Width = size * 0.26,
-            Height = Math.Max(1.2, size / 30),
-            Fill = ink,
-            Opacity = 0.9
-        };
-        Canvas.SetLeft(stand, size * 0.37);
-        Canvas.SetTop(stand, size * 0.71);
-        canvas.Children.Add(stand);
-
-        var foot = new Rectangle
-        {
-            Width = size * 0.52,
-            Height = Math.Max(1.2, size / 30),
-            RadiusX = size / 60,
-            RadiusY = size / 60,
-            Fill = ink,
-            Opacity = 0.9
-        };
-        Canvas.SetLeft(foot, size * 0.24);
-        Canvas.SetTop(foot, size * 0.85);
-        canvas.Children.Add(foot);
-
-        return canvas;
-    }
+    /// <summary>屏幕翻译专属双语「文/A」矢量图标（由 WidgetIcons 统一提供）。</summary>
+    private static UIElement ScreenTranslateIcon(double size, Brush brush) =>
+        WidgetIcons.Create(WidgetKind.ScreenTranslate, size, brush);
 
     /// <summary>构建屏幕翻译小组件磁贴：小=图标+状态，长=图标+名称+状态，大=再加操作摘要</summary>
     public static (Border Tile, TranslateTileRefs Refs) BuildScreenTranslateTile(
@@ -2539,6 +2535,7 @@ public static class TileStyle
     {
         var (background, darkInk) = TileLook(accent, noColor);
         var ink = TileInk(darkInk);
+        var glyphBrush = TileGlyphInk(darkInk, accent, noColor);
         var label = string.IsNullOrWhiteSpace(item.Name) ? "屏幕翻译" : item.Name;
         var refs = new TranslateTileRefs();
 
@@ -2583,7 +2580,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            stack.Children.Add(ScreenTranslateIcon(24, darkInk));
+            stack.Children.Add(ScreenTranslateIcon(26, glyphBrush));
             stack.Children.Add(StatusRow(10));
             grid.Children.Add(stack);
             refs.Summary = new TextBlock { Visibility = Visibility.Collapsed };
@@ -2597,7 +2594,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            row.Children.Add(ScreenTranslateIcon(30, darkInk));
+            row.Children.Add(ScreenTranslateIcon(32, glyphBrush));
             var col = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
             col.Children.Add(new TextBlock
             {
@@ -2623,7 +2620,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            stack.Children.Add(ScreenTranslateIcon(38, darkInk));
+            stack.Children.Add(ScreenTranslateIcon(40, glyphBrush));
             stack.Children.Add(new TextBlock
             {
                 Text = label,
@@ -2685,7 +2682,7 @@ public static class TileStyle
     {
         public Border Tile = null!;         // 磁贴外壳
         public Image Icon = null!;          // 前台应用图标（有缓存图标时显示）
-        public FontIcon Fallback = null!;   // 无图标时的占位字形
+        public UIElement Fallback = null!;  // 无图标时的专属矢量图标
         public TextBlock Name = null!;      // 进程名
         public TextBlock State = null!;     // 状态（运行中/已冻结/未检测到）
         public TextBlock Title = null!;     // 窗口标题（仅大磁贴显示）
@@ -2701,10 +2698,11 @@ public static class TileStyle
     {
         var (background, darkInk) = TileLook(accent, noColor);
         var ink = TileInk(darkInk);
+        var fallbackSize = item.Size == TileSize.Small ? 26.0 : item.Size == TileSize.Wide ? 32.0 : 40.0;
         var refs = new ForegroundTileRefs
         {
             Icon = new Image { IsHitTestVisible = false },
-            Fallback = new FontIcon { Glyph = "\uE769", Foreground = TileGlyphInk(darkInk, accent, noColor), IsHitTestVisible = false },
+            Fallback = WidgetIcons.Create(WidgetKind.Foreground, fallbackSize, TileGlyphInk(darkInk, accent, noColor)),
             Name = new TextBlock
             {
                 FontSize = 16,
@@ -2731,7 +2729,7 @@ public static class TileStyle
             }
         };
 
-        // 图标层：图片与占位字形叠放，由 FillForegroundTile 切换可见性
+        // 图标层：图片与占位图标叠放，由 FillForegroundTile 切换可见性
         var iconHost = new Grid();
         iconHost.Children.Add(refs.Icon);
         iconHost.Children.Add(refs.Fallback);
@@ -2741,7 +2739,6 @@ public static class TileStyle
         {
             // 小：图标 + 状态（进程名放不下）
             refs.Icon.Width = refs.Icon.Height = 40;
-            refs.Fallback.FontSize = 26;
             refs.Name.Visibility = Visibility.Collapsed;
             refs.Title.Visibility = Visibility.Collapsed;
             refs.State.FontSize = 11;
@@ -2761,7 +2758,6 @@ public static class TileStyle
         {
             // 长：左图标 + 右（进程名 + 状态）
             refs.Icon.Width = refs.Icon.Height = 34;
-            refs.Fallback.FontSize = 30;
             refs.Name.MaxWidth = width - 96;
             refs.State.MaxWidth = width - 96;
             refs.Title.Visibility = Visibility.Collapsed;
@@ -2784,7 +2780,6 @@ public static class TileStyle
         {
             // 大：居中竖排，图标 + 进程名 + 窗口标题 + 状态 + 提示
             refs.Icon.Width = refs.Icon.Height = 44;
-            refs.Fallback.FontSize = 38;
             refs.Name.FontSize = 18;
             refs.State.FontSize = 13;
             refs.Name.HorizontalAlignment = HorizontalAlignment.Center;
@@ -3618,40 +3613,9 @@ public static class TileStyle
         public TextBlock Summary = null!;                    // 按键摘要（仅大尺寸）
     }
 
-    /// <summary>小猫咪线条图标：坐姿剪影描边，与小黄鸭图标同风格、可任意缩放不变形</summary>
-    private static Viewbox MakeCatIcon(double size, Brush brush)
-    {
-        // 小猫咪：简约线条风格（坐姿、双耳、前腿、卷尾），与小黄鸭图标一致
-        Microsoft.UI.Xaml.Shapes.Path Line(string data) => new()
-        {
-            Data = (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Geometry), data),
-            Stroke = brush,
-            StrokeThickness = 1.7,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round,
-            IsHitTestVisible = false
-        };
-
-        var canvas = new Canvas { Width = 24, Height = 24 };
-        // 头与身体轮廓（左侧为脸/胸，右侧为背，底边为坐姿）
-        canvas.Children.Add(Line("M9.4,3.1 C7.6,4.8 5.8,6.8 5.4,8.8 C4.8,11.2 4.7,14.6 5.0,17.2 C5.2,19.2 5.5,20.5 5.9,21.2 L10.8,21.2 C13.8,21.2 16.4,21.0 17.6,19.5 C18.9,17.9 19.4,15.6 19.0,13.6 C18.4,11.3 17.0,9.7 15.4,8.9 C15.0,7.0 14.5,5.2 13.9,3.2 L12.1,5.9 C11.5,5.6 10.9,5.6 10.4,6.0 Z"));
-        // 尾巴（贴地向右卷起）
-        canvas.Children.Add(Line("M18.9,17.8 C21.0,18.2 22.4,19.4 22.2,20.5 C22.0,21.5 20.6,21.9 19.2,21.3"));
-        // 前腿分缝
-        canvas.Children.Add(Line("M6.9,14.4 C6.7,17.0 6.7,19.2 6.9,20.9"));
-
-        return new Viewbox
-        {
-            Width = size,
-            Height = size,
-            Stretch = Stretch.Uniform,
-            Child = canvas,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            IsHitTestVisible = false
-        };
-    }
+    /// <summary>小猫咪线条图标：统一由 WidgetIcons 提供</summary>
+    private static UIElement MakeCatIcon(double size, Brush brush) =>
+        WidgetIcons.Create(WidgetKind.Clash, size, brush);
 
     /// <summary>
     /// 构建小猫咪小组件磁贴：外壳与普通磁贴一致，内容按尺寸分档——

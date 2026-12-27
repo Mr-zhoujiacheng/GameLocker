@@ -1003,6 +1003,7 @@ public sealed partial class MainPage : Page
         ForegroundWatcherService.StateChanged += OnForegroundChanged;
         ForegroundWatcherService.Start();
         RefreshForegroundTiles();
+        RefreshAppRunningDotsAsync();
         // 系统小组件：定时刷新读数（音量/亮度/射频被外部改动时同步磁贴）
         _nextRadioSampleAt = 0;
         if (_sysRefs.Count > 0) _sysTimer.Start();
@@ -1655,9 +1656,11 @@ public sealed partial class MainPage : Page
         _layoutGrid = grid;
 
         if (_lpTile is { } pressed && _tiles.Contains(pressed)) CancelLongPress();
+        StopHaloGlide();
         TileHost.Children.Clear();
         _placedTiles.Clear();
         _tiles.Clear();
+        _appRunDotTargets.Clear();
         _musicRefs.Clear();
         _photoRefs.Clear();
         _weatherRefs.Clear();
@@ -1689,6 +1692,9 @@ public sealed partial class MainPage : Page
             maxRow = Math.Max(maxRow, row + h - 1);
             maxCol = Math.Max(maxCol, col + w - 1);
             var tile = CreateTile(item, group, i, w, h, grid);
+            tile.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
+            if (item.Kind == LaunchKind.App)
+                _appRunDotTargets.Add((tile, item));
             if (SettingsService.Current.TileTheme == TileTheme.Cyberpunk && !item.HasCover &&
                 !(item.Kind == LaunchKind.Widget && item.WidgetKind is WidgetKind.Photos or WidgetKind.Wallpaper))
                 GameThemeVisuals.StyleCyberHomeTile(tile, TileStyle.AccentFor(item), w, h);
@@ -1758,6 +1764,7 @@ public sealed partial class MainPage : Page
         // SizeChanged→LayoutTiles 重建磁贴，若不在此重绘选中框，手柄选中框就会丢失。
         UpdateSelection(scrollToSelection);
         RefreshSettingsBadge();
+        RefreshAppRunningDotsAsync();
     }
 
     private void SyncMediaConsumers()
@@ -2194,25 +2201,45 @@ public sealed partial class MainPage : Page
         return tile;
     }
 
-    /// <summary>编辑模式专属"添加磁贴"（1×1 小）：淡色底 + 强调色加号，只作为"去添加"的入口控件——
-    /// 无名称、不挂长按/拖拽/双击手势。点击（或手柄选中后按 A）等同普通模式 X 键。</summary>
-    private Border CreateAddTile(double scale = 1) => new()
+    /// <summary>编辑模式专属"添加磁贴"（1×1 小）：虚线轮廓 + 主题自适应微透底 + 强调色加号，
+    /// 浅色/深色主题下皆清晰可辨。点击（或手柄选中后按 A）等同普通模式 X 键。</summary>
+    private Border CreateAddTile(double scale = 1)
     {
-        Width = Unit * scale,
-        Height = Unit * scale,
-        CornerRadius = new CornerRadius(TileStyle.Radius),
-        Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF)),
-        BorderBrush = new SolidColorBrush(TileStyle.EditMarkColor(0x66)),
-        BorderThickness = new Thickness(1.5),
-        Child = new FontIcon
+        var size = Unit * scale;
+        var radius = TileStyle.Radius;
+        var light = LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+        var host = new Grid();
+        host.Children.Add(new Microsoft.UI.Xaml.Shapes.Rectangle
+        {
+            RadiusX = radius,
+            RadiusY = radius,
+            Fill = new SolidColorBrush(light
+                ? Windows.UI.Color.FromArgb(0x14, 0x00, 0x00, 0x00)
+                : Windows.UI.Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF)),
+            Stroke = new SolidColorBrush(TileStyle.EditMarkColor(0xA8)),
+            StrokeThickness = 1.5,
+            StrokeDashArray = new DoubleCollection { 4, 3 },
+            IsHitTestVisible = false
+        });
+        host.Children.Add(new FontIcon
         {
             Glyph = "\uE710", // 加号
-            FontSize = 28 * scale,
+            FontSize = 26 * scale,
             Foreground = new SolidColorBrush(TileStyle.EditMarkColor()),
             HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        }
-    };
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false
+        });
+        return new Border
+        {
+            Width = size,
+            Height = size,
+            CornerRadius = new CornerRadius(radius),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5),
+            Child = host
+        };
+    }
 
     /// <summary>"添加磁贴"点击/按 A：直接弹出添加方式选择遮罩（与普通模式 X 键一致），
     /// 不退出编辑模式——加完返回主页仍停在编辑模式，方便继续调整</summary>
@@ -2363,6 +2390,18 @@ public sealed partial class MainPage : Page
     /// 编辑模式内轻点磁贴=标记选中，轻点设置磁贴：标记≥2=组合成磁贴组（加号），否则=退出编辑模式。</summary>
     private void AttachEditGestures(Border tile, LaunchItem item, LaunchItem? group, int index, bool isSettings)
     {
+        tile.PointerEntered += (_, _) =>
+        {
+            if (_moving || _inDrawer || _choiceOpen || ReferenceEquals(_dragTile, tile)) return;
+            if (index != _selected) AnimateTileScale(tile, 1.016, 120);
+        };
+        tile.PointerExited += (_, _) =>
+        {
+            if (_moving || ReferenceEquals(_dragTile, tile)) return;
+            var target = !_inDrawer && index == _selected ? 1.028 : 1.0;
+            AnimateTileScale(tile, target, 120);
+        };
+
         tile.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
         {
             _suppressTap = false;
@@ -2373,6 +2412,7 @@ public sealed partial class MainPage : Page
             // 常规模式长按与 Y 共用动作；组成员仅限制编辑/拖拽，不限制组件动作。
             if (!_moving && !IsTileButtonSource(e.OriginalSource, tile))
             {
+                AnimateTileScale(tile, 0.968, 90);
                 StartLongPress(tile, item, e);
                 tile.CapturePointer(e.Pointer);
                 return;
@@ -2403,14 +2443,26 @@ public sealed partial class MainPage : Page
             var p = e.GetCurrentPoint(TileHost).Position;
             if (_lpTile is not null && e.Pointer.PointerId == _lpPointerId)
             {
-                if (Dist(p, _lpStart) > 12) CancelLongPress(); // 移走了=取消长按
+                if (Dist(p, _lpStart) > 12)
+                {
+                    CancelLongPress(); // 移走了=取消长按
+                    AnimateTileScale(tile, !_inDrawer && index == _selected ? 1.028 : 1.0, 110);
+                }
                 return;
             }
             if (_dragTile is null || !ReferenceEquals(_dragTile, tile) || e.Pointer.PointerId != _dragPointerId) return;
             if (!_dragMoved && Dist(p, _dragStart) < 10) return; // 未超过阈值仍是轻点
             CancelLongPress();
             _dragMoved = true;
-            tile.RenderTransform = new TranslateTransform { X = p.X - _dragStart.X, Y = p.Y - _dragStart.Y };
+            StopTileScaleAnim(tile);
+            tile.RenderTransform = new CompositeTransform
+            {
+                TranslateX = p.X - _dragStart.X,
+                TranslateY = p.Y - _dragStart.Y,
+                ScaleX = 1.045,
+                ScaleY = 1.045
+            };
+            tile.Opacity = TileStyle.Opacity * 0.90;
             Canvas.SetZIndex(tile, 10);
             MechaConsole.SetTileOutline(tile, TileStyle.EditGrabColor, 3);
             // 悬停在设置磁贴上：变垃圾桶（松手即删除）；否则按标记数显示加号/普通
@@ -2429,6 +2481,7 @@ public sealed partial class MainPage : Page
             if (_lpTile is not null && ReferenceEquals(_lpTile, tile) && e.Pointer.PointerId == _lpPointerId)
             {
                 CancelLongPress();
+                AnimateTileScale(tile, !_inDrawer && index == _selected ? 1.028 : 1.0, 120);
                 return;
             }
             if (_dragTile is null || !ReferenceEquals(_dragTile, tile) || e.Pointer.PointerId != _dragPointerId) return;
@@ -2477,6 +2530,7 @@ public sealed partial class MainPage : Page
             if (_lpTile is not null && ReferenceEquals(_lpTile, tile))
             {
                 CancelLongPress();
+                AnimateTileScale(tile, !_inDrawer && index == _selected ? 1.028 : 1.0, 120);
             }
         }), true);
     }
@@ -2485,6 +2539,7 @@ public sealed partial class MainPage : Page
     {
         // 有效放置会重建磁贴。原磁贴仍在画布上时，复位它和选中框。
         if (!ReferenceEquals(tile.Parent, TileHost)) return;
+        tile.Opacity = TileStyle.Opacity;
         tile.RenderTransform = null;
         UpdateSelection(scrollToSelection: false);
     }
@@ -2703,6 +2758,7 @@ public sealed partial class MainPage : Page
     private void ActivateAt(int index)
     {
         if (index < 0 || index >= _display.Count) return;
+        if (index < _tiles.Count && !_moving) PulseTilePress(_tiles[index]);
         var (item, group) = _display[index];
         if (item.Kind == LaunchKind.Widget)
         {
@@ -5638,7 +5694,84 @@ public sealed partial class MainPage : Page
     }
 
     /// <summary>前台应用/冻结状态变化（可能来自后台轮询线程）：marshal 回 UI 线程后刷新磁贴内容</summary>
-    private void OnForegroundChanged() => QueuePageRefresh(RefreshForegroundTiles);
+    private void OnForegroundChanged() => QueuePageRefresh(() =>
+    {
+        RefreshForegroundTiles();
+        RefreshAppRunningDotsAsync();
+    });
+
+    private readonly List<(Border Tile, LaunchItem Item)> _appRunDotTargets = [];
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> ResolvedExeNames =
+        new(StringComparer.OrdinalIgnoreCase);
+    private int _appRunScanBusy;
+    private long _lastAppRunScanMs;
+
+    /// <summary>后台轻量扫描正在运行的进程，为对应应用磁贴点亮右上角极简呼吸状态点（不阻塞 UI 线程）。</summary>
+    private void RefreshAppRunningDotsAsync()
+    {
+        if (!_pageWorkActive || _appRunDotTargets.Count == 0) return;
+        var now = Environment.TickCount64;
+        if (now - _lastAppRunScanMs < 900) return;
+        if (Interlocked.CompareExchange(ref _appRunScanBusy, 1, 0) != 0) return;
+        _lastAppRunScanMs = now;
+
+        var snapshot = _appRunDotTargets.ToArray();
+        _ = Task.Run(() =>
+        {
+            var runningNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                foreach (var proc in System.Diagnostics.Process.GetProcesses())
+                {
+                    try { runningNames.Add(proc.ProcessName); }
+                    catch { }
+                    finally { proc.Dispose(); }
+                }
+            }
+            catch { }
+
+            var states = new bool[snapshot.Length];
+            for (var i = 0; i < snapshot.Length; i++)
+            {
+                var target = snapshot[i].Item.Target;
+                if (string.IsNullOrWhiteSpace(target)) continue;
+                var procName = ResolveAppProcessName(target);
+                if (!string.IsNullOrEmpty(procName) && runningNames.Contains(procName))
+                    states[i] = true;
+            }
+
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                Interlocked.Exchange(ref _appRunScanBusy, 0);
+                if (!_pageWorkActive) return;
+                for (var i = 0; i < snapshot.Length; i++)
+                {
+                    if (ReferenceEquals(snapshot[i].Tile.Parent, TileHost))
+                        TileStyle.SetAppRunningIndicator(snapshot[i].Tile, states[i]);
+                }
+            });
+        });
+    }
+
+    private static string ResolveAppProcessName(string target)
+    {
+        if (ResolvedExeNames.TryGetValue(target, out var cached)) return cached;
+        var resolved = target;
+        if (target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+        {
+            try { resolved = DropImportService.ResolveShortcutTarget(target) ?? target; }
+            catch { }
+        }
+        var name = "";
+        try
+        {
+            if (resolved.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                name = Path.GetFileNameWithoutExtension(resolved);
+        }
+        catch { }
+        ResolvedExeNames[target] = name;
+        return name;
+    }
 
     /// <summary>刷新所有系统小组件磁贴的读数（右摇杆切换面板项、音量/亮度/射频变化后调用）</summary>
     private void RefreshSystemTiles()
@@ -6631,6 +6764,123 @@ public sealed partial class MainPage : Page
 
     // ---- 选择 / 导航 ----
 
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Border, Microsoft.UI.Xaml.Media.Animation.Storyboard> TileScaleAnims = new();
+    private Microsoft.UI.Xaml.Media.Animation.Storyboard? _haloGlideSb;
+
+    private static void StopTileScaleAnim(Border tile)
+    {
+        if (!TileScaleAnims.TryGetValue(tile, out var sb)) return;
+        double curX = 1.0, curY = 1.0;
+        if (tile.RenderTransform is ScaleTransform st)
+        {
+            curX = st.ScaleX;
+            curY = st.ScaleY;
+        }
+        sb.Stop();
+        TileScaleAnims.Remove(tile);
+        if (tile.RenderTransform is ScaleTransform stAfter)
+        {
+            stAfter.ScaleX = curX;
+            stAfter.ScaleY = curY;
+        }
+    }
+
+    private void AnimateTileScale(Border tile, double toScale, int durationMs = 140)
+    {
+        if (ReferenceEquals(_dragTile, tile) && _dragMoved) return;
+        if (_groupAnimating) return;
+        StopTileScaleAnim(tile);
+
+        ScaleTransform st;
+        if (tile.RenderTransform is ScaleTransform existing)
+        {
+            st = existing;
+        }
+        else if (tile.RenderTransform is null)
+        {
+            st = new ScaleTransform { ScaleX = 1.0, ScaleY = 1.0 };
+            tile.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
+            tile.RenderTransform = st;
+        }
+        else
+        {
+            return;
+        }
+
+        if (Math.Abs(st.ScaleX - toScale) < 0.002 && Math.Abs(st.ScaleY - toScale) < 0.002)
+        {
+            st.ScaleX = st.ScaleY = toScale;
+            return;
+        }
+
+        var ease = new Microsoft.UI.Xaml.Media.Animation.CubicEase
+        {
+            EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut
+        };
+        var dur = new Duration(TimeSpan.FromMilliseconds(durationMs));
+        var sx = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
+        {
+            From = st.ScaleX, To = toScale, Duration = dur, EasingFunction = ease
+        };
+        var sy = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
+        {
+            From = st.ScaleY, To = toScale, Duration = dur, EasingFunction = ease
+        };
+        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(sx, st);
+        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(sx, "ScaleX");
+        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(sy, st);
+        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(sy, "ScaleY");
+        var sb = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
+        sb.Children.Add(sx);
+        sb.Children.Add(sy);
+        sb.Completed += (_, _) =>
+        {
+            st.ScaleX = st.ScaleY = toScale;
+            if (TileScaleAnims.TryGetValue(tile, out var cur) && ReferenceEquals(cur, sb))
+                TileScaleAnims.Remove(tile);
+        };
+        TileScaleAnims.Add(tile, sb);
+        sb.Begin();
+    }
+
+    private void PulseTilePress(Border tile)
+    {
+        if (ReferenceEquals(_dragTile, tile) && _dragMoved) return;
+        AnimateTileScale(tile, 0.962, 75);
+        _ = RestoreTileScaleAfterPressAsync(tile);
+    }
+
+    private async Task RestoreTileScaleAfterPressAsync(Border tile)
+    {
+        try
+        {
+            await Task.Delay(80);
+            if (!ReferenceEquals(tile.Parent, TileHost)) return;
+            var isSel = !_inDrawer && _selected >= 0 && _selected < _tiles.Count && ReferenceEquals(_tiles[_selected], tile);
+            AnimateTileScale(tile, isSel ? 1.028 : 1.0, 130);
+        }
+        catch { }
+    }
+
+    private void StopHaloGlide()
+    {
+        if (_haloGlideSb is null) return;
+        if (_selectionHalo is { } halo)
+        {
+            var curL = Canvas.GetLeft(halo);
+            var curT = Canvas.GetTop(halo);
+            _haloGlideSb.Stop();
+            _haloGlideSb = null;
+            if (!double.IsNaN(curL)) Canvas.SetLeft(halo, curL);
+            if (!double.IsNaN(curT)) Canvas.SetTop(halo, curT);
+        }
+        else
+        {
+            _haloGlideSb.Stop();
+            _haloGlideSb = null;
+        }
+    }
+
     private void UpdateSelection(bool scrollToSelection = true, int? previousSelection = null)
     {
         // 手柄光标是磁贴描边：先撤掉可能残留的系统焦点框（呼出/重建磁贴后音乐播放键等
@@ -6640,15 +6890,20 @@ public sealed partial class MainPage : Page
         {
             if (previousSelection.HasValue && i != previousSelection.Value && i != _selected) continue;
             var t = _tiles[i];
+            var selected = !_inDrawer && i == _selected;
+            // 封面磁贴聚焦时底部平滑浮现名称，离开后恢复纯享封面
+            TileStyle.SetCoverTitleVisible(t, selected);
             // 焦点在抽屉区域时不点亮磁贴区选中框（避免与内层焦点/面板强调色混淆）
-            if (!_inDrawer && i == _selected)
+            if (selected)
             {
                 // 保持磁贴内边距，清晰的描边由光晕层盖在磁贴外侧。
                 if (SettingsService.Current.TileTheme == TileTheme.PixelArcade)
                     MechaConsole.SetTileOutline(t, TileStyle.HomeIdleBorderColor, 1);
                 else
                     MechaConsole.SetTileOutline(t, TileStyle.HomeFocusColor, 2);
-                Microsoft.UI.Xaml.Controls.Canvas.SetZIndex(t, 1);
+                Microsoft.UI.Xaml.Controls.Canvas.SetZIndex(t, 2);
+                if (!(_moving && ReferenceEquals(_dragTile, t) && _dragMoved))
+                    AnimateTileScale(t, 1.028, 140);
             }
             else
             {
@@ -6667,6 +6922,8 @@ public sealed partial class MainPage : Page
                     MechaConsole.SetTileOutline(t, TileStyle.HomeIdleBorderColor, 1);
                 }
                 Microsoft.UI.Xaml.Controls.Canvas.SetZIndex(t, 0);
+                if (!(_moving && ReferenceEquals(_dragTile, t) && _dragMoved))
+                    AnimateTileScale(t, 1.0, 140);
             }
         }
         if (scrollToSelection && !HomeViewportLocked && !_inDrawer && _selected >= 0 && _selected < _tiles.Count)
@@ -6710,20 +6967,83 @@ public sealed partial class MainPage : Page
 
         if (_selectionHalo is { } existing && _selectionHaloHost is { } previousHost && !ReferenceEquals(previousHost, host))
         {
+            StopHaloGlide();
             previousHost.Children.Remove(existing);
             _selectionHaloHost = null;
         }
         if (tile is null || host is null)
         {
+            StopHaloGlide();
             if (_selectionHalo is not null) _selectionHalo.DataContext = null;
             return;
         }
 
         var halo = _selectionHalo ??= CreateSelectionHalo();
+        var targetLeft = Canvas.GetLeft(tile);
+        var targetTop = Canvas.GetTop(tile);
+        var canGlide = !_dragMoved
+            && host.Children.Contains(halo)
+            && halo.DataContext is Border prevTile
+            && !ReferenceEquals(prevTile, tile)
+            && ReferenceEquals(prevTile.Parent, host);
+
         halo.Width = tile.Width;
         halo.Height = tile.Height;
-        Canvas.SetLeft(halo, Canvas.GetLeft(tile));
-        Canvas.SetTop(halo, Canvas.GetTop(tile));
+        if (canGlide)
+        {
+            var fromLeft = Canvas.GetLeft(halo);
+            var fromTop = Canvas.GetTop(halo);
+            StopHaloGlide();
+            if (!double.IsNaN(fromLeft) && !double.IsNaN(fromTop)
+                && (Math.Abs(fromLeft - targetLeft) > 0.5 || Math.Abs(fromTop - targetTop) > 0.5))
+            {
+                Canvas.SetLeft(halo, fromLeft);
+                Canvas.SetTop(halo, fromTop);
+                var ease = new Microsoft.UI.Xaml.Media.Animation.CubicEase
+                {
+                    EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut
+                };
+                var dur = new Duration(TimeSpan.FromMilliseconds(110));
+                var ax = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
+                {
+                    From = fromLeft, To = targetLeft, Duration = dur, EasingFunction = ease, EnableDependentAnimation = true
+                };
+                var ay = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
+                {
+                    From = fromTop, To = targetTop, Duration = dur, EasingFunction = ease, EnableDependentAnimation = true
+                };
+                Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(ax, halo);
+                Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(ax, "(Canvas.Left)");
+                Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(ay, halo);
+                Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(ay, "(Canvas.Top)");
+                var sb = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
+                sb.Children.Add(ax);
+                sb.Children.Add(ay);
+                sb.Completed += (_, _) =>
+                {
+                    if (ReferenceEquals(_haloGlideSb, sb))
+                    {
+                        Canvas.SetLeft(halo, targetLeft);
+                        Canvas.SetTop(halo, targetTop);
+                        sb.Stop();
+                        _haloGlideSb = null;
+                    }
+                };
+                _haloGlideSb = sb;
+                sb.Begin();
+            }
+            else
+            {
+                Canvas.SetLeft(halo, targetLeft);
+                Canvas.SetTop(halo, targetTop);
+            }
+        }
+        else
+        {
+            StopHaloGlide();
+            Canvas.SetLeft(halo, targetLeft);
+            Canvas.SetTop(halo, targetTop);
+        }
         halo.DataContext = tile;
         var radius = tile.CornerRadius.TopLeft;
         var focus = TileStyle.HomeFocusColor;

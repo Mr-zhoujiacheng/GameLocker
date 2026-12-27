@@ -67,10 +67,10 @@ public sealed partial class WidgetPage : Page
         new(WidgetKind.Music, WidgetCategory.Media, "music", "音乐控制器", "\uE8D6",
             "实时显示专辑封面与曲目，控制播放暂停与切歌，在主页按 A 快速播放/暂停",
             TileSize.Large),
-        new(WidgetKind.Weather, WidgetCategory.Media, "weather", "天气", "\uE706",
+        new(WidgetKind.Weather, WidgetCategory.Media, "weather", "天气", "\uE753",
             "显示当地实时天气、温度与风力，点按或按 A 刷新最新天气预报",
             TileSize.Wide),
-        new(WidgetKind.System, WidgetCategory.Performance, "system", "系统", "\uE770",
+        new(WidgetKind.System, WidgetCategory.Performance, "system", "系统", "\uE9E9",
             "快捷调节音量亮度、Wi-Fi、蓝牙与电源计划，右摇杆左右切换项目",
             TileSize.Wide),
 
@@ -97,21 +97,21 @@ public sealed partial class WidgetPage : Page
             "一键启动小黄鸭（Lossless Scaling）并自动触发当前游戏窗口补帧",
             TileSize.Wide),
 
-        new(WidgetKind.Photos, WidgetCategory.Media, "photo", "图片组", "\uE91B",
+        new(WidgetKind.Photos, WidgetCategory.Media, "photo", "图片组", "\uE8B9",
             "在主页轮播本地文件夹中的照片，按 R3 选择目录并支持自定义切换速度",
             TileSize.Large),
         new(WidgetKind.Wallpaper, WidgetCategory.Media, "wallpaper", "壁纸", "\uE91B",
             "自动轮播精选高清壁纸，在主页按 A 可直接设为桌面或锁屏壁纸",
             TileSize.Large),
 
-        new(WidgetKind.Mapping, WidgetCategory.Tools, "mapping", "磁贴映射", "\uE765",
+        new(WidgetKind.Mapping, WidgetCategory.Tools, "mapping", "磁贴映射", "\uE71B",
             "将常用组合键绑定为磁贴快捷宏，点按即刻触发，支持添加多个独立磁贴",
             TileSize.Wide, AllowMultiple: true),
         new(WidgetKind.GamepadMap, WidgetCategory.Gaming, "gamepadmap", "手柄映射", "\uE7FC",
             "将手柄按键映射为键盘鼠标操作，按 A 一键启停，支持添加多套方案",
             TileSize.Wide, AllowMultiple: true),
 
-        new(WidgetKind.Foreground, WidgetCategory.Performance, "foreground", "前台应用", "\uE7C4",
+        new(WidgetKind.Foreground, WidgetCategory.Performance, "foreground", "前台应用", "\uE769",
             "实时监测当前前台窗口与进程，支持一键冻结挂起或强制结束进程",
             TileSize.Wide),
         new(WidgetKind.ScreenTranslate, WidgetCategory.Gaming, "screentranslate", "屏幕翻译", "\uE8C1",
@@ -120,7 +120,7 @@ public sealed partial class WidgetPage : Page
         new(WidgetKind.Clash, WidgetCategory.Tools, "clash", "Clash", "\uE774",
             "快速开关系统代理并查看连接状态，按 Y 键一键测速选择最佳节点",
             TileSize.Wide),
-        new(WidgetKind.FileTransfer, WidgetCategory.Tools, "filetransfer", "文件传输", "\uE8B7",
+        new(WidgetKind.FileTransfer, WidgetCategory.Tools, "filetransfer", "文件传输", "\uE8AB",
             "局域网跨设备扫码高速互传文件，掌机、手机与电脑传档一步到位",
             TileSize.Wide),
         new(WidgetKind.Keyboard, WidgetCategory.Tools, "keyboard", "屏幕键盘", "\uE765",
@@ -784,26 +784,28 @@ public sealed partial class WidgetPage : Page
     }
 
     /// <summary>
-    /// 标准小组件（回收站/文件传输/屏幕键盘）在画廊内统一呈现左图标+右名称的清晰横排组件样式；
+    /// 标准小组件（回收站/文件传输/屏幕键盘）在画廊内统一呈现左矢量图标+右名称的清晰横排组件样式；
     /// 递归定位主题装甲外壳（如 BladeTileFace/MechaTileFace）内部真正的内容 Grid。
     /// </summary>
     private static Border BuildStandardWidePreview(LaunchItem item, double w, double h)
     {
         var tile = TileStyle.BuildStandardTile(
             item, null, w, h, TileStyle.AccentFor(item), TileStyle.IsNoColor(item));
-        var host = FindLoneFontIconHost(tile.Child, out var icon);
-        if (host is not null && icon is not null)
+        var host = FindStandardContentGrid(tile.Child);
+        if (host is not null && !ContainsTextBlock(host))
         {
-            host.Children.Remove(icon);
-            icon.FontSize = 30;
-            icon.Margin = new Thickness(0);
-            icon.VerticalAlignment = VerticalAlignment.Center;
-            icon.HorizontalAlignment = HorizontalAlignment.Center;
+            // 无名称模式（或无颜色模式）下补全左矢量图标 + 右名称横排，避免画廊中出现无文字卡片
+            for (var i = host.Children.Count - 1; i >= 0; i--)
+            {
+                if (host.Children[i] is Grid or Viewbox or FontIcon)
+                    host.Children.RemoveAt(i);
+            }
 
             var darkInk = tile.RequestedTheme == ElementTheme.Light;
             var textBrush = darkInk
                 ? LauncherPageTheme.Ink
                 : new SolidColorBrush(Colors.White);
+            var iconBrush = darkInk ? LauncherPageTheme.Ink : LauncherPageTheme.Accent;
 
             var row = new StackPanel
             {
@@ -813,7 +815,7 @@ public sealed partial class WidgetPage : Page
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false
             };
-            row.Children.Add(icon);
+            row.Children.Add(WidgetIcons.Create(item.WidgetKind, 32, iconBrush));
             row.Children.Add(new TextBlock
             {
                 Text = item.Name,
@@ -830,26 +832,40 @@ public sealed partial class WidgetPage : Page
         return tile;
     }
 
-    private static Grid? FindLoneFontIconHost(DependencyObject? node, out FontIcon? loneIcon)
+    private static bool ContainsTextBlock(DependencyObject? node)
     {
-        loneIcon = null;
-        if (node is null) return null;
-
-        if (node is Grid g && g.Children.Count == 1 && g.Children[0] is FontIcon fi)
-        {
-            loneIcon = fi;
-            return g;
-        }
-        if (node is Border b)
-            return FindLoneFontIconHost(b.Child, out loneIcon);
+        if (node is null) return false;
+        if (node is TextBlock) return true;
+        if (node is Border b) return ContainsTextBlock(b.Child);
         if (node is Panel p)
         {
             foreach (var child in p.Children)
+                if (ContainsTextBlock(child)) return true;
+        }
+        return false;
+    }
+
+    private static Grid? FindStandardContentGrid(DependencyObject? node)
+    {
+        if (node is null) return null;
+        if (node is Grid g)
+        {
+            foreach (var child in g.Children)
             {
-                var found = FindLoneFontIconHost(child, out loneIcon);
+                if (child is FontIcon or Viewbox) return g;
+                if (child is Grid inner)
+                {
+                    foreach (var gc in inner.Children)
+                        if (gc is FontIcon or Viewbox) return g;
+                }
+            }
+            foreach (var child in g.Children)
+            {
+                var found = FindStandardContentGrid(child);
                 if (found is not null) return found;
             }
         }
+        if (node is Border b) return FindStandardContentGrid(b.Child);
         return null;
     }
 
@@ -883,15 +899,8 @@ public sealed partial class WidgetPage : Page
         };
         refs.CoverBox.BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, accent.R, accent.G, accent.B));
         refs.CoverBox.BorderThickness = new Thickness(1);
-        refs.CoverBox.Child = new FontIcon
-        {
-            Glyph = "\uE8D6",
-            FontSize = 30,
-            Foreground = light ? LauncherPageTheme.OnAccent : new SolidColorBrush(Color.FromArgb(0xF2, 255, 255, 255)),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            IsHitTestVisible = false
-        };
+        var musicBrush = light ? LauncherPageTheme.OnAccent : new SolidColorBrush(Color.FromArgb(0xF2, 255, 255, 255));
+        refs.CoverBox.Child = WidgetIcons.Create(WidgetKind.Music, 34, musicBrush);
     }
 
     private static Grid? FindHostGrid(DependencyObject? node, UIElement target)
@@ -1204,7 +1213,7 @@ public sealed partial class WidgetPage : Page
         var changed = !ReferenceEquals(entry, _lastInfoEntry);
         _lastInfoEntry = entry;
 
-        InfoIcon.Glyph = meta.Glyph;
+        InfoIconBox.Child = WidgetIcons.Create(meta.Kind, 20, LauncherPageTheme.Accent);
         InfoTitle.Text = meta.Title;
         InfoDesc.Text = meta.Description;
 

@@ -1,11 +1,13 @@
 using System.Diagnostics;
+using System.Net;
+using System.Reflection;
 using System.Text.Json;
 
 namespace GameLocker.Services;
 
 /// <summary>
-/// GitHub Releases 更新器：读取最新 release、比对程序集版本，
-/// 下载固定命名的 Inno Setup 安装包（校验大小与 SHA256），静默启动安装。
+/// GitHub Releases 更新器：读取最新正式版（/releases/latest）或测试版（/releases/tags/beta-latest），
+/// 比对程序集版本与测试构建号，下载固定命名的 Inno Setup 安装包（校验大小与 SHA256），静默启动安装。
 /// </summary>
 public static class UpdateService
 {
@@ -20,9 +22,32 @@ public static class UpdateService
     /// <summary>本次运行是否已完成过自动检查（避免关于页重复触发）</summary>
     public static bool AutoChecked { get; private set; }
 
+    /// <summary>最近一次测试通道检查是否因云端尚未发布 beta-latest（404）而返回空</summary>
+    public static bool LastBetaReleaseMissing { get; private set; }
+
+    /// <summary>当前运行程序的版本身份（含正式/测试标识与测试构建号）</summary>
+    public static BuildIdentity CurrentBuild { get; } = ReadCurrentBuild();
+
     /// <summary>当前程序版本（规范成 4 段，便于与 tag 比较）</summary>
-    public static Version CurrentVersion =>
-        Normalize(typeof(UpdateService).Assembly.GetName().Version ?? new Version(1, 0, 0));
+    public static Version CurrentVersion => CurrentBuild.Version;
+
+    /// <summary>当前是否启用测试版更新通道</summary>
+    public static bool IsBetaChannelEnabled => SettingsService.Current.UseBetaUpdates;
+
+    private static BuildIdentity ReadCurrentBuild()
+    {
+        var assembly = typeof(UpdateService).Assembly;
+        var infoVersion = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        return UpdateChannelLogic.ParseCurrentBuild(assembly.GetName().Version, infoVersion);
+    }
+
+    /// <summary>切换正式/测试更新通道后清空上一通道的缓存检查结果</summary>
+    public static void ResetCheckState()
+    {
+        LatestFound = null;
+        AutoChecked = false;
+        LastBetaReleaseMissing = false;
+    }
 
     private static readonly object DownloadGate = new();
     private static Task<string>? _downloadTask;
@@ -124,52 +149,32 @@ public static class UpdateService
         catch (Exception ex) { DebugLog.Write($"[更新] 检查失败：{ex.Message}"); }
     }
 
-    /// <summary>查询最新 release；返回 null 表示已是最新。异常向上抛出，供手动检查显示原因</summary>
+    /// <summary>查询最新 release；返回 null 表示已是最新（或测试通道暂无构建）。异常向上抛出，供手动检查显示原因</summary>
     public static async Task<UpdateInfo?> CheckAsync(CancellationToken ct = default)
     {
-        var url = $"https://api.github.com/repos/{Owner}/{Repo}/releases/latest";
+        var betaChannel = IsBetaChannelEnabled;
+        LastBetaReleaseMissing = false;
+
+        var url = betaChannel
+            ? $"https://api.github.com/repos/{Owner}/{Repo}/releases/tags/{UpdateChannelLogic.BetaReleaseTag}"
+            : $"https://api.github.com/repos/{Owner}/{Repo}/releases/latest";
+
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Accept.ParseAdd("application/vnd.github+json");
         using var res = await Http.SendAsync(request, ct);
+        if (betaChannel && res.StatusCode == HttpStatusCode.NotFound)
+        {
+            LastBetaReleaseMissing = true;
+            LatestFound = null;
+            return null;
+        }
         res.EnsureSuccessStatusCode();
         await using var stream = await res.Content.ReadAsStreamAsync(ct);
         using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
-        var root = doc.RootElement;
 
-        var tag = root.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "" : "";
-        var versionText = tag.Trim().TrimStart('v', 'V');
-        if (!Version.TryParse(versionText, out var remote)) return null;
-        remote = Normalize(remote);
-        if (remote.CompareTo(CurrentVersion) <= 0) return null;
-
-        // 安装包：发布时固定为 GameLocker-Setup-v{版本}.exe
-        Uri? installer = null;
-        var name = $"GameLocker-Setup-v{remote}.exe";
-        long size = 0;
-        string? sha256 = null;
-        if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var a in assets.EnumerateArray())
-            {
-                var assetName = a.TryGetProperty("name", out var ne) ? ne.GetString() ?? "" : "";
-                if (!assetName.StartsWith("GameLocker-Setup", StringComparison.OrdinalIgnoreCase)
-                    || !assetName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
-                name = assetName;
-                if (a.TryGetProperty("browser_download_url", out var u)
-                    && Uri.TryCreate(u.GetString(), UriKind.Absolute, out var parsed))
-                    installer = parsed;
-                if (a.TryGetProperty("size", out var s) && s.TryGetInt64(out var bytes)) size = bytes;
-                if (a.TryGetProperty("digest", out var d) && d.GetString() is { } digest
-                    && digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
-                    sha256 = digest[7..].ToLowerInvariant();
-                break;
-            }
-        }
-        if (installer is null) return null; // 没有安装包（只有源码压缩包）时不提示更新
-
-        var notes = root.TryGetProperty("body", out var b) ? b.GetString() : null;
-        var page = root.TryGetProperty("html_url", out var h) ? h.GetString() ?? "" : "";
-        return new UpdateInfo(remote, tag, notes, page, installer, name, size, sha256);
+        var info = UpdateChannelLogic.ParseRelease(doc.RootElement, betaChannel, CurrentBuild);
+        LatestFound = info;
+        return info;
     }
 
     /// <summary>下载安装包到临时目录（自动清理旧包），返回本地路径</summary>
@@ -221,7 +226,4 @@ public static class UpdateService
         });
         if (installer == null) throw new IOException("未能启动更新安装程序");
     }
-
-    private static Version Normalize(Version v) =>
-        new(v.Major, v.Minor, Math.Max(v.Build, 0), Math.Max(v.Revision, 0));
 }

@@ -272,8 +272,9 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Border Width="62" Height="62" CornerRadius="12" Background="{StaticResource LauncherPageAccentTint}"
-                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}">
+                        <Border x:Name="AppIconBorder" Width="62" Height="62" CornerRadius="12" Background="{StaticResource LauncherPageAccentTint}"
+                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}"
+                                IsDoubleTapEnabled="False" PointerPressed="OnAppIconPointerPressed">
                             <Image x:Name="AppIconImage" Width="52" Height="52"/>
                         </Border>
                         <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center">

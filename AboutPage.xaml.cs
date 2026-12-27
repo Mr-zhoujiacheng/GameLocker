@@ -47,6 +47,12 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
     /// <summary>正在检查或下载，防止重复触发</summary>
     private bool _busy;
 
+    /// <summary>检查代次：切换正式/测试通道时递增，丢弃上一通道未返回的检查结果</summary>
+    private int _checkEpoch;
+
+    /// <summary>关于页软件图标连续点击 5 次切换正式版/测试版更新通道</summary>
+    private readonly BetaChannelTapCounter _betaTapCounter = new();
+
     /// <summary>正在导出日志，防止重复触发</summary>
     private bool _exporting;
 
@@ -60,8 +66,7 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         FocusRing.Attach(this);
         if (Content is Panel root) _glow = SelectionGlow.Attach(root, themeBrush: LauncherPageTheme.Accent);
 
-        var v = typeof(AboutPage).Assembly.GetName().Version;
-        VersionText.Text = $"版本 {v?.Major ?? 1}.{v?.Minor ?? 0}.{v?.Build ?? 0}";
+        RefreshVersionBadge();
 
         // 非打包应用按输出目录直接取图标；文件缺失或解码失败时静默不显示
         try
@@ -239,6 +244,25 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
     /// <summary>未配置的入口显示为提示文字，避免空行</summary>
     private static string Text(string url) => string.IsNullOrWhiteSpace(url) ? "（未配置）" : url;
 
+    private void RefreshVersionBadge() =>
+        VersionText.Text = UpdateChannelLogic.FormatCurrentBadgeText(
+            UpdateService.CurrentBuild, SettingsService.Current.UseBetaUpdates);
+
+    private string FormatUpToDateText()
+    {
+        if (UpdateService.IsBetaChannelEnabled)
+        {
+            if (UpdateService.LastBetaReleaseMissing)
+                return "测试通道已开启，暂无可用测试版";
+            if (UpdateService.CurrentBuild.IsBeta)
+                return UpdateService.CurrentBuild.BetaBuild is > 0
+                    ? $"已是最新测试版 v{FormatVersion(UpdateService.CurrentVersion)} #{UpdateService.CurrentBuild.BetaBuild}"
+                    : $"已是最新测试版 v{FormatVersion(UpdateService.CurrentVersion)}";
+            return $"测试通道暂无更新（当前 v{FormatVersion(UpdateService.CurrentVersion)}）";
+        }
+        return $"已是最新版本 v{FormatVersion(UpdateService.CurrentVersion)}";
+    }
+
     /// <summary>把启动时自动检查的结果同步到界面（无需再次联网）</summary>
     private void ShowKnownUpdate()
     {
@@ -248,7 +272,11 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
             return;
         }
         if (UpdateService.AutoChecked)
-            UpdateSub.Text = $"已是最新版本 v{FormatVersion(UpdateService.CurrentVersion)}";
+            UpdateSub.Text = FormatUpToDateText();
+        else if (UpdateService.IsBetaChannelEnabled)
+            UpdateSub.Text = "点击立即检查 GitHub 最新测试版";
+        else
+            UpdateSub.Text = "点击立即检查 GitHub 新版本";
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -256,6 +284,8 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         base.OnNavigatedTo(e);
         _ready = true;
         _index = 0;
+        _betaTapCounter.Reset();
+        RefreshVersionBadge();
         ApplySloganArtStyle();
         FocusIndex(0);
 
@@ -270,6 +300,7 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
     {
         base.OnNavigatedFrom(e);
         _ready = false;
+        _betaTapCounter.Reset();
         _dataDialog?.Hide();
         _downloadWatch?.Stop();
     }
@@ -403,6 +434,39 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         }
     }
 
+    /// <summary>隐藏入口：关于页软件图标连续点击 5 次切换正式版/测试版更新通道</summary>
+    private void OnAppIconPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse
+            && !e.GetCurrentPoint(AppIconBorder).Properties.IsLeftButtonPressed)
+            return;
+
+        if (!_betaTapCounter.RegisterTap(DateTimeOffset.UtcNow)) return;
+        ToggleBetaChannel();
+    }
+
+    private void ToggleBetaChannel()
+    {
+        if (UpdateService.IsDownloading)
+        {
+            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
+            return;
+        }
+
+        var next = !SettingsService.Current.UseBetaUpdates;
+        SettingsService.Update(s => s.UseBetaUpdates = next);
+        UpdateService.ResetCheckState();
+        _update = null;
+        _busy = false;
+        RefreshVersionBadge();
+        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
+
+        _ = CheckAsync(
+            silent: false,
+            force: true,
+            checkingStatus: next ? "已切换到测试版通道，正在检查测试版…" : "已切回正式版通道，正在检查正式版…");
+    }
+
     /// <summary>更新条目：无新版本时检查，有新版本时下载并安装</summary>
     private async Task CheckOrInstallAsync()
     {
@@ -412,14 +476,17 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
     }
 
     /// <summary>检查 GitHub 最新版本；silent=true 时不显示进度动画、失败也不改状态文字</summary>
-    private async Task CheckAsync(bool silent = false)
+    private async Task CheckAsync(bool silent = false, bool force = false, string? checkingStatus = null)
     {
-        if (_busy) return;
+        if (UpdateService.IsDownloading) return;
+        if (_busy && !force) return;
+        var epoch = ++_checkEpoch;
         _busy = true;
         if (!silent)
         {
             UpdateTitle.Text = "检查与更新";
-            UpdateSub.Text = "正在检查…";
+            UpdateSub.Text = checkingStatus
+                             ?? (UpdateService.IsBetaChannelEnabled ? "正在检查测试版…" : "正在检查…");
             UpdateProgress.Value = 0;
             UpdateProgress.IsIndeterminate = true;
             UpdateProgress.Visibility = Visibility.Visible;
@@ -427,11 +494,12 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         try
         {
             var info = await UpdateService.CheckAsync();
+            if (epoch != _checkEpoch) return;
             if (info is null)
             {
                 _update = null;
                 UpdateTitle.Text = "检查与更新";
-                UpdateSub.Text = $"已是最新版本 v{FormatVersion(UpdateService.CurrentVersion)}";
+                UpdateSub.Text = FormatUpToDateText();
             }
             else
             {
@@ -440,22 +508,38 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         }
         catch (Exception ex)
         {
+            if (epoch != _checkEpoch) return;
             if (!silent) UpdateSub.Text = "检查失败：" + ex.Message;
         }
         finally
         {
-            _busy = false;
-            UpdateProgress.IsIndeterminate = false;
-            UpdateProgress.Visibility = Visibility.Collapsed;
+            if (epoch == _checkEpoch)
+            {
+                _busy = false;
+                UpdateProgress.IsIndeterminate = false;
+                UpdateProgress.Visibility = Visibility.Collapsed;
+            }
         }
     }
 
     private void ApplyUpdate(UpdateInfo info)
     {
         _update = info;
-        UpdateTitle.Text = $"下载并安装 v{FormatVersion(info.Version)}";
+        var target = UpdateChannelLogic.FormatUpdateDisplayName(info);
+        if (info.IsBeta)
+        {
+            UpdateTitle.Text = UpdateService.CurrentBuild.IsBeta
+                ? $"下载并安装 {target}"
+                : $"切换到 {target}";
+        }
+        else
+        {
+            UpdateTitle.Text = UpdateService.CurrentBuild.IsBeta
+                ? $"切换回正式版 {target}"
+                : $"下载并安装 {target}";
+        }
         UpdateSub.Text = FirstLine(info.Notes)
-                         ?? $"发现新版本（当前 v{FormatVersion(UpdateService.CurrentVersion)}），点击下载安装";
+                         ?? $"发现可安装版本（当前 v{FormatVersion(UpdateService.CurrentVersion)}），点击下载安装";
     }
 
     /// <summary>
@@ -466,7 +550,7 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
     {
         _update = info;
         _busy = true;
-        UpdateTitle.Text = $"正在下载 v{FormatVersion(info.Version)}";
+        UpdateTitle.Text = $"正在下载 {UpdateChannelLogic.FormatUpdateDisplayName(info)}";
         UpdateSub.Text = "开始下载…";
         UpdateProgress.Value = 0;
         UpdateProgress.IsIndeterminate = false;
@@ -494,7 +578,7 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         {
             _update = info;
             _busy = true;
-            UpdateTitle.Text = $"正在下载 v{FormatVersion(info.Version)}";
+            UpdateTitle.Text = $"正在下载 {UpdateChannelLogic.FormatUpdateDisplayName(info)}";
             UpdateProgress.IsIndeterminate = false;
             UpdateProgress.Visibility = Visibility.Visible;
             ShowDownloadProgress();
@@ -546,7 +630,7 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
     {
         _busy = false;
         UpdateProgress.Visibility = Visibility.Collapsed;
-        UpdateTitle.Text = $"重试下载并安装 v{FormatVersion(info.Version)}";
+        UpdateTitle.Text = $"重试下载并安装 {UpdateChannelLogic.FormatUpdateDisplayName(info)}";
         UpdateSub.Text = "更新失败：" + error;
     }
 
@@ -910,6 +994,7 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
             // 同步当前页与主题状态
             AutoCheckToggle.IsOn = SettingsService.Current.AutoCheckUpdates;
             LogToggle.IsOn = SettingsService.Current.DiagnosticLog;
+            RefreshVersionBadge();
             App.Main?.ApplyBackground();
 
             DataBackupSub.Text = $"已导入 {result.FileCount} 个文件（{AppDataTransferService.FormatSize(result.TotalBytes)}），建议重启软件生效";
@@ -990,20 +1075,10 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         }
     }
 
-    /// <summary>release 说明取第一行非空文本，去掉 markdown 符号并限长</summary>
-    private static string? FirstLine(string? notes)
-    {
-        if (string.IsNullOrWhiteSpace(notes)) return null;
-        foreach (var raw in notes.Split('\n'))
-        {
-            var line = raw.Trim().TrimStart('#', '-', '*', ' ').Trim();
-            if (line.Length == 0) continue;
-            return line.Length > 90 ? line[..90] + "…" : line;
-        }
-        return null;
-    }
+    /// <summary>release 说明取第一行非空文本，跳过 HTML 元数据注释并去掉 markdown 符号后限长</summary>
+    private static string? FirstLine(string? notes) => UpdateChannelLogic.FirstReadableLine(notes);
 
-    private static string FormatVersion(Version v) => $"{v.Major}.{v.Minor}.{v.Build}";
+    private static string FormatVersion(Version v) => UpdateChannelLogic.FormatVersion(v);
 
     /// <summary>交给系统默认浏览器/应用打开；链接未配置或非法时静默忽略</summary>
     private static async void OpenUrl(string url)

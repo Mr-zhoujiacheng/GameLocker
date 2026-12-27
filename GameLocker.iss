@@ -5,11 +5,14 @@
 ;       故打包统一取 build 产物，并排除 publish 与 *.pdb
 
 #define AppName "Game Locker"
-#define AppVersion "4.0.9"
+#define AppVersion "4.1.0"
 #define AppPublisher "Mr-zhoujiacheng"
 #define AppUrl "https://github.com/Mr-zhoujiacheng/GameLocker"
 #ifndef SrcDir
 #define SrcDir "bin\Release\net8.0-windows10.0.19041.0\win-x64"
+#endif
+#ifndef OutputTag
+#define OutputTag "v" + AppVersion
 #endif
 
 [Setup]
@@ -28,7 +31,7 @@ DefaultDirName={autopf}\GameLocker
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 OutputDir=..\dist
-OutputBaseFilename=GameLocker-Setup-v{#AppVersion}
+OutputBaseFilename=GameLocker-Setup-{#OutputTag}
 SetupIconFile=Assets\GameLocker.ico
 UninstallDisplayIcon={app}\GameLocker.exe
 Compression=lzma2/max

@@ -13,7 +13,10 @@ public sealed record UpdateInfo(
     Uri InstallerUri,
     string InstallerName,
     long Size,
-    string? Sha256);
+    string? Sha256,
+    bool IsBeta = false,
+    int? BetaBuild = null,
+    string? Commit = null);
 
 /// <summary>版本和摘要只取自 GitHub。镜像仅用于传输能独立校验的安装包。</summary>
 internal sealed class UpdateDownloader(HttpClient http, string directory, Action<string>? status = null)

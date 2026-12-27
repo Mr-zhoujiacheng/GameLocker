@@ -295,6 +295,9 @@ public class AppSettings
     /// <summary>启动时自动检查 GitHub 最新版本（关于页可关闭）</summary>
     public bool AutoCheckUpdates { get; set; } = true;
 
+    /// <summary>启用测试版更新通道（隐藏开关：在关于页连点软件图标 5 次切换，默认关闭）</summary>
+    public bool UseBetaUpdates { get; set; }
+
     /// <summary>记录运行日志（关于页可开关，默认关闭）：开启后复现问题，再导出日志给开发者排查</summary>
     public bool DiagnosticLog { get; set; }
 

@@ -3,313 +3,184 @@
     x:Class="GameLocker.WidgetPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:local="using:GameLocker"
     xmlns:ctl="using:GameLocker.Controls">
 
     <Page.Resources>
-        <!-- 小组件卡片：轻微圆角 + 类型色底（各卡片本地覆盖 Background）；
-             背后两层错位卡片由 WidgetPage.WrapStack 添加，“多个”角标只给可重复添加的卡片 -->
-        <Style x:Key="WidgetCardStyle" TargetType="Button">
-            <Setter Property="CornerRadius" Value="10"/>
+        <!-- 纯净透明磁贴容器按钮：去掉 WinUI 默认灰底悬停框，交由真实小组件与 SelectionGlow 呈现焦点 -->
+        <Style x:Key="WidgetTileButtonStyle" TargetType="Button">
             <Setter Property="UseSystemFocusVisuals" Value="False"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="BorderBrush" Value="Transparent"/>
-            <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
-            <Setter Property="Padding" Value="10"/>
-            <Setter Property="VerticalAlignment" Value="Top"/>
-            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="VerticalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <ContentPresenter Background="Transparent"
+                                          HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 底部焦点栏右侧操作按钮 -->
+        <Style x:Key="SpotlightActionButtonStyle" TargetType="Button">
+            <Setter Property="Height" Value="34"/>
+            <Setter Property="MinWidth" Value="68"/>
+            <Setter Property="Padding" Value="14,0"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="IsTabStop" Value="False"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="BtnRoot"
+                                Height="{TemplateBinding Height}"
+                                MinWidth="{TemplateBinding MinWidth}"
+                                Padding="{TemplateBinding Padding}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal"/>
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="HoverLayer.Opacity" Value="0.14"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="HoverLayer.Opacity" Value="0.26"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <Grid>
+                                <Border x:Name="HoverLayer" Margin="-14,0"
+                                        CornerRadius="{TemplateBinding CornerRadius}"
+                                        Background="#FFFFFFFF" Opacity="0" IsHitTestVisible="False"/>
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Grid>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
     </Page.Resources>
 
     <Grid Background="{StaticResource LauncherPageBackground}">
-
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- 顶栏：左侧标题（彩条 + 渐变字 + 入场动效） -->
-        <Grid Grid.Row="0" Padding="20,12,20,6" Background="{StaticResource LauncherGalleryHeader}">
+        <!-- 顶栏：与设置页统一视觉语言（返回按钮 + 标题/英文副标 + 手柄提示） -->
+        <Grid Grid.Row="0" Padding="18,14,20,10" Background="{StaticResource LauncherGalleryHeader}">
             <ctl:PageHeaderPanel>
-                <StackPanel x:Name="TitlePanel" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <StackPanel.RenderTransform>
-                        <CompositeTransform/>
-                    </StackPanel.RenderTransform>
-                    <Border Width="4" Height="22" VerticalAlignment="Center" Background="{StaticResource LauncherPageAccent}">
-                    </Border>
-                    <TextBlock x:Name="WidgetTitle" Text="小组件" FontSize="22" FontWeight="SemiBold" CharacterSpacing="40" Foreground="{StaticResource LauncherPageInk}"/>
-                </StackPanel>
-                <ctl:GamepadHintBar CompactHeader="True" Hints="A:添加到主页|B:返回"/>
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <Button x:Name="BackButton" Width="36" Height="36" Padding="0"
+                            Style="{StaticResource LauncherBackButtonStyle}"
+                            Click="OnBackClick" VerticalAlignment="Center"
+                            AutomationProperties.Name="返回"/>
+
+                    <StackPanel x:Name="TitlePanel" Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                        <StackPanel.RenderTransform>
+                            <CompositeTransform/>
+                        </StackPanel.RenderTransform>
+                        <TextBlock x:Name="WidgetTitle" Text="小组件" FontSize="23" FontWeight="Bold"
+                                   Foreground="{StaticResource LauncherPageInk}" CharacterSpacing="60"
+                                   TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="WidgetSubtitle" Text="WIDGETS" FontSize="9"
+                                   Foreground="{StaticResource LauncherPageAccent}" CharacterSpacing="240"
+                                   TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                </Grid>
+                <ctl:GamepadHintBar x:Name="HeaderHints" CompactHeader="True" Hints="DPAD:选择|A:添加|B:返回"/>
             </ctl:PageHeaderPanel>
         </Grid>
 
-        <!-- 组件列表：磁贴式自适应排布 —— 卡片尺寸固定，列数按可用宽度算（侧边栏 3 列、全屏/居中更多列），
-             整块水平居中；实际坐标由 WidgetPage.LayoutCards() 写入，与主页磁贴同一套做法 -->
-        <ScrollViewer x:Name="FormScroll" Grid.Row="1" Padding="12,4"
+        <!-- 组件画廊：真实 2×2 / 2×1 磁贴比例自由拼接，无多余外框与文字干扰 -->
+        <ScrollViewer x:Name="FormScroll" Grid.Row="1" Padding="16,4,16,6"
                       HorizontalContentAlignment="Left"
                       VerticalScrollMode="Auto" VerticalScrollBarVisibility="Hidden"
                       HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
-            <Canvas x:Name="FormPanel">
-
-                <!-- 音乐控制器：粉 -->
-                <Button x:Name="MusicWidgetCard" Tag="music" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
-                    <StackPanel Spacing="10">
-                        <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
-                            <ContentPresenter x:Name="TilePreviewHost"/>
-                        </Viewbox>
-                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
-                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E6FF7ABF" VerticalAlignment="Center"/>
-                            <TextBlock Text="音乐控制器" FontSize="15" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Button>
-
-                <!-- 图片组：青绿 -->
-                <Button x:Name="PhotoWidgetCard" Tag="photo" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
-                    <StackPanel Spacing="10">
-                        <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
-                            <ContentPresenter x:Name="PhotoPreviewHost"/>
-                        </Viewbox>
-                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
-                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E657E0C9" VerticalAlignment="Center"/>
-                            <TextBlock Text="图片组" FontSize="15" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Button>
-
-                <!-- 天气：黄 -->
-                <Button x:Name="WeatherWidgetCard" Tag="weather" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
-                    <StackPanel Spacing="10">
-                        <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
-                            <ContentPresenter x:Name="WeatherPreviewHost"/>
-                        </Viewbox>
-                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
-                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E6FFD166" VerticalAlignment="Center"/>
-                            <TextBlock Text="天气" FontSize="15" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Button>
-
-                <!-- 磁贴映射：青，可多个 -->
-                <Button x:Name="MappingWidgetCard" Tag="mapping" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
-                    <StackPanel Spacing="10">
-                        <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
-                            <ContentPresenter x:Name="MappingPreviewHost"/>
-                        </Viewbox>
-                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
-                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E658C7E8" VerticalAlignment="Center"/>
-                            <TextBlock Text="磁贴映射" FontSize="15" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Button>
-
-                <!-- 修改器：绿 -->
-                <Button x:Name="TrainerWidgetCard" Tag="trainer" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
-                    <StackPanel Spacing="10">
-                        <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
-                            <ContentPresenter x:Name="TrainerPreviewHost"/>
-                        </Viewbox>
-                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
-                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E68FE388" VerticalAlignment="Center"/>
-                            <TextBlock Text="修改器" FontSize="15" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Button>
-
-                <!-- 游戏存档：蓝 -->
-                <Button x:Name="BackupWidgetCard" Tag="backup" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
-                    <StackPanel Spacing="10">
-                        <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
-                            <ContentPresenter x:Name="BackupPreviewHost"/>
-                        </Viewbox>
-                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
-                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E66FA8FF" VerticalAlignment="Center"/>
-                            <TextBlock Text="游戏存档" FontSize="15" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Button>
-
-                <!-- 手柄映射：紫，可多个 -->
-                <Button x:Name="GamepadMapWidgetCard" Tag="gamepadmap" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
-                    <StackPanel Spacing="10">
-                        <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
-                            <ContentPresenter x:Name="GamepadMapPreviewHost"/>
-                        </Viewbox>
-                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
-                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E6A48CFF" VerticalAlignment="Center"/>
-                            <TextBlock Text="手柄映射" FontSize="15" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Button>
-
-                <!-- OptiScaler：青蓝 -->
-                <Button x:Name="OptiScalerWidgetCard" Tag="optiscaler" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
-                    <StackPanel Spacing="10">
-                        <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
-                            <ContentPresenter x:Name="OptiScalerPreviewHost"/>
-                        </Viewbox>
-                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
-                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E67DE8FF" VerticalAlignment="Center"/>
-                            <TextBlock Text="OptiScaler" FontSize="15" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Button>
-
-                <!-- 回收站：灰蓝 -->
-                <Button x:Name="RecycleBinWidgetCard" Tag="recyclebin" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
-                    <StackPanel Spacing="10">
-                        <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
-                            <ContentPresenter x:Name="RecycleBinPreviewHost"/>
-                        </Viewbox>
-                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
-                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E69FB6C9" VerticalAlignment="Center"/>
-                            <TextBlock Text="回收站" FontSize="15" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Button>
-
-                <!-- 前台应用：绿 -->
-                <Button x:Name="ForegroundWidgetCard" Tag="foreground" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
-                    <StackPanel Spacing="10">
-                        <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
-                            <ContentPresenter x:Name="ForegroundPreviewHost"/>
-                        </Viewbox>
-                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
-                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E66FE3A0" VerticalAlignment="Center"/>
-                            <TextBlock Text="前台应用" FontSize="15" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Button>
-
-                <!-- 系统：蓝紫 -->
-                <Button x:Name="SystemWidgetCard" Tag="system" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
-                    <StackPanel Spacing="10">
-                        <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
-                            <ContentPresenter x:Name="SystemPreviewHost"/>
-                        </Viewbox>
-                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
-                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E68FB3FF" VerticalAlignment="Center"/>
-                            <TextBlock Text="系统" FontSize="15" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Button>
-
-                <!-- 性能控制：橙 -->
-                <Button x:Name="PerformanceWidgetCard" Tag="performance" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
-                    <StackPanel Spacing="10">
-                        <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
-                            <ContentPresenter x:Name="PerformancePreviewHost"/>
-                        </Viewbox>
-                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
-                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E6FF9A4D" VerticalAlignment="Center"/>
-                            <TextBlock Text="性能控制" FontSize="15" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Button>
-
-                <!-- 下载模式：紫 -->
-                <Button x:Name="DownloadModeWidgetCard" Tag="downloadmode" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
-                    <StackPanel Spacing="10">
-                        <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
-                            <ContentPresenter x:Name="DownloadPreviewHost"/>
-                        </Viewbox>
-                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
-                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E6A98BFF" VerticalAlignment="Center"/>
-                            <TextBlock Text="下载模式" FontSize="15" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Button>
-
-                <!-- 性能监控：黄绿 -->
-                <Button x:Name="MonitorWidgetCard" Tag="monitor" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
-                    <StackPanel Spacing="10">
-                        <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
-                            <ContentPresenter x:Name="MonitorPreviewHost"/>
-                        </Viewbox>
-                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
-                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E6A8E86F" VerticalAlignment="Center"/>
-                            <TextBlock Text="性能监控" FontSize="15" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Button>
-
-                <!-- 文件传输：天蓝 -->
-                <Button x:Name="FileTransferWidgetCard" Tag="filetransfer" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
-                    <StackPanel Spacing="10">
-                        <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
-                            <ContentPresenter x:Name="FileTransferPreviewHost"/>
-                        </Viewbox>
-                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
-                            <Border Width="9" Height="9" CornerRadius="4.5" Background="{StaticResource LauncherPageAccentTint}" VerticalAlignment="Center"/>
-                            <TextBlock Text="文件传输" FontSize="15" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Button>
-
-                <!-- 小黄鸭：橙 -->
-                <Button x:Name="LosslessScalWidgetCard" Tag="lossless" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
-                    <StackPanel Spacing="10">
-                        <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
-                            <ContentPresenter x:Name="LosslessScalPreviewHost"/>
-                        </Viewbox>
-                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
-                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E6FFC46B" VerticalAlignment="Center"/>
-                            <TextBlock Text="小黄鸭" FontSize="15" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Button>
-
-                <!-- 屏幕键盘：淡紫 -->
-                <Button x:Name="KeyboardWidgetCard" Tag="keyboard" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
-                    <StackPanel Spacing="10">
-                        <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
-                            <ContentPresenter x:Name="KeyboardPreviewHost"/>
-                        </Viewbox>
-                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
-                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E69B9BFF" VerticalAlignment="Center"/>
-                            <TextBlock Text="屏幕键盘" FontSize="15" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Button>
-                <!-- 小猫咪：蓝紫 -->
-                <Button x:Name="ClashWidgetCard" Tag="clash" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
-                    <StackPanel Spacing="10">
-                        <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
-                            <ContentPresenter x:Name="ClashPreviewHost"/>
-                        </Viewbox>
-                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
-                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E66E7BFF" VerticalAlignment="Center"/>
-                            <TextBlock Text="Clash" FontSize="15" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Button>
-                <!-- 壁纸：青蓝 -->
-                <Button x:Name="WallpaperWidgetCard" Tag="wallpaper" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
-                    <StackPanel Spacing="10">
-                        <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
-                            <ContentPresenter x:Name="WallpaperPreviewHost"/>
-                        </Viewbox>
-                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
-                            <Border Width="9" Height="9" CornerRadius="4.5" Background="{StaticResource LauncherPageAccentTint}" VerticalAlignment="Center"/>
-                            <TextBlock Text="壁纸" FontSize="15" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Button>
-                <!-- 屏幕翻译：青绿 -->
-                <Button x:Name="ScreenTranslateWidgetCard" Tag="screentranslate" Style="{StaticResource WidgetCardStyle}" Click="OnAddClick" Background="{StaticResource LauncherPageCard}">
-                    <StackPanel Spacing="10">
-                        <Viewbox MaxHeight="126" Stretch="Uniform" HorizontalAlignment="Center">
-                            <ContentPresenter x:Name="ScreenTranslatePreviewHost"/>
-                        </Viewbox>
-                        <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left">
-                            <Border Width="9" Height="9" CornerRadius="4.5" Background="#E641D1A8" VerticalAlignment="Center"/>
-                            <TextBlock Text="屏幕翻译" FontSize="15" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Button>
-            </Canvas>
+            <Canvas x:Name="FormPanel"/>
         </ScrollViewer>
 
+        <!-- 底部聚焦说明栏：仅展示当前聚焦/选中组件的图标、规格、状态与完整说明 -->
+        <Border x:Name="InfoDock" Grid.Row="2" Margin="16,6,16,14" Padding="14,11"
+                CornerRadius="12" BorderThickness="1"
+                Background="{StaticResource LauncherPageCard}"
+                BorderBrush="{StaticResource LauncherPageBorder}">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <Border x:Name="InfoIconBox" Width="38" Height="38" CornerRadius="9"
+                        Background="{StaticResource LauncherPageAccentTint}"
+                        BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}"
+                        VerticalAlignment="Center">
+                    <FontIcon x:Name="InfoIcon" Glyph="&#xE8D6;" FontSize="17"
+                              Foreground="{StaticResource LauncherPageAccent}"
+                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+
+                <StackPanel x:Name="InfoTextPanel" Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                    <StackPanel.RenderTransform>
+                        <CompositeTransform/>
+                    </StackPanel.RenderTransform>
+                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                        <TextBlock x:Name="InfoTitle" FontSize="15" FontWeight="SemiBold"
+                                   Foreground="{StaticResource LauncherPageInk}"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        <Border x:Name="InfoSizeBadge" CornerRadius="5" Padding="6,1"
+                                Background="{StaticResource LauncherPageSurface}"
+                                BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                VerticalAlignment="Center">
+                            <TextBlock x:Name="InfoSizeText" FontSize="10"
+                                       Foreground="{StaticResource LauncherPageMutedInk}"
+                                       VerticalAlignment="Center"/>
+                        </Border>
+                        <Border x:Name="InfoStatusBadge" CornerRadius="5" Padding="6,1"
+                                BorderThickness="1" VerticalAlignment="Center" Visibility="Collapsed">
+                            <TextBlock x:Name="InfoStatusText" FontSize="10" FontWeight="SemiBold"
+                                       VerticalAlignment="Center"/>
+                        </Border>
+                    </StackPanel>
+                    <TextBlock x:Name="InfoDesc" FontSize="12" LineHeight="17"
+                               Foreground="{StaticResource LauncherPageMutedInk}"
+                               TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+
+                <Button x:Name="InfoAddButton" Grid.Column="2"
+                        Style="{StaticResource SpotlightActionButtonStyle}"
+                        Background="{StaticResource LauncherPageAccent}"
+                        BorderBrush="Transparent" BorderThickness="0"
+                        Foreground="{StaticResource LauncherPageOnAccent}"
+                        Click="OnInfoAddClick">
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                        <FontIcon x:Name="InfoAddIcon" Glyph="&#xE710;" FontSize="11.5" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="InfoAddLabel" Text="添加" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+            </Grid>
+        </Border>
     </Grid>
 </Page>

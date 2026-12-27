@@ -81,7 +81,7 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
             ? $"群号 {AboutInfo.QqGroupNo}"
             : Text(AboutInfo.QqGroupUrl);
         DonateSub.Text = "你的支持就是我的动力！";
-        CopyrightText.Text = $"© 2026 {AboutInfo.Author}  保留所有权利";
+        CopyrightText.Text = $"© 2026 {AboutInfo.Author} · 保留所有权利";
 
         AutoCheckToggle.IsOn = SettingsService.Current.AutoCheckUpdates;
         LogToggle.IsOn = SettingsService.Current.DiagnosticLog;
@@ -92,10 +92,16 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         ];
 
         // 卡片网格：宽窗口两列并整块居中，侧边栏窄窗口回成一列
-        ContentScroll.SizeChanged += (_, _) => { LayoutCards(); CenterSlogan(); };
-        ContentStack.SizeChanged += (_, _) => CenterSlogan();
-        SloganBanner.SizeChanged += (_, _) => CenterSlogan();
-        Loaded += (_, _) => { LayoutCards(); ApplySloganArtStyle(); CenterSlogan(); UpdateCursor(_index); };
+        ContentScroll.SizeChanged += (_, _) => { LayoutCards(); CenterFooter(); };
+        ContentStack.SizeChanged += (_, _) => CenterFooter();
+        FooterSection.SizeChanged += (_, _) => CenterFooter();
+        Loaded += (_, _) =>
+        {
+            LayoutCards();
+            ApplyThemeVisuals(SettingsService.Current.TileTheme);
+            CenterFooter();
+            UpdateCursor(_index);
+        };
 
         ShowKnownUpdate();
         RestoreDownloadState();
@@ -123,119 +129,132 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         }
     }
 
-    /// <summary>艺术标语在「内容下方的空白带」里垂直居中；空间不足时退回固定间距，随内容滚动</summary>
-    private void CenterSlogan()
+    /// <summary>底部落款在「卡片下方的空白带」里垂直居中；空间不足时退回紧凑间距，随内容滚动</summary>
+    private void CenterFooter()
     {
-        if (ContentScroll is null || ContentStack is null || SloganBanner is null) return;
+        if (ContentScroll is null || ContentStack is null || FooterSection is null) return;
         var viewport = ContentScroll.ViewportHeight;
         if (viewport <= 0) return;
 
-        var sloganHeight = SloganBanner.ActualHeight;
-        // 内容本体高度 = 整栈高度 - 标语自身高度 - 标语上边距 - 其上一项与标语的间距
-        var body = ContentStack.ActualHeight - sloganHeight
-                   - SloganBanner.Margin.Top - ContentStack.Spacing;
-        var band = viewport - body;
-        var gap = Math.Clamp((band - sloganHeight) / 2, 16, 240);
+        var paddingY = ContentScroll.Padding.Top + ContentScroll.Padding.Bottom;
+        var footerHeight = FooterSection.ActualHeight;
+        // 内容本体高度 = 整栈高度 - 落款自身高度 - 落款上下边距 - 与上一项的间距
+        var body = ContentStack.ActualHeight - footerHeight
+                   - FooterSection.Margin.Top - FooterSection.Margin.Bottom - ContentStack.Spacing;
+        var band = viewport - paddingY - body - ContentStack.Spacing;
+        var gap = Math.Clamp((band - footerHeight) / 2, 20, 200);
 
-        if (Math.Abs(gap - SloganBanner.Margin.Top) < 1) return;
-        SloganBanner.Margin = new Thickness(
-            SloganBanner.Margin.Left, gap, SloganBanner.Margin.Right, SloganBanner.Margin.Bottom);
+        if (Math.Abs(gap - FooterSection.Margin.Top) < 1) return;
+        FooterSection.Margin = new Thickness(
+            FooterSection.Margin.Left, gap, FooterSection.Margin.Right, FooterSection.Margin.Bottom);
     }
 
-    private static readonly FontFamily ArtCalligraphyFont = new("STXingkai, FZShuTi, KaiTi, Georgia, Microsoft YaHei UI");
+    private static readonly FontFamily FooterSansFont = new("Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI");
 
-    /// <summary>按当前主题为艺术落款标语匹配氛围光晕、朱砂/主题印章与渐隐收笔弧线。</summary>
-    private void ApplySloganArtStyle()
+    /// <summary>按当前主题同步底部「永久免费」胶囊与版权行的字体、材质、同心圆角与渐隐细线。</summary>
+    internal void ApplyThemeVisuals(TileTheme theme)
     {
-        if (SloganBanner is null) return;
-        var theme = SettingsService.Current.TileTheme;
+        if (FooterSection is null) return;
         var light = LauncherAppearance.UsesLightPages(theme);
+        var comic = theme == TileTheme.PopComic;
         var accent = LauncherPageTheme.Accent.Color;
-        var artFont = theme switch
+        var muted = LauncherPageTheme.MutedInk.Color;
+
+        var footerFont = theme switch
         {
             TileTheme.PixelArcade => PixelArcadeVisuals.Type,
             TileTheme.RetroCrt => RetroCrtVisuals.MonoFont,
-            _ => ArtCalligraphyFont
+            _ => FooterSansFont
         };
-        var fontSize = theme == TileTheme.PixelArcade ? 21.0 : theme == TileTheme.RetroCrt ? 22.0 : 27.0;
-        foreach (var tb in new[] { SloganLeadText, SloganLeadShadow, SloganText, SloganTextShadow })
+        var badgeFontSize = theme == TileTheme.PixelArcade ? 13.5 : theme == TileTheme.RetroCrt ? 14.0 : 15.0;
+        var thanksFontSize = theme == TileTheme.PixelArcade ? 14.0 : theme == TileTheme.RetroCrt ? 14.5 : 16.0;
+        var copyrightFontSize = theme == TileTheme.PixelArcade ? 11.0 : 12.0;
+
+        if (FreeBadgeText is not null)
         {
-            if (tb is null) continue;
-            tb.FontFamily = artFont;
-            tb.FontSize = fontSize;
+            FreeBadgeText.FontFamily = footerFont;
+            FreeBadgeText.FontSize = badgeFontSize;
+        }
+        if (ThanksText is not null)
+        {
+            ThanksText.FontFamily = footerFont;
+            ThanksText.FontSize = thanksFontSize;
+        }
+        if (CopyrightText is not null)
+        {
+            CopyrightText.FontFamily = footerFont;
+            CopyrightText.FontSize = copyrightFontSize;
         }
 
-        // 印章在浅色/黑金/暖纸等主题下用朱砂印泥红，在霓虹/极光/荧光终端下呼应主题高光色
-        var sealColor = theme is TileTheme.RetroCrt or TileTheme.Cyberpunk or TileTheme.AuroraEmerald
-            ? accent
-            : Windows.UI.Color.FromArgb(0xFF, 0xD9, 0x42, 0x3A);
-        if (SloganSeal is not null)
+        // 同心圆角：外胶囊 = 内标签圆角 + 6px 内边距，几何主题保持锋利方角/小切角
+        var (outerRadius, innerRadius) = theme switch
         {
-            SloganSeal.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0xE6, sealColor.R, sealColor.G, sealColor.B));
-            SloganSeal.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(light ? (byte)0x1A : (byte)0x28, sealColor.R, sealColor.G, sealColor.B));
-            SloganSeal.CornerRadius = new CornerRadius(theme is TileTheme.PixelArcade or TileTheme.RetroCrt or TileTheme.Cyberpunk ? 0 : 4);
-        }
-        if (SloganSealInner is not null)
-        {
-            SloganSealInner.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x78, sealColor.R, sealColor.G, sealColor.B));
-            SloganSealInner.CornerRadius = new CornerRadius(theme is TileTheme.PixelArcade or TileTheme.RetroCrt or TileTheme.Cyberpunk ? 0 : 2.5);
-        }
-        if (SloganSealGlyph is not null)
-            SloganSealGlyph.Foreground = new SolidColorBrush(sealColor);
+            TileTheme.PixelArcade or TileTheme.RetroCrt or TileTheme.Cyberpunk => (0.0, 0.0),
+            TileTheme.MechaWorkshop => (4.0, 2.0),
+            TileTheme.NightVoyage => (5.0, 3.0),
+            TileTheme.PopComic or TileTheme.CrimsonObsidian => (6.0, 4.0),
+            _ => (20.0, 14.0)
+        };
 
-        if (SloganAura is not null)
+        if (SloganPill is not null)
         {
-            SloganAura.Background = new RadialGradientBrush
+            SloganPill.CornerRadius = new CornerRadius(outerRadius);
+            SloganPill.BorderThickness = new Thickness(comic ? 1.5 : 1.0);
+            if (comic)
             {
-                Center = new Windows.Foundation.Point(0.5, 0.5),
-                RadiusX = 0.5,
-                RadiusY = 0.5,
-                GradientStops =
-                {
-                    new GradientStop { Offset = 0, Color = Windows.UI.Color.FromArgb(light ? (byte)0x1E : (byte)0x2C, accent.R, accent.G, accent.B) },
-                    new GradientStop { Offset = 1, Color = Windows.UI.Color.FromArgb(0, accent.R, accent.G, accent.B) }
-                }
-            };
+                SloganPill.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xF8, 0xE4));
+                SloganPill.BorderBrush = new SolidColorBrush(PopComicVisuals.Ink);
+            }
+            else if (light)
+            {
+                SloganPill.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF));
+                SloganPill.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x5C, accent.R, accent.G, accent.B));
+            }
+            else
+            {
+                var cardStop = LauncherPageTheme.Card.GradientStops.Count > 0
+                    ? LauncherPageTheme.Card.GradientStops[0].Color
+                    : Windows.UI.Color.FromArgb(0xFF, 0x20, 0x24, 0x2E);
+                var tinted = LauncherAppearance.CompositeLayer(
+                    Windows.UI.Color.FromArgb(0x18, accent.R, accent.G, accent.B),
+                    Windows.UI.Color.FromArgb(0xFF, cardStop.R, cardStop.G, cardStop.B));
+                SloganPill.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xD6, tinted.R, tinted.G, tinted.B));
+                SloganPill.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x66, accent.R, accent.G, accent.B));
+            }
         }
 
-        if (SloganLeftRule is not null)
+        if (FreeBadge is not null)
         {
-            SloganLeftRule.Background = new LinearGradientBrush
+            FreeBadge.CornerRadius = new CornerRadius(innerRadius);
+            FreeBadge.BorderThickness = new Thickness(comic ? 1.0 : 0.0);
+            FreeBadge.BorderBrush = comic ? new SolidColorBrush(PopComicVisuals.Ink) : ClearBrush;
+        }
+
+        var rulePeak = Windows.UI.Color.FromArgb(light ? (byte)0x5C : (byte)0x68, muted.R, muted.G, muted.B);
+        var ruleZero = Windows.UI.Color.FromArgb(0, muted.R, muted.G, muted.B);
+        if (CopyrightLeftRule is not null)
+        {
+            CopyrightLeftRule.Background = new LinearGradientBrush
             {
                 StartPoint = new Windows.Foundation.Point(0, 0),
                 EndPoint = new Windows.Foundation.Point(1, 0),
                 GradientStops =
                 {
-                    new GradientStop { Offset = 0, Color = Windows.UI.Color.FromArgb(0, accent.R, accent.G, accent.B) },
-                    new GradientStop { Offset = 1, Color = Windows.UI.Color.FromArgb(0xB4, accent.R, accent.G, accent.B) }
+                    new GradientStop { Offset = 0, Color = ruleZero },
+                    new GradientStop { Offset = 1, Color = rulePeak }
                 }
             };
         }
-        if (SloganRightRule is not null)
+        if (CopyrightRightRule is not null)
         {
-            SloganRightRule.Background = new LinearGradientBrush
+            CopyrightRightRule.Background = new LinearGradientBrush
             {
                 StartPoint = new Windows.Foundation.Point(0, 0),
                 EndPoint = new Windows.Foundation.Point(1, 0),
                 GradientStops =
                 {
-                    new GradientStop { Offset = 0, Color = Windows.UI.Color.FromArgb(0xB4, accent.R, accent.G, accent.B) },
-                    new GradientStop { Offset = 1, Color = Windows.UI.Color.FromArgb(0, accent.R, accent.G, accent.B) }
-                }
-            };
-        }
-        if (SloganFlourish is not null)
-        {
-            SloganFlourish.Stroke = new LinearGradientBrush
-            {
-                StartPoint = new Windows.Foundation.Point(0, 0),
-                EndPoint = new Windows.Foundation.Point(1, 0),
-                GradientStops =
-                {
-                    new GradientStop { Offset = 0, Color = Windows.UI.Color.FromArgb(0, accent.R, accent.G, accent.B) },
-                    new GradientStop { Offset = 0.25, Color = Windows.UI.Color.FromArgb(0xB8, accent.R, accent.G, accent.B) },
-                    new GradientStop { Offset = 0.65, Color = Windows.UI.Color.FromArgb(0xE0, sealColor.R, sealColor.G, sealColor.B) },
-                    new GradientStop { Offset = 1, Color = Windows.UI.Color.FromArgb(0, sealColor.R, sealColor.G, sealColor.B) }
+                    new GradientStop { Offset = 0, Color = rulePeak },
+                    new GradientStop { Offset = 1, Color = ruleZero }
                 }
             };
         }
@@ -286,7 +305,7 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         _index = 0;
         _betaTapCounter.Reset();
         RefreshVersionBadge();
-        ApplySloganArtStyle();
+        ApplyThemeVisuals(SettingsService.Current.TileTheme);
         FocusIndex(0);
 
         ShowKnownUpdate();

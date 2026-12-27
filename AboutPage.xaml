@@ -253,9 +253,6 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
-            <!-- 贴底说明行（不随上面内容滚动） -->
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <ctl:SettingsHeader Grid.Row="0" Title="关于" Subtitle="ABOUT" Hints="DPAD:选择|A:打开|X:导出日志|B:返回"/>
@@ -475,87 +472,45 @@
                     </Button>
                 </Grid>
 
-                <TextBlock x:Name="CopyrightText" FontSize="12" Foreground="{StaticResource LauncherPageMutedInk}" Margin="2,0,0,0"/>
-
-                <!-- 艺术风格落款标语：书法字体 + 印章徽记 + 柔光笔锋，顶边距在底部空白处动态居中 -->
-                <Grid x:Name="SloganBanner" HorizontalAlignment="Stretch" IsHitTestVisible="False"
-                      Margin="16,18,16,6">
-                    <!-- 背后极淡主题色氛围光晕 -->
-                    <Border x:Name="SloganAura" MaxWidth="380" Height="92" CornerRadius="46"
-                            HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
-
-                    <StackPanel Spacing="7" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="14,10">
-                        <!-- 顶饰：双侧渐隐细线 + 英文宽字距题记 -->
-                        <StackPanel Orientation="Horizontal" Spacing="9" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <Border x:Name="SloganLeftRule" Width="38" Height="1" VerticalAlignment="Center"/>
-                            <Path x:Name="SloganStar" Width="9" Height="9" VerticalAlignment="Center"
-                                  Fill="{StaticResource LauncherPageAccent}"
-                                  Data="M4.5,0 L5.6,3.4 L9,4.5 L5.6,5.6 L4.5,9 L3.4,5.6 L0,4.5 L3.4,3.4 Z"/>
-                            <TextBlock x:Name="SloganEyebrow" Text="FOREVER FREE · THANK YOU"
-                                       FontSize="9" FontWeight="SemiBold" CharacterSpacing="260"
-                                       Foreground="{StaticResource LauncherPageMutedInk}" Opacity="0.82"
-                                       VerticalAlignment="Center"/>
-                            <Path Width="9" Height="9" VerticalAlignment="Center"
-                                  Fill="{StaticResource LauncherPageAccent}"
-                                  Data="M4.5,0 L5.6,3.4 L9,4.5 L5.6,5.6 L4.5,9 L3.4,5.6 L0,4.5 L3.4,3.4 Z"/>
-                            <Border x:Name="SloganRightRule" Width="38" Height="1" VerticalAlignment="Center"/>
-                        </StackPanel>
-
-                        <!-- 主体艺术字 + 朱砂落款小印 -->
-                        <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <Grid VerticalAlignment="Center">
-                                <TextBlock x:Name="SloganLeadShadow" Text="永久免费"
-                                           FontFamily="STXingkai, KaiTi, Georgia, Microsoft YaHei UI"
-                                           FontSize="27" FontWeight="SemiBold" CharacterSpacing="140"
-                                           Foreground="{StaticResource LauncherPageAccent}" Opacity="0.22"
-                                           Margin="1.5,1.8,0,0" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="SloganLeadText" Text="永久免费"
-                                           FontFamily="STXingkai, KaiTi, Georgia, Microsoft YaHei UI"
-                                           FontSize="27" FontWeight="SemiBold" CharacterSpacing="140"
-                                           Foreground="{StaticResource LauncherPageInk}"
+                <!-- 底部落款：醒目极简「永久免费」胶囊 + 对称版权行，在下方留白区动态居中 -->
+                <StackPanel x:Name="FooterSection" HorizontalAlignment="Center" Spacing="13"
+                            IsHitTestVisible="False" Margin="12,24,12,8">
+                    <!-- 主标语胶囊：高对比主题色标签「永久免费」+ 清晰正文「谢谢支持 :)」 -->
+                    <Border x:Name="SloganPill" HorizontalAlignment="Center"
+                            CornerRadius="20" Padding="6,6,18,6" BorderThickness="1"
+                            Background="{StaticResource LauncherPageSurface}"
+                            BorderBrush="{StaticResource LauncherPageAccentBorder}">
+                        <StackPanel Orientation="Horizontal" Spacing="13" VerticalAlignment="Center">
+                            <Border x:Name="FreeBadge" CornerRadius="14" Padding="14,5"
+                                    Background="{StaticResource LauncherPageAccent}"
+                                    VerticalAlignment="Center">
+                                <TextBlock x:Name="FreeBadgeText" Text="永久免费"
+                                           FontSize="15" FontWeight="Bold" CharacterSpacing="100"
+                                           Foreground="{StaticResource LauncherPageOnAccent}"
                                            VerticalAlignment="Center"/>
-                            </Grid>
-
-                            <!-- 倾斜印章徽记 -->
-                            <Border x:Name="SloganSeal" Width="25" Height="25" CornerRadius="4"
-                                    BorderThickness="1.5" Padding="1.5"
-                                    VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
-                                <Border.RenderTransform>
-                                    <RotateTransform Angle="-7"/>
-                                </Border.RenderTransform>
-                                <Border x:Name="SloganSealInner" CornerRadius="2.5" BorderThickness="0.8">
-                                    <TextBlock x:Name="SloganSealGlyph" Text="谢"
-                                               FontFamily="KaiTi, SimSun, Microsoft YaHei UI"
-                                               FontSize="12.5" FontWeight="Bold"
-                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                </Border>
                             </Border>
-
-                            <Grid VerticalAlignment="Center">
-                                <TextBlock x:Name="SloganTextShadow" Text="谢谢支持 ：）"
-                                           FontFamily="STXingkai, KaiTi, Georgia, Microsoft YaHei UI"
-                                           FontSize="27" FontWeight="SemiBold" CharacterSpacing="120"
-                                           Foreground="{StaticResource LauncherPageAccent}" Opacity="0.22"
-                                           Margin="1.5,1.8,0,0" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="SloganText" Text="谢谢支持 ：）"
-                                           FontFamily="STXingkai, KaiTi, Georgia, Microsoft YaHei UI"
-                                           FontSize="27" FontWeight="SemiBold" CharacterSpacing="120"
-                                           Foreground="{StaticResource LauncherPageAccent}"
-                                           VerticalAlignment="Center"/>
-                            </Grid>
+                            <TextBlock x:Name="ThanksText" Text="谢谢支持 :)"
+                                       FontSize="16" FontWeight="SemiBold" CharacterSpacing="50"
+                                       Foreground="{StaticResource LauncherPageInk}"
+                                       VerticalAlignment="Center"/>
                         </StackPanel>
+                    </Border>
 
-                        <!-- 底部手绘感收笔弧线 -->
-                        <Path x:Name="SloganFlourish" Width="220" Height="11" HorizontalAlignment="Center"
-                              StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                              Data="M8,6 C62,1.5 148,10.5 212,4"/>
+                    <!-- 版权声明：对称渐隐细线 + 清晰易读的版权文字 -->
+                    <StackPanel Orientation="Horizontal" Spacing="10"
+                                HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Border x:Name="CopyrightLeftRule" Width="28" Height="1" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="CopyrightText" FontSize="12" CharacterSpacing="40"
+                                   Foreground="{StaticResource LauncherPageMutedInk}"
+                                   VerticalAlignment="Center"/>
+                        <Border x:Name="CopyrightRightRule" Width="28" Height="1" VerticalAlignment="Center"/>
                     </StackPanel>
-                </Grid>
+                </StackPanel>
             </StackPanel>
         </ScrollViewer>
 
         <!-- 原生主题融合「兑换神秘礼品」浮层（走 LauncherPageTheme.ApplyPopup，完美匹配 8 套主题） -->
-        <Grid x:Name="RedeemOverlay" Grid.RowSpan="4" Visibility="Collapsed"
+        <Grid x:Name="RedeemOverlay" Grid.RowSpan="2" Visibility="Collapsed"
               Background="{StaticResource LauncherPopupMask}" Tapped="OnRedeemBackdropTapped">
             <Border x:Name="RedeemDialogCard" MaxWidth="410" Margin="24"
                     HorizontalAlignment="Stretch" VerticalAlignment="Center"

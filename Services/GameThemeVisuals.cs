@@ -275,6 +275,8 @@ internal static class GameThemeVisuals
 
         if (page is GameLibraryPage libraryPage)
             libraryPage.ApplyThemeVisuals(theme);
+        else if (page is AboutPage aboutPage)
+            aboutPage.ApplyThemeVisuals(theme);
 
         if (chromeUnchanged) return;
 

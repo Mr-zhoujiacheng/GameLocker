@@ -623,6 +623,14 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             list.Add(KbDockRight);
             list.Add(KbTakeOverToggle);
         }
+        // 系统优化：主页按 A 触发动作
+        if (SystemOptimizerRow.Visibility == vis)
+        {
+            list.Add(SysOptActCleanMem);
+            list.Add(SysOptActCleanTemp);
+            list.Add(SysOptActFlushDns);
+            list.Add(SysOptActDeepClean);
+        }
         // 游戏存档小组件：备份方式 / 保留份数，以及按方式显示的本地面板或云端面板
         if (BackupRow.Visibility == vis)
         {
@@ -1203,6 +1211,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             WidgetKind.Clash => "小猫咪",
             WidgetKind.ScreenTranslate => "屏幕翻译",
             WidgetKind.DownloadMode => "下载模式",
+            WidgetKind.SystemOptimizer => "系统优化",
             WidgetKind.Foreground => "前台监测",
             WidgetKind.RecycleBin => "回收站",
             WidgetKind.Settings => "设置",
@@ -1309,7 +1318,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             CoverRow.Visibility = w;
             // 音乐固定 2×2、系统固定"长"不可改大小；其余小组件（图片组/设置/电源/天气/映射/修改器/游戏存档/手柄映射）可编辑大小。
             // 颜色：图片组不需要（整块铺图）
-            SizeColumn.Visibility = isPhoto || item.WidgetKind is WidgetKind.Settings or WidgetKind.Power or WidgetKind.Weather or WidgetKind.Mapping or WidgetKind.Trainer or WidgetKind.Backup or WidgetKind.GamepadMap or WidgetKind.OptiScaler or WidgetKind.RecycleBin or WidgetKind.Foreground or WidgetKind.Monitor or WidgetKind.DownloadMode or WidgetKind.LosslessScaling or WidgetKind.Keyboard or WidgetKind.Clash or WidgetKind.ScreenTranslate
+            SizeColumn.Visibility = isPhoto || item.WidgetKind is WidgetKind.Settings or WidgetKind.Power or WidgetKind.Weather or WidgetKind.Mapping or WidgetKind.Trainer or WidgetKind.Backup or WidgetKind.GamepadMap or WidgetKind.OptiScaler or WidgetKind.RecycleBin or WidgetKind.Foreground or WidgetKind.Monitor or WidgetKind.DownloadMode or WidgetKind.LosslessScaling or WidgetKind.Keyboard or WidgetKind.Clash or WidgetKind.ScreenTranslate or WidgetKind.SystemOptimizer
                 ? Microsoft.UI.Xaml.Visibility.Visible : w;
             ColorColumn.Visibility = isPhoto || isWallpaper || TileStyle.HidesTileColor
                 ? w : Microsoft.UI.Xaml.Visibility.Visible;
@@ -1386,6 +1395,20 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
                     ? "未设置（默认：下载文件夹）" : item.FileTransferSendFolder!;
                 FtRecvFolderText.Text = string.IsNullOrWhiteSpace(item.FileTransferRecvFolder)
                     ? "未设置（默认：下载文件夹）" : item.FileTransferRecvFolder!;
+            }
+            // 系统优化：大小、颜色 + 主页按 A 触发动作五选一（名称固定，不可编辑）
+            var isSysOpt = item.WidgetKind == WidgetKind.SystemOptimizer;
+            SystemOptimizerRow.Visibility = isSysOpt ? Microsoft.UI.Xaml.Visibility.Visible : w;
+            if (isSysOpt)
+            {
+                if (string.IsNullOrWhiteSpace(NameBox.Text)) NameBox.Text = "系统优化";
+                NameBox.Visibility = w;
+                var action = item.OptimizerHomeAction == SystemOptimizerAction.OpenPanel
+                    ? SystemOptimizerAction.CleanMemory : item.OptimizerHomeAction;
+                SysOptActCleanMem.IsChecked = action == SystemOptimizerAction.CleanMemory;
+                SysOptActCleanTemp.IsChecked = action == SystemOptimizerAction.CleanTempFiles;
+                SysOptActFlushDns.IsChecked = action == SystemOptimizerAction.FlushDns;
+                SysOptActDeepClean.IsChecked = action == SystemOptimizerAction.DeepClean;
             }
             // 小黄鸭：纯小黄鸭（LSFG）参数设置与本体 Settings.xml 同步
             var isLossless = item.WidgetKind == WidgetKind.LosslessScaling;
@@ -1594,6 +1617,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             OptiScalerRow.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
             MonitorRow.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
             FileTransferRow.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+            SystemOptimizerRow.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
             LosslessRow.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
             ProxyRow.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
             WallpaperRow.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
@@ -1634,6 +1658,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             OptiScalerRow.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
             MonitorRow.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
             FileTransferRow.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+            SystemOptimizerRow.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
             LosslessRow.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
             ProxyRow.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
             WallpaperRow.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
@@ -2009,6 +2034,15 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
         if (Keep3Radio.IsChecked == true) return 3;
         if (Keep10Radio.IsChecked == true) return 10;
         return 5;
+    }
+
+    /// <summary>系统优化：当前选中的主页按 A 触发动作</summary>
+    private SystemOptimizerAction SelectedSystemOptimizerAction()
+    {
+        if (SysOptActCleanTemp.IsChecked == true) return SystemOptimizerAction.CleanTempFiles;
+        if (SysOptActFlushDns.IsChecked == true) return SystemOptimizerAction.FlushDns;
+        if (SysOptActDeepClean.IsChecked == true) return SystemOptimizerAction.DeepClean;
+        return SystemOptimizerAction.CleanMemory;
     }
 
     /// <summary>屏幕翻译：按 Tag 读取当前下拉选项对应的配置值</summary>
@@ -2697,6 +2731,14 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
                     // 下载模式：只改名称、大小与颜色（下载时长与完成动作在磁贴 A 进入时选择）
                     it.Size = SelectedSize();
                     it.TileColor = SelectedColor();
+                }
+                else if (it.WidgetKind == WidgetKind.SystemOptimizer)
+                {
+                    // 系统优化：改大小、颜色与主页按 A 触发动作
+                    it.Name = "系统优化";
+                    it.Size = SelectedSize();
+                    it.TileColor = SelectedColor();
+                    it.OptimizerHomeAction = SelectedSystemOptimizerAction();
                 }
                 else if (it.WidgetKind == WidgetKind.Clash)
                 {

@@ -251,6 +251,10 @@ public sealed partial class AddItemPage
             case WidgetKind.ScreenTranslate:
                 return WithPreviewState(TileStyle.BuildScreenTranslateTile(item, width, height, accent, noColor),
                     refs => TileStyle.FillScreenTranslateState(refs, item));
+            case WidgetKind.SystemOptimizer:
+                item.OptimizerHomeAction = SelectedSystemOptimizerAction();
+                return WithPreviewState(TileStyle.BuildSystemOptimizerTile(item, width, height, accent, noColor),
+                    refs => TileStyle.FillSystemOptimizerState(refs, item));
             default:
                 return TileStyle.BuildStandardTile(item, null, width, height, accent, noColor);
         }

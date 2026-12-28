@@ -220,6 +220,8 @@ public sealed partial class MainPage : Page
         FileTransferHintBar.HintTapped += key => HandleFileTransfer(GamepadHintBar.ToGamepadButtons(key));
         // 文件传输浮层：点空白处关闭
         FileTransferMask.Tapped += (_, _) => CloseFileTransfer();
+        // 系统优化浮层：初始化开关面板与主页触发选择器
+        InitSystemOptimizerUi();
         // 搜索浮层：点遮罩关闭
         SearchMask.Tapped += (_, _) => CloseSearch();
     }
@@ -380,6 +382,9 @@ public sealed partial class MainPage : Page
         if (_musicRefs.Count > 0) RefreshMusicState();
         // 性能监控磁贴读数秒级刷新
         if (_monRefs.Count > 0) RefreshMonitorTiles();
+        // 系统优化磁贴内存占用每 5 秒刷新一次（面板展开时每秒刷新）
+        if (_sysOptOpen) RefreshSystemOptimizerMemoryCard();
+        else if (_sysOptRefs.Count > 0 && _tickCount % 5 == 0) RefreshSystemOptimizerTiles();
         // 下载模式：磁贴剩余时间与遮罩读数秒级刷新
         if (_dlRefs.Count > 0 || _dlRunning) RefreshDownloadTiles();
         if (_dlRunning) UpdateDownloadRunningTexts();
@@ -954,7 +959,7 @@ public sealed partial class MainPage : Page
         ApplyHomeHintTheme();
         ApplyDrawerTheme();
         foreach (var overlay in new[] { ChoiceOverlay, RenameOverlay, PowerOverlay, PerformanceOverlay,
-            WallpaperOverlay, FileTransferOverlay, SearchOverlay })
+            WallpaperOverlay, FileTransferOverlay, SystemOptimizerOverlay, SearchOverlay })
             LauncherPageTheme.ApplyPopup(overlay);
         LauncherPageTheme.ApplyPopup(DownloadSetupPanel, card: false);
         GameThemeVisuals.ApplyTypography(DownloadRunningPanel, SettingsService.Current.TileTheme);
@@ -1106,7 +1111,7 @@ public sealed partial class MainPage : Page
     {
         var settings = SettingsService.Current;
         HomeHintPlate.Margin = new Thickness(0, 0, 0,
-            settings.TileTheme == TileTheme.MechaWorkshop ? 13 : HomeHintBottom);
+            settings.TileTheme == TileTheme.MechaWorkshop ? 8 : HomeHintBottom);
         UpdateMechaHomeLayout();
         RefreshHomeHints(force: true);
         UpdateMascotDuck();
@@ -1168,6 +1173,7 @@ public sealed partial class MainPage : Page
         Mascot.SetPageActive(false);
         PowerProfileWatcher.Applied -= OnPowerProfileApplied;
         if (_perfOpen) ClosePerformanceMenu();
+        if (_sysOptOpen) CloseSystemOptimizerPanel();
         CancelPendingTap();
         // 双保险：任何导航离开都取消未决长按，避免计时器在后台触发
         CancelLongPress();
@@ -1469,6 +1475,7 @@ public sealed partial class MainPage : Page
         if (_renaming) return HandleRename(buttons);
         if (_powerOpen) return HandlePower(buttons);
         if (_perfOpen) return HandlePerformance(buttons);
+        if (_sysOptOpen) return HandleSystemOptimizer(buttons);
         if (_dlOpen) return HandleDownloadMode(buttons);
         if (_wallpaperOpen) return HandleWallpaper(buttons);
         if (_fileTransferOpen) return HandleFileTransfer(buttons);
@@ -1691,6 +1698,7 @@ public sealed partial class MainPage : Page
         _proxyRefs.Clear();
         _translateRefs.Clear();
         _wallpaperRefs.Clear();
+        _sysOptRefs.Clear();
         // 磁贴重建：旧的徽章引用失效
         _settingsTile = null;
         _badge = SettingsBadge.None;
@@ -1847,7 +1855,17 @@ public sealed partial class MainPage : Page
             return;
         }
 
-        const double size = Controls.PixelMascot.BaseDipSize;
+        var anchor = TileHost.TransformToVisual(MascotTrack)
+            .TransformPoint(new Windows.Foundation.Point(Canvas.GetLeft(tile), Canvas.GetTop(tile)));
+        if (!double.IsFinite(anchor.X) || !double.IsFinite(anchor.Y)) return;
+
+        // 顶部留白收紧时按首行磁贴上沿可用高度等比微调看板娘尺寸，避免猫耳尖在呼吸/跳跃时被顶缘裁切
+        double size = Controls.PixelMascot.BaseDipSize;
+        if (anchor.Y > 0)
+        {
+            double fitSize = Math.Floor((anchor.Y - 4) / Controls.PixelMascot.SeatLineRatio);
+            size = Math.Clamp(fitSize, 72, Controls.PixelMascot.BaseDipSize);
+        }
         if (Math.Abs(MascotLayer.Width - size) > 0.5)
         {
             MascotLayer.Width = size;
@@ -1858,10 +1876,7 @@ public sealed partial class MainPage : Page
 
         // 坐姿基线（约 74.5% 高度）紧贴第一块磁贴上沿，双腿自然垂落在磁贴前方
         double seatLine = size * Controls.PixelMascot.SeatLineRatio;
-        var anchor = TileHost.TransformToVisual(MascotTrack)
-            .TransformPoint(new Windows.Foundation.Point(Canvas.GetLeft(tile), Canvas.GetTop(tile)));
-        if (!double.IsFinite(anchor.X) || !double.IsFinite(anchor.Y)) return;
-        double left = anchor.X + (Math.Min(tile.Width, 108) - MascotLayer.Width) / 2;
+        double left = anchor.X + (Math.Min(tile.Width, 108) - size) / 2;
         double top = anchor.Y - seatLine;
         MascotLayer.Margin = new Thickness(Math.Max(0, Math.Round(left)), Math.Round(top), 0, 0);
         _firstTileEdgeY = anchor.Y;
@@ -2196,6 +2211,19 @@ public sealed partial class MainPage : Page
             AttachEditGestures(trTile, item, group, index, false);
             TileStyle.FillScreenTranslateState(trRefs, item);
             return trTile;
+        }
+
+        // 系统优化小组件磁贴：A/点击 = 触发设定动作（默认清理内存），Y = 打开系统优化开关面板
+        if (item.Kind == LaunchKind.Widget && item.WidgetKind == WidgetKind.SystemOptimizer)
+        {
+            var (optTile, optRefs) = TileStyle.BuildSystemOptimizerTile(item, width, height, accent, noColor);
+            optTile.Tag = index;
+            _sysOptRefs[optRefs] = item;
+            optTile.Tapped += (_, _) => OnTileTapped(index, () => ActivateAt(index));
+            optTile.DoubleTapped += (_, _) => HandleDoubleTap(index);
+            AttachEditGestures(optTile, item, group, index, false);
+            TileStyle.FillSystemOptimizerState(optRefs, item);
+            return optTile;
         }
 
         // 标准磁贴（背景图片铺满 / 强调色底+图标+名称）：与小组件页预览共用同一构建
@@ -2876,6 +2904,11 @@ public sealed partial class MainPage : Page
             // 下载模式小组件：A/点击 = 打开进入前设置（下载时长 + 完成后动作）
             OpenDownloadSetup();
         }
+        else if (item.WidgetKind == WidgetKind.SystemOptimizer)
+        {
+            // 系统优化小组件：A/点击 = 触发用户设定的主页功能（默认一键清理并释放内存）
+            _ = ActivateSystemOptimizerAsync(item);
+        }
         else if (item.WidgetKind == WidgetKind.Monitor)
         {
             _ = ChangeMonitoringAsync(stopOnly: false, item);
@@ -3215,6 +3248,7 @@ public sealed partial class MainPage : Page
         if (item.Kind == LaunchKind.Widget && item.WidgetKind == WidgetKind.Foreground) { CloseForegroundApp(); return; }
         if (item.Kind == LaunchKind.Widget && item.WidgetKind == WidgetKind.System) { ShowToast("摇杆←→切换 · A 开关 · LB/RB 调"); return; }
         if (item.Kind == LaunchKind.Widget && item.WidgetKind == WidgetKind.Performance) { OpenPerformanceMenu(); return; } // 性能控制：Y=打开性能面板
+        if (item.Kind == LaunchKind.Widget && item.WidgetKind == WidgetKind.SystemOptimizer) { OpenSystemOptimizerPanel(item); return; } // 系统优化：Y=打开优化开关面板
         if (item.Kind == LaunchKind.Widget && item.WidgetKind == WidgetKind.Clash) { _ = RefreshFastestProxyAsync(item); return; }
         if (item.Kind == LaunchKind.Widget && item.WidgetKind == WidgetKind.Wallpaper) { LikeWallpaper(item); return; }
         if (item.Kind == LaunchKind.Widget && item.WidgetKind == WidgetKind.GamepadMap)
@@ -7640,16 +7674,17 @@ public sealed partial class MainPage : Page
             return !SystemPanelService.IsLauncher(SystemPanelService.FromOption(
                 SystemPanelService.NormalizeOption(item.SystemOptionMask, item.SystemOption)));
         return item.WidgetKind is WidgetKind.GamepadMap or WidgetKind.Foreground or WidgetKind.Monitor
-            or WidgetKind.LosslessScaling or WidgetKind.Keyboard or WidgetKind.Clash or WidgetKind.ScreenTranslate;
+            or WidgetKind.LosslessScaling or WidgetKind.Keyboard or WidgetKind.Clash or WidgetKind.ScreenTranslate
+            or WidgetKind.SystemOptimizer;
     }
 
-    public bool IsToggleSelected => !_moving && !_choiceOpen && !_renaming && !_powerOpen && !_perfOpen && !_dlOpen &&
+    public bool IsToggleSelected => !_moving && !_choiceOpen && !_renaming && !_powerOpen && !_perfOpen && !_sysOptOpen && !_dlOpen &&
         !_wallpaperOpen && !_fileTransferOpen && !_searchOpen &&
         IsToggleItem(_inDrawer ? FocusedDrawerItem() :
             (_selected >= 0 && _selected < _display.Count ? _display[_selected].item : null));
 
     /// <summary>当前焦点是否为可直接启动的应用/游戏磁贴（全屏模式下按 A 使用专属启动音效）。</summary>
-    public bool IsFullscreenAppSelected => !_moving && !_choiceOpen && !_renaming && !_powerOpen && !_perfOpen && !_dlOpen &&
+    public bool IsFullscreenAppSelected => !_moving && !_choiceOpen && !_renaming && !_powerOpen && !_perfOpen && !_sysOptOpen && !_dlOpen &&
         !_wallpaperOpen && !_fileTransferOpen && !_searchOpen && !_drawerEditing &&
         (!_inDrawer || _drawerExpanded) &&
         (_inDrawer ? FocusedDrawerItem() :

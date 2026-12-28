@@ -193,6 +193,23 @@ public partial class App : Application
             return;
         }
 
+        // 仅显示添加小组件画廊页（--widget-preview）：用于检查小组件卡片版式，不启动启动器。
+        if (Array.IndexOf(argv, "--widget-preview") >= 0)
+        {
+            var preview = new Window { Title = "小组件画廊预览" };
+            preview.ExtendsContentIntoTitleBar = true;
+            if (preview.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
+            {
+                presenter.SetBorderAndTitleBar(false, false);
+                presenter.IsResizable = false;
+            }
+            preview.Content = CreateLauncherPreviewFrame(preview);
+            if (preview.Content is Frame frame) frame.Navigate(typeof(WidgetPage));
+            preview.AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(0, 0, 1024, 1600));
+            preview.Activate();
+            return;
+        }
+
         // 仅显示首次安装引导（--onboarding-preview）：不启动托盘常驻，便于直接预览与调试引导动效。
         if (Array.IndexOf(argv, "--onboarding-preview") >= 0)
         {
@@ -312,6 +329,18 @@ public partial class App : Application
                 && long.TryParse(argv[edgePolicyIndex + 3], out _);
             Environment.Exit(validParent
                 ? SystemEdgeSwipePolicy.RunHelper(operation, int.Parse(argv[edgePolicyIndex + 2]), long.Parse(argv[edgePolicyIndex + 3]))
+                : 2);
+            return;
+        }
+        var sysOptIndex = Array.IndexOf(argv, SystemOptimizerService.HelperArgument);
+        if (sysOptIndex >= 0)
+        {
+            var spec = sysOptIndex + 1 < argv.Length ? argv[sysOptIndex + 1] : "";
+            var validParent = sysOptIndex + 3 < argv.Length
+                && int.TryParse(argv[sysOptIndex + 2], out _)
+                && long.TryParse(argv[sysOptIndex + 3], out _);
+            Environment.Exit(validParent
+                ? SystemOptimizerService.RunHelper(spec, int.Parse(argv[sysOptIndex + 2]), long.Parse(argv[sysOptIndex + 3]))
                 : 2);
             return;
         }

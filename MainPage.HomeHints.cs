@@ -280,7 +280,7 @@ public sealed partial class MainPage
     private const double MascotDuckDepth = 52;
 
     /// <summary>提示条距标题区底边的距离（三种窗口模式共用，改这一处全模式同步）</summary>
-    private const double HomeHintBottom = 18;
+    private const double HomeHintBottom = 10;
     private bool _mascotDucked;
     private DispatcherTimer? _duckTimer;
     private double _duckFrom, _duckTo;

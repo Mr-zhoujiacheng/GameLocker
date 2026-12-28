@@ -1,0 +1,1183 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using GameLocker.Models;
+using Microsoft.Win32;
+
+namespace GameLocker.Services;
+
+/// <summary>
+/// 系统优化小组件（WidgetKind.SystemOptimizer）的领域服务：
+/// 1. 提供主页按 A 触发的快捷维护动作（默认一键清理释放内存，可选清理临时文件、刷新 DNS、深度清理或打开优化面板）；
+/// 2. 提供 16 项真实、可逆的 Windows 系统与游戏优化开关（涵盖游戏图形、内存存储、响应视觉与隐私网络），
+///    参考 YeManCC（硬件加速 GPU 计划、虚拟内存 1GB–32GB、任务栏搜索精简、内存整理）及主流 Windows 调优方案；
+/// 3. 实时从 Windows 注册表 / 服务读回当前状态：用户态（HKCU）开关即时无感生效，
+///    系统态（HKLM / 服务 / powercfg）走独立安全 UAC 助手（--sysopt-helper）且支持单次提权批量开启推荐游戏优化。
+/// </summary>
+internal static class SystemOptimizerService
+{
+    internal const string HelperArgument = "--sysopt-helper";
+
+    internal enum TweakCategory
+    {
+        All,
+        Gaming,
+        Sleep,
+        Memory,
+        Visual,
+        Privacy
+    }
+
+    internal sealed record TweakDef(
+        string Id,
+        TweakCategory Category,
+        string Title,
+        string Description,
+        bool RequiresAdmin,
+        bool NeedsReboot,
+        bool RecommendedForGaming);
+
+    internal readonly record struct MemorySnapshot(
+        int LoadPercent,
+        ulong TotalBytes,
+        ulong AvailableBytes,
+        ulong UsedBytes)
+    {
+        public double TotalGb => TotalBytes / (1024.0 * 1024.0 * 1024.0);
+        public double AvailableGb => AvailableBytes / (1024.0 * 1024.0 * 1024.0);
+        public double UsedGb => UsedBytes / (1024.0 * 1024.0 * 1024.0);
+    }
+
+    internal readonly record struct ActionResult(
+        bool Ok,
+        string Message,
+        string? TileBadge = null);
+
+    internal readonly record struct TweakResult(
+        bool Ok,
+        bool ActualState,
+        string Message);
+
+    private static readonly SemaphoreSlim AdminGate = new(1, 1);
+
+    internal static readonly TweakDef[] AllTweaks =
+    [
+        // ── 游戏与图形 ──
+        new("game_mode", TweakCategory.Gaming, "Windows 游戏模式",
+            "优先为前台游戏分配 CPU/GPU 资源并抑制后台更新干扰",
+            RequiresAdmin: false, NeedsReboot: false, RecommendedForGaming: true),
+        new("disable_gamedvr", TweakCategory.Gaming, "关闭 Game DVR 后台录屏",
+            "关闭 Xbox Game Bar 后台持续录制缓冲，降低显存占用与帧抖动",
+            RequiresAdmin: false, NeedsReboot: false, RecommendedForGaming: true),
+        new("hags", TweakCategory.Gaming, "硬件加速 GPU 计划 (HAGS)",
+            "由 GPU 自主调度显存队列（支持部分帧生成；如遇 AMD 395 机型游戏异常可关闭）",
+            RequiresAdmin: true, NeedsReboot: true, RecommendedForGaming: false),
+        new("disable_mouse_accel", TweakCategory.Gaming, "关闭鼠标加速（精准指针）",
+            "关闭系统「提高指针精确度」，游戏内实现 1:1 原始鼠标位移",
+            RequiresAdmin: false, NeedsReboot: false, RecommendedForGaming: true),
+        new("mmcss_gaming", TweakCategory.Gaming, "高优先级游戏调度 (MMCSS)",
+            "提高游戏线程 CPU/GPU 调度优先级并解除多媒体网络节流",
+            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: true),
+
+        // ── 休眠与睡眠（参考 YeManCC 睡眠/休眠优化与防拦截名单） ──
+        new("enable_hibernation", TweakCategory.Sleep, "开启系统休眠 (S4)",
+            "启用 Windows S4 深度休眠（长待机零掉电）；关闭将删除 hiberfil.sys 释放 C 盘空间",
+            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: false),
+        new("compact_hiberfile", TweakCategory.Sleep, "精简休眠文件体积 (40%)",
+            "保留完整 S4 休眠能力的同时将 hiberfil.sys 压至物理内存的 40%，兼顾空间与休眠",
+            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: false),
+        new("powerbtn_hibernate", TweakCategory.Sleep, "电源键一键 S4 休眠",
+            "短按电源键直接进入 S4 深度休眠（插电/离电同步），关闭则恢复普通睡眠",
+            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: false),
+        new("disable_wake_password", TweakCategory.Sleep, "休眠/睡眠唤醒免密码",
+            "从休眠或睡眠唤醒后直接回到游戏与桌面，无需重复输入锁屏密码",
+            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: false),
+        new("disable_wake_timers", TweakCategory.Sleep, "禁用睡眠唤醒定时器",
+            "禁止 Windows 更新与计划任务在睡眠/休眠期间自动唤醒，杜绝半夜偷跑掉电",
+            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: true),
+        new("disable_standby_net", TweakCategory.Sleep, "待机期间断开网络",
+            "禁止现代待机期间后台保持 Wi-Fi 联网同步，降低待机发热与一夜掉电",
+            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: true),
+        new("block_sleep_preventers", TweakCategory.Sleep, "阻止后台程序拦截睡眠",
+            "参考 YeManCC 睡眠白名单，屏蔽浏览器/Steam/下载器/音频进程阻止系统进入睡眠",
+            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: true),
+        new("disable_hybrid_sleep", TweakCategory.Sleep, "关闭混合睡眠加快速度",
+            "关闭睡眠时同步写入硬盘的混合模式，加快进出睡眠速度并减少 SSD 写入",
+            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: false),
+        new("disable_usb_suspend", TweakCategory.Sleep, "禁用 USB 暂停防断手柄",
+            "关闭 USB 选择性暂停节能，解决睡眠/休眠唤醒后手柄、接收器或扩展坞失灵断连",
+            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: true),
+        new("disable_fast_startup", TweakCategory.Sleep, "关闭快速启动（彻底关机）",
+            "关闭混合关机使每次关机彻底清空内核状态，减少休眠与驱动偶发异常",
+            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: false),
+
+        // ── 内存与存储 ──
+        new("virtual_memory", TweakCategory.Memory, "优化虚拟内存 (1GB–32GB)",
+            "固定系统盘页面文件范围 1GB–32GB，减少大内存游戏爆显存闪退",
+            RequiresAdmin: true, NeedsReboot: true, RecommendedForGaming: true),
+        new("disable_sysmain", TweakCategory.Memory, "禁用 SysMain 后台预读",
+            "SSD 设备关闭 Superfetch 后台预读，减少无谓磁盘读写与内存占用",
+            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: true),
+        new("disable_wsearch", TweakCategory.Memory, "禁用 Windows 搜索索引",
+            "停止后台全盘文件索引服务，减少待机与游戏时的磁盘/CPU 抖动",
+            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: false),
+
+        // ── 响应与视觉 ──
+        new("disable_animations", TweakCategory.Visual, "关闭窗口动画加速响应",
+            "去除窗口缩放动画并将菜单弹出延迟缩短至 20ms，系统操作更跟手",
+            RequiresAdmin: false, NeedsReboot: false, RecommendedForGaming: false),
+        new("disable_transparency", TweakCategory.Visual, "关闭系统透明特效",
+            "关闭 Windows 任务栏与系统窗口亚克力合成，降低核显与 DWM 负担",
+            RequiresAdmin: false, NeedsReboot: false, RecommendedForGaming: false),
+        new("disable_bg_apps", TweakCategory.Visual, "禁用后台应用静默运行",
+            "阻止商店应用在后台驻留自启，减少待机耗电与后台内存占用",
+            RequiresAdmin: false, NeedsReboot: false, RecommendedForGaming: true),
+        new("trim_taskbar_search", TweakCategory.Visual, "精简任务栏搜索与资讯",
+            "关闭任务栏 Bing 联网搜索与动态搜索亮点，降低 SearchHost 内存占用",
+            RequiresAdmin: false, NeedsReboot: false, RecommendedForGaming: true),
+
+        // ── 隐私与网络 ──
+        new("disable_telemetry", TweakCategory.Privacy, "精简系统遥测与诊断服务",
+            "将系统诊断策略降至最低并禁用 DiagTrack 遥测服务",
+            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: true),
+        new("disable_ads", TweakCategory.Privacy, "关闭系统广告与推广建议",
+            "关闭开始菜单推荐、锁屏提示及系统静默安装推广应用",
+            RequiresAdmin: false, NeedsReboot: false, RecommendedForGaming: true),
+        new("disable_nagle", TweakCategory.Privacy, "游戏网络低延迟（禁用 Nagle）",
+            "为当前活动网卡开启 TCPNoDelay / TcpAckFrequency，降低联机与串流延迟",
+            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: true),
+    ];
+
+    private static readonly Dictionary<string, TweakDef> TweakMap =
+        AllTweaks.ToDictionary(t => t.Id, StringComparer.OrdinalIgnoreCase);
+
+    internal static string ActionDisplayName(SystemOptimizerAction action) => action switch
+    {
+        SystemOptimizerAction.CleanMemory => "清理内存",
+        SystemOptimizerAction.CleanTempFiles => "清理临时文件",
+        SystemOptimizerAction.FlushDns => "刷新 DNS 缓存",
+        SystemOptimizerAction.DeepClean => "深度一键清理",
+        _ => "清理内存"
+    };
+
+    internal static string ActionShortLabel(SystemOptimizerAction action) => action switch
+    {
+        SystemOptimizerAction.CleanMemory => "清理内存",
+        SystemOptimizerAction.CleanTempFiles => "清临时文件",
+        SystemOptimizerAction.FlushDns => "刷新DNS",
+        SystemOptimizerAction.DeepClean => "深度清理",
+        _ => "清理内存"
+    };
+
+    internal static string CategoryLabel(TweakCategory category) => category switch
+    {
+        TweakCategory.Gaming => "游戏",
+        TweakCategory.Sleep => "睡眠",
+        TweakCategory.Memory => "内存",
+        TweakCategory.Visual => "视觉",
+        TweakCategory.Privacy => "隐私",
+        _ => "游戏"
+    };
+
+    // ==================== 实时内存快照 ====================
+
+    internal static MemorySnapshot ReadMemory()
+    {
+        var status = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
+        if (!GlobalMemoryStatusEx(ref status) || status.ullTotalPhys == 0)
+            return default;
+        var used = status.ullTotalPhys >= status.ullAvailPhys ? status.ullTotalPhys - status.ullAvailPhys : 0UL;
+        return new MemorySnapshot((int)status.dwMemoryLoad, status.ullTotalPhys, status.ullAvailPhys, used);
+    }
+
+    // ==================== 主页 A 键快捷动作 ====================
+
+    internal static Task<ActionResult> ExecuteHomeActionAsync(SystemOptimizerAction action) => action switch
+    {
+        SystemOptimizerAction.CleanMemory => CleanMemoryAsync(),
+        SystemOptimizerAction.CleanTempFiles => CleanTempFilesAsync(),
+        SystemOptimizerAction.FlushDns => FlushDnsAsync(),
+        SystemOptimizerAction.DeepClean => RunDeepCleanAsync(),
+        _ => CleanMemoryAsync()
+    };
+
+    /// <summary>
+    /// 清理并释放系统内存：
+    /// 1. 整理当前进程托管堆与所有可访问进程的工作集（EmptyWorkingSet，普通权限即生效）；
+    /// 2. 尝试通过 NtSetSystemInformation 清理备用列表/修改页列表与系统文件缓存（提权环境下进一步释放内核缓存，绝不弹窗打断）。
+    /// </summary>
+    internal static Task<ActionResult> CleanMemoryAsync() => Task.Run(() =>
+    {
+        var before = ReadMemory();
+        var trimmedCount = 0;
+
+        try
+        {
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+        }
+        catch { }
+
+        var selfPid = Environment.ProcessId;
+        foreach (var proc in Process.GetProcesses())
+        {
+            try
+            {
+                if (proc.Id <= 4) continue;
+                var handle = OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, false, proc.Id);
+                if (handle == IntPtr.Zero) continue;
+                try
+                {
+                    if (EmptyWorkingSet(handle) || SetProcessWorkingSetSizeEx(handle, new IntPtr(-1), new IntPtr(-1), 0))
+                        trimmedCount++;
+                }
+                finally
+                {
+                    CloseHandle(handle);
+                }
+            }
+            catch { }
+            finally
+            {
+                try { proc.Dispose(); } catch { }
+            }
+        }
+
+        // 同时清理自身工作集
+        try
+        {
+            using var current = Process.GetCurrentProcess();
+            EmptyWorkingSet(current.Handle);
+        }
+        catch { }
+
+        // 尽力请求内核整理备用列表与文件缓存（无特权时静默跳过）
+        TryPurgeSystemMemoryLists();
+
+        Thread.Sleep(180);
+        var after = ReadMemory();
+        var freedBytes = after.AvailableBytes > before.AvailableBytes
+            ? after.AvailableBytes - before.AvailableBytes
+            : 0UL;
+        var freedMb = freedBytes / (1024.0 * 1024.0);
+
+        DebugLog.Write($"[系统优化] 内存清理完成：整理进程={trimmedCount} 前={before.LoadPercent}%({before.AvailableGb:F2}GB可用) 后={after.LoadPercent}%({after.AvailableGb:F2}GB可用) 释放={freedMb:F0}MB (self={selfPid})");
+
+        if (freedMb >= 1024)
+        {
+            var gb = freedMb / 1024.0;
+            return new ActionResult(true, $"已释放 {gb:F2} GB 内存（当前占用 {after.LoadPercent}%，可用 {after.AvailableGb:F1} GB）", $"已释放 {gb:F1} GB");
+        }
+        if (freedMb >= 8)
+        {
+            var mb = (int)Math.Round(freedMb);
+            return new ActionResult(true, $"已释放 {mb} MB 内存（当前占用 {after.LoadPercent}%，可用 {after.AvailableGb:F1} GB）", $"已释放 {mb} MB");
+        }
+        return new ActionResult(true, $"已整理 {trimmedCount} 个进程内存（当前占用 {after.LoadPercent}%，可用 {after.AvailableGb:F1} GB）", $"已整理 {after.LoadPercent}%");
+    });
+
+    internal static Task<ActionResult> CleanTempFilesAsync() => Task.Run(() =>
+    {
+        var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var userTemp = Path.GetTempPath();
+        if (!string.IsNullOrWhiteSpace(userTemp) && Directory.Exists(userTemp)) dirs.Add(userTemp);
+        var localTemp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp");
+        if (Directory.Exists(localTemp)) dirs.Add(localTemp);
+        var winTemp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp");
+        if (Directory.Exists(winTemp)) dirs.Add(winTemp);
+
+        long freedBytes = 0;
+        var deletedFiles = 0;
+        var cutoff = DateTime.UtcNow.AddMinutes(-10); // 跳过 10 分钟内刚创建的活跃临时文件，避免影响正在运行的安装器
+
+        foreach (var root in dirs)
+        {
+            CleanDirectorySafe(root, cutoff, ref freedBytes, ref deletedFiles, removeSelf: false);
+        }
+
+        var mb = freedBytes / (1024.0 * 1024.0);
+        DebugLog.Write($"[系统优化] 临时文件清理：删除={deletedFiles} 释放={mb:F1}MB");
+        if (deletedFiles == 0)
+            return new ActionResult(true, "临时目录已很干净，无可安全清理的旧文件", "临时区干净");
+        if (mb >= 1024)
+            return new ActionResult(true, $"已清理 {deletedFiles} 个临时文件，释放 {mb / 1024.0:F2} GB", $"清理 {mb / 1024.0:F1} GB");
+        return new ActionResult(true, $"已清理 {deletedFiles} 个临时文件，释放 {Math.Max(1, (int)Math.Round(mb))} MB", $"清理 {Math.Max(1, (int)Math.Round(mb))} MB");
+    });
+
+    private static void CleanDirectorySafe(string dir, DateTime cutoff, ref long freedBytes, ref int deletedFiles, bool removeSelf)
+    {
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(dir))
+            {
+                try
+                {
+                    var info = new FileInfo(file);
+                    if (info.LastWriteTimeUtc > cutoff) continue;
+                    var size = info.Length;
+                    info.IsReadOnly = false;
+                    info.Delete();
+                    freedBytes += size;
+                    deletedFiles++;
+                }
+                catch { }
+            }
+            foreach (var sub in Directory.EnumerateDirectories(dir))
+            {
+                CleanDirectorySafe(sub, cutoff, ref freedBytes, ref deletedFiles, removeSelf: true);
+            }
+            if (removeSelf && !Directory.EnumerateFileSystemEntries(dir).Any())
+            {
+                try { Directory.Delete(dir, false); } catch { }
+            }
+        }
+        catch { }
+    }
+
+    internal static Task<ActionResult> FlushDnsAsync() => Task.Run(() =>
+    {
+        try
+        {
+            var code = RunProcessQuiet("ipconfig.exe", "/flushdns", 5000);
+            if (code == 0)
+                return new ActionResult(true, "已刷新 Windows DNS 解析缓存", "DNS 已刷新");
+            return new ActionResult(false, $"刷新 DNS 失败（退出码 {code}）", "DNS 失败");
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write("[系统优化] 刷新 DNS 失败：" + ex.Message);
+            return new ActionResult(false, "刷新 DNS 失败：" + ex.Message, "DNS 失败");
+        }
+    });
+
+    internal static async Task<ActionResult> RunDeepCleanAsync()
+    {
+        var mem = await CleanMemoryAsync();
+        var tmp = await CleanTempFilesAsync();
+        var dns = await FlushDnsAsync();
+        var after = ReadMemory();
+        var summary = $"深度清理完成 · 内存占用 {after.LoadPercent}%（可用 {after.AvailableGb:F1} GB），{(dns.Ok ? "DNS 已刷新" : "DNS 未刷新")}";
+        return new ActionResult(mem.Ok || tmp.Ok || dns.Ok, summary, $"内存 {after.LoadPercent}%");
+    }
+
+    // ==================== 读取所有优化开关真实状态 ====================
+
+    internal static Dictionary<string, bool> ReadAllStates()
+    {
+        var map = new Dictionary<string, bool>(AllTweaks.Length, StringComparer.OrdinalIgnoreCase);
+        foreach (var tweak in AllTweaks)
+            map[tweak.Id] = ReadState(tweak.Id);
+        return map;
+    }
+
+    internal static bool ReadState(string id)
+    {
+        try
+        {
+            return id switch
+            {
+                "game_mode" => ReadHkcuDword(@"Software\Microsoft\GameBar", "AutoGameModeEnabled", 1) == 1,
+                "disable_gamedvr" =>
+                    ReadHkcuDword(@"System\GameConfigStore", "GameDVR_Enabled", 1) == 0 &&
+                    ReadHkcuDword(@"Software\Microsoft\Windows\CurrentVersion\GameDVR", "AppCaptureEnabled", 1) == 0,
+                "hags" => ReadHklmDword(@"SYSTEM\CurrentControlSet\Control\GraphicsDrivers", "HwSchMode", 1) == 2,
+                "disable_mouse_accel" =>
+                    string.Equals(ReadHkcuString(@"Control Panel\Mouse", "MouseSpeed", "1"), "0", StringComparison.Ordinal),
+                "mmcss_gaming" =>
+                    ReadHklmDword(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games", "Priority", 2) >= 6 &&
+                    ReadHklmDword(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile", "NetworkThrottlingIndex", 10) == unchecked((int)0xFFFFFFFF),
+                "enable_hibernation" => ReadHklmDword(@"SYSTEM\CurrentControlSet\Control\Power", "HibernateEnabled", 0) == 1,
+                "powerbtn_hibernate" => TryReadPowerIndices(SubButtonsGuid, PowerButtonActionGuid, out var pbAc, out var pbDc) && pbAc == 2 && pbDc == 2,
+                "disable_wake_password" => TryReadPowerIndices(SubNoneGuid, ConsoleLockGuid, out var wpAc, out var wpDc) && wpAc == 0 && wpDc == 0,
+                "disable_wake_timers" => TryReadPowerIndices(SubSleepGuid, RtcWakeGuid, out var wtAc, out var wtDc) && wtAc == 0 && wtDc == 0,
+                "disable_standby_net" => TryReadPowerIndices(SubNoneGuid, StandbyConnectivityGuid, out var snAc, out var snDc) && snAc == 0 && snDc == 0,
+                "block_sleep_preventers" => IsSleepPreventersBlocked(),
+                "disable_hybrid_sleep" => TryReadPowerIndices(SubSleepGuid, HybridSleepGuid, out var hsAc, out var hsDc) && hsAc == 0 && hsDc == 0,
+                "disable_usb_suspend" => TryReadPowerIndices(SubUsbGuid, UsbSelectiveSuspendGuid, out var usbAc, out var usbDc) && usbAc == 0 && usbDc == 0,
+                "disable_fast_startup" => ReadHklmDword(@"SYSTEM\CurrentControlSet\Control\Session Manager\Power", "HiberbootEnabled", 1) == 0,
+                "compact_hiberfile" =>
+                    ReadHklmDword(@"SYSTEM\CurrentControlSet\Control\Power", "HibernateEnabled", 0) == 1 &&
+                    ReadHklmDword(@"SYSTEM\CurrentControlSet\Control\Power", "HiberFileSizePercent", 100) <= 45,
+                "virtual_memory" => IsCustomVirtualMemoryConfigured(),
+                "disable_sysmain" => ReadHklmDword(@"SYSTEM\CurrentControlSet\Services\SysMain", "Start", 2) == 4,
+                "disable_wsearch" => ReadHklmDword(@"SYSTEM\CurrentControlSet\Services\WSearch", "Start", 2) == 4,
+                "disable_animations" =>
+                    string.Equals(ReadHkcuString(@"Control Panel\Desktop\WindowMetrics", "MinAnimate", "1"), "0", StringComparison.Ordinal),
+                "disable_transparency" =>
+                    ReadHkcuDword(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1) == 0,
+                "disable_bg_apps" =>
+                    ReadHkcuDword(@"Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications", "GlobalUserDisabled", 0) == 1,
+                "trim_taskbar_search" =>
+                    ReadHkcuDword(@"Software\Microsoft\Windows\CurrentVersion\Search", "BingSearchEnabled", 1) == 0 &&
+                    ReadHkcuDword(@"Software\Microsoft\Windows\CurrentVersion\SearchSettings", "IsDynamicSearchBoxEnabled", 1) == 0,
+                "disable_telemetry" =>
+                    ReadHklmDword(@"SOFTWARE\Policies\Microsoft\Windows\DataCollection", "AllowTelemetry", 1) == 0 &&
+                    ReadHklmDword(@"SYSTEM\CurrentControlSet\Services\DiagTrack", "Start", 2) == 4,
+                "disable_ads" =>
+                    ReadHkcuDword(@"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager", "SystemPaneSuggestionsEnabled", 1) == 0 &&
+                    ReadHkcuDword(@"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager", "SubscribedContent-338388Enabled", 1) == 0,
+                "disable_nagle" => IsNagleDisabled(),
+                _ => false
+            };
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write($"[系统优化] 读取 {id} 失败：{ex.Message}");
+            return false;
+        }
+    }
+
+    // ==================== 执行/还原优化开关 ====================
+
+    internal static async Task<TweakResult> SetTweakAsync(string id, bool enable)
+    {
+        if (!TweakMap.TryGetValue(id, out var def))
+            return new TweakResult(false, false, "未知优化项");
+
+        if (!def.RequiresAdmin || IsCurrentProcessAdmin())
+        {
+            try
+            {
+                await Task.Run(() => ApplyTweakCore(id, enable));
+                var actual = ReadState(id);
+                var suffix = def.NeedsReboot ? "（重启后完全生效）" : "";
+                return actual == enable
+                    ? new TweakResult(true, actual, $"{def.Title}已{(enable ? "开启" : "关闭")}{suffix}")
+                    : new TweakResult(false, actual, $"{def.Title}写入后状态未生效，请重试");
+            }
+            catch (Exception ex)
+            {
+                DebugLog.Write($"[系统优化] 执行 {id}={enable} 失败：{ex.Message}");
+                return new TweakResult(false, ReadState(id), $"{def.Title}设置失败：{ex.Message}");
+            }
+        }
+
+        var op = $"{id}:{(enable ? "1" : "0")}";
+        var code = await RunElevatedBatchAsync(op);
+        var verified = ReadState(id);
+        if (code == 1223)
+            return new TweakResult(false, verified, "已取消管理员授权，优化项未更改");
+        if (code == 0 && verified == enable)
+        {
+            var suffix = def.NeedsReboot ? "（重启后完全生效）" : "";
+            return new TweakResult(true, verified, $"{def.Title}已{(enable ? "开启" : "关闭")}{suffix}");
+        }
+        return new TweakResult(false, verified, $"{def.Title}设置未完成（错误码 {code}）");
+    }
+
+    /// <summary>一键开启所有推荐游戏优化（HKCU 直接生效，HKLM/服务合并为单次 UAC 提权执行）</summary>
+    internal static async Task<ActionResult> ApplyRecommendedAsync()
+    {
+        var states = ReadAllStates();
+        var userIds = new List<string>();
+        var adminOps = new List<string>();
+        foreach (var tweak in AllTweaks)
+        {
+            if (!tweak.RecommendedForGaming) continue;
+            if (states.TryGetValue(tweak.Id, out var on) && on) continue;
+            if (!tweak.RequiresAdmin || IsCurrentProcessAdmin()) userIds.Add(tweak.Id);
+            else adminOps.Add($"{tweak.Id}:1");
+        }
+
+        if (userIds.Count == 0 && adminOps.Count == 0)
+            return new ActionResult(true, "全部推荐游戏优化已处于开启状态");
+
+        var applied = 0;
+        await Task.Run(() =>
+        {
+            foreach (var id in userIds)
+            {
+                try
+                {
+                    ApplyTweakCore(id, true);
+                    if (ReadState(id)) applied++;
+                }
+                catch (Exception ex) { DebugLog.Write($"[系统优化] 推荐项 {id} 失败：{ex.Message}"); }
+            }
+        });
+
+        if (adminOps.Count > 0)
+        {
+            var code = await RunElevatedBatchAsync(string.Join(",", adminOps));
+            if (code == 1223)
+            {
+                return applied > 0
+                    ? new ActionResult(true, $"已应用 {applied} 项用户级优化；管理员项已取消授权")
+                    : new ActionResult(false, "已取消管理员授权，系统级优化未更改");
+            }
+            foreach (var op in adminOps)
+            {
+                var id = op.Split(':')[0];
+                if (ReadState(id)) applied++;
+            }
+        }
+
+        return new ActionResult(applied > 0, applied > 0
+            ? $"已开启 {applied} 项推荐游戏优化（部分系统项需重启生效）"
+            : "推荐优化未成功写入，请确认权限后重试");
+    }
+
+    // ==================== 提权助手入口（App.xaml.cs 调用）====================
+
+    private static async Task<int> RunElevatedBatchAsync(string spec)
+    {
+        await AdminGate.WaitAsync();
+        try
+        {
+            var exe = Environment.ProcessPath ?? throw new InvalidOperationException("无法确定程序路径");
+            var start = new ProcessStartInfo(exe)
+            {
+                UseShellExecute = true,
+                Verb = "runas",
+                Arguments = $"{HelperArgument} {spec} {Environment.ProcessId} {Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks}",
+                WorkingDirectory = AppContext.BaseDirectory
+            };
+            using var helper = await Task.Run(() => Process.Start(start));
+            if (helper is null) return 1;
+            await helper.WaitForExitAsync();
+            return helper.ExitCode;
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            return 1223;
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write($"[系统优化] 提权助手启动失败：{ex.Message}");
+            return 1;
+        }
+        finally
+        {
+            AdminGate.Release();
+        }
+    }
+
+    /// <summary>安全提权助手：仅接受白名单内预定义优化项 ID + 0/1，并校验父进程身份。</summary>
+    public static int RunHelper(string spec, int parentId, long parentStartTicks)
+    {
+        if (string.IsNullOrWhiteSpace(spec)) return 2;
+        if (!IsCurrentProcessAdmin()) return 5;
+        try
+        {
+            using var parent = Process.GetProcessById(parentId);
+            if (parent.HasExited
+                || parent.StartTime.ToUniversalTime().Ticks != parentStartTicks
+                || !string.Equals(parent.MainModule?.FileName, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
+                return 3;
+
+            var ops = new List<(string Id, bool Enable)>();
+            foreach (var token in spec.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var parts = token.Split(':');
+                if (parts.Length != 2 || !TweakMap.ContainsKey(parts[0]) || parts[1] is not ("0" or "1"))
+                    return 2;
+                ops.Add((parts[0], parts[1] == "1"));
+            }
+            if (ops.Count == 0) return 2;
+
+            using var mutex = new Mutex(false, @"Global\GameLocker.SystemOptimizer.Admin.v1");
+            var acquired = false;
+            try
+            {
+                try { acquired = mutex.WaitOne(TimeSpan.FromSeconds(30)); }
+                catch (AbandonedMutexException) { acquired = true; }
+                if (!acquired) return 1460;
+
+                var failures = 0;
+                foreach (var (id, enable) in ops)
+                {
+                    try { ApplyTweakCore(id, enable); }
+                    catch { failures++; }
+                }
+                return failures == 0 ? 0 : 1;
+            }
+            finally
+            {
+                if (acquired) mutex.ReleaseMutex();
+            }
+        }
+        catch
+        {
+            return 1;
+        }
+    }
+
+    // ==================== 各项优化的具体实现（全部可逆）====================
+
+    private static void ApplyTweakCore(string id, bool enable)
+    {
+        switch (id)
+        {
+            case "game_mode":
+                WriteHkcuDword(@"Software\Microsoft\GameBar", "AutoGameModeEnabled", enable ? 1 : 0);
+                WriteHkcuDword(@"Software\Microsoft\GameBar", "AllowAutoGameMode", enable ? 1 : 0);
+                break;
+
+            case "disable_gamedvr":
+                WriteHkcuDword(@"System\GameConfigStore", "GameDVR_Enabled", enable ? 0 : 1);
+                WriteHkcuDword(@"Software\Microsoft\Windows\CurrentVersion\GameDVR", "AppCaptureEnabled", enable ? 0 : 1);
+                break;
+
+            case "hags":
+                WriteHklmDword(@"SYSTEM\CurrentControlSet\Control\GraphicsDrivers", "HwSchMode", enable ? 2 : 1);
+                break;
+
+            case "disable_mouse_accel":
+                WriteHkcuString(@"Control Panel\Mouse", "MouseSpeed", enable ? "0" : "1");
+                WriteHkcuString(@"Control Panel\Mouse", "MouseThreshold1", enable ? "0" : "6");
+                WriteHkcuString(@"Control Panel\Mouse", "MouseThreshold2", enable ? "0" : "10");
+                var mouseParams = enable ? new[] { 0, 0, 0 } : new[] { 6, 10, 1 };
+                SystemParametersInfoW(SPI_SETMOUSE, 0, mouseParams, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+                break;
+
+            case "mmcss_gaming":
+                WriteHklmDword(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile",
+                    "NetworkThrottlingIndex", enable ? unchecked((int)0xFFFFFFFF) : 10);
+                WriteHklmDword(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile",
+                    "SystemResponsiveness", enable ? 10 : 20);
+                WriteHklmDword(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games",
+                    "GPU Priority", 8);
+                WriteHklmDword(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games",
+                    "Priority", enable ? 6 : 2);
+                WriteHklmString(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games",
+                    "Scheduling Category", enable ? "High" : "Medium");
+                break;
+
+            case "enable_hibernation":
+                RunProcessQuiet("powercfg.exe", enable ? "/h on" : "/h off", 10000);
+                break;
+
+            case "powerbtn_hibernate":
+                if (enable) RunProcessQuiet("powercfg.exe", "/h on", 10000);
+                WritePowerIndices(SubButtonsGuid, PowerButtonActionGuid, enable ? 2u : 1u, enable ? 2u : 1u);
+                break;
+
+            case "disable_wake_password":
+                WritePowerIndices(SubNoneGuid, ConsoleLockGuid, enable ? 0u : 1u, enable ? 0u : 1u);
+                break;
+
+            case "disable_wake_timers":
+                WritePowerIndices(SubSleepGuid, RtcWakeGuid, enable ? 0u : 1u, enable ? 0u : 1u);
+                break;
+
+            case "disable_standby_net":
+                WritePowerIndices(SubNoneGuid, StandbyConnectivityGuid, enable ? 0u : 2u, enable ? 0u : 2u);
+                break;
+
+            case "block_sleep_preventers":
+                ApplySleepPreventersOverride(enable);
+                break;
+
+            case "disable_hybrid_sleep":
+                WritePowerIndices(SubSleepGuid, HybridSleepGuid, enable ? 0u : 1u, enable ? 0u : 1u);
+                break;
+
+            case "disable_usb_suspend":
+                WritePowerIndices(SubUsbGuid, UsbSelectiveSuspendGuid, enable ? 0u : 1u, enable ? 0u : 1u);
+                break;
+
+            case "disable_fast_startup":
+                WriteHklmDword(@"SYSTEM\CurrentControlSet\Control\Session Manager\Power", "HiberbootEnabled", enable ? 0 : 1);
+                break;
+
+            case "compact_hiberfile":
+                if (enable)
+                {
+                    RunProcessQuiet("powercfg.exe", "/h on", 10000);
+                    RunProcessQuiet("powercfg.exe", "/hibernate /type full", 10000);
+                    RunProcessQuiet("powercfg.exe", "/hibernate /size 40", 10000);
+                }
+                else
+                {
+                    RunProcessQuiet("powercfg.exe", "/hibernate /type full", 10000);
+                    RunProcessQuiet("powercfg.exe", "/hibernate /size 100", 10000);
+                }
+                break;
+
+            case "virtual_memory":
+                ApplyVirtualMemory(enable);
+                break;
+
+            case "disable_sysmain":
+                SetWindowsService("SysMain", disable: enable);
+                break;
+
+            case "disable_wsearch":
+                SetWindowsService("WSearch", disable: enable);
+                break;
+
+            case "disable_animations":
+                WriteHkcuString(@"Control Panel\Desktop\WindowMetrics", "MinAnimate", enable ? "0" : "1");
+                WriteHkcuString(@"Control Panel\Desktop", "MenuShowDelay", enable ? "20" : "400");
+                var anim = new ANIMATIONINFO
+                {
+                    cbSize = (uint)Marshal.SizeOf<ANIMATIONINFO>(),
+                    iMinAnimate = enable ? 0 : 1
+                };
+                SystemParametersInfoAnim(SPI_SETANIMATION, anim.cbSize, ref anim, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+                break;
+
+            case "disable_transparency":
+                WriteHkcuDword(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", enable ? 0 : 1);
+                BroadcastSettingChange("ImmersiveColorSet");
+                break;
+
+            case "disable_bg_apps":
+                WriteHkcuDword(@"Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications", "GlobalUserDisabled", enable ? 1 : 0);
+                break;
+
+            case "trim_taskbar_search":
+                WriteHkcuDword(@"Software\Microsoft\Windows\CurrentVersion\Search", "BingSearchEnabled", enable ? 0 : 1);
+                WriteHkcuDword(@"Software\Microsoft\Windows\CurrentVersion\Search", "CortanaConsent", enable ? 0 : 1);
+                WriteHkcuDword(@"Software\Microsoft\Windows\CurrentVersion\SearchSettings", "IsDynamicSearchBoxEnabled", enable ? 0 : 1);
+                BroadcastSettingChange("TraySettings");
+                break;
+
+            case "disable_telemetry":
+                WriteHklmDword(@"SOFTWARE\Policies\Microsoft\Windows\DataCollection", "AllowTelemetry", enable ? 0 : 1);
+                SetWindowsService("DiagTrack", disable: enable);
+                break;
+
+            case "disable_ads":
+                const string cdm = @"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";
+                var v = enable ? 0 : 1;
+                WriteHkcuDword(cdm, "SystemPaneSuggestionsEnabled", v);
+                WriteHkcuDword(cdm, "SubscribedContent-338388Enabled", v);
+                WriteHkcuDword(cdm, "SubscribedContent-338389Enabled", v);
+                WriteHkcuDword(cdm, "SubscribedContent-353694Enabled", v);
+                WriteHkcuDword(cdm, "SubscribedContent-353696Enabled", v);
+                WriteHkcuDword(cdm, "SilentInstalledAppsEnabled", v);
+                WriteHkcuDword(cdm, "SoftLandingEnabled", v);
+                break;
+
+            case "disable_nagle":
+                ApplyNagleTweak(enable);
+                break;
+        }
+    }
+
+    private static string SystemDrivePrefix()
+    {
+        var root = Path.GetPathRoot(Environment.SystemDirectory);
+        if (string.IsNullOrWhiteSpace(root)) return "C:";
+        return root.TrimEnd('\\');
+    }
+
+    private static bool IsCustomVirtualMemoryConfigured()
+    {
+        using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        using var key = machine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management");
+        if (key?.GetValue("PagingFiles") is not string[] lines || lines.Length == 0) return false;
+        return lines.Any(line => line.Contains("1024 32768", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static void ApplyVirtualMemory(bool enable)
+    {
+        using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        using var key = machine.CreateSubKey(@"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management", writable: true)
+            ?? throw new IOException("无法打开内存管理注册表键");
+        var value = enable
+            ? new[] { $@"{SystemDrivePrefix()}\pagefile.sys 1024 32768" }
+            : new[] { @"?:\pagefile.sys" };
+        key.SetValue("PagingFiles", value, RegistryValueKind.MultiString);
+        key.Flush();
+    }
+
+    private static void SetWindowsService(string serviceName, bool disable)
+    {
+        var startType = disable ? "disabled" : "auto";
+        RunProcessQuiet("sc.exe", $"config \"{serviceName}\" start= {startType}", 6000);
+        RunProcessQuiet("sc.exe", disable ? $"stop \"{serviceName}\"" : $"start \"{serviceName}\"", 8000);
+        // 同步注册表 Start 值兜底，确保回读准确
+        WriteHklmDword($@"SYSTEM\CurrentControlSet\Services\{serviceName}", "Start", disable ? 4 : 2);
+    }
+
+    private static bool IsNagleDisabled()
+    {
+        using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        using var root = machine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces");
+        if (root is null) return false;
+        var activeFound = false;
+        foreach (var subName in root.GetSubKeyNames())
+        {
+            using var nic = root.OpenSubKey(subName);
+            if (nic is null || !IsActiveNic(nic)) continue;
+            activeFound = true;
+            var ack = nic.GetValue("TcpAckFrequency");
+            var noDelay = nic.GetValue("TCPNoDelay");
+            if (!Equals(ack, 1) || !Equals(noDelay, 1)) return false;
+        }
+        return activeFound;
+    }
+
+    private static void ApplyNagleTweak(bool disableNagle)
+    {
+        using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        using var root = machine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces", writable: true);
+        if (root is null) return;
+        foreach (var subName in root.GetSubKeyNames())
+        {
+            using var nic = root.OpenSubKey(subName, writable: true);
+            if (nic is null || !IsActiveNic(nic)) continue;
+            if (disableNagle)
+            {
+                nic.SetValue("TcpAckFrequency", 1, RegistryValueKind.DWord);
+                nic.SetValue("TCPNoDelay", 1, RegistryValueKind.DWord);
+            }
+            else
+            {
+                nic.DeleteValue("TcpAckFrequency", throwOnMissingValue: false);
+                nic.DeleteValue("TCPNoDelay", throwOnMissingValue: false);
+            }
+            nic.Flush();
+        }
+    }
+
+    private static bool IsActiveNic(RegistryKey nic)
+    {
+        var dhcpIp = nic.GetValue("DhcpIPAddress") as string;
+        if (!string.IsNullOrWhiteSpace(dhcpIp) && dhcpIp != "0.0.0.0") return true;
+        if (nic.GetValue("IPAddress") is string[] ips && ips.Any(ip => !string.IsNullOrWhiteSpace(ip) && ip != "0.0.0.0"))
+            return true;
+        return false;
+    }
+
+    private static bool IsCurrentProcessAdmin()
+    {
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch { return false; }
+    }
+
+    // ==================== 注册表与进程辅助 ====================
+
+    private static int ReadHkcuDword(string path, string name, int fallback)
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(path);
+        var v = key?.GetValue(name);
+        return v is int i ? i : fallback;
+    }
+
+    private static string ReadHkcuString(string path, string name, string fallback)
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(path);
+        return key?.GetValue(name)?.ToString() ?? fallback;
+    }
+
+    private static int ReadHklmDword(string path, string name, int fallback)
+    {
+        using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        using var key = machine.OpenSubKey(path);
+        var v = key?.GetValue(name);
+        return v is int i ? i : fallback;
+    }
+
+    private static void WriteHkcuDword(string path, string name, int value)
+    {
+        using var key = Registry.CurrentUser.CreateSubKey(path, writable: true)
+            ?? throw new IOException($"无法写入 HKCU\\{path}");
+        key.SetValue(name, value, RegistryValueKind.DWord);
+        key.Flush();
+    }
+
+    private static void WriteHkcuString(string path, string name, string value)
+    {
+        using var key = Registry.CurrentUser.CreateSubKey(path, writable: true)
+            ?? throw new IOException($"无法写入 HKCU\\{path}");
+        key.SetValue(name, value, RegistryValueKind.String);
+        key.Flush();
+    }
+
+    private static void WriteHklmDword(string path, string name, int value)
+    {
+        using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        using var key = machine.CreateSubKey(path, writable: true)
+            ?? throw new IOException($"无法写入 HKLM\\{path}");
+        key.SetValue(name, value, RegistryValueKind.DWord);
+        key.Flush();
+    }
+
+    private static void WriteHklmString(string path, string name, string value)
+    {
+        using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        using var key = machine.CreateSubKey(path, writable: true)
+            ?? throw new IOException($"无法写入 HKLM\\{path}");
+        key.SetValue(name, value, RegistryValueKind.String);
+        key.Flush();
+    }
+
+    private static int RunProcessQuiet(string fileName, string arguments, int timeoutMs)
+    {
+        using var proc = Process.Start(new ProcessStartInfo(fileName, arguments)
+        {
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        });
+        if (proc is null) return -1;
+        if (!proc.WaitForExit(timeoutMs))
+        {
+            try { proc.Kill(); } catch { }
+            return -2;
+        }
+        return proc.ExitCode;
+    }
+
+    private static void BroadcastSettingChange(string area)
+    {
+        try
+        {
+            SendMessageTimeoutW(new IntPtr(0xFFFF), 0x001A, IntPtr.Zero, area, 0x0002, 150, out _);
+        }
+        catch { }
+    }
+
+    // ==================== Win32 / NT 内存释放与电源策略 P/Invoke ====================
+
+    private static readonly Guid SubNoneGuid = new("fea3413e-7e05-4911-9a71-700331f1c294");
+    private static readonly Guid ConsoleLockGuid = new("0e796bdb-100d-47d6-a2d5-f7d2daa51f51");
+    private static readonly Guid StandbyConnectivityGuid = new("f15576e8-98b7-4186-b944-eafa664402d9");
+    private static readonly Guid SubSleepGuid = new("238c9fa8-0aad-41ed-83f4-97be242c8f20");
+    private static readonly Guid RtcWakeGuid = new("bd3b718a-0680-4d9d-8ab2-e1d2b4ac806d");
+    private static readonly Guid HybridSleepGuid = new("94ac6d29-73ce-41a6-809f-6363ba21b47e");
+    private static readonly Guid SubUsbGuid = new("2a737441-1930-4402-8d77-b2bebba308a3");
+    private static readonly Guid UsbSelectiveSuspendGuid = new("48e6b7a6-50f5-4782-a5d4-53bb8f07e226");
+    private static readonly Guid SubButtonsGuid = new("4f971e89-eebd-4455-a8de-9e59040e7347");
+    private static readonly Guid PowerButtonActionGuid = new("7648efa3-dd9c-4e3e-b566-50f929386280");
+
+    private const string PowerRequestOverrideProcessKey = @"SYSTEM\CurrentControlSet\Control\Power\PowerRequestOverride\Process";
+    private static readonly string[] SleepPreventerProcesses =
+    [
+        "msedge.exe",
+        "chrome.exe",
+        "steam.exe",
+        "steamwebhelper.exe",
+        "QQ.exe",
+        "WeChat.exe",
+        "BaiduNetdisk.exe",
+        "Thunder.exe",
+        "audiodg.exe",
+        "SearchHost.exe"
+    ];
+
+    private static bool IsSleepPreventersBlocked()
+    {
+        using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        using var key = machine.OpenSubKey(PowerRequestOverrideProcessKey);
+        if (key is null) return false;
+        foreach (var proc in SleepPreventerProcesses)
+        {
+            if (key.GetValue(proc) is not int v || (v & 8) == 0) return false;
+        }
+        return true;
+    }
+
+    private static void ApplySleepPreventersOverride(bool block)
+    {
+        using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        using var key = machine.CreateSubKey(PowerRequestOverrideProcessKey, writable: true)
+            ?? throw new IOException("无法打开电源请求覆盖注册表键");
+        foreach (var proc in SleepPreventerProcesses)
+        {
+            if (block) key.SetValue(proc, 8, RegistryValueKind.DWord);
+            else key.DeleteValue(proc, throwOnMissingValue: false);
+        }
+        key.Flush();
+    }
+
+    private static bool TryReadPowerIndices(Guid subGroup, Guid setting, out uint acValue, out uint dcValue)
+    {
+        acValue = 0;
+        dcValue = 0;
+        if (PowerGetActiveScheme(IntPtr.Zero, out var schemePtr) != 0 || schemePtr == IntPtr.Zero)
+            return false;
+        try
+        {
+            var scheme = Marshal.PtrToStructure<Guid>(schemePtr);
+            var rAc = PowerReadACValueIndex(IntPtr.Zero, ref scheme, ref subGroup, ref setting, out acValue);
+            var rDc = PowerReadDCValueIndex(IntPtr.Zero, ref scheme, ref subGroup, ref setting, out dcValue);
+            return rAc == 0 && rDc == 0;
+        }
+        finally
+        {
+            LocalFree(schemePtr);
+        }
+    }
+
+    private static void WritePowerIndices(Guid subGroup, Guid setting, uint acValue, uint dcValue)
+    {
+        if (PowerGetActiveScheme(IntPtr.Zero, out var schemePtr) != 0 || schemePtr == IntPtr.Zero)
+            throw new IOException("无法获取当前活动电源方案");
+        try
+        {
+            var scheme = Marshal.PtrToStructure<Guid>(schemePtr);
+            var rAc = PowerWriteACValueIndex(IntPtr.Zero, ref scheme, ref subGroup, ref setting, acValue);
+            if (rAc != 0) throw new Win32Exception((int)rAc);
+            var rDc = PowerWriteDCValueIndex(IntPtr.Zero, ref scheme, ref subGroup, ref setting, dcValue);
+            if (rDc != 0) throw new Win32Exception((int)rDc);
+            PowerSetActiveScheme(IntPtr.Zero, ref scheme);
+        }
+        finally
+        {
+            LocalFree(schemePtr);
+        }
+    }
+
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerGetActiveScheme(IntPtr userRootPowerKey, out IntPtr activePolicyGuid);
+
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerSetActiveScheme(IntPtr userRootPowerKey, ref Guid schemeGuid);
+
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerReadACValueIndex(IntPtr rootPowerKey, ref Guid schemeGuid, ref Guid subGroupOfPowerSettingsGuid, ref Guid powerSettingGuid, out uint acValueIndex);
+
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerReadDCValueIndex(IntPtr rootPowerKey, ref Guid schemeGuid, ref Guid subGroupOfPowerSettingsGuid, ref Guid powerSettingGuid, out uint dcValueIndex);
+
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerWriteACValueIndex(IntPtr rootPowerKey, ref Guid schemeGuid, ref Guid subGroupOfPowerSettingsGuid, ref Guid powerSettingGuid, uint acValueIndex);
+
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerWriteDCValueIndex(IntPtr rootPowerKey, ref Guid schemeGuid, ref Guid subGroupOfPowerSettingsGuid, ref Guid powerSettingGuid, uint dcValueIndex);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr hMem);
+
+    private const uint PROCESS_SET_QUOTA = 0x0100;
+    private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+    private const uint SPI_SETMOUSE = 0x0004;
+    private const uint SPI_SETANIMATION = 0x0049;
+    private const uint SPIF_UPDATEINIFILE = 0x01;
+    private const uint SPIF_SENDCHANGE = 0x02;
+    private const int SystemMemoryListInformation = 80;
+    private const int MemoryFlushModifiedList = 3;
+    private const int MemoryPurgeStandbyList = 4;
+    private const int MemoryPurgeLowPriorityStandbyList = 5;
+    private const uint TOKEN_ADJUST_PRIVILEGES = 0x0020;
+    private const uint TOKEN_QUERY = 0x0008;
+    private const uint SE_PRIVILEGE_ENABLED = 0x00000002;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MEMORYSTATUSEX
+    {
+        public uint dwLength;
+        public uint dwMemoryLoad;
+        public ulong ullTotalPhys;
+        public ulong ullAvailPhys;
+        public ulong ullTotalPageFile;
+        public ulong ullAvailPageFile;
+        public ulong ullTotalVirtual;
+        public ulong ullAvailVirtual;
+        public ulong ullAvailExtendedVirtual;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ANIMATIONINFO
+    {
+        public uint cbSize;
+        public int iMinAnimate;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LUID
+    {
+        public uint LowPart;
+        public int HighPart;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TOKEN_PRIVILEGES
+    {
+        public uint PrivilegeCount;
+        public LUID Luid;
+        public uint Attributes;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
+    [DllImport("psapi.dll", SetLastError = true)]
+    private static extern bool EmptyWorkingSet(IntPtr hProcess);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessWorkingSetSizeEx(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize, uint flags);
+
+    [DllImport("ntdll.dll")]
+    private static extern int NtSetSystemInformation(int infoClass, IntPtr info, int length);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool LookupPrivilegeValueW(string? lpSystemName, string lpName, out LUID lpLuid);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool AdjustTokenPrivileges(IntPtr tokenHandle, bool disableAll, ref TOKEN_PRIVILEGES newState, uint bufferLength, IntPtr previousState, IntPtr returnLength);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SystemParametersInfoW(uint uiAction, uint uiParam, int[] pvParam, uint fWinIni);
+
+    [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW", SetLastError = true)]
+    private static extern bool SystemParametersInfoAnim(uint uiAction, uint uiParam, ref ANIMATIONINFO pvParam, uint fWinIni);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr SendMessageTimeoutW(IntPtr hWnd, uint msg, IntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out IntPtr result);
+
+    private static void TryEnablePrivilege(string privilegeName)
+    {
+        try
+        {
+            if (!OpenProcessToken(Process.GetCurrentProcess().Handle, TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, out var token))
+                return;
+            try
+            {
+                if (!LookupPrivilegeValueW(null, privilegeName, out var luid)) return;
+                var tp = new TOKEN_PRIVILEGES { PrivilegeCount = 1, Luid = luid, Attributes = SE_PRIVILEGE_ENABLED };
+                AdjustTokenPrivileges(token, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero);
+            }
+            finally
+            {
+                CloseHandle(token);
+            }
+        }
+        catch { }
+    }
+
+    private static void TryPurgeSystemMemoryLists()
+    {
+        try
+        {
+            TryEnablePrivilege("SeProfileSingleProcessPrivilege");
+            TryEnablePrivilege("SeIncreaseQuotaPrivilege");
+            int[] commands = [MemoryFlushModifiedList, MemoryPurgeLowPriorityStandbyList, MemoryPurgeStandbyList];
+            var ptr = Marshal.AllocHGlobal(sizeof(int));
+            try
+            {
+                foreach (var cmd in commands)
+                {
+                    Marshal.WriteInt32(ptr, cmd);
+                    NtSetSystemInformation(SystemMemoryListInformation, ptr, sizeof(int));
+                }
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(ptr);
+            }
+        }
+        catch { }
+    }
+}

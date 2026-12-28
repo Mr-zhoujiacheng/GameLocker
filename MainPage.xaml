@@ -53,15 +53,66 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="SysOptToggleStyle" TargetType="ToggleSwitch">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleSwitch">
+                        <Grid Width="44" Height="22" Background="Transparent">
+                            <Border Width="40" Height="20" CornerRadius="10" Background="{StaticResource LauncherPageSurface}"
+                                    BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
+                                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <Border x:Name="Fill" Width="40" Height="20" CornerRadius="10" Background="{StaticResource LauncherPageAccent}"
+                                    Opacity="0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <Ellipse x:Name="Knob" Width="14" Height="14" Fill="{StaticResource LauncherPageInk}"
+                                     HorizontalAlignment="Left" VerticalAlignment="Center" Margin="5,0,0,0">
+                                <Ellipse.RenderTransform>
+                                    <CompositeTransform/>
+                                </Ellipse.RenderTransform>
+                            </Ellipse>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="ToggleStates">
+                                    <VisualState x:Name="Off">
+                                        <VisualState.Setters>
+                                            <Setter Target="Knob.Fill" Value="{StaticResource LauncherPageInk}"/>
+                                        </VisualState.Setters>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Knob"
+                                                             Storyboard.TargetProperty="(UIElement.RenderTransform).(CompositeTransform.TranslateX)"
+                                                             To="0" Duration="0:0:0.12"/>
+                                            <DoubleAnimation Storyboard.TargetName="Fill"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             To="0" Duration="0:0:0.12"/>
+                                        </Storyboard>
+                                    </VisualState>
+                                    <VisualState x:Name="On">
+                                        <VisualState.Setters>
+                                            <Setter Target="Knob.Fill" Value="{StaticResource LauncherPageOnAccent}"/>
+                                        </VisualState.Setters>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Knob"
+                                                             Storyboard.TargetProperty="(UIElement.RenderTransform).(CompositeTransform.TranslateX)"
+                                                             To="20" Duration="0:0:0.12"/>
+                                            <DoubleAnimation Storyboard.TargetName="Fill"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             To="1" Duration="0:0:0.12"/>
+                                        </Storyboard>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Page.Resources>
 
     <Grid Background="Transparent" RequestedTheme="Dark"
           AllowDrop="True" DragOver="OnDragOver" DragLeave="OnDragLeave" Drop="OnDrop">
 
         <Grid.RowDefinitions>
-            <RowDefinition x:Name="HomeHeaderRow" Height="84"/>
+            <RowDefinition x:Name="HomeHeaderRow" Height="68"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="10"/>
+            <RowDefinition Height="26"/>
         </Grid.RowDefinitions>
 
         <Rectangle x:Name="ThemeWash" Grid.RowSpan="3" IsHitTestVisible="False"/>
@@ -230,7 +281,7 @@
         </Grid>
 
         <!-- The overlay spans both rows so the sitting mascot's legs can dangle over the tile edge. -->
-        <Grid x:Name="MascotSpacer" Grid.Row="0" Height="84" IsHitTestVisible="False"/>
+        <Grid x:Name="MascotSpacer" Grid.Row="0" Height="68" IsHitTestVisible="False"/>
         <Grid x:Name="MascotTrack" Grid.Row="0" Grid.RowSpan="2">
             <Grid x:Name="MascotLayer" Width="104" Height="104"
                   HorizontalAlignment="Left" VerticalAlignment="Top"
@@ -247,7 +298,7 @@
         <Grid x:Name="HomeHintShell" Grid.Row="0" HorizontalAlignment="Right"
               Margin="12,0,12,0" IsHitTestVisible="False">
             <Border x:Name="HomeHintPlate" VerticalAlignment="Bottom" HorizontalAlignment="Right"
-                    Margin="0,0,0,18" Padding="10,6" CornerRadius="12" MinHeight="36"
+                    Margin="0,0,0,10" Padding="10,6" CornerRadius="12" MinHeight="36"
                     Loaded="OnHomeHintLoaded" SizeChanged="OnHomeHintSizeChanged"
                     BorderThickness="1">
                 <StackPanel x:Name="HomeHintContent" Orientation="Horizontal" VerticalAlignment="Center" Spacing="8">
@@ -275,7 +326,7 @@
         </Grid>
 
         <Button x:Name="HomeAddWhenFull" Grid.Row="0" Visibility="Collapsed" Click="OnHomeAddWhenFull"
-                HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,3,12,0" Padding="7,1"
+                HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,1,12,0" Padding="7,1"
                 MinHeight="21" IsTabStop="False" AllowFocusOnInteraction="False"
                 Background="{StaticResource LauncherPopupBackground}" Foreground="{StaticResource LauncherPageInk}"
                 BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
@@ -1383,6 +1434,163 @@
                         </ListView.ItemTemplate>
                     </ListView>
                 </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- 系统优化开关浮层（手柄主机风 2D 网格布局）：主页选中「系统优化」按 Y 或长按磁贴呼出；
+             含顶部实时内存与 X/Y 快捷操作、LT/RT 分类导航条、2 列手柄开关卡片网格、底部聚焦详情与键位提示栏 -->
+        <Grid x:Name="SystemOptimizerOverlay" Grid.Row="0" Grid.RowSpan="3" Visibility="Collapsed">
+            <Border x:Name="SystemOptimizerMask" Background="{StaticResource LauncherPopupMask}"/>
+
+            <Border x:Name="SystemOptimizerPanel" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    XYFocusKeyboardNavigation="Disabled"
+                    CornerRadius="22" Padding="18,16,18,14"
+                    BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.2"
+                    Background="{StaticResource ComboBoxDropDownBackground}"
+                    RenderTransformOrigin="0.5,0.5">
+                <Border.RenderTransform>
+                    <CompositeTransform x:Name="SystemOptimizerPanelTransform" ScaleX="1" ScaleY="1"/>
+                </Border.RenderTransform>
+
+                <Grid x:Name="SystemOptimizerPanelContent" MaxWidth="600" RowSpacing="11">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- 1. 主机风顶栏：矢量图标 + 标题 + 已开启计数胶囊 -->
+                    <Grid Grid.Row="0" ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Border x:Name="SysOptHeaderIconHost" Width="36" Height="36" CornerRadius="11"
+                                Background="{StaticResource LauncherPageAccentTint}"
+                                BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1"
+                                VerticalAlignment="Center"/>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                            <TextBlock Text="系统优化" FontSize="19" FontWeight="SemiBold" CharacterSpacing="15"/>
+                            <TextBlock Text="SYSTEM OPTIMIZER" FontSize="10" CharacterSpacing="120"
+                                       Foreground="{StaticResource LauncherPageAccent}" Opacity="0.85"/>
+                        </StackPanel>
+                        <Border Grid.Column="2" CornerRadius="10" Padding="10,5"
+                                Background="{StaticResource LauncherPageSurface}"
+                                BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Ellipse Width="6" Height="6" Fill="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="SysOptEnabledCountText" Text="检测中…" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <!-- 2. 顶部仪表盘：实时内存条 + [X]清理内存 / [Y]一键优化 快捷手柄徽章按钮 -->
+                    <Border Grid.Row="1" CornerRadius="14" Padding="14,11"
+                            Background="{StaticResource LauncherPageSurface}"
+                            BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="6" VerticalAlignment="Center">
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                    <TextBlock x:Name="SysOptMemPercentText" Text="内存 56%" FontSize="15.5" FontWeight="Bold"
+                                               Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="SysOptMemDetailText" Grid.Column="1" Text="读取中…" FontSize="11.5"
+                                               Foreground="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"/>
+                                </Grid>
+                                <ProgressBar x:Name="SysOptMemBar" Height="6" Minimum="0" Maximum="100" Value="0"
+                                             Foreground="{StaticResource LauncherPageAccent}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                <Border x:Name="SysOptCleanMemBtn" Height="34" CornerRadius="10" Padding="10,0"
+                                        Background="{StaticResource LauncherPageAccentTint}"
+                                        BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1">
+                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <ctl:GamepadHintBar BadgeScale="0.72" Hints="X" UseLauncherTheme="True" IsHitTestVisible="False"/>
+                                        <TextBlock Text="清内存" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border x:Name="SysOptRecommendBtn" Height="34" CornerRadius="10" Padding="10,0"
+                                        Background="{StaticResource LauncherPageSurface}"
+                                        BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
+                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <ctl:GamepadHintBar BadgeScale="0.72" Hints="Y" UseLauncherTheme="True" IsHitTestVisible="False"/>
+                                        <TextBlock Text="一键优化" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- 3. 主机风 LT / RT 分类导航条（与小组件画廊完全一致的视觉语言） -->
+                    <Grid Grid.Row="2" ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Border x:Name="SysOptLtBtn" Height="26" MinWidth="34" Padding="8,0" CornerRadius="7"
+                                Background="{StaticResource LauncherPageSurface}"
+                                BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                VerticalAlignment="Center">
+                            <TextBlock Text="LT" FontSize="11" FontWeight="SemiBold"
+                                       Foreground="{StaticResource LauncherPageMutedInk}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <StackPanel x:Name="SysOptCategoryRail" Grid.Column="1" Orientation="Horizontal"
+                                    HorizontalAlignment="Center" Spacing="6" VerticalAlignment="Center"/>
+                        <Border x:Name="SysOptRtBtn" Grid.Column="2" Height="26" MinWidth="34" Padding="8,0" CornerRadius="7"
+                                Background="{StaticResource LauncherPageSurface}"
+                                BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                VerticalAlignment="Center">
+                            <TextBlock Text="RT" FontSize="11" FontWeight="SemiBold"
+                                       Foreground="{StaticResource LauncherPageMutedInk}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </Grid>
+
+                    <!-- 4. 双列主机风格开关卡片网格（支持方向键 ↑↓←→ 二维导航） -->
+                    <ScrollViewer x:Name="SysOptSwitchScroll" Grid.Row="3" MaxHeight="380"
+                                  VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+                        <Grid x:Name="SysOptSwitchGrid" ColumnSpacing="9" RowSpacing="9" Margin="0,2,0,4"/>
+                    </ScrollViewer>
+
+                    <!-- 5. 底部聚焦详情栏（固定高度，展示当前手柄焦点项的完整说明或操作结果） -->
+                    <Border Grid.Row="4" MinHeight="52" CornerRadius="12" Padding="12,9"
+                            Background="{StaticResource LauncherPageSurface}"
+                            BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Width="3" Height="26" CornerRadius="1.5" Background="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                <TextBlock x:Name="SysOptFocusTitle" Text="Windows 游戏模式" FontSize="12.5" FontWeight="SemiBold"
+                                           Foreground="{StaticResource LauncherPageInk}" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="SysOptStatusText" Text="方向键移动选择，按 A 开启或还原优化项" FontSize="11.5"
+                                           Foreground="{StaticResource LauncherPageMutedInk}"
+                                           TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- 6. 底部手柄操作提示栏（只显示页面未标注的按键，避免与顶部 X/Y 及分类栏 LT/RT 重复） -->
+                    <Viewbox Grid.Row="5" HorizontalAlignment="Center" StretchDirection="DownOnly">
+                        <ctl:GamepadHintBar x:Name="SystemOptimizerHintBar" BadgeScale="0.80"
+                                            Hints="DPAD:选择|A:开关|B:关闭"
+                                            UseLauncherTheme="True"/>
+                    </Viewbox>
+                </Grid>
             </Border>
         </Grid>
 

@@ -79,6 +79,9 @@ internal static class WidgetIcons
             case WidgetKind.RecycleBin:
                 DrawRecycleBin(canvas, brush);
                 break;
+            case WidgetKind.SystemOptimizer:
+                DrawSystemOptimizer(canvas, brush);
+                break;
             case WidgetKind.Power:
                 DrawPower(canvas, brush);
                 break;
@@ -345,5 +348,12 @@ internal static class WidgetIcons
     {
         AddRing(c, 12.0, 12.0, 2.8, b, 1.7);
         c.Children.Add(Stroke("M10.4,3.4 H13.6 L14.2,5.6 C14.9,5.8 15.6,6.2 16.2,6.7 L18.3,6.0 L19.9,8.8 L18.2,10.3 C18.3,11.1 18.3,12.9 18.2,13.7 L19.9,15.2 L18.3,18.0 L16.2,17.3 C15.6,17.8 14.9,18.2 14.2,18.4 L13.6,20.6 H10.4 L9.8,18.4 C9.1,18.2 8.4,17.8 7.8,17.3 L5.7,18.0 L4.1,15.2 L5.8,13.7 C5.7,12.9 5.7,11.1 5.8,10.3 L4.1,8.8 L5.7,6.0 L7.8,6.7 C8.4,6.2 9.1,5.8 9.8,5.6 Z", b, 1.6));
+    }
+
+    // 23. 系统优化：护盾轮廓 + 内部脉冲提速折线（兼顾系统清理与性能加速语义，与其它 22 款图标零重叠）
+    private static void DrawSystemOptimizer(Canvas c, Brush b)
+    {
+        c.Children.Add(Stroke("M12.0,3.0 L19.2,5.8 V11.4 C19.2,16.1 16.2,19.4 12.0,21.1 C7.8,19.4 4.8,16.1 4.8,11.4 V5.8 Z", b, 1.75));
+        c.Children.Add(Stroke("M12.8,7.4 L9.2,12.4 H12.2 L11.2,16.6 L14.8,11.6 H11.8 Z", b, 1.55));
     }
 }

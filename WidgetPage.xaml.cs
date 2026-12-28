@@ -129,6 +129,9 @@ public sealed partial class WidgetPage : Page
         new(WidgetKind.RecycleBin, WidgetCategory.Tools, "recyclebin", "回收站", "\uE74D",
             "按 A 快速打开系统回收站查看文件，按 Y 一键清空释放磁盘空间",
             TileSize.Wide),
+        new(WidgetKind.SystemOptimizer, WidgetCategory.Tools, "systemoptimizer", "系统优化", "\uE9D9",
+            "内置 25 项 Windows 游戏、休眠睡眠与系统优化开关，开启即生效；主页按 A 一键清理释放内存，支持自定义主页触发功能，按 Y 打开优化面板",
+            TileSize.Wide),
     ];
 
     private static readonly (WidgetCategory Category, string Label)[] CategorySpecs =
@@ -145,7 +148,7 @@ public sealed partial class WidgetPage : Page
     [
         WidgetKind.Trainer, WidgetKind.Backup, WidgetKind.OptiScaler, WidgetKind.RecycleBin,
         WidgetKind.Performance, WidgetKind.DownloadMode, WidgetKind.Monitor, WidgetKind.FileTransfer,
-        WidgetKind.Keyboard, WidgetKind.LosslessScaling, WidgetKind.ScreenTranslate
+        WidgetKind.Keyboard, WidgetKind.LosslessScaling, WidgetKind.ScreenTranslate, WidgetKind.SystemOptimizer
     ];
 
     /// <summary>从底栏开始按钮的"小组件"卡片进入：添加后只进底栏，不占启动器主页。</summary>
@@ -209,6 +212,10 @@ public sealed partial class WidgetPage : Page
     private static readonly LaunchItem RecycleBinPreviewItem = new()
     {
         Name = "回收站", Target = "widget:recyclebin", Kind = LaunchKind.Widget, WidgetKind = WidgetKind.RecycleBin, Size = TileSize.Wide
+    };
+    private static readonly LaunchItem SystemOptimizerPreviewItem = new()
+    {
+        Name = "系统优化", Target = "widget:systemoptimizer", Kind = LaunchKind.Widget, WidgetKind = WidgetKind.SystemOptimizer, Size = TileSize.Wide
     };
     private static readonly LaunchItem ForegroundPreviewItem = new()
     {
@@ -814,6 +821,14 @@ public sealed partial class WidgetPage : Page
                     ScreenTranslatePreviewItem, w, hWide, TileStyle.AccentFor(ScreenTranslatePreviewItem),
                     TileStyle.IsNoColor(ScreenTranslatePreviewItem));
                 TileStyle.FillScreenTranslateState(refs, ScreenTranslatePreviewItem);
+                return tile;
+            }
+            case WidgetKind.SystemOptimizer:
+            {
+                var (tile, refs) = TileStyle.BuildSystemOptimizerTile(
+                    SystemOptimizerPreviewItem, w, hWide, TileStyle.AccentFor(SystemOptimizerPreviewItem),
+                    TileStyle.IsNoColor(SystemOptimizerPreviewItem));
+                TileStyle.FillSystemOptimizerState(refs, SystemOptimizerPreviewItem);
                 return tile;
             }
             case WidgetKind.FileTransfer:
@@ -1761,6 +1776,20 @@ public sealed partial class WidgetPage : Page
             case WidgetKind.ScreenTranslate:
                 if (ExistsWidget(items, WidgetKind.ScreenTranslate)) { ShowStatusFeedback($"屏幕翻译已在{dest}"); return; }
                 CommitWidget(items, new LaunchItem { Name = "屏幕翻译", Target = "widget:screentranslate", Kind = LaunchKind.Widget, WidgetKind = WidgetKind.ScreenTranslate, PageIndex = pageIndex, Size = TileSize.Wide });
+                break;
+
+            case WidgetKind.SystemOptimizer:
+                if (ExistsWidget(items, WidgetKind.SystemOptimizer)) { ShowStatusFeedback($"系统优化已在{dest}"); return; }
+                CommitWidget(items, new LaunchItem
+                {
+                    Name = "系统优化",
+                    Target = "widget:systemoptimizer",
+                    Kind = LaunchKind.Widget,
+                    WidgetKind = WidgetKind.SystemOptimizer,
+                    OptimizerHomeAction = SystemOptimizerAction.CleanMemory,
+                    PageIndex = pageIndex,
+                    Size = TileSize.Wide
+                });
                 break;
         }
     }

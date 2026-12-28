@@ -2284,6 +2284,158 @@ public static class TileStyle
         }
     }
 
+    /// <summary>系统优化磁贴的动态元素引用（内存占用刷新或清理完成后只改文字，不重建磁贴）</summary>
+    public sealed class SystemOptimizerTileRefs
+    {
+        public Border Tile { get; set; } = null!;
+        public TextBlock Status { get; set; } = null!;
+        public TextBlock Summary { get; set; } = null!;
+    }
+
+    /// <summary>构建「系统优化」小组件磁贴（小 1×1 / 长 2×1 / 大 2×2）：显示护盾闪电矢量图标、实时内存占用与主页触发动作。</summary>
+    public static (Border Tile, SystemOptimizerTileRefs Refs) BuildSystemOptimizerTile(
+        LaunchItem item, double width, double height, Windows.UI.Color accent, bool noColor)
+    {
+        var (background, darkInk) = TileLook(accent, noColor);
+        var ink = TileInk(darkInk);
+        var label = string.IsNullOrWhiteSpace(item.Name) ? "系统优化" : item.Name;
+        var glyphBrush = TileGlyphInk(darkInk, accent, noColor);
+
+        var refs = new SystemOptimizerTileRefs();
+        var grid = new Grid();
+
+        TextBlock MakeSub(double fontSize, double opacity = 0.78) => new()
+        {
+            Text = "",
+            FontSize = fontSize,
+            Opacity = opacity,
+            Foreground = ink,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            IsHitTestVisible = false
+        };
+
+        if (item.Size == TileSize.Small)
+        {
+            refs.Summary = new TextBlock { Visibility = Visibility.Collapsed };
+            var stack = new StackPanel
+            {
+                Spacing = 4,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            stack.Children.Add(WidgetIcons.Create(WidgetKind.SystemOptimizer, 26, glyphBrush));
+            refs.Status = MakeSub(10.5, 0.88);
+            refs.Status.MaxWidth = Math.Max(40, width - 12);
+            stack.Children.Add(refs.Status);
+            grid.Children.Add(stack);
+        }
+        else if (item.Size == TileSize.Wide)
+        {
+            refs.Summary = new TextBlock { Visibility = Visibility.Collapsed };
+            var row = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 9,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            row.Children.Add(WidgetIcons.Create(WidgetKind.SystemOptimizer, 30, glyphBrush));
+            var col = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+            col.Children.Add(new TextBlock
+            {
+                Text = label,
+                FontSize = 15,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = ink,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = Math.Max(70, width - 58),
+                IsHitTestVisible = false
+            });
+            refs.Status = MakeSub(11, 0.80);
+            refs.Status.HorizontalAlignment = HorizontalAlignment.Left;
+            refs.Status.MaxWidth = Math.Max(70, width - 58);
+            col.Children.Add(refs.Status);
+            row.Children.Add(col);
+            grid.Children.Add(row);
+        }
+        else
+        {
+            var stack = new StackPanel
+            {
+                Spacing = 5,
+                Margin = new Thickness(12, 10, 12, 10),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            stack.Children.Add(WidgetIcons.Create(WidgetKind.SystemOptimizer, 38, glyphBrush));
+            stack.Children.Add(new TextBlock
+            {
+                Text = label,
+                FontSize = 19,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = ink,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = Math.Max(80, width - 28),
+                IsHitTestVisible = false
+            });
+            refs.Status = MakeSub(13, 0.88);
+            refs.Status.MaxWidth = Math.Max(80, width - 28);
+            stack.Children.Add(refs.Status);
+            refs.Summary = MakeSub(11.5, 0.70);
+            refs.Summary.MaxWidth = Math.Max(80, width - 28);
+            stack.Children.Add(refs.Summary);
+            grid.Children.Add(stack);
+        }
+
+        var tile = new Border
+        {
+            Width = width,
+            Height = height,
+            CornerRadius = new CornerRadius(Radius),
+            Background = background,
+            BorderBrush = new SolidColorBrush(TileBorderColorFor(noColor ? null : accent)),
+            BorderThickness = new Thickness(TileBorderThickness),
+            Child = grid
+        };
+        ApplyTileAppearance(tile, darkInk, accent);
+        refs.Tile = tile;
+        return (tile, refs);
+    }
+
+    /// <summary>刷新「系统优化」磁贴状态：显示实时内存占用率与主页 A 键动作，清理完成后可短暂展示释放结果。</summary>
+    public static void FillSystemOptimizerState(SystemOptimizerTileRefs refs, LaunchItem item, string? transientBadge = null)
+    {
+        var mem = SystemOptimizerService.ReadMemory();
+        var actionLabel = SystemOptimizerService.ActionShortLabel(item.OptimizerHomeAction);
+        if (item.Size == TileSize.Small)
+        {
+            refs.Status.Text = !string.IsNullOrWhiteSpace(transientBadge)
+                ? transientBadge!
+                : mem.TotalBytes > 0 ? $"内存 {mem.LoadPercent}%" : actionLabel;
+            return;
+        }
+
+        if (item.Size == TileSize.Wide)
+        {
+            refs.Status.Text = !string.IsNullOrWhiteSpace(transientBadge)
+                ? transientBadge!
+                : mem.TotalBytes > 0
+                    ? $"内存 {mem.LoadPercent}% · {actionLabel}"
+                    : actionLabel;
+            return;
+        }
+
+        refs.Status.Text = !string.IsNullOrWhiteSpace(transientBadge)
+            ? transientBadge!
+            : mem.TotalBytes > 0
+                ? $"内存 {mem.LoadPercent}% · 可用 {mem.AvailableGb:F1} GB"
+                : "Windows 系统调优";
+        if (refs.Summary.Visibility != Visibility.Collapsed)
+            refs.Summary.Text = $"A:{actionLabel} · Y:优化开关";
+    }
+
     /// <summary>把监控开关状态与读数摘要写入磁贴引用</summary>
     public static void FillMonitorState(MonitorTileRefs refs, LaunchItem item)
     {

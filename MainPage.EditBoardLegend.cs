@@ -226,6 +226,7 @@ public sealed partial class MainPage
             WidgetKind.ScreenTranslate => ("翻译", ""),
             WidgetKind.Performance => ("应用", "性能面板"),
             WidgetKind.DownloadMode => ("设置", ""),
+            WidgetKind.SystemOptimizer => (SystemOptimizerService.ActionShortLabel(item.OptimizerHomeAction), "优化开关"),
             _ => ("", "")
         };
         if (a.Length > 0) home.Add(new("A", a));
@@ -256,6 +257,7 @@ public sealed partial class MainPage
         WidgetKind.ScreenTranslate => "翻译",
         WidgetKind.Performance => "应用",
         WidgetKind.DownloadMode => "设置",
+        WidgetKind.SystemOptimizer => SystemOptimizerService.ActionShortLabel(item.OptimizerHomeAction),
         _ => "打开"
     };
 }

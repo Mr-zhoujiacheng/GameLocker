@@ -1062,6 +1062,7 @@ public sealed partial class DockWindow : Window
 		WidgetKind.Clash => Color.FromArgb(255, 0xFF, 0x8A, 0x65),
 		WidgetKind.Wallpaper => Color.FromArgb(255, 0xF4, 0x8F, 0xB1),
 		WidgetKind.ScreenTranslate => Color.FromArgb(255, 0x64, 0xB5, 0xF6),
+		WidgetKind.SystemOptimizer => Color.FromArgb(255, 0x3E, 0xF2, 0xBC),
 		WidgetKind.Settings => Color.FromArgb(255, 0x4C, 0xC2, 0xFF),
 		_ => Color.FromArgb(255, 0x90, 0xCA, 0xF9),
 	};
@@ -1091,6 +1092,7 @@ public sealed partial class DockWindow : Window
 		WidgetKind.Clash => "\uE774",
 		WidgetKind.Wallpaper => "\uE91B",
 		WidgetKind.ScreenTranslate => "\uE8C1",
+		WidgetKind.SystemOptimizer => "\uE9D9",
 		WidgetKind.Settings => "\uE713",
 		_ => "\uE9CE",
 	};

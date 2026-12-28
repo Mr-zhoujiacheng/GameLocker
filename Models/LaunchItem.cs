@@ -76,7 +76,24 @@ public enum WidgetKind
     /// <summary>下载模式（A/点击=先设定下载时长与完成动作，随后熄屏静音进入全屏黑色遮罩，只留剩余时间/网速/时钟与两个按钮）</summary>
     DownloadMode,
     // 仅用于反序列化旧版主页游戏库磁贴。
-    GameLibrary
+    GameLibrary,
+    /// <summary>系统优化（Windows 开关式系统优化集合；主页 A 键默认一键清理/释放内存，并可自定义主页触发动作，Y 键打开优化开关面板）</summary>
+    SystemOptimizer
+}
+
+/// <summary>系统优化小组件在主页按 A / 单击时触发的快捷功能</summary>
+public enum SystemOptimizerAction
+{
+    /// <summary>清理并释放系统内存（默认）</summary>
+    CleanMemory = 0,
+    /// <summary>打开系统优化开关面板</summary>
+    OpenPanel = 1,
+    /// <summary>清理 Windows / 用户临时缓存文件</summary>
+    CleanTempFiles = 2,
+    /// <summary>刷新系统 DNS 缓存</summary>
+    FlushDns = 3,
+    /// <summary>深度清理（释放内存 + 清理临时文件 + 刷新 DNS）</summary>
+    DeepClean = 4
 }
 
 /// <summary>手柄映射的目标类型（仅 GamepadMapping 使用）</summary>
@@ -499,6 +516,9 @@ public class LaunchItem
     /// <summary>译文目标语言（仅 WidgetKind.ScreenTranslate 使用）："zh"/"en"/"ja"</summary>
     public string TranslateTarget { get; set; } = "zh";
 
+    /// <summary>系统优化小组件在主页按 A / 点击触发的快捷动作（仅 WidgetKind.SystemOptimizer 使用，默认清理内存）</summary>
+    public SystemOptimizerAction OptimizerHomeAction { get; set; } = SystemOptimizerAction.CleanMemory;
+
     /// <summary>深拷贝一个快捷项（含组成员），用于复制/迁移时与源数据隔离</summary>
     public LaunchItem Clone() => new()
     {
@@ -577,6 +597,7 @@ public class LaunchItem
         TranslateRegion = TranslateRegion,
         TranslateSource = TranslateSource,
         TranslateTarget = TranslateTarget,
+        OptimizerHomeAction = OptimizerHomeAction,
         GamepadMappings = [.. GamepadMappings.Select(m => m.Clone())],
         DockHidden = DockHidden,
         LauncherHidden = LauncherHidden,
@@ -620,6 +641,7 @@ public class LaunchItem
             WidgetKind.ScreenTranslate => "\uE8C1", // 双语翻译（屏幕翻译）
             WidgetKind.Performance => "\uE945",     // 高能闪电（性能控制）
             WidgetKind.DownloadMode => "\uE896",    // 下载箭头（下载模式）
+            WidgetKind.SystemOptimizer => "\uE9D9", // 系统调校（系统优化）
             _ => "\uE8D6"                           // 音乐音符（音乐控制器）
         },
         _ => "\uE7F8"                  // desktop

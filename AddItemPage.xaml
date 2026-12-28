@@ -1723,6 +1723,114 @@
                                                 </StackPanel>
                                             </Border>
                                         </Grid>
+                                        <!-- 系统优化小组件：大卡片式主页按 A 触发动作选择 + 主页操作说明 -->
+                                        <StackPanel x:Name="SystemOptimizerRow" Spacing="12" Visibility="Collapsed">
+                                            <Border Style="{StaticResource SectionCardStyle}">
+                                                <StackPanel Spacing="12">
+                                                    <StackPanel Spacing="3">
+                                                        <TextBlock Text="主页按 A 触发功能" Style="{StaticResource SectionTitleStyle}"/>
+                                                        <TextBlock Text="选择主页选中「系统优化」按 A 或单击时执行的维护动作。" Style="{StaticResource EditFieldHelpStyle}"/>
+                                                    </StackPanel>
+
+                                                    <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="10">
+                                                        <RadioButton x:Name="SysOptActCleanMem" GroupName="SysOptHomeAction" IsChecked="True"
+                                                                     CornerRadius="14" Padding="15,14" MinHeight="126"
+                                                                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+                                                            <StackPanel Spacing="8" VerticalAlignment="Center">
+                                                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                                                    <Border Width="34" Height="34" CornerRadius="10"
+                                                                            Background="{StaticResource LauncherPageAccentTint}"
+                                                                            BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1">
+                                                                        <FontIcon Glyph="&#xE945;" FontSize="15" Foreground="{StaticResource LauncherPageAccent}"
+                                                                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                    </Border>
+                                                                    <Border Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                                            CornerRadius="6" Padding="7,2"
+                                                                            Background="{StaticResource LauncherPageAccentTint}"
+                                                                            BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1">
+                                                                        <TextBlock Text="默认推荐" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageAccent}"/>
+                                                                    </Border>
+                                                                </Grid>
+                                                                <TextBlock Text="清理释放内存" FontSize="15.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
+                                                                <TextBlock Text="一键整理后台进程工作集与系统内存缓存，即刻释放可用内存" FontSize="11.5"
+                                                                           Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
+                                                            </StackPanel>
+                                                        </RadioButton>
+
+                                                        <RadioButton x:Name="SysOptActCleanTemp" GroupName="SysOptHomeAction" Grid.Column="1"
+                                                                     CornerRadius="14" Padding="15,14" MinHeight="126"
+                                                                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+                                                            <StackPanel Spacing="8" VerticalAlignment="Center">
+                                                                <Border Width="34" Height="34" CornerRadius="10" HorizontalAlignment="Left"
+                                                                        Background="{StaticResource LauncherPageAccentTint}"
+                                                                        BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1">
+                                                                    <FontIcon Glyph="&#xE74D;" FontSize="15" Foreground="{StaticResource LauncherPageAccent}"
+                                                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                </Border>
+                                                                <TextBlock Text="清理临时文件" FontSize="15.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
+                                                                <TextBlock Text="安全清理 Windows 与用户 Temp 目录下的过期临时缓存文件" FontSize="11.5"
+                                                                           Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
+                                                            </StackPanel>
+                                                        </RadioButton>
+
+                                                        <RadioButton x:Name="SysOptActFlushDns" GroupName="SysOptHomeAction" Grid.Row="1"
+                                                                     CornerRadius="14" Padding="15,14" MinHeight="126"
+                                                                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+                                                            <StackPanel Spacing="8" VerticalAlignment="Center">
+                                                                <Border Width="34" Height="34" CornerRadius="10" HorizontalAlignment="Left"
+                                                                        Background="{StaticResource LauncherPageAccentTint}"
+                                                                        BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1">
+                                                                    <FontIcon Glyph="&#xE774;" FontSize="15" Foreground="{StaticResource LauncherPageAccent}"
+                                                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                </Border>
+                                                                <TextBlock Text="刷新 DNS 缓存" FontSize="15.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
+                                                                <TextBlock Text="重置本地 DNS 解析记录，改善游戏平台、商店与网页加载延迟" FontSize="11.5"
+                                                                           Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
+                                                            </StackPanel>
+                                                        </RadioButton>
+
+                                                        <RadioButton x:Name="SysOptActDeepClean" GroupName="SysOptHomeAction" Grid.Row="1" Grid.Column="1"
+                                                                     CornerRadius="14" Padding="15,14" MinHeight="126"
+                                                                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+                                                            <StackPanel Spacing="8" VerticalAlignment="Center">
+                                                                <Border Width="34" Height="34" CornerRadius="10" HorizontalAlignment="Left"
+                                                                        Background="{StaticResource LauncherPageAccentTint}"
+                                                                        BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1">
+                                                                    <FontIcon Glyph="&#xE734;" FontSize="15" Foreground="{StaticResource LauncherPageAccent}"
+                                                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                </Border>
+                                                                <TextBlock Text="深度一键清理" FontSize="15.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
+                                                                <TextBlock Text="依次执行释放内存、清理临时文件与刷新 DNS，全面维护系统状态" FontSize="11.5"
+                                                                           Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
+                                                            </StackPanel>
+                                                        </RadioButton>
+                                                    </Grid>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <Border Style="{StaticResource SectionCardStyle}">
+                                                <StackPanel Spacing="10">
+                                                    <TextBlock Text="主页交互指南" Style="{StaticResource SectionTitleStyle}"/>
+                                                    <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="8">
+                                                        <Border Width="26" Height="26" CornerRadius="13" Background="{StaticResource LauncherPageAccentTint}"
+                                                                BorderBrush="{StaticResource LauncherPageAccentBorder}" BorderThickness="1" VerticalAlignment="Center">
+                                                            <TextBlock Text="A" FontSize="12" FontWeight="Bold" Foreground="{StaticResource LauncherPageAccent}"
+                                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                        </Border>
+                                                        <TextBlock Grid.Column="1" VerticalAlignment="Center" FontSize="12.5" Foreground="{StaticResource LauncherPageInk}"
+                                                                   TextWrapping="Wrap" Text="在主页选中磁贴按 A（或单击）立即执行上方选定的维护功能，并实时反馈释放结果。"/>
+
+                                                        <Border Grid.Row="1" Width="26" Height="26" CornerRadius="13" Background="{StaticResource LauncherPageSurface}"
+                                                                BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" VerticalAlignment="Center">
+                                                            <TextBlock Text="Y" FontSize="12" FontWeight="Bold" Foreground="{StaticResource LauncherPageInk}"
+                                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                        </Border>
+                                                        <TextBlock Grid.Row="1" Grid.Column="1" VerticalAlignment="Center" FontSize="12.5" Foreground="{StaticResource LauncherPageMutedInk}"
+                                                                   TextWrapping="Wrap" Text="按 Y（或长按磁贴）呼出「系统优化面板」，使用方向键与 LT/RT 直接开关 25 项 Windows 与休眠睡眠优化。"/>
+                                                    </Grid>
+                                                </StackPanel>
+                                            </Border>
+                                        </StackPanel>
                                         <!-- 小黄鸭小组件：纯小黄鸭（LSFG）参数设置与本体 Settings.xml 双向同步 + 一键开关插帧 -->
                                         <StackPanel x:Name="LosslessRow" Spacing="12" Visibility="Collapsed">
                                             <!-- 1. 顶部小黄鸭总览 -->

@@ -151,11 +151,10 @@ public sealed partial class MainPage
         var availH = Math.Max(440, ActualHeight - 36);
         var contentW = Math.Min(600, availW - 36);
         SystemOptimizerPanelContent.Width = contentW;
+        // 直接锁定外层面板高度，让 Grid 的 Row="*" 自动计算 ScrollViewer 精确视口高度，
+        // 既保证 LT/RT 切分类不跳动，又确保底行磁贴完整滚动可见、绝不被详情栏遮挡。
+        SystemOptimizerPanel.Height = availH;
         SystemOptimizerPanel.MaxHeight = availH;
-        // 固定开关网格滚动视口高度，LT/RT 切换不同条目数的分类时面板稳如磐石、绝不上下跳动
-        var scrollH = Math.Max(260, availH - 270);
-        SysOptSwitchScroll.Height = scrollH;
-        SysOptSwitchScroll.MaxHeight = scrollH;
         _sysOptColumns = contentW >= 420 ? 2 : 1;
 
         RefreshSystemOptimizerMemoryCard();
@@ -472,7 +471,8 @@ public sealed partial class MainPage
             card.BorderBrush = focused ? LauncherPageTheme.Accent : LauncherPageTheme.Border;
             card.BorderThickness = new Thickness(focused ? 2.0 : 1.2);
             card.Background = focused ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface;
-            if (focused && bringIntoView) card.StartBringIntoView();
+            if (focused && bringIntoView)
+                card.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true });
         }
         if (_sysOptRows.Count > 0 && _sysOptFocusIndex >= 0 && _sysOptFocusIndex < _sysOptRows.Count)
         {

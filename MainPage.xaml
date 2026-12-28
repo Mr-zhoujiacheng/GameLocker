@@ -1558,14 +1558,15 @@
                         </Border>
                     </Grid>
 
-                    <!-- 4. 双列主机风格开关卡片网格（支持方向键 ↑↓←→ 二维导航） -->
-                    <ScrollViewer x:Name="SysOptSwitchScroll" Grid.Row="3" MaxHeight="380"
+                    <!-- 4. 双列主机风格开关卡片网格（由外层 Row="*" 精确分配可视高度，彻底避免底行被底部详情栏遮挡） -->
+                    <ScrollViewer x:Name="SysOptSwitchScroll" Grid.Row="3"
+                                  VerticalAlignment="Stretch" HorizontalAlignment="Stretch"
                                   VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
-                        <Grid x:Name="SysOptSwitchGrid" ColumnSpacing="9" RowSpacing="9" Margin="0,2,0,4"/>
+                        <Grid x:Name="SysOptSwitchGrid" ColumnSpacing="9" RowSpacing="9" Margin="0,2,0,12"/>
                     </ScrollViewer>
 
                     <!-- 5. 底部聚焦详情栏（固定高度，展示当前手柄焦点项的完整说明或操作结果） -->
-                    <Border Grid.Row="4" MinHeight="52" CornerRadius="12" Padding="12,9"
+                    <Border Grid.Row="4" Height="68" CornerRadius="12" Padding="12,8"
                             Background="{StaticResource LauncherPageSurface}"
                             BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
                         <Grid ColumnSpacing="10">

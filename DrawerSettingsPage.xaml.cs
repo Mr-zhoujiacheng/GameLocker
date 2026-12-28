@@ -1,7 +1,7 @@
 using GameLocker.Services;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 
 namespace GameLocker;
@@ -14,34 +14,34 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
 {
     /// <summary>可导航控件：2 张开关卡片 + 6 张大色卡</summary>
     private Button[] _controls = [];
-    /// <summary>开关卡片 → 对应开关（按 A / 点击时切换真正状态）</summary>
-    private (Button row, ToggleSwitch toggle)[] _switchRows = [];
+    /// <summary>开关卡片 → 对应开关及图标徽章（按 A / 点击时切换真正状态）</summary>
+    private (Button row, ToggleSwitch toggle, Border iconBox, FontIcon icon)[] _switchRows = [];
     private int _index;
     private bool _ready;
     private string _colorHex = "none";
 
-    /// <summary>预设色：色值（"none"=默认，用抽屉自身的强调色） → 大色卡 + 勾选标记</summary>
-    private readonly (string Hex, Button Card, FontIcon Check)[] Palette;
+    /// <summary>预设色：色值（"none"=默认，用抽屉自身的强调色） → 名称 + 大色卡 + 勾选角标</summary>
+    private readonly (string Hex, string Name, Button Card, Border Check)[] Palette;
 
-    private static readonly SolidColorBrush CursorBrush = LauncherPageTheme.Accent;
-    private SelectionGlow? _glow;
+    private static SolidColorBrush CursorBrush => LauncherPageTheme.Accent;
     private static SolidColorBrush SelectedBrush => LauncherPageTheme.AccentBorder;
-    private static readonly SolidColorBrush ClearBrush =
-        new(Microsoft.UI.Colors.Transparent);
+    private static SolidColorBrush IdleBrush => LauncherPageTheme.Border;
+    private SelectionGlow? _glow;
 
     public DrawerSettingsPage()
     {
         InitializeComponent();
+        FocusRing.Attach(this);
         if (Content is Panel root) _glow = SelectionGlow.Attach(root, themeBrush: LauncherPageTheme.Accent);
 
         Palette =
         [
-            ("none", DefaultColorCard, DefaultCheck),
-            ("#202020", DarkGrayCard, DarkGrayCheck),
-            ("#000000", BlackCard, BlackCheck),
-            ("#102A43", BlueCard, BlueCheck),
-            ("#2D1B4E", PurpleCard, PurpleCheck),
-            ("#1B3A2A", GreenCard, GreenCheck),
+            ("none", "默认", DefaultColorCard, DefaultCheck),
+            ("#202020", "深灰", DarkGrayCard, DarkGrayCheck),
+            ("#000000", "黑色", BlackCard, BlackCheck),
+            ("#102A43", "深蓝", BlueCard, BlueCheck),
+            ("#2D1B4E", "深紫", PurpleCard, PurpleCheck),
+            ("#1B3A2A", "墨绿", GreenCard, GreenCheck),
         ];
 
         var s = SettingsService.Current;
@@ -51,8 +51,8 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
 
         _switchRows =
         [
-            (DrawerRow, DrawerToggle),
-            (AutoHideRow, AutoHideToggle)
+            (DrawerRow, DrawerToggle, DrawerIconBox, DrawerIcon),
+            (AutoHideRow, AutoHideToggle, AutoHideIconBox, AutoHideIcon)
         ];
 
         _controls =
@@ -60,18 +60,19 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
             DrawerRow, AutoHideRow,
             DefaultColorCard, DarkGrayCard, BlackCard, BlueCard, PurpleCard, GreenCard
         ];
+        foreach (var c in _controls) c.IsTabStop = false;
 
+        RefreshSwitchRowVisuals();
         UpdateColorCards();
 
-        // 卡片网格：宽窗口两列并整块居中，侧边栏窄窗口回成一列靠上
         ContentScroll.SizeChanged += (_, _) => LayoutCards();
         Loaded += (_, _) => LayoutCards();
     }
 
-    /// <summary>可否排两列的最小可用宽度</summary>
-    private const double TwoColumnMinWidth = 560;
+    /// <summary>可否排两列的最小可用宽度（侧边栏 512 DIP 与宽屏均排两列，极窄窗口回退单列）</summary>
+    private const double TwoColumnMinWidth = 400;
 
-    /// <summary>按可用宽度重排：宽=开关两列 + 上下居中；窄=单列 + 靠上</summary>
+    /// <summary>按可用宽度重排开关卡片：正常/宽屏两列并排，极窄窗口回退单列</summary>
     private void LayoutCards()
     {
         if (SwitchGrid is null || ContentScroll is null) return;
@@ -82,37 +83,50 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
         SwitchGrid.ColumnDefinitions[1].Width = two
             ? new GridLength(1, GridUnitType.Star)
             : new GridLength(0);
-        SwitchGrid.VerticalAlignment = two ? VerticalAlignment.Center : VerticalAlignment.Top;
 
         for (var i = 0; i < _switchRows.Length; i++)
         {
             var card = _switchRows[i].row;
-            var spanTwo = two && _switchRows.Length % 2 == 1 && i == _switchRows.Length - 1;
             Grid.SetRow(card, two ? i / 2 : i);
-            Grid.SetColumn(card, two && !spanTwo ? i % 2 : 0);
-            Grid.SetColumnSpan(card, spanTwo ? 2 : 1);
+            Grid.SetColumn(card, two ? i % 2 : 0);
+            Grid.SetColumnSpan(card, 1);
         }
 
-        var baseRow = two ? (_switchRows.Length + 1) / 2 : _switchRows.Length;
-        Grid.SetRow(ColorSection, baseRow);
-        Grid.SetColumn(ColorSection, 0);
-        Grid.SetColumnSpan(ColorSection, 2);
-        Grid.SetRow(ColorsCard, baseRow + 1);
-        Grid.SetColumn(ColorsCard, 0);
-        Grid.SetColumnSpan(ColorsCard, 2);
+        if (_ready && _controls.Length > 0)
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!_ready || _index < 0 || _index >= _controls.Length) return;
+                UpdateCursor(_controls[_index]);
+            });
+        }
     }
 
-    /// <summary>刷新色卡选中标记：选中=浅蓝描边 + 勾，未选中=无描边</summary>
+    /// <summary>同步各开关磁贴的图标徽章激活态</summary>
+    private void RefreshSwitchRowVisuals()
+    {
+        foreach (var (_, toggle, iconBox, icon) in _switchRows)
+        {
+            var on = toggle.IsOn;
+            iconBox.Background = on ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface;
+            iconBox.BorderBrush = on ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border;
+            icon.Foreground = on ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
+        }
+    }
+
+    /// <summary>刷新色卡选中标记与顶部配色胶囊文案</summary>
     private void UpdateColorCards()
     {
-        foreach (var (hex, card, check) in Palette)
+        var activeName = "默认";
+        foreach (var (hex, name, card, check) in Palette)
         {
-            var on = hex == _colorHex;
+            var on = string.Equals(hex, _colorHex, StringComparison.OrdinalIgnoreCase);
+            if (on) activeName = name;
             check.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-            // 光标框由 UpdateCursor 单独绘制，这里只处理"选中"视觉
             if (!ReferenceEquals(card, CursorCard()))
-                card.BorderBrush = on ? SelectedBrush : ClearBrush;
+                card.BorderBrush = on ? SelectedBrush : IdleBrush;
         }
+        ColorBadgeText.Text = activeName;
     }
 
     private Button? CursorCard() => _index >= 0 && _index < _controls.Length ? _controls[_index] : null;
@@ -122,6 +136,8 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
         base.OnNavigatedTo(e);
         _ready = true;
         _index = 0;
+        RefreshSwitchRowVisuals();
+        UpdateColorCards();
         FocusIndex(0);
     }
 
@@ -135,8 +151,6 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
     {
         if (!_ready) return;
 
-        // 行感知导航：开关为整行单控件，颜色为 3 列 × 2 行，
-        // 上下在相邻行之间移动（取最接近当前列的），左右在同一行内移动。
         if (buttons.HasFlag(GamepadButtons.DPadUp)) MoveRow(-1);
         else if (buttons.HasFlag(GamepadButtons.DPadDown)) MoveRow(1);
         else if (buttons.HasFlag(GamepadButtons.DPadLeft)) MoveCol(-1);
@@ -145,7 +159,6 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
             ActivateCurrent();
     }
 
-    // 按控件中心 Y 聚成的"行"，每行内按 X 排序（每次按键实时重建，滚动后坐标仍准确）
     private readonly List<List<(int idx, double x, double y)>> _rows = [];
 
     private void BuildRows()
@@ -159,7 +172,7 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
         }
         pts.Sort((a, b) => a.y.CompareTo(b.y));
 
-        const double tol = 40; // 行间距 > 控件高+间隔，同行中心 Y 相同，40px 容差安全
+        const double tol = 40;
         for (var k = 0; k < pts.Count;)
         {
             var rowY = pts[k].y;
@@ -178,7 +191,6 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
         return (-1, -1);
     }
 
-    /// <summary>上下：移动到相邻行，取 X 最接近当前列的控件；到顶/到底不移动</summary>
     private void MoveRow(int delta)
     {
         BuildRows();
@@ -199,7 +211,6 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
         FocusIndex(best.idx);
     }
 
-    /// <summary>左右：同一行内移动；单控件行（开关）到头不移动</summary>
     private void MoveCol(int delta)
     {
         BuildRows();
@@ -238,7 +249,7 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
     private void ActivateCurrent()
     {
         var card = _controls[_index];
-        foreach (var (row, toggle) in _switchRows)
+        foreach (var (row, toggle, _, _) in _switchRows)
         {
             if (!ReferenceEquals(row, card)) continue;
             toggle.IsOn = !toggle.IsOn;
@@ -249,7 +260,7 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
 
     private bool TryGetColor(Button card, out string hex)
     {
-        foreach (var (value, c, _) in Palette)
+        foreach (var (value, _, c, _) in Palette)
         {
             if (!ReferenceEquals(c, card)) continue;
             hex = value;
@@ -259,7 +270,6 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
         return false;
     }
 
-    /// <summary>选中颜色：更新标记 + 立即保存并应用到主页抽屉</summary>
     private void ApplyColor(string hex, Button card)
     {
         _colorHex = hex;
@@ -274,7 +284,7 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
     private void FocusIndex(int i)
     {
         var c = _controls[i];
-        // 卡片：移动只移动光标（白框），不聚焦；按 A 才切换并保存
+        FocusRing.HideCurrent(XamlRoot);
         UpdateCursor(c);
         EnsureVisible(c);
     }
@@ -290,11 +300,12 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
             }
             else if (TryGetColor(ctl, out var hex))
             {
-                ctl.BorderBrush = hex == _colorHex ? SelectedBrush : ClearBrush;
+                ctl.BorderBrush = string.Equals(hex, _colorHex, StringComparison.OrdinalIgnoreCase)
+                    ? SelectedBrush : IdleBrush;
             }
             else
             {
-                ctl.BorderBrush = ClearBrush;
+                ctl.BorderBrush = IdleBrush;
             }
         }
         if (cursor is not null) _glow?.Show(cursor);
@@ -305,13 +316,17 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
     {
         try
         {
+            if (ReferenceEquals(c, _controls[0]) || (_controls.Length > 1 && ReferenceEquals(c, _controls[1])))
+            {
+                ContentScroll.ChangeView(null, 0, null);
+                return;
+            }
             SelectionGlow.ScrollIntoView(ContentScroll, c, topMargin: 44);
         }
         catch { }
     }
 
-    /// <summary>点击开关卡片：光标移过来并切换开关</summary>
-    private void OnRowClick(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    private void OnRowClick(object sender, RoutedEventArgs e)
     {
         if (sender is not Button row) return;
         var i = Array.IndexOf(_controls, row);
@@ -319,8 +334,7 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
         ActivateCurrent();
     }
 
-    /// <summary>点击色卡：选中该颜色（不切换开关）</summary>
-    private void OnColorCardClick(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    private void OnColorCardClick(object sender, RoutedEventArgs e)
     {
         if (sender is not Button card) return;
         var i = Array.IndexOf(_controls, card);
@@ -329,20 +343,20 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
         EnsureVisible(card);
     }
 
-    private void OnToggleChanged(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    private void OnToggleChanged(object sender, RoutedEventArgs e)
     {
         if (!_ready) return;
+        RefreshSwitchRowVisuals();
         SettingsService.Update(s => s.DrawerEnabled = DrawerToggle.IsOn);
-        // 即时应用到主页（若已创建）：关闭则隐藏抽屉区域，打开则确保宿主存在并显示
         App.Main?.ApplyDrawerSettings();
         if (_ready && SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
     }
 
-    private void OnAutoHideChanged(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    private void OnAutoHideChanged(object sender, RoutedEventArgs e)
     {
         if (!_ready) return;
+        RefreshSwitchRowVisuals();
         SettingsService.Update(s => s.DrawerAutoHide = AutoHideToggle.IsOn);
-        // 即时应用：隐藏或恢复主页底部极简拉手，并同步主页磁贴可用高度
         App.Main?.ApplyDrawerSettings();
         if (_ready && SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
     }

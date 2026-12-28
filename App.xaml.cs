@@ -183,6 +183,46 @@ public partial class App : Application
             return;
         }
 
+        // 仅显示指定设置页（--settings-page-preview <name> [width height]）：用于批量截图核对所有设置页版式。
+        var settingsPagePreviewIndex = Array.IndexOf(argv, "--settings-page-preview");
+        if (settingsPagePreviewIndex >= 0 && settingsPagePreviewIndex + 1 < argv.Length)
+        {
+            var name = argv[settingsPagePreviewIndex + 1].ToLowerInvariant();
+            var targetType = name switch
+            {
+                "settings" or "hub" => typeof(SettingsPage),
+                "general" => typeof(GeneralPage),
+                "appearance" => typeof(AppearancePage),
+                "system" or "statusbar" => typeof(StatusBarSettingsPage),
+                "keybind" or "controls" => typeof(KeybindPage),
+                "drawer" => typeof(DrawerSettingsPage),
+                "library" or "cardpack" => typeof(GameLibrarySettingsPage),
+                "about" => typeof(AboutPage),
+                _ => typeof(SettingsPage)
+            };
+            var preview = new Window { Title = $"设置预览 · {name}" };
+            preview.ExtendsContentIntoTitleBar = true;
+            if (preview.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
+            {
+                presenter.SetBorderAndTitleBar(false, false);
+                presenter.IsResizable = false;
+            }
+            preview.Content = CreateLauncherPreviewFrame(preview);
+            var previewWidth = 1024;
+            var previewHeight = 1600;
+            if (settingsPagePreviewIndex + 3 < argv.Length
+                && int.TryParse(argv[settingsPagePreviewIndex + 2], out var reqW) && reqW > 0
+                && int.TryParse(argv[settingsPagePreviewIndex + 3], out var reqH) && reqH > 0)
+            {
+                previewWidth = reqW;
+                previewHeight = reqH;
+            }
+            preview.AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(0, 0, previewWidth, previewHeight));
+            if (preview.Content is Frame frame) frame.Navigate(targetType);
+            preview.Activate();
+            return;
+        }
+
         // 仅显示「常规」设置页（--general-preview [width height]）：用于检查常规设置版式，不启动启动器。
         var generalPreviewIndex = Array.IndexOf(argv, "--general-preview");
         if (generalPreviewIndex >= 0)

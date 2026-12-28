@@ -8,18 +8,36 @@
     xmlns:svc="using:GameLocker.Services">
 
     <Page.Resources>
-        <!-- 分类卡片：轻微圆角 + 透明描边（选中时由代码换成白框），内容横向铺满 -->
+        <!-- 两列分类磁贴（完全对齐常规页磁贴结构：上行图标+箭头，下行标题+完整说明） -->
         <Style x:Key="CategoryButtonStyle" TargetType="Button">
-            <Setter Property="CornerRadius" Value="8"/>
-            <Setter Property="BorderThickness" Value="2"/>
-            <Setter Property="BorderBrush" Value="Transparent"/>
-            <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
-            <Setter Property="Padding" Value="12,10"/>
-            <Setter Property="MinHeight" Value="84"/>
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="BorderThickness" Value="1.5"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageCard}"/>
+            <Setter Property="Padding" Value="13,11"/>
+            <Setter Property="MinHeight" Value="86"/>
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="VerticalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+            <Setter Property="IsTabStop" Value="False"/>
+        </Style>
+
+        <!-- 底部通栏入口卡片（关于，与常规页底部新手向导同款比例） -->
+        <Style x:Key="WideCategoryButtonStyle" TargetType="Button">
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="BorderThickness" Value="1.5"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageCard}"/>
+            <Setter Property="Padding" Value="13,10"/>
+            <Setter Property="MinHeight" Value="58"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="VerticalAlignment" Value="Stretch"/>
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="IsTabStop" Value="False"/>
         </Style>
+
         <ControlTemplate x:Key="MechaCategoryTemplate" TargetType="Button">
             <Grid Background="Transparent">
                 <VisualStateManager.VisualStateGroups>
@@ -42,25 +60,23 @@
                         Background="{StaticResource LauncherPageAccentTint}" IsHitTestVisible="False"/>
                 <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
                                   Padding="{TemplateBinding Padding}" Foreground="{TemplateBinding Foreground}"
-                                  HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center"/>
+                                  HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
             </Grid>
         </ControlTemplate>
     </Page.Resources>
 
     <Grid Background="{StaticResource LauncherPageBackground}" XYFocusKeyboardNavigation="Enabled">
-
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <!-- 顶栏 -->
         <Grid Grid.Row="0" Padding="20,14,20,6" Background="{StaticResource LauncherGalleryHeader}">
             <ctl:PageHeaderPanel>
                 <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <Border Width="4" Height="22" VerticalAlignment="Center" Background="{StaticResource LauncherPageAccent}">
-                    </Border>
+                    <Border Width="4" Height="22" CornerRadius="2" VerticalAlignment="Center"
+                            Background="{StaticResource LauncherPageAccent}"/>
                     <TextBlock x:Name="CategoryTitle" Text="设置" FontSize="24" FontWeight="Bold"
                                VerticalAlignment="Center" CharacterSpacing="40"/>
                 </StackPanel>
@@ -70,186 +86,213 @@
                        Fill="{StaticResource LauncherPageBorder}" Visibility="Collapsed" IsHitTestVisible="False"/>
         </Grid>
 
-        <!-- 分类入口：两列卡片（图标色块 + 标题 + 描述 + 箭头） -->
-        <ScrollViewer x:Name="CategoryScroll" Grid.Row="1" Padding="20,20,20,10"
+        <!-- 分类磁贴网格：外层 Grid 撑满宽度，内层安全居中限宽 -->
+        <ScrollViewer x:Name="CategoryScroll" Grid.Row="1" Padding="18,8,18,18"
                       VerticalScrollMode="Auto" HorizontalScrollMode="Disabled"
-                      VerticalScrollBarVisibility="Hidden"
-                      HorizontalScrollBarVisibility="Disabled">
-            <Grid x:Name="CategoryPanel" ColumnSpacing="12" RowSpacing="12"
-                  Padding="0,8,0,0"
-                  MaxWidth="720" HorizontalAlignment="Stretch" VerticalAlignment="Top">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
+                      VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+            <Grid HorizontalAlignment="Stretch">
+                <Grid x:Name="CategoryPanel" ColumnSpacing="10" RowSpacing="10"
+                      MaxWidth="760" HorizontalAlignment="Stretch" VerticalAlignment="Top">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
 
-                <!-- 常规 -->
-                <Button x:Name="GeneralCard" Grid.Row="0" Grid.Column="0"
-                        Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick" Background="{StaticResource LauncherPageCard}">
-                    <Grid ColumnSpacing="10">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Border Width="34" Height="34" Background="{StaticResource LauncherPageSurface}" BorderThickness="1"
-                                BorderBrush="{StaticResource LauncherPageBorder}" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE713;" FontSize="18" Foreground="{StaticResource LauncherCategoryIcon}"/>
-                        </Border>
-                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="常规" FontSize="16" FontWeight="SemiBold"/>
-                            <TextBlock Text="开机自启 · 启动行为 · 停靠位置" FontSize="11"
-                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
-                        </StackPanel>
-                        <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" Opacity="0.45"
-                                  VerticalAlignment="Center"/>
-                    </Grid>
-                </Button>
+                    <!-- 常规 -->
+                    <Button x:Name="GeneralCard" Grid.Row="0" Grid.Column="0"
+                            Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick">
+                        <Grid RowSpacing="8">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <Grid>
+                                <Border Width="32" Height="32" CornerRadius="9" Background="{StaticResource LauncherPageAccentTint}"
+                                        BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}"
+                                        HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE713;" FontSize="15.5" Foreground="{StaticResource LauncherPageAccent}"/>
+                                </Border>
+                                <FontIcon Glyph="&#xE76C;" FontSize="11" Opacity="0.5"
+                                          Foreground="{StaticResource LauncherPageMutedInk}"
+                                          HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+                            <StackPanel Grid.Row="1" Spacing="2" VerticalAlignment="Bottom">
+                                <TextBlock Text="常规" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
+                                <TextBlock Text="启动形态 · 窗口位置 · 交互体验" FontSize="11.5"
+                                           Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap" MaxLines="2"/>
+                            </StackPanel>
+                        </Grid>
+                    </Button>
 
-                <!-- 外观 -->
-                <Button x:Name="AppearanceCard" Grid.Row="0" Grid.Column="1"
-                        Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick" Background="{StaticResource LauncherPageCard}">
-                    <Grid ColumnSpacing="10">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Border Width="34" Height="34" Background="{StaticResource LauncherPageSurface}" BorderThickness="1"
-                                BorderBrush="{StaticResource LauncherPageBorder}" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE790;" FontSize="18" Foreground="{StaticResource LauncherCategoryIcon}"/>
-                        </Border>
-                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="外观" FontSize="16" FontWeight="SemiBold"/>
-                            <TextBlock Text="玻璃效果 · 背景颜色 · 窗口透明度" FontSize="11"
-                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
-                        </StackPanel>
-                        <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" Opacity="0.45"
-                                  VerticalAlignment="Center"/>
-                    </Grid>
-                </Button>
+                    <!-- 外观 -->
+                    <Button x:Name="AppearanceCard" Grid.Row="0" Grid.Column="1"
+                            Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick">
+                        <Grid RowSpacing="8">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <Grid>
+                                <Border Width="32" Height="32" CornerRadius="9" Background="{StaticResource LauncherPageAccentTint}"
+                                        BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}"
+                                        HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE790;" FontSize="15.5" Foreground="{StaticResource LauncherPageAccent}"/>
+                                </Border>
+                                <FontIcon Glyph="&#xE76C;" FontSize="11" Opacity="0.5"
+                                          Foreground="{StaticResource LauncherPageMutedInk}"
+                                          HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+                            <StackPanel Grid.Row="1" Spacing="2" VerticalAlignment="Bottom">
+                                <TextBlock Text="外观" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
+                                <TextBlock Text="主题风格 · 玻璃颜色 · 猫娘衣橱" FontSize="11.5"
+                                           Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap" MaxLines="2"/>
+                            </StackPanel>
+                        </Grid>
+                    </Button>
 
-                <!-- 控制 -->
-                <Button x:Name="ControlCard" Grid.Row="1" Grid.Column="1"
-                        Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick" Background="{StaticResource LauncherPageCard}">
-                    <Grid ColumnSpacing="10">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Border Width="34" Height="34" Background="{StaticResource LauncherPageSurface}" BorderThickness="1"
-                                BorderBrush="{StaticResource LauncherPageBorder}" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE7FC;" FontSize="18" Foreground="{StaticResource LauncherCategoryIcon}"/>
-                        </Border>
-                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="控制" FontSize="16" FontWeight="SemiBold"/>
-                            <TextBlock Text="呼出组合键 · 手柄/触控操作对照" FontSize="11"
-                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
-                        </StackPanel>
-                        <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" Opacity="0.45"
-                                  VerticalAlignment="Center"/>
-                    </Grid>
-                </Button>
+                    <!-- 系统 -->
+                    <Button x:Name="SystemCard" Grid.Row="1" Grid.Column="0"
+                            Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick">
+                        <Grid RowSpacing="8">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <Grid>
+                                <Border Width="32" Height="32" CornerRadius="9" Background="{StaticResource LauncherPageAccentTint}"
+                                        BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}"
+                                        HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE8A9;" FontSize="15.5" Foreground="{StaticResource LauncherPageAccent}"/>
+                                </Border>
+                                <FontIcon Glyph="&#xE76C;" FontSize="11" Opacity="0.5"
+                                          Foreground="{StaticResource LauncherPageMutedInk}"
+                                          HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+                            <StackPanel Grid.Row="1" Spacing="2" VerticalAlignment="Bottom">
+                                <TextBlock Text="系统" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
+                                <TextBlock Text="接管 Windows 任务栏 · 顶栏与底栏" FontSize="11.5"
+                                           Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap" MaxLines="2"/>
+                            </StackPanel>
+                        </Grid>
+                    </Button>
 
-                <!-- 抽屉 -->
-                <Button x:Name="DrawerCard" Grid.Row="2" Grid.Column="0"
-                        Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick" Background="{StaticResource LauncherPageCard}">
-                    <Grid ColumnSpacing="10">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Border Width="34" Height="34" Background="{StaticResource LauncherPageSurface}" BorderThickness="1"
-                                BorderBrush="{StaticResource LauncherPageBorder}" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE8A4;" FontSize="18" Foreground="{StaticResource LauncherCategoryIcon}"/>
-                        </Border>
-                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="抽屉" FontSize="16" FontWeight="SemiBold"/>
-                            <TextBlock Text="底部极简拉手与按需呼出的分类收纳抽屉" FontSize="11"
-                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
-                        </StackPanel>
-                        <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" Opacity="0.45"
-                                  VerticalAlignment="Center"/>
-                    </Grid>
-                </Button>
+                    <!-- 控制 -->
+                    <Button x:Name="ControlCard" Grid.Row="1" Grid.Column="1"
+                            Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick">
+                        <Grid RowSpacing="8">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <Grid>
+                                <Border Width="32" Height="32" CornerRadius="9" Background="{StaticResource LauncherPageAccentTint}"
+                                        BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}"
+                                        HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE7FC;" FontSize="15.5" Foreground="{StaticResource LauncherPageAccent}"/>
+                                </Border>
+                                <FontIcon Glyph="&#xE76C;" FontSize="11" Opacity="0.5"
+                                          Foreground="{StaticResource LauncherPageMutedInk}"
+                                          HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+                            <StackPanel Grid.Row="1" Spacing="2" VerticalAlignment="Bottom">
+                                <TextBlock Text="控制" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
+                                <TextBlock Text="手柄触控图示 · 呼出与全屏映射" FontSize="11.5"
+                                           Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap" MaxLines="2"/>
+                            </StackPanel>
+                        </Grid>
+                    </Button>
 
-                <Button x:Name="GameLibraryCard" Grid.Row="2" Grid.Column="1"
-                        Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick" Background="{StaticResource LauncherPageCard}">
-                    <Grid ColumnSpacing="10">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Border Width="34" Height="34" Background="{StaticResource LauncherPageSurface}" BorderThickness="1"
-                                BorderBrush="{StaticResource LauncherPageBorder}" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE8F1;" FontSize="18" Foreground="{StaticResource LauncherCategoryIcon}"/>
-                        </Border>
-                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="卡包" FontSize="16" FontWeight="SemiBold"/>
-                            <TextBlock Text="游戏卡包，集中管理封面、启动与快捷卡片" FontSize="11"
-                                       Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
-                        </StackPanel>
-                        <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" Opacity="0.45" VerticalAlignment="Center"/>
-                    </Grid>
-                </Button>
+                    <!-- 抽屉 -->
+                    <Button x:Name="DrawerCard" Grid.Row="2" Grid.Column="0"
+                            Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick">
+                        <Grid RowSpacing="8">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <Grid>
+                                <Border Width="32" Height="32" CornerRadius="9" Background="{StaticResource LauncherPageAccentTint}"
+                                        BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}"
+                                        HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE8A4;" FontSize="15.5" Foreground="{StaticResource LauncherPageAccent}"/>
+                                </Border>
+                                <FontIcon Glyph="&#xE76C;" FontSize="11" Opacity="0.5"
+                                          Foreground="{StaticResource LauncherPageMutedInk}"
+                                          HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+                            <StackPanel Grid.Row="1" Spacing="2" VerticalAlignment="Bottom">
+                                <TextBlock Text="抽屉" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
+                                <TextBlock Text="底部极简拉手 · 手牌收纳与配色" FontSize="11.5"
+                                           Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap" MaxLines="2"/>
+                            </StackPanel>
+                        </Grid>
+                    </Button>
 
-                <!-- 关于 -->
-                <Button x:Name="AboutCard" Grid.Row="3" Grid.Column="0"
-                        Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick" Background="{StaticResource LauncherPageCard}">
-                    <Grid ColumnSpacing="10">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Border Width="34" Height="34" Background="{StaticResource LauncherPageSurface}" BorderThickness="1"
-                                BorderBrush="{StaticResource LauncherPageBorder}" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE946;" FontSize="18" Foreground="{StaticResource LauncherCategoryIcon}"/>
-                        </Border>
-                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="关于" FontSize="16" FontWeight="SemiBold"/>
-                            <TextBlock Text="软件信息 · GitHub · QQ 群" FontSize="11"
-                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
-                        </StackPanel>
-                        <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" Opacity="0.45"
-                                  VerticalAlignment="Center"/>
-                    </Grid>
-                </Button>
+                    <!-- 卡包 -->
+                    <Button x:Name="GameLibraryCard" Grid.Row="2" Grid.Column="1"
+                            Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick">
+                        <Grid RowSpacing="8">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <Grid>
+                                <Border Width="32" Height="32" CornerRadius="9" Background="{StaticResource LauncherPageAccentTint}"
+                                        BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}"
+                                        HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE8F1;" FontSize="15.5" Foreground="{StaticResource LauncherPageAccent}"/>
+                                </Border>
+                                <FontIcon Glyph="&#xE76C;" FontSize="11" Opacity="0.5"
+                                          Foreground="{StaticResource LauncherPageMutedInk}"
+                                          HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+                            <StackPanel Grid.Row="1" Spacing="2" VerticalAlignment="Bottom">
+                                <TextBlock Text="卡包" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
+                                <TextBlock Text="游戏卡包 · 快捷卡片装配管理" FontSize="11.5"
+                                           Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap" MaxLines="2"/>
+                            </StackPanel>
+                        </Grid>
+                    </Button>
 
-                <!-- 系统：顶栏2 + 底栏合并 -->
-                <Button x:Name="SystemCard" Grid.Row="1" Grid.Column="0"
-                        Style="{StaticResource CategoryButtonStyle}" Click="OnCategoryCardClick" Background="{StaticResource LauncherPageCard}">
-                    <Grid ColumnSpacing="10">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Border Width="34" Height="34" Background="{StaticResource LauncherPageSurface}" BorderThickness="1"
-                                BorderBrush="{StaticResource LauncherPageBorder}" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE8A9;" FontSize="18" Foreground="{StaticResource LauncherCategoryIcon}"/>
-                        </Border>
-                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="系统" FontSize="16" FontWeight="SemiBold"/>
-                            <TextBlock Text="接管win任务栏，开启全新任务栏体验" FontSize="11"
-                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
-                        </StackPanel>
-                        <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" Opacity="0.45"
-                                  VerticalAlignment="Center"/>
-                    </Grid>
-                </Button>
-
+                    <!-- 关于（底部通栏） -->
+                    <Button x:Name="AboutCard" Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="2"
+                            Style="{StaticResource WideCategoryButtonStyle}" Click="OnCategoryCardClick">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Width="32" Height="32" CornerRadius="9" Background="{StaticResource LauncherPageAccentTint}"
+                                    BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE946;" FontSize="15.5" Foreground="{StaticResource LauncherPageAccent}"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="关于" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
+                                <TextBlock Text="软件版本 · 检查更新 · 数据迁移 · GitHub 与 QQ 群" FontSize="11.5"
+                                           Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                            <Border Grid.Column="2" CornerRadius="7" Padding="8,2.5" Margin="0,2,0,0"
+                                    Background="{StaticResource LauncherPageSurface}"
+                                    BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
+                                    VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="进入" FontSize="11" FontWeight="SemiBold"
+                                               Foreground="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center"/>
+                                    <FontIcon Glyph="&#xE76C;" FontSize="9.5" Foreground="{StaticResource LauncherPageMutedInk}"
+                                              VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </Button>
+                </Grid>
             </Grid>
         </ScrollViewer>
-
     </Grid>
 </Page>

@@ -70,12 +70,12 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
         };
     }
 
-    private const double TwoColumnMinWidth = 520;
+    private const double TwoColumnMinWidth = 400;
 
     /// <summary>当前是否为两列布局（决定方向键的移动规则）</summary>
     private bool _twoColumn;
 
-    /// <summary>按可用宽度重排快捷映射：宽=两列两行，窄=单列四行</summary>
+    /// <summary>按可用宽度重排快捷映射：正常/宽屏两列两行，极窄窗口单列四行</summary>
     private void LayoutCards()
     {
         if (MapGrid is null || PageScroller is null) return;
@@ -92,6 +92,14 @@ public sealed partial class KeybindPage : Page, ISettingsGamepad
         {
             Grid.SetRow(_cards[i], two ? i / 2 : i);
             Grid.SetColumn(_cards[i], two ? i % 2 : 0);
+        }
+
+        if (_ready)
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_ready) ApplyCardFocus();
+            });
         }
     }
 

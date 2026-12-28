@@ -8,17 +8,17 @@ using Microsoft.UI.Xaml.Media;
 namespace GameLocker;
 
 /// <summary>
-/// 「顶栏2」设置页：总开关、占位/全屏行为、高度/材质/字号与信息段开关。
-/// 所有改动即时落盘并调用 <see cref="StatusBarHost.ApplyAsync"/> 重建窗口；
-/// 滑杆做 250ms 防抖，避免拖动时反复注册 AppBar。
-/// 手柄：方向=移动光标，A=切换/循环，B=返回设置主页（由 MainWindow 统一处理）。
+/// 「系统」设置页（顶栏 + 底栏）：采用与常规设置一致的两列手柄磁贴网格。
+/// 所有改动即时落盘并调用 <see cref="StatusBarHost.ApplyAsync"/> / <see cref="DockHost.ApplyAsync"/>。
+/// 手柄：方向=二维网格移动光标，A=切换/循环/录制，B=返回设置主页。
 /// </summary>
 public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
 {
     private readonly List<Button> _rows = [];
     private readonly List<Action> _activate = [];
-    /// <summary>与 <see cref="_rows"/> 平行的栏归属，光标上下/左右移动按它判断。</summary>
-    private readonly List<SettingsRowSection> _rowSections = [];
+    private readonly List<Button> _topTiles = [];
+    private readonly List<Button> _topControlTiles = [];
+    private readonly List<Button> _dockTiles = [];
 
     private readonly DispatcherTimer _applyDebounce = new() { Interval = TimeSpan.FromMilliseconds(250) };
 
@@ -28,45 +28,34 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
     private Button? _clearDockKey;
     private TextBlock? _comboText;
     private Button? _comboButton;
-    /// <summary>录制阶段：0=空闲，1=5 秒录制窗口（窗口内按下的键会记录）</summary>
+    /// <summary>录制阶段：0=空闲，1=5 秒录制窗口</summary>
     private int _comboPhase;
     private int _comboSecondsLeft;
     private int _liveKeyMods;
     private long _captureStartedAtMs;
     private string _captureModPreview = "";
     private DispatcherTimer? _comboTimer;
-    private StackPanel? _topControlsPanel;
-    private readonly List<ToggleSwitch> _topControlRows = [];
-    /// <summary>Rows 里按顺序排布的设置行及其所属栏（宽窗口左顶栏 / 右底栏）。</summary>
-    private readonly List<(FrameworkElement Element, SettingsRowSection Section)> _layoutItems = [];
-    /// <summary>当前是不是左右两栏（null = 还没排过）；模式不变时不搬动控件。</summary>
-    private bool? _twoPane;
-    /// <summary>AddRow 时该行归到哪一栏，由 AddSection 切换。</summary>
-    private SettingsRowSection _section = SettingsRowSection.Wide;
     private bool _topControlsExpanded;
     private TextBlock? _topControlsLabel;
     private FontIcon? _topControlsChevron;
 
-    private static readonly SolidColorBrush FocusBrush = LauncherPageTheme.Accent;
+    private static SolidColorBrush FocusBrush => LauncherPageTheme.Accent;
+    private static SolidColorBrush IdleBrush => LauncherPageTheme.Border;
     private SelectionGlow? _glow;
-    private static readonly SolidColorBrush IdleBrush =
-        new(Microsoft.UI.Colors.Transparent);
 
-    private static readonly string[] BackdropNames = ["跟随系统（亚克力）", "半透明", "纯色", "渐变"];
+    private const double TwoColumnMinWidth = 400;
 
     public StatusBarSettingsPage()
     {
         InitializeComponent();
         IsTabStop = true;
-        // 设置项行用手绘白框当光标：子控件拿到焦点时不再画系统焦点框
         FocusRing.Attach(this);
         PreviewKeyDown += OnCapturePreviewKeyDown;
         PreviewKeyUp += OnCapturePreviewKeyUp;
         if (Content is Panel root) _glow = SelectionGlow.Attach(root, themeBrush: LauncherPageTheme.Accent);
+
         Build();
-        // 设置行会随窗口宽度在两列 / 一列之间重排（居中、开始菜单模式下窗口很宽）
-        ContentScroll.SizeChanged += (_, _) => LayoutRows();
-        Loaded += (_, _) => LayoutRows();
+        ContentScroll.SizeChanged += (_, _) => LayoutGrids();
 
         _applyDebounce.Tick += (_, _) =>
         {
@@ -74,13 +63,13 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
             ApplyNow();
         };
 
-        // 样张日期用当天，避免看起来像过期截图
         var now = DateTime.Now;
         PreviewDate.Text = $"周{"日一二三四五六"[(int)now.DayOfWeek]} {now:M/dd}";
 
         Loaded += (_, _) =>
         {
             _ready = true;
+            LayoutGrids();
             UpdatePreview();
             UpdateStatus();
             UpdateCursor();
@@ -97,8 +86,9 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
     {
         var s = SettingsService.Current;
 
+        // 总开关通栏主控卡
         ToggleSwitch? master = null;
-        master = AddToggle("启用系统", "打开后隐藏任务栏，顶栏跟随任务栏所在的上/下边缘", "\uE950",
+        master = AddWideToggle("启用系统", "打开后隐藏任务栏，顶栏跟随任务栏所在的上/下边缘", "\uE950",
             s.SystemEnabled, v =>
             {
                 if (v && !TaskbarEdgeService.CanUse(out var message))
@@ -112,55 +102,43 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
                     x.SystemEnabled = v;
                     x.DockTaskbarMode = 0;
                 });
-                // 关闭「启用系统」后，下面所有设置项一起变灰且不可操作
                 if (!v) FinishComboCapture();
                 App.Main?.SyncKeyboardHook();
                 UpdateMasterGate(v);
                 if (SettingsService.Current.StartMenuMode) App.Main?.ApplySidebarLayout();
-            }, fullWidth: true);   // 总开关独占整行
+            });
 
         var currentTop = !TaskbarEdgeService.TryGet(out var edge, out _) || edge == TaskbarEdge.Top;
 
-        AddSection("顶栏设置", "TOP BAR", SettingsRowSection.Top);
-
-        AddCycle("顶栏位置", "上 / 下；切换会同步 Windows 任务栏位置", "\uE8A9",
-            new[] { "上", "下" }, currentTop ? 0 : 1,
+        // ═══ 顶栏设置（2×3 磁贴） ═══
+        AddCycleTile(_topTiles, "顶栏位置", "同步 Windows 任务栏位置", "\uE8A9",
+            ["上", "下"], currentTop ? 0 : 1,
             v => _ = SetTaskbarDirectionAsync(v == 0));
 
-        AddCycle("顶栏大小", "大尺寸会同步使用 Windows 大任务栏高度", "\uE740",
-            new[] { "小", "大" }, s.StatusBarLarge ? 1 : 0,
+        AddCycleTile(_topTiles, "顶栏大小", "大尺寸同步大任务栏高度", "\uE740",
+            ["小", "大"], s.StatusBarLarge ? 1 : 0,
             v => SettingsService.Update(x => x.StatusBarLarge = v == 1));
-        AddCycle("顶栏主题", "深色/浅色/纯色/渐变/高透；始终保持左右渐变透明", "\uE793",
+
+        AddCycleTile(_topTiles, "顶栏主题", "深浅玻璃 / 纯色 / 渐变 / 高透", "\uE793",
             DockThemes.Names, Math.Clamp(s.StatusBarTheme, 0, DockThemes.All.Length - 1),
             v => SettingsService.Update(x => x.StatusBarTheme = v));
-        AddToggle("跟随窗口边缘染色", "前台应用最大化时取色，取不到时使用原底色", "\uE790",
+
+        AddToggleTile(_topTiles, "窗口边缘染色", "前台应用最大化时自动取色", "\uE790",
             s.StatusBarFollowWindowColor, v => SettingsService.Update(x => x.StatusBarFollowWindowColor = v));
 
-        AddToggle("控制中心", "打开用本程序控制中心；关闭改用 Windows 自带控制中心（Win+A）", "\uE713",
+        AddToggleTile(_topTiles, "控制中心", "关闭则改用 Windows 自带", "\uE713",
             s.StatusBarCustomControlCenter, v => SettingsService.Update(x => x.StatusBarCustomControlCenter = v));
 
         BuildTopControlsGroup(s);
 
-        AddSection("底栏设置", "DOCK", SettingsRowSection.Dock);
-
-        AddComboCapture();
-
-        AddCycle("底栏主题", "深浅玻璃 / 纯色 / 渐变 / 高透", "\uE771",
+        // ═══ 底栏设置（2×3 磁贴） ═══
+        AddCycleTile(_dockTiles, "底栏主题", "深浅玻璃 / 纯色 / 渐变 / 高透", "\uE771",
             DockThemes.Names, Math.Clamp(s.DockTheme, 0, DockThemes.All.Length - 1),
             v => SettingsService.Update(x => x.DockTheme = v));
 
-        AddToggle("悬停放大", "鼠标经过时图标弹簧放大", "\uE8A3",
-            s.DockMagnify, v => SettingsService.Update(x => x.DockMagnify = v));
-
-        AddToggle("按压反馈", "按下图标时轻微缩小", "\uE7FC",
-            s.DockPressFeedback, v => SettingsService.Update(x => x.DockPressFeedback = v));
-
-        AddToggle("自动隐藏", "鼠标离开后收起，留一条边缘触发带", "\uE8AB",
-            s.DockAutoHide, v => SettingsService.Update(x => x.DockAutoHide = v));
-
-        AddCycle("图标大小", "条高随图标自动缩放", "\uE740",
-            new[] { "小", "中", "大" },
-            Array.IndexOf(new[] { AppSettings.DockIconSmall, AppSettings.DockIconMedium, AppSettings.DockIconLarge },
+        AddCycleTile(_dockTiles, "图标大小", "底栏高度随图标自动缩放", "\uE740",
+            ["小", "中", "大"],
+            Array.IndexOf([AppSettings.DockIconSmall, AppSettings.DockIconMedium, AppSettings.DockIconLarge],
                 AppSettings.DockIconPreset(s.DockIconSize)),
             v => SettingsService.Update(x => x.DockIconSize = v switch
             {
@@ -169,19 +147,31 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
                 _ => AppSettings.DockIconLarge
             }));
 
+        AddToggleTile(_dockTiles, "悬停放大", "鼠标经过时图标弹簧放大", "\uE8A3",
+            s.DockMagnify, v => SettingsService.Update(x => x.DockMagnify = v));
+
+        AddToggleTile(_dockTiles, "按压反馈", "按下图标时轻微缩小反馈", "\uE7FC",
+            s.DockPressFeedback, v => SettingsService.Update(x => x.DockPressFeedback = v));
+
+        AddToggleTile(_dockTiles, "自动隐藏", "鼠标离开后收起至边缘触发带", "\uE8AB",
+            s.DockAutoHide, v => SettingsService.Update(x => x.DockAutoHide = v));
+
+        AddComboTile(_dockTiles);
+
         UpdateMasterGate(s.SystemEnabled);
     }
 
-    /// <summary>
-    /// 总开关关闭时，把「启用系统」以下的全部设置行置灰并禁用；
-    /// 重新打开时恢复。行内控件随 Button.IsEnabled 一起失效，无需逐个处理。
-    /// </summary>
     private void UpdateMasterGate(bool enabled)
     {
         for (var i = 1; i < _rows.Count; i++)
         {
             _rows[i].IsEnabled = enabled;
             _rows[i].Opacity = enabled ? 1 : 0.45;
+        }
+        if (!enabled && _index > 0)
+        {
+            _index = 0;
+            UpdateCursor();
         }
     }
 
@@ -197,21 +187,23 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         _topControlsLabel = new TextBlock
         {
             Text = "展开",
-            FontSize = 12.5,
+            FontSize = 11.5,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Accent,
             VerticalAlignment = VerticalAlignment.Center
         };
         _topControlsChevron = new FontIcon
         {
             Glyph = "\uE70D",
-            FontSize = 10,
-            Opacity = 0.55,
+            FontSize = 9.5,
+            Foreground = LauncherPageTheme.Accent,
+            Opacity = 0.8,
             VerticalAlignment = VerticalAlignment.Center
         };
         var pillContent = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 8,
+            Spacing = 5,
             VerticalAlignment = VerticalAlignment.Center
         };
         pillContent.Children.Add(_topControlsLabel);
@@ -223,114 +215,108 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
             BorderBrush = LauncherPageTheme.AccentBorder,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(10, 4, 8, 4),
+            Padding = new Thickness(9, 3, 7, 3),
             VerticalAlignment = VerticalAlignment.Center,
             Child = pillContent
         };
 
-        AddRow("顶栏控件", "时间 / 电量 / 网络 / 输入法 / 通知 / 专注 / 托盘 / 控制中心 / 资源", "\uE71D",
-            pill, ToggleTopControls);
+        AddTile(_topTiles, "顶栏控件", "自定义时间 / 电量 / 网络等 9 项", "\uE71D", pill, ToggleTopControls);
 
-        _topControlsPanel = new StackPanel { Spacing = 12, Visibility = Visibility.Collapsed };
-        AppendToRows(_topControlsPanel, _section);
-
-        _topControlRows.Add(AddToggle("时间日期", "左侧显示当前时间与日期", "\uE787",
-            s.StatusBarShowClock, v => SettingsService.Update(x => x.StatusBarShowClock = v), _topControlsPanel));
-        _topControlRows.Add(AddToggle("电量", "电池百分比与充电闪电；台式机自动隐藏", "\uE850",
-            s.StatusBarShowBattery, v => SettingsService.Update(x => x.StatusBarShowBattery = v), _topControlsPanel));
-        _topControlRows.Add(AddToggle("网络", "Wi-Fi / 有线 / 离线状态", "\uE701",
-            s.StatusBarShowNetwork, v => SettingsService.Update(x => x.StatusBarShowNetwork = v), _topControlsPanel));
-        _topControlRows.Add(AddToggle("输入法", "显示中/EN；读取不到时隐藏", "\uE765",
-            s.StatusBarShowIme, v => SettingsService.Update(x => x.StatusBarShowIme = v), _topControlsPanel));
-        _topControlRows.Add(AddToggle("通知", "有新通知的应用数，点击打开通知中心", "\uEA8F",
-            s.StatusBarShowNotifications, v => SettingsService.Update(x => x.StatusBarShowNotifications = v), _topControlsPanel));
-        _topControlRows.Add(AddToggle("专注模式", "开启后通知段变免打扰（只影响本程序，不改系统勿扰）", "\uE7ED",
-            s.StatusBarFocusMode, v => SettingsService.Update(x => x.StatusBarFocusMode = v), _topControlsPanel));
-        _topControlRows.Add(AddToggle("托盘图标", "在顶栏显示托盘图标，点击展开或收起 Windows 系统托盘", "\uE8B7",
-            s.StatusBarShowTray, v => SettingsService.Update(x => x.StatusBarShowTray = v), _topControlsPanel));
-        _topControlRows.Add(AddToggle("控制中心入口", "Wi-Fi / 蓝牙 / 夜间模式 / 静音 / 音量 / 亮度", "\uE890",
-            s.StatusBarShowControlCenter, v => SettingsService.Update(x => x.StatusBarShowControlCenter = v), _topControlsPanel));
-        _topControlRows.Add(AddToggle("资源监视", "CPU / 内存，2 秒刷新；点击打开任务管理器", "\uE9D9",
-            s.StatusBarShowResources, v => SettingsService.Update(x => x.StatusBarShowResources = v), _topControlsPanel));
+        // 9 个顶栏子控件：展开后以紧凑 2 列开关磁贴展示
+        AddToggleTile(_topControlTiles, "时间日期", "左侧显示当前时间与日期", "\uE787",
+            s.StatusBarShowClock, v => SettingsService.Update(x => x.StatusBarShowClock = v), compact: true);
+        AddToggleTile(_topControlTiles, "电量", "百分比与充电标识；台式机隐藏", "\uE850",
+            s.StatusBarShowBattery, v => SettingsService.Update(x => x.StatusBarShowBattery = v), compact: true);
+        AddToggleTile(_topControlTiles, "网络", "Wi-Fi / 有线 / 离线状态", "\uE701",
+            s.StatusBarShowNetwork, v => SettingsService.Update(x => x.StatusBarShowNetwork = v), compact: true);
+        AddToggleTile(_topControlTiles, "输入法", "显示中/EN；读取不到时隐藏", "\uE765",
+            s.StatusBarShowIme, v => SettingsService.Update(x => x.StatusBarShowIme = v), compact: true);
+        AddToggleTile(_topControlTiles, "通知", "显示新通知数，点击打开通知中心", "\uEA8F",
+            s.StatusBarShowNotifications, v => SettingsService.Update(x => x.StatusBarShowNotifications = v), compact: true);
+        AddToggleTile(_topControlTiles, "专注模式", "开启后通知段静音免打扰", "\uE7ED",
+            s.StatusBarFocusMode, v => SettingsService.Update(x => x.StatusBarFocusMode = v), compact: true);
+        AddToggleTile(_topControlTiles, "托盘图标", "点击展开或收起系统托盘", "\uE8B7",
+            s.StatusBarShowTray, v => SettingsService.Update(x => x.StatusBarShowTray = v), compact: true);
+        AddToggleTile(_topControlTiles, "控制中心入口", "Wi-Fi / 蓝牙 / 音量 / 亮度", "\uE890",
+            s.StatusBarShowControlCenter, v => SettingsService.Update(x => x.StatusBarShowControlCenter = v), compact: true);
+        AddToggleTile(_topControlTiles, "资源监视", "CPU / 内存，点击开任务管理器", "\uE9D9",
+            s.StatusBarShowResources, v => SettingsService.Update(x => x.StatusBarShowResources = v), compact: true);
     }
 
     private void ToggleTopControls()
     {
         _topControlsExpanded = !_topControlsExpanded;
-        if (_topControlsPanel is not null)
-            _topControlsPanel.Visibility = _topControlsExpanded ? Visibility.Visible : Visibility.Collapsed;
+        TopControlsContainer.Visibility = _topControlsExpanded ? Visibility.Visible : Visibility.Collapsed;
         if (_topControlsLabel is not null) _topControlsLabel.Text = _topControlsExpanded ? "收起" : "展开";
         if (_topControlsChevron is not null)
             _topControlsChevron.Glyph = _topControlsExpanded ? "\uE70E" : "\uE70D";
+        if (_ready)
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_ready) UpdateCursor();
+            });
+        }
     }
 
-    private void AddSection(string title, string subtitle, SettingsRowSection section)
-    {
-        _section = section;
-        var panel = new StackPanel { Spacing = 1, Margin = new Thickness(2, 14, 2, 0) };
-        panel.Children.Add(new TextBlock
-        {
-            Text = title,
-            FontSize = 20,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
-        });
-        panel.Children.Add(new TextBlock
-        {
-            Text = subtitle,
-            FontSize = 10.5,
-            Opacity = 0.5,
-            CharacterSpacing = 140
-        });
-        AppendToRows(panel, section);
-    }
-
-    private void AddComboCapture()
+    private void AddComboTile(List<Button> bucket)
     {
         _comboText = new TextBlock
         {
-            MaxWidth = 135,
+            FontSize = 11.5,
+            Foreground = LauncherPageTheme.MutedInk,
             TextWrapping = TextWrapping.Wrap,
-            FontSize = 12.5,
-            Opacity = 0.75,
-            VerticalAlignment = VerticalAlignment.Center
+            MaxLines = 2,
+            TextTrimming = TextTrimming.CharacterEllipsis
         };
+
         _comboButton = new Button
         {
             Content = "录制",
             FontSize = 11.5,
-            MinHeight = 30,
-            Padding = new Thickness(12, 4, 12, 4),
-            CornerRadius = new CornerRadius(8),
-            Background = LauncherPageTheme.Surface,
-            BorderThickness = new Thickness(0),
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            MinHeight = 26,
+            Padding = new Thickness(9, 2, 9, 2),
+            CornerRadius = new CornerRadius(7),
+            Background = LauncherPageTheme.AccentTint,
+            BorderBrush = LauncherPageTheme.AccentBorder,
+            BorderThickness = new Thickness(1),
+            Foreground = LauncherPageTheme.Accent,
             VerticalAlignment = VerticalAlignment.Center,
-            // 行内按钮不参与焦点：本页用手绘光标 + A 激活"当前行"，
-            // 按钮一旦拿到焦点，A/Enter 会把它当成默认按钮直接点下去（在页面任何位置都会触发录制）。
             IsTabStop = false,
             AllowFocusOnInteraction = false
         };
         _comboButton.Click += (_, _) => StartComboCapture();
 
-        var panel = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 10,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        panel.Children.Add(_comboText);
-        panel.Children.Add(_comboButton);
         _clearDockKey = new Button
         {
-            Content = "×", Padding = new Thickness(6, 2, 6, 2), IsTabStop = false, AllowFocusOnInteraction = false
+            Content = "×",
+            FontSize = 11,
+            MinHeight = 26,
+            MinWidth = 24,
+            Padding = new Thickness(5, 1, 5, 1),
+            CornerRadius = new CornerRadius(7),
+            Background = LauncherPageTheme.Surface,
+            BorderBrush = LauncherPageTheme.Border,
+            BorderThickness = new Thickness(1),
+            IsTabStop = false,
+            AllowFocusOnInteraction = false
         };
         ToolTipService.SetToolTip(_clearDockKey, "清除底栏键盘快捷键");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_clearDockKey, "清除底栏键盘快捷键");
         _clearDockKey.Click += (_, _) => SaveDockKey(default);
-        panel.Children.Add(_clearDockKey);
-        RefreshDockShortcut();
 
-        AddRow("呼出组合键", "手柄长按 1 秒，键盘即按即用。启动器显示时切换底栏与页面焦点。", "\uE7A7",
-            panel, StartComboCapture);
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 5,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        actions.Children.Add(_comboButton);
+        actions.Children.Add(_clearDockKey);
+
+        AddTile(bucket, "呼出组合键", null, "\uE7A7", actions, StartComboCapture, customSubtitle: _comboText);
+        RefreshDockShortcut();
     }
 
     private void RefreshDockShortcut()
@@ -339,7 +325,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         var key = settings.DockShortcut;
         if (_comboText != null)
             _comboText.Text = FormatCombo(settings.DockSummonCombo)
-                + (key.Key == 0 ? "" : "\n" + KeySendService.Describe(key.Key, key.Mods));
+                + (key.Key == 0 ? " · 长按 1 秒" : " / " + KeySendService.Describe(key.Key, key.Mods));
         if (_clearDockKey != null)
             _clearDockKey.Visibility = key.Key == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -370,7 +356,6 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         _liveKeyMods = 0;
         _captureModPreview = "";
         _captureStartedAtMs = Environment.TickCount64;
-        // 诊断：记录是"光标在这一行按 A"还是别处误触发（行内按钮已不参与焦点）
         DebugLog.Write($"[系统] 开始录制呼出组合键 cursor={_index}");
         if (_clearDockKey != null) _clearDockKey.Visibility = Visibility.Collapsed;
         App.Main?.KeyboardHook.BeginCapture(
@@ -464,11 +449,11 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         if (_comboText is null) return;
         if (!string.IsNullOrEmpty(_captureModPreview))
         {
-            _comboText.Text = $"{_captureModPreview} · {_comboSecondsLeft} 秒\nEsc 取消";
+            _comboText.Text = $"{_captureModPreview} · {_comboSecondsLeft} 秒（Esc 取消）";
             return;
         }
         _comboText.Text = _capturedCombo == GamepadButtons.None
-            ? $"手柄或键盘 · {_comboSecondsLeft} 秒\nEsc 取消"
+            ? $"按手柄或键盘 · {_comboSecondsLeft} 秒（Esc 取消）"
             : $"{FormatCombo(_capturedCombo)}（剩 {_comboSecondsLeft} 秒）";
     }
 
@@ -482,7 +467,6 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
             return;
         }
 
-        // 只有实际录到手柄键才保存，取消和超时均保留原绑定。
         var captured = _capturedCombo;
         FinishComboCapture();
         if (captured == GamepadButtons.None) return;
@@ -515,26 +499,6 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         RefreshDockShortcut();
     }
 
-    private void AddLink(string title, string subtitle, string glyph, Type page)
-    {
-        var button = new Button
-        {
-            Content = "修改",
-            FontSize = 11.5,
-            MinHeight = 30,
-            Padding = new Thickness(12, 4, 12, 4),
-            CornerRadius = new CornerRadius(8),
-            Background = LauncherPageTheme.Surface,
-            BorderThickness = new Thickness(0),
-            VerticalAlignment = VerticalAlignment.Center,
-            // 同上：行内按钮不抢焦点，A 只激活手柄光标所在的那一行
-            IsTabStop = false,
-            AllowFocusOnInteraction = false
-        };
-        button.Click += (_, _) => App.Main?.NavigateSettings(page);
-        AddRow(title, subtitle, glyph, button, () => App.Main?.NavigateSettings(page));
-    }
-
     private static string FormatCombo(GamepadButtons combo)
     {
         if (combo == GamepadButtons.None) return "未设置";
@@ -554,51 +518,8 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         return names.Count == 0 ? combo.ToString() : string.Join("+", names);
     }
 
-    private void AddLiveSlider(string title, string subtitle, string glyph,
-        int min, int max, int initial, Action<int> apply)
-    {
-        var value = new TextBlock
-        {
-            Text = Math.Clamp(initial, min, max).ToString(),
-            FontSize = 12.5,
-            Opacity = 0.75,
-            MinWidth = 24,
-            TextAlignment = TextAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        var slider = new Slider
-        {
-            Minimum = min,
-            Maximum = max,
-            Value = Math.Clamp(initial, min, max),
-            StepFrequency = 1,
-            IsThumbToolTipEnabled = false,
-            Width = 150,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        var panel = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        panel.Children.Add(slider);
-        panel.Children.Add(value);
-
-        slider.ValueChanged += (_, e) =>
-        {
-            var v = (int)e.NewValue;
-            value.Text = v.ToString();
-            if (!_ready) return;
-            apply(v);
-            ApplyNow();
-        };
-
-        AddRow(title, subtitle, glyph, panel, () => { });
-    }
-
-    private ToggleSwitch AddToggle(string title, string subtitle, string glyph, bool initial,
-        Action<bool> apply, Panel? container = null, bool fullWidth = false)
+    /// <summary>通栏主控开关卡片（启用系统）</summary>
+    private ToggleSwitch AddWideToggle(string title, string subtitle, string glyph, bool initial, Action<bool> apply)
     {
         var toggle = new ToggleSwitch
         {
@@ -611,39 +532,135 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
             IsTabStop = false,
             VerticalAlignment = VerticalAlignment.Center
         };
+        var iconGlyph = new FontIcon
+        {
+            Glyph = glyph,
+            FontFamily = new FontFamily("Segoe MDL2 Assets"),
+            FontSize = 15
+        };
+        var iconPlate = new Border
+        {
+            Width = 32,
+            Height = 32,
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = iconGlyph
+        };
+        var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 14.5,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Ink
+        });
+        text.Children.Add(new TextBlock
+        {
+            Text = subtitle,
+            FontSize = 11.5,
+            Foreground = LauncherPageTheme.MutedInk,
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        var grid = new Grid { ColumnSpacing = 12 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.Children.Add(iconPlate);
+        Grid.SetColumn(text, 1);
+        grid.Children.Add(text);
+        Grid.SetColumn(toggle, 2);
+        grid.Children.Add(toggle);
+
+        var row = new Button
+        {
+            Style = (Style)Resources["WideRowStyle"],
+            BorderBrush = IdleBrush,
+            Content = grid
+        };
+        row.Click += OnRowClicked;
+        _rows.Add(row);
+        _activate.Add(() => toggle.IsOn = !toggle.IsOn);
+        MasterHost.Children.Add(row);
+
+        void Sync()
+        {
+            var on = toggle.IsOn;
+            iconPlate.Background = on ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface;
+            iconPlate.BorderBrush = on ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border;
+            iconGlyph.Foreground = on ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
+        }
+        Sync();
         toggle.Toggled += (_, _) =>
         {
+            Sync();
             apply(toggle.IsOn);
             ApplyNow();
         };
-
-        AddRow(title, subtitle, glyph, toggle, () => toggle.IsOn = !toggle.IsOn, container, fullWidth);
         return toggle;
     }
 
-    private void AddCycle(string title, string subtitle, string glyph, string[] labels,
+    /// <summary>两列开关磁贴（与常规页开关磁贴同款版式）</summary>
+    private ToggleSwitch AddToggleTile(List<Button> bucket, string title, string subtitle, string glyph, bool initial,
+        Action<bool> apply, bool compact = false)
+    {
+        var toggle = new ToggleSwitch
+        {
+            IsOn = initial,
+            Style = (Style)Resources["CleanToggleStyle"],
+            OnContent = "",
+            OffContent = "",
+            MinWidth = 0,
+            IsHitTestVisible = false,
+            IsTabStop = false,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var (_, iconPlate, iconGlyph) = AddTile(bucket, title, subtitle, glyph, toggle, () => toggle.IsOn = !toggle.IsOn, compact: compact);
+        void Sync()
+        {
+            var on = toggle.IsOn;
+            iconPlate.Background = on ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface;
+            iconPlate.BorderBrush = on ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border;
+            iconGlyph.Foreground = on ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
+        }
+        Sync();
+        toggle.Toggled += (_, _) =>
+        {
+            Sync();
+            apply(toggle.IsOn);
+            ApplyNow();
+        };
+        return toggle;
+    }
+
+    /// <summary>两列循环选项磁贴（顶栏位置/大小/主题、底栏主题/图标大小）</summary>
+    private void AddCycleTile(List<Button> bucket, string title, string subtitle, string glyph, string[] labels,
         int initial, Action<int> apply)
     {
         var index = Math.Clamp(initial, 0, labels.Length - 1);
         var value = new TextBlock
         {
             Text = labels[index],
-            FontSize = 12.5,
+            FontSize = 11.5,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Accent,
             VerticalAlignment = VerticalAlignment.Center
         };
         var content = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 8,
+            Spacing = 5,
             VerticalAlignment = VerticalAlignment.Center
         };
         content.Children.Add(value);
         content.Children.Add(new FontIcon
         {
             Glyph = "\uE76C",
-            FontSize = 10,
-            Opacity = 0.55,
+            FontSize = 9.5,
+            Foreground = LauncherPageTheme.Accent,
+            Opacity = 0.75,
             VerticalAlignment = VerticalAlignment.Center
         });
 
@@ -653,12 +670,12 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
             BorderBrush = LauncherPageTheme.AccentBorder,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(10, 4, 8, 4),
+            Padding = new Thickness(9, 3, 7, 3),
             VerticalAlignment = VerticalAlignment.Center,
             Child = content
         };
 
-        AddRow(title, subtitle, glyph, pill, () =>
+        AddTile(bucket, title, subtitle, glyph, pill, () =>
         {
             index = (index + 1) % labels.Length;
             value.Text = labels[index];
@@ -667,131 +684,129 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         });
     }
 
-    private void AddSlider(string title, string subtitle, string glyph,
-        int min, int max, int initial, Action<int> apply)
+    /// <summary>构建与常规页一致的磁贴卡片：上行「圆角图标徽章 + 右侧控件」，下行「标题 + 简述」</summary>
+    private (Button Tile, Border IconPlate, FontIcon IconGlyph) AddTile(
+        List<Button> bucket, string title, string? subtitle, string glyph,
+        FrameworkElement rightControl, Action activate, bool compact = false, TextBlock? customSubtitle = null)
     {
-        // 数值已固定：只展示当前值，不提供可拖动的滑杆
-        var value = new TextBlock
+        var iconGlyph = new FontIcon
         {
-            Text = Math.Clamp(initial, min, max).ToString(),
-            FontSize = 12.5,
-            Opacity = 0.75,
-            MinWidth = 24,
-            TextAlignment = TextAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center
+            Glyph = glyph,
+            FontFamily = new FontFamily("Segoe MDL2 Assets"),
+            FontSize = compact ? 13.5 : 14.5,
+            Foreground = LauncherPageTheme.Accent
         };
-        AddRow(title, subtitle, glyph, value, () => { });
-    }
+        var iconPlate = new Border
+        {
+            Width = compact ? 28 : 30,
+            Height = compact ? 28 : 30,
+            CornerRadius = new CornerRadius(8),
+            Background = LauncherPageTheme.AccentTint,
+            BorderThickness = new Thickness(1),
+            BorderBrush = LauncherPageTheme.AccentBorder,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = iconGlyph
+        };
 
-    private Button AddRow(string title, string subtitle, string glyph, FrameworkElement control,
-        Action activate, Panel? container = null, bool fullWidth = false)
-    {
-        var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        var topBar = new Grid();
+        topBar.Children.Add(iconPlate);
+        rightControl.HorizontalAlignment = HorizontalAlignment.Right;
+        rightControl.VerticalAlignment = VerticalAlignment.Center;
+        topBar.Children.Add(rightControl);
+
+        var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Bottom };
         text.Children.Add(new TextBlock
         {
             Text = title,
-            FontSize = 15,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+            FontSize = compact ? 13.5 : 14,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Ink,
+            TextTrimming = TextTrimming.CharacterEllipsis
         });
-        if (!string.IsNullOrEmpty(subtitle))
+        if (customSubtitle is not null)
+        {
+            text.Children.Add(customSubtitle);
+        }
+        else if (!string.IsNullOrEmpty(subtitle))
+        {
             text.Children.Add(new TextBlock
             {
                 Text = subtitle,
                 FontSize = 11.5,
-                Opacity = 0.55,
+                Foreground = LauncherPageTheme.MutedInk,
+                TextWrapping = TextWrapping.Wrap,
+                MaxLines = 2,
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
+        }
 
-        var accent = new Border
+        var body = new Grid { RowSpacing = compact ? 5 : 6 };
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        body.Children.Add(topBar);
+        Grid.SetRow(text, 1);
+        body.Children.Add(text);
+
+        var tile = new Button
         {
-            Width = 3,
-            Height = 40,
-            Background = LauncherPageTheme.AccentBorder,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-
-        var iconPlate = new Border
-        {
-            Width = 34,
-            Height = 34,
-            Background = LauncherPageTheme.AccentTint,
-            BorderThickness = new Thickness(1),
-            BorderBrush = LauncherPageTheme.AccentBorder,
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = new FontIcon { Glyph = glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 16 }
-        };
-
-        var grid = new Grid { ColumnSpacing = 12 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.Children.Add(accent);
-        Grid.SetColumn(iconPlate, 1);
-        grid.Children.Add(iconPlate);
-        Grid.SetColumn(text, 2);
-        grid.Children.Add(text);
-        control.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(control, 3);
-        grid.Children.Add(control);
-
-        var row = new Button
-        {
-            Style = (Style)Resources["SettingRowStyle"],
+            Style = (Style)Resources["TileCardStyle"],
+            MinHeight = compact ? 70 : 78,
             BorderBrush = IdleBrush,
-            Background = LauncherPageTheme.Card,
-            Content = grid
+            Content = body
         };
-        row.Click += OnRowClicked;
+        tile.Click += OnRowClicked;
 
-        _rows.Add(row);
+        _rows.Add(tile);
         _activate.Add(activate);
-        _rowSections.Add(container is null ? (fullWidth ? SettingsRowSection.Wide : _section) : _section);
-        if (container is null) AppendToRows(row, fullWidth ? SettingsRowSection.Wide : _section);
-        else container.Children.Add(row);
-        return row;
+        bucket.Add(tile);
+        return (tile, iconPlate, iconGlyph);
     }
 
-    /// <summary>要把设置行排成两栏的最小可用宽度：再窄每栏的"图标 + 文字 + 控件"会被挤扁。</summary>
-    private const double TwoColumnMinWidth = 720;
-
-    /// <summary>把一行登记到对应栏；具体摆位由 <see cref="LayoutRows"/> 决定。</summary>
-    private void AppendToRows(FrameworkElement element, SettingsRowSection section)
+    private void LayoutGrids()
     {
-        _layoutItems.Add((element, section));
-        (section == SettingsRowSection.Wide ? RowsWide : RowsLeft).Children.Add(element);
-    }
-
-    /// <summary>
-    /// 宽窗口（居中 / 开始菜单模式）左右分栏：左栏顶栏设置、右栏底栏设置，「启用系统」横跨两栏；
-    /// 窄窗口（侧边栏）所有设置行按原顺序回成一列。
-    /// </summary>
-    private void LayoutRows()
-    {
-        if (RowsHost is null || ContentScroll is null || _layoutItems.Count == 0) return;
+        if (ContentScroll is null) return;
         var avail = ContentScroll.ViewportWidth;
         if (avail <= 0) return;
         var two = avail >= TwoColumnMinWidth;
-        if (_twoPane == two) return;   // 模式没变：不要无谓地搬动控件
-        _twoPane = two;
 
-        PaneGrid.ColumnDefinitions[1].Width = two ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        RowsWide.Children.Clear();
-        RowsLeft.Children.Clear();
-        RowsRight.Children.Clear();
-        foreach (var (element, section) in _layoutItems)
+        LayoutBucket(TopTileGrid, _topTiles, two);
+        LayoutBucket(TopControlsGrid, _topControlTiles, two);
+        LayoutBucket(DockTileGrid, _dockTiles, two);
+
+        if (_ready)
         {
-            // 单列：总开关 + 顶栏 + 底栏按登记顺序一列到底；两栏：顶栏留左，底栏进右
-            if (section == SettingsRowSection.Wide) RowsWide.Children.Add(element);
-            else if (!two || section != SettingsRowSection.Dock) RowsLeft.Children.Add(element);
-            else RowsRight.Children.Add(element);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_ready) UpdateCursor();
+            });
+        }
+    }
+
+    private static void LayoutBucket(Grid grid, List<Button> tiles, bool two)
+    {
+        grid.ColumnDefinitions[1].Width = two ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        grid.ColumnSpacing = two ? 9 : 0;
+        var rowCount = two ? (tiles.Count + 1) / 2 : tiles.Count;
+        while (grid.RowDefinitions.Count < rowCount)
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        while (grid.RowDefinitions.Count > rowCount)
+            grid.RowDefinitions.RemoveAt(grid.RowDefinitions.Count - 1);
+
+        for (var i = 0; i < tiles.Count; i++)
+        {
+            var tile = tiles[i];
+            if (!grid.Children.Contains(tile)) grid.Children.Add(tile);
+            var spanTwo = two && tiles.Count % 2 == 1 && i == tiles.Count - 1;
+            Grid.SetRow(tile, two ? i / 2 : i);
+            Grid.SetColumn(tile, two && !spanTwo ? i % 2 : 0);
+            Grid.SetColumnSpan(tile, spanTwo ? 2 : 1);
         }
     }
 
     private void OnRowClicked(object sender, RoutedEventArgs e)
     {
         if (sender is not Button row) return;
-        // 子按钮 Click 会冒泡到外层行，避免「修改」导航两次或「录制」立即启动又取消。
         for (var node = e.OriginalSource as DependencyObject; node is not null; node = VisualTreeHelper.GetParent(node))
         {
             if (node is not Button sourceButton) continue;
@@ -803,12 +818,6 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         _index = index;
         UpdateCursor();
         _activate[index]();
-    }
-
-    private void QueueApply()
-    {
-        _applyDebounce.Stop();
-        _applyDebounce.Start();
     }
 
     private async void ApplyNow()
@@ -831,7 +840,7 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
     private void UpdatePreview()
     {
         var s = SettingsService.Current;
-        PreviewBar.Height = s.StatusBarLarge ? 52 : 44;
+        PreviewBar.Height = s.StatusBarLarge ? 48 : 40;
 
         switch (Math.Clamp(s.StatusBarBackdropMode, 0, 3))
         {
@@ -937,7 +946,6 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
 
     private void UpdateCursor()
     {
-        // 光标是行描边：撤掉可能残留的系统焦点框，避免行内控件上多出一圈
         FocusRing.HideCurrent(XamlRoot);
         for (var i = 0; i < _rows.Count; i++)
             _rows[i].BorderBrush = i == _index ? FocusBrush : IdleBrush;
@@ -952,18 +960,98 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         else if (_index == _rows.Count - 1)
             ContentScroll.ChangeView(null, ContentScroll.ScrollableHeight, null, disableAnimation: true);
         else
-            SelectionGlow.ScrollIntoView(ContentScroll, row, topMargin: 48, bottomMargin: 48);
+            SelectionGlow.ScrollIntoView(ContentScroll, row, topMargin: 44, bottomMargin: 44);
+    }
+
+    // ═══ 二维空间手柄导航（与常规页完全一致） ═══
+    private readonly List<List<(int idx, double x, double y)>> _navRows = [];
+
+    private void BuildNavRows()
+    {
+        _navRows.Clear();
+        var pts = new List<(int idx, double x, double y)>();
+        for (var i = 0; i < _rows.Count; i++)
+        {
+            if (!IsRowVisible(_rows[i])) continue;
+            if (!TryCenter(_rows[i], out var x, out var y)) continue;
+            pts.Add((i, x, y));
+        }
+        pts.Sort((a, b) => a.y.CompareTo(b.y));
+
+        const double tol = 36;
+        for (var k = 0; k < pts.Count;)
+        {
+            var rowY = pts[k].y;
+            var row = new List<(int idx, double x, double y)>();
+            while (k < pts.Count && pts[k].y - rowY <= tol) row.Add(pts[k++]);
+            row.Sort((a, b) => a.x.CompareTo(b.x));
+            _navRows.Add(row);
+        }
+    }
+
+    private (int row, int col) LocateCurrent()
+    {
+        for (var r = 0; r < _navRows.Count; r++)
+            for (var c = 0; c < _navRows[r].Count; c++)
+                if (_navRows[r][c].idx == _index) return (r, c);
+        return (-1, -1);
+    }
+
+    private void MoveRow(int delta)
+    {
+        BuildNavRows();
+        var (ri, ci) = LocateCurrent();
+        if (ri < 0) return;
+        var target = ri + delta;
+        if (target < 0 || target >= _navRows.Count) return;
+        var row = _navRows[target];
+        var curX = _navRows[ri][ci].x;
+        var best = row[0];
+        var bd = Math.Abs(row[0].x - curX);
+        foreach (var p in row)
+        {
+            var d = Math.Abs(p.x - curX);
+            if (d < bd) { bd = d; best = p; }
+        }
+        _index = best.idx;
+        UpdateCursor();
+    }
+
+    private void MoveCol(int delta)
+    {
+        BuildNavRows();
+        var (ri, ci) = LocateCurrent();
+        if (ri < 0) return;
+        var row = _navRows[ri];
+        var nc = ci + delta;
+        if (nc < 0 || nc >= row.Count) return;
+        _index = row[nc].idx;
+        UpdateCursor();
+    }
+
+    private bool TryCenter(Control c, out double x, out double y)
+    {
+        x = y = 0;
+        if (c.ActualWidth <= 0 || c.ActualHeight <= 0) return false;
+        try
+        {
+            var r = c.TransformToVisual(ContentScroll)
+                     .TransformBounds(new Windows.Foundation.Rect(0, 0, c.ActualWidth, c.ActualHeight));
+            x = r.X + r.Width / 2;
+            y = r.Y + r.Height / 2;
+            return true;
+        }
+        catch { return false; }
     }
 
     public void HandleGamepad(GamepadButtons buttons)
     {
         if (!_ready || _rows.Count == 0 || _comboPhase != 0) return;
 
-        if (buttons.HasFlag(GamepadButtons.DPadUp)) Move(-1);
-        else if (buttons.HasFlag(GamepadButtons.DPadDown)) Move(1);
-        // 两栏时左右切栏（单列没有另一栏，直接忽略）
-        else if (buttons.HasFlag(GamepadButtons.DPadLeft)) MoveSideways(-1);
-        else if (buttons.HasFlag(GamepadButtons.DPadRight)) MoveSideways(1);
+        if (buttons.HasFlag(GamepadButtons.DPadUp)) MoveRow(-1);
+        else if (buttons.HasFlag(GamepadButtons.DPadDown)) MoveRow(1);
+        else if (buttons.HasFlag(GamepadButtons.DPadLeft)) MoveCol(-1);
+        else if (buttons.HasFlag(GamepadButtons.DPadRight)) MoveCol(1);
         else if (buttons.HasFlag(GamepadButtons.A))
         {
             if (_index < 0 || _index >= _rows.Count || !_rows[_index].IsEnabled) return;
@@ -971,81 +1059,11 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
         }
     }
 
-    /// <summary>
-    /// 上下移动：实际规则见 <see cref="SettingsRowNavigation.NextVertical"/>（纯逻辑，有单测）——
-    /// 单列沿整页走；两栏只在本栏内走，栏末停住、栏首再往上回到「启用系统」。
-    /// </summary>
-    private void Move(int delta)
-    {
-        if (_index < 0 || _index >= _rows.Count) return;
-        var visible = new bool[_rows.Count];
-        for (var i = 0; i < _rows.Count; i++) visible[i] = IsRowVisible(_rows[i]);
-        var target = SettingsRowNavigation.NextVertical(_rowSections, visible, _index, delta, _twoPane.GetValueOrDefault());
-        if (target < 0 || target == _index) return;
-        _index = target;
-        UpdateCursor();
-    }
-
-    /// <summary>
-    /// 左右：切到另一栏里纵向最接近的那一行（左栏只能往右、右栏只能往左，栏内到边就停）。
-    /// 单列时没有另一栏，直接忽略。用实际屏幕坐标判断，行内嵌套行（展开的顶栏控件）也适用。
-    /// </summary>
-    private void MoveSideways(int direction)
-    {
-        if (!_twoPane.GetValueOrDefault()) return;
-        if (_index < 0 || _index >= _rows.Count) return;
-        var section = _rowSections[_index];
-        SettingsRowSection targetSection;
-        if (direction > 0)
-        {
-            if (section == SettingsRowSection.Dock) return;   // 已在右栏
-            targetSection = SettingsRowSection.Dock;
-        }
-        else
-        {
-            if (section != SettingsRowSection.Dock) return;   // 已在左栏（或整行总开关）
-            targetSection = SettingsRowSection.Top;
-        }
-
-        var origin = CenterOf(_rows[_index]);
-        var best = -1;
-        var bestDistance = double.MaxValue;
-        for (var i = 0; i < _rows.Count; i++)
-        {
-            if (_rowSections[i] != targetSection || !IsRowVisible(_rows[i])) continue;
-            var distance = origin is null || CenterOf(_rows[i]) is not { } point
-                ? i   // 还没排版好：退化成"该栏第一行"
-                : Math.Abs(point.Y - origin.Value.Y);
-            if (distance >= bestDistance) continue;
-            bestDistance = distance;
-            best = i;
-        }
-        if (best < 0) return;
-        _index = best;
-        UpdateCursor();
-    }
-
-    /// <summary>控件中心在当前滚动容器里的位置；还没排版好时返回 null。</summary>
-    private Windows.Foundation.Point? CenterOf(FrameworkElement element)
-    {
-        if (element.ActualWidth <= 0 || element.ActualHeight <= 0) return null;
-        try
-        {
-            return element.TransformToVisual(ContentScroll).TransformPoint(
-                new Windows.Foundation.Point(element.ActualWidth / 2, element.ActualHeight / 2));
-        }
-        catch
-        {
-            return null;   // 控件还没挂进视觉树
-        }
-    }
-
     private bool IsRowVisible(Button row)
     {
-        if (!row.IsEnabled) return false;   // 总开关关闭后，下面的行不参与光标移动
+        if (!row.IsEnabled) return false;
         if (row.Visibility != Visibility.Visible) return false;
-        if (!_topControlsExpanded && _topControlsPanel is not null
-            && _topControlsPanel.Children.Contains(row)) return false;
+        if (!_topControlsExpanded && _topControlTiles.Contains(row)) return false;
         return true;
     }
 
@@ -1060,6 +1078,5 @@ public sealed partial class StatusBarSettingsPage : Page, ISettingsGamepad
 
     public void NotifyAllReleased()
     {
-        // 录制窗口只在 5 秒计时结束时收尾，这里不提前结束（避免按住 A 时被误判）
     }
 }

@@ -20,7 +20,7 @@ namespace GameLocker;
 /// </summary>
 public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
 {
-    private const double SummonTwoColMinWidth = 560;
+    private const double SummonTwoColMinWidth = 400;
     private const double DragStartThreshold = 7.0;
     private const string LockedCardPrompt = "群友专属，加群获取";
     private static readonly SolidColorBrush ClearBrush = new(Microsoft.UI.Colors.Transparent);
@@ -164,9 +164,8 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         _captureTimer.Tick += (_, _) => EndCapture("录制超时，原快捷键已保留。");
         MasterCard.SizeChanged += (_, args) =>
         {
-            // 按卡片自身宽度收起快捷按钮文字，保留标题和开关。
-            OpenButtonText.Text = args.NewSize.Width >= 330 ? "打开卡包" : "打开";
-            OpenButtonText.Visibility = args.NewSize.Width >= 290 ? Visibility.Visible : Visibility.Collapsed;
+            OpenButtonText.Text = "打开卡包";
+            OpenButtonText.Visibility = Visibility.Visible;
         };
         ContentScroll.SizeChanged += (_, _) => LayoutCards();
         PackFanCanvas.SizeChanged += (_, _) => LayoutPackFanCards();

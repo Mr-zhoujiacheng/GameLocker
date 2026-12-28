@@ -7,12 +7,12 @@
     xmlns:ctl="using:GameLocker.Controls">
 
     <Page.Resources>
-        <!-- 紧凑模块容器卡片 -->
+        <!-- 紧凑模块容器卡片：统一 12px 圆角 -->
         <Style x:Key="SectionCardStyle" TargetType="Border">
             <Setter Property="Background" Value="{StaticResource LauncherPageCard}"/>
             <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="BorderThickness" Value="1.5"/>
+            <Setter Property="CornerRadius" Value="12"/>
             <Setter Property="Padding" Value="10,8"/>
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
         </Style>
@@ -20,7 +20,7 @@
         <!-- 卡片内可点击设置行 -->
         <Style x:Key="InlineRowButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="CornerRadius" Value="9"/>
             <Setter Property="BorderThickness" Value="1.5"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="Padding" Value="6,4"/>
@@ -39,7 +39,7 @@
             <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
             <Setter Property="BorderBrush" Value="{StaticResource LauncherPageAccentBorder}"/>
             <Setter Property="BorderThickness" Value="1.5"/>
-            <Setter Property="CornerRadius" Value="7"/>
+            <Setter Property="CornerRadius" Value="8"/>
             <Setter Property="MinHeight" Value="32"/>
             <Setter Property="MinWidth" Value="0"/>
             <Setter Property="Padding" Value="11,4"/>
@@ -56,7 +56,7 @@
             <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
             <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
             <Setter Property="BorderThickness" Value="1.5"/>
-            <Setter Property="CornerRadius" Value="7"/>
+            <Setter Property="CornerRadius" Value="8"/>
             <Setter Property="MinHeight" Value="32"/>
             <Setter Property="MinWidth" Value="0"/>
             <Setter Property="Padding" Value="10,4"/>
@@ -231,19 +231,19 @@
             </Setter>
         </Style>
 
-        <!-- 开关本体：自绘胶囊 -->
+        <!-- 开关本体：对称胶囊（与常规页统一） -->
         <Style x:Key="CleanToggleStyle" TargetType="ToggleSwitch">
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ToggleSwitch">
-                        <Grid Width="44" Height="22" Background="Transparent">
-                            <Border Width="40" Height="20" CornerRadius="10" Background="{StaticResource LauncherPageSurface}"
+                        <Grid Width="44" Height="24" Background="Transparent">
+                            <Border Width="44" Height="24" CornerRadius="12" Background="{StaticResource LauncherPageSurface}"
                                     BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
                                     HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            <Border x:Name="Fill" Width="40" Height="20" CornerRadius="10" Background="{StaticResource LauncherPageAccent}"
+                            <Border x:Name="Fill" Width="44" Height="24" CornerRadius="12" Background="{StaticResource LauncherPageAccent}"
                                     Opacity="0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            <Ellipse x:Name="Knob" Width="14" Height="14" Fill="{StaticResource LauncherPageInk}"
-                                     HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,0,0">
+                            <Ellipse x:Name="Knob" Width="16" Height="16" Fill="{StaticResource LauncherPageInk}"
+                                     HorizontalAlignment="Left" VerticalAlignment="Center" Margin="4,0,0,0">
                                 <Ellipse.RenderTransform>
                                     <CompositeTransform/>
                                 </Ellipse.RenderTransform>
@@ -294,13 +294,27 @@
 
         <ctl:SettingsHeader x:Name="LibraryHeader" Grid.Row="0" Title="卡包" Subtitle="CARD PACK" Hints="DPAD:选择|A:切换|B:返回"/>
 
-        <ScrollViewer x:Name="ContentScroll" Grid.Row="1" Padding="20,4,20,12"
+        <ScrollViewer x:Name="ContentScroll" Grid.Row="1" Padding="18,4,18,18"
                       HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
                       VerticalScrollMode="Enabled" VerticalScrollBarVisibility="Hidden">
-            <StackPanel x:Name="ContentStack" Spacing="10" VerticalAlignment="Top">
+            <Grid HorizontalAlignment="Stretch">
+            <StackPanel x:Name="ContentStack" Spacing="10" MaxWidth="820" HorizontalAlignment="Stretch" VerticalAlignment="Top">
 
-                <!-- 两组设置使用相同的双列布局，各卡片独立绘制边框与背景。 -->
-                <Grid x:Name="MasterGrid" ColumnSpacing="10" RowSpacing="8">
+                <!-- ═══ 分组一：基础开关 ═══ -->
+                <Grid Margin="2,0,2,-2">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Border Width="3.5" Height="13" CornerRadius="2"
+                                Background="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                        <TextBlock Text="基础设置" FontSize="13" FontWeight="SemiBold"
+                                   Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <TextBlock Text="GENERAL" FontSize="10" CharacterSpacing="140"
+                               Foreground="{StaticResource LauncherPageMutedInk}" Opacity="0.72"
+                               HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+
+                <!-- 两组设置使用相同的双列磁贴布局（对齐常规页风格） -->
+                <Grid x:Name="MasterGrid" ColumnSpacing="9" RowSpacing="9">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="*"/>
@@ -310,74 +324,96 @@
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
-                    <Border x:Name="MasterCard" Grid.Row="0" Grid.Column="0" Style="{StaticResource SectionCardStyle}" Padding="8,7">
-                        <Grid ColumnSpacing="4">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <Button x:Name="EnabledRow" Style="{StaticResource InlineRowButtonStyle}" MinHeight="38"
+                    <!-- 游戏卡包磁贴 -->
+                    <Border x:Name="MasterCard" Grid.Row="0" Grid.Column="0" Style="{StaticResource SectionCardStyle}" Padding="10,9">
+                        <Grid RowSpacing="8">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Button x:Name="EnabledRow" Style="{StaticResource InlineRowButtonStyle}" Padding="2,2" MinHeight="0"
                                     Click="OnEnabledRowClick" AutomationProperties.Name="游戏卡包">
-                                <Grid ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Border Width="26" Height="26" CornerRadius="6" Background="{StaticResource LauncherPageAccentTint}"
-                                            BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
-                                        <FontIcon Glyph="&#xE8F1;" FontSize="13"/>
-                                    </Border>
-                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                                        <TextBlock Text="游戏卡包" FontSize="13.5" FontWeight="SemiBold"/>
-                                        <TextBlock x:Name="EnabledDesc" Text="管理游戏与快捷卡片" FontSize="11"
+                                <Grid RowSpacing="6">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
+                                    <Grid>
+                                        <Border Width="30" Height="30" CornerRadius="8" Background="{StaticResource LauncherPageAccentTint}"
+                                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}"
+                                                HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <FontIcon Glyph="&#xE8F1;" FontSize="14" Foreground="{StaticResource LauncherPageAccent}"/>
+                                        </Border>
+                                        <ToggleSwitch x:Name="EnabledToggle" Style="{StaticResource CleanToggleStyle}" Width="44" MinWidth="0"
+                                                      IsHitTestVisible="False" IsTabStop="False"
+                                                      HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                      OnContent="" OffContent="" Toggled="EnabledChanged"/>
+                                    </Grid>
+                                    <StackPanel Grid.Row="1" Spacing="2" VerticalAlignment="Bottom">
+                                        <TextBlock Text="游戏卡包" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
+                                        <TextBlock x:Name="EnabledDesc" Text="管理游戏与快捷卡片" FontSize="11.5"
                                                    Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="EnabledToggle" Grid.Column="2" Style="{StaticResource CleanToggleStyle}" Width="44" MinWidth="0"
-                                                  IsHitTestVisible="False" IsTabStop="False" VerticalAlignment="Center"
-                                                  OnContent="" OffContent="" Toggled="EnabledChanged"/>
                                 </Grid>
                             </Button>
-                            <Button x:Name="OpenButton" Grid.Column="1" Style="{StaticResource CompactAccentButtonStyle}"
-                                    Margin="0,0,4,0" Click="OpenLibraryClicked" AutomationProperties.Name="打开卡包"
+                            <Button x:Name="OpenButton" Grid.Row="1" Style="{StaticResource CompactAccentButtonStyle}"
+                                    HorizontalAlignment="Stretch" MinHeight="28" Padding="8,3"
+                                    Click="OpenLibraryClicked" AutomationProperties.Name="打开卡包"
                                     ToolTipService.ToolTip="打开卡包">
-                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                    <FontIcon Glyph="&#xE8A7;" FontSize="12.5"/>
-                                    <TextBlock x:Name="OpenButtonText" Text="打开卡包" VerticalAlignment="Center"/>
+                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE8A7;" FontSize="12"/>
+                                    <TextBlock x:Name="OpenButtonText" Text="打开卡包" FontSize="12" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Button>
                         </Grid>
                     </Border>
 
-                    <Border x:Name="PauseCard" Grid.Row="0" Grid.Column="1" Style="{StaticResource SectionCardStyle}" Padding="8,7">
-                        <Button x:Name="PauseRow" Style="{StaticResource InlineRowButtonStyle}" MinHeight="38"
+                    <!-- 游戏暂停磁贴 -->
+                    <Border x:Name="PauseCard" Grid.Row="0" Grid.Column="1" Style="{StaticResource SectionCardStyle}" Padding="10,9">
+                        <Button x:Name="PauseRow" Style="{StaticResource InlineRowButtonStyle}" Padding="2,2" MinHeight="0"
                                 Click="OnPauseRowClick" AutomationProperties.Name="游戏暂停"
                                 ToolTipService.ToolTip="单机游戏呼出时自动暂停；识别到联网或反作弊游戏时保持运行，仅聚焦到面板。">
-                            <Grid ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <Border Width="26" Height="26" CornerRadius="6" Background="{StaticResource LauncherPageAccentTint}"
-                                        BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
-                                    <FontIcon Glyph="&#xE769;" FontSize="13"/>
-                                </Border>
-                                <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                                    <TextBlock Text="游戏暂停" FontSize="13.5" FontWeight="SemiBold"/>
-                                    <TextBlock Text="呼出暂停，点按钮恢复" FontSize="11"
-                                               Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
+                            <Grid RowSpacing="6">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+                                <Grid>
+                                    <Border Width="30" Height="30" CornerRadius="8" Background="{StaticResource LauncherPageAccentTint}"
+                                            BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}"
+                                            HorizontalAlignment="Left" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE769;" FontSize="14" Foreground="{StaticResource LauncherPageAccent}"/>
+                                    </Border>
+                                    <ToggleSwitch x:Name="PauseToggle" Style="{StaticResource CleanToggleStyle}" Width="44" MinWidth="0"
+                                                  IsHitTestVisible="False" IsTabStop="False"
+                                                  HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                  OnContent="" OffContent=""/>
+                                </Grid>
+                                <StackPanel Grid.Row="1" Spacing="2" VerticalAlignment="Bottom">
+                                    <TextBlock Text="游戏暂停" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
+                                    <TextBlock Text="单机游戏呼出时自动暂停，点按钮恢复" FontSize="11.5"
+                                               Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap" MaxLines="2"/>
                                 </StackPanel>
-                                <ToggleSwitch x:Name="PauseToggle" Grid.Column="2" Style="{StaticResource CleanToggleStyle}" Width="44" MinWidth="0"
-                                              IsHitTestVisible="False" IsTabStop="False" VerticalAlignment="Center"
-                                              OnContent="" OffContent=""/>
                             </Grid>
                         </Button>
                     </Border>
                 </Grid>
 
-                <!-- 呼出与停靠 -->
-                <Grid x:Name="SummonGrid" ColumnSpacing="10" RowSpacing="8">
+                <!-- ═══ 分组二：呼出与停靠 ═══ -->
+                <Grid Margin="2,4,2,-2">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Border Width="3.5" Height="13" CornerRadius="2"
+                                Background="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                        <TextBlock Text="呼出与停靠" FontSize="13" FontWeight="SemiBold"
+                                   Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <TextBlock Text="SUMMON &amp; DOCK" FontSize="10" CharacterSpacing="140"
+                               Foreground="{StaticResource LauncherPageMutedInk}" Opacity="0.72"
+                               HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+
+                <!-- 呼出与停靠（两列磁贴） -->
+                <Grid x:Name="SummonGrid" ColumnSpacing="9" RowSpacing="9">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="*"/>
@@ -388,33 +424,39 @@
                     </Grid.RowDefinitions>
 
                     <!-- 左卡：边缘滑动呼出 + 停靠位置 -->
-                    <Border x:Name="EdgeCard" Grid.Row="0" Grid.Column="0" Style="{StaticResource SectionCardStyle}" Padding="8,7">
-                        <StackPanel Spacing="6">
-                            <Button x:Name="EdgeRow" Style="{StaticResource InlineRowButtonStyle}" MinHeight="38"
+                    <Border x:Name="EdgeCard" Grid.Row="0" Grid.Column="0" Style="{StaticResource SectionCardStyle}" Padding="10,9">
+                        <Grid RowSpacing="8">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Button x:Name="EdgeRow" Style="{StaticResource InlineRowButtonStyle}" Padding="2,2" MinHeight="0"
                                     Click="OnEdgeRowClick" AutomationProperties.Name="边缘滑动呼出">
-                                <Grid ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Border Width="26" Height="26" CornerRadius="6" Background="{StaticResource LauncherPageAccentTint}"
-                                            BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
-                                        <FontIcon Glyph="&#xE927;" FontSize="13"/>
-                                    </Border>
-                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                                        <TextBlock Text="边缘呼出与停靠" FontSize="13.5" FontWeight="SemiBold"/>
-                                        <TextBlock x:Name="EdgeText" Text="从屏幕边缘向内滑动唤起仓库" FontSize="11"
-                                                   Foreground="{StaticResource LauncherPageMutedInk}"
-                                                   TextTrimming="CharacterEllipsis"/>
+                                <Grid RowSpacing="6">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
+                                    <Grid>
+                                        <Border Width="30" Height="30" CornerRadius="8" Background="{StaticResource LauncherPageAccentTint}"
+                                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}"
+                                                HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <FontIcon Glyph="&#xE927;" FontSize="14" Foreground="{StaticResource LauncherPageAccent}"/>
+                                        </Border>
+                                        <ToggleSwitch x:Name="EdgeToggle" Style="{StaticResource CleanToggleStyle}"
+                                                      IsHitTestVisible="False" IsTabStop="False"
+                                                      HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                      OnContent="" OffContent="" Toggled="EdgeChanged"/>
+                                    </Grid>
+                                    <StackPanel Grid.Row="1" Spacing="2" VerticalAlignment="Bottom">
+                                        <TextBlock Text="边缘呼出与停靠" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
+                                        <TextBlock x:Name="EdgeText" Text="从屏幕边缘向内滑动唤起" FontSize="11.5"
+                                                   Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="EdgeToggle" Grid.Column="2" Style="{StaticResource CleanToggleStyle}"
-                                                  IsHitTestVisible="False" IsTabStop="False" VerticalAlignment="Center"
-                                                  OnContent="" OffContent="" Toggled="EdgeChanged"/>
                                 </Grid>
                             </Button>
 
-                            <Border x:Name="SidePanel" CornerRadius="7" Padding="2" Margin="4,0,4,0"
+                            <Border x:Name="SidePanel" Grid.Row="1" CornerRadius="8" Padding="2"
                                     Background="{StaticResource LauncherPageSurface}"
                                     BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
                                 <Grid ColumnSpacing="2">
@@ -434,51 +476,55 @@
                                                  Content="右侧" AutomationProperties.Name="右侧" Click="SideClicked"/>
                                 </Grid>
                             </Border>
-                        </StackPanel>
+                        </Grid>
                     </Border>
 
-                    <!-- 右卡：手柄组合键 -->
-                    <Border x:Name="GamepadCard" Grid.Row="0" Grid.Column="1" Style="{StaticResource SectionCardStyle}" Padding="8,7">
-                        <Grid RowSpacing="6">
+                    <!-- 右卡：快捷键呼出 -->
+                    <Border x:Name="GamepadCard" Grid.Row="0" Grid.Column="1" Style="{StaticResource SectionCardStyle}" Padding="10,9">
+                        <Grid RowSpacing="8">
                             <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="*"/>
+                                <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
 
-                            <Grid Grid.Row="0" ColumnSpacing="8" Padding="6,4">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
-                                <Border Width="26" Height="26" CornerRadius="6" Background="{StaticResource LauncherPageAccentTint}"
-                                        BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
-                                    <FontIcon Glyph="&#xE7FC;" FontSize="13"/>
-                                </Border>
-                                <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                                    <TextBlock Text="快捷键呼出" FontSize="13.5" FontWeight="SemiBold"/>
-                                    <TextBlock x:Name="GamepadHintText" Text="支持手柄组合键、键盘与掌机专用键" FontSize="11"
-                                               Foreground="{StaticResource LauncherPageMutedInk}"
-                                               TextTrimming="CharacterEllipsis"/>
+                            <Grid Grid.Row="0" RowSpacing="6" Padding="2,2">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+                                <Grid>
+                                    <Border Width="30" Height="30" CornerRadius="8" Background="{StaticResource LauncherPageAccentTint}"
+                                            BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}"
+                                            HorizontalAlignment="Left" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE7FC;" FontSize="14" Foreground="{StaticResource LauncherPageAccent}"/>
+                                    </Border>
+                                    <Button x:Name="ClearPadButton" Style="{StaticResource CompactSubtleButtonStyle}"
+                                            MinHeight="26" Padding="8,2" FontSize="11.5"
+                                            HorizontalAlignment="Right" VerticalAlignment="Center"
+                                            Content="清除" AutomationProperties.Name="清除卡包呼出快捷键" Click="ClearGamepadClicked"/>
+                                </Grid>
+                                <StackPanel Grid.Row="1" Spacing="2" VerticalAlignment="Bottom">
+                                    <TextBlock Text="快捷键呼出" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}"/>
+                                    <TextBlock x:Name="GamepadHintText" Text="支持手柄、键盘与掌机专用键" FontSize="11.5"
+                                               Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
                                 </StackPanel>
                             </Grid>
 
-                            <Grid Grid.Row="1" ColumnSpacing="6" Padding="4,0,4,0" VerticalAlignment="Bottom">
+                            <Grid Grid.Row="1" ColumnSpacing="6" VerticalAlignment="Bottom">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <Button x:Name="RecordPadButton" Grid.Column="0" Style="{StaticResource CompactAccentButtonStyle}"
-                                        HorizontalAlignment="Stretch"
+                                        HorizontalAlignment="Stretch" MinHeight="28" Padding="8,3"
                                         AutomationProperties.Name="录制卡包呼出快捷键" Click="RecordGamepadClicked">
-                                    <TextBlock x:Name="GamepadText" Text="录制" FontWeight="SemiBold"
+                                    <TextBlock x:Name="GamepadText" Text="录制" FontSize="12" FontWeight="SemiBold"
                                                TextTrimming="CharacterEllipsis"/>
                                 </Button>
                                 <Button x:Name="ClawAuthorize" Grid.Column="1" Style="{StaticResource CompactSubtleButtonStyle}"
+                                        MinHeight="28" Padding="8,3" FontSize="11.5"
                                         Visibility="Collapsed" Content="授权" Click="OnClawAuthorizeClick"
                                         AutomationProperties.Name="授权助手监听 Claw 键"/>
-                                <Button x:Name="ClearPadButton" Grid.Column="2" Style="{StaticResource CompactSubtleButtonStyle}"
-                                        Content="清除" AutomationProperties.Name="清除卡包呼出快捷键" Click="ClearGamepadClicked"/>
                             </Grid>
                         </Grid>
                     </Border>
@@ -490,9 +536,9 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                            <Border Width="3" Height="14" CornerRadius="1.5" Background="{StaticResource LauncherPageAccent}"/>
-                            <TextBlock Text="卡片装配" FontSize="14" FontWeight="SemiBold"
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <Border Width="3.5" Height="13" CornerRadius="2" Background="{StaticResource LauncherPageAccent}"/>
+                            <TextBlock Text="卡片装配" FontSize="13" FontWeight="SemiBold"
                                        Foreground="{StaticResource LauncherPageInk}"/>
                         </StackPanel>
                         <TextBlock x:Name="AssemblySectionHint" Grid.Column="1" Text="拖动调序或拖出 · 展台点按或拖入" FontSize="11"
@@ -797,6 +843,7 @@
 
                 <!-- 后续新增仓库功能模块可直接追加在下方 -->
             </StackPanel>
+            </Grid>
         </ScrollViewer>
 
         <!-- 底部状态/警告提示横幅 -->

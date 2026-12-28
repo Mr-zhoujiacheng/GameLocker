@@ -36,9 +36,8 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
     private ContentDialogResult? _dataDialogOverrideResult;
     internal bool IsDataDialogOpen => _dataDialog is not null;
 
-    private static readonly SolidColorBrush CursorBrush = LauncherPageTheme.Accent;
-    private static readonly SolidColorBrush ClearBrush =
-        new(Microsoft.UI.Colors.Transparent);
+    private static SolidColorBrush CursorBrush => LauncherPageTheme.Accent;
+    private static SolidColorBrush ClearBrush => LauncherPageTheme.Border;
     private SelectionGlow? _glow;
 
     /// <summary>本轮会话中找到的新版本（null=已是最新或尚未检查）</summary>
@@ -76,11 +75,11 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         }
         catch { }
 
-        GithubSub.Text = Text(AboutInfo.GithubUrl);
+        GithubSub.Text = "开源仓库与反馈";
         QqSub.Text = AboutInfo.QqGroupNo.Length > 0
             ? $"群号 {AboutInfo.QqGroupNo}"
             : Text(AboutInfo.QqGroupUrl);
-        DonateSub.Text = "你的支持就是我的动力！";
+        DonateSub.Text = "你的支持就是动力";
         CopyrightText.Text = $"© 2026 {AboutInfo.Author} · 保留所有权利";
 
         AutoCheckToggle.IsOn = SettingsService.Current.AutoCheckUpdates;
@@ -107,25 +106,38 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         RestoreDownloadState();
     }
 
-    /// <summary>可否排两列的最小可用宽度</summary>
-    private const double TwoColumnMinWidth = 560;
+    /// <summary>两列工具磁贴的最小可用宽度（侧边栏 512 DIP 与宽屏均排两列，极窄窗口回退单列）</summary>
+    private const double TwoColumnMinWidth = 400;
 
-    /// <summary>按可用宽度重排：宽=两列 + 上下居中；窄=单列 + 靠上</summary>
+    /// <summary>按可用宽度重排工具磁贴：正常/宽屏为通栏更新 + 两列数据/日志，极窄窗口单列顺排</summary>
     private void LayoutCards()
     {
-        if (LinkGrid is null || ContentScroll is null) return;
+        if (ToolsGrid is null || ContentScroll is null) return;
         var avail = ContentScroll.ViewportWidth;
         if (avail <= 0) return;
         var two = avail >= TwoColumnMinWidth;
 
-        LinkGrid.ColumnDefinitions[1].Width = two
+        ToolsGrid.ColumnDefinitions[1].Width = two
             ? new GridLength(1, GridUnitType.Star)
             : new GridLength(0);
+        Grid.SetRow(UpdateCard, 0);
+        Grid.SetColumn(UpdateCard, 0);
+        Grid.SetColumnSpan(UpdateCard, two ? 2 : 1);
 
-        for (var i = 0; i < _cards.Length; i++)
+        Grid.SetRow(DataBackupCard, 1);
+        Grid.SetColumn(DataBackupCard, 0);
+        Grid.SetColumnSpan(DataBackupCard, 1);
+
+        Grid.SetRow(LogCard, two ? 1 : 2);
+        Grid.SetColumn(LogCard, two ? 1 : 0);
+        Grid.SetColumnSpan(LogCard, 1);
+
+        if (_ready)
         {
-            Grid.SetRow(_cards[i], two ? i / 2 : i);
-            Grid.SetColumn(_cards[i], two ? i % 2 : 0);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_ready) UpdateCursor(_index);
+            });
         }
     }
 
@@ -285,33 +297,65 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
             Open(_cards[_index].Tag as string);
     }
 
-    /// <summary>宽窗口两列时左右换列、上下换行；单列时四个方向都是逐项移动</summary>
+    private readonly List<List<(int idx, double x, double y)>> _navRows = [];
+
+    private void BuildNavRows()
+    {
+        _navRows.Clear();
+        var pts = new List<(int idx, double x, double y)>();
+        for (var i = 0; i < _cards.Length; i++)
+        {
+            var c = _cards[i];
+            if (c.ActualWidth <= 0 || c.ActualHeight <= 0) continue;
+            try
+            {
+                var r = c.TransformToVisual(ContentScroll)
+                         .TransformBounds(new Windows.Foundation.Rect(0, 0, c.ActualWidth, c.ActualHeight));
+                pts.Add((i, r.X + r.Width / 2, r.Y + r.Height / 2));
+            }
+            catch { }
+        }
+        pts.Sort((a, b) => a.y.CompareTo(b.y));
+        const double tol = 36;
+        for (var k = 0; k < pts.Count;)
+        {
+            var rowY = pts[k].y;
+            var row = new List<(int idx, double x, double y)>();
+            while (k < pts.Count && pts[k].y - rowY <= tol) row.Add(pts[k++]);
+            row.Sort((a, b) => a.x.CompareTo(b.x));
+            _navRows.Add(row);
+        }
+    }
+
+    /// <summary>按视觉行列二维导航：1 列更新卡 ↔ 2 列数据/日志 ↔ 3 列社区卡</summary>
     private void MoveBy(int dx, int dy)
     {
-        var two = LinkGrid.ColumnDefinitions[1].Width.Value > 0;
-        if (!two)
-        {
-            var step = dx != 0 ? dx : dy;
-            var nextSingle = Math.Clamp(_index + step, 0, _cards.Length - 1);
-            if (nextSingle != _index) FocusIndex(nextSingle);
-            return;
-        }
+        BuildNavRows();
+        var ri = -1;
+        var ci = -1;
+        for (var r = 0; r < _navRows.Count && ri < 0; r++)
+            for (var c = 0; c < _navRows[r].Count; c++)
+                if (_navRows[r][c].idx == _index) { ri = r; ci = c; break; }
+        if (ri < 0) return;
 
-        var row = _index / 2;
-        var col = _index % 2;
         if (dx != 0)
         {
-            var nc = col + dx;
-            if (nc < 0 || nc > 1) return;
-            var target = row * 2 + nc;
-            if (target < _cards.Length) FocusIndex(target);
+            var nc = ci + dx;
+            if (nc >= 0 && nc < _navRows[ri].Count) FocusIndex(_navRows[ri][nc].idx);
             return;
         }
-
-        var nr = row + dy;
-        var rows = (_cards.Length + 1) / 2;
-        if (nr < 0 || nr >= rows) return;
-        FocusIndex(Math.Min(nr * 2 + col, _cards.Length - 1));
+        var nr = ri + dy;
+        if (nr < 0 || nr >= _navRows.Count) return;
+        var row = _navRows[nr];
+        var curX = _navRows[ri][ci].x;
+        var best = row[0];
+        var bd = Math.Abs(row[0].x - curX);
+        foreach (var p in row)
+        {
+            var d = Math.Abs(p.x - curX);
+            if (d < bd) { bd = d; best = p; }
+        }
+        FocusIndex(best.idx);
     }
 
     /// <summary>移动光标：白框 + 必要时滚动到可见</summary>

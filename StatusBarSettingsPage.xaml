@@ -6,32 +6,49 @@
     xmlns:ctl="using:GameLocker.Controls">
 
     <Page.Resources>
-        <!-- 开关行卡片：与其他设置页一致，采用轻微圆角和浅蓝渐变底 -->
-        <Style x:Key="SettingRowStyle" TargetType="Button">
-            <Setter Property="CornerRadius" Value="8"/>
-            <Setter Property="BorderThickness" Value="2"/>
-            <Setter Property="BorderBrush" Value="Transparent"/>
-            <Setter Property="Padding" Value="12,10"/>
-            <Setter Property="MinHeight" Value="72"/>
+        <!-- 两列紧凑开关/选项磁贴（完全对齐常规页风格） -->
+        <Style x:Key="TileCardStyle" TargetType="Button">
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="BorderThickness" Value="1.5"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageCard}"/>
+            <Setter Property="Padding" Value="12,9"/>
+            <Setter Property="MinHeight" Value="78"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="VerticalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+            <Setter Property="IsTabStop" Value="False"/>
+        </Style>
+
+        <!-- 通栏主控行卡片（启用系统总开关） -->
+        <Style x:Key="WideRowStyle" TargetType="Button">
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="BorderThickness" Value="1.5"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageCard}"/>
+            <Setter Property="Padding" Value="13,10"/>
+            <Setter Property="MinHeight" Value="58"/>
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
             <Setter Property="VerticalAlignment" Value="Stretch"/>
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="IsTabStop" Value="False"/>
         </Style>
-        <!-- 开关本体：自绘胶囊，隐藏 On/Off 文案 -->
+
+        <!-- 开关本体：对称胶囊（与常规页统一） -->
         <Style x:Key="CleanToggleStyle" TargetType="ToggleSwitch">
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ToggleSwitch">
-                        <Grid Width="44" Height="22" Background="Transparent">
-                            <Border Width="40" Height="20" CornerRadius="10" Background="{StaticResource LauncherPageSurface}"
+                        <Grid Width="44" Height="24" Background="Transparent">
+                            <Border Width="44" Height="24" CornerRadius="12" Background="{StaticResource LauncherPageSurface}"
                                     BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
                                     HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            <Border x:Name="Fill" Width="40" Height="20" CornerRadius="10" Background="{StaticResource LauncherPageAccent}"
+                            <Border x:Name="Fill" Width="44" Height="24" CornerRadius="12" Background="{StaticResource LauncherPageAccent}"
                                     Opacity="0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            <Ellipse x:Name="Knob" Width="14" Height="14" Fill="{StaticResource LauncherPageInk}"
-                                     HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,0,0">
+                            <Ellipse x:Name="Knob" Width="16" Height="16" Fill="{StaticResource LauncherPageInk}"
+                                     HorizontalAlignment="Left" VerticalAlignment="Center" Margin="4,0,0,0">
                                 <Ellipse.RenderTransform>
                                     <CompositeTransform/>
                                 </Ellipse.RenderTransform>
@@ -78,79 +95,132 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <ctl:SettingsHeader Grid.Row="0" Title="系统" Subtitle="SYSTEM" Hints="方向:移动|A:切换|B:返回"/>
+        <ctl:SettingsHeader Grid.Row="0" Title="系统" Subtitle="SYSTEM" Hints="DPAD:选择|A:切换|B:返回"/>
 
-        <ScrollViewer x:Name="ContentScroll" Grid.Row="1" Padding="20,8,20,10"
+        <ScrollViewer x:Name="ContentScroll" Grid.Row="1" Padding="18,4,18,22"
                       HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
                       VerticalScrollBarVisibility="Hidden">
-            <StackPanel x:Name="ContentStack" Spacing="12" VerticalAlignment="Top">
+            <Grid HorizontalAlignment="Stretch">
+                <StackPanel x:Name="ContentStack" Spacing="13" MaxWidth="780"
+                            HorizontalAlignment="Stretch" VerticalAlignment="Top">
 
-                <!-- 规划样张：说明目标形态，不代表已实现 -->
-                <StackPanel Spacing="6">
-                    <Grid>
-                        <TextBlock Text="系统预览（顶栏 + 底栏）" FontSize="11.5" Foreground="{StaticResource LauncherPageMutedInk}"
-                                   VerticalAlignment="Center"/>
-                        <Border HorizontalAlignment="Right" Padding="9,3" CornerRadius="8"
-                                Background="{StaticResource LauncherPageSurface}" BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}">
-                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                <Ellipse x:Name="StatusDot" Width="6" Height="6" Fill="#FF8A8A92"
-                                         VerticalAlignment="Center"/>
-                                <TextBlock x:Name="StatusText" Text="未启用" FontSize="11"
-                                           Opacity="0.8" VerticalAlignment="Center"/>
+                    <!-- ═══ 系统预览与总控 ═══ -->
+                    <StackPanel Spacing="7">
+                        <Grid Margin="2,0,2,0">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Border Width="3.5" Height="13" CornerRadius="2"
+                                        Background="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                                <TextBlock Text="系统预览" FontSize="13" FontWeight="SemiBold"
+                                           Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
                             </StackPanel>
-                        </Border>
-                    </Grid>
-
-                    <Border Padding="12,10" CornerRadius="8" Background="{StaticResource LauncherPageSurface}"
-                            BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" MinHeight="66">
-                        <Border x:Name="PreviewBar" Height="44" CornerRadius="12" Padding="14,0"
-                                Background="#E6101013" BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
-                                HorizontalAlignment="Stretch" VerticalAlignment="Center">
-                            <Grid>
-                                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                                    <TextBlock Text="10:14" FontSize="17" FontWeight="SemiBold"/>
-                                    <TextBlock x:Name="PreviewDate" Text="周五 11/21" FontSize="11.5"
+                            <Border HorizontalAlignment="Right" Padding="9,2.5" CornerRadius="10"
+                                    Background="{StaticResource LauncherPageSurface}" BorderThickness="1"
+                                    BorderBrush="{StaticResource LauncherPageBorder}">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <Ellipse x:Name="StatusDot" Width="6" Height="6" Fill="#FF8A8A92"
+                                             VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="StatusText" Text="未启用" FontSize="11"
                                                Foreground="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center"/>
                                 </StackPanel>
-                                <StackPanel Orientation="Horizontal" Spacing="10"
-                                            HorizontalAlignment="Right" VerticalAlignment="Center">
-                                    <FontIcon Glyph="&#xE701;" FontSize="14" Opacity="0.9"/>
-                                    <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
-                                        <FontIcon Glyph="&#xE850;" FontSize="14"/>
-                                        <TextBlock Text="86%" FontSize="11.5" VerticalAlignment="Center"/>
-                                        <TextBlock Text="⚡" FontSize="10" VerticalAlignment="Center"/>
+                            </Border>
+                        </Grid>
+
+                        <Border Padding="10,8" CornerRadius="12" Background="{StaticResource LauncherPageCard}"
+                                BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
+                            <Border x:Name="PreviewBar" Height="40" CornerRadius="10" Padding="13,0"
+                                    Background="#E6101013" BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
+                                    HorizontalAlignment="Stretch" VerticalAlignment="Center">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                        <TextBlock Text="10:14" FontSize="16" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="PreviewDate" Text="周五 11/21" FontSize="11.5"
+                                                   Foreground="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center"/>
                                     </StackPanel>
-                                    <Border CornerRadius="5" Background="{StaticResource LauncherPageSurface}" Padding="6,2">
-                                        <TextBlock Text="中" FontSize="10.5"/>
-                                    </Border>
-                                    <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
-                                        <FontIcon Glyph="&#xEA8F;" FontSize="14"/>
-                                        <TextBlock Text="3" FontSize="11.5" VerticalAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal" Spacing="10"
+                                                HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE701;" FontSize="13.5" Opacity="0.9"/>
+                                        <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                                            <FontIcon Glyph="&#xE850;" FontSize="13.5"/>
+                                            <TextBlock Text="86%" FontSize="11" VerticalAlignment="Center"/>
+                                            <TextBlock Text="⚡" FontSize="10" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                        <Border CornerRadius="5" Background="{StaticResource LauncherPageSurface}" Padding="6,1.5">
+                                            <TextBlock Text="中" FontSize="10"/>
+                                        </Border>
+                                        <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                                            <FontIcon Glyph="&#xEA8F;" FontSize="13.5"/>
+                                            <TextBlock Text="3" FontSize="11" VerticalAlignment="Center"/>
+                                        </StackPanel>
                                     </StackPanel>
-                                </StackPanel>
+                                </Grid>
+                            </Border>
+                        </Border>
+
+                        <!-- 总开关通栏主控卡（由代码填入） -->
+                        <StackPanel x:Name="MasterHost"/>
+                    </StackPanel>
+
+                    <!-- ═══ 分组一：顶栏设置（2×3 磁贴网格 + 可展开双列子控件） ═══ -->
+                    <StackPanel Spacing="7">
+                        <Grid Margin="2,0,2,0">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Border Width="3.5" Height="13" CornerRadius="2"
+                                        Background="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                                <TextBlock Text="顶栏设置" FontSize="13" FontWeight="SemiBold"
+                                           Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <TextBlock Text="TOP BAR" FontSize="10" CharacterSpacing="140"
+                                       Foreground="{StaticResource LauncherPageMutedInk}" Opacity="0.72"
+                                       HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                        </Grid>
+
+                        <Grid x:Name="TopTileGrid" ColumnSpacing="9" RowSpacing="9">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                        </Grid>
+
+                        <!-- 顶栏控件展开区：紧凑 2 列开关磁贴容器 -->
+                        <Border x:Name="TopControlsContainer" Visibility="Collapsed"
+                                CornerRadius="12" Padding="9"
+                                Background="{StaticResource LauncherPageSurface}"
+                                BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
+                            <Grid x:Name="TopControlsGrid" ColumnSpacing="8" RowSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
                             </Grid>
                         </Border>
-                    </Border>
-                </StackPanel>
+                    </StackPanel>
 
-                <!-- 设置行由代码构建（开关 / 循环 / 滑杆），与底栏设置页同一套版式；
-                     宽窗口（居中 / 开始菜单模式）左右分栏：左边顶栏设置、右边底栏设置，
-                     窄窗口（侧边栏）回成一列；「启用系统」始终横跨整行 -->
-                <StackPanel x:Name="RowsHost" Spacing="10" Padding="0,0,4,8" VerticalAlignment="Top">
-                    <StackPanel x:Name="RowsWide" Spacing="10"/>
-                    <Grid x:Name="PaneGrid" ColumnSpacing="16">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="0"/>
-                        </Grid.ColumnDefinitions>
-                        <StackPanel x:Name="RowsLeft" Grid.Column="0" Spacing="10"/>
-                        <StackPanel x:Name="RowsRight" Grid.Column="1" Spacing="10"/>
-                    </Grid>
+                    <!-- ═══ 分组二：底栏设置（2×3 磁贴网格） ═══ -->
+                    <StackPanel Spacing="7">
+                        <Grid Margin="2,0,2,0">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Border Width="3.5" Height="13" CornerRadius="2"
+                                        Background="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                                <TextBlock Text="底栏设置" FontSize="13" FontWeight="SemiBold"
+                                           Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <TextBlock Text="DOCK" FontSize="10" CharacterSpacing="140"
+                                       Foreground="{StaticResource LauncherPageMutedInk}" Opacity="0.72"
+                                       HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                        </Grid>
+
+                        <Grid x:Name="DockTileGrid" ColumnSpacing="9" RowSpacing="9">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                        </Grid>
+                    </StackPanel>
+
                 </StackPanel>
-            </StackPanel>
+            </Grid>
         </ScrollViewer>
 
     </Grid>

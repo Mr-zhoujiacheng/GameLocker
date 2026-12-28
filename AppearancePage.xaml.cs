@@ -56,8 +56,8 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
     /// <summary>预设色：色值 → 大色卡 + 勾</summary>
     private readonly (string Hex, Button Card, FontIcon Check)[] Palette;
 
-    /// <summary>开关卡片 → 对应开关（按 A / 点击卡片时切换真正状态）</summary>
-    private readonly (Button Card, ToggleSwitch Toggle)[] _switchCards;
+    /// <summary>开关卡片 → 对应开关及图标徽章（按 A / 点击卡片时切换真正状态）</summary>
+    private readonly (Button Card, ToggleSwitch Toggle, Border IconBox, FontIcon Icon)[] _switchCards;
 
     private string _selectedColorHex = LauncherAppearance.LiquidGlassBackground;
 
@@ -92,13 +92,13 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
 
         _switchCards =
         [
-            (GlassCard, GlassToggle),
-            (CornerCard, TileCornerToggle),
-            (NameCard, TileNameToggle),
-            (GroupAnimCard, GroupAnimToggle),
-            (RandomColorCard, RandomColorToggle),
+            (GlassCard, GlassToggle, GlassIconBox, GlassIcon),
+            (CornerCard, TileCornerToggle, CornerIconBox, CornerIcon),
+            (NameCard, TileNameToggle, NameIconBox, NameIcon),
+            (GroupAnimCard, GroupAnimToggle, GroupAnimIconBox, GroupAnimIcon),
+            (RandomColorCard, RandomColorToggle, RandomColorIconBox, RandomColorIcon),
         ];
-        foreach (var (_, toggle) in _switchCards) toggle.IsTabStop = false;
+        foreach (var (_, toggle, _, _) in _switchCards) toggle.IsTabStop = false;
 
         var s = SettingsService.Current;
         GlassToggle.IsOn = s.GlassEffect;
@@ -119,10 +119,22 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         TileOpacityText.Text = $"{(int)Math.Round(_tileOpacity * 100)}%";
 
         SyncControls();
+        RefreshSwitchRowVisuals();
 
-        // 卡片网格：宽窗口两列并整块居中，侧边栏窄窗口回成一列靠上
+        // 卡片网格：自适应两列网格，切换尺寸后重排并刷新光标
         ContentScroll.SizeChanged += (_, _) => { LayoutCards(); LayoutThemeOptions(); UpdateBars(); };
         Loaded += (_, _) => { LayoutCards(); LayoutThemeOptions(); UpdateBars(); };
+    }
+
+    private void RefreshSwitchRowVisuals()
+    {
+        foreach (var (_, toggle, iconBox, icon) in _switchCards)
+        {
+            var on = toggle.IsOn;
+            iconBox.Background = on ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface;
+            iconBox.BorderBrush = on ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border;
+            icon.Foreground = on ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
+        }
     }
 
     private (string, Button, FontIcon) AddLightColorCard(int column, string hex, string name)
@@ -130,9 +142,9 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         var ink = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 26, 39, 48));
         var check = new FontIcon
         {
-            Glyph = "\uE73E", FontSize = 13, Foreground = ink, Visibility = Visibility.Collapsed,
-            VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 0, 8, 0)
+            Glyph = "\uE73E", FontSize = 12, Foreground = ink, Visibility = Visibility.Collapsed,
+            VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 5, 6, 0)
         };
         var swatch = new Grid();
         swatch.Children.Add(new Border
@@ -140,13 +152,13 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
             Background = new SolidColorBrush(TileStyle.ParseTileColor(hex)!.Value),
             BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x34, 26, 39, 48)),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6)
+            CornerRadius = new CornerRadius(7)
         });
         swatch.Children.Add(check);
         swatch.Children.Add(new TextBlock
         {
-            Text = name, FontSize = 11.5, Foreground = ink,
-            VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(8, 0, 2, 5),
+            Text = name, FontSize = 11, Foreground = ink,
+            VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(7, 0, 2, 5),
             TextTrimming = TextTrimming.CharacterEllipsis
         });
         var button = new Button { Tag = hex, Style = (Style)Resources["ColorCardStyle"], Content = swatch };
@@ -157,49 +169,51 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         return (hex, button, check);
     }
 
-    /// <summary>可否排两列的最小可用宽度（低于此宽度文字会被挤压，改回单列）</summary>
+    /// <summary>窗口区域左右分栏的最小宽度；磁贴开关网格与双滑块在 400+ DIP 即排两列</summary>
     private const double TwoColumnMinWidth = 560;
+    private const double TileTwoColMinWidth = 400;
 
-    /// <summary>按可用宽度重排卡片：宽=两列 + 上下居中；窄=单列 + 靠上</summary>
+    /// <summary>按可用宽度重排卡片：400+ DIP 全程两列紧凑磁贴（透明度|宽度并排 + 磁贴开关2×2 + 磁贴滑块并排）</summary>
     private void LayoutCards()
     {
         if (SettingsGrid is null || ContentScroll is null) return;
         var avail = ContentScroll.ViewportWidth;
         if (avail <= 0) return;
-        var two = avail >= TwoColumnMinWidth;
+        var two = avail >= TileTwoColMinWidth;
 
         SettingsGrid.ColumnDefinitions[1].Width = two
             ? new GridLength(1, GridUnitType.Star)
             : new GridLength(0);
-        SettingsGrid.VerticalAlignment = two ? VerticalAlignment.Center : VerticalAlignment.Top;
+        SettingsGrid.VerticalAlignment = VerticalAlignment.Top;
+        Grid.SetRowSpan(ColorsCard, 1);
 
+        var row = 0;
         if (two)
         {
-            // 宽：左侧玻璃效果（保持原高度）+ 其下透明度/宽度合并卡，右侧色卡 3×2 跨两行对齐整列
-            Grid.SetRowSpan(ColorsCard, 2);
-            Place(WindowSection, 0, 0, 2);
-            Place(GlassCard, 1, 0);
-            Place(SlidersCard, 2, 0);
-            Place(ColorsCard, 1, 1);
-            Place(TileSection, 3, 0, 2);
-            Place(TileThemeCard, 4, 0, 2);
-            Place(CornerCard, 5, 0);
-            Place(NameCard, 5, 1);
-            Place(GroupAnimCard, 6, 0);
-            Place(RandomColorCard, 6, 1);
-            Place(TileOpacityCard, 7, 0);
-            Place(SpacingCard, 7, 1);
-            Place(MascotSection, 8, 0, 2);
-            Place(MascotWardrobeCard, 9, 0, 2);
+            // 统一两列节奏（侧边栏 512 DIP 与宽屏体验完全一致）
+            Place(WindowSection, row++, 0, 2);
+            Place(GlassCard, row++, 0, 2);
+            Place(OpacityCard, row, 0);
+            Place(WidthCard, row++, 1);
+            Place(ColorsCard, row++, 0, 2);
+            Place(TileSection, row++, 0, 2);
+            Place(TileThemeCard, row++, 0, 2);
+            Place(CornerCard, row, 0);
+            Place(NameCard, row++, 1);
+            Place(GroupAnimCard, row, 0);
+            Place(RandomColorCard, row++, 1);
+            Place(TileOpacityCard, row, 0);
+            Place(SpacingCard, row++, 1);
+            Place(MascotSection, row++, 0, 2);
+            Place(MascotWardrobeCard, row, 0, 2);
         }
         else
         {
-            Grid.SetRowSpan(ColorsCard, 1);
-            var row = 0;
             Place(WindowSection, row++, 0, 2);
             Place(GlassCard, row++, 0, 2);
+            Place(OpacityCard, row++, 0, 2);
+            Place(WidthCard, row++, 0, 2);
             Place(ColorsCard, row++, 0, 2);
-            Place(SlidersCard, row++, 0, 2);
             Place(TileSection, row++, 0, 2);
             Place(TileThemeCard, row++, 0, 2);
             Place(CornerCard, row++, 0, 2);
@@ -210,6 +224,15 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
             Place(SpacingCard, row++, 0, 2);
             Place(MascotSection, row++, 0, 2);
             Place(MascotWardrobeCard, row, 0, 2);
+        }
+
+        if (_ready && _controls.Count > 0)
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!_ready || _index < 0 || _index >= _controls.Count) return;
+                UpdateCursor(_controls[_index]);
+            });
         }
     }
 
@@ -277,6 +300,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         base.OnNavigatedTo(e);
         _ready = false;
         RefreshMascotWardrobeSummary();
+        RefreshSwitchRowVisuals();
         _ready = true;
         _index = 0;
         Focus(FocusState.Programmatic);
@@ -380,6 +404,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
             _ready = false;
             try { TileCornerToggle.IsOn = TileStyle.IsSquareRadius; }
             finally { _ready = true; }
+            RefreshSwitchRowVisuals();
         }
         ApplyThemeSelection(theme);
         CollapseThemeList(true);
@@ -505,7 +530,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         }
         if (c is not Button btn) return;
 
-        foreach (var (card, toggle) in _switchCards)
+        foreach (var (card, toggle, _, _) in _switchCards)
             if (ReferenceEquals(card, btn)) { toggle.IsOn = !toggle.IsOn; return; }
         foreach (var (hex, card, _) in Palette)
             if (ReferenceEquals(card, btn)) { ApplyColor(hex); return; }
@@ -544,10 +569,10 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         // 卡片与 ± 步进按钮统一自绘白框（系统焦点框在这些小按钮上几乎看不见）
         c is Border or Button;
 
-    /// <summary>高亮当前光标所在控件：卡片/步进按钮=强调色框；未聚焦卡片保留主题质感边</summary>
+    /// <summary>高亮当前光标所在控件：卡片/步进按钮=强调色框；未聚焦卡片保留细腻主题边</summary>
     private void UpdateCursor(FrameworkElement? cursor)
     {
-        var idleCard = LauncherPageTheme.MaterialCardEdge ?? TransparentBrush;
+        var idleCard = LauncherPageTheme.Border;
         _themeOptionBorders.TryGetValue(_currentTheme, out var activeThemeRow);
         foreach (var ctl in _controls)
         {
@@ -555,13 +580,17 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
             switch (ctl)
             {
                 case Button b:
+                    var isColor = false;
                     var selected = false;
                     foreach (var (hex, card, _) in Palette)
-                        if (ReferenceEquals(card, b) &&
-                            string.Equals(hex, _selectedColorHex, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!ReferenceEquals(card, b)) continue;
+                        isColor = true;
+                        if (string.Equals(hex, _selectedColorHex, StringComparison.OrdinalIgnoreCase))
                             selected = true;
-                    var isSettingCard = ReferenceEquals(b.Background, LauncherPageTheme.Card);
-                    b.BorderBrush = on ? CursorBrush : selected ? SelectedBrush : isSettingCard ? idleCard : TransparentBrush;
+                        break;
+                    }
+                    b.BorderBrush = on ? CursorBrush : selected ? SelectedBrush : isColor ? TransparentBrush : idleCard;
                     break;
                 // 主题卡片与展开的选项行：描边直接画在该行 Border 上
                 case Border bd:
@@ -569,10 +598,8 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
                         bd.BorderBrush = CursorBrush;
                     else if (ReferenceEquals(bd, activeThemeRow))
                         bd.BorderBrush = SelectedBrush;
-                    else if (_themeRows.Contains(bd))
-                        bd.BorderBrush = idleCard;
                     else
-                        bd.BorderBrush = ReferenceEquals(bd.Background, LauncherPageTheme.Card) ? idleCard : TransparentBrush;
+                        bd.BorderBrush = idleCard;
                     break;
             }
         }
@@ -606,6 +633,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
     private void OnGlassChanged(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
     {
         if (!_ready) return;
+        RefreshSwitchRowVisuals();
         SettingsService.Update(s => s.GlassEffect = GlassToggle.IsOn);
         App.Main?.ApplyBackground();
         UpdateCurrentThemeSwatch();
@@ -1162,6 +1190,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
     private void OnTileNameChanged(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
     {
         if (!_ready) return;
+        RefreshSwitchRowVisuals();
         SettingsService.Update(s => s.ShowTileName = TileNameToggle.IsOn);
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
     }
@@ -1170,6 +1199,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
     private void OnTileCornerChanged(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
     {
         if (!_ready) return;
+        RefreshSwitchRowVisuals();
         SettingsService.Update(s => s.TileCornerShape =
             TileCornerToggle.IsOn ? TileCorner.Square : TileCorner.Rounded);
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
@@ -1179,6 +1209,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
     private void OnGroupAnimChanged(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
     {
         if (!_ready) return;
+        RefreshSwitchRowVisuals();
         SettingsService.Update(s => s.GroupExpandAnimation = GroupAnimToggle.IsOn);
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
     }
@@ -1186,6 +1217,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
     private void OnRandomColorChanged(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
     {
         if (!_ready) return;
+        RefreshSwitchRowVisuals();
         SettingsService.Update(s => s.RandomTileColor = RandomColorToggle.IsOn);
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
     }

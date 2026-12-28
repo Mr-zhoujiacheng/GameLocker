@@ -43,20 +43,19 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
         };
     }
 
-    /// <summary>分类网格宽度 = min(720, 可用宽度)；左右侧边栏固定单列，居中/全屏保留双列。</summary>
+    /// <summary>分类磁贴网格：400+ DIP（含侧边栏与居中/全屏）统一双列排布，极窄窗口回退单列。</summary>
     private void LayoutCategories()
     {
         if (CategoryPanel is null || CategoryScroll is null) return;
         var avail = CategoryScroll.ViewportWidth;   // 已扣除 ScrollViewer 的 Padding
         if (avail <= 0) return;
-        _twoColumn = (SettingsService.Current.StartMenuMode || App.Main?.IsWideOverlay != false)
-            && (!_mechaLayout || avail >= 460);
+        _twoColumn = avail >= 400 && (!_mechaLayout || avail >= 460);
         var gold = SettingsService.Current.TileTheme == Models.TileTheme.BlackGold;
-        CategoryPanel.RowSpacing = gold || _mechaLayout ? 9 : 12;
+        CategoryPanel.RowSpacing = gold || _mechaLayout ? 9 : 10;
         CategoryPanel.ColumnDefinitions[1].Width = _twoColumn
             ? new GridLength(1, GridUnitType.Star)
             : new GridLength(0);
-        CategoryPanel.ColumnSpacing = _twoColumn ? 12 : 0;
+        CategoryPanel.ColumnSpacing = _twoColumn ? 10 : 0;
         var rowCount = _twoColumn ? (_cards.Length + 1) / 2 : _cards.Length;
         while (CategoryPanel.RowDefinitions.Count < rowCount)
             CategoryPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -64,16 +63,20 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
             CategoryPanel.RowDefinitions.RemoveAt(CategoryPanel.RowDefinitions.Count - 1);
         for (var i = 0; i < _cards.Length; i++)
         {
-            if (gold || _mechaLayout) _cards[i].MinHeight = 68;
+            if (gold || _mechaLayout) _cards[i].MinHeight = i == _cards.Length - 1 ? 54 : 76;
             else _cards[i].ClearValue(MinHeightProperty);
             Grid.SetRow(_cards[i], _twoColumn ? i / 2 : i);
             Grid.SetColumn(_cards[i], _twoColumn ? i % 2 : 0);
         }
         Grid.SetColumnSpan(AboutCard, _twoColumn ? 2 : 1);
-        CategoryPanel.Width = Math.Min(720, avail);
-        CategoryPanel.VerticalAlignment = _twoColumn && avail >= 640
-            ? VerticalAlignment.Center
-            : VerticalAlignment.Top;
+        CategoryPanel.VerticalAlignment = VerticalAlignment.Top;
+        if (_ready)
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_ready) UpdateCursor();
+            });
+        }
     }
 
     internal void ApplyCategoryTheme(TileTheme theme)
@@ -144,7 +147,7 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
     {
         if (_cards.Length == 0) return;
         var cyber = SettingsService.Current.TileTheme == Models.TileTheme.Cyberpunk;
-        var idle = LauncherPageTheme.MaterialCardEdge ?? new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        var idle = _mechaLayout ? new SolidColorBrush(Microsoft.UI.Colors.Transparent) : LauncherPageTheme.Border;
         for (var i = 0; i < _cards.Length; i++)
         {
             var on = i == _index;

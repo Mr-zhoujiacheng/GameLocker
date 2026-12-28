@@ -6,35 +6,28 @@
     xmlns:ctl="using:GameLocker.Controls">
 
     <Page.Resources>
-        <!-- 开关行卡片：轻微圆角 + 浅蓝渐变底；选中时由代码改 BorderBrush 画白框 -->
-        <Style x:Key="SettingRowStyle" TargetType="Button">
-            <Setter Property="CornerRadius" Value="8"/>
-            <Setter Property="BorderThickness" Value="2"/>
-            <Setter Property="BorderBrush" Value="Transparent"/>
-            <Setter Property="Padding" Value="12,10"/>
-            <Setter Property="MinHeight" Value="72"/>
+        <!-- 两列开关磁贴：与常规页统一风格 -->
+        <Style x:Key="ToggleTileStyle" TargetType="Button">
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="BorderThickness" Value="1.5"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageCard}"/>
+            <Setter Property="Padding" Value="13,11"/>
+            <Setter Property="MinHeight" Value="86"/>
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
             <Setter Property="VerticalAlignment" Value="Stretch"/>
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Stretch"/>
             <Setter Property="IsTabStop" Value="False"/>
         </Style>
-        <!-- 设置卡片（Border 版：分区内容容器） -->
-        <Style x:Key="SettingCardStyle" TargetType="Border">
-            <Setter Property="CornerRadius" Value="8"/>
-            <Setter Property="BorderThickness" Value="2"/>
-            <Setter Property="BorderBrush" Value="Transparent"/>
-            <Setter Property="Padding" Value="12,10"/>
-            <Setter Property="HorizontalAlignment" Value="Stretch"/>
-            <Setter Property="VerticalAlignment" Value="Stretch"/>
-        </Style>
+
         <!-- 大色卡（可点击/可选中） -->
         <Style x:Key="ColorCardStyle" TargetType="Button">
-            <Setter Property="CornerRadius" Value="8"/>
-            <Setter Property="BorderThickness" Value="2"/>
-            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="BorderThickness" Value="1.5"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
             <Setter Property="Padding" Value="0"/>
-            <Setter Property="MinHeight" Value="56"/>
+            <Setter Property="MinHeight" Value="64"/>
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="IsTabStop" Value="False"/>
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
@@ -42,19 +35,20 @@
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="VerticalContentAlignment" Value="Stretch"/>
         </Style>
-        <!-- 开关本体：自绘胶囊（隐去 On/Off 文字与多余留白），随 IsOn 变色、滑块滑动 -->
+
+        <!-- 开关本体：对称胶囊（与常规页统一） -->
         <Style x:Key="CleanToggleStyle" TargetType="ToggleSwitch">
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ToggleSwitch">
-                        <Grid Width="44" Height="22" Background="Transparent">
-                            <Border Width="40" Height="20" CornerRadius="10" Background="{StaticResource LauncherPageSurface}"
+                        <Grid Width="44" Height="24" Background="Transparent">
+                            <Border Width="44" Height="24" CornerRadius="12" Background="{StaticResource LauncherPageSurface}"
                                     BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
                                     HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            <Border x:Name="Fill" Width="40" Height="20" CornerRadius="10" Background="{StaticResource LauncherPageAccent}"
+                            <Border x:Name="Fill" Width="44" Height="24" CornerRadius="12" Background="{StaticResource LauncherPageAccent}"
                                     Opacity="0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            <Ellipse x:Name="Knob" Width="14" Height="14" Fill="{StaticResource LauncherPageInk}"
-                                     HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,0,0">
+                            <Ellipse x:Name="Knob" Width="16" Height="16" Fill="{StaticResource LauncherPageInk}"
+                                     HorizontalAlignment="Left" VerticalAlignment="Center" Margin="4,0,0,0">
                                 <Ellipse.RenderTransform>
                                     <CompositeTransform/>
                                 </Ellipse.RenderTransform>
@@ -97,168 +91,233 @@
     </Page.Resources>
 
     <Grid Background="{StaticResource LauncherPageBackground}" XYFocusKeyboardNavigation="Enabled">
-
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <ctl:SettingsHeader Grid.Row="0" Title="抽屉" Subtitle="DRAWER" Hints="DPAD:选择|A:切换|B:返回"/>
 
-        <!-- 内容区可滚动：窄窗口下控件不被遮盖 -->
-        <ScrollViewer x:Name="ContentScroll" Grid.Row="1" Padding="20,8,20,10" VerticalScrollBarVisibility="Hidden">
-            <Grid x:Name="SwitchGrid" ColumnSpacing="10" RowSpacing="10" VerticalAlignment="Top">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="0"/>
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
+        <ScrollViewer x:Name="ContentScroll" Grid.Row="1" Padding="18,4,18,20"
+                      HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollBarVisibility="Hidden">
+            <Grid HorizontalAlignment="Stretch">
+                <StackPanel x:Name="ContentStack" Spacing="16" MaxWidth="780"
+                            HorizontalAlignment="Stretch" VerticalAlignment="Top">
 
-                <!-- 抽屉 -->
-                <Button x:Name="DrawerRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick" Background="{StaticResource LauncherPageCard}">
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Border Width="3" Height="40" Background="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
-                        <Border Grid.Column="1" Width="34" Height="34" Background="{StaticResource LauncherPageAccentTint}"
-                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE8F1;" FontSize="16"/>
+                    <!-- ═══ 分组一：抽屉功能 ═══ -->
+                    <StackPanel Spacing="7">
+                        <Grid Margin="2,0,2,0">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Border Width="3.5" Height="13" CornerRadius="2"
+                                        Background="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                                <TextBlock Text="抽屉功能" FontSize="13" FontWeight="SemiBold"
+                                           Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <TextBlock Text="DRAWER" FontSize="10" CharacterSpacing="140"
+                                       Foreground="{StaticResource LauncherPageMutedInk}" Opacity="0.72"
+                                       HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                        </Grid>
+
+                        <Grid x:Name="SwitchGrid" ColumnSpacing="10" RowSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+
+                            <!-- 抽屉总开关 -->
+                            <Button x:Name="DrawerRow" Grid.Row="0" Grid.Column="0"
+                                    Style="{StaticResource ToggleTileStyle}" Click="OnRowClick">
+                                <Grid RowSpacing="8">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
+                                    <Grid>
+                                        <Border x:Name="DrawerIconBox" Width="32" Height="32" CornerRadius="9"
+                                                Background="{StaticResource LauncherPageSurface}"
+                                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
+                                                HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <FontIcon x:Name="DrawerIcon" Glyph="&#xE8F1;" FontSize="15"/>
+                                        </Border>
+                                        <ToggleSwitch x:Name="DrawerToggle" Style="{StaticResource CleanToggleStyle}"
+                                                      IsHitTestVisible="False" IsTabStop="False"
+                                                      HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                      OnContent="" OffContent="" Toggled="OnToggleChanged"/>
+                                    </Grid>
+                                    <StackPanel Grid.Row="1" Spacing="2" VerticalAlignment="Bottom">
+                                        <TextBlock Text="启用抽屉" FontSize="14.5" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource LauncherPageInk}"/>
+                                        <TextBlock Text="底边微露拉手，呼出后展开扇形手牌收纳抽屉" FontSize="11.5"
+                                                   Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Button>
+
+                            <!-- 隐藏底边提示条 -->
+                            <Button x:Name="AutoHideRow" Grid.Row="0" Grid.Column="1"
+                                    Style="{StaticResource ToggleTileStyle}" Click="OnRowClick">
+                                <Grid RowSpacing="8">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
+                                    <Grid>
+                                        <Border x:Name="AutoHideIconBox" Width="32" Height="32" CornerRadius="9"
+                                                Background="{StaticResource LauncherPageSurface}"
+                                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
+                                                HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <FontIcon x:Name="AutoHideIcon" Glyph="&#xE70D;" FontSize="15"/>
+                                        </Border>
+                                        <ToggleSwitch x:Name="AutoHideToggle" Style="{StaticResource CleanToggleStyle}"
+                                                      IsHitTestVisible="False" IsTabStop="False"
+                                                      HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                      OnContent="" OffContent="" Toggled="OnAutoHideChanged"/>
+                                    </Grid>
+                                    <StackPanel Grid.Row="1" Spacing="2" VerticalAlignment="Bottom">
+                                        <TextBlock Text="隐藏底边提示条" FontSize="14.5" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource LauncherPageInk}"/>
+                                        <TextBlock Text="主页底边完全隐形，仅通过右摇杆上推或底边上划呼出" FontSize="11.5"
+                                                   Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Button>
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- ═══ 分组二：抽屉配色 ═══ -->
+                    <StackPanel x:Name="ColorSection" Spacing="7">
+                        <Grid Margin="2,0,2,0">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Border Width="3.5" Height="13" CornerRadius="2"
+                                        Background="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                                <TextBlock Text="抽屉颜色" FontSize="13" FontWeight="SemiBold"
+                                           Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <Border HorizontalAlignment="Right" VerticalAlignment="Center"
+                                    CornerRadius="10" Padding="9,2"
+                                    Background="{StaticResource LauncherPageAccentTint}"
+                                    BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}">
+                                <TextBlock x:Name="ColorBadgeText" Text="默认" FontSize="11"
+                                           FontWeight="SemiBold" Foreground="{StaticResource LauncherPageAccent}"/>
+                            </Border>
+                        </Grid>
+
+                        <Border x:Name="ColorsCard" CornerRadius="12" BorderThickness="1"
+                                BorderBrush="{StaticResource LauncherPageBorder}"
+                                Background="{StaticResource LauncherPageCard}" Padding="11,11">
+                            <StackPanel Spacing="9">
+                                <Grid x:Name="ColorGrid" ColumnSpacing="9" RowSpacing="9">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+
+                                    <Button x:Name="DefaultColorCard" Grid.Row="0" Grid.Column="0" Style="{StaticResource ColorCardStyle}"
+                                            Click="OnColorCardClick" Tag="none">
+                                        <Grid>
+                                            <Border Background="{StaticResource LauncherPageSurface}" CornerRadius="8.5"/>
+                                            <Border x:Name="DefaultCheck" Width="18" Height="18" CornerRadius="9"
+                                                    Background="{StaticResource LauncherPageAccent}" Visibility="Collapsed"
+                                                    VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,7,7,0">
+                                                <FontIcon Glyph="&#xE73E;" FontSize="10" Foreground="{StaticResource LauncherPageOnAccent}"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <TextBlock Text="默认" FontSize="12.5" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource LauncherPageInk}"
+                                                       VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="10,0,0,8"/>
+                                        </Grid>
+                                    </Button>
+                                    <Button x:Name="DarkGrayCard" Grid.Row="0" Grid.Column="1" Style="{StaticResource ColorCardStyle}"
+                                            Click="OnColorCardClick" Tag="#202020">
+                                        <Grid>
+                                            <Border Background="#202020" CornerRadius="8.5" BorderBrush="#28FFFFFF" BorderThickness="1"/>
+                                            <Border x:Name="DarkGrayCheck" Width="18" Height="18" CornerRadius="9"
+                                                    Background="{StaticResource LauncherPageAccent}" Visibility="Collapsed"
+                                                    VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,7,7,0">
+                                                <FontIcon Glyph="&#xE73E;" FontSize="10" Foreground="{StaticResource LauncherPageOnAccent}"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <TextBlock Text="深灰" FontSize="12.5" FontWeight="SemiBold" Foreground="#FFF2F6FA"
+                                                       VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="10,0,0,8"/>
+                                        </Grid>
+                                    </Button>
+                                    <Button x:Name="BlackCard" Grid.Row="0" Grid.Column="2" Style="{StaticResource ColorCardStyle}"
+                                            Click="OnColorCardClick" Tag="#000000">
+                                        <Grid>
+                                            <Border Background="#000000" CornerRadius="8.5" BorderBrush="#28FFFFFF" BorderThickness="1"/>
+                                            <Border x:Name="BlackCheck" Width="18" Height="18" CornerRadius="9"
+                                                    Background="{StaticResource LauncherPageAccent}" Visibility="Collapsed"
+                                                    VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,7,7,0">
+                                                <FontIcon Glyph="&#xE73E;" FontSize="10" Foreground="{StaticResource LauncherPageOnAccent}"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <TextBlock Text="黑色" FontSize="12.5" FontWeight="SemiBold" Foreground="#FFF2F6FA"
+                                                       VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="10,0,0,8"/>
+                                        </Grid>
+                                    </Button>
+                                    <Button x:Name="BlueCard" Grid.Row="1" Grid.Column="0" Style="{StaticResource ColorCardStyle}"
+                                            Click="OnColorCardClick" Tag="#102A43">
+                                        <Grid>
+                                            <Border Background="#102A43" CornerRadius="8.5" BorderBrush="#28FFFFFF" BorderThickness="1"/>
+                                            <Border x:Name="BlueCheck" Width="18" Height="18" CornerRadius="9"
+                                                    Background="{StaticResource LauncherPageAccent}" Visibility="Collapsed"
+                                                    VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,7,7,0">
+                                                <FontIcon Glyph="&#xE73E;" FontSize="10" Foreground="{StaticResource LauncherPageOnAccent}"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <TextBlock Text="深蓝" FontSize="12.5" FontWeight="SemiBold" Foreground="#FFF2F6FA"
+                                                       VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="10,0,0,8"/>
+                                        </Grid>
+                                    </Button>
+                                    <Button x:Name="PurpleCard" Grid.Row="1" Grid.Column="1" Style="{StaticResource ColorCardStyle}"
+                                            Click="OnColorCardClick" Tag="#2D1B4E">
+                                        <Grid>
+                                            <Border Background="#2D1B4E" CornerRadius="8.5" BorderBrush="#28FFFFFF" BorderThickness="1"/>
+                                            <Border x:Name="PurpleCheck" Width="18" Height="18" CornerRadius="9"
+                                                    Background="{StaticResource LauncherPageAccent}" Visibility="Collapsed"
+                                                    VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,7,7,0">
+                                                <FontIcon Glyph="&#xE73E;" FontSize="10" Foreground="{StaticResource LauncherPageOnAccent}"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <TextBlock Text="深紫" FontSize="12.5" FontWeight="SemiBold" Foreground="#FFF2F6FA"
+                                                       VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="10,0,0,8"/>
+                                        </Grid>
+                                    </Button>
+                                    <Button x:Name="GreenCard" Grid.Row="1" Grid.Column="2" Style="{StaticResource ColorCardStyle}"
+                                            Click="OnColorCardClick" Tag="#1B3A2A">
+                                        <Grid>
+                                            <Border Background="#1B3A2A" CornerRadius="8.5" BorderBrush="#28FFFFFF" BorderThickness="1"/>
+                                            <Border x:Name="GreenCheck" Width="18" Height="18" CornerRadius="9"
+                                                    Background="{StaticResource LauncherPageAccent}" Visibility="Collapsed"
+                                                    VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,7,7,0">
+                                                <FontIcon Glyph="&#xE73E;" FontSize="10" Foreground="{StaticResource LauncherPageOnAccent}"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <TextBlock Text="墨绿" FontSize="12.5" FontWeight="SemiBold" Foreground="#FFF2F6FA"
+                                                       VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="10,0,0,8"/>
+                                        </Grid>
+                                    </Button>
+                                </Grid>
+
+                                <TextBlock Text="默认跟随当前主题强调色；选择自定义颜色后即时应用到抽屉底色与描边"
+                                           FontSize="11" Foreground="{StaticResource LauncherPageMutedInk}"
+                                           Opacity="0.86" Margin="2,0,2,0" TextWrapping="Wrap"/>
+                            </StackPanel>
                         </Border>
-                        <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="抽屉" FontSize="15" FontWeight="SemiBold"/>
-                            <TextBlock Text="底边微露条，呼出后展开扇形手牌收纳抽屉" FontSize="11.5"
-                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
-                        </StackPanel>
-                        <ToggleSwitch x:Name="DrawerToggle" Grid.Column="3" Style="{StaticResource CleanToggleStyle}"
-                                      IsHitTestVisible="False" IsTabStop="False" VerticalAlignment="Center"
-                                      OnContent="" OffContent=""
-                                      Toggled="OnToggleChanged"/>
-                    </Grid>
-                </Button>
+                    </StackPanel>
 
-                <!-- 隐藏底边提示条 -->
-                <Button x:Name="AutoHideRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick" Background="{StaticResource LauncherPageCard}">
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Border Width="3" Height="40" Background="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
-                        <Border Grid.Column="1" Width="34" Height="34" Background="{StaticResource LauncherPageAccentTint}"
-                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE70D;" FontSize="16"/>
-                        </Border>
-                        <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="隐藏底边提示条" FontSize="15" FontWeight="SemiBold"/>
-                            <TextBlock Text="主页底边完全隐形，仅通过右摇杆上推或底边上划呼出" FontSize="11.5"
-                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
-                        </StackPanel>
-                        <ToggleSwitch x:Name="AutoHideToggle" Grid.Column="3" Style="{StaticResource CleanToggleStyle}"
-                                      IsHitTestVisible="False" IsTabStop="False" VerticalAlignment="Center"
-                                      OnContent="" OffContent=""
-                                      Toggled="OnAutoHideChanged"/>
-                    </Grid>
-                </Button>
-
-                <!-- 抽屉颜色：分区标题 + 大色卡 -->
-                <StackPanel x:Name="ColorSection" Grid.Row="2" Orientation="Horizontal" Spacing="10">
-                    <Border Width="28" Height="28" CornerRadius="8" Background="{StaticResource LauncherPageAccentTint}"
-                            BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
-                        <FontIcon Glyph="&#xE790;" FontSize="14" Foreground="{StaticResource LauncherPageAccent}"/>
-                    </Border>
-                    <TextBlock Text="抽屉颜色" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
                 </StackPanel>
-
-                <Border x:Name="ColorsCard" Grid.Row="3" Style="{StaticResource SettingCardStyle}" Background="{StaticResource LauncherPageCard}">
-                    <Grid x:Name="ColorGrid" ColumnSpacing="8" RowSpacing="8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                        </Grid.RowDefinitions>
-
-                        <Button x:Name="DefaultColorCard" Grid.Row="0" Grid.Column="0" Style="{StaticResource ColorCardStyle}"
-                                Click="OnColorCardClick" Tag="none">
-                            <Grid>
-                                <Border Background="Transparent"/>
-                                <FontIcon x:Name="DefaultCheck" Glyph="&#xE73E;" FontSize="15" Visibility="Collapsed"
-                                          VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,10,0"/>
-                                <TextBlock Text="默认" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Left"
-                                           Margin="10,0,0,0"/>
-                            </Grid>
-                        </Button>
-                        <Button x:Name="DarkGrayCard" Grid.Row="0" Grid.Column="1" Style="{StaticResource ColorCardStyle}"
-                                Click="OnColorCardClick" Tag="#202020">
-                            <Grid>
-                                <Border Background="#202020" CornerRadius="6"/>
-                                <FontIcon x:Name="DarkGrayCheck" Glyph="&#xE73E;" FontSize="15" Visibility="Collapsed"
-                                          VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,10,0"/>
-                                <TextBlock Text="深灰" FontSize="12" VerticalAlignment="Bottom" HorizontalAlignment="Left"
-                                           Margin="10,0,0,8"/>
-                            </Grid>
-                        </Button>
-                        <Button x:Name="BlackCard" Grid.Row="0" Grid.Column="2" Style="{StaticResource ColorCardStyle}"
-                                Click="OnColorCardClick" Tag="#000000">
-                            <Grid>
-                                <Border Background="#000000" CornerRadius="6"/>
-                                <FontIcon x:Name="BlackCheck" Glyph="&#xE73E;" FontSize="15" Visibility="Collapsed"
-                                          VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,10,0"/>
-                                <TextBlock Text="黑色" FontSize="12" VerticalAlignment="Bottom" HorizontalAlignment="Left"
-                                           Margin="10,0,0,8"/>
-                            </Grid>
-                        </Button>
-                        <Button x:Name="BlueCard" Grid.Row="1" Grid.Column="0" Style="{StaticResource ColorCardStyle}"
-                                Click="OnColorCardClick" Tag="#102A43">
-                            <Grid>
-                                <Border Background="#102A43" CornerRadius="6"/>
-                                <FontIcon x:Name="BlueCheck" Glyph="&#xE73E;" FontSize="15" Visibility="Collapsed"
-                                          VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,10,0"/>
-                                <TextBlock Text="深蓝" FontSize="12" VerticalAlignment="Bottom" HorizontalAlignment="Left"
-                                           Margin="10,0,0,8"/>
-                            </Grid>
-                        </Button>
-                        <Button x:Name="PurpleCard" Grid.Row="1" Grid.Column="1" Style="{StaticResource ColorCardStyle}"
-                                Click="OnColorCardClick" Tag="#2D1B4E">
-                            <Grid>
-                                <Border Background="#2D1B4E" CornerRadius="6"/>
-                                <FontIcon x:Name="PurpleCheck" Glyph="&#xE73E;" FontSize="15" Visibility="Collapsed"
-                                          VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,10,0"/>
-                                <TextBlock Text="深紫" FontSize="12" VerticalAlignment="Bottom" HorizontalAlignment="Left"
-                                           Margin="10,0,0,8"/>
-                            </Grid>
-                        </Button>
-                        <Button x:Name="GreenCard" Grid.Row="1" Grid.Column="2" Style="{StaticResource ColorCardStyle}"
-                                Click="OnColorCardClick" Tag="#1B3A2A">
-                            <Grid>
-                                <Border Background="#1B3A2A" CornerRadius="6"/>
-                                <FontIcon x:Name="GreenCheck" Glyph="&#xE73E;" FontSize="15" Visibility="Collapsed"
-                                          VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,10,0"/>
-                                <TextBlock Text="墨绿" FontSize="12" VerticalAlignment="Bottom" HorizontalAlignment="Left"
-                                           Margin="10,0,0,8"/>
-                            </Grid>
-                        </Button>
-                    </Grid>
-                </Border>
             </Grid>
         </ScrollViewer>
-
     </Grid>
 </Page>

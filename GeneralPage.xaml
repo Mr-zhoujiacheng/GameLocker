@@ -6,31 +6,49 @@
     xmlns:ctl="using:GameLocker.Controls">
 
     <Page.Resources>
-        <!-- 开关行卡片：轻微圆角 + 类型色渐变底；选中时由代码改 BorderBrush 画白框 -->
-        <Style x:Key="SettingRowStyle" TargetType="Button">
-            <Setter Property="CornerRadius" Value="8"/>
-            <Setter Property="BorderThickness" Value="2"/>
-            <Setter Property="BorderBrush" Value="Transparent"/>
-            <Setter Property="Padding" Value="12,10"/>
-            <Setter Property="MinHeight" Value="72"/>
+        <!-- 紧凑两列开关磁贴：适配手柄 D-Pad 网格导航，上方图标+开关，下方标题+简述 -->
+        <Style x:Key="ToggleTileStyle" TargetType="Button">
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="BorderThickness" Value="1.5"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageCard}"/>
+            <Setter Property="Padding" Value="12,8"/>
+            <Setter Property="MinHeight" Value="74"/>
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="VerticalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+            <Setter Property="IsTabStop" Value="False"/>
+        </Style>
+
+        <!-- 通栏设置卡片：用于说明较长的开关项或快捷入口 -->
+        <Style x:Key="WideRowStyle" TargetType="Button">
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="BorderThickness" Value="1.5"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+            <Setter Property="Background" Value="{StaticResource LauncherPageCard}"/>
+            <Setter Property="Padding" Value="12,8"/>
+            <Setter Property="MinHeight" Value="52"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="VerticalAlignment" Value="Stretch"/>
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="IsTabStop" Value="False"/>
         </Style>
-        <!-- 开关本体：自绘胶囊（隐去 On/Off 文字与多余留白），随 IsOn 变色、滑块滑动 -->
+
+        <!-- 开关本体：自绘对称胶囊（隐去 On/Off 文字与多余留白），随 IsOn 变色、滑块平滑滑动 -->
         <Style x:Key="CleanToggleStyle" TargetType="ToggleSwitch">
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ToggleSwitch">
-                        <Grid Width="44" Height="22" Background="Transparent">
-                            <Border Width="40" Height="20" CornerRadius="10" Background="{StaticResource LauncherPageSurface}"
+                        <Grid Width="44" Height="24" Background="Transparent">
+                            <Border Width="44" Height="24" CornerRadius="12" Background="{StaticResource LauncherPageSurface}"
                                     BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
                                     HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            <Border x:Name="Fill" Width="40" Height="20" CornerRadius="10" Background="{StaticResource LauncherPageAccent}"
+                            <Border x:Name="Fill" Width="44" Height="24" CornerRadius="12" Background="{StaticResource LauncherPageAccent}"
                                     Opacity="0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            <Ellipse x:Name="Knob" Width="14" Height="14" Fill="{StaticResource LauncherPageInk}"
-                                     HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,0,0">
+                            <Ellipse x:Name="Knob" Width="16" Height="16" Fill="{StaticResource LauncherPageInk}"
+                                     HorizontalAlignment="Left" VerticalAlignment="Center" Margin="4,0,0,0">
                                 <Ellipse.RenderTransform>
                                     <CompositeTransform/>
                                 </Ellipse.RenderTransform>
@@ -70,13 +88,14 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
         <!-- 窗口位置可视化选项卡片 -->
         <Style x:Key="DockOptionCardStyle" TargetType="Button">
-            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="CornerRadius" Value="11"/>
             <Setter Property="BorderThickness" Value="1.5"/>
-            <Setter Property="BorderBrush" Value="Transparent"/>
-            <Setter Property="Padding" Value="10,12,10,10"/>
-            <Setter Property="MinHeight" Value="104"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
+            <Setter Property="Padding" Value="8,8,8,7"/>
+            <Setter Property="MinHeight" Value="84"/>
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
             <Setter Property="VerticalAlignment" Value="Stretch"/>
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
@@ -86,371 +105,445 @@
     </Page.Resources>
 
     <Grid Background="{StaticResource LauncherPageBackground}" XYFocusKeyboardNavigation="Enabled">
-
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <ctl:SettingsHeader x:Name="GeneralHeader" Grid.Row="0" Title="常规" Subtitle="GENERAL" Hints="DPAD:选择|A:切换|B:返回"/>
 
-        <!-- 内容区可滚动：窄窗口下控件不被遮盖 -->
-        <ScrollViewer x:Name="ContentScroll" Grid.Row="1" Padding="20,8,20,10" VerticalScrollBarVisibility="Hidden">
-            <Grid x:Name="SwitchGrid" ColumnSpacing="10" RowSpacing="10" VerticalAlignment="Top">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="0"/>
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
+        <!-- 内容区可滚动：外层 Grid 占满视口宽度，内层 StackPanel 限宽居中，避免 ScrollViewer+MaxWidth 偏右裁切 -->
+        <ScrollViewer x:Name="ContentScroll" Grid.Row="1" Padding="18,2,18,16"
+                      HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollBarVisibility="Hidden">
+            <Grid HorizontalAlignment="Stretch">
+                <StackPanel x:Name="ContentStack" Spacing="10" MaxWidth="780"
+                            HorizontalAlignment="Stretch" VerticalAlignment="Top">
 
-                <!-- 首次使用引导（首位入口） -->
-                <Button x:Name="OnboardingRow" Style="{StaticResource SettingRowStyle}" Click="OnOnboardingRowClick" Background="{StaticResource LauncherPageCard}">
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Border Width="3" Height="40" Background="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center"/>
-                        <Border Grid.Column="1" Width="34" Height="34" Background="{StaticResource LauncherPageAccentTint}"
-                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE897;" FontSize="16"/>
-                        </Border>
-                        <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="首次使用引导" FontSize="15" FontWeight="SemiBold"/>
-                            <TextBlock Text="重新打开交互式引导，调整储存功能、停靠位置与主题" FontSize="11.5"
-                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
-                        </StackPanel>
-                        <FontIcon Grid.Column="3" Glyph="&#xE76C;" FontSize="12" Opacity="0.55" VerticalAlignment="Center"/>
-                    </Grid>
-                </Button>
-
-                <!-- 自启动 -->
-                <Button x:Name="AutoStartRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick" Background="{StaticResource LauncherPageCard}">
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Border Width="3" Height="40" Background="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center"/>
-                        <Border Grid.Column="1" Width="34" Height="34" Background="{StaticResource LauncherPageAccentTint}"
-                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE7E8;" FontSize="16"/>
-                        </Border>
-                        <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="自启动" FontSize="15" FontWeight="SemiBold"/>
-                            <TextBlock Text="开机后自动运行 Game Locker" FontSize="11.5"
-                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
-                        </StackPanel>
-                        <ToggleSwitch x:Name="AutoStartToggle" Grid.Column="3" Style="{StaticResource CleanToggleStyle}"
-                                      IsHitTestVisible="False" VerticalAlignment="Center"
-                                      OnContent="" OffContent=""
-                                      Toggled="OnToggleChanged"/>
-                    </Grid>
-                </Button>
-
-                <!-- 启动后隐藏 -->
-                <Button x:Name="HideAfterLaunchRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick" Background="{StaticResource LauncherPageCard}">
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Border Width="3" Height="40" Background="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center"/>
-                        <Border Grid.Column="1" Width="34" Height="34" Background="{StaticResource LauncherPageAccentTint}"
-                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE921;" FontSize="16"/>
-                        </Border>
-                        <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="启动后隐藏" FontSize="15" FontWeight="SemiBold"/>
-                            <TextBlock Text="启动程序后自动隐藏窗口到托盘" FontSize="11.5"
-                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
-                        </StackPanel>
-                        <ToggleSwitch x:Name="HideAfterLaunchToggle" Grid.Column="3" Style="{StaticResource CleanToggleStyle}"
-                                      IsHitTestVisible="False" VerticalAlignment="Center"
-                                      OnContent="" OffContent=""
-                                      Toggled="OnToggleChanged"/>
-                    </Grid>
-                </Button>
-
-                <!-- 全屏模式 -->
-                <Button x:Name="XboxBigScreenRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick" Background="{StaticResource LauncherPageCard}">
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Border Width="3" Height="40" Background="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center"/>
-                        <Border Grid.Column="1" Width="34" Height="34" Background="{StaticResource LauncherPageAccentTint}"
-                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE7FC;" FontSize="16"/>
-                        </Border>
-                        <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="全屏模式" FontSize="15" FontWeight="SemiBold"/>
-                            <TextBlock x:Name="XboxBigScreenHint" Text="全屏显示游戏库" FontSize="11.5"
-                                       Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
-                        </StackPanel>
-                        <ToggleSwitch x:Name="XboxBigScreenToggle" Grid.Column="3" Style="{StaticResource CleanToggleStyle}"
-                                      IsHitTestVisible="False" VerticalAlignment="Center"
-                                      OnContent="" OffContent=""
-                                      Toggled="OnXboxBigScreenChanged"/>
-                    </Grid>
-                </Button>
-
-                <!-- 操作音效 -->
-                <Button x:Name="UiSoundRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick" Background="{StaticResource LauncherPageCard}">
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Border Width="3" Height="40" Background="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center"/>
-                        <Border Grid.Column="1" Width="34" Height="34" Background="{StaticResource LauncherPageAccentTint}"
-                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE767;" FontSize="16"/>
-                        </Border>
-                        <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="操作音效" FontSize="15" FontWeight="SemiBold"/>
-                            <TextBlock Text="手柄移动磁贴、A/B 键的提示音" FontSize="11.5"
-                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
-                        </StackPanel>
-                        <ToggleSwitch x:Name="UiSoundToggle" Grid.Column="3" Style="{StaticResource CleanToggleStyle}"
-                                      IsHitTestVisible="False" VerticalAlignment="Center"
-                                      OnContent="" OffContent=""
-                                      Toggled="OnUiSoundChanged"/>
-                    </Grid>
-                </Button>
-
-                <!-- 边缘手势呼出 -->
-                <Button x:Name="EdgeGestureRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick" Background="{StaticResource LauncherPageCard}">
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Border Width="3" Height="40" Background="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center"/>
-                        <Border Grid.Column="1" Width="34" Height="34" Background="{StaticResource LauncherPageAccentTint}"
-                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE927;" FontSize="16"/>
-                        </Border>
-                        <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="边缘手势呼出" FontSize="15" FontWeight="SemiBold"/>
-                            <TextBlock x:Name="EdgeGestureHint" Text="开启时需管理员授权，屏蔽系统边缘滑动" FontSize="11.5"
-                                       Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
-                        </StackPanel>
-                        <ToggleSwitch x:Name="EdgeGestureToggle" Grid.Column="3" Style="{StaticResource CleanToggleStyle}"
-                                      IsHitTestVisible="False" VerticalAlignment="Center"
-                                      OnContent="" OffContent=""
-                                      Toggled="OnEdgeGestureChanged"/>
-                    </Grid>
-                </Button>
-
-                <!-- 平板模式 -->
-                <Button x:Name="TabletModeRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick" Background="{StaticResource LauncherPageCard}">
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Border Width="3" Height="40" Background="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center"/>
-                        <Border Grid.Column="1" Width="34" Height="34" Background="{StaticResource LauncherPageAccentTint}"
-                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE70A;" FontSize="16"/>
-                        </Border>
-                        <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="平板模式" FontSize="15" FontWeight="SemiBold"/>
-                            <TextBlock Text="隐藏所有页面底部的手柄按键提示条" FontSize="11.5"
-                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
-                        </StackPanel>
-                        <ToggleSwitch x:Name="TabletModeToggle" Grid.Column="3" Style="{StaticResource CleanToggleStyle}"
-                                      IsHitTestVisible="False" VerticalAlignment="Center"
-                                      OnContent="" OffContent=""
-                                      Toggled="OnTabletModeChanged"/>
-                    </Grid>
-                </Button>
-
-                <!-- 替代 Windows 开始菜单 -->
-                <Button x:Name="StartMenuRow" Style="{StaticResource SettingRowStyle}" Click="OnRowClick" Background="{StaticResource LauncherPageCard}">
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Border Width="3" Height="40" Background="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center"/>
-                        <Border Grid.Column="1" Width="34" Height="34" Background="{StaticResource LauncherPageAccentTint}"
-                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE700;" FontSize="16"/>
-                        </Border>
-                        <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="替代 Windows 开始菜单" FontSize="15" FontWeight="SemiBold"/>
-                            <TextBlock Text="Win 键改为呼出/收起本启动器" FontSize="11.5"
-                                       Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
-                        </StackPanel>
-                        <ToggleSwitch x:Name="StartMenuToggle" Grid.Column="3" Style="{StaticResource CleanToggleStyle}"
-                                      IsHitTestVisible="False" VerticalAlignment="Center"
-                                      OnContent="" OffContent=""
-                                      Toggled="OnStartMenuChanged"/>
-                    </Grid>
-                </Button>
-
-                <!-- 窗口位置：现代化可视化示意图卡片 -->
-                <Border x:Name="DockSideCard" CornerRadius="8" BorderThickness="1"
-                        BorderBrush="{StaticResource LauncherPageBorder}"
-                        Background="{StaticResource LauncherPageCard}"
-                        Padding="14,12">
-                    <StackPanel Spacing="12">
-                        <Grid ColumnSpacing="12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <Border Width="3" Height="36" Background="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center"/>
-                            <Border Grid.Column="1" Width="34" Height="34" CornerRadius="6"
-                                    Background="{StaticResource LauncherPageAccentTint}"
-                                    BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE7F4;" FontSize="16"/>
-                            </Border>
-                            <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
-                                <TextBlock Text="窗口位置" FontSize="15" FontWeight="SemiBold"/>
-                                <TextBlock Text="居中时窗口悬浮不贴四边，宽度按比例放大；边缘手势从对应方向呼出"
-                                           FontSize="11.5" Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
+                    <!-- ═══ 分组一：启动与形态 ═══ -->
+                    <StackPanel Spacing="6">
+                        <Grid Margin="2,0,2,0">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Border Width="3.5" Height="13" CornerRadius="2"
+                                        Background="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                                <TextBlock Text="启动与形态" FontSize="13" FontWeight="SemiBold"
+                                           Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
                             </StackPanel>
-                            <Border Grid.Column="3" CornerRadius="10" Padding="9,3"
-                                    Background="{StaticResource LauncherPageAccentTint}"
-                                    BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}"
-                                    VerticalAlignment="Center">
-                                <TextBlock x:Name="DockSideBadgeText" Text="左侧停靠" FontSize="11.5"
-                                           FontWeight="SemiBold" Foreground="{StaticResource LauncherPageAccent}"/>
-                            </Border>
+                            <TextBlock Text="STARTUP &amp; MODE" FontSize="10" CharacterSpacing="140"
+                                       Foreground="{StaticResource LauncherPageMutedInk}" Opacity="0.72"
+                                       HorizontalAlignment="Right" VerticalAlignment="Center"/>
                         </Grid>
 
-                        <!-- 三列并排可视化停靠卡片：手柄左右跨列，按 A / 点击直接切换 -->
-                        <Grid x:Name="DockSidePanel" ColumnSpacing="10">
+                        <Grid x:Name="StartupGrid" ColumnSpacing="9" RowSpacing="9">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
 
-                            <!-- 左侧停靠 -->
-                            <Button x:Name="LeftDockBtn" Grid.Column="0" Style="{StaticResource DockOptionCardStyle}"
-                                    Background="{StaticResource LauncherPageSurface}" Click="OnDockSideClick" Tag="Left">
-                                <Grid>
-                                    <FontIcon x:Name="LeftDockCheck" Glyph="&#xE73E;" FontSize="12"
-                                              Foreground="{StaticResource LauncherPageAccent}"
-                                              HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed"/>
-                                    <StackPanel Spacing="7" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                        <!-- 迷你屏幕示意图：窗口贴左 -->
-                                        <Border Width="76" Height="46" CornerRadius="5"
+                            <!-- 开机自启动 -->
+                            <Button x:Name="AutoStartRow" Grid.Row="0" Grid.Column="0"
+                                    Style="{StaticResource ToggleTileStyle}" Click="OnRowClick">
+                                <Grid RowSpacing="5">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
+                                    <Grid>
+                                        <Border x:Name="AutoStartIconBox" Width="30" Height="30" CornerRadius="8"
                                                 Background="{StaticResource LauncherPageSurface}"
                                                 BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
-                                                Padding="3">
-                                            <Grid>
-                                                <Border Width="28" HorizontalAlignment="Left" VerticalAlignment="Stretch"
-                                                        CornerRadius="3" Background="{StaticResource LauncherPageAccent}" Opacity="0.92"/>
-                                                <Border Height="2" VerticalAlignment="Bottom" Margin="34,0,4,1"
-                                                        CornerRadius="1" Background="{StaticResource LauncherPageBorder}" Opacity="0.45"/>
-                                            </Grid>
+                                                HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <FontIcon x:Name="AutoStartIcon" Glyph="&#xE7E8;" FontSize="14"/>
                                         </Border>
-                                        <StackPanel Spacing="1" HorizontalAlignment="Center">
-                                            <TextBlock Text="左侧停靠" FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-                                            <TextBlock Text="左边缘滑出" FontSize="10.5" Foreground="{StaticResource LauncherPageMutedInk}" HorizontalAlignment="Center"/>
-                                        </StackPanel>
+                                        <ToggleSwitch x:Name="AutoStartToggle" Style="{StaticResource CleanToggleStyle}"
+                                                      IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                      OnContent="" OffContent="" Toggled="OnToggleChanged"/>
+                                    </Grid>
+                                    <StackPanel Grid.Row="1" Spacing="2" VerticalAlignment="Bottom">
+                                        <TextBlock Text="开机自启动" FontSize="14" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource LauncherPageInk}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="开机后自动运行 Game Locker" FontSize="11.5"
+                                                   Foreground="{StaticResource LauncherPageMutedInk}"
+                                                   TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
                                 </Grid>
                             </Button>
 
-                            <!-- 居中悬浮 -->
-                            <Button x:Name="CenterDockBtn" Grid.Column="1" Style="{StaticResource DockOptionCardStyle}"
-                                    Background="{StaticResource LauncherPageSurface}" Click="OnDockSideClick" Tag="Center">
-                                <Grid>
-                                    <FontIcon x:Name="CenterDockCheck" Glyph="&#xE73E;" FontSize="12"
-                                              Foreground="{StaticResource LauncherPageAccent}"
-                                              HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed"/>
-                                    <StackPanel Spacing="7" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                        <!-- 迷你屏幕示意图：窗口居中悬浮 -->
-                                        <Border Width="76" Height="46" CornerRadius="5"
+                            <!-- 启动后隐藏 -->
+                            <Button x:Name="HideAfterLaunchRow" Grid.Row="0" Grid.Column="1"
+                                    Style="{StaticResource ToggleTileStyle}" Click="OnRowClick">
+                                <Grid RowSpacing="5">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
+                                    <Grid>
+                                        <Border x:Name="HideAfterLaunchIconBox" Width="30" Height="30" CornerRadius="8"
                                                 Background="{StaticResource LauncherPageSurface}"
                                                 BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
-                                                Padding="3">
-                                            <Grid>
-                                                <Border Width="42" Height="26" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                        CornerRadius="3.5" Background="{StaticResource LauncherPageAccent}" Opacity="0.92"/>
-                                                <Border Height="2" Width="18" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,1,0,0"
-                                                        CornerRadius="1" Background="{StaticResource LauncherPageBorder}" Opacity="0.55"/>
-                                            </Grid>
+                                                HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <FontIcon x:Name="HideAfterLaunchIcon" Glyph="&#xE921;" FontSize="14"/>
                                         </Border>
-                                        <StackPanel Spacing="1" HorizontalAlignment="Center">
-                                            <TextBlock Text="居中悬浮" FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-                                            <TextBlock Text="顶边缘呼出" FontSize="10.5" Foreground="{StaticResource LauncherPageMutedInk}" HorizontalAlignment="Center"/>
-                                        </StackPanel>
+                                        <ToggleSwitch x:Name="HideAfterLaunchToggle" Style="{StaticResource CleanToggleStyle}"
+                                                      IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                      OnContent="" OffContent="" Toggled="OnToggleChanged"/>
+                                    </Grid>
+                                    <StackPanel Grid.Row="1" Spacing="2" VerticalAlignment="Bottom">
+                                        <TextBlock Text="启动后隐藏" FontSize="14" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource LauncherPageInk}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="启动应用后自动收起窗口至托盘" FontSize="11.5"
+                                                   Foreground="{StaticResource LauncherPageMutedInk}"
+                                                   TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
                                 </Grid>
                             </Button>
 
-                            <!-- 右侧停靠 -->
-                            <Button x:Name="RightDockBtn" Grid.Column="2" Style="{StaticResource DockOptionCardStyle}"
-                                    Background="{StaticResource LauncherPageSurface}" Click="OnDockSideClick" Tag="Right">
-                                <Grid>
-                                    <FontIcon x:Name="RightDockCheck" Glyph="&#xE73E;" FontSize="12"
-                                              Foreground="{StaticResource LauncherPageAccent}"
-                                              HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed"/>
-                                    <StackPanel Spacing="7" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                        <!-- 迷你屏幕示意图：窗口贴右 -->
-                                        <Border Width="76" Height="46" CornerRadius="5"
+                            <!-- 全屏模式 -->
+                            <Button x:Name="XboxBigScreenRow" Grid.Row="1" Grid.Column="0"
+                                    Style="{StaticResource ToggleTileStyle}" Click="OnRowClick">
+                                <Grid RowSpacing="5">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
+                                    <Grid>
+                                        <Border x:Name="XboxBigScreenIconBox" Width="30" Height="30" CornerRadius="8"
                                                 Background="{StaticResource LauncherPageSurface}"
                                                 BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
-                                                Padding="3">
-                                            <Grid>
-                                                <Border Width="28" HorizontalAlignment="Right" VerticalAlignment="Stretch"
-                                                        CornerRadius="3" Background="{StaticResource LauncherPageAccent}" Opacity="0.92"/>
-                                                <Border Height="2" VerticalAlignment="Bottom" Margin="4,0,34,1"
-                                                        CornerRadius="1" Background="{StaticResource LauncherPageBorder}" Opacity="0.45"/>
-                                            </Grid>
+                                                HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <FontIcon x:Name="XboxBigScreenIcon" Glyph="&#xE7FC;" FontSize="14"/>
                                         </Border>
-                                        <StackPanel Spacing="1" HorizontalAlignment="Center">
-                                            <TextBlock Text="右侧停靠" FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-                                            <TextBlock Text="右边缘滑出" FontSize="10.5" Foreground="{StaticResource LauncherPageMutedInk}" HorizontalAlignment="Center"/>
-                                        </StackPanel>
+                                        <ToggleSwitch x:Name="XboxBigScreenToggle" Style="{StaticResource CleanToggleStyle}"
+                                                      IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                      OnContent="" OffContent="" Toggled="OnXboxBigScreenChanged"/>
+                                    </Grid>
+                                    <StackPanel Grid.Row="1" Spacing="2" VerticalAlignment="Bottom">
+                                        <TextBlock Text="全屏模式" FontSize="14" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource LauncherPageInk}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock x:Name="XboxBigScreenHint" Text="全屏显示游戏库" FontSize="11.5"
+                                                   Foreground="{StaticResource LauncherPageMutedInk}"
+                                                   TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Button>
+
+                            <!-- 替代 Windows 开始菜单 -->
+                            <Button x:Name="StartMenuRow" Grid.Row="1" Grid.Column="1"
+                                    Style="{StaticResource ToggleTileStyle}" Click="OnRowClick">
+                                <Grid RowSpacing="5">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
+                                    <Grid>
+                                        <Border x:Name="StartMenuIconBox" Width="30" Height="30" CornerRadius="8"
+                                                Background="{StaticResource LauncherPageSurface}"
+                                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
+                                                HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <FontIcon x:Name="StartMenuIcon" Glyph="&#xE700;" FontSize="14"/>
+                                        </Border>
+                                        <ToggleSwitch x:Name="StartMenuToggle" Style="{StaticResource CleanToggleStyle}"
+                                                      IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                      OnContent="" OffContent="" Toggled="OnStartMenuChanged"/>
+                                    </Grid>
+                                    <StackPanel Grid.Row="1" Spacing="2" VerticalAlignment="Bottom">
+                                        <TextBlock Text="替代开始菜单" FontSize="14" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource LauncherPageInk}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="Win 键改为呼出或收起本启动器" FontSize="11.5"
+                                                   Foreground="{StaticResource LauncherPageMutedInk}"
+                                                   TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
                                 </Grid>
                             </Button>
                         </Grid>
                     </StackPanel>
-                </Border>
+
+                    <!-- ═══ 分组二：窗口位置（替代开始菜单开启时整组折叠） ═══ -->
+                    <StackPanel x:Name="DockSideCard" Spacing="6">
+                        <Grid Margin="2,0,2,0">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Border Width="3.5" Height="13" CornerRadius="2"
+                                        Background="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                                <TextBlock Text="窗口位置" FontSize="13" FontWeight="SemiBold"
+                                           Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <Border HorizontalAlignment="Right" VerticalAlignment="Center"
+                                    CornerRadius="10" Padding="9,2"
+                                    Background="{StaticResource LauncherPageAccentTint}"
+                                    BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}">
+                                <TextBlock x:Name="DockSideBadgeText" Text="左侧停靠" FontSize="11"
+                                           FontWeight="SemiBold" Foreground="{StaticResource LauncherPageAccent}"/>
+                            </Border>
+                        </Grid>
+
+                        <Border CornerRadius="12" BorderThickness="1"
+                                BorderBrush="{StaticResource LauncherPageBorder}"
+                                Background="{StaticResource LauncherPageCard}"
+                                Padding="9,8,9,7">
+                            <StackPanel Spacing="6">
+                                <!-- 三列并排可视化停靠卡片：手柄左右跨列，按 A / 点击直接切换 -->
+                                <Grid x:Name="DockSidePanel" ColumnSpacing="9">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <!-- 左侧停靠 -->
+                                    <Button x:Name="LeftDockBtn" Grid.Column="0" Style="{StaticResource DockOptionCardStyle}"
+                                            Background="{StaticResource LauncherPageSurface}" Click="OnDockSideClick" Tag="Left">
+                                        <Grid>
+                                            <Border x:Name="LeftDockCheckBadge" Width="18" Height="18" CornerRadius="9"
+                                                    Background="{StaticResource LauncherPageAccent}"
+                                                    HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed">
+                                                <FontIcon x:Name="LeftDockCheck" Glyph="&#xE73E;" FontSize="10"
+                                                          Foreground="{StaticResource LauncherPageOnAccent}"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <StackPanel Spacing="5" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Border Width="68" Height="38" CornerRadius="6"
+                                                        Background="{StaticResource LauncherPageSurface}"
+                                                        BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
+                                                        Padding="3">
+                                                    <Grid>
+                                                        <Border Width="25" HorizontalAlignment="Left" VerticalAlignment="Stretch"
+                                                                CornerRadius="3.5" Background="{StaticResource LauncherPageAccent}" Opacity="0.92"/>
+                                                        <Border Height="2" VerticalAlignment="Bottom" Margin="29,0,4,1"
+                                                                CornerRadius="1" Background="{StaticResource LauncherPageBorder}" Opacity="0.5"/>
+                                                    </Grid>
+                                                </Border>
+                                                <StackPanel Spacing="1" HorizontalAlignment="Center">
+                                                    <TextBlock Text="左侧停靠" FontSize="12.5" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                                    <TextBlock Text="左边缘滑出" FontSize="10.5" Foreground="{StaticResource LauncherPageMutedInk}" HorizontalAlignment="Center"/>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Button>
+
+                                    <!-- 居中悬浮 -->
+                                    <Button x:Name="CenterDockBtn" Grid.Column="1" Style="{StaticResource DockOptionCardStyle}"
+                                            Background="{StaticResource LauncherPageSurface}" Click="OnDockSideClick" Tag="Center">
+                                        <Grid>
+                                            <Border x:Name="CenterDockCheckBadge" Width="18" Height="18" CornerRadius="9"
+                                                    Background="{StaticResource LauncherPageAccent}"
+                                                    HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed">
+                                                <FontIcon x:Name="CenterDockCheck" Glyph="&#xE73E;" FontSize="10"
+                                                          Foreground="{StaticResource LauncherPageOnAccent}"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <StackPanel Spacing="5" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Border Width="68" Height="38" CornerRadius="6"
+                                                        Background="{StaticResource LauncherPageSurface}"
+                                                        BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
+                                                        Padding="3">
+                                                    <Grid>
+                                                        <Border Width="36" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                CornerRadius="3.5" Background="{StaticResource LauncherPageAccent}" Opacity="0.92"/>
+                                                        <Border Height="2" Width="16" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,1,0,0"
+                                                                CornerRadius="1" Background="{StaticResource LauncherPageBorder}" Opacity="0.55"/>
+                                                    </Grid>
+                                                </Border>
+                                                <StackPanel Spacing="1" HorizontalAlignment="Center">
+                                                    <TextBlock Text="居中悬浮" FontSize="12.5" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                                    <TextBlock Text="顶边缘呼出" FontSize="10.5" Foreground="{StaticResource LauncherPageMutedInk}" HorizontalAlignment="Center"/>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Button>
+
+                                    <!-- 右侧停靠 -->
+                                    <Button x:Name="RightDockBtn" Grid.Column="2" Style="{StaticResource DockOptionCardStyle}"
+                                            Background="{StaticResource LauncherPageSurface}" Click="OnDockSideClick" Tag="Right">
+                                        <Grid>
+                                            <Border x:Name="RightDockCheckBadge" Width="18" Height="18" CornerRadius="9"
+                                                    Background="{StaticResource LauncherPageAccent}"
+                                                    HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed">
+                                                <FontIcon x:Name="RightDockCheck" Glyph="&#xE73E;" FontSize="10"
+                                                          Foreground="{StaticResource LauncherPageOnAccent}"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <StackPanel Spacing="5" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Border Width="68" Height="38" CornerRadius="6"
+                                                        Background="{StaticResource LauncherPageSurface}"
+                                                        BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
+                                                        Padding="3">
+                                                    <Grid>
+                                                        <Border Width="25" HorizontalAlignment="Right" VerticalAlignment="Stretch"
+                                                                CornerRadius="3.5" Background="{StaticResource LauncherPageAccent}" Opacity="0.92"/>
+                                                        <Border Height="2" VerticalAlignment="Bottom" Margin="4,0,29,1"
+                                                                CornerRadius="1" Background="{StaticResource LauncherPageBorder}" Opacity="0.5"/>
+                                                    </Grid>
+                                                </Border>
+                                                <StackPanel Spacing="1" HorizontalAlignment="Center">
+                                                    <TextBlock Text="右侧停靠" FontSize="12.5" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                                    <TextBlock Text="右边缘滑出" FontSize="10.5" Foreground="{StaticResource LauncherPageMutedInk}" HorizontalAlignment="Center"/>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Button>
+                                </Grid>
+
+                                <TextBlock Text="居中时窗口悬浮不贴四边并按比例放大，边缘手势从对应方向呼出"
+                                           FontSize="11" Foreground="{StaticResource LauncherPageMutedInk}"
+                                           Opacity="0.86" Margin="2,0,2,0" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- ═══ 分组三：交互与反馈 ═══ -->
+                    <StackPanel Spacing="6">
+                        <Grid Margin="2,0,2,0">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Border Width="3.5" Height="13" CornerRadius="2"
+                                        Background="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                                <TextBlock Text="交互与反馈" FontSize="13" FontWeight="SemiBold"
+                                           Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <TextBlock Text="INTERACTION" FontSize="10" CharacterSpacing="140"
+                                       Foreground="{StaticResource LauncherPageMutedInk}" Opacity="0.72"
+                                       HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                        </Grid>
+
+                        <Grid x:Name="InteractionGrid" ColumnSpacing="9" RowSpacing="9">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+
+                            <!-- 操作音效 -->
+                            <Button x:Name="UiSoundRow" Grid.Row="0" Grid.Column="0"
+                                    Style="{StaticResource ToggleTileStyle}" Click="OnRowClick">
+                                <Grid RowSpacing="5">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
+                                    <Grid>
+                                        <Border x:Name="UiSoundIconBox" Width="30" Height="30" CornerRadius="8"
+                                                Background="{StaticResource LauncherPageSurface}"
+                                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
+                                                HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <FontIcon x:Name="UiSoundIcon" Glyph="&#xE767;" FontSize="14"/>
+                                        </Border>
+                                        <ToggleSwitch x:Name="UiSoundToggle" Style="{StaticResource CleanToggleStyle}"
+                                                      IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                      OnContent="" OffContent="" Toggled="OnUiSoundChanged"/>
+                                    </Grid>
+                                    <StackPanel Grid.Row="1" Spacing="2" VerticalAlignment="Bottom">
+                                        <TextBlock Text="操作音效" FontSize="14" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource LauncherPageInk}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="手柄导航与 A/B 按键提示音" FontSize="11.5"
+                                                   Foreground="{StaticResource LauncherPageMutedInk}"
+                                                   TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Button>
+
+                            <!-- 平板模式 -->
+                            <Button x:Name="TabletModeRow" Grid.Row="0" Grid.Column="1"
+                                    Style="{StaticResource ToggleTileStyle}" Click="OnRowClick">
+                                <Grid RowSpacing="5">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
+                                    <Grid>
+                                        <Border x:Name="TabletModeIconBox" Width="30" Height="30" CornerRadius="8"
+                                                Background="{StaticResource LauncherPageSurface}"
+                                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
+                                                HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <FontIcon x:Name="TabletModeIcon" Glyph="&#xE70A;" FontSize="14"/>
+                                        </Border>
+                                        <ToggleSwitch x:Name="TabletModeToggle" Style="{StaticResource CleanToggleStyle}"
+                                                      IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                      OnContent="" OffContent="" Toggled="OnTabletModeChanged"/>
+                                    </Grid>
+                                    <StackPanel Grid.Row="1" Spacing="2" VerticalAlignment="Bottom">
+                                        <TextBlock Text="平板模式" FontSize="14" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource LauncherPageInk}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="隐藏页面底部的手柄按键提示条" FontSize="11.5"
+                                                   Foreground="{StaticResource LauncherPageMutedInk}"
+                                                   TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Button>
+
+                            <!-- 边缘手势呼出（通栏展示，确保系统策略提示与错误信息完整可读） -->
+                            <Button x:Name="EdgeGestureRow" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2"
+                                    Style="{StaticResource WideRowStyle}" Click="OnRowClick">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border x:Name="EdgeGestureIconBox" Width="32" Height="32" CornerRadius="8"
+                                            Background="{StaticResource LauncherPageSurface}"
+                                            BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
+                                            VerticalAlignment="Center">
+                                        <FontIcon x:Name="EdgeGestureIcon" Glyph="&#xE927;" FontSize="14"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="边缘手势呼出" FontSize="14" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource LauncherPageInk}"/>
+                                        <TextBlock x:Name="EdgeGestureHint" Text="开启时需管理员授权，屏蔽系统边缘滑动" FontSize="11.5"
+                                                   Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="EdgeGestureToggle" Grid.Column="2" Style="{StaticResource CleanToggleStyle}"
+                                                  IsHitTestVisible="False" VerticalAlignment="Center"
+                                                  OnContent="" OffContent="" Toggled="OnEdgeGestureChanged"/>
+                                </Grid>
+                            </Button>
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- ═══ 底部快捷入口：首次使用引导 ═══ -->
+                    <Button x:Name="OnboardingRow" Style="{StaticResource WideRowStyle}" Click="OnOnboardingRowClick" MinHeight="48">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Width="30" Height="30" CornerRadius="8"
+                                    Background="{StaticResource LauncherPageAccentTint}"
+                                    BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}"
+                                    VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE897;" FontSize="14" Foreground="{StaticResource LauncherPageAccent}"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                <TextBlock Text="重新打开首次使用引导" FontSize="13.5" FontWeight="SemiBold"
+                                           Foreground="{StaticResource LauncherPageInk}"/>
+                                <TextBlock Text="按步骤调整储存功能、停靠位置与视觉主题" FontSize="11"
+                                           Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                            <Border Grid.Column="2" CornerRadius="7" Padding="8,2.5" Margin="0,3,0,0"
+                                    Background="{StaticResource LauncherPageSurface}"
+                                    BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
+                                    VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="进入" FontSize="11" FontWeight="SemiBold"
+                                               Foreground="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center"/>
+                                    <FontIcon Glyph="&#xE76C;" FontSize="9.5" Foreground="{StaticResource LauncherPageMutedInk}"
+                                              VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </Button>
+
+                </StackPanel>
             </Grid>
         </ScrollViewer>
-
     </Grid>
 </Page>

@@ -183,6 +183,33 @@ public partial class App : Application
             return;
         }
 
+        // 仅显示「常规」设置页（--general-preview [width height]）：用于检查常规设置版式，不启动启动器。
+        var generalPreviewIndex = Array.IndexOf(argv, "--general-preview");
+        if (generalPreviewIndex >= 0)
+        {
+            var preview = new Window { Title = "常规 设置预览" };
+            preview.ExtendsContentIntoTitleBar = true;
+            if (preview.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
+            {
+                presenter.SetBorderAndTitleBar(false, false);
+                presenter.IsResizable = false;
+            }
+            preview.Content = CreateLauncherPreviewFrame(preview);
+            var previewWidth = 1024;
+            var previewHeight = 1600;
+            if (generalPreviewIndex + 2 < argv.Length
+                && int.TryParse(argv[generalPreviewIndex + 1], out var reqW) && reqW > 0
+                && int.TryParse(argv[generalPreviewIndex + 2], out var reqH) && reqH > 0)
+            {
+                previewWidth = reqW;
+                previewHeight = reqH;
+            }
+            preview.AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(0, 0, previewWidth, previewHeight));
+            if (preview.Content is Frame frame) frame.Navigate(typeof(GeneralPage));
+            preview.Activate();
+            return;
+        }
+
         // 仅显示「关于」页（--about-preview）：用于检查卡片圆角等版式，不启动启动器。
         if (Array.IndexOf(argv, "--about-preview") >= 0)
         {

@@ -1,33 +1,35 @@
 using GameLocker.Models;
 using GameLocker.Services;
-using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 
 namespace GameLocker;
 
 /// <summary>
-/// 常规设置：开机自启、启动行为、侧边栏停靠位置。
-/// 手柄：方向=移动焦点，A=切换开关/选中单选，View(Select)/B=返回设置主页。
+/// 常规设置：启动与形态、窗口位置、交互与反馈、新手向导。
+/// 手柄：方向=移动焦点，A=切换开关/选中停靠位置，View(Select)/B=返回设置主页。
 /// </summary>
 public sealed partial class GeneralPage : Page, ISettingsGamepad
 {
     private Control[] _controls = [];
-    /// <summary>开关行卡片 → 对应开关（按 A / 点击时切换真正状态）</summary>
-    private (Button row, ToggleSwitch toggle)[] _switchRows = [];
+    /// <summary>开关行卡片 → 对应开关及图标徽章（按 A / 点击时切换真正状态，并同步图标激活态）</summary>
+    private (Button row, ToggleSwitch toggle, Border iconBox, FontIcon icon)[] _switchRows = [];
     /// <summary>窗口位置选项卡片（左侧 / 居中 / 右侧）</summary>
-    private (DockSide side, Button button, FontIcon check)[] _dockOptions = [];
+    private (DockSide side, Button button, Border checkBadge)[] _dockOptions = [];
     private DockSide _selectedDockSide = DockSide.Left;
     private int _index;
     private bool _ready;
     private SelectionGlow? _glow;
 
+    /// <summary>两列开关磁贴的最小可用宽度（侧边栏 512 DIP 与宽屏均排两列，极窄窗口回退单列）</summary>
+    private const double TwoColumnMinWidth = 400;
+
     public GeneralPage()
     {
         InitializeComponent();
-        // 页面用手绘白框当光标：控件被焦点（含页面加载时 WinUI 自动聚焦）不再画系统焦点框，
+        // 页面用手绘强调框当光标：控件被焦点（含页面加载时 WinUI 自动聚焦）不再画系统焦点框，
         // 避免行描边 + 行内开关焦点框两个框；FocusWithRing 指定的光标控件仍保留
         FocusRing.Attach(this);
         if (Content is Panel root) _glow = SelectionGlow.Attach(root, themeBrush: LauncherPageTheme.Accent);
@@ -46,80 +48,89 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
 
         _switchRows =
         [
-            (AutoStartRow, AutoStartToggle),
-            (HideAfterLaunchRow, HideAfterLaunchToggle),
-            (XboxBigScreenRow, XboxBigScreenToggle),
-            (UiSoundRow, UiSoundToggle),
-            (EdgeGestureRow, EdgeGestureToggle),
-            (TabletModeRow, TabletModeToggle),
-            (StartMenuRow, StartMenuToggle)
+            (AutoStartRow, AutoStartToggle, AutoStartIconBox, AutoStartIcon),
+            (HideAfterLaunchRow, HideAfterLaunchToggle, HideAfterLaunchIconBox, HideAfterLaunchIcon),
+            (XboxBigScreenRow, XboxBigScreenToggle, XboxBigScreenIconBox, XboxBigScreenIcon),
+            (StartMenuRow, StartMenuToggle, StartMenuIconBox, StartMenuIcon),
+            (UiSoundRow, UiSoundToggle, UiSoundIconBox, UiSoundIcon),
+            (TabletModeRow, TabletModeToggle, TabletModeIconBox, TabletModeIcon),
+            (EdgeGestureRow, EdgeGestureToggle, EdgeGestureIconBox, EdgeGestureIcon)
         ];
-        foreach (var (_, toggle) in _switchRows) toggle.IsTabStop = false;
+        foreach (var (_, toggle, _, _) in _switchRows) toggle.IsTabStop = false;
 
         _dockOptions =
         [
-            (DockSide.Left, LeftDockBtn, LeftDockCheck),
-            (DockSide.Center, CenterDockBtn, CenterDockCheck),
-            (DockSide.Right, RightDockBtn, RightDockCheck)
+            (DockSide.Left, LeftDockBtn, LeftDockCheckBadge),
+            (DockSide.Center, CenterDockBtn, CenterDockCheckBadge),
+            (DockSide.Right, RightDockBtn, RightDockCheckBadge)
         ];
+        RefreshSwitchRowVisuals();
         RefreshDockOptionVisuals();
 
         UpdateDockVisibility();
         RebuildControls();
 
-        // 卡片网格：宽窗口两列并整块居中，侧边栏窄窗口回成一列靠上
         ContentScroll.SizeChanged += (_, _) => LayoutCards();
         Loaded += (_, _) => LayoutCards();
     }
 
-    /// <summary>可否排两列的最小可用宽度（低于此宽度文字会被挤压，改回单列）</summary>
-    private const double TwoColumnMinWidth = 560;
-
-    /// <summary>按可用宽度重排卡片：宽=两列 + 上下居中；窄=单列 + 靠上</summary>
+    /// <summary>按可用宽度自适应排布：正常/宽屏为两列卡片网格，极窄窗口自动回退单列</summary>
     private void LayoutCards()
     {
-        if (SwitchGrid is null || ContentScroll is null) return;
+        if (StartupGrid is null || InteractionGrid is null || ContentScroll is null) return;
         var avail = ContentScroll.ViewportWidth;
         if (avail <= 0) return;
         var two = avail >= TwoColumnMinWidth;
 
-        SwitchGrid.ColumnDefinitions[1].Width = two
+        // 分组一：启动与形态（4 张开关磁贴 → 2×2 或 4×1）
+        StartupGrid.ColumnDefinitions[1].Width = two
             ? new GridLength(1, GridUnitType.Star)
             : new GridLength(0);
-        SwitchGrid.VerticalAlignment = two ? VerticalAlignment.Center : VerticalAlignment.Top;
-
-        // 首次使用引导排在首位，与 7 个开关卡组成对称 4×2 网格（窄窗口单列顺排）
-        Button[] topCards =
-        [
-            OnboardingRow,
-            AutoStartRow, HideAfterLaunchRow, XboxBigScreenRow,
-            UiSoundRow, EdgeGestureRow, TabletModeRow, StartMenuRow
-        ];
-
-        for (var i = 0; i < topCards.Length; i++)
+        Button[] startupCards = [AutoStartRow, HideAfterLaunchRow, XboxBigScreenRow, StartMenuRow];
+        for (var i = 0; i < startupCards.Length; i++)
         {
-            var card = topCards[i];
-            Grid.SetRow(card, two ? i / 2 : i);
-            Grid.SetColumn(card, two ? i % 2 : 0);
-            Grid.SetColumnSpan(card, 1);
+            Grid.SetRow(startupCards[i], two ? i / 2 : i);
+            Grid.SetColumn(startupCards[i], two ? i % 2 : 0);
+            Grid.SetColumnSpan(startupCards[i], 1);
         }
 
-        var baseRow = two ? (topCards.Length + 1) / 2 : topCards.Length;
-        Grid.SetRow(DockSideCard, baseRow);
-        Grid.SetColumn(DockSideCard, 0);
-        Grid.SetColumnSpan(DockSideCard, 2);
+        // 分组三：交互与反馈（操作音效+平板模式并排，边缘手势呼出通栏）
+        InteractionGrid.ColumnDefinitions[1].Width = two
+            ? new GridLength(1, GridUnitType.Star)
+            : new GridLength(0);
+        Grid.SetRow(UiSoundRow, 0);
+        Grid.SetColumn(UiSoundRow, 0);
+        Grid.SetColumnSpan(UiSoundRow, 1);
+
+        Grid.SetRow(TabletModeRow, two ? 0 : 1);
+        Grid.SetColumn(TabletModeRow, two ? 1 : 0);
+        Grid.SetColumnSpan(TabletModeRow, 1);
+
+        Grid.SetRow(EdgeGestureRow, two ? 1 : 2);
+        Grid.SetColumn(EdgeGestureRow, 0);
+        Grid.SetColumnSpan(EdgeGestureRow, two ? 2 : 1);
+
+        // 窗口尺寸或侧边栏↔居中切换后，重新对齐外发光光标位置
+        if (_ready && _controls.Length > 0)
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!_ready || _index < 0 || _index >= _controls.Length) return;
+                UpdateCursor(_controls[_index]);
+            });
+        }
     }
 
-    /// <summary>按开关状态重建导航控件表：开始菜单模式下「窗口位置」整组折叠，不参与手柄导航</summary>
+    /// <summary>按开关状态重建导航控件表（严格遵循视觉自上而下顺序）：开始菜单模式下「窗口位置」整组折叠</summary>
     private void RebuildControls()
     {
         var list = new List<Control>
         {
-            OnboardingRow,
-            AutoStartRow, HideAfterLaunchRow, XboxBigScreenRow,
-            UiSoundRow, EdgeGestureRow, TabletModeRow, StartMenuRow
+            AutoStartRow, HideAfterLaunchRow,
+            XboxBigScreenRow, StartMenuRow
         };
         if (!StartMenuToggle.IsOn) list.AddRange([LeftDockBtn, CenterDockBtn, RightDockBtn]);
+        list.AddRange([UiSoundRow, TabletModeRow, EdgeGestureRow, OnboardingRow]);
         _controls = list.ToArray();
         // 这些卡片由手柄路由和页面自绘光标管理，不参与 WinUI 自动 XY/Tab 焦点。
         // 否则同一 A 键既被 GamepadService 处理，又可能激活系统当前焦点项。
@@ -138,6 +149,7 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
         _ready = true;
         _index = 0;
         _selectedDockSide = SettingsService.Current.SidebarSide;
+        RefreshSwitchRowVisuals();
         RefreshDockOptionVisuals();
         Focus(FocusState.Programmatic);
         RebuildControls();
@@ -154,7 +166,7 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
     {
         if (!_ready) return;
 
-        // 行感知导航：开关为整行单控件、停靠位置/宽度为左右两控件，
+        // 行感知导航：开关磁贴与停靠卡片均按视觉坐标聚行，
         // 上下在相邻行之间移动（取最接近当前列的），左右在同一行内移动。
         if (buttons.HasFlag(GamepadButtons.DPadUp)) MoveRow(-1);
         else if (buttons.HasFlag(GamepadButtons.DPadDown)) MoveRow(1);
@@ -218,7 +230,7 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
         FocusIndex(best.idx);
     }
 
-    /// <summary>左右：同一行内移动；单控件行（开关）到头不移动</summary>
+    /// <summary>左右：同一行内移动；单控件行到头不移动</summary>
     private void MoveCol(int delta)
     {
         BuildRows();
@@ -270,7 +282,7 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
                 return;
             }
         }
-        foreach (var (r, t) in _switchRows)
+        foreach (var (r, t, _, _) in _switchRows)
             if (ReferenceEquals(r, btn)) { t.IsOn = !t.IsOn; break; }
     }
 
@@ -292,10 +304,22 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
         EnsureVisible(c);
     }
 
+    /// <summary>同步各开关磁贴的图标徽章状态：开启=主题强调底+亮色图标，关闭=柔和底+次级图标</summary>
+    private void RefreshSwitchRowVisuals()
+    {
+        foreach (var (_, toggle, iconBox, icon) in _switchRows)
+        {
+            var on = toggle.IsOn;
+            iconBox.Background = on ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface;
+            iconBox.BorderBrush = on ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border;
+            icon.Foreground = on ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
+        }
+    }
+
     /// <summary>高亮当前光标所在控件：卡片=主题强调描边 + 外侧柔光</summary>
     private void UpdateCursor(Control? cursor)
     {
-        var idleCard = LauncherPageTheme.MaterialCardEdge ?? new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        var idleCard = LauncherPageTheme.Border;
         foreach (var ctl in _controls)
         {
             if (ctl is not Button btn) continue;
@@ -326,11 +350,11 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
             DockSide.Center => "居中悬浮",
             _ => "左侧停靠"
         };
-        foreach (var (side, btn, check) in _dockOptions)
+        foreach (var (side, btn, checkBadge) in _dockOptions)
         {
             var selected = side == _selectedDockSide;
             btn.Background = selected ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface;
-            check.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+            checkBadge.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
         }
         var current = _index >= 0 && _index < _controls.Length ? _controls[_index] : null;
         UpdateCursor(current);
@@ -391,8 +415,8 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
         // 窄窗口下焦点控件自动滚入可视区（WinUI3 无 BringIntoView，用 ChangeView 手动实现）
         try
         {
-            // 光标在首/尾控件：整页滚到顶/底，避免上方（分组标题）或下方内容被裁切
-            if (ReferenceEquals(c, _controls[0]))
+            // 光标在首行（前两张磁贴之一）或末项：整页滚到顶/底，避免分组标题或底部留白被裁切
+            if (ReferenceEquals(c, _controls[0]) || (_controls.Length > 1 && ReferenceEquals(c, _controls[1])))
             {
                 ContentScroll.ChangeView(null, 0, null);
                 return;
@@ -408,15 +432,16 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
         catch { }
     }
 
-    private void OnToggleChanged(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    private void OnToggleChanged(object sender, RoutedEventArgs e)
     {
         if (!_ready) return;
+        RefreshSwitchRowVisuals();
         Persist();
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
     }
 
     /// <summary>先申请管理员授权写入策略，成功后才保存并启停边缘监听。</summary>
-    private async void OnEdgeGestureChanged(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    private async void OnEdgeGestureChanged(object sender, RoutedEventArgs e)
     {
         if (!_ready) return;
         var enabled = EdgeGestureToggle.IsOn;
@@ -437,6 +462,7 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
             _ready = true;
             EdgeGestureRow.IsEnabled = true;
             UpdateEdgeGestureHint();
+            RefreshSwitchRowVisuals();
         }
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
     }
@@ -450,25 +476,27 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
     }
 
     /// <summary>操作音效开关 → 关闭前或启用后播放一次选择音效</summary>
-    private void OnUiSoundChanged(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    private void OnUiSoundChanged(object sender, RoutedEventArgs e)
     {
         if (!_ready) return;
+        RefreshSwitchRowVisuals();
         if (!UiSoundToggle.IsOn && SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
         SettingsService.Update(s => s.UiSoundEnabled = UiSoundToggle.IsOn);
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
     }
 
     /// <summary>平板模式开关 → 保存并立即隐藏/恢复本页提示条（其他页面进入时由 GamepadHintBar 自行应用）</summary>
-    private void OnTabletModeChanged(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    private void OnTabletModeChanged(object sender, RoutedEventArgs e)
     {
         if (!_ready) return;
+        RefreshSwitchRowVisuals();
         SettingsService.Update(s => s.TabletMode = TabletModeToggle.IsOn);
         GeneralHeader.SetHintsVisible(!TabletModeToggle.IsOn);
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
     }
 
     /// <summary>替代 Windows 开始菜单开关 → 保存并立即切换窗口形态 + 重挂键盘钩子</summary>
-    private void OnStartMenuChanged(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    private void OnStartMenuChanged(object sender, RoutedEventArgs e)
     {
         if (!_ready) return;
         var on = StartMenuToggle.IsOn;
@@ -478,10 +506,12 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
             if (on) s.SidebarSide = DockSide.Center; // 开始菜单模式固定居中停靠
         });
         if (on) _selectedDockSide = DockSide.Center;
+        RefreshSwitchRowVisuals();
         RefreshDockOptionVisuals();
         UpdateDockVisibility();
         RebuildControls();
-        _index = Math.Clamp(_index, 0, _controls.Length - 1);
+        var startIdx = Array.IndexOf(_controls, StartMenuRow);
+        _index = startIdx >= 0 ? startIdx : Math.Clamp(_index, 0, _controls.Length - 1);
         FocusIndex(_index);
         App.Main?.ApplyStartMenuMode();
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
@@ -494,7 +524,7 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
     }
 
     /// <summary>开启/关闭 XBOX 大屏幕模式：注册为 Windows「Xbox 全屏体验」主页应用并切入真实系统级 Xbox 全屏模式</summary>
-    private async void OnXboxBigScreenChanged(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    private async void OnXboxBigScreenChanged(object sender, RoutedEventArgs e)
     {
         if (!_ready) return;
         var enabled = XboxBigScreenToggle.IsOn;
@@ -518,6 +548,7 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
             _ready = true;
             XboxBigScreenRow.IsEnabled = true;
             UpdateXboxBigScreenHint();
+            RefreshSwitchRowVisuals();
         }
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
     }

@@ -3657,6 +3657,19 @@ internal sealed class AlwaysActiveAcrylicBackdrop : SystemBackdrop
         ApplyLauncherTint();
     }
 
+    protected override void OnDefaultSystemBackdropConfigurationChanged(ICompositionSupportsSystemBackdrop target, XamlRoot xamlRoot)
+    {
+        try
+        {
+            base.OnDefaultSystemBackdropConfigurationChanged(target, xamlRoot);
+            ApplyLauncherTint();
+        }
+        catch
+        {
+            // 部分 Win11/WinAppSDK 在深浅主题瞬切时会抛出 target ArgumentException，忽略即可由 ApplyLauncherTint 兜底
+        }
+    }
+
     protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop target)
     {
         base.OnTargetDisconnected(target);

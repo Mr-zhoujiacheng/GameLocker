@@ -780,7 +780,8 @@ internal static class GameThemeVisuals
             var border = card.BorderThickness;
             frame.Margin = new Thickness(-padding.Left - border.Left, -padding.Top - border.Top,
                 -padding.Right - border.Right, -padding.Bottom - border.Bottom);
-            Grid.SetColumnSpan(frame, grid.ColumnDefinitions.Count);
+            Grid.SetColumnSpan(frame, Math.Max(1, grid.ColumnDefinitions.Count));
+            Grid.SetRowSpan(frame, Math.Max(1, grid.RowDefinitions.Count));
             grid.Children.Insert(0, frame);
         }
         frame.Children[1].Visibility = selected ? Visibility.Collapsed : Visibility.Visible;
@@ -931,6 +932,7 @@ internal static class GameThemeVisuals
             mount = MechaConsole.CreateCardMount();
             mount.Name = mountName;
             Grid.SetColumnSpan(mount, Math.Max(1, content.ColumnDefinitions.Count));
+            Grid.SetRowSpan(mount, Math.Max(1, content.RowDefinitions.Count));
             content.Children.Insert(0, mount);
         }
         else if (!enabled && mount is not null)

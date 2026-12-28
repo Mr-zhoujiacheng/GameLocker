@@ -63,20 +63,50 @@ internal static class NexusWebSessionService
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
     }
 
+    private static bool _loaded;
+    private static NexusWebSessionInfo? _cached;
+
+    private static NexusWebSessionInfo Clone(NexusWebSessionInfo src) => new()
+    {
+        IsLoggedIn = src.IsLoggedIn,
+        Username = src.Username,
+        IsPremium = src.IsPremium,
+        UpdatedAt = src.UpdatedAt
+    };
+
+    private static NexusWebSessionInfo LoadLocked()
+    {
+        if (_loaded && _cached is not null)
+            return _cached;
+
+        NexusWebSessionInfo loaded;
+        try
+        {
+            if (!File.Exists(SessionMetaPath))
+            {
+                loaded = new NexusWebSessionInfo();
+            }
+            else
+            {
+                var json = File.ReadAllText(SessionMetaPath);
+                loaded = JsonSerializer.Deserialize<NexusWebSessionInfo>(json) ?? new NexusWebSessionInfo();
+            }
+        }
+        catch
+        {
+            loaded = new NexusWebSessionInfo();
+        }
+
+        _cached = Clone(loaded);
+        _loaded = true;
+        return _cached;
+    }
+
     internal static NexusWebSessionInfo Load()
     {
         lock (Gate)
         {
-            try
-            {
-                if (!File.Exists(SessionMetaPath)) return new NexusWebSessionInfo();
-                var json = File.ReadAllText(SessionMetaPath);
-                return JsonSerializer.Deserialize<NexusWebSessionInfo>(json) ?? new NexusWebSessionInfo();
-            }
-            catch
-            {
-                return new NexusWebSessionInfo();
-            }
+            return Clone(LoadLocked());
         }
     }
 
@@ -84,6 +114,15 @@ internal static class NexusWebSessionService
     {
         lock (Gate)
         {
+            var current = LoadLocked();
+            if (current.IsLoggedIn == info.IsLoggedIn
+                && string.Equals(current.Username ?? "", info.Username ?? "", StringComparison.Ordinal)
+                && current.IsPremium == info.IsPremium
+                && File.Exists(SessionMetaPath))
+            {
+                return;
+            }
+
             try
             {
                 info.UpdatedAt = DateTimeOffset.UtcNow;
@@ -92,6 +131,8 @@ internal static class NexusWebSessionService
                 var tmp = SessionMetaPath + ".tmp";
                 File.WriteAllText(tmp, JsonSerializer.Serialize(info, JsonOptions));
                 File.Move(tmp, SessionMetaPath, overwrite: true);
+                _cached = Clone(info);
+                _loaded = true;
             }
             catch (Exception ex)
             {
@@ -104,6 +145,8 @@ internal static class NexusWebSessionService
     {
         lock (Gate)
         {
+            _cached = new NexusWebSessionInfo();
+            _loaded = true;
             try
             {
                 if (File.Exists(SessionMetaPath)) File.Delete(SessionMetaPath);

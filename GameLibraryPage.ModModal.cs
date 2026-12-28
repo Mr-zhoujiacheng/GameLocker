@@ -36,10 +36,37 @@ public sealed partial class GameLibraryPage
     private string? _modModalActiveDownloadPath;
     private bool _modModalInProgressView;
     private bool _modModalHasSeenSignIn;
+    private int _modModalSeq;
     private long _modModalLastTick;
+    private long _modModalLastUiTick;
     private long _modModalLastBytes;
     private TaskCompletionSource<NexusPopupLoginResult>? _modModalLoginTcs;
     private TaskCompletionSource<NexusPopupDownloadResult>? _modModalDownloadTcs;
+
+    private static string? _cachedModWebViewEnvDir;
+    private static Task<CoreWebView2Environment>? _cachedModWebViewEnvTask;
+
+    private static Task<CoreWebView2Environment> GetOrCreateModWebViewEnvironmentAsync(string userDataDir)
+    {
+        if (string.Equals(_cachedModWebViewEnvDir, userDataDir, StringComparison.OrdinalIgnoreCase)
+            && _cachedModWebViewEnvTask is { IsFaulted: false, IsCanceled: false } existing)
+        {
+            return existing;
+        }
+
+        _cachedModWebViewEnvDir = userDataDir;
+        var task = CoreWebView2Environment.CreateWithOptionsAsync(null, userDataDir, null).AsTask();
+        _cachedModWebViewEnvTask = task;
+        _ = task.ContinueWith(t =>
+        {
+            if (t.IsFaulted || t.IsCanceled)
+            {
+                if (ReferenceEquals(_cachedModWebViewEnvTask, task))
+                    _cachedModWebViewEnvTask = null;
+            }
+        }, TaskScheduler.Default);
+        return task;
+    }
 
     private bool IsModWebModalOpen => _modModalMode != ModModalMode.None;
 
@@ -159,6 +186,7 @@ public sealed partial class GameLibraryPage
             return;
         }
 
+        var modalSeq = ++_modModalSeq;
         _detailGlow?.Hide();
         _modModalInProgressView = false;
         _modModalHasSeenSignIn = false;
@@ -170,7 +198,7 @@ public sealed partial class GameLibraryPage
         var modalRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 12));
         var btnRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 7));
 
-        // 半透明主题遮罩（点击遮罩空白处可关闭，下载中防误触）
+        // 半透明主题遮罩（点击遮罩空白处可关闭，下载中与退出清理中防误触）
         var backdrop = new Border
         {
             Background = new SolidColorBrush(light
@@ -182,7 +210,7 @@ public sealed partial class GameLibraryPage
         backdrop.Tapped += (_, _) =>
         {
             if (_modModalActiveDownload is null && _modModalMode != ModModalMode.Logout)
-                CloseModWebModal(cancelled: true);
+                CloseModWebModal(cancelled: true, userInitiated: true);
         };
 
         // 弹窗内容根网格
@@ -298,21 +326,24 @@ public sealed partial class GameLibraryPage
             headerActions.Children.Add(confirmLoginBtn);
         }
 
-        var closeBtn = new Button
+        if (mode != ModModalMode.Logout)
         {
-            MinWidth = 32,
-            MinHeight = 32,
-            Padding = new Thickness(7, 4, 7, 4),
-            CornerRadius = btnRadius,
-            Background = LauncherPageTheme.Surface,
-            BorderBrush = LauncherPageTheme.Border,
-            BorderThickness = new Thickness(1),
-            Content = new FontIcon { Glyph = "\uE711", FontSize = 12, Foreground = LauncherPageTheme.Ink }
-        };
-        AutomationProperties.SetName(closeBtn, "关闭弹窗");
-        ToolTipService.SetToolTip(closeBtn, "关闭");
-        closeBtn.Click += (_, _) => CloseModWebModal(cancelled: true);
-        headerActions.Children.Add(closeBtn);
+            var closeBtn = new Button
+            {
+                MinWidth = 32,
+                MinHeight = 32,
+                Padding = new Thickness(7, 4, 7, 4),
+                CornerRadius = btnRadius,
+                Background = LauncherPageTheme.Surface,
+                BorderBrush = LauncherPageTheme.Border,
+                BorderThickness = new Thickness(1),
+                Content = new FontIcon { Glyph = "\uE711", FontSize = 12, Foreground = LauncherPageTheme.Ink }
+            };
+            AutomationProperties.SetName(closeBtn, "关闭弹窗");
+            ToolTipService.SetToolTip(closeBtn, "关闭");
+            closeBtn.Click += (_, _) => CloseModWebModal(cancelled: true, userInitiated: true);
+            headerActions.Children.Add(closeBtn);
+        }
 
         Grid.SetColumn(headerActions, 1);
         headerGrid.Children.Add(headerActions);
@@ -394,7 +425,7 @@ public sealed partial class GameLibraryPage
         };
         var cancelDlBtn = SecondaryIconButton("取消下载", "\uE711", () =>
         {
-            CloseModWebModal(cancelled: true);
+            CloseModWebModal(cancelled: true, userInitiated: true);
             return Task.CompletedTask;
         });
         cancelDlBtn.HorizontalAlignment = HorizontalAlignment.Center;
@@ -462,12 +493,18 @@ public sealed partial class GameLibraryPage
         SizeChanged += OnPageSizeChangedForModModal;
         UpdateModWebModalSize();
 
+        var loginCheckInFlight = false;
+        var loginCompleted = false;
         async Task TryCompleteLoginAsync(bool manualConfirm)
         {
-            if (_modModalMode != ModModalMode.Login || webView.CoreWebView2 is null) return;
+            if (modalSeq != _modModalSeq || _modModalMode != ModModalMode.Login || webView.CoreWebView2 is null || loginCheckInFlight || loginCompleted)
+                return;
+            loginCheckInFlight = true;
             try
             {
                 var (loggedIn, username, isPremium) = await ProbeModModalNexusLoginAsync(webView.CoreWebView2);
+                if (modalSeq != _modModalSeq || _modModalMode != ModModalMode.Login || webView.CoreWebView2 is null || loginCompleted)
+                    return;
                 if (!loggedIn && !manualConfirm) return;
                 if (!loggedIn && manualConfirm)
                 {
@@ -481,6 +518,7 @@ public sealed partial class GameLibraryPage
                     return;
                 }
 
+                loginCompleted = true;
                 NexusWebSessionService.Save(new NexusWebSessionInfo
                 {
                     IsLoggedIn = true,
@@ -497,32 +535,34 @@ public sealed partial class GameLibraryPage
                 loginTcs?.TrySetResult(new NexusPopupLoginResult(true, username, isPremium));
 
                 await Task.Delay(550);
-                CloseModWebModal(cancelled: false);
+                if (modalSeq == _modModalSeq)
+                    CloseModWebModal(cancelled: false);
             }
             catch (Exception ex)
             {
                 DebugLog.Write("[MOD弹窗] 检测登录态失败：" + ex.Message);
+            }
+            finally
+            {
+                loginCheckInFlight = false;
             }
         }
 
         if (confirmLoginBtn is not null)
             confirmLoginBtn.Click += async (_, _) => await TryCompleteLoginAsync(manualConfirm: true);
 
-        // 异步初始化内置 WebView2
-        _ = Task.Run(() =>
+        // 异步初始化内置 WebView2（复用缓存的 CoreWebView2Environment）
+        var userDataDir = NexusWebSessionService.WebViewUserDataFolder;
+        _ = Task.Run(() => Directory.CreateDirectory(userDataDir)).ContinueWith(_ => DispatcherQueue.TryEnqueue(async () =>
         {
-            var userDataDir = NexusWebSessionService.WebViewUserDataFolder;
-            Directory.CreateDirectory(userDataDir);
-        }).ContinueWith(_ => DispatcherQueue.TryEnqueue(async () =>
-        {
-            if (_modModalMode != mode || !ReferenceEquals(_modModalWebView, webView)) return;
+            if (modalSeq != _modModalSeq || _modModalMode != mode || !ReferenceEquals(_modModalWebView, webView)) return;
             try
             {
-                var env = await CoreWebView2Environment.CreateWithOptionsAsync(null, NexusWebSessionService.WebViewUserDataFolder, null);
-                if (_modModalMode != mode || !ReferenceEquals(_modModalWebView, webView)) return;
+                var env = await GetOrCreateModWebViewEnvironmentAsync(userDataDir);
+                if (modalSeq != _modModalSeq || _modModalMode != mode || !ReferenceEquals(_modModalWebView, webView)) return;
 
                 await webView.EnsureCoreWebView2Async(env);
-                if (_modModalMode != mode || !ReferenceEquals(_modModalWebView, webView)) return;
+                if (modalSeq != _modModalSeq || _modModalMode != mode || !ReferenceEquals(_modModalWebView, webView)) return;
 
                 var core = webView.CoreWebView2;
                 if (core is null)
@@ -535,7 +575,8 @@ public sealed partial class GameLibraryPage
                     var logoutTcs = _modModalLoginTcs;
                     _modModalLoginTcs = null;
                     logoutTcs?.TrySetResult(new NexusPopupLoginResult(false, null, false));
-                    CloseModWebModal(cancelled: false);
+                    if (modalSeq == _modModalSeq)
+                        CloseModWebModal(cancelled: false);
                     return;
                 }
 
@@ -544,6 +585,7 @@ public sealed partial class GameLibraryPage
 
                 core.NewWindowRequested += (s, a) =>
                 {
+                    if (modalSeq != _modModalSeq) return;
                     if (!string.IsNullOrWhiteSpace(a.Uri))
                     {
                         a.Handled = true;
@@ -553,6 +595,7 @@ public sealed partial class GameLibraryPage
 
                 core.NavigationStarting += (_, a) =>
                 {
+                    if (modalSeq != _modModalSeq) return;
                     var uri = a.Uri ?? "";
                     if (uri.Contains("users.nexusmods.com/auth/sign_in", StringComparison.OrdinalIgnoreCase))
                         _modModalHasSeenSignIn = true;
@@ -576,7 +619,7 @@ public sealed partial class GameLibraryPage
 
                 core.NavigationCompleted += async (s, _) =>
                 {
-                    if (_modModalMode != mode) return;
+                    if (modalSeq != _modModalSeq || _modModalMode != mode) return;
                     if (_modModalActiveDownload is null)
                     {
                         topLoadingBar.IsIndeterminate = false;
@@ -597,6 +640,7 @@ public sealed partial class GameLibraryPage
                         try
                         {
                             var (li, un, prem) = await ProbeModModalNexusLoginAsync(s);
+                            if (modalSeq != _modModalSeq || _modModalMode != mode) return;
                             if (li)
                             {
                                 NexusWebSessionService.Save(new NexusWebSessionInfo
@@ -620,7 +664,7 @@ public sealed partial class GameLibraryPage
 
                 core.DownloadStarting += (_, a) =>
                 {
-                    if (mode != ModModalMode.DownloadMod || string.IsNullOrWhiteSpace(downloadDir)) return;
+                    if (modalSeq != _modModalSeq || mode != ModModalMode.DownloadMod || string.IsNullOrWhiteSpace(downloadDir)) return;
                     try
                     {
                         Directory.CreateDirectory(downloadDir);
@@ -645,6 +689,7 @@ public sealed partial class GameLibraryPage
                         _modModalActiveDownload = op;
                         _modModalActiveDownloadPath = destPath;
                         _modModalLastTick = Environment.TickCount64;
+                        _modModalLastUiTick = 0;
                         _modModalLastBytes = 0;
 
                         // 切换为纯净主题化原生下载进度弹窗并自动收缩高度！
@@ -661,23 +706,26 @@ public sealed partial class GameLibraryPage
 
                         op.BytesReceivedChanged += (downloadOp, _) =>
                         {
+                            if (modalSeq != _modModalSeq || !ReferenceEquals(_modModalActiveDownload, downloadOp)) return;
                             var received = downloadOp.BytesReceived;
                             long? total = downloadOp.TotalBytesToReceive > 0 ? downloadOp.TotalBytesToReceive : null;
                             var now = Environment.TickCount64;
-                            var elapsed = Math.Max(1, now - _modModalLastTick);
-                            var speed = (received - _modModalLastBytes) * 1000.0 / elapsed;
-                            if (elapsed >= 180)
-                            {
-                                _modModalLastTick = now;
-                                _modModalLastBytes = received;
-                            }
+                            var isFinal = total.HasValue && received >= total.Value;
+                            if (!isFinal && _modModalLastUiTick != 0 && now - _modModalLastUiTick < 200)
+                                return;
 
-                            var prog = new ModDownloadProgress(received, total, Math.Max(0, speed));
+                            var elapsed = Math.Max(1, now - _modModalLastTick);
+                            var speed = Math.Max(0, (received - _modModalLastBytes) * 1000.0 / elapsed);
+                            _modModalLastTick = now;
+                            _modModalLastUiTick = now;
+                            _modModalLastBytes = received;
+
+                            var prog = new ModDownloadProgress(received, total, speed);
                             onProgress?.Invoke(prog);
 
                             DispatcherQueue.TryEnqueue(() =>
                             {
-                                if (!ReferenceEquals(_modModalActiveDownload, downloadOp)) return;
+                                if (modalSeq != _modModalSeq || !ReferenceEquals(_modModalActiveDownload, downloadOp)) return;
                                 var sizeStr = total.HasValue
                                     ? $"{GameLibraryModService.FormatFileSize(received)} / {GameLibraryModService.FormatFileSize(total.Value)}"
                                     : GameLibraryModService.FormatFileSize(received);
@@ -699,12 +747,14 @@ public sealed partial class GameLibraryPage
 
                         op.StateChanged += (downloadOp, _) =>
                         {
+                            if (modalSeq != _modModalSeq) return;
                             if (downloadOp.State == CoreWebView2DownloadState.Completed)
                             {
                                 var finalPath = _modModalActiveDownloadPath;
                                 _modModalActiveDownload = null;
                                 DispatcherQueue.TryEnqueue(() =>
                                 {
+                                    if (modalSeq != _modModalSeq) return;
                                     dlPercentText.Text = "100%";
                                     dlProgressBar.IsIndeterminate = false;
                                     dlProgressBar.Value = 1;
@@ -721,6 +771,7 @@ public sealed partial class GameLibraryPage
                                 _modModalActiveDownload = null;
                                 DispatcherQueue.TryEnqueue(() =>
                                 {
+                                    if (modalSeq != _modModalSeq) return;
                                     _modModalInProgressView = false;
                                     nativeProgressPanel.Visibility = Visibility.Collapsed;
                                     webView.Visibility = Visibility.Visible;
@@ -741,6 +792,7 @@ public sealed partial class GameLibraryPage
             }
             catch (Exception ex)
             {
+                if (modalSeq != _modModalSeq) return;
                 DebugLog.Write("[MOD弹窗] 内置 WebView2 启动失败：" + ex.Message);
                 if (mode == ModModalMode.DownloadMod)
                 {
@@ -764,8 +816,13 @@ public sealed partial class GameLibraryPage
         UpdateModWebModalSize();
     }
 
-    private void CloseModWebModal(bool cancelled)
+    private void CloseModWebModal(bool cancelled, bool userInitiated = false)
     {
+        if (userInitiated && _modModalMode == ModModalMode.Logout)
+            return;
+
+        var wasOpen = _modModalMode != ModModalMode.None;
+        _modModalSeq++;
         SizeChanged -= OnPageSizeChangedForModModal;
 
         var activeDl = _modModalActiveDownload;
@@ -799,6 +856,15 @@ public sealed partial class GameLibraryPage
         var dlTcs = _modModalDownloadTcs;
         _modModalDownloadTcs = null;
         dlTcs?.TrySetResult(new NexusPopupDownloadResult(null, Cancelled: cancelled));
+
+        if (wasOpen && _detailCursor is { } cursor && _game is not null && _dialog is null)
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!IsModWebModalOpen && ReferenceEquals(_detailCursor, cursor) && _game is not null && _dialog is null)
+                    _detailGlow?.Show(cursor);
+            });
+        }
     }
 
     private static async Task<(bool LoggedIn, string? Username, bool IsPremium)> ProbeModModalNexusLoginAsync(CoreWebView2 core)

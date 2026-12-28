@@ -22,17 +22,80 @@ public static class TianyiCloudService
     private static readonly HttpClient Api = new(TianyiHttp.CreateHandler()) { Timeout = TimeSpan.FromMinutes(2) };
     private static readonly HttpClient Transfer = new(TianyiHttp.CreateHandler()) { Timeout = TimeSpan.FromHours(12) };
 
+    private static readonly string AuthFilePath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        "GameLocker", "tianyi.auth");
+    private static readonly JsonSerializerOptions AccountJsonOptions = new() { PropertyNameCaseInsensitive = true };
+    private static readonly object AccountCacheLock = new();
+    private static bool _accountLoaded;
+    private static DateTime _cachedAuthWriteUtc;
+    private static TianyiAccount? _cachedAccount;
+
     public static TianyiAccount? CurrentAccount()
     {
-        try
+        var writeUtc = GetAuthFileWriteUtc();
+        lock (AccountCacheLock)
         {
-            var secret = SecretProtector.Load();
-            if (string.IsNullOrWhiteSpace(secret)) return null;
-            var account = JsonSerializer.Deserialize<TianyiAccount>(secret, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-            return account is not null && !string.IsNullOrWhiteSpace(account.Cookies) &&
-                !string.IsNullOrWhiteSpace(account.SessionKey) ? account : null;
+            if (_accountLoaded && writeUtc == _cachedAuthWriteUtc)
+                return _cachedAccount;
+
+            TianyiAccount? result = null;
+            try
+            {
+                var secret = SecretProtector.Load();
+                if (!string.IsNullOrWhiteSpace(secret))
+                {
+                    var account = JsonSerializer.Deserialize<TianyiAccount>(secret, AccountJsonOptions);
+                    if (account is not null && !string.IsNullOrWhiteSpace(account.Cookies) &&
+                        !string.IsNullOrWhiteSpace(account.SessionKey))
+                        result = account;
+                }
+            }
+            catch { result = null; }
+
+            _cachedAccount = result;
+            _cachedAuthWriteUtc = writeUtc;
+            _accountLoaded = true;
+            return result;
         }
-        catch { return null; }
+    }
+
+    public static void SaveAccount(TianyiAccount account)
+    {
+        lock (AccountCacheLock)
+        {
+            SecretProtector.Save(JsonSerializer.Serialize(account));
+            _cachedAccount = !string.IsNullOrWhiteSpace(account.Cookies) &&
+                !string.IsNullOrWhiteSpace(account.SessionKey) ? account : null;
+            _cachedAuthWriteUtc = GetAuthFileWriteUtc();
+            _accountLoaded = true;
+        }
+    }
+
+    public static void ClearAccount()
+    {
+        lock (AccountCacheLock)
+        {
+            SecretProtector.Clear("tianyi");
+            _cachedAccount = null;
+            _cachedAuthWriteUtc = GetAuthFileWriteUtc();
+            _accountLoaded = true;
+        }
+    }
+
+    public static void InvalidateAccountCache()
+    {
+        lock (AccountCacheLock)
+        {
+            _accountLoaded = false;
+            _cachedAccount = null;
+        }
+    }
+
+    private static DateTime GetAuthFileWriteUtc()
+    {
+        try { return File.GetLastWriteTimeUtc(AuthFilePath); }
+        catch { return DateTime.MinValue; }
     }
 
     public static async Task<string?> TestAsync(TianyiAccount account)

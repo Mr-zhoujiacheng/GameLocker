@@ -18,6 +18,11 @@ public sealed partial class GameLibraryPage
     private Guid? _displayLoadedGameId;
     private CancellationTokenSource? _displaySyncCts;
     private readonly Dictionary<Slider, Action<int>> _displaySliderSteppers = [];
+    private readonly SemaphoreSlim _displayProfileSaveGate = new(1, 1);
+    private CancellationTokenSource? _displayProfileSaveDebounceCts;
+    private (Guid GameId, GameDisplayProfile Profile)? _pendingDisplayProfileSave;
+    private bool? _displayLosslessInstalledCache;
+    private SolidColorBrush? _displayLosslessActiveBorderBrush;
 
     private void OnDisplaySectionActivated()
     {
@@ -46,6 +51,7 @@ public sealed partial class GameLibraryPage
         var section = _detailSections[index];
         if (!section.IsBuilt && _detailSection != index) return;
         var keepScroll = section.View.VerticalOffset;
+        var wasOnDisplayContent = _detailSection == index && !_detailCursorOnNavBar;
         if (_detailSection == index)
         {
             RestoreDetailCursorVisual();
@@ -66,8 +72,14 @@ public sealed partial class GameLibraryPage
         GameThemeVisuals.ApplyTypography(body, currentTheme);
         section.View.Content = body;
         if (keepScroll > 0)
-            section.View.ChangeView(null, keepScroll, null, disableAnimation: true);
-        if (focusContent && _detailSection == index)
+        {
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (ReferenceEquals(section.View.Content, body))
+                    section.View.ChangeView(null, keepScroll, null, disableAnimation: true);
+            });
+        }
+        if ((focusContent || wasOnDisplayContent) && _detailSection == index)
             FocusDetailContent();
     }
 
@@ -80,8 +92,16 @@ public sealed partial class GameLibraryPage
         {
             var state = await Task.Run(() => GpuDisplayService.Read());
             _displayState = state;
-            if (rebuildOnComplete && _game?.Id == gameId)
-                DispatcherQueue.TryEnqueue(() => RebuildDisplaySectionOnly(focusContent: false));
+            if (rebuildOnComplete)
+            {
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_game is not { } currentGame) return;
+                    _displayLoadedGameId = currentGame.Id;
+                    if (!_displayLosslessSettingsOpen)
+                        RebuildDisplaySectionOnly(focusContent: CurrentDetailCardId == GameLibraryCardIds.Display && !_detailCursorOnNavBar);
+                });
+            }
         }
         catch (Exception ex)
         {
@@ -97,24 +117,46 @@ public sealed partial class GameLibraryPage
     {
         try
         {
-            GameLibraryEntry? updatedEntry = null;
-            if (!GameLibraryStore.Update(gameId, current =>
-            {
-                var existing = current.Profile.DisplayProfile ?? new GameDisplayProfile();
-                var next = edit(existing);
-                // 默认即按游戏生效：只要存在任意自定义色彩项即视为启用
-                next = next with { Enabled = next.HasColorOverrides };
-                updatedEntry = current with { Profile = current.Profile with { DisplayProfile = next } };
-                return updatedEntry;
-            })) return;
+            var idx = _games.FindIndex(g => g.Id == gameId);
+            var current = idx >= 0 ? _games[idx] : (_game?.Id == gameId ? _game : null);
+            if (current is null) return;
 
-            _games = GameLibraryStore.Load();
-            if (_game?.Id == gameId)
-                _game = _games.Find(g => g.Id == gameId) ?? _game;
+            var existing = current.Profile.DisplayProfile ?? new GameDisplayProfile();
+            var next = edit(existing);
+            // 默认即按游戏生效：只要存在任意自定义色彩项即视为启用
+            next = next with { Enabled = next.HasColorOverrides };
+            var updatedEntry = current with { Profile = current.Profile with { DisplayProfile = next } };
+
+            if (idx >= 0) _games[idx] = updatedEntry;
+            if (_game?.Id == gameId) _game = updatedEntry;
             GameLibrarySessions.Update(_games);
 
+            if (_pendingDisplayProfileSave is { } prevPending && prevPending.GameId != gameId)
+                _ = Task.Run(() => WriteDisplayProfileAsync(prevPending.GameId, prevPending.Profile));
+            _pendingDisplayProfileSave = (gameId, next);
+            CancelDisplayProfileSaveDebounce();
+            if (debounceSync)
+            {
+                var cts = new CancellationTokenSource();
+                _displayProfileSaveDebounceCts = cts;
+                var token = cts.Token;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await Task.Delay(220, token).ConfigureAwait(false);
+                        await WriteDisplayProfileAsync(gameId, next).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) { }
+                });
+            }
+            else
+            {
+                _ = Task.Run(() => WriteDisplayProfileAsync(gameId, next));
+            }
+
             // 严格仅对当前游戏生效：未运行时绝不改动桌面显示；仅在该游戏运行时同步应用
-            if (updatedEntry is not null && _heroGameRunning && _game?.Id == gameId)
+            if (_heroGameRunning && _game?.Id == gameId)
             {
                 if (debounceSync)
                     QueueDisplaySync(updatedEntry);
@@ -129,18 +171,66 @@ public sealed partial class GameLibraryPage
         }
     }
 
+    private void CancelDisplayProfileSaveDebounce()
+    {
+        var prev = Interlocked.Exchange(ref _displayProfileSaveDebounceCts, null);
+        if (prev is null) return;
+        try { prev.Cancel(); }
+        catch { }
+        finally { prev.Dispose(); }
+    }
+
+    private void FlushPendingDisplayProfileSave()
+    {
+        CancelDisplayProfileSaveDebounce();
+        var pending = _pendingDisplayProfileSave;
+        _pendingDisplayProfileSave = null;
+        if (pending is { } p)
+            _ = Task.Run(() => WriteDisplayProfileAsync(p.GameId, p.Profile));
+    }
+
+    private async Task WriteDisplayProfileAsync(Guid gameId, GameDisplayProfile profile)
+    {
+        await _displayProfileSaveGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            GameLibraryStore.Update(gameId, current =>
+                current with { Profile = current.Profile with { DisplayProfile = profile } });
+            if (_pendingDisplayProfileSave is { } pending
+                && pending.GameId == gameId
+                && ReferenceEquals(pending.Profile, profile))
+            {
+                _pendingDisplayProfileSave = null;
+            }
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write($"[画面] 写入画面预设失败：{ex.Message}");
+        }
+        finally
+        {
+            _displayProfileSaveGate.Release();
+        }
+    }
+
     private void QueueDisplaySync(GameLibraryEntry game)
     {
-        _displaySyncCts?.Cancel();
-        _displaySyncCts?.Dispose();
         var cts = new CancellationTokenSource();
-        _displaySyncCts = cts;
+        var token = cts.Token;
+        var prev = Interlocked.Exchange(ref _displaySyncCts, cts);
+        if (prev is not null)
+        {
+            try { prev.Cancel(); }
+            catch { }
+            finally { prev.Dispose(); }
+        }
         _ = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(120, cts.Token);
-                await GameDisplaySession.SyncRunningGameAsync(game);
+                await Task.Delay(120, token).ConfigureAwait(false);
+                if (token.IsCancellationRequested) return;
+                await GameDisplaySession.SyncRunningGameAsync(game).ConfigureAwait(false);
             }
             catch (OperationCanceledException) { }
         });
@@ -209,7 +299,13 @@ public sealed partial class GameLibraryPage
             WidgetKind = WidgetKind.LosslessScaling,
             Name = "小黄鸭"
         };
-        var losslessInstalled = LosslessScalingService.IsInstalled(losslessWidget);
+        var losslessInstalled = _displayLosslessInstalledCache ?? false;
+        var losslessActiveBorder = _displayLosslessActiveBorderBrush ??= new SolidColorBrush(Color.FromArgb(0x99, 0xFB, 0xBF, 0x24));
+        var tileResetActions = new List<Action>();
+        var suppressToggleEvents = false;
+        ToggleSwitch? hdrToggleRef = null;
+        ToggleSwitch? losslessToggleRef = null;
+        Action? refreshHeaderRef = null;
 
         // =====================================================================
         // 1) 顶部主操作栏：恢复默认 + 显卡驱动软件（46px 立体描边，对齐 Opti / MOD 卡片）
@@ -277,9 +373,21 @@ public sealed partial class GameLibraryPage
         ToolTipService.SetToolTip(resetBtn, "清空当前游戏的自动 HDR、小黄鸭插帧及全部色彩自定义（不影响桌面与其他游戏）");
         resetBtn.Click += (_, _) =>
         {
+            suppressToggleEvents = true;
+            try
+            {
+                if (hdrToggleRef is not null) hdrToggleRef.IsOn = false;
+                if (losslessToggleRef is not null) losslessToggleRef.IsOn = false;
+                foreach (var resetTile in tileResetActions)
+                    resetTile();
+            }
+            finally { suppressToggleEvents = false; }
+
             SaveDisplayProfile(game.Id, _ => new GameDisplayProfile());
+            refreshHeaderRef?.Invoke();
             SetStatus("已恢复本游戏默认画面设置");
-            ScheduleRebuildDisplaySectionOnly(focusContent: false);
+            if (ReferenceEquals(_detailCursor, resetBtn) && hdrToggleRef is not null)
+                SetDetailCursor(hdrToggleRef, scrollIntoView: false);
         };
         topRow.Children.Add(resetBtn);
 
@@ -317,10 +425,13 @@ public sealed partial class GameLibraryPage
         };
         AutomationProperties.SetName(driverBtn, driverTipName);
         ToolTipService.SetToolTip(driverBtn, driverTipName);
-        driverBtn.Click += (_, _) =>
+        var backendIdSnapshot = state?.BackendId;
+        var vendorLabelSnapshot = state?.VendorLabel;
+        driverBtn.Click += async (_, _) =>
         {
-            var res = GpuDisplayService.OpenDriverSoftware(state?.BackendId, state?.VendorLabel);
-            SetStatus(res.Message);
+            var res = await Task.Run(() => GpuDisplayService.OpenDriverSoftware(backendIdSnapshot, vendorLabelSnapshot));
+            if (_game?.Id == game.Id)
+                SetStatus(res.Message);
         };
         Grid.SetColumn(driverBtn, 1);
         topRow.Children.Add(driverBtn);
@@ -367,7 +478,10 @@ public sealed partial class GameLibraryPage
 
             resetBtn.IsEnabled = any;
             resetBtn.Background = any ? LauncherPageTheme.Accent : LauncherPageTheme.Card;
-            resetBtn.BorderBrush = any ? LauncherPageTheme.Accent : LauncherPageTheme.Border;
+            var resetRestBorder = any ? LauncherPageTheme.Accent : LauncherPageTheme.Border;
+            resetBtn.BorderBrush = resetRestBorder;
+            RestControlBorders.Remove(resetBtn);
+            RestControlBorders.Add(resetBtn, new RestBorder(resetRestBorder, resetBtn.BorderThickness));
             resetIcon.Glyph = any ? "\uE777" : "\uE73E";
             resetIcon.Foreground = any ? LauncherPageTheme.OnAccent : LauncherPageTheme.MutedInk;
             resetTitleText.Text = any ? "恢复默认画面" : "当前为默认画面";
@@ -387,10 +501,9 @@ public sealed partial class GameLibraryPage
             if (hdrCardRef is not null)
                 hdrCardRef.BorderBrush = latestProfile.AutoHdr ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border;
             if (losslessCardRef is not null)
-                losslessCardRef.BorderBrush = latestProfile.AutoLossless
-                    ? new SolidColorBrush(Color.FromArgb(0x99, 0xFB, 0xBF, 0x24))
-                    : LauncherPageTheme.Border;
+                losslessCardRef.BorderBrush = latestProfile.AutoLossless ? losslessActiveBorder : LauncherPageTheme.Border;
         }
+        refreshHeaderRef = RefreshHeaderState;
 
         // 开关卡 1：自动 HDR
         var hdrColor = hdrSupported
@@ -408,9 +521,11 @@ public sealed partial class GameLibraryPage
             VerticalAlignment = VerticalAlignment.Center,
             Tag = GameThemeVisuals.PanelOptionTag
         };
+        hdrToggleRef = hdrToggle;
         AutomationProperties.SetName(hdrToggle, "自动开启 HDR");
         hdrToggle.Toggled += (_, _) =>
         {
+            if (suppressToggleEvents) return;
             var on = hdrToggle.IsOn;
             SaveDisplayProfile(game.Id, p => p with { AutoHdr = on });
             SetStatus(on ? "已为本游戏开启自动 HDR（进游戏开启，关游戏关闭）" : "已关闭本游戏的自动 HDR");
@@ -456,9 +571,11 @@ public sealed partial class GameLibraryPage
             VerticalAlignment = VerticalAlignment.Center,
             Tag = GameThemeVisuals.PanelOptionTag
         };
+        losslessToggleRef = losslessToggle;
         AutomationProperties.SetName(losslessToggle, "自动开启小黄鸭插帧");
         losslessToggle.Toggled += (_, _) =>
         {
+            if (suppressToggleEvents) return;
             var on = losslessToggle.IsOn;
             SaveDisplayProfile(game.Id, p => p with { AutoLossless = on });
             SetStatus(on
@@ -470,21 +587,47 @@ public sealed partial class GameLibraryPage
         var losslessBadgeColor = losslessInstalled
             ? Color.FromArgb(0xFF, 0x22, 0xC5, 0x5E)
             : Color.FromArgb(0xFF, 0x94, 0xA3, 0xB8);
+        Border? losslessBadgeBorder = null;
+        TextBlock? losslessBadgeText = null;
         var losslessCard = BuildDisplayToggleCard(
             iconElement: CreateLosslessDuckIcon(22),
             iconColor: duckColor,
             iconRadius: iconRadius,
             title: "小黄鸭插帧",
-            badgeText: losslessInstalled ? "已安装" : "未检测到",
+            badgeText: _displayLosslessInstalledCache.HasValue ? (losslessInstalled ? "已安装" : "未检测到") : "检测中",
             badgeColor: losslessBadgeColor,
             subtitle: "进游戏自动启动小黄鸭并开启帧生成",
             rightControls: losslessToggle,
             badgeRadius: badgeRadius,
             light: light,
             padding: new Thickness(13, 12, 13, 12),
-            minHeight: 66);
-        if (profile.AutoLossless) losslessCard.BorderBrush = new SolidColorBrush(Color.FromArgb(0x99, 0xFB, 0xBF, 0x24));
+            minHeight: 66,
+            onBadgeCreated: (b, t) =>
+            {
+                losslessBadgeBorder = b;
+                losslessBadgeText = t;
+            });
+        if (profile.AutoLossless) losslessCard.BorderBrush = losslessActiveBorder;
         losslessCardRef = losslessCard;
+
+        var losslessWidgetSnapshot = losslessWidget.Clone();
+        _ = Task.Run(() => LosslessScalingService.IsInstalled(losslessWidgetSnapshot)).ContinueWith(t =>
+        {
+            if (!t.IsCompletedSuccessfully) return;
+            var installed = t.Result;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                _displayLosslessInstalledCache = installed;
+                losslessInstalled = installed;
+                if (_game?.Id != game.Id || _displayLosslessSettingsOpen || losslessBadgeBorder is null || losslessBadgeText is null)
+                    return;
+                var c = installed ? Color.FromArgb(0xFF, 0x22, 0xC5, 0x5E) : Color.FromArgb(0xFF, 0x94, 0xA3, 0xB8);
+                losslessBadgeText.Text = installed ? "已安装" : "未检测到";
+                losslessBadgeText.Foreground = new SolidColorBrush(c);
+                losslessBadgeBorder.Background = new SolidColorBrush(Color.FromArgb(light ? (byte)0x1E : (byte)0x24, c.R, c.G, c.B));
+                losslessBadgeBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, c.R, c.G, c.B));
+            });
+        });
 
         var losslessSettingsBtn = new Button
         {
@@ -714,7 +857,8 @@ public sealed partial class GameLibraryPage
 
             for (var i = 0; i < controls.Length; i++)
             {
-                var tile = BuildDisplayControlTile(game.Id, state.BackendId, controls[i], profile, tileRadius, badgeRadius, theme, RefreshHeaderState);
+                var tile = BuildDisplayControlTile(game.Id, state.BackendId, controls[i], profile, tileRadius, badgeRadius, theme, RefreshHeaderState, out var resetTile);
+                tileResetActions.Add(resetTile);
                 var rowIdx = i / 2;
                 var colIdx = i % 2;
                 Grid.SetRow(tile, rowIdx);
@@ -873,7 +1017,8 @@ public sealed partial class GameLibraryPage
         CornerRadius badgeRadius,
         bool light,
         Thickness? padding = null,
-        double minHeight = 0)
+        double minHeight = 0,
+        Action<Border, TextBlock>? onBadgeCreated = null)
     {
         var grid = new Grid { ColumnSpacing = 11 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -893,6 +1038,25 @@ public sealed partial class GameLibraryPage
         };
         grid.Children.Add(iconBox);
 
+        var badgeTextBlock = new TextBlock
+        {
+            Text = badgeText,
+            FontSize = 9.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(badgeColor)
+        };
+        var badgeBorder = new Border
+        {
+            CornerRadius = badgeRadius,
+            Background = new SolidColorBrush(Color.FromArgb(light ? (byte)0x1E : (byte)0x24, badgeColor.R, badgeColor.G, badgeColor.B)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, badgeColor.R, badgeColor.G, badgeColor.B)),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(6, 1, 6, 1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = badgeTextBlock
+        };
+        onBadgeCreated?.Invoke(badgeBorder, badgeTextBlock);
+
         var titleLine = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -907,22 +1071,7 @@ public sealed partial class GameLibraryPage
                     Foreground = LauncherPageTheme.Ink,
                     VerticalAlignment = VerticalAlignment.Center
                 },
-                new Border
-                {
-                    CornerRadius = badgeRadius,
-                    Background = new SolidColorBrush(Color.FromArgb(light ? (byte)0x1E : (byte)0x24, badgeColor.R, badgeColor.G, badgeColor.B)),
-                    BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, badgeColor.R, badgeColor.G, badgeColor.B)),
-                    BorderThickness = new Thickness(1),
-                    Padding = new Thickness(6, 1, 6, 1),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Child = new TextBlock
-                    {
-                        Text = badgeText,
-                        FontSize = 9.5,
-                        FontWeight = FontWeights.SemiBold,
-                        Foreground = new SolidColorBrush(badgeColor)
-                    }
-                }
+                badgeBorder
             }
         };
 
@@ -1006,13 +1155,15 @@ public sealed partial class GameLibraryPage
         CornerRadius tileRadius,
         CornerRadius badgeRadius,
         TileTheme theme,
-        Action onChanged)
+        Action onChanged,
+        out Action resetTile)
     {
         var saved = profile.GetValue(spec.Kind);
         var hasOverride = saved.HasValue;
         var initialValue = Math.Clamp(saved ?? spec.Default, spec.Min, spec.Max);
         var controlAccent = AccentColorForDisplayControl(spec.Kind);
         var controlAccentBrush = new SolidColorBrush(controlAccent);
+        var customBorderBrush = new SolidColorBrush(Color.FromArgb(0x88, controlAccent.R, controlAccent.G, controlAccent.B));
 
         var leftBar = new Border
         {
@@ -1138,7 +1289,7 @@ public sealed partial class GameLibraryPage
         var cardBorder = new Border
         {
             Background = hasOverride ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface,
-            BorderBrush = hasOverride ? new SolidColorBrush(Color.FromArgb(0x88, controlAccent.R, controlAccent.G, controlAccent.B)) : LauncherPageTheme.Border,
+            BorderBrush = hasOverride ? customBorderBrush : LauncherPageTheme.Border,
             BorderThickness = new Thickness(1),
             CornerRadius = tileRadius
         };
@@ -1155,18 +1306,21 @@ public sealed partial class GameLibraryPage
         cardBorder.Child = shell;
 
         var suppressEvent = false;
-        void ApplyVisualAndSave(int val, bool isCustom)
+        void ApplyVisualOnly(int val, bool isCustom)
         {
             valueText.Text = FormatDisplayValue(val, spec.Unit);
             valueText.Foreground = isCustom ? controlAccentBrush : LauncherPageTheme.Ink;
             iconEl.Foreground = isCustom ? controlAccentBrush : LauncherPageTheme.MutedInk;
             leftBar.Opacity = isCustom ? 1.0 : 0.0;
             cardBorder.Background = isCustom ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface;
-            cardBorder.BorderBrush = isCustom
-                ? new SolidColorBrush(Color.FromArgb(0x88, controlAccent.R, controlAccent.G, controlAccent.B))
-                : LauncherPageTheme.Border;
+            cardBorder.BorderBrush = isCustom ? customBorderBrush : LauncherPageTheme.Border;
             resetBtn.IsEnabled = isCustom;
             resetBtn.Opacity = isCustom ? 1.0 : 0.30;
+        }
+
+        void ApplyVisualAndSave(int val, bool isCustom)
+        {
+            ApplyVisualOnly(val, isCustom);
 
             SaveDisplayProfile(gameId, p =>
             {
@@ -1175,6 +1329,17 @@ public sealed partial class GameLibraryPage
             }, debounceSync: isCustom);
             onChanged();
         }
+
+        resetTile = () =>
+        {
+            suppressEvent = true;
+            try
+            {
+                slider.Value = spec.Default;
+                ApplyVisualOnly(spec.Default, isCustom: false);
+            }
+            finally { suppressEvent = false; }
+        };
 
         slider.ValueChanged += (_, e) =>
         {

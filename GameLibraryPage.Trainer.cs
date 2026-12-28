@@ -17,6 +17,9 @@ public sealed partial class GameLibraryPage
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _trainerMonitorTimer;
     private bool _trainerBusy;
     private bool _trainerRunning;
+    private bool _trainerPollInFlight;
+    private int _trainerPollSeq;
+    private int _trainerOpSeq;
     private GameLibraryTrainerRecord? _currentTrainerRecord;
     private Button? _trainerPrimaryButton;
     private FontIcon? _trainerPrimaryGlyph;
@@ -28,6 +31,9 @@ public sealed partial class GameLibraryPage
     private TextBlock? _trainerStatusText;
     private ProgressBar? _trainerProgressBar;
     private TextBlock? _trainerOptionsTipText;
+    private TextBlock? _trainerSliderTipText;
+    private SolidColorBrush? _trainerStopBgBrush;
+    private SolidColorBrush? _trainerStopFgBrush;
     private sealed class TrainerEditableBinding(
         TrainerOptionItem option,
         int editOrdinal,
@@ -50,11 +56,12 @@ public sealed partial class GameLibraryPage
         public string UnitSuffix { get; set; } = unitSuffix;
         public long? FieldId { get; set; }
         public bool SyncingFromTrainer { get; set; }
+        public int PulseSeq { get; set; }
     }
 
     private static readonly Dictionary<string, double> RememberedTrainerSliderValues = new(StringComparer.OrdinalIgnoreCase);
 
-    private readonly List<Button> _trainerOptionButtons = [];
+    private readonly List<(Button Button, Action<bool, bool> ApplyVisual)> _trainerOptionButtons = [];
     private readonly List<TrainerEditableBinding> _trainerEditableBindings = [];
 
     private void ResetTrainerViewState()
@@ -63,6 +70,7 @@ public sealed partial class GameLibraryPage
         StopTrainerMonitor();
         _trainerBusy = false;
         _trainerRunning = false;
+        _trainerOptionPending = false;
         _currentTrainerRecord = null;
         _trainerPrimaryButton = null;
         _trainerPrimaryGlyph = null;
@@ -74,12 +82,14 @@ public sealed partial class GameLibraryPage
         _trainerStatusText = null;
         _trainerProgressBar = null;
         _trainerOptionsTipText = null;
+        _trainerSliderTipText = null;
         _trainerOptionButtons.Clear();
         _trainerEditableBindings.Clear();
     }
 
     private void CancelTrainerOperations()
     {
+        _trainerOpSeq++;
         var prev = Interlocked.Exchange(ref _trainerCts, null);
         if (prev is null) return;
         try { prev.Cancel(); }
@@ -89,36 +99,85 @@ public sealed partial class GameLibraryPage
 
     private void StopTrainerMonitor()
     {
+        _trainerPollSeq++;
+        _trainerPollInFlight = false;
         _trainerMonitorTimer?.Stop();
         _trainerMonitorTimer = null;
+    }
+
+    private void OnTrainerSectionActivated()
+    {
+        if (_game is not { } game || _currentTrainerRecord is null) return;
+        if (_trainerMonitorTimer is null)
+            StartTrainerMonitor(game);
+        else if (!_trainerMonitorTimer.IsRunning)
+            _trainerMonitorTimer.Start();
+        _ = PollTrainerRunningStateAsync(game);
+    }
+
+    private void ResetTrainerOptionVisuals()
+    {
+        foreach (var (_, applyVisual) in _trainerOptionButtons)
+            applyVisual(false, false);
+        foreach (var binding in _trainerEditableBindings)
+        {
+            binding.PulseSeq++;
+            binding.ApplyVisual(false, false);
+        }
+    }
+
+    private async Task PollTrainerRunningStateAsync(GameLibraryEntry game)
+    {
+        if (_trainerBusy || _trainerPollInFlight) return;
+        if (_game?.Id != game.Id || _currentTrainerRecord is not { } record) return;
+        var exePath = record.ExePath;
+        var pollSeq = ++_trainerPollSeq;
+        _trainerPollInFlight = true;
+        try
+        {
+            var running = await Task.Run(() => GameLibraryTrainerService.IsTrainerRunning(exePath));
+            if (_trainerBusy || _game?.Id != game.Id || _currentTrainerRecord?.ExePath != exePath || pollSeq != _trainerPollSeq) return;
+            if (running != _trainerRunning)
+            {
+                _trainerRunning = running;
+                if (!running)
+                {
+                    GameLibraryTrainerService.ClearActiveHotkeys(game.Id);
+                    ResetTrainerOptionVisuals();
+                }
+                ApplyTrainerRunningVisuals();
+                ApplyTrainerOptionsEnabledState();
+                if (running && _trainerEditableBindings.Count > 0)
+                    _ = SyncTrainerEditableFieldsAsync(game, record);
+            }
+        }
+        finally
+        {
+            if (pollSeq == _trainerPollSeq)
+                _trainerPollInFlight = false;
+        }
     }
 
     private void StartTrainerMonitor(GameLibraryEntry game)
     {
         StopTrainerMonitor();
-        if (_currentTrainerRecord is not { } record) return;
+        if (_currentTrainerRecord is null) return;
         var timer = DispatcherQueue.CreateTimer();
         timer.Interval = TimeSpan.FromSeconds(2);
         timer.IsRepeating = true;
-        timer.Tick += async (_, _) =>
+        timer.Tick += (_, _) =>
         {
             if (_game?.Id != game.Id || _currentTrainerRecord is null) { StopTrainerMonitor(); return; }
-            if (_trainerBusy) return;
-            var exePath = _currentTrainerRecord.ExePath;
-            var running = await Task.Run(() => GameLibraryTrainerService.IsTrainerRunning(exePath));
-            if (_trainerBusy || _game?.Id != game.Id || _currentTrainerRecord?.ExePath != exePath) return;
-            if (running != _trainerRunning)
+            if (CurrentDetailCardId != GameLibraryCardIds.Trainer)
             {
-                _trainerRunning = running;
-                if (!running) GameLibraryTrainerService.ClearActiveHotkeys(game.Id);
-                ApplyTrainerRunningVisuals();
-                ApplyTrainerOptionsEnabledState();
-                if (!running && CurrentDetailCardId == GameLibraryCardIds.Trainer)
-                    RebuildTrainerSectionOnly(focusContent: false);
+                timer.Stop();
+                return;
             }
+            _ = PollTrainerRunningStateAsync(game);
         };
         _trainerMonitorTimer = timer;
-        timer.Start();
+        if (CurrentDetailCardId == GameLibraryCardIds.Trainer)
+            timer.Start();
     }
 
     private Control BuildTrainerSection(StackPanel body, GameLibraryEntry game)
@@ -162,6 +221,8 @@ public sealed partial class GameLibraryPage
     private Control BuildTrainerCard(StackPanel host, GameLibraryEntry game)
     {
         StopTrainerMonitor();
+        _trainerOptionsTipText = null;
+        _trainerSliderTipText = null;
         var theme = SettingsService.Current.TileTheme;
         var btnRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 10));
         var record = GameLibraryTrainerService.LoadForGame(game);
@@ -238,13 +299,23 @@ public sealed partial class GameLibraryPage
                 await AutoFetchTrainerAsync(game, forcePicker: false);
             else if (!_trainerBusy)
             {
+                var stopping = _trainerRunning;
+                var opSeq = ++_trainerOpSeq;
                 _trainerBusy = true;
+                ApplyTrainerBusyVisuals(stopping ? "正在关闭…" : "正在启动…");
                 try
                 {
-                    if (_trainerRunning) await StopCurrentTrainerAsync(game);
-                    else await LaunchCurrentTrainerAsync(game);
+                    if (stopping) await StopCurrentTrainerAsync(game, opSeq);
+                    else await LaunchCurrentTrainerAsync(game, opSeq);
                 }
-                finally { if (_game?.Id == game.Id) _trainerBusy = false; }
+                finally
+                {
+                    if (_trainerOpSeq == opSeq)
+                    {
+                        _trainerBusy = false;
+                        if (_game?.Id == game.Id) ApplyTrainerRunningVisuals();
+                    }
+                }
             }
         };
         _trainerPrimaryButton = primaryBtn;
@@ -435,11 +506,13 @@ public sealed partial class GameLibraryPage
             Foreground = LauncherPageTheme.MutedInk,
             VerticalAlignment = VerticalAlignment.Center
         };
-        _trainerOptionsTipText = tipText;
         Grid.SetColumn(tipText, 1);
         optionsHeader.Children.Add(tipText);
         if (toggleOptions.Count > 0 || record.Options.Count == 0)
+        {
+            _trainerOptionsTipText = tipText;
             host.Children.Add(optionsHeader);
+        }
 
         _trainerOptionButtons.Clear();
         _trainerEditableBindings.Clear();
@@ -476,8 +549,8 @@ public sealed partial class GameLibraryPage
                 for (var i = 0; i < toggleOptions.Count; i++)
                 {
                     var option = toggleOptions[i];
-                    var cell = BuildTrainerOptionRow(game, record, option, activeKeys.Contains(option.Hotkey));
-                    _trainerOptionButtons.Add(cell);
+                    var (cell, applyVisual) = BuildTrainerOptionRow(game, record, option, activeKeys.Contains(option.Hotkey));
+                    _trainerOptionButtons.Add((cell, applyVisual));
                     var row = i / 2;
                     var col = i % 2;
                     Grid.SetRow(cell, row);
@@ -499,11 +572,12 @@ public sealed partial class GameLibraryPage
                 editHeader.Children.Add(CreateSectionHeader($"数值调节（{editOptions.Count}）", "\uE9E9"));
                 var sliderTip = new TextBlock
                 {
-                    Text = "←/→ 调值 · 按 A 生效",
+                    Text = _trainerRunning ? "←/→ 调值 · 按 A 生效" : "请先启动修改器",
                     FontSize = 11,
                     Foreground = LauncherPageTheme.MutedInk,
                     VerticalAlignment = VerticalAlignment.Center
                 };
+                _trainerSliderTipText = sliderTip;
                 Grid.SetColumn(sliderTip, 1);
                 editHeader.Children.Add(sliderTip);
                 host.Children.Add(editHeader);
@@ -756,7 +830,8 @@ public sealed partial class GameLibraryPage
         return binding;
     }
 
-    private Button BuildTrainerOptionRow(GameLibraryEntry game, GameLibraryTrainerRecord record, TrainerOptionItem option, bool isActive)
+    private (Button Button, Action<bool, bool> ApplyVisual) BuildTrainerOptionRow(
+        GameLibraryEntry game, GameLibraryTrainerRecord record, TrainerOptionItem option, bool isActive)
     {
         var theme = SettingsService.Current.TileTheme;
         var rowRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 10));
@@ -887,13 +962,23 @@ public sealed partial class GameLibraryPage
             if (_trainerBusy) return;
             await TriggerTrainerOptionAsync(game, record, option, ApplyRowVisual);
         };
-        return rowBtn;
+        return (rowBtn, ApplyRowVisual);
+    }
+
+    private void ApplyTrainerBusyVisuals(string busyTitle)
+    {
+        if (_trainerPrimaryButton is not null)
+            _trainerPrimaryButton.IsEnabled = false;
+        if (_trainerPrimaryTitle is not null)
+            _trainerPrimaryTitle.Text = busyTitle;
     }
 
     private void ApplyTrainerRunningVisuals()
     {
         if (_trainerPrimaryButton is null || _trainerPrimaryGlyph is null || _trainerPrimaryTitle is null || _trainerPrimarySubtext is null)
             return;
+
+        _trainerPrimaryButton.IsEnabled = !_trainerBusy;
 
         if (_currentTrainerRecord is null)
         {
@@ -909,8 +994,9 @@ public sealed partial class GameLibraryPage
         }
         else if (_trainerRunning)
         {
-            var white = new SolidColorBrush(Microsoft.UI.Colors.White);
-            _trainerPrimaryButton.Background = new SolidColorBrush(Color.FromArgb(255, 210, 52, 68));
+            var white = _trainerStopFgBrush ??= new SolidColorBrush(Microsoft.UI.Colors.White);
+            var red = _trainerStopBgBrush ??= new SolidColorBrush(Color.FromArgb(255, 210, 52, 68));
+            _trainerPrimaryButton.Background = red;
             _trainerPrimaryButton.Foreground = white;
             _trainerPrimaryGlyph.Glyph = "\uE711";
             _trainerPrimaryGlyph.Foreground = white;
@@ -971,7 +1057,7 @@ public sealed partial class GameLibraryPage
     private void ApplyTrainerOptionsEnabledState()
     {
         var enabled = _trainerRunning;
-        foreach (var btn in _trainerOptionButtons)
+        foreach (var (btn, _) in _trainerOptionButtons)
         {
             btn.IsEnabled = enabled;
             btn.Opacity = enabled ? 1.0 : 0.42;
@@ -988,14 +1074,19 @@ public sealed partial class GameLibraryPage
                 : "请先启动修改器";
             _trainerOptionsTipText.Foreground = enabled ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
         }
+        if (_trainerSliderTipText is not null)
+        {
+            _trainerSliderTipText.Text = enabled ? "←/→ 调值 · 按 A 生效" : "请先启动修改器";
+            _trainerSliderTipText.Foreground = enabled ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
+        }
     }
 
-    private async Task LaunchCurrentTrainerAsync(GameLibraryEntry game)
+    private async Task LaunchCurrentTrainerAsync(GameLibraryEntry game, int opSeq)
     {
         if (_currentTrainerRecord is not { } record) return;
         SetTrainerBanner(null);
         var err = await GameLibraryTrainerService.LaunchTrainerAsync(game, record.ExePath);
-        if (_game?.Id != game.Id || _currentTrainerRecord?.ExePath != record.ExePath) return;
+        if (_game?.Id != game.Id || _trainerOpSeq != opSeq || _currentTrainerRecord?.ExePath != record.ExePath) return;
         // 若启动修改器触发了 UAC 授权导致窗口失焦，立刻把焦点交回仍处于显示状态的卡包
         if (App.Main is { IsShown: true } main && !main.IsLauncherForeground)
             main.RaiseAboveDock();
@@ -1014,16 +1105,19 @@ public sealed partial class GameLibraryPage
 
     private async Task SyncTrainerEditableFieldsAsync(GameLibraryEntry game, GameLibraryTrainerRecord record)
     {
+        var opSeq = _trainerOpSeq;
         try
         {
             var pids = await Task.Run(() => GameLibraryTrainerService.FindRunningTrainerPids(record.ExePath));
+            if (!IsLoaded || _game?.Id != game.Id || _trainerOpSeq != opSeq || _currentTrainerRecord?.ExePath != record.ExePath || !_trainerRunning) return;
             if (pids.Count != 1) return;
+            var pid = pids.Single();
             var fields = await Task.Run(() =>
             {
-                try { return TrainerWindowHost.Values(pids.Single()); }
+                try { return TrainerWindowHost.Values(pid); }
                 catch { return []; }
             });
-            if (fields.Length == 0 || !IsLoaded || _game?.Id != game.Id || !_trainerRunning) return;
+            if (fields.Length == 0 || !IsLoaded || _game?.Id != game.Id || _trainerOpSeq != opSeq || _currentTrainerRecord?.ExePath != record.ExePath || !_trainerRunning) return;
 
             foreach (var binding in _trainerEditableBindings)
             {
@@ -1070,14 +1164,17 @@ public sealed partial class GameLibraryPage
         TrainerEditableBinding binding)
     {
         if (!_trainerRunning || _trainerOptionPending) return;
+        var opSeq = _trainerOpSeq;
         _trainerOptionPending = true;
         try
         {
             var pids = await Task.Run(() => GameLibraryTrainerService.FindRunningTrainerPids(record.ExePath));
+            if (!IsLoaded || _game?.Id != game.Id || _trainerOpSeq != opSeq || _currentTrainerRecord?.ExePath != record.ExePath) return;
             if (pids.Count == 0)
             {
                 _trainerRunning = false;
                 GameLibraryTrainerService.ClearActiveHotkeys(game.Id);
+                ResetTrainerOptionVisuals();
                 ApplyTrainerRunningVisuals();
                 ApplyTrainerOptionsEnabledState();
                 SetTrainerBanner("修改器尚未运行，请先点击「启动修改器」", isError: true);
@@ -1124,8 +1221,9 @@ public sealed partial class GameLibraryPage
                 });
             }
 
-            if (!IsLoaded || _game?.Id != game.Id || App.Main?.IsCurrentPage(this) != true) return;
+            if (!IsLoaded || _game?.Id != game.Id || _trainerOpSeq != opSeq || _currentTrainerRecord?.ExePath != record.ExePath || App.Main?.IsCurrentPage(this) != true) return;
             var sent = await GameLibraryTrainerService.SendHotkeyAsync(binding.Option.Hotkey);
+            if (!IsLoaded || _game?.Id != game.Id || _trainerOpSeq != opSeq || _currentTrainerRecord?.ExePath != record.ExePath) return;
             if (!sent)
             {
                 if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
@@ -1134,31 +1232,43 @@ public sealed partial class GameLibraryPage
             }
 
             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
+            var pulseSeq = ++binding.PulseSeq;
             binding.ApplyVisual(false, true);
             SetTrainerBanner(wroteValue
                 ? $"已写入 {formattedValue} 并发送 {binding.Option.Hotkey} · {binding.Option.DisplayLabel}"
                 : $"已发送 {binding.Option.Hotkey} · {binding.Option.DisplayLabel}（滑块值 {formattedValue}）");
-            _ = Task.Delay(1100).ContinueWith(_ => DispatcherQueue.TryEnqueue(() => binding.ApplyVisual(false, false)));
+            _ = Task.Delay(1100).ContinueWith(_ => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_game?.Id == game.Id && binding.PulseSeq == pulseSeq)
+                    binding.ApplyVisual(false, false);
+            }));
         }
         catch (Exception ex)
         {
-            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
-            SetTrainerBanner($"修改器操作失败：{ex.Message}", isError: true);
+            if (_game?.Id == game.Id && _trainerOpSeq == opSeq)
+            {
+                if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
+                SetTrainerBanner($"修改器操作失败：{ex.Message}", isError: true);
+            }
         }
-        finally { _trainerOptionPending = false; }
+        finally
+        {
+            if (_trainerOpSeq == opSeq)
+                _trainerOptionPending = false;
+        }
     }
 
-    private async Task StopCurrentTrainerAsync(GameLibraryEntry game)
+    private async Task StopCurrentTrainerAsync(GameLibraryEntry game, int opSeq)
     {
         if (_currentTrainerRecord is not { } record) return;
         await GameLibraryTrainerService.StopTrainerAsync(record.ExePath);
-        if (_game?.Id != game.Id || _currentTrainerRecord?.ExePath != record.ExePath) return;
+        if (_game?.Id != game.Id || _trainerOpSeq != opSeq || _currentTrainerRecord?.ExePath != record.ExePath) return;
         GameLibraryTrainerService.ClearActiveHotkeys(game.Id);
         _trainerRunning = false;
+        ResetTrainerOptionVisuals();
         ApplyTrainerRunningVisuals();
         ApplyTrainerOptionsEnabledState();
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
-        RebuildTrainerSectionOnly(focusContent: true);
         SetTrainerBanner("已关闭修改器");
     }
 
@@ -1170,22 +1280,26 @@ public sealed partial class GameLibraryPage
         Action<bool, bool> applyVisual)
     {
         if (!_trainerRunning || _trainerOptionPending) return;
+        var opSeq = _trainerOpSeq;
         _trainerOptionPending = true;
         try
         {
             var pids = await Task.Run(() => GameLibraryTrainerService.FindRunningTrainerPids(record.ExePath));
+            if (!IsLoaded || _game?.Id != game.Id || _trainerOpSeq != opSeq || _currentTrainerRecord?.ExePath != record.ExePath) return;
             if (pids.Count == 0)
             {
                 _trainerRunning = false;
                 GameLibraryTrainerService.ClearActiveHotkeys(game.Id);
+                ResetTrainerOptionVisuals();
                 ApplyTrainerRunningVisuals();
                 ApplyTrainerOptionsEnabledState();
                 SetTrainerBanner("修改器尚未运行，请先点击「启动修改器」", isError: true);
                 return;
             }
 
-            if (!IsLoaded || _game?.Id != game.Id || App.Main?.IsCurrentPage(this) != true) return;
+            if (App.Main?.IsCurrentPage(this) != true) return;
             var sent = await GameLibraryTrainerService.SendHotkeyAsync(option.Hotkey);
+            if (!IsLoaded || _game?.Id != game.Id || _trainerOpSeq != opSeq || _currentTrainerRecord?.ExePath != record.ExePath) return;
             if (!sent)
             {
                 if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
@@ -1202,26 +1316,35 @@ public sealed partial class GameLibraryPage
         }
         catch (Exception ex)
         {
-            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
-            SetTrainerBanner($"修改器操作失败：{ex.Message}", isError: true);
+            if (_game?.Id == game.Id && _trainerOpSeq == opSeq)
+            {
+                if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
+                SetTrainerBanner($"修改器操作失败：{ex.Message}", isError: true);
+            }
         }
-        finally { _trainerOptionPending = false; }
+        finally
+        {
+            if (_trainerOpSeq == opSeq)
+                _trainerOptionPending = false;
+        }
     }
 
     private async Task AutoFetchTrainerAsync(GameLibraryEntry game, bool forcePicker)
     {
         if (_trainerBusy) return;
         CancelTrainerOperations();
+        var opSeq = _trainerOpSeq;
         var cts = new CancellationTokenSource();
         _trainerCts = cts;
         var token = cts.Token;
         _trainerBusy = true;
+        if (_trainerPrimaryButton is not null) _trainerPrimaryButton.IsEnabled = false;
 
         try
         {
             SetTrainerBanner($"正在搜索「{game.MatchName}」对应的风灵月影修改器…");
             var (bestUrl, bestName, candidates) = await GameLibraryTrainerService.SearchForGameAsync(game, token);
-            if (token.IsCancellationRequested || _game?.Id != game.Id) return;
+            if (token.IsCancellationRequested || _game?.Id != game.Id || _trainerOpSeq != opSeq) return;
 
             string? targetUrl = null;
             string? targetName = null;
@@ -1235,7 +1358,7 @@ public sealed partial class GameLibraryPage
             {
                 SetTrainerBanner(null);
                 var chosen = await ShowTrainerCandidatePickerAsync(game, candidates);
-                if (chosen is null || token.IsCancellationRequested || _game?.Id != game.Id) return;
+                if (chosen is null || token.IsCancellationRequested || _game?.Id != game.Id || _trainerOpSeq != opSeq) return;
                 targetUrl = chosen.Value.Url;
                 targetName = chosen.Value.Name;
             }
@@ -1243,7 +1366,7 @@ public sealed partial class GameLibraryPage
             {
                 SetTrainerBanner($"未在风灵月影找到「{game.MatchName}」，可手动搜索或选择本地修改器", isError: true);
                 var manual = await PromptManualTrainerSearchAsync(game, token);
-                if (manual is null || token.IsCancellationRequested || _game?.Id != game.Id) return;
+                if (manual is null || token.IsCancellationRequested || _game?.Id != game.Id || _trainerOpSeq != opSeq) return;
                 targetUrl = manual.Value.Url;
                 targetName = manual.Value.Name;
             }
@@ -1252,10 +1375,14 @@ public sealed partial class GameLibraryPage
                 game,
                 targetUrl,
                 targetName,
-                (msg, prog) => DispatcherQueue.TryEnqueue(() => SetTrainerBanner(msg, prog)),
+                (msg, prog) => DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!token.IsCancellationRequested && _game?.Id == game.Id && _trainerOpSeq == opSeq)
+                        SetTrainerBanner(msg, prog);
+                }),
                 token);
 
-            if (token.IsCancellationRequested || _game?.Id != game.Id) return;
+            if (token.IsCancellationRequested || _game?.Id != game.Id || _trainerOpSeq != opSeq) return;
             if (downloaded is null)
             {
                 if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
@@ -1272,12 +1399,19 @@ public sealed partial class GameLibraryPage
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
-            SetTrainerBanner($"获取修改器失败：{ex.Message}", isError: true);
+            if (!token.IsCancellationRequested && _game?.Id == game.Id && _trainerOpSeq == opSeq)
+            {
+                if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
+                SetTrainerBanner($"获取修改器失败：{ex.Message}", isError: true);
+            }
         }
         finally
         {
-            _trainerBusy = false;
+            if (_trainerOpSeq == opSeq)
+            {
+                _trainerBusy = false;
+                if (_game?.Id == game.Id) ApplyTrainerRunningVisuals();
+            }
         }
     }
 
@@ -1371,17 +1505,24 @@ public sealed partial class GameLibraryPage
             CloseButtonText = "取消"
         };
         if (await ShowDialogAsync(searchDialog) != ContentDialogResult.Primary
+            || token.IsCancellationRequested
+            || _game?.Id != game.Id
             || string.IsNullOrWhiteSpace(box.Text))
             return null;
 
-        SetTrainerBanner($"正在搜索「{box.Text.Trim()}」…");
+        var query = box.Text.Trim();
+        SetTrainerBanner($"正在搜索「{query}」…");
         var entries = await TrainerService.GetTrainerIndexAsync(token);
-        var (bestUrl, bestName, candidates) = TrainerService.MatchEntriesForKeys(entries, [box.Text.Trim()]);
+        if (token.IsCancellationRequested || _game?.Id != game.Id) return null;
+        var (bestUrl, bestName, candidates) = TrainerService.MatchEntriesForKeys(entries, [query]);
         if (candidates.Count > 0)
-            return await ShowTrainerCandidatePickerAsync(game, candidates);
+        {
+            var picked = await ShowTrainerCandidatePickerAsync(game, candidates);
+            return token.IsCancellationRequested || _game?.Id != game.Id ? null : picked;
+        }
         if (!string.IsNullOrWhiteSpace(bestUrl))
-            return new TrainerCandidate(bestName ?? box.Text.Trim(), bestUrl, 100, 100);
-        SetTrainerBanner($"未找到与「{box.Text.Trim()}」匹配的修改器", isError: true);
+            return new TrainerCandidate(bestName ?? query, bestUrl, 100, 100);
+        SetTrainerBanner($"未找到与「{query}」匹配的修改器", isError: true);
         return null;
     }
 
@@ -1389,19 +1530,25 @@ public sealed partial class GameLibraryPage
     {
         if (_trainerBusy || _currentTrainerRecord is not { } current) return;
         CancelTrainerOperations();
+        var opSeq = _trainerOpSeq;
         var cts = new CancellationTokenSource();
         _trainerCts = cts;
         var token = cts.Token;
         _trainerBusy = true;
+        if (_trainerPrimaryButton is not null) _trainerPrimaryButton.IsEnabled = false;
 
         try
         {
             var updated = await GameLibraryTrainerService.RefreshOptionsFromPageAsync(
                 game,
                 current,
-                msg => DispatcherQueue.TryEnqueue(() => SetTrainerBanner(msg)),
+                msg => DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!token.IsCancellationRequested && _game?.Id == game.Id && _trainerOpSeq == opSeq)
+                        SetTrainerBanner(msg);
+                }),
                 token);
-            if (token.IsCancellationRequested || _game?.Id != game.Id) return;
+            if (token.IsCancellationRequested || _game?.Id != game.Id || _trainerOpSeq != opSeq) return;
 
             if (updated is null)
             {
@@ -1416,28 +1563,46 @@ public sealed partial class GameLibraryPage
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            SetTrainerBanner($"刷新参数失败：{ex.Message}", isError: true);
+            if (!token.IsCancellationRequested && _game?.Id == game.Id && _trainerOpSeq == opSeq)
+                SetTrainerBanner($"刷新参数失败：{ex.Message}", isError: true);
         }
         finally
         {
-            _trainerBusy = false;
+            if (_trainerOpSeq == opSeq)
+            {
+                _trainerBusy = false;
+                if (_game?.Id == game.Id) ApplyTrainerRunningVisuals();
+            }
         }
     }
 
     private async Task PickLocalTrainerAsync(GameLibraryEntry game)
     {
+        if (_trainerBusy) return;
+        var opSeq = ++_trainerOpSeq;
+        _trainerBusy = true;
         try
         {
             var file = await Picker(".exe").PickSingleFileAsync();
-            if (file is null || _game?.Id != game.Id) return;
-            GameLibraryTrainerService.BindLocalTrainer(game, file.Path);
+            if (file is null || _game?.Id != game.Id || _trainerOpSeq != opSeq) return;
+            await Task.Run(() => GameLibraryTrainerService.BindLocalTrainer(game, file.Path));
+            if (_game?.Id != game.Id || _trainerOpSeq != opSeq) return;
             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
             RebuildTrainerSectionOnly(focusContent: true);
             SetTrainerBanner("已绑定本地修改器，可点击刷新自动匹配参数或启动后扫描热键");
         }
         catch (Exception ex)
         {
-            SetTrainerBanner($"绑定失败：{ex.Message}", isError: true);
+            if (_game?.Id == game.Id && _trainerOpSeq == opSeq)
+                SetTrainerBanner($"绑定失败：{ex.Message}", isError: true);
+        }
+        finally
+        {
+            if (_trainerOpSeq == opSeq)
+            {
+                _trainerBusy = false;
+                if (_game?.Id == game.Id) ApplyTrainerRunningVisuals();
+            }
         }
     }
 
@@ -1526,28 +1691,49 @@ public sealed partial class GameLibraryPage
         stack.Children.Add(DialogItem("重新匹配风灵月影版本", "重新拉取候选列表并下载", "\uE896", () => AutoFetchTrainerAsync(game, forcePicker: true)));
         stack.Children.Add(DialogItem("手动输入英文名搜索", "自定义关键词精确检索修改器", "\uE721", async () =>
         {
+            if (_trainerBusy) return;
             CancelTrainerOperations();
+            var opSeq = _trainerOpSeq;
             var cts = new CancellationTokenSource();
             _trainerCts = cts;
+            var token = cts.Token;
             _trainerBusy = true;
+            if (_trainerPrimaryButton is not null) _trainerPrimaryButton.IsEnabled = false;
             try
             {
-                var chosen = await PromptManualTrainerSearchAsync(game, cts.Token);
-                if (chosen is null || _game?.Id != game.Id) return;
+                var chosen = await PromptManualTrainerSearchAsync(game, token);
+                if (chosen is null || token.IsCancellationRequested || _game?.Id != game.Id || _trainerOpSeq != opSeq) return;
                 var downloaded = await GameLibraryTrainerService.DownloadAndParseAsync(
                     game,
                     chosen.Value.Url,
                     chosen.Value.Name,
-                    (msg, prog) => DispatcherQueue.TryEnqueue(() => SetTrainerBanner(msg, prog)),
-                    cts.Token);
-                if (downloaded is not null && _game?.Id == game.Id)
+                    (msg, prog) => DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (!token.IsCancellationRequested && _game?.Id == game.Id && _trainerOpSeq == opSeq)
+                            SetTrainerBanner(msg, prog);
+                    }),
+                    token);
+                if (token.IsCancellationRequested || _game?.Id != game.Id || _trainerOpSeq != opSeq) return;
+                if (downloaded is not null)
                 {
                     RebuildTrainerSectionOnly(focusContent: true);
                     SetTrainerBanner($"已切换修改器并解析 {downloaded.Options.Count} 项快捷键");
                 }
             }
-            catch (Exception ex) { SetTrainerBanner($"操作失败：{ex.Message}", isError: true); }
-            finally { _trainerBusy = false; }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                if (!token.IsCancellationRequested && _game?.Id == game.Id && _trainerOpSeq == opSeq)
+                    SetTrainerBanner($"操作失败：{ex.Message}", isError: true);
+            }
+            finally
+            {
+                if (_trainerOpSeq == opSeq)
+                {
+                    _trainerBusy = false;
+                    if (_game?.Id == game.Id) ApplyTrainerRunningVisuals();
+                }
+            }
         }));
         stack.Children.Add(DialogItem("选择本地修改器 (.exe)", "手动绑定硬盘中已有的修改器程序", "\uE8DA", () => PickLocalTrainerAsync(game)));
         stack.Children.Add(DialogItem("打开修改器下载目录", "在资源管理器中查看已下载文件", "\uE8B7", () =>
@@ -1574,6 +1760,6 @@ public sealed partial class GameLibraryPage
             CloseButtonText = "关闭"
         };
         await ShowDialogAsync(dialog);
-        if (nextAction is not null) await nextAction();
+        if (nextAction is not null && _game?.Id == game.Id) await nextAction();
     }
 }

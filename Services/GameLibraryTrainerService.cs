@@ -159,17 +159,26 @@ internal static class GameLibraryTrainerService
 
     // ---- 本地记录读写 ----
 
-    internal static string? RegisteredPath(Guid gameId) => LoadStore().GetValueOrDefault(gameId)?.ExePath;
+    private static Dictionary<Guid, GameLibraryTrainerRecord>? _storeCache;
+
+    internal static string? RegisteredPath(Guid gameId)
+    {
+        lock (StoreLock)
+            return LoadStoreLocked().GetValueOrDefault(gameId)?.ExePath;
+    }
 
     internal static GameLibraryTrainerRecord? LoadForGame(GameLibraryEntry game)
     {
-        var map = LoadStore();
-        if (map.TryGetValue(game.Id, out var rec))
+        lock (StoreLock)
         {
-            if (File.Exists(rec.ExePath))
-                return rec;
-            map.Remove(game.Id);
-            SaveStore(map);
+            var map = LoadStoreLocked();
+            if (map.TryGetValue(game.Id, out var rec))
+            {
+                if (File.Exists(rec.ExePath))
+                    return rec;
+                map.Remove(game.Id);
+                SaveStoreLocked(map);
+            }
         }
 
         // 兼容从软件本体修改器磁贴已下载过的修改器（按游戏可执行文件名自动接管）
@@ -192,59 +201,66 @@ internal static class GameLibraryTrainerService
 
     internal static void SaveForGame(GameLibraryTrainerRecord record)
     {
-        var map = LoadStore();
-        map[record.GameId] = record;
-        SaveStore(map);
+        lock (StoreLock)
+        {
+            var map = LoadStoreLocked();
+            map[record.GameId] = record;
+            SaveStoreLocked(map);
+        }
     }
 
     internal static void RemoveForGame(Guid gameId)
     {
         ClearActiveHotkeys(gameId);
-        var map = LoadStore();
-        if (map.Remove(gameId))
-            SaveStore(map);
-    }
-
-    private static Dictionary<Guid, GameLibraryTrainerRecord> LoadStore()
-    {
         lock (StoreLock)
         {
-            try
+            var map = LoadStoreLocked();
+            if (map.Remove(gameId))
+                SaveStoreLocked(map);
+        }
+    }
+
+    private static Dictionary<Guid, GameLibraryTrainerRecord> LoadStoreLocked()
+    {
+        if (_storeCache is not null)
+            return _storeCache;
+
+        try
+        {
+            if (File.Exists(StorePath))
             {
-                if (File.Exists(StorePath))
+                var list = JsonSerializer.Deserialize<List<GameLibraryTrainerRecord>>(File.ReadAllText(StorePath));
+                if (list is not null)
                 {
-                    var list = JsonSerializer.Deserialize<List<GameLibraryTrainerRecord>>(File.ReadAllText(StorePath));
-                    if (list is not null)
-                    {
-                        // 旧版缓存也沿用当前识别规则，无需重新下载修改器。
-                        foreach (var record in list)
-                            for (var i = 0; i < record.Options.Count; i++)
-                            {
-                                var item = record.Options[i];
-                                var edit = item.IsValueEdit ? !TrainerValueEditor.IsFixedAdd(item.RawLabel)
-                                    : TrainerValueEditor.IsEditableLabel(item.RawLabel);
-                                if (item.IsValueEdit != edit) record.Options[i] = item with { IsValueEdit = edit };
-                            }
-                        return list.ToDictionary(item => item.GameId);
-                    }
+                    // 旧版缓存也沿用当前识别规则，无需重新下载修改器。
+                    foreach (var record in list)
+                        for (var i = 0; i < record.Options.Count; i++)
+                        {
+                            var item = record.Options[i];
+                            var edit = item.IsValueEdit ? !TrainerValueEditor.IsFixedAdd(item.RawLabel)
+                                : TrainerValueEditor.IsEditableLabel(item.RawLabel);
+                            if (item.IsValueEdit != edit) record.Options[i] = item with { IsValueEdit = edit };
+                        }
+                    _storeCache = list.ToDictionary(item => item.GameId);
+                    return _storeCache;
                 }
             }
-            catch { }
-            return [];
+            _storeCache = [];
+            return _storeCache;
         }
+        catch { }
+        return [];
     }
 
-    private static void SaveStore(Dictionary<Guid, GameLibraryTrainerRecord> map)
+    private static void SaveStoreLocked(Dictionary<Guid, GameLibraryTrainerRecord> map)
     {
-        lock (StoreLock)
+        _storeCache = map;
+        try
         {
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(StorePath)!);
-                File.WriteAllText(StorePath, JsonSerializer.Serialize(map.Values.ToList(), JsonOptions));
-            }
-            catch { }
+            Directory.CreateDirectory(Path.GetDirectoryName(StorePath)!);
+            File.WriteAllText(StorePath, JsonSerializer.Serialize(map.Values.ToList(), JsonOptions));
         }
+        catch { }
     }
 
     // ---- 搜索 / 下载 / 参数解析 / 中文化 ----

@@ -224,22 +224,50 @@ internal static class NexusModsClient
 
     // ---- API Key 存取与身份缓存 ----
 
+    private static bool _apiKeyLoaded;
+    private static string? _cachedApiKey;
+
     internal static string? LoadApiKey()
     {
-        var key = SecretProtector.Load(SecretProviderKey)?.Trim();
-        return string.IsNullOrWhiteSpace(key) ? null : key;
+        lock (UserCacheLock)
+        {
+            if (_apiKeyLoaded) return _cachedApiKey;
+        }
+
+        var loaded = SecretProtector.Load(SecretProviderKey)?.Trim();
+        var normalized = string.IsNullOrWhiteSpace(loaded) ? null : loaded;
+        lock (UserCacheLock)
+        {
+            if (!_apiKeyLoaded)
+            {
+                _cachedApiKey = normalized;
+                _apiKeyLoaded = true;
+            }
+            return _cachedApiKey;
+        }
     }
 
     internal static bool HasApiKey => LoadApiKey() is not null;
 
-    internal static void SaveApiKey(string apiKey)
+    internal static void SaveApiKey(string apiKey, NexusUserInfo? validatedUser = null)
     {
         var trimmed = apiKey.Trim();
+        var normalized = string.IsNullOrWhiteSpace(trimmed) ? null : trimmed;
         SecretProtector.Save(trimmed, SecretProviderKey);
         lock (UserCacheLock)
         {
-            _cachedUser = null;
-            _cachedApiKeyFingerprint = null;
+            _cachedApiKey = normalized;
+            _apiKeyLoaded = true;
+            if (validatedUser is not null && normalized is not null)
+            {
+                _cachedUser = validatedUser;
+                _cachedApiKeyFingerprint = normalized;
+            }
+            else
+            {
+                _cachedUser = null;
+                _cachedApiKeyFingerprint = null;
+            }
         }
     }
 
@@ -248,6 +276,8 @@ internal static class NexusModsClient
         SecretProtector.Clear(SecretProviderKey);
         lock (UserCacheLock)
         {
+            _cachedApiKey = null;
+            _apiKeyLoaded = true;
             _cachedUser = null;
             _cachedApiKeyFingerprint = null;
         }

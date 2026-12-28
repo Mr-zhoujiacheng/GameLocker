@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using GameLocker.Models;
 
 namespace GameLocker.Services;
@@ -27,10 +28,13 @@ internal sealed class CardTrainerSession(GameLibraryEntry game)
         CardTrainerSession session;
         lock (Sessions)
         {
-            if (!Sessions.TryGetValue(path, out session!))
+            if (!Sessions.TryGetValue(path, out session!)
+                || session._ready.Task.IsFaulted
+                || session._ready.Task.IsCanceled
+                || session._stop.IsCancellationRequested)
             {
                 session = new CardTrainerSession(game);
-                Sessions.Add(path, session);
+                Sessions[path] = session;
                 session._monitor = Task.Run(() => session.MonitorAsync(path));
             }
         }
@@ -62,6 +66,19 @@ internal sealed class CardTrainerSession(GameLibraryEntry game)
         await Task.WhenAll(sessions.Select(session => session._monitor)).ConfigureAwait(false);
     }
 
+    private static bool IsPidAlive(int pid)
+    {
+        if (pid <= 0) return false;
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch (ArgumentException) { return false; }
+        catch (InvalidOperationException) { return false; }
+        catch { return true; }
+    }
+
     private async Task MonitorAsync(string path)
     {
         var host = Task.Factory.StartNew(() => TrainerWindowHost.Run(game.Id, path, _stop.Token, _ready),
@@ -70,23 +87,40 @@ internal sealed class CardTrainerSession(GameLibraryEntry game)
         {
             var seenGame = false;
             var misses = 0;
+            var trackedPids = new HashSet<int>();
             while (!host.IsCompleted && !_stop.IsCancellationRequested)
             {
                 try
                 {
-                    var pids = LaunchService.FindRunningLibraryGamePids(game);
-                    // 本地修改器也可能放在游戏安装目录内。
-                    lock (Sessions)
-                        foreach (var session in Sessions.Values) pids.Remove(session.Pid);
-                    if (pids.Count > 0)
+                    if (trackedPids.Count > 0)
+                    {
+                        lock (Sessions)
+                            foreach (var session in Sessions.Values) trackedPids.Remove(session.Pid);
+                        trackedPids.RemoveWhere(pid => !IsPidAlive(pid));
+                    }
+
+                    if (trackedPids.Count > 0)
                     {
                         seenGame = true;
                         misses = 0;
                     }
-                    else if (seenGame && ++misses >= 3)
+                    else
                     {
-                        DebugLog.Write($"[修改器] 游戏已退出，关闭卡片实例 PID={Pid}");
-                        break;
+                        var pids = LaunchService.FindRunningLibraryGamePids(game);
+                        // 本地修改器也可能放在游戏安装目录内。
+                        lock (Sessions)
+                            foreach (var session in Sessions.Values) pids.Remove(session.Pid);
+                        if (pids.Count > 0)
+                        {
+                            trackedPids = pids;
+                            seenGame = true;
+                            misses = 0;
+                        }
+                        else if (seenGame && ++misses >= 3)
+                        {
+                            DebugLog.Write($"[修改器] 游戏已退出，关闭卡片实例 PID={Pid}");
+                            break;
+                        }
                     }
                 }
                 catch (Exception error)
@@ -94,7 +128,8 @@ internal sealed class CardTrainerSession(GameLibraryEntry game)
                     misses = 0;
                     DebugLog.Write($"[修改器] 游戏状态读取失败：{error.Message}");
                 }
-                await Task.WhenAny(host, Task.Delay(750, _stop.Token)).ConfigureAwait(false);
+                var delayMs = seenGame ? 1500 : 750;
+                await Task.WhenAny(host, Task.Delay(delayMs, _stop.Token)).ConfigureAwait(false);
             }
         }
         finally
@@ -103,8 +138,11 @@ internal sealed class CardTrainerSession(GameLibraryEntry game)
             await host.ConfigureAwait(false);
             lock (Sessions)
             {
-                Sessions.Remove(path);
-                GameLibraryTrainerService.ClearActiveHotkeys(game.Id);
+                if (Sessions.TryGetValue(path, out var current) && ReferenceEquals(current, this))
+                {
+                    Sessions.Remove(path);
+                    GameLibraryTrainerService.ClearActiveHotkeys(game.Id);
+                }
             }
             _stop.Dispose();
         }

@@ -65,48 +65,91 @@ internal sealed class GamepadMapDiagram
     private ScaleTransform _artScale = null!;
     private GamepadBrandProfiles.BrandInfo _profile;
 
-    private readonly SolidColorBrush DarkStageCalloutInk = MakeBrush(0xF2, 0xF6, 0xFC);
+    private static readonly SolidColorBrush TransparentBrush = new(Microsoft.UI.Colors.Transparent);
+    private static readonly SolidColorBrush DarkStageCalloutInk = MakeBrush(0xF2, 0xF6, 0xFC);
 
-    internal IReadOnlyList<MapZoneUi> Zones => _mapZones;
-    internal GamepadDiagramBrand Brand => _profile.Brand;
-    internal string BrandDisplayName => _profile.DisplayName;
-    internal event Action<GamepadButtons>? SourceSelected;
-
-    private readonly SolidColorBrush MapGreenBrush = MakeBrush(0x4A, 0xDE, 0x80);
-    private readonly SolidColorBrush MapRedBrush = MakeBrush(0xFB, 0x71, 0x85);
-    private readonly SolidColorBrush MapBlueBrush = MakeBrush(0x60, 0xA5, 0xFA);
-    private readonly SolidColorBrush MapYellowBrush = MakeBrush(0xFB, 0xBF, 0x24);
-    private readonly SolidColorBrush BackLabelBrush = MakeBrush(0xC8, 0xE6, 0xFF);
+    private static readonly SolidColorBrush MapGreenBrush = MakeBrush(0x4A, 0xDE, 0x80);
+    private static readonly SolidColorBrush MapRedBrush = MakeBrush(0xFB, 0x71, 0x85);
+    private static readonly SolidColorBrush MapBlueBrush = MakeBrush(0x60, 0xA5, 0xFA);
+    private static readonly SolidColorBrush MapYellowBrush = MakeBrush(0xFB, 0xBF, 0x24);
+    private static readonly SolidColorBrush BackLabelBrush = MakeBrush(0xC8, 0xE6, 0xFF);
 
     /// <summary>热区外的额外命中留白（顶部扳机/肩键与十字键用更小的值以免互相压盖）</summary>
     private const double ZoneHitPadding = 8;
     private const double ShoulderHitPadding = 3;
 
     // 实体感立体按键配色（深灰哑光键帽 / 金属拨片 / 霓虹映射态 / 琥珀选中光环）
-    private readonly LinearGradientBrush ZoneCapBrush = MakeVerticalGradient(
+    private static readonly LinearGradientBrush ZoneCapBrush = MakeVerticalGradient(
         Color.FromArgb(0xF6, 0x30, 0x3A, 0x4C), Color.FromArgb(0xFA, 0x17, 0x1D, 0x28));
-    private readonly LinearGradientBrush ShoulderCapBrush = MakeVerticalGradient(
+    private static readonly LinearGradientBrush ShoulderCapBrush = MakeVerticalGradient(
         Color.FromArgb(0xF6, 0x3A, 0x45, 0x58), Color.FromArgb(0xFA, 0x1B, 0x22, 0x2F));
-    private readonly LinearGradientBrush BackPaddleBrush = MakeVerticalGradient(
+    private static readonly LinearGradientBrush BackPaddleBrush = MakeVerticalGradient(
         Color.FromArgb(0xF6, 0x1E, 0x33, 0x52), Color.FromArgb(0xFA, 0x11, 0x1E, 0x33));
-    private readonly LinearGradientBrush MappedCapBrush = MakeVerticalGradient(
+    private static readonly LinearGradientBrush MappedCapBrush = MakeVerticalGradient(
         Color.FromArgb(0xF5, 0x3B, 0x82, 0xF6), Color.FromArgb(0xFA, 0x1D, 0x4E, 0xD8));
-    private readonly RadialGradientBrush StickCapBrush = MakeStickCapGradient(
+    private static readonly RadialGradientBrush StickCapBrush = MakeStickCapGradient(
         Color.FromArgb(0xFF, 0x2F, 0x38, 0x48), Color.FromArgb(0xFF, 0x19, 0x1F, 0x2B));
-    private readonly RadialGradientBrush StickMappedBrush = MakeStickCapGradient(
+    private static readonly RadialGradientBrush StickMappedBrush = MakeStickCapGradient(
         Color.FromArgb(0xFF, 0x3B, 0x82, 0xF6), Color.FromArgb(0xFF, 0x1E, 0x40, 0xAF));
 
-    private readonly SolidColorBrush ZoneStrokeBrush = MakeBrush(0x98, 0x8E, 0xA8, 0xCA);
-    private readonly SolidColorBrush BackZoneStrokeBrush = MakeBrush(0xCC, 0x60, 0xB8, 0xFA);
-    private readonly SolidColorBrush MappedStrokeBrush = MakeBrush(0xE8, 0xBF, 0xDB, 0xFE);
-    private readonly SolidColorBrush SelectedStrokeBrush = MakeBrush(0xFF, 0xD1, 0x66);
-    private readonly SolidColorBrush LabelBrush = MakeBrush(0xEA, 0xF2, 0xFC);
-    private readonly SolidColorBrush LabelMappedBrush = MakeBrush(0xFF, 0xFF, 0xFF);
-    private readonly SolidColorBrush CalloutPillBg = MakeBrush(0xDD, 0x10, 0x17, 0x24);
-    private readonly SolidColorBrush CalloutPillBorder = MakeBrush(0x55, 0x7A, 0xA8, 0xE6);
+    private static readonly LinearGradientBrush FaceCapBrushA = MakeFaceCapBrush(Color.FromArgb(0xFF, 0x4A, 0xDE, 0x80));
+    private static readonly LinearGradientBrush FaceCapBrushB = MakeFaceCapBrush(Color.FromArgb(0xFF, 0xFB, 0x71, 0x85));
+    private static readonly LinearGradientBrush FaceCapBrushX = MakeFaceCapBrush(Color.FromArgb(0xFF, 0x60, 0xA5, 0xFA));
+    private static readonly LinearGradientBrush FaceCapBrushY = MakeFaceCapBrush(Color.FromArgb(0xFF, 0xFB, 0xBF, 0x24));
 
-    private readonly SolidColorBrush BackWingStrokeBrush = MakeBrush(0x92, 0x82, 0xB8, 0xE8);
-    private readonly SolidColorBrush BackCaptionBrush = MakeBrush(0xA8, 0xA8, 0xC4, 0xE4);
+    private static readonly SolidColorBrush FaceBorderBrushA = MakeBrush(0xC8, 0x4A, 0xDE, 0x80);
+    private static readonly SolidColorBrush FaceBorderBrushB = MakeBrush(0xC8, 0xFB, 0x71, 0x85);
+    private static readonly SolidColorBrush FaceBorderBrushX = MakeBrush(0xC8, 0x60, 0xA5, 0xFA);
+    private static readonly SolidColorBrush FaceBorderBrushY = MakeBrush(0xC8, 0xFB, 0xBF, 0x24);
+
+    private static readonly SolidColorBrush StickInnerBorderBrush = MakeBrush(0x52, 0xC8, 0xDE, 0xFA);
+    private static readonly LinearGradientBrush StickInnerBgBrush = MakeVerticalGradient(
+        Color.FromArgb(0xCC, 0x10, 0x15, 0x1F), Color.FromArgb(0xCC, 0x22, 0x2A, 0x38));
+    private static readonly LinearGradientBrush FaceSheenBrush = MakeVerticalGradient(
+        Color.FromArgb(0x46, 0xFF, 0xFF, 0xFF), Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush BackDetailDefaultBrush = MakeBrush(0x96, 0x60, 0xB8, 0xFA);
+    private static readonly SolidColorBrush BackDetailMappedBrush = MakeBrush(0xE0, 0xBF, 0xDB, 0xFE);
+
+    private static readonly LinearGradientBrush DpadHubBgBrush = MakeVerticalGradient(
+        Color.FromArgb(0xF5, 0x20, 0x27, 0x35), Color.FromArgb(0xFA, 0x13, 0x18, 0x22));
+    private static readonly SolidColorBrush DpadHubBorderBrush = MakeBrush(0x5A, 0x8E, 0xA8, 0xCA);
+    private static readonly SolidColorBrush DpadHubDotBrush = MakeBrush(0xCC, 0x0B, 0x0F, 0x16);
+
+    private static readonly SolidColorBrush ZoneStrokeBrush = MakeBrush(0x98, 0x8E, 0xA8, 0xCA);
+    private static readonly SolidColorBrush BackZoneStrokeBrush = MakeBrush(0xCC, 0x60, 0xB8, 0xFA);
+    private static readonly SolidColorBrush MappedStrokeBrush = MakeBrush(0xE8, 0xBF, 0xDB, 0xFE);
+    private static readonly SolidColorBrush SelectedStrokeBrush = MakeBrush(0xFF, 0xD1, 0x66);
+    private static readonly SolidColorBrush LabelBrush = MakeBrush(0xEA, 0xF2, 0xFC);
+    private static readonly SolidColorBrush LabelMappedBrush = MakeBrush(0xFF, 0xFF, 0xFF);
+    private static readonly SolidColorBrush CalloutPillBg = MakeBrush(0xDD, 0x10, 0x17, 0x24);
+    private static readonly SolidColorBrush CalloutPillBorder = MakeBrush(0x55, 0x7A, 0xA8, 0xE6);
+
+    private static readonly SolidColorBrush BackWingStrokeBrush = MakeBrush(0x92, 0x82, 0xB8, 0xE8);
+    private static readonly SolidColorBrush BackCaptionBrush = MakeBrush(0xA8, 0xA8, 0xC4, 0xE4);
+
+    private static readonly Dictionary<GamepadDiagramBrand, BitmapImage> BrandBitmapCache = [];
+
+    private static LinearGradientBrush MakeFaceCapBrush(Color tint) => MakeVerticalGradient(
+        Color.FromArgb(0xF6, (byte)(0x22 + tint.R / 10), (byte)(0x26 + tint.G / 10), (byte)(0x32 + tint.B / 10)),
+        Color.FromArgb(0xFC, 0x13, 0x17, 0x21));
+
+    private static BitmapImage GetBrandBitmap(GamepadBrandProfiles.BrandInfo info)
+    {
+        if (BrandBitmapCache.TryGetValue(info.Brand, out var cached))
+            return cached;
+        var bmp = new BitmapImage
+        {
+            DecodePixelWidth = 560,
+            UriSource = new Uri(info.AssetUri)
+        };
+        BrandBitmapCache[info.Brand] = bmp;
+        return bmp;
+    }
+
+    internal IReadOnlyList<MapZoneUi> Zones => _mapZones;
+    internal GamepadDiagramBrand Brand => _profile.Brand;
+    internal string BrandDisplayName => _profile.DisplayName;
+    internal event Action<GamepadButtons>? SourceSelected;
 
     private enum MapCalloutEdge { Left, Right, Top, Bottom }
 
@@ -160,11 +203,9 @@ internal sealed class GamepadMapDiagram
                 {
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
-                    BorderBrush = MakeBrush(0x52, 0xC8, 0xDE, 0xFA),
+                    BorderBrush = StickInnerBorderBrush,
                     BorderThickness = new Thickness(1.2),
-                    Background = MakeVerticalGradient(
-                        Color.FromArgb(0xCC, 0x10, 0x15, 0x1F),
-                        Color.FromArgb(0xCC, 0x22, 0x2A, 0x38)),
+                    Background = StickInnerBgBrush,
                     IsHitTestVisible = false
                 };
                 innerGrid.Children.Add(innerDetail);
@@ -176,9 +217,7 @@ internal sealed class GamepadMapDiagram
                 {
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Top,
-                    Fill = MakeVerticalGradient(
-                        Color.FromArgb(0x46, 0xFF, 0xFF, 0xFF),
-                        Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF)),
+                    Fill = FaceSheenBrush,
                     IsHitTestVisible = false
                 };
                 innerGrid.Children.Add(sheen);
@@ -192,7 +231,7 @@ internal sealed class GamepadMapDiagram
                     CornerRadius = new CornerRadius(1.1),
                     Margin = new Thickness(10, 3, 10, 0),
                     VerticalAlignment = VerticalAlignment.Top,
-                    Background = MakeBrush(0x96, 0x60, 0xB8, 0xFA),
+                    Background = BackDetailDefaultBrush,
                     IsHitTestVisible = false
                 };
                 innerGrid.Children.Add(innerDetail);
@@ -231,7 +270,7 @@ internal sealed class GamepadMapDiagram
                 MinHeight = 0,
                 Padding = new Thickness(0),
                 BorderThickness = new Thickness(0),
-                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                Background = TransparentBrush,
                 UseSystemFocusVisuals = false
             };
             var zone = new MapZoneUi
@@ -259,13 +298,22 @@ internal sealed class GamepadMapDiagram
         }
     }
 
-    private Color FaceAccentColor(GamepadButtons button) => button switch
+    private static Brush FaceCapBrush(GamepadButtons button) => button switch
     {
-        GamepadButtons.A => MapGreenBrush.Color,
-        GamepadButtons.B => MapRedBrush.Color,
-        GamepadButtons.X => MapBlueBrush.Color,
-        GamepadButtons.Y => MapYellowBrush.Color,
-        _ => ZoneStrokeBrush.Color
+        GamepadButtons.A => FaceCapBrushA,
+        GamepadButtons.B => FaceCapBrushB,
+        GamepadButtons.X => FaceCapBrushX,
+        GamepadButtons.Y => FaceCapBrushY,
+        _ => ZoneCapBrush
+    };
+
+    private static SolidColorBrush FaceBorderBrush(GamepadButtons button) => button switch
+    {
+        GamepadButtons.A => FaceBorderBrushA,
+        GamepadButtons.B => FaceBorderBrushB,
+        GamepadButtons.X => FaceBorderBrushX,
+        GamepadButtons.Y => FaceBorderBrushY,
+        _ => ZoneStrokeBrush
     };
 
     /// <summary>同步按键的选中样式和映射标签。</summary>
@@ -299,10 +347,7 @@ internal sealed class GamepadMapDiagram
             }
             else if (isFace)
             {
-                var tint = FaceAccentColor(zone.Button);
-                zone.Visual.Background = MakeVerticalGradient(
-                    Color.FromArgb(0xF6, (byte)(0x22 + tint.R / 10), (byte)(0x26 + tint.G / 10), (byte)(0x32 + tint.B / 10)),
-                    Color.FromArgb(0xFC, 0x13, 0x17, 0x21));
+                zone.Visual.Background = FaceCapBrush(zone.Button);
             }
             else
             {
@@ -321,8 +366,7 @@ internal sealed class GamepadMapDiagram
             }
             else if (isFace)
             {
-                var tint = FaceAccentColor(zone.Button);
-                zone.Visual.BorderBrush = MakeBrush(0xC8, tint.R, tint.G, tint.B);
+                zone.Visual.BorderBrush = FaceBorderBrush(zone.Button);
                 zone.Visual.BorderThickness = new Thickness(1.5, 1.5, 1.5, 2.0);
             }
             else if (zone.IsBackButton)
@@ -340,7 +384,7 @@ internal sealed class GamepadMapDiagram
             {
                 zone.InnerDetail.Background = selected
                     ? SelectedStrokeBrush
-                    : mapped ? MakeBrush(0xE0, 0xBF, 0xDB, 0xFE) : MakeBrush(0x96, 0x60, 0xB8, 0xFA);
+                    : mapped ? BackDetailMappedBrush : BackDetailDefaultBrush;
             }
 
             zone.Label.Foreground = mapped ? LabelMappedBrush : zone.Button switch
@@ -596,7 +640,7 @@ internal sealed class GamepadMapDiagram
 
         var img = new Image
         {
-            Source = new BitmapImage(new Uri(info.AssetUri)),
+            Source = GetBrandBitmap(info),
             Width = info.BaseImageWidth,
             Height = info.BaseImageHeight,
             Opacity = _forceDarkStageInk ? 0.98 : 0.92,
@@ -617,16 +661,14 @@ internal sealed class GamepadMapDiagram
                 Width = hubSize,
                 Height = hubSize,
                 CornerRadius = new CornerRadius(4),
-                Background = MakeVerticalGradient(
-                    Color.FromArgb(0xF5, 0x20, 0x27, 0x35),
-                    Color.FromArgb(0xFA, 0x13, 0x18, 0x22)),
-                BorderBrush = MakeBrush(0x5A, 0x8E, 0xA8, 0xCA),
+                Background = DpadHubBgBrush,
+                BorderBrush = DpadHubBorderBrush,
                 BorderThickness = new Thickness(1),
                 Child = new Ellipse
                 {
                     Width = Math.Max(5, hubSize * 0.34),
                     Height = Math.Max(5, hubSize * 0.34),
-                    Fill = MakeBrush(0xCC, 0x0B, 0x0F, 0x16),
+                    Fill = DpadHubDotBrush,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
                 }

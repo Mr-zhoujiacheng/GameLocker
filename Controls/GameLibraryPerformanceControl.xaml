@@ -108,6 +108,9 @@
         <SolidColorBrush x:Key="SliderThumbBackground" Color="#FFFFB366"/>
         <SolidColorBrush x:Key="SliderTrackFillDisabled" Color="#1AFFFFFF"/>
         <SolidColorBrush x:Key="SliderTrackValueFillDisabled" Color="#59FF9A4D"/>
+        <SolidColorBrush x:Key="PerfTrackInactiveBrush" Color="#20FFFFFF"/>
+        <SolidColorBrush x:Key="PerfSubtleFillBrush" Color="#1AFFFFFF"/>
+        <SolidColorBrush x:Key="PerfPresetInactiveBrush" Color="#14FFFFFF"/>
 
         <Style x:Key="PerfSliderStyle" TargetType="Slider">
             <Setter Property="IsThumbToolTipEnabled" Value="False"/>
@@ -272,7 +275,7 @@
                                 <TextBlock x:Name="FpsHeroLabel" Text="当前 FPS" FontSize="9.5" FontWeight="SemiBold" CharacterSpacing="60"
                                            HorizontalAlignment="Center" Foreground="{StaticResource LauncherPageMutedInk}"
                                            Margin="0,-3,0,2"/>
-                                <Border Padding="6,1" CornerRadius="5" Background="#1AFFFFFF" HorizontalAlignment="Center">
+                                <Border Padding="6,1" CornerRadius="5" Background="{StaticResource PerfSubtleFillBrush}" HorizontalAlignment="Center">
                                     <TextBlock x:Name="FrameMsPillText" Text="待机" FontSize="9.5" FontFamily="Consolas"
                                                Foreground="{StaticResource LauncherPageMutedInk}"/>
                                 </Border>
@@ -307,7 +310,7 @@
                                     <TextBlock x:Name="LowFpsText" Text="--" FontSize="12" FontWeight="Bold" FontFamily="Consolas"
                                                HorizontalAlignment="Right" Foreground="{StaticResource LauncherPageInk}"/>
                                 </Grid>
-                                <Grid x:Name="LowBarTrack" Height="6" CornerRadius="3" Background="#20FFFFFF">
+                                <Grid x:Name="LowBarTrack" Height="6" CornerRadius="3" Background="{StaticResource PerfTrackInactiveBrush}">
                                     <Border x:Name="LowBarFill" Width="0" Height="6" CornerRadius="3" HorizontalAlignment="Left">
                                         <Border.Background>
                                             <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
@@ -332,11 +335,11 @@
                                                HorizontalAlignment="Right" Foreground="{StaticResource LauncherPageMutedInk}"/>
                                 </Grid>
                                 <Grid ColumnDefinitions="*,*,*,*,*" ColumnSpacing="4" Height="6">
-                                    <Border x:Name="StabSeg0" CornerRadius="3" Background="#20FFFFFF"/>
-                                    <Border x:Name="StabSeg1" Grid.Column="1" CornerRadius="3" Background="#20FFFFFF"/>
-                                    <Border x:Name="StabSeg2" Grid.Column="2" CornerRadius="3" Background="#20FFFFFF"/>
-                                    <Border x:Name="StabSeg3" Grid.Column="3" CornerRadius="3" Background="#20FFFFFF"/>
-                                    <Border x:Name="StabSeg4" Grid.Column="4" CornerRadius="3" Background="#20FFFFFF"/>
+                                    <Border x:Name="StabSeg0" CornerRadius="3" Background="{StaticResource PerfTrackInactiveBrush}"/>
+                                    <Border x:Name="StabSeg1" Grid.Column="1" CornerRadius="3" Background="{StaticResource PerfTrackInactiveBrush}"/>
+                                    <Border x:Name="StabSeg2" Grid.Column="2" CornerRadius="3" Background="{StaticResource PerfTrackInactiveBrush}"/>
+                                    <Border x:Name="StabSeg3" Grid.Column="3" CornerRadius="3" Background="{StaticResource PerfTrackInactiveBrush}"/>
+                                    <Border x:Name="StabSeg4" Grid.Column="4" CornerRadius="3" Background="{StaticResource PerfTrackInactiveBrush}"/>
                                 </Grid>
                             </StackPanel>
                         </Border>
@@ -411,7 +414,7 @@
                         <Button x:Name="CpuPowerToggleButton"
                                 HorizontalAlignment="Stretch"
                                 HorizontalContentAlignment="Stretch"
-                                Background="#14FFFFFF"
+                                Background="{StaticResource PerfPresetInactiveBrush}"
                                 BorderBrush="{StaticResource LauncherPageBorder}"
                                 BorderThickness="1"
                                 Padding="10,7"
@@ -427,7 +430,7 @@
                                 </Grid.ColumnDefinitions>
 
                                 <Border x:Name="CpuPowerIconBadge" Width="28" Height="28" CornerRadius="8"
-                                        Background="#1AFFFFFF" BorderBrush="{StaticResource LauncherPageBorder}"
+                                        Background="{StaticResource PerfSubtleFillBrush}" BorderBrush="{StaticResource LauncherPageBorder}"
                                         BorderThickness="1" VerticalAlignment="Center">
                                     <FontIcon x:Name="CpuPowerIconGlyph" Glyph="&#xE7E8;" FontSize="13"
                                               Foreground="{StaticResource LauncherPageMutedInk}"
@@ -438,7 +441,7 @@
                                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                         <TextBlock Text="持续功耗" FontSize="13" FontWeight="SemiBold"
                                                    Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
-                                        <Border Padding="5,1" CornerRadius="4" Background="#1AFFFFFF" VerticalAlignment="Center">
+                                        <Border Padding="5,1" CornerRadius="4" Background="{StaticResource PerfSubtleFillBrush}" VerticalAlignment="Center">
                                             <TextBlock Text="TDP / PL1" FontSize="9" FontWeight="SemiBold" FontFamily="Consolas"
                                                        Foreground="{StaticResource LauncherPageMutedInk}"/>
                                         </Border>
@@ -448,7 +451,7 @@
                                 </StackPanel>
 
                                 <Border x:Name="Pl1ValuePill" Grid.Column="2" Padding="8,2.5" CornerRadius="7"
-                                        Background="#1AFFFFFF" BorderBrush="{StaticResource LauncherPageBorder}"
+                                        Background="{StaticResource PerfSubtleFillBrush}" BorderBrush="{StaticResource LauncherPageBorder}"
                                         BorderThickness="1" VerticalAlignment="Center">
                                     <TextBlock x:Name="Pl1ReadText" Text="未启用" FontSize="12.5" FontWeight="Bold" FontFamily="Consolas"
                                                Foreground="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center"/>
@@ -485,7 +488,7 @@
                             <Grid>
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                     <TextBlock Text="短时功耗" FontSize="12.5" FontWeight="SemiBold"/>
-                                    <Border Padding="5,1" CornerRadius="4" Background="#1AFFFFFF" VerticalAlignment="Center">
+                                    <Border Padding="5,1" CornerRadius="4" Background="{StaticResource PerfSubtleFillBrush}" VerticalAlignment="Center">
                                         <TextBlock Text="SPPT / PL2" FontSize="9" FontWeight="SemiBold" FontFamily="Consolas"
                                                    Foreground="{StaticResource LauncherPageMutedInk}"/>
                                     </Border>
@@ -510,7 +513,7 @@
                             <Grid>
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                     <TextBlock Text="瞬时功耗" FontSize="12.5" FontWeight="SemiBold"/>
-                                    <Border Padding="5,1" CornerRadius="4" Background="#1AFFFFFF" VerticalAlignment="Center">
+                                    <Border Padding="5,1" CornerRadius="4" Background="{StaticResource PerfSubtleFillBrush}" VerticalAlignment="Center">
                                         <TextBlock Text="FPPT" FontSize="9" FontWeight="SemiBold" FontFamily="Consolas"
                                                    Foreground="{StaticResource LauncherPageMutedInk}"/>
                                     </Border>
@@ -636,7 +639,7 @@
                         <TextBlock Text="全局锁帧" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
                     </StackPanel>
                     <Border x:Name="FrameBrandPill" Grid.Column="1" Padding="7,2" CornerRadius="6"
-                            Background="#1AFFFFFF" BorderBrush="{StaticResource LauncherPageBorder}"
+                            Background="{StaticResource PerfSubtleFillBrush}" BorderBrush="{StaticResource LauncherPageBorder}"
                             BorderThickness="1" VerticalAlignment="Center" Visibility="Collapsed">
                         <TextBlock x:Name="FrameBrandText" FontSize="10.5" FontWeight="Bold" FontFamily="Consolas"
                                    VerticalAlignment="Center"/>
@@ -659,7 +662,7 @@
                             </Grid.ColumnDefinitions>
 
                             <Border x:Name="FrameLimitIconBadge" Width="28" Height="28" CornerRadius="8"
-                                    Background="#1AFFFFFF" BorderBrush="{StaticResource LauncherPageBorder}"
+                                    Background="{StaticResource PerfSubtleFillBrush}" BorderBrush="{StaticResource LauncherPageBorder}"
                                     BorderThickness="1" VerticalAlignment="Center">
                                 <FontIcon x:Name="FrameLimitIconGlyph" Glyph="&#xE945;" FontSize="13"
                                           Foreground="{StaticResource LauncherPageMutedInk}"
@@ -674,7 +677,7 @@
                             </StackPanel>
 
                             <Border x:Name="FrameValuePill" Grid.Column="2" Padding="9,3" CornerRadius="7"
-                                    Background="#1AFFFFFF" BorderBrush="{StaticResource LauncherPageBorder}"
+                                    Background="{StaticResource PerfSubtleFillBrush}" BorderBrush="{StaticResource LauncherPageBorder}"
                                     BorderThickness="1" VerticalAlignment="Center">
                                 <TextBlock x:Name="FrameReadText" Text="检测中…" FontSize="12.5" FontWeight="Bold" FontFamily="Consolas"
                                            Foreground="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center"/>
@@ -685,37 +688,37 @@
                         <Grid ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="5">
                             <Button x:Name="FpsPresetOffButton" Tag="0" Click="OnFramePresetClick"
                                     HorizontalAlignment="Stretch" MinWidth="0" MinHeight="30" Padding="0,4" CornerRadius="7"
-                                    Background="#14FFFFFF" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                    Background="{StaticResource PerfPresetInactiveBrush}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
                                     AutomationProperties.Name="关闭锁帧">
                                 <TextBlock Text="不限" FontSize="11.5" FontWeight="SemiBold"/>
                             </Button>
                             <Button x:Name="FpsPreset30Button" Grid.Column="1" Tag="30" Click="OnFramePresetClick"
                                     HorizontalAlignment="Stretch" MinWidth="0" MinHeight="30" Padding="0,4" CornerRadius="7"
-                                    Background="#14FFFFFF" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                    Background="{StaticResource PerfPresetInactiveBrush}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
                                     AutomationProperties.Name="锁定30帧">
                                 <TextBlock Text="30" FontSize="11.5" FontWeight="SemiBold" FontFamily="Consolas"/>
                             </Button>
                             <Button x:Name="FpsPreset45Button" Grid.Column="2" Tag="45" Click="OnFramePresetClick"
                                     HorizontalAlignment="Stretch" MinWidth="0" MinHeight="30" Padding="0,4" CornerRadius="7"
-                                    Background="#14FFFFFF" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                    Background="{StaticResource PerfPresetInactiveBrush}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
                                     AutomationProperties.Name="锁定45帧">
                                 <TextBlock Text="45" FontSize="11.5" FontWeight="SemiBold" FontFamily="Consolas"/>
                             </Button>
                             <Button x:Name="FpsPreset60Button" Grid.Column="3" Tag="60" Click="OnFramePresetClick"
                                     HorizontalAlignment="Stretch" MinWidth="0" MinHeight="30" Padding="0,4" CornerRadius="7"
-                                    Background="#14FFFFFF" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                    Background="{StaticResource PerfPresetInactiveBrush}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
                                     AutomationProperties.Name="锁定60帧">
                                 <TextBlock Text="60" FontSize="11.5" FontWeight="SemiBold" FontFamily="Consolas"/>
                             </Button>
                             <Button x:Name="FpsPreset90Button" Grid.Column="4" Tag="90" Click="OnFramePresetClick"
                                     HorizontalAlignment="Stretch" MinWidth="0" MinHeight="30" Padding="0,4" CornerRadius="7"
-                                    Background="#14FFFFFF" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                    Background="{StaticResource PerfPresetInactiveBrush}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
                                     AutomationProperties.Name="锁定90帧">
                                 <TextBlock Text="90" FontSize="11.5" FontWeight="SemiBold" FontFamily="Consolas"/>
                             </Button>
                             <Button x:Name="FpsPreset120Button" Grid.Column="5" Tag="120" Click="OnFramePresetClick"
                                     HorizontalAlignment="Stretch" MinWidth="0" MinHeight="30" Padding="0,4" CornerRadius="7"
-                                    Background="#14FFFFFF" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                    Background="{StaticResource PerfPresetInactiveBrush}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
                                     AutomationProperties.Name="锁定120帧">
                                 <TextBlock Text="120" FontSize="11.5" FontWeight="SemiBold" FontFamily="Consolas"/>
                             </Button>

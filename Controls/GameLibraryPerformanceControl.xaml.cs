@@ -24,8 +24,18 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
     private static readonly SolidColorBrush SmoothGreenBrush = new(SmoothGreenColor);
     private static readonly SolidColorBrush WarmAmberBrush = new(WarmAmberColor);
     private static readonly SolidColorBrush CoralRedBrush = new(CoralRedColor);
-    private static readonly SolidColorBrush TrackInactiveBrush = new(Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF));
-    private static readonly SolidColorBrush SubtleFillBrush = new(Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush TrackInactiveDarkBrush = new(Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush TrackInactiveLightBrush = new(Color.FromArgb(0x24, 0x10, 0x18, 0x28));
+    private static readonly SolidColorBrush SubtleFillDarkBrush = new(Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush SubtleFillLightBrush = new(Color.FromArgb(0x14, 0x10, 0x18, 0x28));
+    private static readonly SolidColorBrush PresetInactiveDarkBrush = new(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush PresetInactiveLightBrush = new(Color.FromArgb(0x10, 0x10, 0x18, 0x28));
+    private static readonly SolidColorBrush GaugeTrackDarkBrush = new(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush GaugeTrackLightBrush = new(Color.FromArgb(0x24, 0x10, 0x18, 0x28));
+    private static readonly SolidColorBrush WaveGridDarkBrush = new(Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush WaveGridLightBrush = new(Color.FromArgb(0x1E, 0x10, 0x18, 0x28));
+    private static readonly SolidColorBrush WaveBaselineDarkBrush = new(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush WaveBaselineLightBrush = new(Color.FromArgb(0x2C, 0x10, 0x18, 0x28));
     private static readonly SolidColorBrush MonitorActiveBg = new(Color.FromArgb(0x2A, 0x66, 0xE0, 0x8A));
     private static readonly SolidColorBrush MonitorActiveBorder = new(Color.FromArgb(0x99, 0x66, 0xE0, 0x8A));
     private static readonly SolidColorBrush PowerActiveCardBg = new(Color.FromArgb(0x18, 0xFF, 0x9A, 0x4D));
@@ -37,7 +47,21 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
     private static readonly SolidColorBrush FrameActiveCardBorder = new(Color.FromArgb(0x88, 0x4C, 0xC9, 0xF0));
     private static readonly SolidColorBrush FrameIconActiveBg = new(Color.FromArgb(0x2E, 0x4C, 0xC9, 0xF0));
     private static readonly SolidColorBrush FramePillActiveBg = new(Color.FromArgb(0x26, 0x4C, 0xC9, 0xF0));
-    private static readonly SolidColorBrush PresetInactiveBg = new(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
+
+    private static bool IsLightTheme => LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+
+    private SolidColorBrush TrackInactiveBrush =>
+        Resources.TryGetValue("PerfTrackInactiveBrush", out var b) && b is SolidColorBrush sb
+            ? sb : (IsLightTheme ? TrackInactiveLightBrush : TrackInactiveDarkBrush);
+    private SolidColorBrush SubtleFillBrush =>
+        Resources.TryGetValue("PerfSubtleFillBrush", out var b) && b is SolidColorBrush sb
+            ? sb : (IsLightTheme ? SubtleFillLightBrush : SubtleFillDarkBrush);
+    private SolidColorBrush PresetInactiveBg =>
+        Resources.TryGetValue("PerfPresetInactiveBrush", out var b) && b is SolidColorBrush sb
+            ? sb : (IsLightTheme ? PresetInactiveLightBrush : PresetInactiveDarkBrush);
+    private static SolidColorBrush GaugeTrackBrush => IsLightTheme ? GaugeTrackLightBrush : GaugeTrackDarkBrush;
+    private static SolidColorBrush WaveGridBrush => IsLightTheme ? WaveGridLightBrush : WaveGridDarkBrush;
+    private static SolidColorBrush WaveBaselineBrush => IsLightTheme ? WaveBaselineLightBrush : WaveBaselineDarkBrush;
 
     private sealed record SectionCardVisual(Border Card, Border TintOverlay);
     private sealed record DualSelectionBinding(SectionCardVisual Section, Border? SubCard);
@@ -59,7 +83,10 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
     private bool _useCustomMode;
     private bool _syncing;
     private bool _hardwareLoaded;
+    private bool _hardwareLoading;
+    private int _hardwareVersion;
     private bool _saving;
+    private bool _pendingCommit;
     private bool _telemetryBusy;
     private Func<bool>? _isGameRunning;
     private int _telemetryVersion;
@@ -74,6 +101,13 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
     private int _frequencyMhz;
     private int[] _coreSteps = [0];
     private GameFrameTelemetry? _lastGameTelemetry;
+    private double _lastGaugeRatio;
+    private Color _lastGaugeColor = SmoothGreenColor;
+    private bool _lastGaugeActive;
+    private double[] _lastWaveHistory = [];
+    private Color _lastWaveColor = SmoothGreenColor;
+    private bool _lastWaveHasData;
+    private double _lastLowRatio;
 
     private PerformanceService.PerformanceState _systemPowerState = PerformanceService.PerformanceState.Unknown;
     private FrameLimitService.State _frameState = new(false, "", 0, "");
@@ -85,11 +119,13 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
 
     internal Control PrimaryFocusTarget => ModeToggleButton;
     private bool IsCustomMode => _useCustomMode;
+    private int EffectiveMinFps => _frameState.Minimum > 0 ? _frameState.Minimum : 30;
 
     public GameLibraryPerformanceControl()
     {
         _syncing = true;
         InitializeComponent();
+        ApplyThemeBrushes();
         FrameLimitSlider.ValueChanged += OnFrameSliderChanged;
         Pl1Slider.ValueChanged += OnPowerSliderChanged;
         Pl2Slider.ValueChanged += OnPowerSliderChanged;
@@ -102,9 +138,15 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
 
         CoreSelectionSlider.Loaded += (_, _) => RenderCoreTicks();
         CoreSelectionTicks.SizeChanged += (_, _) => RenderCoreTicks();
-        FpsGaugeCanvas.Loaded += (_, _) => RenderGameStatus(_lastGameTelemetry);
-        FrameWaveCanvas.SizeChanged += (_, _) => RenderGameStatus(_lastGameTelemetry);
-        LowBarTrack.SizeChanged += (_, _) => RenderGameStatus(_lastGameTelemetry);
+        FpsGaugeCanvas.Loaded += (_, _) => RenderFpsGauge();
+        FrameWaveCanvas.SizeChanged += (_, _) => RenderFrameWave();
+        LowBarTrack.SizeChanged += (_, _) => UpdateLowBarWidth();
+        ActualThemeChanged += (_, _) =>
+        {
+            ApplyThemeBrushes();
+            RenderFpsGauge();
+            RenderFrameWave();
+        };
         AttachCommitOnRelease(FrameLimitSlider);
         AttachCommitOnRelease(Pl1Slider);
         AttachCommitOnRelease(Pl2Slider);
@@ -112,8 +154,23 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         AttachCommitOnRelease(FrequencySlider);
         AttachCommitOnRelease(CoreSelectionSlider);
         InitializeDualSelection();
-        Unloaded += (_, _) => SetActive(false);
+        Unloaded += (_, _) => { if (!IsLoaded) SetActive(false); };
         _syncing = false;
+    }
+
+    private void ApplyThemeBrushes()
+    {
+        var light = IsLightTheme;
+        if (Resources.TryGetValue("SliderTrackFill", out var stf) && stf is SolidColorBrush sliderTrack)
+            sliderTrack.Color = light ? Color.FromArgb(0x2E, 0x10, 0x18, 0x28) : Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF);
+        if (Resources.TryGetValue("SliderTrackFillDisabled", out var stfd) && stfd is SolidColorBrush sliderTrackDisabled)
+            sliderTrackDisabled.Color = light ? Color.FromArgb(0x1C, 0x10, 0x18, 0x28) : Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF);
+        if (Resources.TryGetValue("PerfTrackInactiveBrush", out var pti) && pti is SolidColorBrush perfTrackInactive)
+            perfTrackInactive.Color = light ? Color.FromArgb(0x24, 0x10, 0x18, 0x28) : Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF);
+        if (Resources.TryGetValue("PerfSubtleFillBrush", out var psf) && psf is SolidColorBrush perfSubtleFill)
+            perfSubtleFill.Color = light ? Color.FromArgb(0x14, 0x10, 0x18, 0x28) : Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF);
+        if (Resources.TryGetValue("PerfPresetInactiveBrush", out var ppi) && ppi is SolidColorBrush perfPresetInactive)
+            perfPresetInactive.Color = light ? Color.FromArgb(0x10, 0x10, 0x18, 0x28) : Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF);
     }
 
     private void InitializeDualSelection()
@@ -208,7 +265,13 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
 
     private void RestoreStatefulButtonBorder(Control control)
     {
-        if (ReferenceEquals(control, MonitorToggleButton))
+        if (ReferenceEquals(control, ModeToggleButton))
+            ModeToggleButton.BorderBrush = IsCustomMode ? LauncherPageTheme.Accent : LauncherPageTheme.AccentBorder;
+        else if (ReferenceEquals(control, CpuPowerToggleButton))
+            CpuPowerToggleButton.BorderBrush = LauncherPageTheme.Border;
+        else if (ReferenceEquals(control, BoostToggleButton))
+            BoostToggleButton.BorderBrush = LauncherPageTheme.Border;
+        else if (ReferenceEquals(control, MonitorToggleButton))
             MonitorToggleButton.BorderBrush = MonitorService.IsRunning ? MonitorActiveBorder : LauncherPageTheme.Border;
         else if (ReferenceEquals(control, PowerAdvancedToggleButton))
             PowerAdvancedToggleButton.BorderBrush = _powerAdvancedExpanded ? PowerActiveCardBorder : LauncherPageTheme.Border;
@@ -216,7 +279,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
             RenderPowerModeSelection();
         else if (control is Button btn && btn.Tag is string tag && int.TryParse(tag, out _))
         {
-            var minFps = _frameState.Minimum > 0 ? _frameState.Minimum : 30;
+            var minFps = EffectiveMinFps;
             var currentFps = !_frameState.Supported || FrameLimitSlider.Value < minFps ? 0 : (int)Math.Round(FrameLimitSlider.Value);
             RenderFrameLimitVisuals(currentFps);
         }
@@ -357,12 +420,17 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
     internal void Bind(GameLibraryEntry game, Func<bool> isGameRunning, Func<bool, PowerProfile?, Task> saveGameProfileAsync)
     {
         _telemetryVersion++;
+        _hardwareVersion++;
+        _hardwareLoaded = false;
+        _hardwareLoading = false;
+        _pendingCommit = false;
         _isGameRunning = isGameRunning;
         _game = game;
         _saveGameProfileAsync = saveGameProfileAsync;
         _lastGameTelemetry = null;
         _powerAdvancedExpanded = false;
         ClearDualSelectionState();
+        ApplyThemeBrushes();
 
         _syncing = true;
         try
@@ -375,7 +443,8 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         }
         finally { _syncing = false; }
 
-        _ = LoadAllHardwareAsync();
+        if (_active)
+            _ = LoadAllHardwareAsync();
     }
 
     internal void SetActive(bool active)
@@ -383,6 +452,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         _active = active;
         if (active)
         {
+            ApplyThemeBrushes();
             if (!_monitorSubscribed)
             {
                 MonitorService.StateChanged += OnMonitorStateChanged;
@@ -400,11 +470,16 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
                 MonitorService.StateChanged -= OnMonitorStateChanged;
                 _monitorSubscribed = false;
             }
-            _commitDebounceTimer?.Stop();
+            if (_commitDebounceTimer is { IsRunning: true })
+            {
+                _commitDebounceTimer.Stop();
+                _ = CommitCurrentValuesAsync();
+            }
             _statusResetTimer?.Stop();
             _refreshBadgeResetTimer?.Stop();
             _telemetryVersion++;
             GameStatusRefreshLabel.Text = "刷新";
+            SetGameStatusRefreshHintFocused(false);
         }
     }
 
@@ -421,14 +496,50 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         var next = Math.Clamp(slider.Value + direction * step, slider.Minimum, slider.Maximum);
         if (Math.Abs(next - slider.Value) < 0.0001) return;
         slider.Value = next;
+        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Move);
         ScheduleCommit();
     }
 
     private void AttachCommitOnRelease(Slider slider)
     {
-        slider.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => ScheduleCommit()), true);
-        slider.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler((_, _) => ScheduleCommit()), true);
-        slider.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => _commitDebounceTimer?.Stop()), true);
+        var pointerDown = false;
+        var dirty = false;
+
+        slider.ValueChanged += (_, _) =>
+        {
+            if (_syncing)
+            {
+                dirty = false;
+                return;
+            }
+            if (!slider.IsEnabled) return;
+            if (pointerDown)
+                dirty = true;
+            else
+                ScheduleCommit();
+        };
+
+        slider.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) =>
+        {
+            if (!slider.IsEnabled) return;
+            if (_commitDebounceTimer is { IsRunning: true })
+            {
+                _commitDebounceTimer.Stop();
+                dirty = true;
+            }
+            pointerDown = true;
+        }), true);
+
+        void CommitIfDirty()
+        {
+            var shouldCommit = pointerDown && dirty && slider.IsEnabled;
+            pointerDown = false;
+            dirty = false;
+            if (shouldCommit) ScheduleCommit();
+        }
+
+        slider.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => CommitIfDirty()), true);
+        slider.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler((_, _) => CommitIfDirty()), true);
     }
 
     private void ScheduleCommit(int delayMs = 380)
@@ -445,9 +556,13 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         _commitDebounceTimer.Start();
     }
 
-
-    private async Task LoadAllHardwareAsync()
+    private async Task LoadAllHardwareAsync(bool force = false)
     {
+        if (_hardwareLoading && !force) return;
+        var boundGameId = _game?.Id;
+        if (boundGameId is null) return;
+        var version = ++_hardwareVersion;
+        _hardwareLoading = true;
         try
         {
             var powerTask = Task.Run(PerformanceService.GetState);
@@ -455,6 +570,8 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
             var tdpTask = Task.Run(CpuPowerService.Read);
             var cpuTask = Task.Run(PerformanceService.GetCpuSettings);
             await Task.WhenAll(powerTask, frameTask, tdpTask, cpuTask);
+
+            if (version != _hardwareVersion || _game?.Id != boundGameId) return;
 
             _systemPowerState = powerTask.Result;
             _frameState = frameTask.Result;
@@ -467,6 +584,11 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         catch (Exception ex)
         {
             DebugLog.Write($"[游戏性能] 读取硬件参数失败：{ex.Message}");
+        }
+        finally
+        {
+            if (version == _hardwareVersion)
+                _hardwareLoading = false;
         }
     }
 
@@ -486,7 +608,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
             RenderPowerModeSelection();
 
             // 2. 全局锁帧
-            var minFps = _frameState.Minimum > 0 ? _frameState.Minimum : 30;
+            var minFps = EffectiveMinFps;
             var maxFps = Math.Max(minFps, _frameState.Maximum > 0 ? _frameState.Maximum : 144);
             var stepFps = _frameState.Step > 0 ? _frameState.Step : 1;
             FrameLimitSlider.Maximum = maxFps;
@@ -678,7 +800,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
     {
         var topology = GameCpuService.Topology;
         var fps = _frameState.Supported
-            ? (FrameLimitSlider.Value < _frameState.Minimum ? 0 : (int)Math.Round(FrameLimitSlider.Value))
+            ? (FrameLimitSlider.Value < EffectiveMinFps ? 0 : (int)Math.Round(FrameLimitSlider.Value))
             : -1;
         var tdpEnabled = _cpuPowerEnabled && _cpuPowerState.Enabled && _cpuPowerState.Limits.Length > 0;
         var pl1 = tdpEnabled ? (int)Math.Round(Pl1Slider.Value) : 0;
@@ -709,30 +831,59 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
 
     private async void OnModeToggleClick(object sender, RoutedEventArgs e)
     {
-        if (_syncing || _saving || _game is null || _saveGameProfileAsync is null) return;
+        var targetGame = _game;
+        var saveCallback = _saveGameProfileAsync;
+        if (_syncing || _saving || _powerToggling || targetGame is null || saveCallback is null) return;
         PlaySelectSound();
+        _commitDebounceTimer?.Stop();
+        _pendingCommit = false;
+        _saving = true;
         var nextCustom = !_useCustomMode;
         _useCustomMode = nextCustom;
         RenderModeToggleButton();
 
-        if (nextCustom)
+        try
         {
-            // 独立配置不区分插电/离电，隐藏供电徽标
-            AcBadge.Visibility = Visibility.Collapsed;
-            BatteryBadge.Visibility = Visibility.Collapsed;
-            var profile = _game.Profile.CustomPerformance?.Copy() ?? BuildCurrentProfileSnapshot();
-            _game = _game with { Profile = _game.Profile with { UseCustomPerformance = true, CustomPerformance = profile } };
-            await _saveGameProfileAsync(true, profile);
-            PopulateControlsFromSource();
-            FlashModeStatus("已切换独立配置 · 单独保存");
+            if (nextCustom)
+            {
+                // 独立配置不区分插电/离电，隐藏供电徽标
+                AcBadge.Visibility = Visibility.Collapsed;
+                BatteryBadge.Visibility = Visibility.Collapsed;
+                var profile = targetGame.Profile.CustomPerformance?.Copy() ?? BuildCurrentProfileSnapshot();
+                if (_game?.Id == targetGame.Id)
+                    _game = targetGame with { Profile = targetGame.Profile with { UseCustomPerformance = true, CustomPerformance = profile } };
+                await saveCallback(true, profile);
+                if (_game?.Id != targetGame.Id) return;
+                PopulateControlsFromSource();
+                FlashModeStatus("已切换独立配置 · 单独保存");
+            }
+            else
+            {
+                if (_game?.Id == targetGame.Id)
+                    _game = targetGame with { Profile = targetGame.Profile with { UseCustomPerformance = false } };
+                await saveCallback(false, targetGame.Profile.CustomPerformance);
+                if (_game?.Id != targetGame.Id) return;
+                await LoadAllHardwareAsync(force: true);
+                if (_game?.Id != targetGame.Id) return;
+                _ = RefreshTelemetryAsync();
+                FlashModeStatus("已切换跟随系统 · 同步主参数");
+            }
         }
-        else
+        catch (Exception ex)
         {
-            _game = _game with { Profile = _game.Profile with { UseCustomPerformance = false } };
-            await _saveGameProfileAsync(false, _game.Profile.CustomPerformance);
-            await LoadAllHardwareAsync();
-            _ = RefreshTelemetryAsync();
-            FlashModeStatus("已切换跟随系统 · 同步主参数");
+            DebugLog.Write($"[游戏性能] 切换性能模式失败：{ex.Message}");
+            if (_game?.Id == targetGame.Id)
+            {
+                _useCustomMode = !nextCustom;
+                RenderModeToggleButton();
+                FlashModeStatus($"切换失败：{ex.Message}", warn: true);
+            }
+        }
+        finally
+        {
+            _saving = false;
+            if (_pendingCommit && _game?.Id == targetGame.Id)
+                _ = CommitCurrentValuesAsync();
         }
     }
 
@@ -749,7 +900,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
     private void RenderFrameLimitVisuals(int fps)
     {
         var supported = _frameState.Supported;
-        var minFps = _frameState.Minimum > 0 ? _frameState.Minimum : 30;
+        var minFps = EffectiveMinFps;
         var maxFps = Math.Max(minFps, _frameState.Maximum > 0 ? _frameState.Maximum : 144);
         var active = supported && fps > 0;
         _frameLimitActive = active;
@@ -793,10 +944,11 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
 
     private void OnFramePresetClick(object sender, RoutedEventArgs e)
     {
-        if (_syncing || !_frameState.Supported || sender is not Button btn) return;
+        if (_syncing || !_frameState.Supported || sender is not Button) return;
+        var btn = (Button)sender;
         if (!int.TryParse(btn.Tag?.ToString(), out var presetFps)) return;
 
-        var minFps = _frameState.Minimum > 0 ? _frameState.Minimum : 30;
+        var minFps = EffectiveMinFps;
         var maxFps = Math.Max(minFps, _frameState.Maximum > 0 ? _frameState.Maximum : 144);
         var stepFps = _frameState.Step > 0 ? _frameState.Step : 1;
 
@@ -819,7 +971,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
     private void OnFrameSliderChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
         if (_syncing || !_frameState.Supported) return;
-        var fps = e.NewValue < _frameState.Minimum ? 0 : (int)Math.Round(e.NewValue);
+        var fps = e.NewValue < EffectiveMinFps ? 0 : (int)Math.Round(e.NewValue);
         RenderFrameLimitVisuals(fps);
     }
 
@@ -833,16 +985,22 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
             if (Pl2Slider.IsEnabled && Pl2Slider.Value < minBurst && (e.NewValue >= e.OldValue || Pl2Slider.Value <= e.NewValue))
             {
                 _syncing = true;
-                Pl2Slider.Value = minBurst;
-                Pl2ReadText.Text = $"{Pl2Slider.Value:0} W";
-                _syncing = false;
+                try
+                {
+                    Pl2Slider.Value = minBurst;
+                    Pl2ReadText.Text = $"{Pl2Slider.Value:0} W";
+                }
+                finally { _syncing = false; }
             }
             if (FpptSlider.IsEnabled && FpptSlider.Value < Pl2Slider.Value)
             {
                 _syncing = true;
-                FpptSlider.Value = Math.Clamp(Pl2Slider.Value, FpptSlider.Minimum, FpptSlider.Maximum);
-                FpptReadText.Text = $"{FpptSlider.Value:0} W";
-                _syncing = false;
+                try
+                {
+                    FpptSlider.Value = Math.Clamp(Pl2Slider.Value, FpptSlider.Minimum, FpptSlider.Maximum);
+                    FpptReadText.Text = $"{FpptSlider.Value:0} W";
+                }
+                finally { _syncing = false; }
             }
         }
         else if (ReferenceEquals(sender, Pl2Slider))
@@ -851,9 +1009,12 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
             if (FpptSlider.IsEnabled && FpptSlider.Value < e.NewValue)
             {
                 _syncing = true;
-                FpptSlider.Value = Math.Clamp(e.NewValue, FpptSlider.Minimum, FpptSlider.Maximum);
-                FpptReadText.Text = $"{FpptSlider.Value:0} W";
-                _syncing = false;
+                try
+                {
+                    FpptSlider.Value = Math.Clamp(e.NewValue, FpptSlider.Minimum, FpptSlider.Maximum);
+                    FpptReadText.Text = $"{FpptSlider.Value:0} W";
+                }
+                finally { _syncing = false; }
             }
         }
         else if (ReferenceEquals(sender, FpptSlider))
@@ -921,6 +1082,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
     private async void OnCpuPowerToggleClick(object sender, RoutedEventArgs e)
     {
         if (_syncing || _powerToggling || _saving) return;
+        var boundGameId = _game?.Id;
         PlaySelectSound();
         var currentlyOn = _cpuPowerEnabled;
 
@@ -936,13 +1098,32 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
                     _cpuPowerState = await Task.Run(CpuPowerService.Read);
                     if (!enableRes.Ok || !_cpuPowerState.Enabled)
                     {
-                        FlashModeStatus(enableRes.Message, warn: true);
-                        RenderCpuPowerControls(false, _game?.Profile.CustomPerformance);
+                        _powerToggling = false;
+                        if (_game?.Id == boundGameId)
+                        {
+                            FlashModeStatus(enableRes.Message, warn: true);
+                            _syncing = true;
+                            try { RenderCpuPowerControls(false, _game?.Profile.CustomPerformance); }
+                            finally { _syncing = false; }
+                        }
                         return;
                     }
                 }
+                catch (Exception ex)
+                {
+                    _powerToggling = false;
+                    if (_game?.Id == boundGameId)
+                    {
+                        FlashModeStatus($"功耗切换失败：{ex.Message}", warn: true);
+                        _syncing = true;
+                        try { RenderCpuPowerControls(false, _game?.Profile.CustomPerformance); }
+                        finally { _syncing = false; }
+                    }
+                    return;
+                }
                 finally { _powerToggling = false; }
             }
+            if (_game?.Id != boundGameId) return;
             _syncing = true;
             try { RenderCpuPowerControls(!currentlyOn, _game?.Profile.CustomPerformance); }
             finally { _syncing = false; }
@@ -959,15 +1140,26 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
                 ? await CpuPowerService.DisableAsync()
                 : await Task.Run(CpuPowerService.Enable);
             _cpuPowerState = await Task.Run(CpuPowerService.Read);
-            _syncing = true;
-            try { RenderCpuPowerControls(_cpuPowerState.Enabled, null); }
-            finally { _syncing = false; }
+            _powerToggling = false;
+            if (_game?.Id == boundGameId)
+            {
+                _syncing = true;
+                try { RenderCpuPowerControls(_cpuPowerState.Enabled, null); }
+                finally { _syncing = false; }
+                FlashModeStatus(result.Message, warn: !result.Ok);
+            }
             PowerProfileWatcher.NotifyExternalApplied();
-            FlashModeStatus(result.Message, warn: !result.Ok);
         }
         catch (Exception ex)
         {
-            FlashModeStatus($"功耗切换失败：{ex.Message}", warn: true);
+            _powerToggling = false;
+            if (_game?.Id == boundGameId)
+            {
+                _syncing = true;
+                try { RenderCpuPowerControls(_cpuPowerState.Enabled, null); }
+                finally { _syncing = false; }
+                FlashModeStatus($"功耗切换失败：{ex.Message}", warn: true);
+            }
         }
         finally { _powerToggling = false; }
     }
@@ -1004,113 +1196,141 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
 
     private async Task CommitCurrentValuesAsync()
     {
-        if (_saving || _game is null || _saveGameProfileAsync is null) return;
+        if (_game is null || _saveGameProfileAsync is null) return;
+        if (_saving)
+        {
+            _pendingCommit = true;
+            return;
+        }
         _saving = true;
         try
         {
-            var snapshot = BuildCurrentProfileSnapshot();
-            if (IsCustomMode)
+            do
             {
-                _game = _game with { Profile = _game.Profile with { UseCustomPerformance = true, CustomPerformance = snapshot } };
-                await _saveGameProfileAsync(true, snapshot);
-                FlashModeStatus("已保存独立配置");
-                return;
-            }
+                _pendingCommit = false;
+                var targetGame = _game;
+                var saveCallback = _saveGameProfileAsync;
+                if (targetGame is null || saveCallback is null) break;
 
-            // 跟随系统模式：与性能控制组件行为保持一致（直接写入系统并存入 PowerProfileService）
-            var failures = new List<string>();
-            var onAc = PowerProfileService.OnAc;
-
-            PowerProfileService.CaptureFromPanel(
-                snapshot.PowerMode, snapshot.FrameLimitFps, snapshot.CpuPowerEnabled,
-                snapshot.CpuPowerPl1, snapshot.CpuPowerPl2, snapshot.CpuPowerFppt,
-                snapshot.Boost, snapshot.MaxFrequencyMhz, snapshot.CoreMode, snapshot.CoreModeCaptured,
-                snapshot.CoreSelection);
-
-            await Task.Run(() =>
-            {
-                if (_systemPowerState.Available && snapshot.PowerMode is >= 0 and <= 2 && (int)_systemPowerState.Level != snapshot.PowerMode)
+                var customMode = IsCustomMode;
+                var snapshot = BuildCurrentProfileSnapshot();
+                if (customMode)
                 {
-                    var (ok, msg) = PerformanceService.ApplyLevel((PerformanceLevel)snapshot.PowerMode);
-                    if (!ok) failures.Add(msg);
+                    if (_game?.Id == targetGame.Id)
+                        _game = targetGame with { Profile = targetGame.Profile with { UseCustomPerformance = true, CustomPerformance = snapshot } };
+                    await saveCallback(true, snapshot);
+                    if (_game?.Id == targetGame.Id)
+                        FlashModeStatus("已保存独立配置");
+                    continue;
                 }
 
-                if (_frameState.Supported && snapshot.FrameLimitFps >= 0
-                    && (snapshot.FrameLimitFps != _frameState.Fps || (snapshot.FrameLimitFps > 0 && _frameState.Backend == "RTSS")))
-                {
-                    var (ok, msg) = FrameLimitService.Apply(_frameState, snapshot.FrameLimitFps, persistProfile: false);
-                    if (!ok) failures.Add(msg);
-                }
+                // 跟随系统模式：与性能控制组件行为保持一致（直接写入系统并存入 PowerProfileService）
+                var failures = new List<string>();
+                var onAc = PowerProfileService.OnAc;
 
-                if (snapshot.CpuPowerEnabled && _cpuPowerState.Enabled && _cpuPowerState.Limits.Length > 0)
+                PowerProfileService.CaptureFromPanel(
+                    snapshot.PowerMode, snapshot.FrameLimitFps, snapshot.CpuPowerEnabled,
+                    snapshot.CpuPowerPl1, snapshot.CpuPowerPl2, snapshot.CpuPowerFppt,
+                    snapshot.Boost, snapshot.MaxFrequencyMhz, snapshot.CoreMode, snapshot.CoreModeCaptured,
+                    snapshot.CoreSelection);
+
+                var powerStateSnapshot = _systemPowerState;
+                var frameStateSnapshot = _frameState;
+                var cpuPowerStateSnapshot = _cpuPowerState;
+                var cpuSettingsSnapshot = _cpuSettingsState;
+
+                await Task.Run(() =>
                 {
-                    var limits = _cpuPowerState.Limits;
-                    var current = limits.Select(l => l.Watts).ToArray();
-                    var desired = new double[limits.Length];
-                    desired[0] = Math.Clamp(snapshot.CpuPowerPl1, limits[0].Minimum, limits[0].Maximum);
-                    if (desired.Length > 1) desired[1] = Math.Clamp(Math.Max(desired[0], snapshot.CpuPowerPl2), limits[1].Minimum, limits[1].Maximum);
-                    if (desired.Length > 2) desired[2] = Math.Clamp(Math.Max(desired[1], snapshot.CpuPowerFppt), limits[2].Minimum, limits[2].Maximum);
-                    var targets = Enumerable.Range(0, limits.Length)
-                        .Where(i => limits[i].Writable && Math.Abs(desired[i] - current[i]) > 0.05)
-                        .Select(i => (Index: i, Watts: desired[i]))
-                        .ToArray();
-                    if (targets.Length > 0)
+                    if (powerStateSnapshot.Available && snapshot.PowerMode is >= 0 and <= 2 && (int)powerStateSnapshot.Level != snapshot.PowerMode)
                     {
-                        var (ok, msg) = PowerProfileService.ApplyPowerLimitsSync(targets, current);
+                        var (ok, msg) = PerformanceService.ApplyLevel((PerformanceLevel)snapshot.PowerMode);
                         if (!ok) failures.Add(msg);
-                        else
+                    }
+
+                    if (frameStateSnapshot.Supported && snapshot.FrameLimitFps >= 0
+                        && (snapshot.FrameLimitFps != frameStateSnapshot.Fps || (snapshot.FrameLimitFps > 0 && frameStateSnapshot.Backend == "RTSS")))
+                    {
+                        var (ok, msg) = FrameLimitService.Apply(frameStateSnapshot, snapshot.FrameLimitFps, persistProfile: false);
+                        if (!ok) failures.Add(msg);
+                    }
+
+                    if (snapshot.CpuPowerEnabled && cpuPowerStateSnapshot.Enabled && cpuPowerStateSnapshot.Limits.Length > 0)
+                    {
+                        var limits = cpuPowerStateSnapshot.Limits;
+                        var current = limits.Select(l => l.Watts).ToArray();
+                        var desired = new double[limits.Length];
+                        desired[0] = Math.Clamp(snapshot.CpuPowerPl1, limits[0].Minimum, limits[0].Maximum);
+                        if (desired.Length > 1) desired[1] = Math.Clamp(Math.Max(desired[0], snapshot.CpuPowerPl2), limits[1].Minimum, limits[1].Maximum);
+                        if (desired.Length > 2) desired[2] = Math.Clamp(Math.Max(desired[1], snapshot.CpuPowerFppt), limits[2].Minimum, limits[2].Maximum);
+                        var targets = Enumerable.Range(0, limits.Length)
+                            .Where(i => limits[i].Writable && Math.Abs(desired[i] - current[i]) > 0.05)
+                            .Select(i => (Index: i, Watts: desired[i]))
+                            .ToArray();
+                        if (targets.Length > 0)
                         {
-                            var latestPower = CpuPowerService.Read();
-                            if (latestPower.Enabled && latestPower.Limits.Length > 0 && latestPower.Limits[0].Watts >= 1)
+                            var (ok, msg) = PowerProfileService.ApplyPowerLimitsSync(targets, current);
+                            if (!ok) failures.Add(msg);
+                            else
                             {
-                                CpuPowerAutoApply.RememberOriginals(latestPower);
-                                var pl1 = (int)Math.Round(latestPower.Limits[0].Watts);
-                                var pl2 = latestPower.Limits.Length > 1 ? (int)Math.Round(latestPower.Limits[1].Watts) : 0;
-                                var fppt = latestPower.Limits.Length > 2 ? (int)Math.Round(latestPower.Limits[2].Watts) : 0;
-                                SettingsService.Update(s =>
+                                var latestPower = CpuPowerService.Read();
+                                if (latestPower.Enabled && latestPower.Limits.Length > 0 && latestPower.Limits[0].Watts >= 1)
                                 {
-                                    s.CpuPowerPl1 = pl1;
-                                    s.CpuPowerPl2 = pl2;
-                                    s.CpuPowerFppt = fppt;
-                                    s.CpuPowerTakeover = true;
-                                });
-                                CpuPowerService.EnsureAutoApplyTask();
+                                    CpuPowerAutoApply.RememberOriginals(latestPower);
+                                    var pl1 = (int)Math.Round(latestPower.Limits[0].Watts);
+                                    var pl2 = latestPower.Limits.Length > 1 ? (int)Math.Round(latestPower.Limits[1].Watts) : 0;
+                                    var fppt = latestPower.Limits.Length > 2 ? (int)Math.Round(latestPower.Limits[2].Watts) : 0;
+                                    SettingsService.Update(s =>
+                                    {
+                                        s.CpuPowerPl1 = pl1;
+                                        s.CpuPowerPl2 = pl2;
+                                        s.CpuPowerFppt = fppt;
+                                        s.CpuPowerTakeover = true;
+                                    });
+                                    CpuPowerService.EnsureAutoApplyTask();
+                                }
                             }
                         }
                     }
-                }
 
-                if (_cpuSettingsState.BoostSupported && snapshot.Boost is 0 or 2 && snapshot.Boost != _cpuSettingsState.BoostMode)
-                {
-                    var (ok, msg) = PerformanceService.ApplyCpuSetting(true, snapshot.Boost, onAc);
-                    if (!ok) failures.Add(msg);
-                }
-
-                if (_cpuSettingsState.FrequencySupported && snapshot.MaxFrequencyMhz >= 0 && snapshot.MaxFrequencyMhz != _cpuSettingsState.MaxFrequencyMhz)
-                {
-                    var (ok, msg) = PerformanceService.ApplyCpuSetting(false, snapshot.MaxFrequencyMhz, onAc);
-                    if (!ok) failures.Add(msg);
-                }
-
-                var topology = GameCpuService.Topology;
-                if (topology.Supported)
-                {
-                    var settings = SettingsService.Current;
-                    var count = snapshot.CoreSelection >= topology.CoreCount ? 0 : Math.Max(0, snapshot.CoreSelection);
-                    var mode = topology.Hybrid ? snapshot.CoreMode : settings.GameCoreMode;
-                    if (count != settings.GameCoreCount || mode != settings.GameCoreMode)
+                    if (cpuSettingsSnapshot.BoostSupported && snapshot.Boost is 0 or 2 && snapshot.Boost != cpuSettingsSnapshot.BoostMode)
                     {
-                        SettingsService.Update(s => { s.GameCoreCount = count; s.GameCoreMode = mode; });
-                        var res = GameCpuService.Configure(count, mode);
-                        if (!res.Ok) failures.Add(res.Message);
+                        var (ok, msg) = PerformanceService.ApplyCpuSetting(true, snapshot.Boost, onAc);
+                        if (!ok) failures.Add(msg);
                     }
-                }
-            });
 
-            // 读回系统实际状态并通知主页性能控制磁贴同步刷新
-            await LoadAllHardwareAsync();
-            PowerProfileWatcher.NotifyExternalApplied();
-            FlashModeStatus(failures.Count == 0 ? "已应用到系统" : failures[0], warn: failures.Count > 0);
+                    if (cpuSettingsSnapshot.FrequencySupported && snapshot.MaxFrequencyMhz >= 0 && snapshot.MaxFrequencyMhz != cpuSettingsSnapshot.MaxFrequencyMhz)
+                    {
+                        var (ok, msg) = PerformanceService.ApplyCpuSetting(false, snapshot.MaxFrequencyMhz, onAc);
+                        if (!ok) failures.Add(msg);
+                    }
+
+                    var topology = GameCpuService.Topology;
+                    if (topology.Supported)
+                    {
+                        var settings = SettingsService.Current;
+                        var count = snapshot.CoreSelection >= topology.CoreCount ? 0 : Math.Max(0, snapshot.CoreSelection);
+                        var mode = topology.Hybrid ? snapshot.CoreMode : settings.GameCoreMode;
+                        if (count != settings.GameCoreCount || mode != settings.GameCoreMode)
+                        {
+                            SettingsService.Update(s => { s.GameCoreCount = count; s.GameCoreMode = mode; });
+                            var res = GameCpuService.Configure(count, mode);
+                            if (!res.Ok) failures.Add(res.Message);
+                        }
+                    }
+                });
+
+                PowerProfileWatcher.NotifyExternalApplied();
+                if (_pendingCommit) continue;
+
+                // 读回系统实际状态并通知主页性能控制磁贴同步刷新
+                if (_game?.Id == targetGame.Id)
+                {
+                    await LoadAllHardwareAsync(force: true);
+                    if (_game?.Id == targetGame.Id)
+                        FlashModeStatus(failures.Count == 0 ? "已应用到系统" : failures[0], warn: failures.Count > 0);
+                }
+            }
+            while (_pendingCommit);
         }
         catch (Exception ex)
         {

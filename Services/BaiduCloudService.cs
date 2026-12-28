@@ -28,17 +28,80 @@ public static class BaiduCloudService
     private static readonly HttpClient Transfer = new(new HttpClientHandler { UseCookies = false, UseProxy = false })
     { Timeout = TimeSpan.FromHours(12) };
 
+    private static readonly string AuthFilePath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        "GameLocker", "baidu.auth");
+    private static readonly JsonSerializerOptions AccountJsonOptions = new() { PropertyNameCaseInsensitive = true };
+    private static readonly object AccountCacheLock = new();
+    private static bool _accountLoaded;
+    private static DateTime _cachedAuthWriteUtc;
+    private static BaiduAccount? _cachedAccount;
+
     public static BaiduAccount? CurrentAccount()
     {
-        try
+        var writeUtc = GetAuthFileWriteUtc();
+        lock (AccountCacheLock)
         {
-            var secret = SecretProtector.Load("baidu");
-            if (string.IsNullOrWhiteSpace(secret)) return null;
-            var account = JsonSerializer.Deserialize<BaiduAccount>(secret, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-            return account is not null && !string.IsNullOrWhiteSpace(account.Bduss) &&
-                !string.IsNullOrWhiteSpace(account.Stoken) ? account : null;
+            if (_accountLoaded && writeUtc == _cachedAuthWriteUtc)
+                return _cachedAccount;
+
+            BaiduAccount? result = null;
+            try
+            {
+                var secret = SecretProtector.Load("baidu");
+                if (!string.IsNullOrWhiteSpace(secret))
+                {
+                    var account = JsonSerializer.Deserialize<BaiduAccount>(secret, AccountJsonOptions);
+                    if (account is not null && !string.IsNullOrWhiteSpace(account.Bduss) &&
+                        !string.IsNullOrWhiteSpace(account.Stoken))
+                        result = account;
+                }
+            }
+            catch { result = null; }
+
+            _cachedAccount = result;
+            _cachedAuthWriteUtc = writeUtc;
+            _accountLoaded = true;
+            return result;
         }
-        catch { return null; }
+    }
+
+    public static void SaveAccount(BaiduAccount account)
+    {
+        lock (AccountCacheLock)
+        {
+            SecretProtector.Save(JsonSerializer.Serialize(account), "baidu");
+            _cachedAccount = !string.IsNullOrWhiteSpace(account.Bduss) &&
+                !string.IsNullOrWhiteSpace(account.Stoken) ? account : null;
+            _cachedAuthWriteUtc = GetAuthFileWriteUtc();
+            _accountLoaded = true;
+        }
+    }
+
+    public static void ClearAccount()
+    {
+        lock (AccountCacheLock)
+        {
+            SecretProtector.Clear("baidu");
+            _cachedAccount = null;
+            _cachedAuthWriteUtc = GetAuthFileWriteUtc();
+            _accountLoaded = true;
+        }
+    }
+
+    public static void InvalidateAccountCache()
+    {
+        lock (AccountCacheLock)
+        {
+            _accountLoaded = false;
+            _cachedAccount = null;
+        }
+    }
+
+    private static DateTime GetAuthFileWriteUtc()
+    {
+        try { return File.GetLastWriteTimeUtc(AuthFilePath); }
+        catch { return DateTime.MinValue; }
     }
 
     public static async Task<string?> TestAsync(BaiduAccount account)

@@ -47,11 +47,15 @@ public sealed partial class GameLibraryPage
 
     private ModSubView _modSubView = ModSubView.Manage;
     private bool _modBusy;
+    private long _modOpSeq;
+    private int _modBrowseSeq;
+    private int _modDetailSeq;
     private CancellationTokenSource? _modCts;
     private CancellationTokenSource? _modTranslateCts;
     private GameModConfig? _currentModConfig;
     private NexusUserInfo? _nexusUserInfo;
     private bool _modTranslateToChinese = true;
+    private Action? _refreshModAccountBadge;
 
     // 主页状态栏引用
     private Border? _modStatusBanner;
@@ -66,7 +70,9 @@ public sealed partial class GameLibraryPage
     private List<NexusModCategoryFacet> _modBrowseCategories = [];
     private string? _modBrowseCategoriesKey;
     private MenuFlyout? _modCategoryFlyout;
+    private Button? _modCategoryFlyoutAnchor;
     private bool _modCategoryFlyoutOpen;
+    private bool _modCategoryFlyoutSelected;
     private readonly List<(ToggleMenuFlyoutItem Item, Action Select)> _modCategoryFlyoutEntries = [];
     private int _modCategoryFlyoutFocusIndex = -1;
     private int _modBrowsePage;
@@ -76,6 +82,8 @@ public sealed partial class GameLibraryPage
     private List<NexusModSummary> _modBrowseItems = [];
     private string? _modBrowseLoadedForDomain;
     private bool _modAutoMatchAttempted;
+    private double _modBrowseSavedScrollOffset;
+    private int? _modBrowseLastClickedModId;
     private readonly List<BrowseCardTranslationBinding> _modBrowseTranslationBindings = [];
     private TextBlock? _modTranslateStateLabel;
 
@@ -91,15 +99,37 @@ public sealed partial class GameLibraryPage
 
     private bool IsModInSubView => _modSubView != ModSubView.Manage;
 
+    private long BeginModOp(Guid gameId)
+    {
+        if (_modBusy || _game?.Id != gameId) return 0;
+        _modBusy = true;
+        return ++_modOpSeq;
+    }
+
+    private bool IsCurrentModOp(long opSeq, Guid gameId) =>
+        opSeq != 0 && _modOpSeq == opSeq && _game?.Id == gameId;
+
+    private void EndModOp(long opSeq, Guid gameId)
+    {
+        if (opSeq == 0 || _modOpSeq != opSeq) return;
+        _modBusy = false;
+        if (_game?.Id == gameId)
+            HideModBanner();
+    }
+
     private void ResetModViewState()
     {
         TryCloseModCategoryFlyout();
         CloseModWebModal(cancelled: true);
         CancelModOperations();
         CancelModTranslations();
+        _modOpSeq++;
+        _modBrowseSeq++;
+        _modDetailSeq++;
         _modSubView = ModSubView.Manage;
         _modBusy = false;
         _currentModConfig = null;
+        _refreshModAccountBadge = null;
         _modStatusBanner = null;
         _modStatusText = null;
         _modProgressBar = null;
@@ -110,7 +140,9 @@ public sealed partial class GameLibraryPage
         _modBrowseCategories = [];
         _modBrowseCategoriesKey = null;
         _modCategoryFlyout = null;
+        _modCategoryFlyoutAnchor = null;
         _modCategoryFlyoutOpen = false;
+        _modCategoryFlyoutSelected = false;
         _modCategoryFlyoutEntries.Clear();
         _modCategoryFlyoutFocusIndex = -1;
         _modBrowsePage = 0;
@@ -120,6 +152,8 @@ public sealed partial class GameLibraryPage
         _modBrowseItems = [];
         _modBrowseLoadedForDomain = null;
         _modAutoMatchAttempted = false;
+        _modBrowseSavedScrollOffset = 0;
+        _modBrowseLastClickedModId = null;
         _modBrowseTranslationBindings.Clear();
         _modTranslateStateLabel = null;
         _selectedNexusMod = null;
@@ -167,7 +201,7 @@ public sealed partial class GameLibraryPage
     private void OnModSectionActivated()
     {
         if (_game is not { } game) return;
-        // 静默刷新已保存 API Key 的用户身份（仅在有 Key 且无缓存时触发一次）
+        // 静默刷新已保存 API Key 的用户身份（仅在有 Key 且无缓存时触发一次，原地更新胶囊避免重建）
         if (NexusModsClient.HasApiKey && _nexusUserInfo is null)
         {
             var gameId = game.Id;
@@ -178,8 +212,8 @@ public sealed partial class GameLibraryPage
                 DispatcherQueue.TryEnqueue(() =>
                 {
                     _nexusUserInfo = user;
-                    if (_game?.Id == gameId && CurrentDetailCardId == GameLibraryCardIds.Mod && _modSubView == ModSubView.Manage && !_modBusy)
-                        RebuildModSectionOnly(focusContent: false);
+                    if (_game?.Id == gameId && CurrentDetailCardId == GameLibraryCardIds.Mod && _modSubView == ModSubView.Manage)
+                        _refreshModAccountBadge?.Invoke();
                 });
             });
         }
@@ -193,13 +227,18 @@ public sealed partial class GameLibraryPage
         if (_modSubView == ModSubView.ModDetail)
         {
             CancelModOperations();
+            _modDetailSeq++;
             _modDetailLoading = false;
+            var returnToBrowse = !_modDetailReturnToManage;
             _modSubView = _modDetailReturnToManage ? ModSubView.Manage : ModSubView.Browse;
             _modDetailReturnToManage = false;
-            RebuildModSectionOnly(focusContent: true);
+            RebuildModSectionOnly(
+                focusContent: true,
+                restoreScrollOffset: returnToBrowse ? _modBrowseSavedScrollOffset : null);
             return;
         }
         CancelModOperations();
+        _modBrowseSeq++;
         _modBrowseLoading = false;
         if (_modSubView == ModSubView.Browse && _modBrowseReturnToBigScreen && IsBigScreenMode)
         {
@@ -217,6 +256,13 @@ public sealed partial class GameLibraryPage
     {
         _currentModConfig = GameLibraryModService.LoadConfig(game.Id);
         _nexusUserInfo ??= NexusModsClient.GetCachedUserInfo();
+        _refreshModAccountBadge = null;
+
+        if (_modSubView == ModSubView.ModDetail && _selectedNexusMod is null)
+        {
+            _modSubView = _modDetailReturnToManage ? ModSubView.Manage : ModSubView.Browse;
+            _modDetailReturnToManage = false;
+        }
 
         if (_modSubView == ModSubView.Browse)
         {
@@ -247,12 +293,14 @@ public sealed partial class GameLibraryPage
         return primary;
     }
 
-    private void RebuildModSectionOnly(bool focusContent = true)
+    private void RebuildModSectionOnly(bool focusContent = true, bool preserveScroll = false, double? restoreScrollOffset = null)
     {
         var modIndex = FindDetailSectionIndex(GameLibraryCardIds.Mod);
         if (_game is not { } game || modIndex < 0) return;
         var section = _detailSections[modIndex];
         if (!section.IsBuilt && _detailSection != modIndex) return;
+        var keepScroll = restoreScrollOffset ?? (preserveScroll ? section.View.VerticalOffset : 0);
+        var wasOnModContent = _detailSection == modIndex && !_detailCursorOnNavBar;
         if (_detailSection == modIndex)
         {
             RestoreDetailCursorVisual();
@@ -272,13 +320,25 @@ public sealed partial class GameLibraryPage
         var currentTheme = SettingsService.Current.TileTheme;
         GameThemeVisuals.ApplyPanelDetailsTo(body, currentTheme);
         GameThemeVisuals.ApplyTypography(body, currentTheme);
-        section.View.ChangeView(null, 0, null, disableAnimation: true);
+        if (keepScroll > 0)
+        {
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (ReferenceEquals(section.View.Content, body))
+                    section.View.ChangeView(null, keepScroll, null, disableAnimation: true);
+            });
+        }
+        else
+        {
+            section.View.ChangeView(null, 0, null, disableAnimation: true);
+        }
         UpdateDetailBackHint();
-        if (focusContent && _detailSection == modIndex) FocusDetailContent();
+        if ((focusContent || wasOnModContent) && _detailSection == modIndex) FocusDetailContent();
     }
 
     private void ShowModBanner(string message, double? progress = null, bool indeterminate = false)
     {
+        if (IsModWebModalOpen) return;
         if (_modStatusBanner is null || _modStatusText is null || _modProgressBar is null) return;
         _modStatusText.Text = message;
         _modStatusBanner.Visibility = Visibility.Visible;
@@ -880,46 +940,51 @@ public sealed partial class GameLibraryPage
             }
         });
 
-        var webSession = NexusWebSessionService.Load();
-        var isLoggedInAny = _nexusUserInfo?.IsPremium == true || webSession.IsLoggedIn;
-        if (isLoggedInAny)
+        var accountBadgeHost = new Border { VerticalAlignment = VerticalAlignment.Center };
+        void RefreshAccountBadge()
         {
-            var accountText = _nexusUserInfo?.IsPremium == true
-                ? $"Premium · {_nexusUserInfo.Name}"
-                : (!string.IsNullOrWhiteSpace(webSession.Username) ? $"已登录 · {webSession.Username}" : "已登录 N网");
-            var accountBadge = CreateModTagBadge($"● {accountText}", Color.FromArgb(0xFF, 0x34, 0xD3, 0x99), maxTextWidth: 150, toolTip: accountText);
-            Grid.SetColumn(accountBadge, 1);
-            dashHeader.Children.Add(accountBadge);
-        }
-        else
-        {
-            var nexusOrange = Color.FromArgb(0xFF, 0xFB, 0x92, 0x3C);
-            var quickLoginBtn = new Button
+            var webSession = NexusWebSessionService.Load();
+            var isLoggedInAny = _nexusUserInfo?.IsPremium == true || webSession.IsLoggedIn;
+            if (isLoggedInAny)
             {
-                MinHeight = 26,
-                Padding = new Thickness(9, 3, 9, 3),
-                CornerRadius = GetModBadgeRadius(),
-                Background = new SolidColorBrush(Color.FromArgb(0x24, 0xF9, 0x73, 0x16)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(0x90, 0xF9, 0x73, 0x16)),
-                BorderThickness = new Thickness(1),
-                Content = new StackPanel
+                var accountText = _nexusUserInfo?.IsPremium == true
+                    ? $"Premium · {_nexusUserInfo.Name}"
+                    : (!string.IsNullOrWhiteSpace(webSession.Username) ? $"已登录 · {webSession.Username}" : "已登录 N网");
+                accountBadgeHost.Child = CreateModTagBadge($"● {accountText}", Color.FromArgb(0xFF, 0x34, 0xD3, 0x99), maxTextWidth: 150, toolTip: accountText);
+            }
+            else
+            {
+                var nexusOrange = Color.FromArgb(0xFF, 0xFB, 0x92, 0x3C);
+                var quickLoginBtn = new Button
                 {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 5,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Children =
+                    MinHeight = 26,
+                    Padding = new Thickness(9, 3, 9, 3),
+                    CornerRadius = GetModBadgeRadius(),
+                    Background = new SolidColorBrush(Color.FromArgb(0x24, 0xF9, 0x73, 0x16)),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(0x90, 0xF9, 0x73, 0x16)),
+                    BorderThickness = new Thickness(1),
+                    Content = new StackPanel
                     {
-                        new FontIcon { Glyph = "\uE77B", FontSize = 10.5, Foreground = new SolidColorBrush(nexusOrange) },
-                        new TextBlock { Text = "登录 N网", FontSize = 10.8, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(nexusOrange) }
+                        Orientation = Orientation.Horizontal,
+                        Spacing = 5,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Children =
+                        {
+                            new FontIcon { Glyph = "\uE77B", FontSize = 10.5, Foreground = new SolidColorBrush(nexusOrange) },
+                            new TextBlock { Text = "登录 N网", FontSize = 10.8, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(nexusOrange) }
+                        }
                     }
-                }
-            };
-            AutomationProperties.SetName(quickLoginBtn, "登录 Nexus Mods 账号");
-            ToolTipService.SetToolTip(quickLoginBtn, "软件内弹窗登录一次永久记住，下载 MOD 自动接管并安装");
-            quickLoginBtn.Click += async (_, _) => await OpenNexusPopupLoginAsync();
-            Grid.SetColumn(quickLoginBtn, 1);
-            dashHeader.Children.Add(quickLoginBtn);
+                };
+                AutomationProperties.SetName(quickLoginBtn, "登录 Nexus Mods 账号");
+                ToolTipService.SetToolTip(quickLoginBtn, "软件内弹窗登录一次永久记住，下载 MOD 自动接管并安装");
+                quickLoginBtn.Click += async (_, _) => await OpenNexusPopupLoginAsync();
+                accountBadgeHost.Child = quickLoginBtn;
+            }
         }
+        RefreshAccountBadge();
+        _refreshModAccountBadge = RefreshAccountBadge;
+        Grid.SetColumn(accountBadgeHost, 1);
+        dashHeader.Children.Add(accountBadgeHost);
         summaryStack.Children.Add(dashHeader);
 
         // 3b) 3 格紧凑统计指标条（已装 MOD 时展示，直观醒目）
@@ -1194,7 +1259,8 @@ public sealed partial class GameLibraryPage
         toggle.Toggled += async (_, _) =>
         {
             if (suppressToggle) return;
-            if (_modBusy)
+            var opSeq = BeginModOp(game.Id);
+            if (opSeq == 0)
             {
                 suppressToggle = true;
                 toggle.IsOn = mod.Enabled;
@@ -1202,20 +1268,19 @@ public sealed partial class GameLibraryPage
                 return;
             }
             var targetState = toggle.IsOn;
-            _modBusy = true;
             try
             {
                 ShowModBanner(targetState ? $"正在部署「{mod.Name}」…" : $"正在禁用并还原「{mod.Name}」…", indeterminate: true);
                 var (ok, msg) = await Task.Run(() => GameLibraryModService.SetModEnabled(game, mod.Id, targetState));
+                if (!IsCurrentModOp(opSeq, game.Id)) return;
                 if (SettingsService.Current.UiSoundEnabled)
                     UiSound.Play(ok ? UiSoundKind.Confirm : UiSoundKind.Error);
                 SetStatus(msg);
-                RebuildModSectionOnly(focusContent: false);
+                RebuildModSectionOnly(focusContent: false, preserveScroll: true);
             }
             finally
             {
-                _modBusy = false;
-                HideModBanner();
+                EndModOp(opSeq, game.Id);
             }
         };
         Grid.SetColumn(toggle, 2);
@@ -1328,8 +1393,20 @@ public sealed partial class GameLibraryPage
         _modBrowseReturnToBigScreen = returnToBigScreen;
         var config = GameLibraryModService.LoadConfig(game.Id);
         _currentModConfig = config;
+        var needAutoMatch = string.IsNullOrWhiteSpace(config.NexusGameDomain) && !_modAutoMatchAttempted;
+        var needLoadPage = !string.IsNullOrWhiteSpace(config.NexusGameDomain)
+            && (!string.Equals(_modBrowseLoadedForDomain, config.NexusGameDomain, StringComparison.OrdinalIgnoreCase)
+                || _modBrowseItems.Count == 0);
+        if (needAutoMatch || needLoadPage)
+        {
+            _modBrowseLoading = true;
+            _modBrowseError = null;
+        }
         RebuildModSectionOnly(focusContent: true);
-        EnsureModBrowseLoaded(game, config);
+        if (needAutoMatch)
+            _ = AutoMatchAndLoadBrowseAsync(game, skipInitialRebuild: true);
+        else if (needLoadPage)
+            _ = LoadNexusBrowsePageAsync(game, page: 0, skipInitialRebuild: true);
     }
 
     private void EnsureModBrowseLoaded(GameLibraryEntry game, GameModConfig? config = null)
@@ -1645,6 +1722,7 @@ public sealed partial class GameLibraryPage
             : "点击下拉选择 MOD 类型（界面菜单、动作动画、模型材质等）");
         Grid.SetColumn(moreCatBtn, sortTabs.Length);
         sortBar.Children.Add(moreCatBtn);
+        _modCategoryFlyoutAnchor = moreCatBtn;
 
         host.Children.Add(new Border
         {
@@ -1780,6 +1858,12 @@ public sealed partial class GameLibraryPage
             FontWeight = FontWeights.SemiBold,
             Foreground = _modTranslateToChinese ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk
         };
+        var translateIcon = new FontIcon
+        {
+            Glyph = "\uE8C1",
+            FontSize = 11.5,
+            Foreground = _modTranslateToChinese ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk
+        };
         _modTranslateStateLabel = translateStateText;
         var langToggleBtn = new Button
         {
@@ -1795,7 +1879,7 @@ public sealed partial class GameLibraryPage
                 Spacing = 5,
                 Children =
                 {
-                    new FontIcon { Glyph = "\uE8C1", FontSize = 11.5, Foreground = _modTranslateToChinese ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk },
+                    translateIcon,
                     translateStateText
                 }
             }
@@ -1805,7 +1889,54 @@ public sealed partial class GameLibraryPage
         {
             _modTranslateToChinese = !_modTranslateToChinese;
             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
-            RebuildModSectionOnly(focusContent: false);
+
+            var zh = _modTranslateToChinese;
+            var fg = zh ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
+            var border = zh ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border;
+            translateStateText.Text = zh ? "中文译文" : "英文原版";
+            translateStateText.Foreground = fg;
+            translateIcon.Foreground = fg;
+            langToggleBtn.BorderBrush = border;
+            RestControlBorders.Remove(langToggleBtn);
+            RestControlBorders.Add(langToggleBtn, new RestBorder(border, langToggleBtn.BorderThickness));
+
+            if (!string.IsNullOrWhiteSpace(_modBrowseCategory))
+                moreCatLabel.Text = FormatModCategoryDisplayName(_modBrowseCategory);
+
+            if (!zh)
+                CancelModTranslations();
+
+            foreach (var b in _modBrowseTranslationBindings)
+            {
+                if (zh)
+                {
+                    var zhTitle = ModTranslationService.TryGetCachedZh(b.Mod.Name);
+                    b.TitleBlock.Text = !string.IsNullOrWhiteSpace(zhTitle) ? zhTitle : b.Mod.Name;
+                    b.OriginalTitleBlock.Visibility = !string.IsNullOrWhiteSpace(zhTitle)
+                        && !string.Equals(zhTitle, b.Mod.Name, StringComparison.OrdinalIgnoreCase)
+                            ? Visibility.Visible
+                            : Visibility.Collapsed;
+                    if (b.SummaryBlock is not null && !string.IsNullOrWhiteSpace(b.Mod.Summary))
+                    {
+                        var zhSum = ModTranslationService.TryGetCachedZh(b.Mod.Summary);
+                        b.SummaryBlock.Text = !string.IsNullOrWhiteSpace(zhSum) ? zhSum : b.Mod.Summary;
+                    }
+                    if (b.CategoryBlock is not null && !string.IsNullOrWhiteSpace(b.Mod.Category))
+                        b.CategoryBlock.Text = ModTranslationService.TranslateCategoryInstant(b.Mod.Category);
+                }
+                else
+                {
+                    b.TitleBlock.Text = b.Mod.Name;
+                    b.OriginalTitleBlock.Visibility = Visibility.Collapsed;
+                    if (b.SummaryBlock is not null && !string.IsNullOrWhiteSpace(b.Mod.Summary))
+                        b.SummaryBlock.Text = b.Mod.Summary;
+                    if (b.CategoryBlock is not null && !string.IsNullOrWhiteSpace(b.Mod.Category))
+                        b.CategoryBlock.Text = b.Mod.Category;
+                }
+            }
+
+            if (zh && _modBrowseTranslationBindings.Count > 0)
+                _ = TranslateBrowseBindingsAsync(game.Id);
         };
         Grid.SetColumn(langToggleBtn, 1);
         metaRow.Children.Add(langToggleBtn);
@@ -1813,13 +1944,18 @@ public sealed partial class GameLibraryPage
 
         // 5. 大图 MOD 画廊卡片列表
         Control? firstModBtn = null;
+        Control? restoreModBtn = null;
+        var restoreTargetModId = _modBrowseLastClickedModId;
         foreach (var item in _modBrowseItems)
         {
             var installedForItem = GameLibraryModService.FindInstalledRecordsForNexusMod(config, item.GameDomain, item.ModId);
             var modBtn = BuildNexusBrowseModItem(game, item, installedForItem);
             firstModBtn ??= modBtn;
+            if (restoreTargetModId.HasValue && item.ModId == restoreTargetModId.Value)
+                restoreModBtn = modBtn;
             host.Children.Add(modBtn);
         }
+        _modBrowseLastClickedModId = null;
 
         // 后台批量翻译本页所有 MOD 标题、简介、分类（原地平滑更新，零闪烁）
         if (_modTranslateToChinese && _modBrowseTranslationBindings.Count > 0)
@@ -1858,7 +1994,7 @@ public sealed partial class GameLibraryPage
             host.Children.Add(pager);
         }
 
-        return firstModBtn ?? searchBox;
+        return restoreModBtn ?? firstModBtn ?? searchBox;
     }
 
     private string FormatModCategoryDisplayName(string rawCategory)
@@ -1897,6 +2033,7 @@ public sealed partial class GameLibraryPage
         {
             var same = string.Equals(_modBrowseCategory ?? "", targetCategory ?? "", StringComparison.OrdinalIgnoreCase);
             if (same) return;
+            _modCategoryFlyoutSelected = true;
             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
             _modBrowseCategory = string.IsNullOrWhiteSpace(targetCategory) ? null : targetCategory;
             _modSearchQuery = searchBox.Text.Trim();
@@ -1950,6 +2087,7 @@ public sealed partial class GameLibraryPage
 
         flyout.Opening += (_, _) =>
         {
+            _modCategoryFlyoutSelected = false;
             foreach (var (item, facet) in catItemRefs)
             {
                 var displayName = FormatModCategoryDisplayName(facet.Name);
@@ -1963,11 +2101,30 @@ public sealed partial class GameLibraryPage
             _modCategoryFlyoutFocusIndex = _modCategoryFlyoutEntries.FindIndex(e => e.Item.IsChecked);
             if (_modCategoryFlyoutFocusIndex < 0 && _modCategoryFlyoutEntries.Count > 0)
                 _modCategoryFlyoutFocusIndex = 0;
+            if (_modCategoryFlyoutFocusIndex >= 0 && _modCategoryFlyoutFocusIndex < _modCategoryFlyoutEntries.Count)
+            {
+                var targetItem = _modCategoryFlyoutEntries[_modCategoryFlyoutFocusIndex].Item;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_modCategoryFlyoutOpen && ReferenceEquals(_modCategoryFlyout, flyout))
+                        targetItem.Focus(FocusState.Keyboard);
+                });
+            }
         };
         flyout.Closed += (_, _) =>
         {
-            if (ReferenceEquals(_modCategoryFlyout, flyout))
-                _modCategoryFlyoutOpen = false;
+            if (!ReferenceEquals(_modCategoryFlyout, flyout)) return;
+            _modCategoryFlyoutOpen = false;
+            var selected = _modCategoryFlyoutSelected;
+            _modCategoryFlyoutSelected = false;
+            if (!selected && _modCategoryFlyoutAnchor is { } anchor && _modSubView == ModSubView.Browse && _game?.Id == game.Id)
+            {
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_modSubView == ModSubView.Browse && _game?.Id == game.Id && ReferenceEquals(_modCategoryFlyoutAnchor, anchor))
+                        SetDetailCursor(anchor, scrollIntoView: false);
+                });
+            }
         };
 
         _modCategoryFlyout = flyout;
@@ -2053,7 +2210,7 @@ public sealed partial class GameLibraryPage
             {
                 img.Source = new BitmapImage
                 {
-                    DecodePixelWidth = 680,
+                    DecodePixelWidth = 420,
                     UriSource = uri
                 };
             }
@@ -2068,7 +2225,7 @@ public sealed partial class GameLibraryPage
                     if (fellBack) return;
                     fellBack = true;
                     if (Uri.TryCreate(fallbackThumbUrl, UriKind.Absolute, out var fbUri))
-                        img.Source = new BitmapImage { DecodePixelWidth = 520, UriSource = fbUri };
+                        img.Source = new BitmapImage { DecodePixelWidth = 420, UriSource = fbUri };
                 };
             }
 
@@ -2382,27 +2539,32 @@ public sealed partial class GameLibraryPage
         }
     }
 
-    private async Task AutoMatchAndLoadBrowseAsync(GameLibraryEntry game)
+    private async Task AutoMatchAndLoadBrowseAsync(GameLibraryEntry game, bool skipInitialRebuild = false)
     {
+        var seq = ++_modBrowseSeq;
         _modAutoMatchAttempted = true;
         _modBrowseLoading = true;
         _modBrowseError = null;
-        RebuildModSectionOnly(focusContent: false);
+        if (!skipInitialRebuild)
+            RebuildModSectionOnly(focusContent: false);
 
         var ct = ResetModCts();
+        var handedOff = false;
         try
         {
             var matched = await NexusModsClient.MatchGameAsync(game, ct);
-            if (_game?.Id != game.Id || ct.IsCancellationRequested) return;
+            if (_game?.Id != game.Id || ct.IsCancellationRequested || seq != _modBrowseSeq) return;
             if (matched is not null)
             {
                 var config = GameLibraryModService.LoadConfig(game.Id);
                 config.NexusGameDomain = matched.DomainName;
                 config.NexusGameId = matched.Id;
                 config.NexusGameName = matched.Name;
-                GameLibraryModService.SaveConfig(game.Id, config);
+                await Task.Run(() => GameLibraryModService.SaveConfig(game.Id, config));
+                if (_game?.Id != game.Id || ct.IsCancellationRequested || seq != _modBrowseSeq) return;
                 _currentModConfig = config;
-                await LoadNexusBrowsePageAsync(game, page: 0);
+                handedOff = true;
+                await LoadNexusBrowsePageAsync(game, page: 0, skipInitialRebuild: true);
                 return;
             }
             _modBrowseLoading = false;
@@ -2412,23 +2574,32 @@ public sealed partial class GameLibraryPage
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            if (_game?.Id != game.Id) return;
+            if (_game?.Id != game.Id || seq != _modBrowseSeq) return;
             _modBrowseLoading = false;
             _modBrowseError = "访问 Nexus Mods 失败（请检查网络连接或代理设置）：" + ex.Message;
             RebuildModSectionOnly(focusContent: true);
         }
+        finally
+        {
+            if (!handedOff && seq == _modBrowseSeq)
+                _modBrowseLoading = false;
+        }
     }
 
-    private async Task LoadNexusBrowsePageAsync(GameLibraryEntry game, int page)
+    private async Task LoadNexusBrowsePageAsync(GameLibraryEntry game, int page, bool skipInitialRebuild = false)
     {
         var config = GameLibraryModService.LoadConfig(game.Id);
         if (string.IsNullOrWhiteSpace(config.NexusGameDomain)) return;
 
+        var seq = ++_modBrowseSeq;
         _modBrowseLoading = true;
         _modBrowseError = null;
         _modBrowsePage = Math.Max(0, page);
         _modTranslatedSearchTerm = null;
-        RebuildModSectionOnly(focusContent: false);
+        _modBrowseSavedScrollOffset = 0;
+        _modBrowseLastClickedModId = null;
+        if (!skipInitialRebuild)
+            RebuildModSectionOnly(focusContent: false);
 
         var ct = ResetModCts();
         try
@@ -2488,7 +2659,7 @@ public sealed partial class GameLibraryPage
                 catch { }
             }
 
-            if (_game?.Id != game.Id || ct.IsCancellationRequested) return;
+            if (_game?.Id != game.Id || ct.IsCancellationRequested || seq != _modBrowseSeq) return;
             if (loadedCategories is { Count: > 0 })
             {
                 _modBrowseCategories = loadedCategories;
@@ -2503,10 +2674,15 @@ public sealed partial class GameLibraryPage
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            if (_game?.Id != game.Id) return;
+            if (_game?.Id != game.Id || seq != _modBrowseSeq) return;
             _modBrowseLoading = false;
             _modBrowseError = "加载 N 网列表失败：" + ex.Message;
             RebuildModSectionOnly(focusContent: true);
+        }
+        finally
+        {
+            if (seq == _modBrowseSeq)
+                _modBrowseLoading = false;
         }
     }
 
@@ -2517,6 +2693,14 @@ public sealed partial class GameLibraryPage
     private void OpenNexusModDetailView(GameLibraryEntry game, NexusModSummary mod, bool returnToManage)
     {
         CancelModTranslations();
+        if (!returnToManage && _modSubView == ModSubView.Browse)
+        {
+            var modIdx = FindDetailSectionIndex(GameLibraryCardIds.Mod);
+            _modBrowseSavedScrollOffset = modIdx >= 0 && modIdx < _detailSections.Length
+                ? _detailSections[modIdx].View.VerticalOffset
+                : 0;
+            _modBrowseLastClickedModId = mod.ModId;
+        }
         _selectedNexusMod = mod;
         _selectedNexusModDetail = null;
         _selectedNexusModFiles = [];
@@ -2531,13 +2715,16 @@ public sealed partial class GameLibraryPage
 
     private async Task LoadNexusModDetailAsync(GameLibraryEntry game, NexusModSummary mod)
     {
+        var seq = ++_modDetailSeq;
+        _modDetailLoading = true;
+        _modDetailError = null;
         var ct = ResetModCts();
         try
         {
             var detailTask = NexusModsClient.GetModDetailAsync(mod.GameId, mod.ModId, mod.GameDomain, ct);
             var filesTask = NexusModsClient.GetModFilesAsync(mod.GameId, mod.ModId, includeOld: false, ct);
             await Task.WhenAll(detailTask, filesTask);
-            if (_game?.Id != game.Id || ct.IsCancellationRequested) return;
+            if (_game?.Id != game.Id || ct.IsCancellationRequested || seq != _modDetailSeq) return;
 
             _selectedNexusModDetail = detailTask.Result;
             if (_selectedNexusModDetail is not null)
@@ -2549,22 +2736,22 @@ public sealed partial class GameLibraryPage
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            if (_game?.Id != game.Id) return;
+            if (_game?.Id != game.Id || seq != _modDetailSeq) return;
             _modDetailLoading = false;
             _modDetailError = "获取 MOD 详情或文件列表失败：" + ex.Message;
             RebuildModSectionOnly(focusContent: true);
+        }
+        finally
+        {
+            if (seq == _modDetailSeq)
+                _modDetailLoading = false;
         }
     }
 
     private Control BuildModDetailPage(StackPanel host, GameLibraryEntry game, GameModConfig config)
     {
         CancelModTranslations();
-        var mod = _selectedNexusMod;
-        if (mod is null)
-        {
-            CloseModSubView();
-            return new Button();
-        }
+        var mod = _selectedNexusMod!;
 
         var theme = SettingsService.Current.TileTheme;
         var r = GameThemeVisuals.PanelCornerRadius(theme, 12);
@@ -3107,20 +3294,20 @@ public sealed partial class GameLibraryPage
                 {
                     if (capturedCheck.State == ModRequirementInstallState.InstalledDisabled && capturedCheck.MatchedMod is { } disabledMod)
                     {
-                        if (_modBusy) return;
-                        _modBusy = true;
+                        var opSeq = BeginModOp(game.Id);
+                        if (opSeq == 0) return;
                         try
                         {
                             ShowModBanner($"正在启用前置 MOD「{disabledMod.Name}」…", indeterminate: true);
                             var (ok, msg) = await Task.Run(() => GameLibraryModService.SetModEnabled(game, disabledMod.Id, true));
+                            if (!IsCurrentModOp(opSeq, game.Id)) return;
                             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(ok ? UiSoundKind.Confirm : UiSoundKind.Error);
                             SetStatus(msg);
-                            RebuildModSectionOnly(focusContent: false);
+                            RebuildModSectionOnly(focusContent: false, preserveScroll: true);
                         }
                         finally
                         {
-                            _modBusy = false;
-                            HideModBanner();
+                            EndModOp(opSeq, game.Id);
                         }
                         return;
                     }
@@ -3615,23 +3802,28 @@ public sealed partial class GameLibraryPage
                 SetStatus("请先输入或粘贴 Nexus Personal API Key。");
                 return;
             }
+            var opSeq = BeginModOp(game.Id);
+            if (opSeq == 0) return;
             ShowModBanner("正在向 Nexus Mods 验证 API Key…", indeterminate: true);
             try
             {
                 var user = await NexusModsClient.ValidateApiKeyAsync(inputKey);
-                NexusModsClient.SaveApiKey(inputKey);
-                // 重新写入缓存，避免 SaveApiKey 清掉刚验证的结果
-                _nexusUserInfo = await NexusModsClient.ValidateApiKeyAsync(inputKey);
+                await Task.Run(() => NexusModsClient.SaveApiKey(inputKey, user));
+                _nexusUserInfo = user;
+                if (!IsCurrentModOp(opSeq, game.Id)) return;
                 if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
                 SetStatus($"验证成功：{user.Name}（{(user.IsPremium ? "Premium 会员" : "免费账号")}）");
-                RebuildModSectionOnly(focusContent: false);
+                RebuildModSectionOnly(focusContent: false, preserveScroll: true);
             }
             catch (Exception ex)
             {
-                if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
-                SetStatus(ex.Message);
+                if (IsCurrentModOp(opSeq, game.Id))
+                {
+                    if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
+                    SetStatus(ex.Message);
+                }
             }
-            finally { HideModBanner(); }
+            finally { EndModOp(opSeq, game.Id); }
         });
         apiBtnRow.Children.Add(verifyBtn);
 
@@ -3649,7 +3841,7 @@ public sealed partial class GameLibraryPage
             NexusModsClient.ClearApiKey();
             _nexusUserInfo = null;
             SetStatus("已清除保存的 Nexus API Key。");
-            RebuildModSectionOnly(focusContent: false);
+            RebuildModSectionOnly(focusContent: false, preserveScroll: true);
             return Task.CompletedTask;
         });
         clearKeyBtn.IsEnabled = NexusModsClient.HasApiKey;
@@ -3709,18 +3901,18 @@ public sealed partial class GameLibraryPage
         bindBtns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         bindBtns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         bindBtns.Children.Add(SecondaryIconButton("搜索切换游戏", "\uE721", () => OpenSelectNexusGameDialogAsync(game)));
-        var resetBindBtn = SecondaryIconButton("重置自动匹配", "\uE72C", () =>
+        var resetBindBtn = SecondaryIconButton("重置自动匹配", "\uE72C", async () =>
         {
             config.NexusGameDomain = null;
             config.NexusGameId = null;
             config.NexusGameName = null;
-            GameLibraryModService.SaveConfig(game.Id, config);
+            await Task.Run(() => GameLibraryModService.SaveConfig(game.Id, config));
+            if (_game?.Id != game.Id) return;
             _modBrowseLoadedForDomain = null;
             _modBrowseItems = [];
             _modAutoMatchAttempted = false;
             SetStatus("已清除游戏绑定，下次浏览将重新自动匹配。");
-            RebuildModSectionOnly(focusContent: false);
-            return Task.CompletedTask;
+            RebuildModSectionOnly(focusContent: false, preserveScroll: true);
         });
         Grid.SetColumn(resetBindBtn, 1);
         bindBtns.Children.Add(resetBindBtn);
@@ -3747,18 +3939,36 @@ public sealed partial class GameLibraryPage
         dirBtns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         dirBtns.Children.Add(SecondaryIconButton("选择目录", "\uE8DA", async () =>
         {
+            if (_modBusy) return;
             var folder = await CreateFolderPicker().PickSingleFolderAsync();
             if (folder is null) return;
-            var (ok, msg) = await Task.Run(() => GameLibraryModService.ChangeDeployDirectory(game, folder.Path));
-            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(ok ? UiSoundKind.Confirm : UiSoundKind.Error);
-            SetStatus(msg);
-            RebuildModSectionOnly(focusContent: false);
+            var opSeq = BeginModOp(game.Id);
+            if (opSeq == 0) return;
+            try
+            {
+                ShowModBanner("正在迁移 MOD 部署目录…", indeterminate: true);
+                var (ok, msg) = await Task.Run(() => GameLibraryModService.ChangeDeployDirectory(game, folder.Path));
+                if (!IsCurrentModOp(opSeq, game.Id)) return;
+                if (SettingsService.Current.UiSoundEnabled) UiSound.Play(ok ? UiSoundKind.Confirm : UiSoundKind.Error);
+                SetStatus(msg);
+                RebuildModSectionOnly(focusContent: false, preserveScroll: true);
+            }
+            finally { EndModOp(opSeq, game.Id); }
         }));
         var resetDirBtn = SecondaryIconButton("恢复自动识别", "\uE72C", async () =>
         {
-            var (ok, msg) = await Task.Run(() => GameLibraryModService.ChangeDeployDirectory(game, null));
-            SetStatus(msg);
-            RebuildModSectionOnly(focusContent: false);
+            var opSeq = BeginModOp(game.Id);
+            if (opSeq == 0) return;
+            try
+            {
+                ShowModBanner("正在恢复自动识别的部署目录…", indeterminate: true);
+                var (ok, msg) = await Task.Run(() => GameLibraryModService.ChangeDeployDirectory(game, null));
+                if (!IsCurrentModOp(opSeq, game.Id)) return;
+                if (SettingsService.Current.UiSoundEnabled) UiSound.Play(ok ? UiSoundKind.Confirm : UiSoundKind.Error);
+                SetStatus(msg);
+                RebuildModSectionOnly(focusContent: false, preserveScroll: true);
+            }
+            finally { EndModOp(opSeq, game.Id); }
         });
         Grid.SetColumn(resetDirBtn, 1);
         dirBtns.Children.Add(resetDirBtn);
@@ -3784,7 +3994,8 @@ public sealed partial class GameLibraryPage
         adultToggle.Toggled += (_, _) =>
         {
             config.IncludeAdultMods = adultToggle.IsOn;
-            GameLibraryModService.SaveConfig(game.Id, config);
+            var gid = game.Id;
+            _ = Task.Run(() => GameLibraryModService.SaveConfig(gid, config));
             _modBrowseLoadedForDomain = null;
             _modBrowseCategories = [];
             _modBrowseCategoriesKey = null;
@@ -3880,60 +4091,71 @@ public sealed partial class GameLibraryPage
         ModImportMetadata meta,
         Guid? replaceModId)
     {
+        var opSeq = BeginModOp(game.Id);
+        if (opSeq == 0) return;
+
         var downloadPageUrl = NexusModsClient.GetFileDownloadPageUrl(mod.GameDomain, mod.ModId, file.FileId);
         var downloadsDir = GameLibraryModService.GetDownloadsDir(game.Id);
         var displayName = !string.IsNullOrWhiteSpace(meta.Name) ? meta.Name : mod.Name;
-
-        var popupResult = await ShowModWebDownloadModalAsync(
-            displayName,
-            downloadPageUrl,
-            downloadsDir,
-            file.FileName,
-            progress =>
-            {
-                DispatcherQueue.TryEnqueue(() =>
-                {
-                    if (_game?.Id != game.Id) return;
-                    var speedText = progress.BytesPerSecond > 0 ? $" · {GameLibraryModService.FormatFileSize((long)progress.BytesPerSecond)}/s" : "";
-                    var sizeText = progress.TotalBytes is > 0
-                        ? $"{GameLibraryModService.FormatFileSize(progress.BytesReceived)} / {GameLibraryModService.FormatFileSize(progress.TotalBytes.Value)}"
-                        : GameLibraryModService.FormatFileSize(progress.BytesReceived);
-                    ShowModBanner($"正在下载「{displayName}」（{sizeText}{speedText}）", progress: progress.Fraction, indeterminate: progress.Fraction is null);
-                });
-            });
-
-        HideModBanner();
-
-        if (!string.IsNullOrWhiteSpace(popupResult.DownloadedArchivePath) && File.Exists(popupResult.DownloadedArchivePath))
+        NexusPopupDownloadResult popupResult;
+        try
         {
-            var downloadedPath = popupResult.DownloadedArchivePath!;
-            try
-            {
-                // 即使下载期间侧边栏被自动隐藏，依然强制完成解压、部署、启用并弹悬浮提示！
-                FloatingToastService.Show($"下载完成，正在自动解压并部署「{displayName}」…");
-                var (ok, _, msg) = await Task.Run(() =>
-                    GameLibraryModService.InstallFromArchive(game, downloadedPath, meta, enableImmediately: true, replaceModId: replaceModId));
-
-                FloatingToastService.Show(ok ? $"MOD 已自动安装：{msg}" : $"MOD 安装失败：{msg}", warning: !ok);
-                if (SettingsService.Current.UiSoundEnabled)
-                    UiSound.Play(ok ? UiSoundKind.Confirm : UiSoundKind.Error);
-
-                var dq = App.Main?.DispatcherQueue ?? DispatcherQueue;
-                dq?.TryEnqueue(() =>
+            popupResult = await ShowModWebDownloadModalAsync(
+                displayName,
+                downloadPageUrl,
+                downloadsDir,
+                file.FileName,
+                progress =>
                 {
-                    if (_game?.Id == game.Id && CurrentDetailCardId == GameLibraryCardIds.Mod)
+                    if (IsModWebModalOpen) return;
+                    DispatcherQueue.TryEnqueue(() =>
                     {
-                        SetStatus(msg);
-                        if (ok) _modSubView = ModSubView.Manage;
-                        RebuildModSectionOnly(focusContent: true);
-                    }
+                        if (!IsCurrentModOp(opSeq, game.Id)) return;
+                        var speedText = progress.BytesPerSecond > 0 ? $" · {GameLibraryModService.FormatFileSize((long)progress.BytesPerSecond)}/s" : "";
+                        var sizeText = progress.TotalBytes is > 0
+                            ? $"{GameLibraryModService.FormatFileSize(progress.BytesReceived)} / {GameLibraryModService.FormatFileSize(progress.TotalBytes.Value)}"
+                            : GameLibraryModService.FormatFileSize(progress.BytesReceived);
+                        ShowModBanner($"正在下载「{displayName}」（{sizeText}{speedText}）", progress: progress.Fraction, indeterminate: progress.Fraction is null);
+                    });
                 });
-            }
-            finally
+
+            if (!string.IsNullOrWhiteSpace(popupResult.DownloadedArchivePath) && File.Exists(popupResult.DownloadedArchivePath))
             {
-                try { if (File.Exists(downloadedPath)) File.Delete(downloadedPath); } catch { }
+                var downloadedPath = popupResult.DownloadedArchivePath!;
+                try
+                {
+                    // 即使下载期间侧边栏被自动隐藏，依然强制完成解压、部署、启用并弹悬浮提示！
+                    FloatingToastService.Show($"下载完成，正在自动解压并部署「{displayName}」…");
+                    if (IsCurrentModOp(opSeq, game.Id))
+                        ShowModBanner($"正在解压并部署「{displayName}」…", indeterminate: true);
+                    var (ok, _, msg) = await Task.Run(() =>
+                        GameLibraryModService.InstallFromArchive(game, downloadedPath, meta, enableImmediately: true, replaceModId: replaceModId));
+
+                    FloatingToastService.Show(ok ? $"MOD 已自动安装：{msg}" : $"MOD 安装失败：{msg}", warning: !ok);
+                    if (SettingsService.Current.UiSoundEnabled)
+                        UiSound.Play(ok ? UiSoundKind.Confirm : UiSoundKind.Error);
+
+                    var dq = App.Main?.DispatcherQueue ?? DispatcherQueue;
+                    dq?.TryEnqueue(() =>
+                    {
+                        if (IsCurrentModOp(opSeq, game.Id) && CurrentDetailCardId == GameLibraryCardIds.Mod)
+                        {
+                            SetStatus(msg);
+                            if (ok) _modSubView = ModSubView.Manage;
+                            RebuildModSectionOnly(focusContent: true);
+                        }
+                    });
+                }
+                finally
+                {
+                    try { if (File.Exists(downloadedPath)) File.Delete(downloadedPath); } catch { }
+                }
+                return;
             }
-            return;
+        }
+        finally
+        {
+            EndModOp(opSeq, game.Id);
         }
 
         if (!string.IsNullOrWhiteSpace(popupResult.NxmUrl))
@@ -4006,19 +4228,20 @@ public sealed partial class GameLibraryPage
             "2. 扫描 Downloads 自动导入刚下载的包",
             $"自动匹配 {file.FileName} 或 MOD #{mod.ModId} 压缩包",
             "\uE72C",
-            () =>
+            async () =>
             {
-                var found = GameLibraryModService.ScanSystemDownloads(file.FileName, mod.ModId);
+                statusLabel.Text = "正在扫描系统「下载」目录…";
+                statusLabel.Visibility = Visibility.Visible;
+                var found = await Task.Run(() => GameLibraryModService.ScanSystemDownloads(file.FileName, mod.ModId));
                 if (found.Count == 0)
                 {
                     statusLabel.Text = "暂未在「下载」目录发现匹配压缩包，请先完成浏览器下载，或使用下方手动选择。";
                     statusLabel.Visibility = Visibility.Visible;
-                    return Task.CompletedTask;
+                    return;
                 }
                 var top = found[0];
                 nextAction = () => InstallArchiveWithProgressAsync(game, top.FullPath, meta, replaceModId);
                 dialog?.Hide();
-                return Task.CompletedTask;
             }));
 
         stack.Children.Add(CreateDialogActionTile(
@@ -4053,7 +4276,7 @@ public sealed partial class GameLibraryPage
                 nextAction = async () =>
                 {
                     var picked = await Picker(".zip", ".7z", ".rar").PickSingleFileAsync();
-                    if (picked is not null)
+                    if (picked is not null && _game?.Id == game.Id)
                         await InstallArchiveWithProgressAsync(game, picked.Path, meta, replaceModId);
                 };
                 dialog?.Hide();
@@ -4069,7 +4292,7 @@ public sealed partial class GameLibraryPage
             CloseButtonText = "取消"
         };
         await ShowDialogAsync(dialog);
-        if (nextAction is not null) await nextAction();
+        if (nextAction is not null && _game?.Id == game.Id) await nextAction();
     }
 
     private async Task DownloadFromNxmUrlAsync(
@@ -4078,6 +4301,7 @@ public sealed partial class GameLibraryPage
         ModImportMetadata? metaOverride,
         Guid? replaceModId)
     {
+        if (_modBusy || _game?.Id != game.Id) return;
         if (!NexusModsClient.TryParseNxmUrl(rawUrl, out var req) || req is null)
         {
             SetStatus("未识别到有效的 nxm:// 链接（格式应为 nxm://游戏/mods/ID/files/ID?key=...&expires=...）。");
@@ -4104,13 +4328,17 @@ public sealed partial class GameLibraryPage
         var meta = metaOverride;
         if (meta is null)
         {
+            var metaOpSeq = BeginModOp(game.Id);
+            if (metaOpSeq == 0) return;
             try
             {
                 ShowModBanner("正在解析 NXM 链接对应的 MOD 信息…", indeterminate: true);
                 var gameInfo = await NexusModsClient.GetGameByDomainAsync(req.GameDomain);
+                if (!IsCurrentModOp(metaOpSeq, game.Id)) return;
                 if (gameInfo is not null)
                 {
                     var detail = await NexusModsClient.GetModDetailAsync(gameInfo.Id, req.ModId, req.GameDomain);
+                    if (!IsCurrentModOp(metaOpSeq, game.Id)) return;
                     if (detail is not null)
                     {
                         var s = detail.Summary;
@@ -4124,6 +4352,11 @@ public sealed partial class GameLibraryPage
                 }
             }
             catch { }
+            finally
+            {
+                EndModOp(metaOpSeq, game.Id);
+            }
+            if (_game?.Id != game.Id) return;
         }
 
         var fallbackFile = $"nexus-{req.ModId}-{req.FileId}.zip";
@@ -4142,14 +4375,15 @@ public sealed partial class GameLibraryPage
         ModImportMetadata? meta,
         Guid? replaceModId)
     {
-        if (_modBusy) return;
-        _modBusy = true;
+        var opSeq = BeginModOp(game.Id);
+        if (opSeq == 0) return;
         var ct = ResetModCts();
         string? downloadedArchive = null;
         try
         {
             ShowModBanner("正在向 Nexus Mods 请求高速下载节点…", indeterminate: true);
             var links = await NexusModsClient.GetDownloadLinksAsync(gameDomain, modId, fileId, apiKey, nxmKey, nxmExpires, ct);
+            if (!IsCurrentModOp(opSeq, game.Id) || ct.IsCancellationRequested) return;
             if (links.Count == 0)
             {
                 SetStatus("Nexus Mods 未返回可用的下载节点。");
@@ -4167,10 +4401,16 @@ public sealed partial class GameLibraryPage
             }
 
             downloadedArchive = Path.Combine(GameLibraryModService.GetDownloadsDir(game.Id), safeFileName);
+            var lastProgressTick = 0L;
             var progress = new Progress<ModDownloadProgress>(p =>
             {
+                var now = Environment.TickCount64;
+                var isFinal = p.TotalBytes is > 0 && p.BytesReceived >= p.TotalBytes.Value;
+                if (!isFinal && lastProgressTick != 0 && now - lastProgressTick < 150) return;
+                lastProgressTick = now;
                 DispatcherQueue.TryEnqueue(() =>
                 {
+                    if (!IsCurrentModOp(opSeq, game.Id)) return;
                     var speedText = p.BytesPerSecond > 0 ? $" · {GameLibraryModService.FormatFileSize((long)p.BytesPerSecond)}/s" : "";
                     var sizeText = p.TotalBytes is > 0
                         ? $"{GameLibraryModService.FormatFileSize(p.BytesReceived)} / {GameLibraryModService.FormatFileSize(p.TotalBytes.Value)}"
@@ -4180,12 +4420,13 @@ public sealed partial class GameLibraryPage
             });
 
             await NexusModsClient.DownloadFileAsync(chosen.Uri, downloadedArchive, progress, ct);
-            if (ct.IsCancellationRequested) return;
+            if (!IsCurrentModOp(opSeq, game.Id) || ct.IsCancellationRequested) return;
 
             ShowModBanner("下载完成，正在解压并部署 MOD…", indeterminate: true);
             var (ok, _, msg) = await Task.Run(() =>
                 GameLibraryModService.InstallFromArchive(game, downloadedArchive, meta, enableImmediately: true, replaceModId: replaceModId), ct);
 
+            if (!IsCurrentModOp(opSeq, game.Id)) return;
             if (SettingsService.Current.UiSoundEnabled)
                 UiSound.Play(ok ? UiSoundKind.Confirm : UiSoundKind.Error);
             SetStatus(msg);
@@ -4197,17 +4438,20 @@ public sealed partial class GameLibraryPage
         }
         catch (OperationCanceledException)
         {
-            SetStatus("已取消 MOD 下载。");
+            if (IsCurrentModOp(opSeq, game.Id))
+                SetStatus("已取消 MOD 下载。");
         }
         catch (Exception ex)
         {
-            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
-            SetStatus(ex.Message);
+            if (IsCurrentModOp(opSeq, game.Id))
+            {
+                if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
+                SetStatus(ex.Message);
+            }
         }
         finally
         {
-            _modBusy = false;
-            HideModBanner();
+            EndModOp(opSeq, game.Id);
             if (!string.IsNullOrWhiteSpace(downloadedArchive))
             {
                 try { if (File.Exists(downloadedArchive)) File.Delete(downloadedArchive); } catch { }
@@ -4217,13 +4461,14 @@ public sealed partial class GameLibraryPage
 
     private async Task InstallArchiveWithProgressAsync(GameLibraryEntry game, string archivePath, ModImportMetadata? meta, Guid? replaceModId)
     {
-        if (_modBusy) return;
-        _modBusy = true;
+        var opSeq = BeginModOp(game.Id);
+        if (opSeq == 0) return;
         try
         {
             ShowModBanner($"正在解压并安装 {Path.GetFileName(archivePath)}…", indeterminate: true);
             var (ok, _, msg) = await Task.Run(() =>
                 GameLibraryModService.InstallFromArchive(game, archivePath, meta, enableImmediately: true, replaceModId: replaceModId));
+            if (!IsCurrentModOp(opSeq, game.Id)) return;
             if (SettingsService.Current.UiSoundEnabled)
                 UiSound.Play(ok ? UiSoundKind.Confirm : UiSoundKind.Error);
             SetStatus(msg);
@@ -4235,15 +4480,15 @@ public sealed partial class GameLibraryPage
         }
         finally
         {
-            _modBusy = false;
-            HideModBanner();
+            EndModOp(opSeq, game.Id);
         }
     }
 
     private async Task OpenModImportChooserAsync(GameLibraryEntry game)
     {
-        if (_modBusy) return;
-        var recentDownloads = GameLibraryModService.ScanSystemDownloads();
+        if (_modBusy || _game?.Id != game.Id) return;
+        var recentDownloads = await Task.Run(() => GameLibraryModService.ScanSystemDownloads());
+        if (_modBusy || _game?.Id != game.Id) return;
         var stack = new StackPanel { Spacing = 8 };
         ContentDialog? dialog = null;
         Func<Task>? nextAction = null;
@@ -4257,7 +4502,7 @@ public sealed partial class GameLibraryPage
                 nextAction = async () =>
                 {
                     var picked = await Picker(".zip", ".7z", ".rar", ".pak", ".esp", ".esm", ".dll").PickSingleFileAsync();
-                    if (picked is not null)
+                    if (picked is not null && _game?.Id == game.Id)
                         await InstallArchiveWithProgressAsync(game, picked.Path, meta: null, replaceModId: null);
                 };
                 dialog?.Hide();
@@ -4274,11 +4519,13 @@ public sealed partial class GameLibraryPage
                 {
                     var folder = await CreateFolderPicker().PickSingleFolderAsync();
                     if (folder is null) return;
-                    _modBusy = true;
+                    var opSeq = BeginModOp(game.Id);
+                    if (opSeq == 0) return;
                     try
                     {
                         ShowModBanner($"正在导入文件夹 {folder.Name}…", indeterminate: true);
                         var (ok, _, msg) = await Task.Run(() => GameLibraryModService.InstallFromFolder(game, folder.Path));
+                        if (!IsCurrentModOp(opSeq, game.Id)) return;
                         if (SettingsService.Current.UiSoundEnabled)
                             UiSound.Play(ok ? UiSoundKind.Confirm : UiSoundKind.Error);
                         SetStatus(msg);
@@ -4286,8 +4533,7 @@ public sealed partial class GameLibraryPage
                     }
                     finally
                     {
-                        _modBusy = false;
-                        HideModBanner();
+                        EndModOp(opSeq, game.Id);
                     }
                 };
                 dialog?.Hide();
@@ -4319,7 +4565,7 @@ public sealed partial class GameLibraryPage
             CloseButtonText = "关闭"
         };
         await ShowDialogAsync(dialog);
-        if (nextAction is not null) await nextAction();
+        if (nextAction is not null && _game?.Id == game.Id) await nextAction();
     }
 
     private async Task OpenInstalledModManageDialogAsync(
@@ -4368,10 +4614,18 @@ public sealed partial class GameLibraryPage
                 var nextSub = subPathBox.Text.Trim();
                 nextAction = async () =>
                 {
-                    var (ok, msg) = await Task.Run(() => GameLibraryModService.UpdateModTargetSubPath(game, mod.Id, nextSub));
-                    if (SettingsService.Current.UiSoundEnabled) UiSound.Play(ok ? UiSoundKind.Confirm : UiSoundKind.Error);
-                    SetStatus(msg);
-                    RebuildModSectionOnly(focusContent: false);
+                    var opSeq = BeginModOp(game.Id);
+                    if (opSeq == 0) return;
+                    try
+                    {
+                        ShowModBanner($"正在更新「{mod.Name}」部署子路径…", indeterminate: true);
+                        var (ok, msg) = await Task.Run(() => GameLibraryModService.UpdateModTargetSubPath(game, mod.Id, nextSub));
+                        if (!IsCurrentModOp(opSeq, game.Id)) return;
+                        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(ok ? UiSoundKind.Confirm : UiSoundKind.Error);
+                        SetStatus(msg);
+                        RebuildModSectionOnly(focusContent: false, preserveScroll: true);
+                    }
+                    finally { EndModOp(opSeq, game.Id); }
                 };
                 dialog?.Hide();
                 return Task.CompletedTask;
@@ -4387,9 +4641,17 @@ public sealed partial class GameLibraryPage
             {
                 nextAction = async () =>
                 {
-                    var (_, msg) = await Task.Run(() => GameLibraryModService.MoveModOrder(game, mod.Id, -1));
-                    SetStatus(msg);
-                    RebuildModSectionOnly(focusContent: false);
+                    var opSeq = BeginModOp(game.Id);
+                    if (opSeq == 0) return;
+                    try
+                    {
+                        ShowModBanner($"正在调整「{mod.Name}」加载顺序…", indeterminate: true);
+                        var (_, msg) = await Task.Run(() => GameLibraryModService.MoveModOrder(game, mod.Id, -1));
+                        if (!IsCurrentModOp(opSeq, game.Id)) return;
+                        SetStatus(msg);
+                        RebuildModSectionOnly(focusContent: false, preserveScroll: true);
+                    }
+                    finally { EndModOp(opSeq, game.Id); }
                 };
                 dialog?.Hide();
                 return Task.CompletedTask;
@@ -4401,9 +4663,17 @@ public sealed partial class GameLibraryPage
             {
                 nextAction = async () =>
                 {
-                    var (_, msg) = await Task.Run(() => GameLibraryModService.MoveModOrder(game, mod.Id, +1));
-                    SetStatus(msg);
-                    RebuildModSectionOnly(focusContent: false);
+                    var opSeq = BeginModOp(game.Id);
+                    if (opSeq == 0) return;
+                    try
+                    {
+                        ShowModBanner($"正在调整「{mod.Name}」加载顺序…", indeterminate: true);
+                        var (_, msg) = await Task.Run(() => GameLibraryModService.MoveModOrder(game, mod.Id, +1));
+                        if (!IsCurrentModOp(opSeq, game.Id)) return;
+                        SetStatus(msg);
+                        RebuildModSectionOnly(focusContent: false, preserveScroll: true);
+                    }
+                    finally { EndModOp(opSeq, game.Id); }
                 };
                 dialog?.Hide();
                 return Task.CompletedTask;
@@ -4478,11 +4748,12 @@ public sealed partial class GameLibraryPage
             CloseButtonText = "关闭"
         };
         await ShowDialogAsync(dialog);
-        if (nextAction is not null) await nextAction();
+        if (nextAction is not null && _game?.Id == game.Id) await nextAction();
     }
 
     private async Task ConfirmUninstallModAsync(GameLibraryEntry game, InstalledModRecord mod)
     {
+        if (_modBusy || _game?.Id != game.Id) return;
         var confirm = new ContentDialog
         {
             Title = CreateDialogHeader("卸载 MOD", mod.Name, "\uE74D"),
@@ -4499,46 +4770,47 @@ public sealed partial class GameLibraryPage
         };
         if (await ShowDialogAsync(confirm) != ContentDialogResult.Primary) return;
 
-        _modBusy = true;
+        var opSeq = BeginModOp(game.Id);
+        if (opSeq == 0) return;
         try
         {
             ShowModBanner($"正在卸载「{mod.Name}」…", indeterminate: true);
             var (ok, msg) = await Task.Run(() => GameLibraryModService.UninstallMod(game, mod.Id));
+            if (!IsCurrentModOp(opSeq, game.Id)) return;
             if (SettingsService.Current.UiSoundEnabled)
                 UiSound.Play(ok ? UiSoundKind.Confirm : UiSoundKind.Error);
             SetStatus(msg);
-            RebuildModSectionOnly(focusContent: true);
+            RebuildModSectionOnly(focusContent: true, preserveScroll: true);
         }
         finally
         {
-            _modBusy = false;
-            HideModBanner();
+            EndModOp(opSeq, game.Id);
         }
     }
 
     private async Task ToggleAllModsAsync(GameLibraryEntry game, bool enable)
     {
-        if (_modBusy) return;
-        _modBusy = true;
+        var opSeq = BeginModOp(game.Id);
+        if (opSeq == 0) return;
         try
         {
             ShowModBanner(enable ? "正在启用全部 MOD…" : "正在禁用全部 MOD 并还原原文件…", indeterminate: true);
             var (ok, msg) = await Task.Run(() => GameLibraryModService.SetAllModsEnabled(game, enable));
+            if (!IsCurrentModOp(opSeq, game.Id)) return;
             if (SettingsService.Current.UiSoundEnabled)
                 UiSound.Play(ok ? UiSoundKind.Confirm : UiSoundKind.Error);
             SetStatus(msg);
-            RebuildModSectionOnly(focusContent: false);
+            RebuildModSectionOnly(focusContent: false, preserveScroll: true);
         }
         finally
         {
-            _modBusy = false;
-            HideModBanner();
+            EndModOp(opSeq, game.Id);
         }
     }
 
     private async Task CheckModUpdatesAsync(GameLibraryEntry game)
     {
-        if (_modBusy) return;
+        if (_modBusy || _game?.Id != game.Id) return;
         var config = GameLibraryModService.LoadConfig(game.Id);
         var nexusGroups = config.Mods
             .Where(m => m.NexusModId is > 0 && m.NexusGameId is > 0)
@@ -4551,7 +4823,8 @@ public sealed partial class GameLibraryPage
             return;
         }
 
-        _modBusy = true;
+        var opSeq = BeginModOp(game.Id);
+        if (opSeq == 0) return;
         var ct = ResetModCts();
         try
         {
@@ -4561,6 +4834,7 @@ public sealed partial class GameLibraryPage
             {
                 var ids = grp.Select(m => m.NexusModId!.Value).Distinct().ToList();
                 var latestMap = await NexusModsClient.CheckLatestVersionsAsync(grp.Key, ids, ct);
+                if (!IsCurrentModOp(opSeq, game.Id) || ct.IsCancellationRequested) return;
                 foreach (var mod in grp)
                 {
                     if (latestMap.TryGetValue(mod.NexusModId!.Value, out var latestVer))
@@ -4570,21 +4844,24 @@ public sealed partial class GameLibraryPage
                     }
                 }
             }
-            GameLibraryModService.SaveConfig(game.Id, config);
+            await Task.Run(() => GameLibraryModService.SaveConfig(game.Id, config), ct);
+            if (!IsCurrentModOp(opSeq, game.Id) || ct.IsCancellationRequested) return;
             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
             SetStatus(updatedCount > 0 ? $"检查完成：发现 {updatedCount} 个 MOD 有新版本！" : "检查完成：所有 Nexus MOD 均为最新版本。");
-            RebuildModSectionOnly(focusContent: false);
+            RebuildModSectionOnly(focusContent: false, preserveScroll: true);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
-            SetStatus("检查更新失败：" + ex.Message);
+            if (IsCurrentModOp(opSeq, game.Id))
+            {
+                if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
+                SetStatus("检查更新失败：" + ex.Message);
+            }
         }
         finally
         {
-            _modBusy = false;
-            HideModBanner();
+            EndModOp(opSeq, game.Id);
         }
     }
 
@@ -4603,14 +4880,18 @@ public sealed partial class GameLibraryPage
 
         ContentDialog? dialog = null;
         NexusGameInfo? pickedGame = null;
+        var searchSeq = 0;
+        var dialogClosed = false;
 
         async Task DoSearchAsync(string keyword)
         {
+            var seq = ++searchSeq;
             statusText.Text = "正在搜索 Nexus Mods 游戏目录…";
             resultsPanel.Children.Clear();
             try
             {
                 var games = await NexusModsClient.SearchGamesAsync(keyword, 15);
+                if (dialogClosed || seq != searchSeq) return;
                 if (games.Count == 0)
                 {
                     statusText.Text = "未找到匹配游戏，请尝试更换英文关键词或清空查看热门游戏。";
@@ -4633,7 +4914,8 @@ public sealed partial class GameLibraryPage
             }
             catch (Exception ex)
             {
-                statusText.Text = "搜索失败：" + ex.Message;
+                if (!dialogClosed && seq == searchSeq)
+                    statusText.Text = "搜索失败：" + ex.Message;
             }
         }
 
@@ -4668,14 +4950,16 @@ public sealed partial class GameLibraryPage
 
         _ = DoSearchAsync(initialQuery);
         await ShowDialogAsync(dialog);
+        dialogClosed = true;
 
-        if (pickedGame is not null)
+        if (pickedGame is not null && _game?.Id == game.Id)
         {
             var config = GameLibraryModService.LoadConfig(game.Id);
             config.NexusGameDomain = pickedGame.DomainName;
             config.NexusGameId = pickedGame.Id;
             config.NexusGameName = pickedGame.Name;
-            GameLibraryModService.SaveConfig(game.Id, config);
+            await Task.Run(() => GameLibraryModService.SaveConfig(game.Id, config));
+            if (_game?.Id != game.Id) return;
             _currentModConfig = config;
             _modBrowseLoadedForDomain = null;
             _modSearchQuery = "";

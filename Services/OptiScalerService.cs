@@ -2741,7 +2741,13 @@ public static class OptiScalerService
     /// <summary>按进程名判断是否仍有存活进程</summary>
     internal static bool IsProcessAlive(string exeName)
     {
-        try { return Process.GetProcessesByName(exeName).Length > 0; }
+        if (string.IsNullOrWhiteSpace(exeName)) return false;
+        try
+        {
+            var procs = Process.GetProcessesByName(exeName);
+            try { return procs.Length > 0; }
+            finally { foreach (var p in procs) p.Dispose(); }
+        }
         catch { return false; }
     }
 

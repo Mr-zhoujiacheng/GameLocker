@@ -114,13 +114,27 @@ internal static class GameLibraryModService
     private static readonly object StoreLock = new();
 
     private static string _dataRootOverride = "";
+    private static Dictionary<string, GameModConfig>? _cachedAll;
+    private static string? _cachedStorePath;
+    private static DateTime _cachedStoreWriteUtc;
+    private static long _cachedStoreLength = -1;
 
     internal static string DataRoot
     {
         get => !string.IsNullOrWhiteSpace(_dataRootOverride)
             ? _dataRootOverride
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GameLocker");
-        set => _dataRootOverride = value ?? "";
+        set
+        {
+            lock (StoreLock)
+            {
+                _dataRootOverride = value ?? "";
+                _cachedAll = null;
+                _cachedStorePath = null;
+                _cachedStoreWriteUtc = default;
+                _cachedStoreLength = -1;
+            }
+        }
     }
 
     private static string StorePath => Path.Combine(DataRoot, "game-library-mods.json");
@@ -151,17 +165,68 @@ internal static class GameLibraryModService
 
     // ---- 持久化 ----
 
+    private static InstalledModRecord CloneRecord(InstalledModRecord src) => new()
+    {
+        Id = src.Id,
+        Name = src.Name,
+        Author = src.Author,
+        Version = src.Version,
+        LatestVersion = src.LatestVersion,
+        Category = src.Category,
+        Summary = src.Summary,
+        NexusGameDomain = src.NexusGameDomain,
+        NexusGameId = src.NexusGameId,
+        NexusModId = src.NexusModId,
+        NexusFileId = src.NexusFileId,
+        NexusFileName = src.NexusFileName,
+        ThumbnailUrl = src.ThumbnailUrl,
+        PageUrl = src.PageUrl,
+        SourceArchiveName = src.SourceArchiveName,
+        StagingFolderName = src.StagingFolderName,
+        TargetSubPath = src.TargetSubPath,
+        Enabled = src.Enabled,
+        FileCount = src.FileCount,
+        SizeBytes = src.SizeBytes,
+        DeployedRelativePaths = src.DeployedRelativePaths is { Count: > 0 } ? new List<string>(src.DeployedRelativePaths) : [],
+        InstalledAt = src.InstalledAt,
+        UpdatedAt = src.UpdatedAt
+    };
+
+    private static GameModConfig CloneConfig(GameModConfig src) => new()
+    {
+        NexusGameDomain = src.NexusGameDomain,
+        NexusGameId = src.NexusGameId,
+        NexusGameName = src.NexusGameName,
+        CustomDeployDirectory = src.CustomDeployDirectory,
+        IncludeAdultMods = src.IncludeAdultMods,
+        Mods = src.Mods is { Count: > 0 } ? src.Mods.Select(CloneRecord).ToList() : []
+    };
+
+    private static bool TryGetStoreStamp(string path, out DateTime writeUtc, out long length)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (info.Exists)
+            {
+                writeUtc = info.LastWriteTimeUtc;
+                length = info.Length;
+                return true;
+            }
+        }
+        catch { }
+        writeUtc = default;
+        length = -1;
+        return false;
+    }
+
     internal static GameModConfig LoadConfig(Guid gameId)
     {
         lock (StoreLock)
         {
             var map = ReadAllLocked();
             if (map.TryGetValue(gameId.ToString("N"), out var cfg) && cfg is not null)
-            {
-                cfg.Mods ??= [];
-                foreach (var m in cfg.Mods) m.DeployedRelativePaths ??= [];
-                return cfg;
-            }
+                return CloneConfig(cfg);
             return new GameModConfig();
         }
     }
@@ -171,34 +236,81 @@ internal static class GameLibraryModService
         lock (StoreLock)
         {
             var map = ReadAllLocked();
-            map[gameId.ToString("N")] = config;
+            map[gameId.ToString("N")] = CloneConfig(config);
             WriteAllLocked(map);
         }
     }
 
     private static Dictionary<string, GameModConfig> ReadAllLocked()
     {
+        var path = StorePath;
+        var hasFile = TryGetStoreStamp(path, out var writeUtc, out var length);
+        if (_cachedAll is not null
+            && string.Equals(_cachedStorePath, path, StringComparison.OrdinalIgnoreCase)
+            && ((!hasFile && _cachedStoreLength == -1)
+                || (hasFile && writeUtc == _cachedStoreWriteUtc && length == _cachedStoreLength)))
+        {
+            return _cachedAll;
+        }
+
+        Dictionary<string, GameModConfig> loaded;
         try
         {
-            if (!File.Exists(StorePath)) return new(StringComparer.OrdinalIgnoreCase);
-            var json = File.ReadAllText(StorePath);
-            return JsonSerializer.Deserialize<Dictionary<string, GameModConfig>>(json)
-                ?? new(StringComparer.OrdinalIgnoreCase);
+            if (!hasFile)
+            {
+                loaded = new(StringComparer.OrdinalIgnoreCase);
+            }
+            else
+            {
+                var json = File.ReadAllText(path);
+                var raw = JsonSerializer.Deserialize<Dictionary<string, GameModConfig>>(json);
+                loaded = new(StringComparer.OrdinalIgnoreCase);
+                if (raw is not null)
+                {
+                    foreach (var (k, v) in raw)
+                    {
+                        if (v is null) continue;
+                        v.Mods ??= [];
+                        foreach (var m in v.Mods) m.DeployedRelativePaths ??= [];
+                        loaded[k] = v;
+                    }
+                }
+            }
         }
         catch
         {
-            return new(StringComparer.OrdinalIgnoreCase);
+            loaded = new(StringComparer.OrdinalIgnoreCase);
         }
+
+        _cachedAll = loaded;
+        _cachedStorePath = path;
+        _cachedStoreWriteUtc = writeUtc;
+        _cachedStoreLength = length;
+        return loaded;
     }
 
     private static void WriteAllLocked(Dictionary<string, GameModConfig> map)
     {
-        var dir = Path.GetDirectoryName(StorePath);
+        var path = StorePath;
+        var dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
         var json = JsonSerializer.Serialize(map, JsonOptions);
-        var tmp = StorePath + ".tmp";
+        var tmp = path + ".tmp";
         File.WriteAllText(tmp, json);
-        File.Move(tmp, StorePath, overwrite: true);
+        File.Move(tmp, path, overwrite: true);
+
+        _cachedAll = map;
+        _cachedStorePath = path;
+        if (TryGetStoreStamp(path, out var writeUtc, out var length))
+        {
+            _cachedStoreWriteUtc = writeUtc;
+            _cachedStoreLength = length;
+        }
+        else
+        {
+            _cachedStoreWriteUtc = default;
+            _cachedStoreLength = -1;
+        }
     }
 
     // ---- 游戏目录与默认部署目录识别 ----

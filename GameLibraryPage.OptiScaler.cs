@@ -22,6 +22,14 @@ public sealed partial class GameLibraryPage
     private CancellationTokenSource? _optiSliderDebounceCts;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _optiMonitorTimer;
     private GameOptiState? _currentOptiState;
+    private Guid? _optiStateGameId;
+    private int _optiOpSeq;
+    private bool _optiPollInFlight;
+    private int _optiPollSeq;
+    private int _optiSyncUpscalerCount;
+    private int _optiUpscalerCommitSeq;
+    private readonly SemaphoreSlim _optiWriteGate = new(1, 1);
+    private int _optiWriteSeq;
 
     private Button? _optiPrimaryButton;
     private FontIcon? _optiPrimaryGlyph;
@@ -47,11 +55,100 @@ public sealed partial class GameLibraryPage
     private Border? _optiLiveApplyBadgeBorder;
     private TextBlock? _optiLiveSyncTipText;
     private Action<bool>? _setOptiRestartVisible;
+    private Action<bool>? _syncOptiOverlayToggle;
+
+    private sealed record OptiStatusBrushes(
+        SolidColorBrush GreenFg,
+        SolidColorBrush GreenBg,
+        SolidColorBrush GreenBorder,
+        SolidColorBrush AmberFg,
+        SolidColorBrush AmberBg,
+        SolidColorBrush AmberBorder);
+
+    private OptiStatusBrushes? _optiLightStatusBrushes;
+    private OptiStatusBrushes? _optiDarkStatusBrushes;
 
     // 联动引用：开启帧生成时自动把 auto/nofg 切换为通用可用管道并同步下拉框
     private ComboBox? _optiFgInputCombo;
     private ComboBox? _optiFgOutputCombo;
     private bool _optiSuppressComboEvents;
+
+    private OptiStatusBrushes GetOptiStatusBrushes(bool light)
+    {
+        if (light && _optiLightStatusBrushes is not null) return _optiLightStatusBrushes;
+        if (!light && _optiDarkStatusBrushes is not null) return _optiDarkStatusBrushes;
+        var green = Color.FromArgb(0xFF, 0x10, 0xB9, 0x81);
+        var amber = Color.FromArgb(0xFF, 0xF5, 0x9E, 0x0B);
+        var brushes = new OptiStatusBrushes(
+            GreenFg: new SolidColorBrush(light ? Color.FromArgb(0xFF, 0x04, 0x78, 0x57) : Color.FromArgb(0xFF, 0x34, 0xD3, 0x99)),
+            GreenBg: new SolidColorBrush(Color.FromArgb(light ? (byte)0x20 : (byte)0x2B, green.R, green.G, green.B)),
+            GreenBorder: new SolidColorBrush(Color.FromArgb(0x99, green.R, green.G, green.B)),
+            AmberFg: new SolidColorBrush(light ? Color.FromArgb(0xFF, 0xB4, 0x53, 0x09) : Color.FromArgb(0xFF, 0xFB, 0xBF, 0x24)),
+            AmberBg: new SolidColorBrush(Color.FromArgb(light ? (byte)0x22 : (byte)0x2E, amber.R, amber.G, amber.B)),
+            AmberBorder: new SolidColorBrush(Color.FromArgb(0xAA, amber.R, amber.G, amber.B)));
+        if (light) _optiLightStatusBrushes = brushes;
+        else _optiDarkStatusBrushes = brushes;
+        return brushes;
+    }
+
+    private void InvalidateOptiNavRows()
+    {
+        var optiIndex = FindDetailSectionIndex(GameLibraryCardIds.OptiScaler);
+        if (optiIndex >= 0 && optiIndex < _detailSections.Length)
+            _detailSections[optiIndex].CachedNavRows = null;
+    }
+
+    private static DateTime ReadOptiIniWriteTimeUtc(GameOptiState? state)
+    {
+        if (state is not { IniExists: true, IniPath.Length: > 0 }) return DateTime.MinValue;
+        try { return File.Exists(state.IniPath) ? File.GetLastWriteTimeUtc(state.IniPath) : DateTime.MinValue; }
+        catch { return DateTime.MinValue; }
+    }
+
+    private static async Task<(GameOptiState State, DateTime IniWriteUtc)> LoadOptiStateWithTimestampAsync(GameLibraryEntry game)
+    {
+        var state = await GameLibraryOptiService.LoadStateAsync(game).ConfigureAwait(false);
+        var iniWriteUtc = ReadOptiIniWriteTimeUtc(state);
+        return (state, iniWriteUtc);
+    }
+
+    private void SetCurrentOptiState(GameOptiState? state, Guid gameId, DateTime? iniWriteUtc = null)
+    {
+        _currentOptiState = state;
+        _optiStateGameId = state is null ? null : gameId;
+        if (iniWriteUtc.HasValue)
+        {
+            _optiLastIniWriteUtc = iniWriteUtc.Value;
+        }
+        else if (state is { IniExists: true, IniPath.Length: > 0 } captured)
+        {
+            _ = Task.Run(() => ReadOptiIniWriteTimeUtc(captured)).ContinueWith(t =>
+            {
+                if (!t.IsCompletedSuccessfully) return;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_game?.Id == gameId && ReferenceEquals(_currentOptiState, captured))
+                        _optiLastIniWriteUtc = t.Result;
+                });
+            });
+        }
+        else
+        {
+            _optiLastIniWriteUtc = DateTime.MinValue;
+        }
+    }
+
+    private static GameLibraryOptiConfig CloneOptiConfig(GameLibraryOptiConfig src) => new()
+    {
+        TargetExePath = src.TargetExePath,
+        Channel = src.Channel,
+        VersionTag = src.VersionTag,
+        LocalPackage = src.LocalPackage,
+        DllName = src.DllName,
+        Fsr4Files = src.Fsr4Files,
+        Fsr4VersionTag = src.Fsr4VersionTag,
+        Menu = src.Menu.Clone()
+    };
 
     private void ResetOptiViewState()
     {
@@ -62,6 +159,10 @@ public sealed partial class GameLibraryPage
         _optiBusy = false;
         _optiPendingRestart = false;
         _currentOptiState = null;
+        _optiStateGameId = null;
+        _optiLastIniWriteUtc = DateTime.MinValue;
+        _optiSyncUpscalerCount = 0;
+        _optiUpscalerCommitSeq++;
         _optiPrimaryButton = null;
         _optiPrimaryGlyph = null;
         _optiPrimaryTitle = null;
@@ -84,6 +185,7 @@ public sealed partial class GameLibraryPage
         _optiLiveApplyBadgeBorder = null;
         _optiLiveSyncTipText = null;
         _setOptiRestartVisible = null;
+        _syncOptiOverlayToggle = null;
         _optiFgInputCombo = null;
         _optiFgOutputCombo = null;
     }
@@ -94,19 +196,32 @@ public sealed partial class GameLibraryPage
     {
         if (_game is not { } game || _optiSettingsOpen || _optiBusy) return;
         var state = _currentOptiState;
-        if (state is null || !state.IsInjected) return;
-        if (state.IsGameRunning && state.SupportsLiveUpscaler) SyncOptiUpscaler(state);
+        if (state is null || _optiStateGameId != game.Id || !state.IsInjected) return;
+        if (_optiMonitorTimer is null && !string.IsNullOrWhiteSpace(state.ExeName))
+            StartOptiMonitor(game);
+        else if (_optiMonitorTimer is not null && !_optiMonitorTimer.IsRunning)
+            _optiMonitorTimer.Start();
+
+        if (state.IsGameRunning && state.SupportsLiveUpscaler)
+            _ = SyncOptiUpscalerAsync(state);
+
+        var opSeq = _optiOpSeq;
+        var lastIniWriteUtc = _optiLastIniWriteUtc;
+        var exeName = state.ExeName;
+        var iniPath = state.IniPath;
+        var wasRunning = state.IsGameRunning;
         _ = Task.Run(async () =>
         {
-            var running = !string.IsNullOrWhiteSpace(state.ExeName) && OptiScalerService.IsProcessAlive(state.ExeName);
-            var iniWrite = File.Exists(state.IniPath) ? File.GetLastWriteTimeUtc(state.IniPath) : DateTime.MinValue;
-            if (running == state.IsGameRunning && iniWrite == _optiLastIniWriteUtc) return;
-            var fresh = await GameLibraryOptiService.LoadStateAsync(game);
+            var running = !string.IsNullOrWhiteSpace(exeName) && OptiScalerService.IsProcessAlive(exeName);
+            DateTime iniWrite;
+            try { iniWrite = File.Exists(iniPath) ? File.GetLastWriteTimeUtc(iniPath) : DateTime.MinValue; }
+            catch { iniWrite = DateTime.MinValue; }
+            if (running == wasRunning && iniWrite == lastIniWriteUtc) return;
+            var (fresh, freshIniWriteUtc) = await LoadOptiStateWithTimestampAsync(game).ConfigureAwait(false);
             DispatcherQueue.TryEnqueue(() =>
             {
-                if (_game?.Id != game.Id || _optiSettingsOpen || _optiBusy) return;
-                _optiLastIniWriteUtc = iniWrite;
-                _currentOptiState = fresh;
+                if (_game?.Id != game.Id || _optiSettingsOpen || _optiBusy || _optiOpSeq != opSeq) return;
+                SetCurrentOptiState(fresh, game.Id, freshIniWriteUtc);
                 RebuildOptiSectionOnly(focusContent: CurrentDetailCardId == GameLibraryCardIds.OptiScaler && !_detailCursorOnNavBar);
             });
         });
@@ -114,6 +229,7 @@ public sealed partial class GameLibraryPage
 
     private void CancelOptiOperations()
     {
+        _optiOpSeq++;
         var prev = Interlocked.Exchange(ref _optiCts, null);
         if (prev is null) return;
         try { prev.Cancel(); }
@@ -132,6 +248,8 @@ public sealed partial class GameLibraryPage
 
     private void StopOptiMonitor()
     {
+        _optiPollSeq++;
+        _optiPollInFlight = false;
         _optiMonitorTimer?.Stop();
         _optiMonitorTimer = null;
     }
@@ -151,22 +269,43 @@ public sealed partial class GameLibraryPage
                 StopOptiMonitor();
                 return;
             }
-            var running = await Task.Run(() => OptiScalerService.IsProcessAlive(exeName));
-            if (_game?.Id != game.Id || _currentOptiState != state || _optiMonitorTimer != timer) return;
-            if (running && state.IsGameRunning && state.SupportsLiveUpscaler && CurrentDetailCardId == GameLibraryCardIds.OptiScaler && !_optiSettingsOpen)
-                SyncOptiUpscaler(state);
-            if (running != _currentOptiState.IsGameRunning)
+            if (CurrentDetailCardId != GameLibraryCardIds.OptiScaler)
             {
-                if (!running) _optiPendingRestart = false;
-                var fresh = await GameLibraryOptiService.LoadStateAsync(game);
-                if (_game?.Id != game.Id || _currentOptiState != state || _optiMonitorTimer != timer) return;
-                _currentOptiState = fresh;
-                if (_game?.Id == game.Id && !_optiSettingsOpen && CurrentDetailCardId == GameLibraryCardIds.OptiScaler)
-                    RebuildOptiSectionOnly(focusContent: false);
+                timer.Stop();
+                return;
+            }
+            if (_optiBusy || _optiPollInFlight) return;
+            var pollSeq = ++_optiPollSeq;
+            _optiPollInFlight = true;
+            try
+            {
+                var running = await Task.Run(() => OptiScalerService.IsProcessAlive(exeName));
+                if (_game?.Id != game.Id || _currentOptiState != state || _optiMonitorTimer != timer || _optiBusy || pollSeq != _optiPollSeq)
+                    return;
+                if (running && state.IsGameRunning && state.SupportsLiveUpscaler && CurrentDetailCardId == GameLibraryCardIds.OptiScaler && !_optiSettingsOpen)
+                    await SyncOptiUpscalerAsync(state);
+                if (_game?.Id != game.Id || _currentOptiState != state || _optiMonitorTimer != timer || _optiBusy || pollSeq != _optiPollSeq)
+                    return;
+                if (running != _currentOptiState.IsGameRunning)
+                {
+                    if (!running) _optiPendingRestart = false;
+                    var (fresh, freshIniUtc) = await LoadOptiStateWithTimestampAsync(game);
+                    if (_game?.Id != game.Id || _currentOptiState != state || _optiMonitorTimer != timer || _optiBusy || pollSeq != _optiPollSeq)
+                        return;
+                    SetCurrentOptiState(fresh, game.Id, freshIniUtc);
+                    if (!_optiSettingsOpen && CurrentDetailCardId == GameLibraryCardIds.OptiScaler)
+                        RebuildOptiSectionOnly(focusContent: false);
+                }
+            }
+            finally
+            {
+                if (pollSeq == _optiPollSeq)
+                    _optiPollInFlight = false;
             }
         };
         _optiMonitorTimer = timer;
-        timer.Start();
+        if (CurrentDetailCardId == GameLibraryCardIds.OptiScaler)
+            timer.Start();
     }
 
     private void OpenOptiSettings()
@@ -249,12 +388,13 @@ public sealed partial class GameLibraryPage
 
     private Control BuildOptiCard(StackPanel card, GameLibraryEntry game)
     {
+        _syncOptiOverlayToggle = null;
         var state = _currentOptiState;
-        if (state is null || !string.Equals(_game?.Id.ToString(), game.Id.ToString(), StringComparison.Ordinal))
+        if (state is null || _optiStateGameId != game.Id)
         {
             var cfg = GameLibraryOptiService.LoadConfig(game.Id);
             state = new GameOptiState { Config = cfg, Menu = cfg.Menu.Clone() };
-            _currentOptiState = state;
+            SetCurrentOptiState(state, game.Id, DateTime.MinValue);
             _ = RefreshOptiStateAsync(game, rebuildOnComplete: true);
         }
 
@@ -656,7 +796,8 @@ public sealed partial class GameLibraryPage
         {
             stack.Children.Add(BuildOptiCompactLiveButton("启用卡片实时超分", "\uE945", async () =>
             {
-                if (_optiBusy || _currentOptiState != state) return;
+                if (_optiBusy || _game?.Id != game.Id || _currentOptiState != state) return;
+                var opSeq = ++_optiOpSeq;
                 _optiBusy = true;
                 try
                 {
@@ -666,13 +807,18 @@ public sealed partial class GameLibraryPage
                             throw new InvalidOperationException("请在游戏退出后再启用");
                         OptiLiveUpscaler.UpgradeProxy(proxy);
                     });
-                    if (_game?.Id == game.Id) await RefreshOptiStateAsync(game, rebuildOnComplete: true);
+                    if (_game?.Id == game.Id && _optiOpSeq == opSeq)
+                        await RefreshOptiStateAsync(game, rebuildOnComplete: true);
                 }
                 catch (Exception ex)
                 {
-                    if (_game?.Id == game.Id) ShowOptiStatus("启用失败：" + ex.Message, null, autoHideMs: 4500);
+                    if (_game?.Id == game.Id && _optiOpSeq == opSeq)
+                        ShowOptiStatus("启用失败：" + ex.Message, null, autoHideMs: 4500);
                 }
-                finally { _optiBusy = false; }
+                finally
+                {
+                    if (_optiOpSeq == opSeq) _optiBusy = false;
+                }
             }));
         }
 
@@ -690,11 +836,7 @@ public sealed partial class GameLibraryPage
 
             if (state.SupportsLiveUpscaler)
             {
-                var syncBtn = BuildOptiCompactLiveButton("同步超分", "\uE895", () =>
-                {
-                    SyncOptiUpscaler(state, force: true);
-                    return Task.CompletedTask;
-                });
+                var syncBtn = BuildOptiCompactLiveButton("同步超分", "\uE895", () => SyncOptiUpscalerAsync(state, force: true));
                 AutomationProperties.SetName(syncBtn, "同步当前超分引擎与 FSR4 画质档");
                 AddAction(syncBtn);
             }
@@ -702,7 +844,8 @@ public sealed partial class GameLibraryPage
             var fpsToggleBtn = BuildOptiCompactLiveButton("切 FPS 浮层", "\uE7C4", async () =>
             {
                 var ok = await GameLibraryOptiService.SendLiveHotkeyToGameAsync(state.ExeName, state.Menu.FpsShortcutVk);
-                ShowOptiStatus(ok ? "已向游戏发送 FPS 浮层热键 (PgUp)" : "未找到游戏主窗口", null, autoHideMs: 2600);
+                if (_game?.Id == game.Id && !_optiSettingsOpen)
+                    ShowOptiStatus(ok ? "已向游戏发送 FPS 浮层热键 (PgUp)" : "未找到游戏主窗口", null, autoHideMs: 2600);
             });
             AutomationProperties.SetName(fpsToggleBtn, "实时切换游戏内 FPS 浮层");
             AddAction(fpsToggleBtn);
@@ -718,12 +861,24 @@ public sealed partial class GameLibraryPage
             _setOptiRestartVisible = visible =>
             {
                 if (visible == liveRow.Children.Contains(restartBtn)) return;
-                if (visible) AddAction(restartBtn);
+                if (visible)
+                {
+                    AddAction(restartBtn);
+                }
                 else
                 {
+                    var wasFocused = ReferenceEquals(_detailCursor, restartBtn);
                     liveRow.Children.Remove(restartBtn);
                     liveRow.ColumnDefinitions.RemoveAt(liveRow.ColumnDefinitions.Count - 1);
+                    if (wasFocused && CurrentDetailCardId == GameLibraryCardIds.OptiScaler && !_detailCursorOnNavBar)
+                    {
+                        if (liveRow.Children.OfType<Button>().FirstOrDefault() is { } fallback)
+                            SetDetailCursor(fallback, scrollIntoView: false);
+                        else
+                            FocusDetailContent();
+                    }
                 }
+                InvalidateOptiNavRows();
             };
             _setOptiRestartVisible(_optiPendingRestart);
 
@@ -812,6 +967,7 @@ public sealed partial class GameLibraryPage
     {
         var menu = state.Menu;
         var light = LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+        var brushes = GetOptiStatusBrushes(light);
 
         if (_optiLiveUpscalerValue is not null)
         {
@@ -845,9 +1001,7 @@ public sealed partial class GameLibraryPage
                 _optiLiveFrameGenValue.Text = mult.Length > 0
                     ? $"已开启 · {fgIn}→{fgOut} · {mult}"
                     : $"已开启 · {fgIn}→{fgOut}";
-                _optiLiveFrameGenValue.Foreground = new SolidColorBrush(light
-                    ? Color.FromArgb(0xFF, 0x04, 0x78, 0x57)
-                    : Color.FromArgb(0xFF, 0x34, 0xD3, 0x99));
+                _optiLiveFrameGenValue.Foreground = brushes.GreenFg;
             }
         }
 
@@ -875,8 +1029,6 @@ public sealed partial class GameLibraryPage
                 && state.UpscalerResult is not (null or OptiSwitchResult.Applied);
             if (state.IsGameRunning && (_optiPendingRestart || hasLiveIssue))
             {
-                var amber = Color.FromArgb(0xFF, 0xF5, 0x9E, 0x0B);
-                var amberFg = light ? Color.FromArgb(0xFF, 0xB4, 0x53, 0x09) : Color.FromArgb(0xFF, 0xFB, 0xBF, 0x24);
                 _optiLiveApplyBadgeText.Text = state.SupportsLiveUpscaler
                     ? state.UpscalerResult switch
                     {
@@ -887,20 +1039,18 @@ public sealed partial class GameLibraryPage
                         _ => "需重启生效"
                     }
                     : "需重启生效";
-                _optiLiveApplyBadgeText.Foreground = new SolidColorBrush(amberFg);
-                _optiLiveApplyBadgeBorder.Background = new SolidColorBrush(Color.FromArgb(light ? (byte)0x22 : (byte)0x2E, amber.R, amber.G, amber.B));
-                _optiLiveApplyBadgeBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(0xAA, amber.R, amber.G, amber.B));
+                _optiLiveApplyBadgeText.Foreground = brushes.AmberFg;
+                _optiLiveApplyBadgeBorder.Background = brushes.AmberBg;
+                _optiLiveApplyBadgeBorder.BorderBrush = brushes.AmberBorder;
             }
             else
             {
-                var green = Color.FromArgb(0xFF, 0x10, 0xB9, 0x81);
-                var greenFg = light ? Color.FromArgb(0xFF, 0x04, 0x78, 0x57) : Color.FromArgb(0xFF, 0x34, 0xD3, 0x99);
                 _optiLiveApplyBadgeText.Text = !state.IsGameRunning ? "启动即生效"
                     : !state.SupportsLiveUpscaler ? "INI 已同步"
                     : state.CurrentUpscaler is { Engine.Length: > 0 } ? "超分已同步" : "等待超分";
-                _optiLiveApplyBadgeText.Foreground = new SolidColorBrush(greenFg);
-                _optiLiveApplyBadgeBorder.Background = new SolidColorBrush(Color.FromArgb(light ? (byte)0x20 : (byte)0x2B, green.R, green.G, green.B));
-                _optiLiveApplyBadgeBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(0x99, green.R, green.G, green.B));
+                _optiLiveApplyBadgeText.Foreground = brushes.GreenFg;
+                _optiLiveApplyBadgeBorder.Background = brushes.GreenBg;
+                _optiLiveApplyBadgeBorder.BorderBrush = brushes.GreenBorder;
             }
         }
 
@@ -1260,7 +1410,12 @@ public sealed partial class GameLibraryPage
 
             if (_optiFsr4MissingPanel is not null && _optiFsr4MissingTip is not null)
             {
-                _optiFsr4MissingPanel.Visibility = missing ? Visibility.Visible : Visibility.Collapsed;
+                var nextVis = missing ? Visibility.Visible : Visibility.Collapsed;
+                if (_optiFsr4MissingPanel.Visibility != nextVis)
+                {
+                    _optiFsr4MissingPanel.Visibility = nextVis;
+                    InvalidateOptiNavRows();
+                }
                 if (missing)
                 {
                     _optiFsr4MissingTip.Text = $"当前所选 FSR4 模型（{variantLabel}）尚未部署到游戏目录，部署后即可启用 FSR4。";
@@ -1361,6 +1516,7 @@ public sealed partial class GameLibraryPage
                         pipelineChanged = true;
                     }
                     menu.OverlayMenu = true;
+                    _syncOptiOverlayToggle?.Invoke(true);
                 }
 
                 CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: pipelineChanged);
@@ -1373,7 +1529,7 @@ public sealed partial class GameLibraryPage
                     }
                     else
                     {
-                        _ = SendLiveToggleAndNotifyAsync(state.ExeName, menu.FgShortcutVk,
+                        _ = SendLiveToggleAndNotifyAsync(game.Id, state.ExeName, menu.FgShortcutVk,
                             next ? "已向运行中的游戏发送开启帧生成热键 (End)" : "已向运行中的游戏发送关闭帧生成热键 (End)");
                     }
                 }
@@ -1594,7 +1750,7 @@ public sealed partial class GameLibraryPage
                 CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: false);
                 if (state.IsGameRunning)
                 {
-                    _ = SendLiveToggleAndNotifyAsync(state.ExeName, menu.FpsShortcutVk,
+                    _ = SendLiveToggleAndNotifyAsync(game.Id, state.ExeName, menu.FpsShortcutVk,
                         next ? "已同步 INI 并实时触发游戏内 FPS 浮层 (PgUp)" : "已同步 INI 并关闭游戏内 FPS 浮层 (PgUp)");
                 }
             }));
@@ -1684,7 +1840,8 @@ public sealed partial class GameLibraryPage
         var reloadBtn = SecondaryIconButton("同步读取 INI", "\uE72C", async () =>
         {
             await RefreshOptiStateAsync(game, rebuildOnComplete: true);
-            ShowOptiStatus("已从游戏目录重新同步 OptiScaler.ini 参数", progress: null, autoHideMs: 2400);
+            if (_game?.Id == game.Id && !_optiSettingsOpen)
+                ShowOptiStatus("已从游戏目录重新同步 OptiScaler.ini 参数", progress: null, autoHideMs: 2400);
         });
         AutomationProperties.SetName(reloadBtn, "刷新状态 重新读取 OptiScaler.ini");
         row.Children.Add(reloadBtn);
@@ -1743,12 +1900,13 @@ public sealed partial class GameLibraryPage
             {
                 var picker = Picker(".exe");
                 var file = await picker.PickSingleFileAsync();
-                if (file is null) return;
+                if (file is null || !_optiSettingsOpen || _game?.Id != game.Id) return;
                 cfg.TargetExePath = file.Path;
-                GameLibraryOptiService.SaveConfig(game.Id, cfg);
+                QueueOptiConfigSave(game.Id, cfg);
                 exePathLabel.Text = $"手动指定：{file.Path}";
                 await RefreshOptiStateAsync(game, rebuildOnComplete: false);
-                if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
+                if (_optiSettingsOpen && _game?.Id == game.Id && SettingsService.Current.UiSoundEnabled)
+                    UiSound.Play(UiSoundKind.Confirm);
             }
             catch { }
         });
@@ -1756,9 +1914,11 @@ public sealed partial class GameLibraryPage
 
         var resetExeBtn = SecondaryIconButton("自动识别", "\uE72C", async () =>
         {
+            if (!_optiSettingsOpen || _game?.Id != game.Id) return;
             cfg.TargetExePath = null;
-            GameLibraryOptiService.SaveConfig(game.Id, cfg);
+            QueueOptiConfigSave(game.Id, cfg);
             await RefreshOptiStateAsync(game, rebuildOnComplete: false);
+            if (!_optiSettingsOpen || _game?.Id != game.Id) return;
             exePathLabel.Text = !string.IsNullOrWhiteSpace(_currentOptiState?.ExePath)
                 ? $"自动识别：{_currentOptiState.ExePath}"
                 : "未自动识别到游戏主程序，请手动选择 .exe";
@@ -1812,7 +1972,7 @@ public sealed partial class GameLibraryPage
                 var locals = await Task.Run(() => OptiScalerService.GetLocalPackageOptions());
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (!_optiSettingsOpen || seq != versionLoadSeq) return;
+                    if (!_optiSettingsOpen || _game?.Id != game.Id || seq != versionLoadSeq) return;
                     suppressVersionSelection = true;
                     try
                     {
@@ -1836,7 +1996,7 @@ public sealed partial class GameLibraryPage
                         if (versionCombo.SelectedValue is string picked && !string.Equals(cfg.LocalPackage, picked, StringComparison.OrdinalIgnoreCase))
                         {
                             cfg.LocalPackage = picked;
-                            GameLibraryOptiService.SaveConfig(game.Id, cfg);
+                            QueueOptiConfigSave(game.Id, cfg);
                         }
                         localActionStatus.Text = $"已识别 {items.Count} 个本地 OptiScaler 包（切换版本时会自动干净还原旧版）";
                         localActionStatus.Visibility = Visibility.Visible;
@@ -1856,7 +2016,7 @@ public sealed partial class GameLibraryPage
                 var options = await OptiScalerService.GetVersionOptionsAsync(channel);
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (!_optiSettingsOpen || seq != versionLoadSeq) return;
+                    if (!_optiSettingsOpen || _game?.Id != game.Id || seq != versionLoadSeq) return;
                     suppressVersionSelection = true;
                     try
                     {
@@ -1885,10 +2045,11 @@ public sealed partial class GameLibraryPage
             try
             {
                 var file = await Picker(".zip", ".7z", ".rar").PickSingleFileAsync();
-                if (file is null) return;
+                if (file is null || !_optiSettingsOpen || _game?.Id != game.Id) return;
                 localActionStatus.Text = $"正在导入并校验 {file.Name}…";
                 localActionStatus.Visibility = Visibility.Visible;
                 var (ok, storedPath, msg) = await OptiScalerService.ImportLocalPackageAsync(file.Path);
+                if (!_optiSettingsOpen || _game?.Id != game.Id) return;
                 if (SettingsService.Current.UiSoundEnabled)
                     UiSound.Play(ok ? UiSoundKind.Confirm : UiSoundKind.Error);
                 localActionStatus.Text = msg;
@@ -1898,14 +2059,17 @@ public sealed partial class GameLibraryPage
                     cfg.Channel = "local";
                     cfg.LocalPackage = storedPath;
                     cfg.VersionTag = "";
-                    GameLibraryOptiService.SaveConfig(game.Id, cfg);
+                    QueueOptiConfigSave(game.Id, cfg);
                     await ReloadChannelVersionsAsync("local", storedPath);
                 }
             }
             catch (Exception ex)
             {
-                localActionStatus.Text = "导入失败：" + ex.Message;
-                localActionStatus.Visibility = Visibility.Visible;
+                if (_optiSettingsOpen && _game?.Id == game.Id)
+                {
+                    localActionStatus.Text = "导入失败：" + ex.Message;
+                    localActionStatus.Visibility = Visibility.Visible;
+                }
             }
         });
         localActionRow.Children.Add(importLocalBtn);
@@ -1927,7 +2091,7 @@ public sealed partial class GameLibraryPage
             cfg.Channel = ch;
             if (!string.Equals(ch, "local", StringComparison.OrdinalIgnoreCase))
                 cfg.VersionTag = "";
-            GameLibraryOptiService.SaveConfig(game.Id, cfg);
+            QueueOptiConfigSave(game.Id, cfg);
             _ = ReloadChannelVersionsAsync(ch, string.Equals(ch, "local", StringComparison.OrdinalIgnoreCase) ? (cfg.LocalPackage ?? "") : "");
         };
         versionCombo.SelectionChanged += (_, _) =>
@@ -1942,7 +2106,7 @@ public sealed partial class GameLibraryPage
             {
                 cfg.VersionTag = val;
             }
-            GameLibraryOptiService.SaveConfig(game.Id, cfg);
+            QueueOptiConfigSave(game.Id, cfg);
         };
 
         pkgStack.Children.Add(BuildOptiLabeledRow("版本渠道", "正式版 / 测试版 / 中文版 / 本地包", channelCombo));
@@ -1959,7 +2123,7 @@ public sealed partial class GameLibraryPage
         {
             if (dllCombo.SelectedValue is not string dll) return;
             cfg.DllName = dll;
-            GameLibraryOptiService.SaveConfig(game.Id, cfg);
+            QueueOptiConfigSave(game.Id, cfg);
         };
         pkgStack.Children.Add(BuildOptiLabeledRow("代理 DLL 名", "自动模式按 Wiki 建议选择", dllCombo));
 
@@ -2008,7 +2172,7 @@ public sealed partial class GameLibraryPage
                 var xmxOpts = await OptiScalerService.GetFsr4VersionOptionsAsync(OptiScalerService.XmxVariant);
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (!_optiSettingsOpen || seq != fsr4LoadSeq) return;
+                    if (!_optiSettingsOpen || _game?.Id != game.Id || seq != fsr4LoadSeq) return;
                     suppressFsr4VerSelection = true;
                     try
                     {
@@ -2029,7 +2193,7 @@ public sealed partial class GameLibraryPage
                 var options = await OptiScalerService.GetFsr4VersionOptionsAsync(variant);
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (!_optiSettingsOpen || seq != fsr4LoadSeq) return;
+                    if (!_optiSettingsOpen || _game?.Id != game.Id || seq != fsr4LoadSeq) return;
                     suppressFsr4VerSelection = true;
                     try
                     {
@@ -2052,14 +2216,14 @@ public sealed partial class GameLibraryPage
             cfg.Fsr4VersionTag = string.Equals(v, OptiScalerService.XmxVariant, StringComparison.OrdinalIgnoreCase)
                 ? OptiScalerService.XmxTag
                 : "";
-            GameLibraryOptiService.SaveConfig(game.Id, cfg);
+            QueueOptiConfigSave(game.Id, cfg);
             _ = ReloadFsr4VersionsAsync(v, cfg.Fsr4VersionTag);
         };
         fsr4VerCombo.SelectionChanged += (_, _) =>
         {
             if (suppressFsr4VerSelection || !fsr4VerCombo.IsEnabled || fsr4VerCombo.SelectedValue is not string tag) return;
             cfg.Fsr4VersionTag = tag;
-            GameLibraryOptiService.SaveConfig(game.Id, cfg);
+            QueueOptiConfigSave(game.Id, cfg);
         };
 
         fsr4Stack.Children.Add(BuildOptiLabeledRow("模型精度", "INT8 通用 / FP8 限 90 系 / XMX 限 Intel", fsr4FilesCombo));
@@ -2122,23 +2286,20 @@ public sealed partial class GameLibraryPage
     private async Task RefreshOptiStateAsync(GameLibraryEntry game, bool rebuildOnComplete)
     {
         CancelOptiOperations();
+        var opSeq = _optiOpSeq;
         var cts = new CancellationTokenSource();
         _optiCts = cts;
         var token = cts.Token;
         try
         {
-            var state = await GameLibraryOptiService.LoadStateAsync(game);
-            if (token.IsCancellationRequested || _game?.Id != game.Id) return;
+            var (state, iniWriteUtc) = await LoadOptiStateWithTimestampAsync(game);
+            if (token.IsCancellationRequested || _optiOpSeq != opSeq || _game?.Id != game.Id) return;
             DispatcherQueue.TryEnqueue(() =>
             {
-                if (token.IsCancellationRequested || _game?.Id != game.Id) return;
-                _currentOptiState = state;
-                if (state.IniExists)
-                {
-                    try { _optiLastIniWriteUtc = File.GetLastWriteTimeUtc(state.IniPath); } catch { }
-                }
+                if (token.IsCancellationRequested || _optiOpSeq != opSeq || _game?.Id != game.Id) return;
+                SetCurrentOptiState(state, game.Id, iniWriteUtc);
                 if (rebuildOnComplete && !_optiSettingsOpen)
-                    RebuildOptiSectionOnly(focusContent: CurrentDetailCardId == GameLibraryCardIds.OptiScaler);
+                    RebuildOptiSectionOnly(focusContent: CurrentDetailCardId == GameLibraryCardIds.OptiScaler && !_detailCursorOnNavBar);
             });
         }
         catch { }
@@ -2146,9 +2307,19 @@ public sealed partial class GameLibraryPage
 
     private async Task HandleOptiPrimaryClickAsync(GameLibraryEntry game)
     {
-        if (_optiBusy) return;
-        var state = _currentOptiState ?? await GameLibraryOptiService.LoadStateAsync(game);
-        _currentOptiState = state;
+        if (_optiBusy || _game?.Id != game.Id) return;
+        GameOptiState state;
+        if (_currentOptiState is not null && _optiStateGameId == game.Id)
+        {
+            state = _currentOptiState;
+        }
+        else
+        {
+            var (loaded, iniWriteUtc) = await LoadOptiStateWithTimestampAsync(game);
+            if (_optiBusy || _game?.Id != game.Id) return;
+            state = loaded;
+            SetCurrentOptiState(state, game.Id, iniWriteUtc);
+        }
 
         if (!state.HasExecutable)
         {
@@ -2160,7 +2331,7 @@ public sealed partial class GameLibraryPage
                 glyph: "\uE7BA",
                 tone: DialogTone.Warning,
                 detailNote: "前往设置页选择游戏安装目录下的主程序文件（如 *-Win64-Shipping.exe）。");
-            if (res == ContentDialogResult.Primary) OpenOptiSettings();
+            if (res == ContentDialogResult.Primary && !_optiBusy && _game?.Id == game.Id) OpenOptiSettings();
             return;
         }
 
@@ -2174,7 +2345,7 @@ public sealed partial class GameLibraryPage
                 glyph: "\uE8C8",
                 tone: DialogTone.Accent,
                 badgeText: "已注入状态");
-            if (confirm != ContentDialogResult.Primary) return;
+            if (confirm != ContentDialogResult.Primary || _optiBusy || _game?.Id != game.Id) return;
         }
         else if (state.Inspection?.Status == "❌")
         {
@@ -2187,10 +2358,11 @@ public sealed partial class GameLibraryPage
                 tone: DialogTone.Danger,
                 badgeText: "Wiki 标记不支持",
                 detailNote: !string.IsNullOrWhiteSpace(state.Inspection.Note) ? $"Wiki 备注：{state.Inspection.Note}" : null);
-            if (warn != ContentDialogResult.Primary) return;
+            if (warn != ContentDialogResult.Primary || _optiBusy || _game?.Id != game.Id) return;
         }
 
         CancelOptiOperations();
+        var opSeq = _optiOpSeq;
         var cts = new CancellationTokenSource();
         _optiCts = cts;
         _optiBusy = true;
@@ -2202,34 +2374,49 @@ public sealed partial class GameLibraryPage
             var (ok, message) = await GameLibraryOptiService.InjectAsync(
                 game,
                 state,
-                (text, progress) => DispatcherQueue.TryEnqueue(() => ShowOptiStatus(text, progress)),
+                (text, progress) => DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_optiOpSeq == opSeq && _game?.Id == game.Id)
+                        ShowOptiStatus(text, progress);
+                }),
                 cts.Token);
+
+            if (_optiOpSeq != opSeq || _game?.Id != game.Id) return;
 
             if (SettingsService.Current.UiSoundEnabled)
                 UiSound.Play(ok ? UiSoundKind.Confirm : UiSoundKind.Error);
 
+            var (fresh, freshIniUtc) = await LoadOptiStateWithTimestampAsync(game);
+            if (_optiOpSeq != opSeq || _game?.Id != game.Id) return;
+
             _optiPendingRestart = false;
-            _currentOptiState = await GameLibraryOptiService.LoadStateAsync(game);
+            SetCurrentOptiState(fresh, game.Id, freshIniUtc);
             _optiBusy = false;
-            if (_game?.Id == game.Id && !_optiSettingsOpen)
+            if (!_optiSettingsOpen)
             {
-                RebuildOptiSectionOnly(focusContent: CurrentDetailCardId == GameLibraryCardIds.OptiScaler);
+                RebuildOptiSectionOnly(focusContent: CurrentDetailCardId == GameLibraryCardIds.OptiScaler && !_detailCursorOnNavBar);
                 ShowOptiStatus(message, progress: null, autoHideMs: ok ? 3600 : 5000);
             }
         }
         catch (Exception ex)
         {
-            _optiBusy = false;
-            SetOptiButtonsBusy(false);
-            ShowOptiStatus("注入失败：" + ex.Message, progress: null, autoHideMs: 5000);
+            if (_optiOpSeq == opSeq)
+            {
+                _optiBusy = false;
+                if (_game?.Id == game.Id)
+                {
+                    SetOptiButtonsBusy(false);
+                    ShowOptiStatus("注入失败：" + ex.Message, progress: null, autoHideMs: 5000);
+                }
+            }
         }
     }
 
     private async Task HandleOptiRestoreClickAsync(GameLibraryEntry game)
     {
-        if (_optiBusy) return;
+        if (_optiBusy || _game?.Id != game.Id) return;
         var state = _currentOptiState;
-        if (state is null || !state.HasBackup) return;
+        if (state is null || _optiStateGameId != game.Id || !state.HasBackup) return;
 
         var confirm = await ShowConfirmDialogAsync(
             "还原 OptiScaler 注入",
@@ -2239,8 +2426,10 @@ public sealed partial class GameLibraryPage
             glyph: "\uE777",
             tone: DialogTone.Warning,
             detailNote: "将自动恢复注入前备份的原版 DLL 文件，不会影响游戏存档与本体数据。");
-        if (confirm != ContentDialogResult.Primary) return;
+        if (confirm != ContentDialogResult.Primary || _optiBusy || _game?.Id != game.Id) return;
 
+        CancelOptiOperations();
+        var opSeq = _optiOpSeq;
         _optiBusy = true;
         SetOptiButtonsBusy(true, "正在还原…");
         ShowOptiStatus("正在还原备份文件…", progress: null);
@@ -2248,29 +2437,40 @@ public sealed partial class GameLibraryPage
         try
         {
             var (ok, message) = await GameLibraryOptiService.RestoreAsync(game, state);
+            if (_optiOpSeq != opSeq || _game?.Id != game.Id) return;
+
             if (SettingsService.Current.UiSoundEnabled)
                 UiSound.Play(ok ? UiSoundKind.Confirm : UiSoundKind.Error);
 
+            var (fresh, freshIniUtc) = await LoadOptiStateWithTimestampAsync(game);
+            if (_optiOpSeq != opSeq || _game?.Id != game.Id) return;
+
             _optiPendingRestart = false;
-            _currentOptiState = await GameLibraryOptiService.LoadStateAsync(game);
+            SetCurrentOptiState(fresh, game.Id, freshIniUtc);
             _optiBusy = false;
-            if (_game?.Id == game.Id && !_optiSettingsOpen)
+            if (!_optiSettingsOpen)
             {
-                RebuildOptiSectionOnly(focusContent: CurrentDetailCardId == GameLibraryCardIds.OptiScaler);
+                RebuildOptiSectionOnly(focusContent: CurrentDetailCardId == GameLibraryCardIds.OptiScaler && !_detailCursorOnNavBar);
                 ShowOptiStatus(message, progress: null, autoHideMs: 3600);
             }
         }
         catch (Exception ex)
         {
-            _optiBusy = false;
-            SetOptiButtonsBusy(false);
-            ShowOptiStatus("还原失败：" + ex.Message, progress: null, autoHideMs: 5000);
+            if (_optiOpSeq == opSeq)
+            {
+                _optiBusy = false;
+                if (_game?.Id == game.Id)
+                {
+                    SetOptiButtonsBusy(false);
+                    ShowOptiStatus("还原失败：" + ex.Message, progress: null, autoHideMs: 5000);
+                }
+            }
         }
     }
 
     private async Task HandleOptiRestartGameAsync(GameLibraryEntry game, GameOptiState state)
     {
-        if (_optiBusy) return;
+        if (_optiBusy || _game?.Id != game.Id) return;
         var confirm = await ShowConfirmDialogAsync(
             "重启游戏应用配置",
             $"是否立即关闭并重新启动「{game.DisplayName}」，以加载最新的 OptiScaler.ini 参数？",
@@ -2279,45 +2479,66 @@ public sealed partial class GameLibraryPage
             glyph: "\uE72C",
             tone: DialogTone.Accent,
             detailNote: "重启将重新载入帧生成管道、浮层样式等尚未生效的配置。");
-        if (confirm != ContentDialogResult.Primary) return;
+        if (confirm != ContentDialogResult.Primary || _optiBusy || _game?.Id != game.Id) return;
 
+        CancelOptiOperations();
+        var opSeq = _optiOpSeq;
         _optiBusy = true;
+        SetOptiButtonsBusy(true);
         ShowOptiStatus("正在重启游戏以应用最新 OptiScaler.ini 参数…", null);
         try
         {
             var (ok, message) = await GameLibraryOptiService.RestartGameToApplyAsync(game, state);
+            if (_optiOpSeq != opSeq || _game?.Id != game.Id) return;
+
             if (SettingsService.Current.UiSoundEnabled)
                 UiSound.Play(ok ? UiSoundKind.Confirm : UiSoundKind.Error);
             if (ok) _optiPendingRestart = false;
-            _currentOptiState = await GameLibraryOptiService.LoadStateAsync(game);
+
+            var (fresh, freshIniUtc) = await LoadOptiStateWithTimestampAsync(game);
+            if (_optiOpSeq != opSeq || _game?.Id != game.Id) return;
+
+            SetCurrentOptiState(fresh, game.Id, freshIniUtc);
             _optiBusy = false;
-            if (_game?.Id == game.Id && !_optiSettingsOpen)
+            if (!_optiSettingsOpen)
             {
-                RebuildOptiSectionOnly(focusContent: false);
+                RebuildOptiSectionOnly(focusContent: CurrentDetailCardId == GameLibraryCardIds.OptiScaler && !_detailCursorOnNavBar);
                 ShowOptiStatus(message, null, autoHideMs: 3600);
             }
         }
         catch (Exception ex)
         {
-            _optiBusy = false;
-            ShowOptiStatus("重启游戏失败：" + ex.Message, null, autoHideMs: 4000);
+            if (_optiOpSeq == opSeq)
+            {
+                _optiBusy = false;
+                if (_game?.Id == game.Id)
+                {
+                    SetOptiButtonsBusy(false);
+                    ShowOptiStatus("重启游戏失败：" + ex.Message, null, autoHideMs: 4000);
+                }
+            }
         }
     }
 
-    private async Task SendLiveToggleAndNotifyAsync(string exeName, ushort vk, string successText)
+    private async Task SendLiveToggleAndNotifyAsync(Guid gameId, string exeName, ushort vk, string successText)
     {
         var sent = await GameLibraryOptiService.SendLiveHotkeyToGameAsync(exeName, vk);
         DispatcherQueue.TryEnqueue(() =>
         {
+            if (_game?.Id != gameId || _optiSettingsOpen) return;
             ShowOptiStatus(sent ? successText : "已写入 OptiScaler.ini（未检测到游戏主窗口，重启游戏后生效）", null, autoHideMs: 3000);
         });
     }
 
     private async Task HandleOptiDeployFsr4ClickAsync(GameLibraryEntry game, GameOptiState state)
     {
-        if (_optiBusy) return;
+        if (_optiBusy || _game?.Id != game.Id) return;
         var closeRunning = false;
-        if (!string.IsNullOrWhiteSpace(state.ExeName) && OptiScalerService.IsProcessAlive(state.ExeName))
+        var exeName = state.ExeName;
+        var isRunning = !string.IsNullOrWhiteSpace(exeName)
+            && await Task.Run(() => OptiScalerService.IsProcessAlive(exeName));
+        if (_optiBusy || _game?.Id != game.Id) return;
+        if (isRunning)
         {
             var confirm = await ShowConfirmDialogAsync(
                 "部署 FSR4 模型",
@@ -2327,11 +2548,12 @@ public sealed partial class GameLibraryPage
                 glyph: "\uE896",
                 tone: DialogTone.Accent,
                 detailNote: "部署后将自动启用 OptiScaler.ini 中的 Fsr4Update 与 INT8 开关，不影响现有备份。");
-            if (confirm != ContentDialogResult.Primary) return;
+            if (confirm != ContentDialogResult.Primary || _optiBusy || _game?.Id != game.Id) return;
             closeRunning = true;
         }
 
         CancelOptiOperations();
+        var opSeq = _optiOpSeq;
         var cts = new CancellationTokenSource();
         _optiCts = cts;
         _optiBusy = true;
@@ -2344,55 +2566,92 @@ public sealed partial class GameLibraryPage
                 game,
                 state,
                 closeRunning,
-                (text, progress) => DispatcherQueue.TryEnqueue(() => ShowOptiStatus(text, progress)),
+                (text, progress) => DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_optiOpSeq == opSeq && _game?.Id == game.Id)
+                        ShowOptiStatus(text, progress);
+                }),
                 cts.Token);
+
+            if (_optiOpSeq != opSeq || _game?.Id != game.Id) return;
 
             if (SettingsService.Current.UiSoundEnabled)
                 UiSound.Play(ok ? UiSoundKind.Confirm : UiSoundKind.Error);
 
+            var (fresh, freshIniUtc) = await LoadOptiStateWithTimestampAsync(game);
+            if (_optiOpSeq != opSeq || _game?.Id != game.Id) return;
+
             _optiPendingRestart = false;
-            _currentOptiState = await GameLibraryOptiService.LoadStateAsync(game);
+            SetCurrentOptiState(fresh, game.Id, freshIniUtc);
             _optiBusy = false;
-            if (_game?.Id == game.Id && !_optiSettingsOpen)
+            if (!_optiSettingsOpen)
             {
-                RebuildOptiSectionOnly(focusContent: CurrentDetailCardId == GameLibraryCardIds.OptiScaler);
+                RebuildOptiSectionOnly(focusContent: CurrentDetailCardId == GameLibraryCardIds.OptiScaler && !_detailCursorOnNavBar);
                 ShowOptiStatus(message, progress: null, autoHideMs: ok ? 3800 : 5200);
             }
         }
         catch (Exception ex)
         {
-            _optiBusy = false;
-            SetOptiButtonsBusy(false);
-            ShowOptiStatus("部署 FSR4 失败：" + ex.Message, progress: null, autoHideMs: 5000);
+            if (_optiOpSeq == opSeq)
+            {
+                _optiBusy = false;
+                if (_game?.Id == game.Id)
+                {
+                    SetOptiButtonsBusy(false);
+                    ShowOptiStatus("部署 FSR4 失败：" + ex.Message, progress: null, autoHideMs: 5000);
+                }
+            }
         }
     }
 
     private void CommitOptiUpscaler(GameLibraryEntry game, GameOptiState state)
     {
-        var requiresRestart = false;
         if (state.IsGameRunning)
         {
             if (state.SupportsLiveUpscaler)
             {
-                state.UpscalerRequest = OptiLiveUpscaler.Send(state.ExePath, state.Menu.Upscaler, state.Menu.Fsr4Preset);
-                state.UpscalerResult = state.UpscalerRequest.HasValue ? OptiSwitchResult.Pending : OptiSwitchResult.NoBridge;
-                requiresRestart = !state.UpscalerRequest.HasValue;
-            }
-            else
-            {
+                var commitSeq = ++_optiUpscalerCommitSeq;
+                var exePath = state.ExePath;
+                var upscaler = state.Menu.Upscaler;
+                var fsr4Preset = state.Menu.Fsr4Preset;
                 state.UpscalerRequest = null;
-                state.UpscalerResult = null;
-                requiresRestart = true;
+                state.UpscalerResult = OptiSwitchResult.Pending;
+                CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: false);
+
+                _ = Task.Run(() => OptiLiveUpscaler.Send(exePath, upscaler, fsr4Preset)).ContinueWith(t =>
+                {
+                    var req = t.IsCompletedSuccessfully ? t.Result : null;
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (commitSeq != _optiUpscalerCommitSeq || _currentOptiState != state || _game?.Id != game.Id)
+                            return;
+                        state.UpscalerRequest = req;
+                        state.UpscalerResult = req.HasValue ? OptiSwitchResult.Pending : OptiSwitchResult.NoBridge;
+                        if (req is { } request)
+                        {
+                            _ = CheckOptiSwitchAsync(state, request);
+                        }
+                        else
+                        {
+                            _optiPendingRestart = true;
+                            _refreshOptiUpscalerControls?.Invoke();
+                            UpdateOptiLiveStatusDashboard(state);
+                        }
+                    });
+                });
+                return;
             }
-        }
-        CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: requiresRestart);
-        if (state.UpscalerRequest is { } request)
-            _ = CheckOptiSwitchAsync(state, request);
-        else if (state.IsGameRunning && !state.SupportsLiveUpscaler)
+
+            state.UpscalerRequest = null;
+            state.UpscalerResult = null;
+            CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: true);
             ShowOptiStatus("已写入 OptiScaler.ini，请点击「重启生效」或在游戏中按 Insert 切换", null, autoHideMs: 3600);
-        else if (!state.IsGameRunning
-                 && string.Equals(state.Menu.Upscaler, "fsr4", StringComparison.OrdinalIgnoreCase)
-                 && !state.IsFsr4ReadyForConfig)
+            return;
+        }
+
+        CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: false);
+        if (string.Equals(state.Menu.Upscaler, "fsr4", StringComparison.OrdinalIgnoreCase)
+            && !state.IsFsr4ReadyForConfig)
             ShowOptiStatus($"已写入 FSR4 配置，点击下方「立即部署 FSR4 模型」可自动下载 {Fsr4VariantShortLabel(state.Config.Fsr4Files)}", null, autoHideMs: 4200);
     }
 
@@ -2403,31 +2662,50 @@ public sealed partial class GameLibraryPage
         {
             await Task.Delay(150);
             if (_currentOptiState != state || state.UpscalerRequest != request) return;
-            SyncOptiUpscaler(state);
+            await SyncOptiUpscalerAsync(state);
         }
     }
 
-    private void SyncOptiUpscaler(GameOptiState state, bool force = false)
+    private async Task SyncOptiUpscalerAsync(GameOptiState state, bool force = false)
     {
         if (state != _currentOptiState || !state.IsGameRunning || !state.SupportsLiveUpscaler) return;
-        var result = state.UpscalerRequest is { } request ? OptiLiveUpscaler.ReadResult(request) : (OptiSwitchResult?)null;
-        if (result == OptiSwitchResult.Pending) return;
-        var actual = OptiLiveUpscaler.ReadCurrent(state.ExePath);
-        if (!force && result is null && actual == state.CurrentUpscaler && state.UpscalerResult.HasValue) return;
-        state.CurrentUpscaler = actual;
-        state.UpscalerRequest = null;
-        state.UpscalerResult = actual switch
+        if (!force && _optiSyncUpscalerCount > 0) return;
+        var gameId = _optiStateGameId;
+        var exePath = state.ExePath;
+        var request = state.UpscalerRequest;
+        _optiSyncUpscalerCount++;
+        try
         {
-            null => OptiSwitchResult.NoBridge,
-            { Engine.Length: 0 } => OptiSwitchResult.Inactive,
-            _ => result ?? OptiSwitchResult.Applied
-        };
-        // 若实时切换返回 Unsupported（例如游戏启动时 Fsr4Update/INT8 尚未开启），
-        // OptiScaler.ini 已同步补写，提示用户可直接「重启生效」。
-        if (state.UpscalerResult is OptiSwitchResult.Unsupported or OptiSwitchResult.NoBridge)
-            _optiPendingRestart = true;
-        _refreshOptiUpscalerControls?.Invoke();
-        UpdateOptiLiveStatusDashboard(state);
+            var (result, actual) = await Task.Run(() =>
+            {
+                var r = request is { } req ? OptiLiveUpscaler.ReadResult(req) : (OptiSwitchResult?)null;
+                if (r == OptiSwitchResult.Pending)
+                    return (r, (OptiLiveUpscaler.Snapshot?)null);
+                return (r, OptiLiveUpscaler.ReadCurrent(exePath));
+            });
+            if (state != _currentOptiState || _optiStateGameId != gameId || _game?.Id != gameId) return;
+            if (result == OptiSwitchResult.Pending) return;
+            if (request is not null && state.UpscalerRequest != request) return;
+            if (!force && result is null && actual == state.CurrentUpscaler && state.UpscalerResult.HasValue) return;
+            state.CurrentUpscaler = actual;
+            state.UpscalerRequest = null;
+            state.UpscalerResult = actual switch
+            {
+                null => OptiSwitchResult.NoBridge,
+                { Engine.Length: 0 } => OptiSwitchResult.Inactive,
+                _ => result ?? OptiSwitchResult.Applied
+            };
+            // 若实时切换返回 Unsupported（例如游戏启动时 Fsr4Update/INT8 尚未开启），
+            // OptiScaler.ini 已同步补写，提示用户可直接「重启生效」。
+            if (state.UpscalerResult is OptiSwitchResult.Unsupported or OptiSwitchResult.NoBridge)
+                _optiPendingRestart = true;
+            _refreshOptiUpscalerControls?.Invoke();
+            UpdateOptiLiveStatusDashboard(state);
+        }
+        finally
+        {
+            _optiSyncUpscalerCount = Math.Max(0, _optiSyncUpscalerCount - 1);
+        }
     }
 
     private void CommitOptiMenuChange(GameLibraryEntry game, GameOptiState state, bool immediate, bool requiresRestartIfRunning)
@@ -2460,21 +2738,62 @@ public sealed partial class GameLibraryPage
         });
     }
 
+    private void QueueOptiConfigSave(Guid gameId, GameLibraryOptiConfig config)
+    {
+        var snapshot = CloneOptiConfig(config);
+        _ = Task.Run(async () =>
+        {
+            await _optiWriteGate.WaitAsync().ConfigureAwait(false);
+            try { GameLibraryOptiService.SaveConfig(gameId, snapshot); }
+            catch { }
+            finally { _optiWriteGate.Release(); }
+        });
+    }
+
     private void WriteOptiMenuNow(GameLibraryEntry game, GameOptiState state)
     {
-        GameLibraryOptiService.SaveConfig(game.Id, state.Config);
-        if (!state.IsInjected || string.IsNullOrWhiteSpace(state.IniPath)) return;
+        var gameId = game.Id;
+        var configSnapshot = CloneOptiConfig(state.Config);
+        var menuSnapshot = state.Menu.Clone();
+        var isInjected = state.IsInjected;
+        var iniPath = state.IniPath;
         var enableFsr4 = state.HasFsr4Files || state.HasBuiltInFsr4
-                         || string.Equals(state.Menu.Upscaler, "fsr4", StringComparison.OrdinalIgnoreCase);
-        var ok = GameLibraryOptiService.WriteMenuToIni(
-            state.IniPath, state.Menu, state.Config.Fsr4Files, state.Config.Fsr4VersionTag, enableFsr4);
-        if (ok && File.Exists(state.IniPath))
+                         || string.Equals(menuSnapshot.Upscaler, "fsr4", StringComparison.OrdinalIgnoreCase);
+        var writeSeq = ++_optiWriteSeq;
+
+        _ = Task.Run(async () =>
         {
-            try { _optiLastIniWriteUtc = File.GetLastWriteTimeUtc(state.IniPath); } catch { }
-        }
-        if (_optiSyncBadgeText is not null)
-            _optiSyncBadgeText.Text = ok ? "已同步 OptiScaler.ini" : "写入 INI 失败";
-        UpdateOptiLiveStatusDashboard(state);
+            var ok = false;
+            var iniWriteUtc = DateTime.MinValue;
+            await _optiWriteGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                GameLibraryOptiService.SaveConfig(gameId, configSnapshot);
+                if (!isInjected || string.IsNullOrWhiteSpace(iniPath)) return;
+                ok = GameLibraryOptiService.WriteMenuToIni(
+                    iniPath, menuSnapshot, configSnapshot.Fsr4Files, configSnapshot.Fsr4VersionTag, enableFsr4);
+                if (ok && File.Exists(iniPath))
+                {
+                    try { iniWriteUtc = File.GetLastWriteTimeUtc(iniPath); } catch { }
+                }
+            }
+            catch { }
+            finally
+            {
+                _optiWriteGate.Release();
+            }
+
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (writeSeq != _optiWriteSeq || _game?.Id != gameId) return;
+                if (iniWriteUtc != DateTime.MinValue)
+                    _optiLastIniWriteUtc = iniWriteUtc;
+                if (_optiSyncBadgeText is not null)
+                    _optiSyncBadgeText.Text = ok ? "已同步 OptiScaler.ini" : "写入 INI 失败";
+                if (ReferenceEquals(_currentOptiState, state))
+                    UpdateOptiLiveStatusDashboard(state);
+            });
+        });
     }
 
     private void SelectComboValueSilently(ComboBox? combo, string value)

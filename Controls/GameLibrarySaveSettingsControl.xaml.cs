@@ -1,9 +1,10 @@
-using System.Text.Json;
 using GameLocker.Models;
 using GameLocker.Services;
+using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Storage.Pickers;
 using Windows.Storage.Streams;
@@ -15,6 +16,8 @@ public sealed partial class GameLibrarySaveSettingsControl : UserControl
 {
     private enum CloudQrState { Closed, Loading, Ready, Retry }
 
+    private static readonly SolidColorBrush TransparentBrush = new(Colors.Transparent);
+
     private GameLibraryEntry? _game;
     private Func<string?, Task>? _saveGameSaveDirAsync;
     private bool _loading;
@@ -22,6 +25,9 @@ public sealed partial class GameLibrarySaveSettingsControl : UserControl
     private CancellationTokenSource? _cloudOperation;
     private CloudQrState _cloudQrState;
     private string? _cloudDirectoryFeedbackText;
+    private bool? _cloudDirectoryStacked;
+    private bool? _cloudAccountNarrow;
+    private (bool ShowQr, bool Narrow, bool HasMessage, bool HasLogout)? _cloudAccountLayoutState;
 
     internal event Action? SettingsChanged;
     internal Control PrimaryFocusTarget => BackupLocalRadio;
@@ -78,6 +84,7 @@ public sealed partial class GameLibrarySaveSettingsControl : UserControl
     private void UpdateLocalFolderSummary(string? folder)
     {
         var custom = !string.IsNullOrWhiteSpace(folder);
+        BackupFolderText.Foreground = LauncherPageTheme.MutedInk;
         BackupFolderText.Text = custom ? folder! : $"默认目录（{SaveBackupService.DefaultBackupsDir}）";
         ResetBackupFolderButton.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -86,6 +93,7 @@ public sealed partial class GameLibrarySaveSettingsControl : UserControl
     {
         var manual = _game?.Profile.SaveDirectory;
         var hasManual = !string.IsNullOrWhiteSpace(manual);
+        GameSaveDirText.Foreground = LauncherPageTheme.MutedInk;
         GameSaveDirText.Text = hasManual
             ? $"手动目录：{manual}"
             : !string.IsNullOrWhiteSpace(resolvedSummary)
@@ -158,13 +166,23 @@ public sealed partial class GameLibrarySaveSettingsControl : UserControl
             var picker = new FolderPicker();
             InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Main));
             picker.FileTypeFilter.Add("*");
-            if (await picker.PickSingleFolderAsync() is not { } folder) return;
+            var folder = await picker.PickSingleFolderAsync();
+            if (folder is null) return;
             SettingsService.Update(s => s.GameLibraryBackupFolder = folder.Path);
+            if (!IsLoaded) return;
             UpdateLocalFolderSummary(folder.Path);
             PlaySelectSound();
             SettingsChanged?.Invoke();
         }
-        catch { }
+        catch (Exception ex)
+        {
+            DebugLog.Write($"[游戏库存档设置] 选择本地备份目录失败：{ex.GetType().Name}: {ex.Message}");
+            if (IsLoaded)
+            {
+                BackupFolderText.Foreground = LauncherPageTheme.Danger;
+                BackupFolderText.Text = $"选择失败：{ex.Message}";
+            }
+        }
     }
 
     private void OnResetBackupFolderClick(object sender, RoutedEventArgs e)
@@ -192,14 +210,24 @@ public sealed partial class GameLibrarySaveSettingsControl : UserControl
             var picker = new FolderPicker();
             InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Main));
             picker.FileTypeFilter.Add("*");
-            if (await picker.PickSingleFolderAsync() is not { } folder) return;
+            var folder = await picker.PickSingleFolderAsync();
+            if (folder is null) return;
             await _saveGameSaveDirAsync(folder.Path);
+            if (!IsLoaded) return;
             if (_game is not null) _game = _game with { Profile = _game.Profile with { SaveDirectory = folder.Path } };
             UpdateGameSaveDirSummary(null);
             PlaySelectSound();
             SettingsChanged?.Invoke();
         }
-        catch { }
+        catch (Exception ex)
+        {
+            DebugLog.Write($"[游戏库存档设置] 指定游戏存档目录失败：{ex.GetType().Name}: {ex.Message}");
+            if (IsLoaded)
+            {
+                GameSaveDirText.Foreground = LauncherPageTheme.Danger;
+                GameSaveDirText.Text = $"保存失败：{ex.Message}";
+            }
+        }
     }
 
     private async void OnResetGameSaveDirClick(object sender, RoutedEventArgs e)
@@ -208,12 +236,21 @@ public sealed partial class GameLibrarySaveSettingsControl : UserControl
         try
         {
             await _saveGameSaveDirAsync(null);
+            if (!IsLoaded) return;
             if (_game is not null) _game = _game with { Profile = _game.Profile with { SaveDirectory = null } };
             UpdateGameSaveDirSummary(null);
             PlaySelectSound();
             SettingsChanged?.Invoke();
         }
-        catch { }
+        catch (Exception ex)
+        {
+            DebugLog.Write($"[游戏库存档设置] 恢复自动识别存档目录失败：{ex.GetType().Name}: {ex.Message}");
+            if (IsLoaded)
+            {
+                GameSaveDirText.Foreground = LauncherPageTheme.Danger;
+                GameSaveDirText.Text = $"恢复失败：{ex.Message}";
+            }
+        }
     }
 
     private void OnCloudProviderChanged(object sender, RoutedEventArgs e)
@@ -258,6 +295,8 @@ public sealed partial class GameLibrarySaveSettingsControl : UserControl
     private void OnCloudDirectorySizeChanged(object sender, SizeChangedEventArgs e)
     {
         var stacked = e.NewSize.Width < 242;
+        if (_cloudDirectoryStacked == stacked) return;
+        _cloudDirectoryStacked = stacked;
         Grid.SetColumnSpan(CloudRootBox, stacked ? 2 : 1);
         Grid.SetRow(CloudSaveButton, stacked ? 1 : 0);
         Grid.SetColumn(CloudSaveButton, stacked ? 0 : 1);
@@ -303,7 +342,7 @@ public sealed partial class GameLibrarySaveSettingsControl : UserControl
                 var error = await BaiduCloudService.TestAsync(account).WaitAsync(ct);
                 ct.ThrowIfCancellationRequested();
                 if (error is not null) throw new IOException(error);
-                SecretProtector.Save(JsonSerializer.Serialize(account), "baidu");
+                BaiduCloudService.SaveAccount(account);
             }
             else
             {
@@ -315,7 +354,7 @@ public sealed partial class GameLibrarySaveSettingsControl : UserControl
                 var error = await TianyiCloudService.TestAsync(account).WaitAsync(ct);
                 ct.ThrowIfCancellationRequested();
                 if (error is not null) throw new IOException(error);
-                SecretProtector.Save(JsonSerializer.Serialize(account));
+                TianyiCloudService.SaveAccount(account);
             }
             SetCloudQrState(CloudQrState.Closed);
             RefreshCloudAccount();
@@ -398,20 +437,30 @@ public sealed partial class GameLibrarySaveSettingsControl : UserControl
         CloudLoginLabel.Text = label;
         AutomationProperties.SetName(CloudLoginButton, label);
         CloudLoginButton.Background = primary ? LauncherPageTheme.Accent : LauncherPageTheme.Surface;
-        CloudLoginButton.BorderBrush = primary ? null : LauncherPageTheme.Border;
+        CloudLoginButton.BorderBrush = primary ? TransparentBrush : LauncherPageTheme.Border;
         CloudLoginButton.Foreground = primary ? LauncherPageTheme.OnAccent : LauncherPageTheme.Ink;
     }
 
-    private void OnCloudAccountSizeChanged(object sender, SizeChangedEventArgs e) => LayoutCloudAccount();
+    private void OnCloudAccountSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var narrow = e.NewSize.Width is > 0 and < 314;
+        if (_cloudAccountNarrow == narrow) return;
+        _cloudAccountNarrow = narrow;
+        LayoutCloudAccount();
+    }
 
     private void LayoutCloudAccount()
     {
         if (CloudLoginButton is null) return;
         var showQr = _cloudQrState != CloudQrState.Closed;
-        var narrow = CloudAccountGrid.ActualWidth is > 0 and < 314;
-        var sideBySide = showQr && !narrow;
+        var narrow = _cloudAccountNarrow ?? (CloudAccountGrid.ActualWidth is > 0 and < 314);
         var hasMessage = CloudAccountStatus.Visibility == Visibility.Visible;
         var hasLogout = CloudLogoutButton.Visibility == Visibility.Visible;
+        var state = (showQr, narrow, hasMessage, hasLogout);
+        if (_cloudAccountLayoutState == state) return;
+        _cloudAccountLayoutState = state;
+
+        var sideBySide = showQr && !narrow;
         var headerAction = !showQr && !narrow && !hasLogout && !hasMessage;
         var centered = showQr && narrow;
 
@@ -452,7 +501,8 @@ public sealed partial class GameLibrarySaveSettingsControl : UserControl
         CancelCloudOperation();
         try
         {
-            SecretProtector.Clear(IsBaiduCloud ? "baidu" : "tianyi");
+            if (IsBaiduCloud) BaiduCloudService.ClearAccount();
+            else TianyiCloudService.ClearAccount();
             SetCloudConnectionStatus();
             RefreshCloudAccount();
             SetCloudAccountMessage($"已退出{CloudName}，云端备份已保留");

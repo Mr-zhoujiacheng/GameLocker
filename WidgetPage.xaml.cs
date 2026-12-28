@@ -160,6 +160,8 @@ public sealed partial class WidgetPage : Page
     private double _navAnchorRow;
 
     private SelectionGlow? _glow;
+    private int _glowSyncSeq;
+    private bool _initialFocused;
     private TileStyle.MusicTileRefs? _musicPreviewRefs;
     private TileStyle.WeatherTileRefs? _weatherPreviewRefs;
     private TileStyle.PerformanceTileRefs? _perfPreviewRefs;
@@ -285,20 +287,32 @@ public sealed partial class WidgetPage : Page
         BuildEntries();
         BuildCategoryTabs();
 
+        FormPanel.BringIntoViewRequested += (_, e) => e.Handled = true;
         FormScroll.SizeChanged += (_, _) =>
         {
             LayoutCards();
-            DispatcherQueue.TryEnqueue(() => _glow?.Refresh());
+            if (!IsLoaded || _visibleEntries.Count == 0 || FormScroll.ViewportWidth <= 0) return;
+            FormScroll.UpdateLayout();
+            if (!_initialFocused)
+            {
+                _initialFocused = true;
+                FocusForm(_formIndex, animateInfo: false, scrollIntoView: false);
+            }
+            else
+            {
+                ShowGlowFor(_formIndex);
+            }
         };
         Loaded += (_, _) =>
         {
             ApplyThemeVisuals(SettingsService.Current.TileTheme);
             LayoutCards();
             AnimateTitle();
-            if (_visibleEntries.Count > 0)
+            if (_visibleEntries.Count > 0 && FormScroll.ViewportWidth > 0)
             {
-                UpdateCursor(_formIndex);
-                DispatcherQueue.TryEnqueue(() => _glow?.Refresh());
+                FormScroll.UpdateLayout();
+                _initialFocused = true;
+                FocusForm(_formIndex, animateInfo: false, scrollIntoView: false);
             }
         };
     }
@@ -447,6 +461,9 @@ public sealed partial class WidgetPage : Page
         if (playSound && changed && SettingsService.Current.UiSoundEnabled)
             UiSound.Play(UiSoundKind.Move);
 
+        var seq = ++_glowSyncSeq;
+        _glow?.Hide();
+
         var activeCategory = _categoryTabs[_categoryIndex].Category;
         _visibleEntries.Clear();
         foreach (var entry in _entries)
@@ -457,19 +474,42 @@ public sealed partial class WidgetPage : Page
         }
 
         UpdateCategoryTabStyles();
-        FormScroll.ChangeView(null, 0, null, disableAnimation: true);
+        var needScrollReset = FormScroll.VerticalOffset > 0.5;
+        if (needScrollReset)
+            FormScroll.ChangeView(null, 0, null, disableAnimation: true);
         LayoutCards();
 
         _formIndex = 0;
         _navAnchorRow = 0;
-        if (_visibleEntries.Count > 0)
+        if (_visibleEntries.Count == 0) return;
+
+        if (!IsLoaded || FormScroll.ViewportWidth <= 0)
         {
-            FocusForm(0, animateInfo: animateInfo);
-            DispatcherQueue.TryEnqueue(() => _glow?.Refresh());
+            ApplyCardStates(0);
+            UpdateInfoDock(0, animate: false);
+            return;
+        }
+
+        FormScroll.UpdateLayout();
+        if (!needScrollReset && FormScroll.VerticalOffset <= 0.5)
+        {
+            _initialFocused = true;
+            FocusForm(0, animateInfo: animateInfo, scrollIntoView: false);
         }
         else
         {
-            _glow?.Hide();
+            // 上一个分类处于滚动状态时 ChangeView(0) 异步生效：先更新说明与键盘焦点，待滚回顶部后再一次亮出选中框
+            _initialFocused = true;
+            FocusRing.HideCurrent(XamlRoot);
+            ApplyCardStates(0);
+            UpdateInfoDock(0, animate: animateInfo);
+            _visibleEntries[0].Button.Focus(FocusState.Keyboard);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (seq != _glowSyncSeq || !IsLoaded) return;
+                FormScroll.UpdateLayout();
+                ShowGlowFor(_formIndex);
+            });
         }
     }
 
@@ -614,6 +654,7 @@ public sealed partial class WidgetPage : Page
 
         _lastInfoEntry = null;
         _categoryIndex = 0;
+        _initialFocused = false;
         SelectCategory(0, animateInfo: false);
     }
 
@@ -622,6 +663,7 @@ public sealed partial class WidgetPage : Page
         base.OnNavigatedFrom(e);
         WeatherService.StateChanged -= OnWeatherChanged;
         SystemMediaService.StateChanged -= OnMediaChanged;
+        ++_glowSyncSeq;
         _glow?.Hide();
     }
 
@@ -1379,50 +1421,46 @@ public sealed partial class WidgetPage : Page
     private void FocusForm(int visibleIndex, bool animateInfo = true, bool takeKeyboardFocus = true, bool scrollIntoView = true)
     {
         if (visibleIndex < 0 || visibleIndex >= _visibleEntries.Count) return;
+        var seq = ++_glowSyncSeq;
         var entry = _visibleEntries[visibleIndex];
         FocusRing.HideCurrent(XamlRoot);
-        UpdateCursor(visibleIndex);
+        ApplyCardStates(visibleIndex);
         UpdateInfoDock(visibleIndex, animate: animateInfo);
+        var scrolled = scrollIntoView && EnsureVisible(entry.Frame);
         if (takeKeyboardFocus)
             entry.Button.Focus(FocusState.Keyboard);
-        if (scrollIntoView)
-            EnsureVisible(entry.Frame);
+        if (scrolled)
+        {
+            _glow?.Hide();
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (seq != _glowSyncSeq || !IsLoaded) return;
+                ShowGlowFor(_formIndex);
+            });
+        }
+        else
+        {
+            ShowGlowFor(visibleIndex);
+        }
     }
 
-    private void UpdateCursor(int activeIndex)
+    private void ApplyCardStates(int activeIndex)
     {
         for (var i = 0; i < _visibleEntries.Count; i++)
         {
             var entry = _visibleEntries[i];
             var on = i == activeIndex;
             Canvas.SetZIndex(entry.Frame, on ? 2 : 0);
-            AnimateLift(entry.Frame, on ? -3 : 0, refreshGlow: on);
             entry.TileShell.Opacity = !on && entry.IsAdded ? 0.76 : 1.0;
         }
+    }
 
+    private void ShowGlowFor(int activeIndex)
+    {
         if (activeIndex >= 0 && activeIndex < _visibleEntries.Count)
             _glow?.Show(_visibleEntries[activeIndex].TileShell, TileStyle.Radius);
         else
             _glow?.Hide();
-    }
-
-    private void AnimateLift(UIElement c, double targetY, bool refreshGlow)
-    {
-        if (c.RenderTransform is not CompositeTransform t) return;
-        var sb = new Storyboard();
-        var anim = new DoubleAnimation
-        {
-            To = targetY,
-            Duration = new Duration(TimeSpan.FromMilliseconds(140)),
-            EnableDependentAnimation = true,
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        Storyboard.SetTarget(anim, t);
-        Storyboard.SetTargetProperty(anim, "TranslateY");
-        sb.Children.Add(anim);
-        if (refreshGlow)
-            sb.Completed += (_, _) => _glow?.Refresh();
-        sb.Begin();
     }
 
     private static void AnimatePress(UIElement c)
@@ -1471,14 +1509,36 @@ public sealed partial class WidgetPage : Page
         sb.Begin();
     }
 
-    private void EnsureVisible(FrameworkElement frame)
+    private bool EnsureVisible(FrameworkElement frame)
     {
         try
         {
-            SelectionGlow.ScrollIntoView(FormScroll, frame, topMargin: 12, bottomMargin: 14);
-            DispatcherQueue.TryEnqueue(() => _glow?.Refresh());
+            var viewport = FormScroll.ViewportHeight;
+            if (viewport <= 0) return false;
+            var top = Canvas.GetTop(frame);
+            var height = frame.Height > 0 ? frame.Height : frame.ActualHeight;
+            if (double.IsNaN(top) || height <= 0) return false;
+
+            const double topMargin = 12;
+            const double bottomMargin = 14;
+            var topInContent = top + FormScroll.Padding.Top;
+            var bottomInContent = topInContent + height;
+            var cur = FormScroll.VerticalOffset;
+            var target = cur;
+            if (topInContent < cur + topMargin || height + topMargin + bottomMargin > viewport)
+                target = Math.Max(0, topInContent - topMargin);
+            else if (bottomInContent > cur + viewport - bottomMargin)
+                target = bottomInContent - viewport + bottomMargin;
+
+            target = Math.Clamp(target, 0, Math.Max(0, FormScroll.ScrollableHeight));
+            if (Math.Abs(target - cur) <= 0.5) return false;
+            FormScroll.ChangeView(null, target, null, disableAnimation: true);
+            return true;
         }
-        catch { }
+        catch
+        {
+            return false;
+        }
     }
 
     // ---- 鼠标 / 触屏 / 顶栏返回 ----

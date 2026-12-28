@@ -35,7 +35,7 @@ internal static class GameLibraryCardCatalog
         new(
             GameLibraryCardIds.Overview,
             "详情",
-            "\uE7FC",
+            "\uE8A5",
             "封面、启动、成就与资讯",
             Color.FromArgb(0xFF, 0x5B, 0xA4, 0xFF),
             DefaultInPack: true),
@@ -127,13 +127,29 @@ internal static class GameLibraryCardCatalog
         return null;
     }
 
+    private static bool IsHiddenByFlags(
+        GameLibraryCardDefinition card,
+        bool hideOverview,
+        bool hideOnlineIncompatible,
+        bool hideMod)
+    {
+        if (hideOverview && string.Equals(card.Id, GameLibraryCardIds.Overview, StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (hideOnlineIncompatible && (string.Equals(card.Id, GameLibraryCardIds.Save, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(card.Id, GameLibraryCardIds.Trainer, StringComparison.OrdinalIgnoreCase)))
+            return true;
+        if (hideMod && string.Equals(card.Id, GameLibraryCardIds.Mod, StringComparison.OrdinalIgnoreCase))
+            return true;
+        return false;
+    }
+
     /// <summary>
     /// 按用户配置的卡包顺序解析有效卡片；
     /// 配置为 null 时返回默认全部卡片；
     /// hideOverview 为 true 时移除「详情」卡片（全屏游戏库本身即详情页）；
     /// hideOnlineIncompatible 为 true 时移除「存档」与「修改器」卡片（联网/反作弊游戏用不上）；
     /// hideMod 为 true 时移除「MOD」卡片（游戏运行中避免文件被占用或热修改不生效）；
-    /// 若过滤后为空则保底保留第一张卡片，确保游戏页始终可展示。
+    /// 若过滤后为空则优先按过滤规则保底保留一张可用卡片，确保游戏页始终可展示。
     /// </summary>
     public static List<GameLibraryCardDefinition> ResolveActiveCards(
         IReadOnlyList<string>? configuredIds,
@@ -141,11 +157,13 @@ internal static class GameLibraryCardCatalog
         bool hideOnlineIncompatible = false,
         bool hideMod = false)
     {
-        var result = new List<GameLibraryCardDefinition>();
+        var result = new List<GameLibraryCardDefinition>(All.Count);
         if (configuredIds is null)
         {
             foreach (var card in All)
-                if (card.DefaultInPack && !card.ComingSoon && !IsCardLocked(card)) result.Add(card);
+                if (card.DefaultInPack && !card.ComingSoon && !IsCardLocked(card)
+                    && !IsHiddenByFlags(card, hideOverview, hideOnlineIncompatible, hideMod))
+                    result.Add(card);
         }
         else
         {
@@ -153,39 +171,26 @@ internal static class GameLibraryCardCatalog
             foreach (var raw in configuredIds)
             {
                 var card = Find(raw);
-                if (card is not null && !card.ComingSoon && !IsCardLocked(card) && seen.Add(card.Id))
+                if (card is not null && !card.ComingSoon && !IsCardLocked(card)
+                    && !IsHiddenByFlags(card, hideOverview, hideOnlineIncompatible, hideMod)
+                    && seen.Add(card.Id))
                     result.Add(card);
             }
         }
 
-        if (hideOverview)
-        {
-            var filtered = result
-                .Where(c => !string.Equals(c.Id, GameLibraryCardIds.Overview, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            if (filtered.Count > 0) result = filtered;
-        }
-
-        if (hideOnlineIncompatible)
-        {
-            var filtered = result
-                .Where(c => !string.Equals(c.Id, GameLibraryCardIds.Save, StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(c.Id, GameLibraryCardIds.Trainer, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            if (filtered.Count > 0) result = filtered;
-        }
-
-        if (hideMod)
-        {
-            var filtered = result
-                .Where(c => !string.Equals(c.Id, GameLibraryCardIds.Mod, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            if (filtered.Count > 0) result = filtered;
-        }
-
         if (result.Count == 0 && All.Count > 0)
         {
-            var fallback = All.FirstOrDefault(c => !c.ComingSoon && !IsCardLocked(c)) ?? All[0];
+            GameLibraryCardDefinition? fallback = null;
+            foreach (var card in All)
+            {
+                if (!card.ComingSoon && !IsCardLocked(card)
+                    && !IsHiddenByFlags(card, hideOverview, hideOnlineIncompatible, hideMod))
+                {
+                    fallback = card;
+                    break;
+                }
+            }
+            fallback ??= All.FirstOrDefault(c => !c.ComingSoon && !IsCardLocked(c)) ?? All[0];
             result.Add(fallback);
         }
 
@@ -203,9 +208,11 @@ internal static class GameLibraryCardCatalog
     public static bool IsCardInPack(IReadOnlyList<string>? configuredIds, string cardId)
     {
         if (string.IsNullOrWhiteSpace(cardId)) return false;
-        var cards = ResolveActiveCards(configuredIds);
-        foreach (var card in cards)
-            if (string.Equals(card.Id, cardId, StringComparison.OrdinalIgnoreCase))
+        var target = Find(cardId);
+        if (target is null || target.ComingSoon || IsCardLocked(target)) return false;
+        if (configuredIds is null) return target.DefaultInPack;
+        foreach (var raw in configuredIds)
+            if (string.Equals(raw, target.Id, StringComparison.OrdinalIgnoreCase))
                 return true;
         return false;
     }

@@ -20,12 +20,17 @@ public sealed partial class GameLibraryPage
     private const double SelectedLabelHeight = 52;
     private sealed record RestBorder(Brush? BorderBrush, Thickness BorderThickness);
     private static readonly ConditionalWeakTable<Control, RestBorder> RestControlBorders = new();
+    private static readonly Windows.UI.ViewManagement.UISettings UiSettings = new();
 
     private DetailSection[] _detailSections = [];
     private int _detailSection;
     private int _detailBuildSeq;
     private int _viewTransitionSeq;
     private int _detailTransitionSeq;
+    private int _detailNavHighlightSeq;
+    private (Models.TileTheme Theme, bool Light, LauncherAppearance.HintPalette Palette, bool ToastActive, bool ToastWarning)? _lastDetailBottomBarThemeKey;
+    private SolidColorBrush? _navInkBrush;
+    private SolidColorBrush? _navInnerBorderBrush;
     private bool _detailViewTransitionActive;
     private bool _detailCardTransitionActive;
     private bool IsDetailTransitionActive => _detailViewTransitionActive || _detailCardTransitionActive;
@@ -405,6 +410,11 @@ public sealed partial class GameLibraryPage
         if (_game is not { } game) return;
         SyncDetailSections();
         var buildSeq = ++_detailBuildSeq;
+        CancelNewsFetch();
+        CancelAchievementsFetch();
+        CancelMediaFetch();
+        CancelInstallSizeFetch();
+        CancelSaveListFetch();
         RestoreDetailCursorVisual();
         _detailCursor = null;
         _detailCursorOnNavBar = false;
@@ -569,34 +579,43 @@ public sealed partial class GameLibraryPage
     private void SwitchDetailSection(int index, bool focusContent = true, int direction = 0)
     {
         if (_game is null || _dialog is not null || IsModWebModalOpen || _detailSections.Length == 0 || index < 0 || index >= _detailSections.Length || index == _detailSection) return;
+        var departing = _detailSections[_detailSection];
         if (CurrentDetailCardId == GameLibraryCardIds.Save && _saveSettingsOpen)
         {
             _activeSaveSettingsControl?.CancelPendingOperations();
             _activeSaveSettingsControl = null;
             _saveSettingsOpen = false;
-            RebuildSaveSectionOnly(focusContent: false);
+            departing.IsBuilt = false;
+            departing.CachedNavRows = null;
         }
         if (CurrentDetailCardId == GameLibraryCardIds.OptiScaler && _optiSettingsOpen)
         {
             _optiSettingsOpen = false;
-            RebuildOptiSectionOnly(focusContent: false);
+            departing.IsBuilt = false;
+            departing.CachedNavRows = null;
         }
         if (CurrentDetailCardId == GameLibraryCardIds.Display && _displayLosslessSettingsOpen)
         {
             _displayLosslessSettingsOpen = false;
-            RebuildDisplaySectionOnly(focusContent: false);
+            departing.IsBuilt = false;
+            departing.CachedNavRows = null;
         }
         if (CurrentDetailCardId == GameLibraryCardIds.GamepadMap && _gamepadMapEditorOpen)
         {
             StopGamepadMapCapture();
             _gamepadMapEditorOpen = false;
-            RebuildGamepadMapSectionOnly(focusContent: false);
+            departing.IsBuilt = false;
+            departing.CachedNavRows = null;
         }
         if (CurrentDetailCardId == GameLibraryCardIds.Mod && IsModInSubView)
         {
             CancelModOperations();
+            CancelModTranslations();
+            _modBrowseLoading = false;
+            _modDetailLoading = false;
             _modSubView = ModSubView.Manage;
-            RebuildModSectionOnly(focusContent: false);
+            departing.IsBuilt = false;
+            departing.CachedNavRows = null;
         }
         var previousIndex = _detailSection;
         var dir = direction != 0 ? Math.Sign(direction) : (index > previousIndex ? 1 : -1);
@@ -610,11 +629,12 @@ public sealed partial class GameLibraryPage
         if (focusContent)
         {
             _detailCursorOnNavBar = false;
-            _detailSections[_detailSection].View.ChangeView(null, 0, null, disableAnimation: true);
+            if (_detailSections[_detailSection].View.VerticalOffset > 0.5)
+                _detailSections[_detailSection].View.ChangeView(null, 0, null, disableAnimation: true);
         }
         ShowDetailSection(animate: true, previousIndex: previousIndex, direction: dir);
         if (focusContent) FocusDetailContent();
-        else if (_detailCursorOnNavBar) HighlightDetailNavBar();
+        else if (_detailCursorOnNavBar) HighlightDetailNavBar(relayout: false);
     }
 
     private void ShowDetailSection(bool animate = false, int previousIndex = -1, int direction = 0)
@@ -624,7 +644,7 @@ public sealed partial class GameLibraryPage
         var seq = ++_detailTransitionSeq;
         var canAnimate = animate && previousIndex >= 0 && previousIndex < _detailSections.Length
             && previousIndex != _detailSection
-            && new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
+            && UiSettings.AnimationsEnabled;
 
         for (var index = 0; index < _detailSections.Length; index++)
         {
@@ -663,12 +683,19 @@ public sealed partial class GameLibraryPage
     private void ActivateCurrentDetailSection()
     {
         _pendingDetailSectionActivate = false;
-        _activePerformanceControl?.SetActive(CurrentDetailCardId == GameLibraryCardIds.Performance);
-        if (CurrentDetailCardId == GameLibraryCardIds.OptiScaler)
+        var currentId = CurrentDetailCardId;
+        _activePerformanceControl?.SetActive(currentId == GameLibraryCardIds.Performance);
+        if (currentId == GameLibraryCardIds.Trainer)
+            OnTrainerSectionActivated();
+        else
+            StopTrainerMonitor();
+        if (currentId == GameLibraryCardIds.OptiScaler)
             OnOptiSectionActivated();
-        if (CurrentDetailCardId == GameLibraryCardIds.Display)
+        else
+            StopOptiMonitor();
+        if (currentId == GameLibraryCardIds.Display)
             OnDisplaySectionActivated();
-        if (CurrentDetailCardId == GameLibraryCardIds.Mod)
+        if (currentId == GameLibraryCardIds.Mod)
             OnModSectionActivated();
     }
 
@@ -796,7 +823,7 @@ public sealed partial class GameLibraryPage
         GameView.IsHitTestVisible = true;
         LibraryView.IsHitTestVisible = false;
 
-        if (!animate || !new Windows.UI.ViewManagement.UISettings().AnimationsEnabled)
+        if (!animate || !UiSettings.AnimationsEnabled)
         {
             _detailViewTransitionActive = false;
             LibraryView.Visibility = Visibility.Collapsed;
@@ -896,7 +923,7 @@ public sealed partial class GameLibraryPage
         LibraryView.IsHitTestVisible = true;
         GameView.IsHitTestVisible = false;
 
-        if (!new Windows.UI.ViewManagement.UISettings().AnimationsEnabled || GameView.Visibility != Visibility.Visible)
+        if (!UiSettings.AnimationsEnabled || GameView.Visibility != Visibility.Visible)
         {
             GameView.Visibility = Visibility.Collapsed;
             ResetCardVisual(GameView);
@@ -1037,16 +1064,28 @@ public sealed partial class GameLibraryPage
         var tiltStep = count >= 4 ? Math.Min(2.1, 6.4 / count) : FanCardStyle.Tilt;
         var pushMax = count >= 4 ? Math.Min(16.0, Math.Max(5.0, (cardWidth - spacing) * 0.72)) : FanCardStyle.Push * NavigationCardScale;
         // 顶部留出 14px 空间让选中卡与顶部彩光完整抬起，底部齐平裁切营造插袋质感
-        DetailNavigation.Clip = new RectangleGeometry { Rect = new Rect(-6, -14, width + 12, height + 14) };
+        var clipRect = new Rect(-6, -14, width + 12, height + 14);
+        if (DetailNavigation.Clip is RectangleGeometry existingClip)
+        {
+            if (existingClip.Rect != clipRect) existingClip.Rect = clipRect;
+        }
+        else
+        {
+            DetailNavigation.Clip = new RectangleGeometry { Rect = clipRect };
+        }
 
         var settings = SettingsService.Current;
         var theme = settings.TileTheme;
         var palette = LauncherAppearance.HomeHints(settings);
         var lightTheme = LauncherAppearance.UsesLightPages(theme);
-        var navInk = new SolidColorBrush(lightTheme ? palette.Ink : Windows.UI.Color.FromArgb(0xFF, 0xF5, 0xF7, 0xFC));
-        var navInnerBorder = new SolidColorBrush(lightTheme
+        var navInkColor = lightTheme ? palette.Ink : Windows.UI.Color.FromArgb(0xFF, 0xF5, 0xF7, 0xFC);
+        var navInnerBorderColor = lightTheme
             ? Windows.UI.Color.FromArgb(0x36, palette.Ink.R, palette.Ink.G, palette.Ink.B)
-            : Windows.UI.Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
+            : Windows.UI.Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF);
+        var navInk = _navInkBrush ??= new SolidColorBrush(navInkColor);
+        if (navInk.Color != navInkColor) navInk.Color = navInkColor;
+        var navInnerBorder = _navInnerBorderBrush ??= new SolidColorBrush(navInnerBorderColor);
+        if (navInnerBorder.Color != navInnerBorderColor) navInnerBorder.Color = navInnerBorderColor;
         var cardRadius = theme switch
         {
             Models.TileTheme.Cyberpunk or Models.TileTheme.PixelArcade or Models.TileTheme.RetroCrt => 0.0,
@@ -1061,7 +1100,7 @@ public sealed partial class GameLibraryPage
         var hintFont = GameThemeVisuals.HintFont(theme);
 
         ApplyDetailBottomBarTheme();
-        var board = animate && new Windows.UI.ViewManagement.UISettings().AnimationsEnabled ? new Storyboard() : null;
+        var board = animate && UiSettings.AnimationsEnabled ? new Storyboard() : null;
         for (var index = 0; index < _detailSections.Length; index++)
         {
             var section = _detailSections[index];
@@ -1261,11 +1300,12 @@ public sealed partial class GameLibraryPage
         var theme = settings.TileTheme;
         var light = LauncherAppearance.UsesLightPages(theme);
         var palette = LauncherAppearance.HomeHints(settings);
+        var key = (theme, light, palette, _statusToastActive, _statusIsWarning);
+        if (_lastDetailBottomBarThemeKey == key) return;
+        _lastDetailBottomBarThemeKey = key;
+
         var barFill = BuildOpaqueThemedSurfaceBrush(palette, light);
-        var barBorder = theme is Models.TileTheme.Cyberpunk or Models.TileTheme.BlackGold or Models.TileTheme.RetroCrt or Models.TileTheme.PopComic
-            or Models.TileTheme.CrimsonObsidian or Models.TileTheme.AuroraEmerald
-            ? LauncherPageTheme.AccentBorder
-            : LauncherPageTheme.Border;
+        var barBorder = DetailBottomBarNormalBorder(theme);
         var barBorderThickness = new Thickness(theme == Models.TileTheme.PopComic ? 2 : 1);
         var barRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8));
         var triggerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 7));
@@ -1368,7 +1408,7 @@ public sealed partial class GameLibraryPage
             var navVisual = ElementCompositionPreview.GetElementVisual(DetailNavigation);
             var hintVisual = ElementCompositionPreview.GetElementVisual(DetailActionHintBar);
 
-            if (!animate || !stateChanged || !new Windows.UI.ViewManagement.UISettings().AnimationsEnabled)
+            if (!animate || !stateChanged || !UiSettings.AnimationsEnabled)
             {
                 navVisual.StopAnimation("Translation");
                 navVisual.StopAnimation("Opacity");
@@ -1502,6 +1542,12 @@ public sealed partial class GameLibraryPage
                 dismissDirect ? "当前页面操作提示，点击可隐藏卡包" : "当前页面操作提示，点击可返回主页");
     }
 
+    private static SolidColorBrush DetailBottomBarNormalBorder(Models.TileTheme theme) =>
+        theme is Models.TileTheme.Cyberpunk or Models.TileTheme.BlackGold or Models.TileTheme.RetroCrt or Models.TileTheme.PopComic
+            or Models.TileTheme.CrimsonObsidian or Models.TileTheme.AuroraEmerald
+            ? LauncherPageTheme.AccentBorder
+            : LauncherPageTheme.Border;
+
     private void UpdateLibraryStatusVisibility()
     {
         var active = _statusToastActive && _statusMessage.Length > 0;
@@ -1509,9 +1555,7 @@ public sealed partial class GameLibraryPage
         var glyph = _statusIsWarning ? "\uE7BA" : (_statusIsSuccess ? "\uE73E" : "\uE946");
         var iconBrush = _statusIsWarning ? LauncherPageTheme.Warning : LauncherPageTheme.Accent;
         var theme = SettingsService.Current.TileTheme;
-        var normalBorder = theme is Models.TileTheme.Cyberpunk or Models.TileTheme.BlackGold
-            ? LauncherPageTheme.AccentBorder
-            : LauncherPageTheme.Border;
+        var normalBorder = DetailBottomBarNormalBorder(theme);
         var toastBorder = _statusIsWarning ? LauncherPageTheme.Warning : LauncherPageTheme.AccentBorder;
 
         var showHomeToast = active && !showingDetails;
@@ -1553,11 +1597,11 @@ public sealed partial class GameLibraryPage
         if (_detailSections.Length == 0) return;
         var section = _detailSections[_detailSection];
         if (section.View.Content is not StackPanel body) return;
-        section.View.ChangeView(null, 0, null, disableAnimation: true);
+        if (section.View.VerticalOffset > 0.5)
+            section.View.ChangeView(null, 0, null, disableAnimation: true);
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             if (_game is null || _detailSections.Length == 0 || !ReferenceEquals(_detailSections[_detailSection], section) || !ReferenceEquals(section.View.Content, body)) return;
-            section.View.ChangeView(null, 0, null, disableAnimation: true);
             var target = ResolveFirstDetailControl(section, body);
             if (target is not null) SetDetailCursor(target, scrollIntoView: true, isFirstRow: true);
         });
@@ -1603,7 +1647,7 @@ public sealed partial class GameLibraryPage
         if (IsModWebModalOpen)
         {
             if (buttons.HasFlag(GamepadButtons.B) || buttons.HasFlag(GamepadButtons.View))
-                CloseModWebModal(cancelled: true);
+                CloseModWebModal(cancelled: true, userInitiated: true);
             return true;
         }
         if (_detailSections.Length == 0) return false;
@@ -1625,19 +1669,13 @@ public sealed partial class GameLibraryPage
             if (buttons.HasFlag(GamepadButtons.DPadLeft))
             {
                 if (_detailSections.Length > 1)
-                {
                     SwitchDetailSection((_detailSection - 1 + _detailSections.Length) % _detailSections.Length, focusContent: false, direction: -1);
-                    HighlightDetailNavBar();
-                }
                 return true;
             }
             if (buttons.HasFlag(GamepadButtons.DPadRight))
             {
                 if (_detailSections.Length > 1)
-                {
                     SwitchDetailSection((_detailSection + 1) % _detailSections.Length, focusContent: false, direction: 1);
-                    HighlightDetailNavBar();
-                }
                 return true;
             }
             if (buttons.HasFlag(GamepadButtons.A))
@@ -1742,7 +1780,7 @@ public sealed partial class GameLibraryPage
             }
             if (_detailNavExpanded) SetDetailNavExpanded(false, animate: true);
             var targetRow = rowsList[ri + 1];
-            SetDetailCursor(targetRow[0].Control, scrollIntoView: true, isLastRow: ri + 1 == rowsList.Count - 1);
+            SetDetailCursor(NearestInRow(targetRow, rowsList[ri][ci].X), scrollIntoView: true, isLastRow: ri + 1 == rowsList.Count - 1);
             return true;
         }
         if (buttons.HasFlag(GamepadButtons.DPadLeft))
@@ -1886,12 +1924,13 @@ public sealed partial class GameLibraryPage
         }
     }
 
-    private void HighlightDetailNavBar()
+    private void HighlightDetailNavBar(bool relayout = true)
     {
+        var seq = ++_detailNavHighlightSeq;
         RestoreDetailCursorVisual();
         _detailCursor = null;
         FocusRing.HideCurrent(XamlRoot);
-        LayoutDetailNavigation();
+        if (relayout) LayoutDetailNavigation();
         if (IsDetailTransitionActive)
         {
             _detailGlow?.Hide();
@@ -1899,9 +1938,9 @@ public sealed partial class GameLibraryPage
         }
         var activeCard = _detailSections[_detailSection].NavigationCard;
         _detailGlow?.Show(activeCard);
-        _ = Task.Delay(240).ContinueWith(_ => DispatcherQueue.TryEnqueue(() =>
+        _ = Task.Delay(275).ContinueWith(_ => DispatcherQueue.TryEnqueue(() =>
         {
-            if (_detailCursorOnNavBar && _game is not null && !IsDetailTransitionActive)
+            if (seq == _detailNavHighlightSeq && _detailCursorOnNavBar && _game is not null && !IsDetailTransitionActive)
                 _detailGlow?.Refresh();
         }));
     }
@@ -1971,15 +2010,42 @@ public sealed partial class GameLibraryPage
         if (target is not TextBox) FocusRing.HideCurrent(XamlRoot);
 
         var view = _detailSections[_detailSection].View;
+        var scrolled = false;
         if (scrollIntoView)
         {
             ScrollHorizontalParentIntoView(target);
+            var beforeOffset = view.VerticalOffset;
             if (isFirstRow)
-                view.ChangeView(null, 0, null, disableAnimation: true);
+            {
+                if (beforeOffset > 0.5)
+                {
+                    view.ChangeView(null, 0, null, disableAnimation: true);
+                    scrolled = true;
+                }
+            }
             else if (isLastRow)
-                view.ChangeView(null, view.ScrollableHeight, null, disableAnimation: true);
+            {
+                var bottomOffset = Math.Max(0, view.ScrollableHeight);
+                if (Math.Abs(bottomOffset - beforeOffset) > 0.5)
+                {
+                    view.ChangeView(null, bottomOffset, null, disableAnimation: true);
+                    scrolled = true;
+                }
+            }
             else
+            {
                 SelectionGlow.ScrollIntoView(view, target, topMargin: 16, bottomMargin: DetailNavigation.Height + 20);
+                // 滚动变更可能异步生效，先检查目标是否处于视口外以决定是否延后 1 帧亮光晕
+                if (view.ViewportHeight > 0 && target.ActualHeight > 0 && target.IsLoaded && view.IsLoaded)
+                {
+                    try
+                    {
+                        var top = target.TransformToVisual(view).TransformPoint(new Point(0, 0)).Y;
+                        scrolled = top < 16 || top + target.ActualHeight > view.ViewportHeight - (DetailNavigation.Height + 20);
+                    }
+                    catch { }
+                }
+            }
         }
 
         _detailGlow?.SetPageStyle(SettingsService.Current.TileTheme);
@@ -2001,6 +2067,17 @@ public sealed partial class GameLibraryPage
         if (IsDetailTransitionActive)
         {
             _detailGlow?.Hide();
+            return;
+        }
+
+        if (scrolled)
+        {
+            _detailGlow?.Hide();
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+            {
+                if (ReferenceEquals(_detailCursor, target) && !_detailCursorOnNavBar && !IsDetailTransitionActive)
+                    ApplyDetailGlowVisual(target);
+            });
             return;
         }
 
@@ -2053,13 +2130,14 @@ public sealed partial class GameLibraryPage
             var visual = ElementCompositionPreview.GetElementVisual(element);
             if (element is FrameworkElement fe && fe.ActualWidth > 0 && fe.ActualHeight > 0)
             {
-                if (focused && !pulse && (fe.ActualWidth > 200 || fe.ActualHeight > 80))
+                if (!pulse && (fe.ActualWidth > 200 || fe.ActualHeight > 80))
                 {
-                    visual.Scale = Vector3.One;
+                    if (visual.Scale != Vector3.One) visual.Scale = Vector3.One;
                     return;
                 }
                 visual.CenterPoint = new Vector3((float)(fe.ActualWidth / 2.0), (float)(fe.ActualHeight / 2.0), 0f);
             }
+            if (!focused && !pulse && visual.Scale == Vector3.One) return;
             var compositor = visual.Compositor;
             var anim = compositor.CreateVector3KeyFrameAnimation();
             var ease = compositor.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1.0f), new Vector2(0.36f, 1.0f));
@@ -2220,9 +2298,11 @@ public sealed partial class GameLibraryPage
         CancelNewsFetch();
         CancelAchievementsFetch();
         CancelMediaFetch();
+        CancelInstallSizeFetch();
         ResetSaveViewState();
         ResetTrainerViewState();
         ResetOptiViewState();
+        ResetDisplayViewState();
         ResetGamepadMapViewState();
         ResetModViewState();
         _activePerformanceControl?.SetActive(false);

@@ -68,6 +68,13 @@ public sealed partial class GameLibrarySettingsPage
         return mod < 0 ? mod + count : mod;
     }
 
+    private static readonly Windows.UI.ViewManagement.UISettings GalleryUiSettings = new();
+    private long _galleryLastWheelTick;
+    private SolidColorBrush? _galleryAccentBrush;
+    private SolidColorBrush? _galleryIdleDotBrush;
+    private Color? _galleryChromeAccent;
+    private bool _galleryChromeHasItems;
+
     private double ComputeCircularOffset(int cardIndex, double position, int count)
     {
         if (count <= 1) return 0;
@@ -75,8 +82,8 @@ public sealed partial class GameLibrarySettingsPage
         if (raw < 0) raw += count;
         if (count == 2)
             return _galleryLastSwipeDir > 0
-                ? (raw >= 1.0 ? raw - 2.0 : raw)
-                : (raw > 1.0 ? raw - 2.0 : raw);
+                ? (raw > 1.0 ? raw - 2.0 : raw)
+                : (raw >= 1.0 ? raw - 2.0 : raw);
 
         var half = count / 2.0;
         return raw >= half ? raw - count : raw;
@@ -84,11 +91,15 @@ public sealed partial class GameLibrarySettingsPage
 
     private void OnGalleryPointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (_poolSlots.Count == 0) return;
+        if (_busy || IsCapturing || _poolSlots.Count == 0) return;
+        var ptrPoint = e.GetCurrentPoint(PageRoot);
+        if (e.Pointer.PointerDeviceType == PointerDeviceType.Mouse && !ptrPoint.Properties.IsLeftButtonPressed)
+            return;
+
         StopGalleryAnimation();
         _galleryDragStartPos = _galleryPosition;
 
-        var point = e.GetCurrentPoint(PageRoot).Position;
+        var point = ptrPoint.Position;
         // 按视觉层级从前景到背景命中，确保居中主卡优先响应点击与上拖
         var card = _poolSlots
             .Where(slot => slot.Button.Opacity > 0.22)
@@ -101,21 +112,22 @@ public sealed partial class GameLibrarySettingsPage
 
     private void OnGalleryWheel(object sender, PointerRoutedEventArgs e)
     {
-        if (_poolSlots.Count < 2) return;
+        if (_busy || IsCapturing || _poolSlots.Count < 2) return;
         var props = e.GetCurrentPoint(PoolPointerSurface).Properties;
-        if (props.IsHorizontalMouseWheel)
+        var delta = props.MouseWheelDelta;
+        if (delta == 0) return;
+        if (!props.IsHorizontalMouseWheel && ContentScroll.ScrollableHeight > 1.0) return;
+
+        var now = Environment.TickCount64;
+        if (now - _galleryLastWheelTick < 110)
         {
-            BrowseGallery(Math.Sign(props.MouseWheelDelta));
             e.Handled = true;
             return;
         }
-
-        // 页面无需竖向滚动时，鼠标滚轮也可在展示台直接循环切卡
-        if (ContentScroll.ScrollableHeight <= 1.0 && props.MouseWheelDelta != 0)
-        {
-            BrowseGallery(props.MouseWheelDelta < 0 ? 1 : -1);
-            e.Handled = true;
-        }
+        _galleryLastWheelTick = now;
+        PlaySelectSound();
+        BrowseGallery(props.IsHorizontalMouseWheel ? Math.Sign(delta) : (delta < 0 ? 1 : -1));
+        e.Handled = true;
     }
 
     private void OnGalleryPrevClick(object sender, RoutedEventArgs e)
@@ -146,7 +158,7 @@ public sealed partial class GameLibrarySettingsPage
                 Width = 5,
                 Height = 5,
                 CornerRadius = new CornerRadius(2.5),
-                Background = new SolidColorBrush(Color.FromArgb(0x46, 0xFF, 0xFF, 0xFF)),
+                Background = _galleryIdleDotBrush ??= new SolidColorBrush(Color.FromArgb(0x46, 0xFF, 0xFF, 0xFF)),
                 VerticalAlignment = VerticalAlignment.Center
             };
             _galleryDots.Add(dot);
@@ -156,12 +168,14 @@ public sealed partial class GameLibrarySettingsPage
 
     private void UpdateGalleryShowcaseChrome()
     {
-        var packablePoolCount = _poolSlots.Count(slot =>
+        var packablePoolCount = 0;
+        var lockedPoolCount = 0;
+        foreach (var slot in _poolSlots)
         {
             var def = GameLibraryCardCatalog.Find(slot.CardId);
-            return def is not null && !def.ComingSoon && !GameLibraryCardCatalog.IsCardLocked(def);
-        });
-        var lockedPoolCount = _poolSlots.Count(slot => GameLibraryCardCatalog.IsCardLocked(slot.CardId));
+            if (GameLibraryCardCatalog.IsCardLocked(def)) lockedPoolCount++;
+            else if (def is not null && !def.ComingSoon) packablePoolCount++;
+        }
         var comingSoonPoolCount = _poolSlots.Count - packablePoolCount - lockedPoolCount;
         if (PoolCountBadge is not null)
         {
@@ -173,7 +187,8 @@ public sealed partial class GameLibrarySettingsPage
         }
 
         var hasMultiple = _poolSlots.Count > 1;
-        var focusedCard = _poolSlots.Count > 0
+        var hasItems = _poolSlots.Count > 0;
+        var focusedCard = hasItems
             ? GameLibraryCardCatalog.Find(_poolSlots[Math.Clamp(_galleryIndex, 0, _poolSlots.Count - 1)].CardId)
             : null;
         var focusedLocked = GameLibraryCardCatalog.IsCardLocked(focusedCard);
@@ -182,7 +197,7 @@ public sealed partial class GameLibrarySettingsPage
         if (GalleryNextButton is not null) GalleryNextButton.Visibility = hasMultiple ? Visibility.Visible : Visibility.Collapsed;
         if (PoolSwipeHint is not null)
         {
-            var showHint = _poolSlots.Count > 0 && (_showcaseColumnWidth <= 0 || _showcaseColumnWidth >= 310);
+            var showHint = hasItems && (_showcaseColumnWidth <= 0 || _showcaseColumnWidth >= 310);
             PoolSwipeHint.Visibility = showHint ? Visibility.Visible : Visibility.Collapsed;
             var compact = _showcaseColumnWidth is > 0 and < 450;
             PoolSwipeHint.Text = focusedLocked
@@ -194,56 +209,63 @@ public sealed partial class GameLibrarySettingsPage
                         : (hasMultiple ? (compact ? "◀ 滑选 · 点按装入" : "◀ 左右滑选 · 点按或拖入") : "点按或左拖装入"));
         }
 
-        var accent = _poolSlots.Count > 0
+        var accent = hasItems
             ? _poolSlots[Math.Clamp(_galleryIndex, 0, _poolSlots.Count - 1)].Accent
             : LauncherPageTheme.Accent.Color;
 
-        if (ShowcaseAccentBar is not null)
-            ShowcaseAccentBar.Background = new SolidColorBrush(accent);
+        var accentBrush = _galleryAccentBrush ??= new SolidColorBrush(accent);
+        if (accentBrush.Color != accent) accentBrush.Color = accent;
+        if (ShowcaseAccentBar is not null && !ReferenceEquals(ShowcaseAccentBar.Background, accentBrush))
+            ShowcaseAccentBar.Background = accentBrush;
 
-        if (PoolSpotlightGlow is not null)
+        if (_galleryChromeAccent != accent || _galleryChromeHasItems != hasItems)
         {
-            PoolSpotlightGlow.Background = new RadialGradientBrush
+            _galleryChromeAccent = accent;
+            _galleryChromeHasItems = hasItems;
+            if (PoolSpotlightGlow is not null)
             {
-                Center = new Point(0.5, 0.08),
-                GradientOrigin = new Point(0.5, 0.02),
-                RadiusX = 0.56,
-                RadiusY = 0.72,
-                GradientStops =
+                PoolSpotlightGlow.Background = new RadialGradientBrush
                 {
-                    new GradientStop { Color = Color.FromArgb(_poolSlots.Count > 0 ? (byte)0x32 : (byte)0x16, accent.R, accent.G, accent.B), Offset = 0 },
-                    new GradientStop { Color = Color.FromArgb(0x0A, accent.R, accent.G, accent.B), Offset = 0.55 },
-                    new GradientStop { Color = Color.FromArgb(0x00, accent.R, accent.G, accent.B), Offset = 1 }
-                }
-            };
-        }
+                    Center = new Point(0.5, 0.08),
+                    GradientOrigin = new Point(0.5, 0.02),
+                    RadiusX = 0.56,
+                    RadiusY = 0.72,
+                    GradientStops =
+                    {
+                        new GradientStop { Color = Color.FromArgb(hasItems ? (byte)0x32 : (byte)0x16, accent.R, accent.G, accent.B), Offset = 0 },
+                        new GradientStop { Color = Color.FromArgb(0x0A, accent.R, accent.G, accent.B), Offset = 0.55 },
+                        new GradientStop { Color = Color.FromArgb(0x00, accent.R, accent.G, accent.B), Offset = 1 }
+                    }
+                };
+            }
 
-        if (PoolTrayHighlight is not null)
-        {
-            PoolTrayHighlight.Background = new LinearGradientBrush
+            if (PoolTrayHighlight is not null)
             {
-                StartPoint = new Point(0, 0),
-                EndPoint = new Point(1, 0),
-                GradientStops =
+                PoolTrayHighlight.Background = new LinearGradientBrush
                 {
-                    new GradientStop { Color = Color.FromArgb(0x00, accent.R, accent.G, accent.B), Offset = 0 },
-                    new GradientStop { Color = Color.FromArgb(_poolSlots.Count > 0 ? (byte)0xC0 : (byte)0x40, accent.R, accent.G, accent.B), Offset = 0.5 },
-                    new GradientStop { Color = Color.FromArgb(0x00, accent.R, accent.G, accent.B), Offset = 1 }
-                }
-            };
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 0),
+                    GradientStops =
+                    {
+                        new GradientStop { Color = Color.FromArgb(0x00, accent.R, accent.G, accent.B), Offset = 0 },
+                        new GradientStop { Color = Color.FromArgb(hasItems ? (byte)0xC0 : (byte)0x40, accent.R, accent.G, accent.B), Offset = 0.5 },
+                        new GradientStop { Color = Color.FromArgb(0x00, accent.R, accent.G, accent.B), Offset = 1 }
+                    }
+                };
+            }
         }
 
         var light = LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
         var idleDotColor = light
             ? Color.FromArgb(0x40, 0x1A, 0x24, 0x36)
             : Color.FromArgb(0x46, 0xFF, 0xFF, 0xFF);
+        var idleDotBrush = _galleryIdleDotBrush ??= new SolidColorBrush(idleDotColor);
+        if (idleDotBrush.Color != idleDotColor) idleDotBrush.Color = idleDotColor;
         for (var i = 0; i < _galleryDots.Count; i++)
         {
             var active = i == _galleryIndex;
             _galleryDots[i].Width = active ? 16 : 5;
-            _galleryDots[i].Background = active
-                ? new SolidColorBrush(accent)
-                : new SolidColorBrush(idleDotColor);
+            _galleryDots[i].Background = active ? accentBrush : idleDotBrush;
         }
     }
 
@@ -256,6 +278,7 @@ public sealed partial class GameLibrarySettingsPage
 
         var count = _poolSlots.Count;
         var centerX = width / 2.0;
+        var baseLeft = centerX - _poolCardWidth / 2.0;
         var step = GalleryStepSpacing;
         var baseTop = Math.Max(12.0, (height - _poolCardHeight) / 2.0 - 5.0);
         var half = count / 2.0;
@@ -281,11 +304,17 @@ public sealed partial class GameLibrarySettingsPage
             var isDraggedSelf = _isDragging && _dragSource == DragSource.Pool &&
                 string.Equals(slot.CardId, _dragCardId, StringComparison.OrdinalIgnoreCase);
 
-            var left = centerX + rel * step - _poolCardWidth / 2.0;
-            Canvas.SetLeft(slot.Button, left);
-            Canvas.SetTop(slot.Button, baseTop);
-            Canvas.SetZIndex(slot.Button, 100 - (int)Math.Round(absRel * 28));
+            var curLeft = Canvas.GetLeft(slot.Button);
+            if (double.IsNaN(curLeft) || Math.Abs(curLeft - baseLeft) > 0.5)
+                Canvas.SetLeft(slot.Button, baseLeft);
+            var curTop = Canvas.GetTop(slot.Button);
+            if (double.IsNaN(curTop) || Math.Abs(curTop - baseTop) > 0.5)
+                Canvas.SetTop(slot.Button, baseTop);
+            var targetZ = 100 - (int)Math.Round(absRel * 28);
+            if (Canvas.GetZIndex(slot.Button) != targetZ)
+                Canvas.SetZIndex(slot.Button, targetZ);
 
+            slot.Transform.TranslateX = rel * step;
             slot.Transform.ScaleX = scale;
             slot.Transform.ScaleY = scale;
             slot.Transform.Rotation = tilt;
@@ -305,7 +334,7 @@ public sealed partial class GameLibrarySettingsPage
             var current = i == _galleryIndex;
             var slot = _poolSlots[i];
             slot.Button.BorderBrush = current ? LauncherPageTheme.AccentBorder : slot.IdleBorder;
-            slot.Button.BorderThickness = new Thickness(current ? 1.6 : 1.0);
+            slot.Button.BorderThickness = new Thickness(current ? 1.5 : 1.0);
             AutomationProperties.SetItemStatus(slot.Button, current ? "已选中" : "");
         }
         UpdateGalleryShowcaseChrome();
@@ -339,6 +368,7 @@ public sealed partial class GameLibrarySettingsPage
     private void SelectGalleryCard(int index)
     {
         if (index < 0 || index >= _poolSlots.Count) return;
+        var animated = false;
         if (_galleryIndex != index)
         {
             var rel = ComputeCircularOffset(index, _galleryPosition, _poolSlots.Count);
@@ -346,9 +376,12 @@ public sealed partial class GameLibrarySettingsPage
             {
                 _galleryLastSwipeDir = rel >= 0 ? 1 : -1;
                 AnimateGalleryTo(_galleryPosition + rel);
+                animated = true;
             }
         }
-        SelectControl(_poolSlots[index].Button);
+        var targetBtn = _poolSlots[index].Button;
+        if (!animated || _index < 0 || _index >= _items.Count || !ReferenceEquals(_items[_index].Control, targetBtn))
+            SelectControl(targetBtn);
     }
 
     private void PanGallery(double pointerDelta)
@@ -386,7 +419,7 @@ public sealed partial class GameLibrarySettingsPage
         if (indexChanged) UpdateGallerySelection();
 
         var animationsEnabled = true;
-        try { animationsEnabled = new Windows.UI.ViewManagement.UISettings().AnimationsEnabled; }
+        try { animationsEnabled = GalleryUiSettings.AnimationsEnabled; }
         catch { }
 
         if (!animationsEnabled || Math.Abs(_galleryPosition - targetPosition) < 0.004)
@@ -420,11 +453,6 @@ public sealed partial class GameLibrarySettingsPage
 
         var elapsed = Environment.TickCount64 - _galleryAnimStartTick;
         var t = Math.Clamp(elapsed / GalleryAnimDurationMs, 0.0, 1.0);
-        // Cubic ease-out 顺滑阻尼回弹感
-        var eased = 1.0 - Math.Pow(1.0 - t, 3.0);
-        _galleryPosition = _galleryAnimFrom + (_galleryAnimTo - _galleryAnimFrom) * eased;
-        LayoutCardGallery();
-
         if (t >= 1.0)
         {
             StopGalleryAnimation();
@@ -432,7 +460,13 @@ public sealed partial class GameLibrarySettingsPage
             _galleryPosition = _galleryIndex;
             _galleryTarget = _galleryIndex;
             LayoutCardGallery();
+            return;
         }
+
+        // Cubic ease-out 顺滑阻尼回弹感
+        var eased = 1.0 - Math.Pow(1.0 - t, 3.0);
+        _galleryPosition = _galleryAnimFrom + (_galleryAnimTo - _galleryAnimFrom) * eased;
+        LayoutCardGallery();
     }
 
     private void StopGalleryAnimation()

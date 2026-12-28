@@ -179,6 +179,11 @@ public sealed partial class GameLibraryPage : Page
         StopSpotlightCloudPulse();
         StopSpotlightVideo();
         StopDetailRunStateMonitor();
+        StopTrainerMonitor();
+        StopOptiMonitor();
+        _detailNavigationMotion?.Stop();
+        _detailNavigationMotion = null;
+        _detailNavRetractTimer?.Stop();
         _activePerformanceControl?.SetActive(false);
     }
 
@@ -195,9 +200,15 @@ public sealed partial class GameLibraryPage : Page
         StopSpotlightCloudPulse();
         StopSpotlightVideo();
         StopDetailRunStateMonitor();
+        StopTrainerMonitor();
+        StopOptiMonitor();
+        _detailNavigationMotion?.Stop();
+        _detailNavigationMotion = null;
+        _detailNavRetractTimer?.Stop();
         CancelNewsFetch();
         CancelAchievementsFetch();
         CancelMediaFetch();
+        CancelInstallSizeFetch();
         CancelSaveListFetch();
         _activePerformanceControl?.SetActive(false);
     }
@@ -478,6 +489,7 @@ public sealed partial class GameLibraryPage : Page
         CancelNewsFetch();
         CancelAchievementsFetch();
         CancelMediaFetch();
+        CancelInstallSizeFetch();
         CancelSaveListFetch();
         ResetTrainerViewState();
         ResetOptiViewState();
@@ -489,6 +501,9 @@ public sealed partial class GameLibraryPage : Page
         _activePerformanceControl?.SetActive(false);
         DetachCachedPerformanceControl();
         StopDetailRunStateMonitor();
+        _detailNavigationMotion?.Stop();
+        _detailNavigationMotion = null;
+        _detailNavRetractTimer?.Stop();
         _statusToastTimer?.Stop();
         _statusToastActive = false;
         _statusMessage = "";
@@ -1504,7 +1519,7 @@ public sealed partial class GameLibraryPage : Page
         _heroActionButton = playButton;
         _heroActionGlyph = playGlyph;
         _heroActionLabel = playLabel;
-        _heroGameRunning = false;
+        _lastHeroRunVisualKey = null;
         var actions = new Grid();
         actions.ColumnDefinitions.Add(new ColumnDefinition());
         _heroCloseColumn = new ColumnDefinition { Width = new GridLength(0) };
@@ -1517,6 +1532,8 @@ public sealed partial class GameLibraryPage : Page
         _heroCloseGlyph = closeGlyph;
         _heroCloseLabel = closeLabel;
         ApplyHeroCloseButtonStyle(close, closeGlyph, closeLabel);
+        if (_heroGameRunning && _game?.Id == game.Id)
+            ApplyHeroRunningState(game, true);
         Grid.SetColumn(close, 1);
         actions.Children.Add(close);
         actionBar.Children.Add(actions);
@@ -1716,6 +1733,7 @@ public sealed partial class GameLibraryPage : Page
             _detailRunStateTimer.Interval = TimeSpan.FromMilliseconds(1200);
             _detailRunStateTimer.Tick += (_, _) =>
             {
+                if (!IsLoaded || App.Main?.IsShown != true) return;
                 if (_game is { } current) _ = RefreshHeroRunningStateAsync(current);
             };
         }
@@ -1724,6 +1742,10 @@ public sealed partial class GameLibraryPage : Page
     }
 
     private void StopDetailRunStateMonitor() => _detailRunStateTimer?.Stop();
+
+    private static readonly SolidColorBrush HeroRunningGreenBrush = new(Color.FromArgb(255, 34, 197, 94));
+    private static readonly SolidColorBrush HeroActionRestBorderBrush = new(Color.FromArgb(84, 255, 255, 255));
+    private (Guid GameId, bool Running, bool Paused, bool Launching, bool Closing, bool Available, Models.TileTheme Theme, Button? ActionBtn)? _lastHeroRunVisualKey;
 
     /// <summary>当前卡片的游戏是否正在运行：优先用运行态轮询结果，未命中时再即时确认一次。</summary>
     private bool IsDetailGameRunning(GameLibraryEntry game)
@@ -1735,7 +1757,7 @@ public sealed partial class GameLibraryPage : Page
 
     private async Task RefreshHeroRunningStateAsync(GameLibraryEntry game)
     {
-        if (_runStateCheckBusy || _closingGame || _game?.Id != game.Id) return;
+        if (_runStateCheckBusy || _closingGame || _game?.Id != game.Id || !IsLoaded || App.Main?.IsShown != true) return;
         _runStateCheckBusy = true;
         try
         {
@@ -1775,11 +1797,14 @@ public sealed partial class GameLibraryPage : Page
         }
         UpdateDetailBackHint();
         var launching = !running && (_launching || Environment.TickCount64 < _launchGraceUntilMs);
+        var visualKey = (game.Id, running, paused, launching, _closingGame, game.IsAvailable, SettingsService.Current.TileTheme, _heroActionButton);
+        if (_lastHeroRunVisualKey == visualKey) return;
+        _lastHeroRunVisualKey = visualKey;
 
         if (_heroStatusDot is { } dot)
         {
             dot.Fill = paused ? LauncherPageTheme.Warning : running
-                ? new SolidColorBrush(Color.FromArgb(255, 34, 197, 94))
+                ? HeroRunningGreenBrush
                 : launching ? LauncherPageTheme.Accent
                 : (game.IsAvailable ? LauncherPageTheme.Success : LauncherPageTheme.Warning);
         }
@@ -1810,7 +1835,7 @@ public sealed partial class GameLibraryPage : Page
                 : (game.IsAvailable ? "开始游戏" : "定位启动入口");
             btn.Background = CreateHeroLaunchBrush(warning, running: false);
             btn.Foreground = warning ? LauncherPageTheme.Warning : LauncherPageTheme.OnAccent;
-            var restBorder = warning ? LauncherPageTheme.Warning : new SolidColorBrush(Color.FromArgb(84, 255, 255, 255));
+            var restBorder = warning ? LauncherPageTheme.Warning : HeroActionRestBorderBrush;
             RestControlBorders.Remove(btn);
             RestControlBorders.Add(btn, new RestBorder(restBorder, new Thickness(1)));
             btn.BorderBrush = ReferenceEquals(_detailCursor, btn) ? LauncherPageTheme.Accent : restBorder;
@@ -2015,9 +2040,11 @@ public sealed partial class GameLibraryPage : Page
         bool forceRefresh)
     {
         CancelAchievementsFetch();
-        var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        _achievementsCts = cts;
-        var token = cts.Token;
+        var cancelCts = new CancellationTokenSource();
+        _achievementsCts = cancelCts;
+        var cancelToken = cancelCts.Token;
+        using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancelToken, timeoutCts.Token);
 
         host.Children.Clear();
         host.Children.Add(CreateDetailCard(new StackPanel
@@ -2033,14 +2060,14 @@ public sealed partial class GameLibraryPage : Page
 
         try
         {
-            var summary = await GameLibraryPlatformDataService.GetAchievementsAsync(game, token, forceRefresh);
-            if (token.IsCancellationRequested || _game?.Id != game.Id) return;
+            var summary = await GameLibraryPlatformDataService.GetAchievementsAsync(game, linked.Token, forceRefresh);
+            if (cancelToken.IsCancellationRequested || _game?.Id != game.Id) return;
             RenderAchievements(host, game, summary, heroAchievementBadge, heroAchievementText);
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (cancelToken.IsCancellationRequested) { }
         catch (Exception error)
         {
-            if (_game?.Id != game.Id) return;
+            if (cancelToken.IsCancellationRequested || _game?.Id != game.Id) return;
             DebugLog.Write($"[平台成就] 加载失败：{error.Message}");
             RenderAchievements(host, game, null, heroAchievementBadge, heroAchievementText);
         }
@@ -3145,12 +3172,26 @@ public sealed partial class GameLibraryPage : Page
         };
     }
 
+    private CancellationTokenSource? _installSizeCts;
+
+    private void CancelInstallSizeFetch()
+    {
+        var previous = Interlocked.Exchange(ref _installSizeCts, null);
+        if (previous is null) return;
+        try { previous.Cancel(); } catch { }
+        try { previous.Dispose(); } catch { }
+    }
+
     private async Task LoadInstallSizeAsync(GameLibraryEntry game, Border chip, TextBlock label)
     {
+        CancelInstallSizeFetch();
+        var cts = new CancellationTokenSource();
+        _installSizeCts = cts;
+        var token = cts.Token;
         try
         {
-            var bytes = await GameLibraryPlatformDataService.GetInstallSizeBytesAsync(game, CancellationToken.None);
-            if (_game?.Id != game.Id || bytes is not > 0) return;
+            var bytes = await GameLibraryPlatformDataService.GetInstallSizeBytesAsync(game, token);
+            if (token.IsCancellationRequested || _game?.Id != game.Id || bytes is not > 0) return;
             label.Text = $"占用 {GameLibraryPlatformDataService.FormatFileSize(bytes.Value)}";
             chip.Visibility = Visibility.Visible;
         }
@@ -3208,20 +3249,22 @@ public sealed partial class GameLibraryPage : Page
     private async Task LoadScreenshotsAsync(GameLibraryEntry game, StackPanel host)
     {
         CancelMediaFetch();
-        var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        _mediaCts = cts;
-        var token = cts.Token;
+        var cancelCts = new CancellationTokenSource();
+        _mediaCts = cancelCts;
+        var cancelToken = cancelCts.Token;
+        using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancelToken, timeoutCts.Token);
 
         try
         {
-            var items = await GameLibraryPlatformDataService.GetScreenshotsAsync(game, token);
-            if (token.IsCancellationRequested || _game?.Id != game.Id) return;
+            var items = await GameLibraryPlatformDataService.GetScreenshotsAsync(game, linked.Token);
+            if (cancelToken.IsCancellationRequested || _game?.Id != game.Id) return;
             RenderScreenshots(host, game, items);
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (cancelToken.IsCancellationRequested) { }
         catch (Exception error)
         {
-            if (_game?.Id != game.Id) return;
+            if (cancelToken.IsCancellationRequested || _game?.Id != game.Id) return;
             DebugLog.Write($"[游戏截图] 扫描失败：{error.Message}");
             RenderScreenshots(host, game, []);
         }
@@ -4047,9 +4090,10 @@ public sealed partial class GameLibraryPage : Page
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Back);
         if (_game is not null)
         {
-            if (_saveSettingsOpen) CloseSaveSettings();
-            if (_optiSettingsOpen) CloseOptiSettings();
-            if (_gamepadMapEditorOpen) CloseGamepadMapEditor();
+            if (_saveSettingsOpen) { CloseSaveSettings(); return; }
+            if (_optiSettingsOpen) { CloseOptiSettings(); return; }
+            if (_displayLosslessSettingsOpen) { CloseDisplayLosslessSettings(); return; }
+            if (_gamepadMapEditorOpen) { CloseGamepadMapEditor(); return; }
             if (IsModInSubView)
             {
                 CloseModSubView();
@@ -4079,7 +4123,7 @@ public sealed partial class GameLibraryPage : Page
         if (TryCloseOpenComboBox()) return;
         if (TryCloseModCategoryFlyout()) return;
         if (_dialog is not null) { _dialog.Hide(); return; }
-        if (IsModWebModalOpen) { CloseModWebModal(cancelled: true); return; }
+        if (IsModWebModalOpen) { CloseModWebModal(cancelled: true, userInitiated: true); return; }
         if (IsCapturing)
         {
             _cancelMappingCapture?.Invoke();
@@ -4142,9 +4186,13 @@ public sealed partial class GameLibraryPage : Page
             App.Main?.DismissGameLibrary(this);
             return;
         }
-        if (_saveSettingsOpen) CloseSaveSettings();
-        if (_optiSettingsOpen) CloseOptiSettings();
-        if (_gamepadMapEditorOpen) CloseGamepadMapEditor();
+        _activeSaveSettingsControl?.CancelPendingOperations();
+        _activeSaveSettingsControl = null;
+        _saveSettingsOpen = false;
+        _optiSettingsOpen = false;
+        _displayLosslessSettingsOpen = false;
+        if (_gamepadMapEditorOpen) StopGamepadMapCapture();
+        _gamepadMapEditorOpen = false;
         if (IsModInSubView) ResetModViewState();
         _game = null;
         _hideOnlineCards = false;

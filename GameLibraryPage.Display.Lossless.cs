@@ -13,13 +13,31 @@ public sealed partial class GameLibraryPage
 {
     private bool _displayLosslessSettingsOpen;
     private CancellationTokenSource? _displayLosslessSaveCts;
+    private readonly SemaphoreSlim _displayLosslessWriteGate = new(1, 1);
+    private int _displayLosslessWriteSeq;
 
     private void ResetDisplayViewState()
     {
+        FlushPendingDisplayProfileSave();
         _displayLosslessSettingsOpen = false;
-        _displayLosslessSaveCts?.Cancel();
-        _displayLosslessSaveCts?.Dispose();
-        _displayLosslessSaveCts = null;
+        _displayRebuildQueued = false;
+        _displaySliderSteppers.Clear();
+
+        var prevSync = Interlocked.Exchange(ref _displaySyncCts, null);
+        if (prevSync is not null)
+        {
+            try { prevSync.Cancel(); }
+            catch { }
+            finally { prevSync.Dispose(); }
+        }
+
+        var prevSave = Interlocked.Exchange(ref _displayLosslessSaveCts, null);
+        if (prevSave is not null)
+        {
+            try { prevSave.Cancel(); }
+            catch { }
+            finally { prevSave.Dispose(); }
+        }
     }
 
     private void OpenDisplayLosslessSettings()
@@ -39,13 +57,44 @@ public sealed partial class GameLibraryPage
             RebuildDisplaySectionOnly(focusContent: true);
     }
 
+    private void InvalidateDisplayNavRows()
+    {
+        var idx = FindDetailSectionIndex(GameLibraryCardIds.Display);
+        if (idx >= 0 && idx < _detailSections.Length)
+            _detailSections[idx].CachedNavRows = null;
+    }
+
+    private static void SelectLosslessComboByTag(ComboBox combo, string? tag)
+    {
+        var target = tag ?? "";
+        for (var i = 0; i < combo.Items.Count; i++)
+        {
+            if (combo.Items[i] is ComboBoxItem { Tag: string t }
+                && string.Equals(t, target, StringComparison.OrdinalIgnoreCase))
+            {
+                if (combo.SelectedIndex != i) combo.SelectedIndex = i;
+                return;
+            }
+        }
+        if (combo.Items.Count > 0 && combo.SelectedIndex != 0)
+            combo.SelectedIndex = 0;
+    }
+
+    private static string LatencyTagFor(int maxFrameLatency) => maxFrameLatency switch
+    {
+        <= 1 => "1",
+        2 => "2",
+        3 => "3",
+        4 => "4",
+        <= 7 => "5",
+        _ => "10"
+    };
+
     private Control BuildDisplayLosslessSettingsPage(StackPanel host, GameLibraryEntry game)
     {
         var theme = SettingsService.Current.TileTheme;
-        var light = LauncherAppearance.UsesLightPages(theme);
         var btnRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8));
         var tileRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 9));
-        var badgeRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 5));
 
         var widget = ConfigService.FindLosslessWidget() ?? new LaunchItem
         {
@@ -58,6 +107,8 @@ public sealed partial class GameLibraryPage
         var (currentParams, syncStatus) = LosslessScalingService.ReadProfileParams(currentProfile);
         var profiles = LosslessScalingService.ReadProfiles();
         var duckColor = Color.FromArgb(0xFF, 0xFB, 0xBF, 0x24);
+        var suppressControlEvents = false;
+        var profileLoadSeq = 0;
 
         // =====================================================================
         // 1) 顶部栏：返回画面 + 标题 + 打开本体
@@ -147,6 +198,7 @@ public sealed partial class GameLibraryPage
             draft.LosslessPath = string.IsNullOrWhiteSpace(currentPath) ? null : currentPath.Trim();
             statusText.Text = "正在打开小黄鸭…";
             var ok = await LosslessScalingService.OpenAsync(draft);
+            if (!_displayLosslessSettingsOpen || _game?.Id != game.Id) return;
             statusText.Text = ok ? "已打开小黄鸭" : "未检测到小黄鸭，请先在下方指定程序路径";
             SetStatus(statusText.Text);
         };
@@ -154,35 +206,58 @@ public sealed partial class GameLibraryPage
         topRow.Children.Add(openAppBtn);
         host.Children.Add(topRow);
 
-        void CommitParams(LosslessScalingService.ProfileParams next, bool debounce)
+        void CommitParams(LosslessScalingService.ProfileParams next, bool debounce, bool allowWhenClosed = false)
         {
             currentParams = next;
-            if (!debounce)
+            var profileSnapshot = currentProfile;
+            var writeSeq = ++_displayLosslessWriteSeq;
+
+            var cts = allowWhenClosed ? null : new CancellationTokenSource();
+            var token = cts?.Token ?? CancellationToken.None;
+            var prev = Interlocked.Exchange(ref _displayLosslessSaveCts, cts);
+            if (prev is not null)
             {
-                _displayLosslessSaveCts?.Cancel();
-                var res = LosslessScalingService.WriteProfileParams(currentProfile, next);
-                statusText.Text = res.Message;
-                if (!res.Ok) SetStatus(res.Message);
-                return;
+                try { prev.Cancel(); }
+                catch { }
+                finally { prev.Dispose(); }
             }
-            _displayLosslessSaveCts?.Cancel();
-            _displayLosslessSaveCts?.Dispose();
-            var cts = new CancellationTokenSource();
-            _displayLosslessSaveCts = cts;
-            statusText.Text = "正在同步到小黄鸭本体…";
+
+            if (_displayLosslessSettingsOpen)
+                statusText.Text = "正在同步到小黄鸭本体…";
+
             _ = Task.Run(async () =>
             {
                 try
                 {
-                    await Task.Delay(180, cts.Token);
-                    var res = LosslessScalingService.WriteProfileParams(currentProfile, next);
+                    if (debounce && !allowWhenClosed)
+                        await Task.Delay(180, token).ConfigureAwait(false);
+                    if (token.IsCancellationRequested) return;
+
+                    await _displayLosslessWriteGate.WaitAsync().ConfigureAwait(false);
+                    LosslessScalingService.SettingsSyncResult res;
+                    try
+                    {
+                        if (token.IsCancellationRequested) return;
+                        res = LosslessScalingService.WriteProfileParams(profileSnapshot, next);
+                    }
+                    finally
+                    {
+                        _displayLosslessWriteGate.Release();
+                    }
+
                     DispatcherQueue.TryEnqueue(() =>
                     {
-                        statusText.Text = res.Message;
+                        if (writeSeq != _displayLosslessWriteSeq || _game?.Id != game.Id) return;
+                        if (_displayLosslessSettingsOpen && !token.IsCancellationRequested)
+                            statusText.Text = res.Message;
                         if (!res.Ok) SetStatus(res.Message);
                     });
                 }
                 catch (OperationCanceledException) { }
+                catch (Exception ex)
+                {
+                    DebugLog.Write($"[小黄鸭] 写入配置失败：{ex.Message}");
+                }
             });
         }
 
@@ -192,17 +267,30 @@ public sealed partial class GameLibraryPage
         var pathStack = new StackPanel { Spacing = 10 };
         pathStack.Children.Add(BuildLosslessSubCardTitle("程序路径与同步配置", "\uE8E5"));
 
-        var detectedExe = LosslessScalingService.DetectExe(widget);
         var pathValueText = new TextBlock
         {
-            Text = !string.IsNullOrWhiteSpace(currentPath)
-                ? currentPath
-                : (detectedExe is not null ? $"自动检测：{detectedExe}" : "未检测到 LosslessScaling.exe，请手动选择"),
+            Text = !string.IsNullOrWhiteSpace(currentPath) ? currentPath : "正在检测 LosslessScaling.exe…",
             FontSize = 11.2,
             Foreground = LauncherPageTheme.MutedInk,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center
         };
+        if (string.IsNullOrWhiteSpace(currentPath))
+        {
+            var widgetSnapshot = widget.Clone();
+            _ = Task.Run(() => LosslessScalingService.DetectExe(widgetSnapshot)).ContinueWith(t =>
+            {
+                var found = t.IsCompletedSuccessfully ? t.Result : null;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!_displayLosslessSettingsOpen || _game?.Id != game.Id || !string.IsNullOrWhiteSpace(currentPath))
+                        return;
+                    pathValueText.Text = found is not null
+                        ? $"自动检测：{found}"
+                        : "未检测到 LosslessScaling.exe，请手动选择";
+                });
+            });
+        }
         var pathDisplayStrip = new Border
         {
             Background = LauncherPageTheme.Surface,
@@ -254,18 +342,28 @@ public sealed partial class GameLibraryPage
             try
             {
                 var file = await Picker(".exe").PickSingleFileAsync();
-                if (file is null) return;
+                if (file is null || !_displayLosslessSettingsOpen || _game?.Id != game.Id) return;
                 currentPath = file.Path;
-                ConfigService.UpdateLosslessWidget(it =>
+                var pickedPath = currentPath;
+                pathValueText.Text = pickedPath;
+                _displayLosslessInstalledCache = null;
+                await Task.Run(() =>
                 {
-                    it.FrameGenEngine = LosslessScalingService.EngineLsfg;
-                    it.LosslessPath = currentPath;
+                    ConfigService.UpdateLosslessWidget(it =>
+                    {
+                        it.FrameGenEngine = LosslessScalingService.EngineLsfg;
+                        it.LosslessPath = pickedPath;
+                    });
+                    LosslessScalingService.InvalidateCache();
                 });
-                LosslessScalingService.InvalidateCache();
-                pathValueText.Text = currentPath;
-                SetStatus("已保存小黄鸭程序路径");
+                if (_displayLosslessSettingsOpen && _game?.Id == game.Id)
+                    SetStatus("已保存小黄鸭程序路径");
             }
-            catch (Exception ex) { SetStatus($"选择程序失败：{ex.Message}"); }
+            catch (Exception ex)
+            {
+                if (_displayLosslessSettingsOpen && _game?.Id == game.Id)
+                    SetStatus($"选择程序失败：{ex.Message}");
+            }
         };
         pathBtnRow.Children.Add(pickExeBtn);
 
@@ -290,16 +388,23 @@ public sealed partial class GameLibraryPage
             }
         };
         AutomationProperties.SetName(autoDetectBtn, "恢复自动检测小黄鸭路径");
-        autoDetectBtn.Click += (_, _) =>
+        autoDetectBtn.Click += async (_, _) =>
         {
             currentPath = "";
-            var saved = ConfigService.UpdateLosslessWidget(it =>
+            _displayLosslessInstalledCache = null;
+            pathValueText.Text = "正在自动检测…";
+            var found = await Task.Run(() =>
             {
-                it.FrameGenEngine = LosslessScalingService.EngineLsfg;
-                it.LosslessPath = null;
+                var saved = ConfigService.UpdateLosslessWidget(it =>
+                {
+                    it.FrameGenEngine = LosslessScalingService.EngineLsfg;
+                    it.LosslessPath = null;
+                });
+                LosslessScalingService.InvalidateCache();
+                return LosslessScalingService.DetectExe(saved);
             });
-            LosslessScalingService.InvalidateCache();
-            var found = LosslessScalingService.DetectExe(saved);
+            if (!_displayLosslessSettingsOpen || _game?.Id != game.Id) return;
+            _displayLosslessInstalledCache = found is not null;
             pathValueText.Text = found is not null ? $"自动检测：{found}" : "未在 Steam 库检测到小黄鸭，请手动选择";
             SetStatus(found is not null ? "已自动检测到小黄鸭" : "未检测到小黄鸭");
         };
@@ -319,17 +424,37 @@ public sealed partial class GameLibraryPage
             profileOptions.Add((currentProfile, $"{currentProfile}（已不存在）"));
         }
 
-        var profileCombo = BuildLosslessCombo("同步配置（Game Profile）", profileOptions, currentProfile, selected =>
+        Action<LosslessScalingService.ProfileParams>? applyAllParamsRef = null;
+        Action? applyDependentStatesRef = null;
+
+        var profileComboRow = BuildLosslessCombo("同步配置（Game Profile）", profileOptions, currentProfile, selected =>
         {
+            if (suppressControlEvents) return;
             currentProfile = selected;
-            ConfigService.UpdateLosslessWidget(it =>
+            var seq = ++profileLoadSeq;
+            statusText.Text = "正在读取配置参数…";
+            _ = Task.Run(() =>
             {
-                it.FrameGenEngine = LosslessScalingService.EngineLsfg;
-                it.LosslessProfile = string.IsNullOrWhiteSpace(selected) ? null : selected;
+                ConfigService.UpdateLosslessWidget(it =>
+                {
+                    it.FrameGenEngine = LosslessScalingService.EngineLsfg;
+                    it.LosslessProfile = string.IsNullOrWhiteSpace(selected) ? null : selected;
+                });
+                return LosslessScalingService.ReadProfileParams(selected);
+            }).ContinueWith(t =>
+            {
+                if (!t.IsCompletedSuccessfully) return;
+                var (loadedParams, loadedStatus) = t.Result;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!_displayLosslessSettingsOpen || _game?.Id != game.Id || seq != profileLoadSeq) return;
+                    currentParams = loadedParams;
+                    applyAllParamsRef?.Invoke(loadedParams);
+                    statusText.Text = loadedStatus.Message;
+                });
             });
-            ScheduleRebuildDisplaySectionOnly(focusContent: false);
-        });
-        pathStack.Children.Add(profileCombo);
+        }, out _);
+        pathStack.Children.Add(profileComboRow);
         host.Children.Add(CreateDetailCard(pathStack));
 
         // =====================================================================
@@ -350,9 +475,10 @@ public sealed partial class GameLibraryPage
             ("Off", "关闭帧生成")
         ], currentParams.FrameGeneration, tag =>
         {
+            if (suppressControlEvents) return;
             CommitParams(currentParams with { FrameGeneration = tag }, debounce: false);
-            ScheduleRebuildDisplaySectionOnly(focusContent: false);
-        });
+            applyDependentStatesRef?.Invoke();
+        }, out var fgAlgoCombo);
 
         var fgModeRow = BuildLosslessCombo("生成模式",
         [
@@ -360,26 +486,46 @@ public sealed partial class GameLibraryPage
             ("Adaptive", "自适应目标帧率（Adaptive）")
         ], currentParams.LsfgMode, tag =>
         {
+            if (suppressControlEvents) return;
             CommitParams(currentParams with { LsfgMode = tag }, debounce: false);
-            ScheduleRebuildDisplaySectionOnly(focusContent: false);
-        }, enabled: !fgOff);
+            applyDependentStatesRef?.Invoke();
+        }, out var fgModeCombo, enabled: !fgOff);
 
         fgStack.Children.Add(BuildTwoColGrid(fgAlgoRow, fgModeRow));
 
-        Border multOrTargetSlider = !isAdaptive
-            ? BuildLosslessSliderTile("帧率倍率（Multiplier）", 2, 10, 1, currentParams.LsfgMultiplier, v => $"×{v}", !fgOff, tileRadius, v =>
-                CommitParams(currentParams with { LsfgMultiplier = v }, debounce: true))
-            : BuildLosslessSliderTile("目标帧率（Target FPS）", 30, 240, 5, currentParams.LsfgTarget, v => $"{v} FPS", !fgOff, tileRadius, v =>
-                CommitParams(currentParams with { LsfgTarget = v }, debounce: true));
+        var multTile = BuildLosslessSliderTile("帧率倍率（Multiplier）", 2, 10, 1, currentParams.LsfgMultiplier, v => $"×{v}", !fgOff, tileRadius, v =>
+        {
+            if (suppressControlEvents) return;
+            CommitParams(currentParams with { LsfgMultiplier = v }, debounce: true);
+        }, out var multSlider, out var multValText);
+        multTile.Visibility = !isAdaptive ? Visibility.Visible : Visibility.Collapsed;
 
-        var flowScaleSlider = BuildLosslessSliderTile("流缩放（Flow Scale）", 25, 100, 5, currentParams.FlowScale, v => $"{v}%", !fgOff, tileRadius, v =>
-            CommitParams(currentParams with { FlowScale = v }, debounce: true));
+        var targetTile = BuildLosslessSliderTile("目标帧率（Target FPS）", 30, 240, 5, currentParams.LsfgTarget, v => $"{v} FPS", !fgOff, tileRadius, v =>
+        {
+            if (suppressControlEvents) return;
+            CommitParams(currentParams with { LsfgTarget = v }, debounce: true);
+        }, out var targetSlider, out var targetValText);
+        targetTile.Visibility = isAdaptive ? Visibility.Visible : Visibility.Collapsed;
 
-        fgStack.Children.Add(BuildTwoColGrid(multOrTargetSlider, flowScaleSlider));
+        var multOrTargetHost = new Grid();
+        multOrTargetHost.Children.Add(multTile);
+        multOrTargetHost.Children.Add(targetTile);
 
-        fgStack.Children.Add(BuildLosslessSwitchTile("性能模式（Performance）", "降低插帧显存与 GPU 负载，掌机推荐",
+        var flowScaleTile = BuildLosslessSliderTile("流缩放（Flow Scale）", 25, 100, 5, currentParams.FlowScale, v => $"{v}%", !fgOff, tileRadius, v =>
+        {
+            if (suppressControlEvents) return;
+            CommitParams(currentParams with { FlowScale = v }, debounce: true);
+        }, out var flowScaleSlider, out var flowScaleValText);
+
+        fgStack.Children.Add(BuildTwoColGrid(multOrTargetHost, flowScaleTile));
+
+        var perfSwitchTile = BuildLosslessSwitchTile("性能模式（Performance）", "降低插帧显存与 GPU 负载，掌机推荐",
             currentParams.PerformanceMode, !fgOff, tileRadius, on =>
-                CommitParams(currentParams with { PerformanceMode = on }, debounce: false)));
+            {
+                if (suppressControlEvents) return;
+                CommitParams(currentParams with { PerformanceMode = on }, debounce: false);
+            }, out var perfToggle);
+        fgStack.Children.Add(perfSwitchTile);
 
         host.Children.Add(CreateDetailCard(fgStack));
 
@@ -404,22 +550,29 @@ public sealed partial class GameLibraryPage
             ("Nearest", "最近邻（Nearest）")
         ], currentParams.ScalingType, tag =>
         {
+            if (suppressControlEvents) return;
             CommitParams(currentParams with { ScalingType = tag }, debounce: false);
-            ScheduleRebuildDisplaySectionOnly(focusContent: false);
-        });
+            applyDependentStatesRef?.Invoke();
+        }, out var scaleTypeCombo);
 
         var scaleModeRow = BuildLosslessCombo("缩放模式",
         [
             ("Auto", "自动（Auto）"),
             ("Custom", "自定义（Custom）")
         ], currentParams.ScalingMode, tag =>
-            CommitParams(currentParams with { ScalingMode = tag }, debounce: false), enabled: !scaleOff);
+        {
+            if (suppressControlEvents) return;
+            CommitParams(currentParams with { ScalingMode = tag }, debounce: false);
+        }, out var scaleModeCombo, enabled: !scaleOff);
 
         scaleStack.Children.Add(BuildTwoColGrid(scaleTypeRow, scaleModeRow));
 
-        var sharpSlider = BuildLosslessSliderTile("锐化强度（Sharpness）", 0, 10, 1, currentParams.Sharpness, v => v.ToString(), !scaleOff, tileRadius, v =>
-            CommitParams(currentParams with { Sharpness = v }, debounce: true));
-        scaleStack.Children.Add(sharpSlider);
+        var sharpTile = BuildLosslessSliderTile("锐化强度（Sharpness）", 0, 10, 1, currentParams.Sharpness, v => v.ToString(), !scaleOff, tileRadius, v =>
+        {
+            if (suppressControlEvents) return;
+            CommitParams(currentParams with { Sharpness = v }, debounce: true);
+        }, out var sharpSlider, out var sharpValText);
+        scaleStack.Children.Add(sharpTile);
 
         host.Children.Add(CreateDetailCard(scaleStack));
 
@@ -435,7 +588,10 @@ public sealed partial class GameLibraryPage
             ("WGC", "WGC（Win11 24H2+ 推荐）"),
             ("GDI", "GDI（兼容模式）")
         ], currentParams.CaptureApi, tag =>
-            CommitParams(currentParams with { CaptureApi = tag }, debounce: false));
+        {
+            if (suppressControlEvents) return;
+            CommitParams(currentParams with { CaptureApi = tag }, debounce: false);
+        }, out var capApiCombo);
 
         var syncModeRow = BuildLosslessCombo("同步模式",
         [
@@ -446,7 +602,10 @@ public sealed partial class GameLibraryPage
             ("VsyncThird", "1/3 刷新率同步"),
             ("VsyncQuarter", "1/4 刷新率同步")
         ], currentParams.SyncMode, tag =>
-            CommitParams(currentParams with { SyncMode = tag }, debounce: false));
+        {
+            if (suppressControlEvents) return;
+            CommitParams(currentParams with { SyncMode = tag }, debounce: false);
+        }, out var syncModeCombo);
 
         var queueRow = BuildLosslessCombo("队列目标（QueueTarget）",
         [
@@ -455,18 +614,10 @@ public sealed partial class GameLibraryPage
             ("2", "2 · 更稳防抖")
         ], Math.Clamp(currentParams.QueueTarget, 0, 2).ToString(), tag =>
         {
+            if (suppressControlEvents) return;
             if (int.TryParse(tag, out var q)) CommitParams(currentParams with { QueueTarget = q }, debounce: false);
-        });
+        }, out var queueCombo);
 
-        var latencyTag = currentParams.MaxFrameLatency switch
-        {
-            <= 1 => "1",
-            2 => "2",
-            3 => "3",
-            4 => "4",
-            <= 7 => "5",
-            _ => "10"
-        };
         var latencyRow = BuildLosslessCombo("最大帧延迟（MaxFrameLatency）",
         [
             ("1", "1"),
@@ -475,10 +626,11 @@ public sealed partial class GameLibraryPage
             ("4", "4"),
             ("5", "5"),
             ("10", "10")
-        ], latencyTag, tag =>
+        ], LatencyTagFor(currentParams.MaxFrameLatency), tag =>
         {
+            if (suppressControlEvents) return;
             if (int.TryParse(tag, out var l)) CommitParams(currentParams with { MaxFrameLatency = l }, debounce: false);
-        });
+        }, out var latencyCombo);
 
         capStack.Children.Add(BuildTwoColGrid(capApiRow, syncModeRow));
         capStack.Children.Add(BuildTwoColGrid(queueRow, latencyRow));
@@ -490,23 +642,108 @@ public sealed partial class GameLibraryPage
         var flagsStack = new StackPanel { Spacing = 8 };
         flagsStack.Children.Add(BuildLosslessSubCardTitle("显示与辅助选项", "\uE7F4"));
 
-        flagsStack.Children.Add(BuildTwoColGrid(
-            BuildLosslessSwitchTile("HDR 支持", "HdrSupport", currentParams.HdrSupport, true, tileRadius, on =>
-                CommitParams(currentParams with { HdrSupport = on }, debounce: false)),
-            BuildLosslessSwitchTile("G-Sync / VRR", "GsyncSupport", currentParams.GsyncSupport, true, tileRadius, on =>
-                CommitParams(currentParams with { GsyncSupport = on }, debounce: false))));
+        var hdrSupportTile = BuildLosslessSwitchTile("HDR 支持", "HdrSupport", currentParams.HdrSupport, true, tileRadius, on =>
+        {
+            if (suppressControlEvents) return;
+            CommitParams(currentParams with { HdrSupport = on }, debounce: false);
+        }, out var hdrSupportToggle);
+        var gsyncTile = BuildLosslessSwitchTile("G-Sync / VRR", "GsyncSupport", currentParams.GsyncSupport, true, tileRadius, on =>
+        {
+            if (suppressControlEvents) return;
+            CommitParams(currentParams with { GsyncSupport = on }, debounce: false);
+        }, out var gsyncToggle);
+        flagsStack.Children.Add(BuildTwoColGrid(hdrSupportTile, gsyncTile));
 
-        flagsStack.Children.Add(BuildTwoColGrid(
-            BuildLosslessSwitchTile("显示 FPS 计数器", "DrawFps", currentParams.DrawFps, true, tileRadius, on =>
-                CommitParams(currentParams with { DrawFps = on }, debounce: false)),
-            BuildLosslessSwitchTile("限制鼠标在窗口内", "ClipCursor", currentParams.ClipCursor, true, tileRadius, on =>
-                CommitParams(currentParams with { ClipCursor = on }, debounce: false))));
+        var drawFpsTile = BuildLosslessSwitchTile("显示 FPS 计数器", "DrawFps", currentParams.DrawFps, true, tileRadius, on =>
+        {
+            if (suppressControlEvents) return;
+            CommitParams(currentParams with { DrawFps = on }, debounce: false);
+        }, out var drawFpsToggle);
+        var clipCursorTile = BuildLosslessSwitchTile("限制鼠标在窗口内", "ClipCursor", currentParams.ClipCursor, true, tileRadius, on =>
+        {
+            if (suppressControlEvents) return;
+            CommitParams(currentParams with { ClipCursor = on }, debounce: false);
+        }, out var clipCursorToggle);
+        flagsStack.Children.Add(BuildTwoColGrid(drawFpsTile, clipCursorTile));
 
-        flagsStack.Children.Add(BuildLosslessSwitchTile("多显示器模式", "MultiDisplayMode",
+        var multiDispTile = BuildLosslessSwitchTile("多显示器模式", "MultiDisplayMode",
             currentParams.MultiDisplayMode, true, tileRadius, on =>
-                CommitParams(currentParams with { MultiDisplayMode = on }, debounce: false)));
+            {
+                if (suppressControlEvents) return;
+                CommitParams(currentParams with { MultiDisplayMode = on }, debounce: false);
+            }, out var multiDispToggle);
+        flagsStack.Children.Add(multiDispTile);
 
         host.Children.Add(CreateDetailCard(flagsStack));
+
+        void ApplyDependentStates()
+        {
+            var fgEnabled = !string.Equals(currentParams.FrameGeneration, "Off", StringComparison.OrdinalIgnoreCase);
+            var adaptive = string.Equals(currentParams.LsfgMode, "Adaptive", StringComparison.OrdinalIgnoreCase);
+            var scaleEnabled = !string.Equals(currentParams.ScalingType, "Off", StringComparison.OrdinalIgnoreCase);
+
+            fgModeCombo.IsEnabled = fgEnabled;
+            var prevAdaptive = targetTile.Visibility == Visibility.Visible;
+            multTile.Visibility = !adaptive ? Visibility.Visible : Visibility.Collapsed;
+            targetTile.Visibility = adaptive ? Visibility.Visible : Visibility.Collapsed;
+            multSlider.IsEnabled = fgEnabled;
+            multTile.Opacity = fgEnabled ? 1.0 : 0.52;
+            targetSlider.IsEnabled = fgEnabled;
+            targetTile.Opacity = fgEnabled ? 1.0 : 0.52;
+            flowScaleSlider.IsEnabled = fgEnabled;
+            flowScaleTile.Opacity = fgEnabled ? 1.0 : 0.52;
+            perfToggle.IsEnabled = fgEnabled;
+            perfSwitchTile.Opacity = fgEnabled ? 1.0 : 0.52;
+
+            scaleModeCombo.IsEnabled = scaleEnabled;
+            sharpSlider.IsEnabled = scaleEnabled;
+            sharpTile.Opacity = scaleEnabled ? 1.0 : 0.52;
+
+            if (prevAdaptive != adaptive)
+                InvalidateDisplayNavRows();
+        }
+        applyDependentStatesRef = ApplyDependentStates;
+
+        void ApplyAllParamsToControls(LosslessScalingService.ProfileParams p)
+        {
+            suppressControlEvents = true;
+            try
+            {
+                SelectLosslessComboByTag(fgAlgoCombo, p.FrameGeneration);
+                SelectLosslessComboByTag(fgModeCombo, p.LsfgMode);
+                var clampedMult = Math.Clamp(p.LsfgMultiplier, 2, 10);
+                multSlider.Value = clampedMult;
+                multValText.Text = $"×{clampedMult}";
+                var clampedTarget = Math.Clamp(p.LsfgTarget, 30, 240);
+                targetSlider.Value = clampedTarget;
+                targetValText.Text = $"{clampedTarget} FPS";
+                var clampedFlow = Math.Clamp(p.FlowScale, 25, 100);
+                flowScaleSlider.Value = clampedFlow;
+                flowScaleValText.Text = $"{clampedFlow}%";
+                perfToggle.IsOn = p.PerformanceMode;
+
+                SelectLosslessComboByTag(scaleTypeCombo, p.ScalingType);
+                SelectLosslessComboByTag(scaleModeCombo, p.ScalingMode);
+                var clampedSharp = Math.Clamp(p.Sharpness, 0, 10);
+                sharpSlider.Value = clampedSharp;
+                sharpValText.Text = clampedSharp.ToString();
+
+                SelectLosslessComboByTag(capApiCombo, p.CaptureApi);
+                SelectLosslessComboByTag(syncModeCombo, p.SyncMode);
+                SelectLosslessComboByTag(queueCombo, Math.Clamp(p.QueueTarget, 0, 2).ToString());
+                SelectLosslessComboByTag(latencyCombo, LatencyTagFor(p.MaxFrameLatency));
+
+                hdrSupportToggle.IsOn = p.HdrSupport;
+                gsyncToggle.IsOn = p.GsyncSupport;
+                drawFpsToggle.IsOn = p.DrawFps;
+                clipCursorToggle.IsOn = p.ClipCursor;
+                multiDispToggle.IsOn = p.MultiDisplayMode;
+
+                ApplyDependentStates();
+            }
+            finally { suppressControlEvents = false; }
+        }
+        applyAllParamsRef = ApplyAllParamsToControls;
 
         // 底部「完成并返回」按钮
         var doneBtn = new Button
@@ -530,7 +767,7 @@ public sealed partial class GameLibraryPage
         AutomationProperties.SetName(doneBtn, "完成并返回画面卡片");
         doneBtn.Click += (_, _) =>
         {
-            CommitParams(currentParams, debounce: false);
+            CommitParams(currentParams, debounce: false, allowWhenClosed: true);
             CloseDisplayLosslessSettings(deferRebuild: true);
         };
         host.Children.Add(doneBtn);
@@ -576,19 +813,21 @@ public sealed partial class GameLibraryPage
         return grid;
     }
 
-    private static StackPanel BuildLosslessCombo(
+    private StackPanel BuildLosslessCombo(
         string label,
         IReadOnlyList<(string Tag, string Label)> options,
         string selectedTag,
         Action<string> onChanged,
+        out ComboBox combo,
         bool enabled = true)
     {
-        var combo = new ComboBox
+        combo = new ComboBox
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
             IsEnabled = enabled,
             Tag = GameThemeVisuals.PanelOptionTag
         };
+        AttachComboCloseGuard(combo);
         var selectedIdx = 0;
         for (var i = 0; i < options.Count; i++)
         {
@@ -598,9 +837,10 @@ public sealed partial class GameLibraryPage
         }
         combo.SelectedIndex = selectedIdx;
         AutomationProperties.SetName(combo, label);
+        var capturedCombo = combo;
         combo.SelectionChanged += (_, _) =>
         {
-            if (combo.SelectedItem is ComboBoxItem { Tag: string tag })
+            if (capturedCombo.SelectedItem is ComboBoxItem { Tag: string tag })
                 onChanged(tag);
         };
 
@@ -624,10 +864,12 @@ public sealed partial class GameLibraryPage
         Func<int, string> format,
         bool enabled,
         CornerRadius radius,
-        Action<int> onChanged)
+        Action<int> onChanged,
+        out Slider slider,
+        out TextBlock valText)
     {
         var clamped = Math.Clamp(initial, min, max);
-        var valText = new TextBlock
+        valText = new TextBlock
         {
             Text = format(clamped),
             FontSize = 12.5,
@@ -640,7 +882,7 @@ public sealed partial class GameLibraryPage
         header.Children.Add(new TextBlock { Text = label, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = LauncherPageTheme.Ink });
         header.Children.Add(valText);
 
-        var slider = new Slider
+        slider = new Slider
         {
             Maximum = max,
             Minimum = min,
@@ -653,19 +895,21 @@ public sealed partial class GameLibraryPage
             Margin = new Thickness(0, -2, 0, -4)
         };
         AutomationProperties.SetName(slider, label);
+        var capturedValText = valText;
         slider.ValueChanged += (_, e) =>
         {
             var v = (int)Math.Round(e.NewValue);
-            valText.Text = format(v);
+            capturedValText.Text = format(v);
             onChanged(v);
         };
 
+        var capturedSlider = slider;
         _displaySliderSteppers[slider] = delta =>
         {
-            if (!slider.IsEnabled) return;
-            var next = Math.Clamp((int)Math.Round(slider.Value) + delta * step, min, max);
-            if (next == (int)Math.Round(slider.Value)) return;
-            slider.Value = next;
+            if (!capturedSlider.IsEnabled) return;
+            var next = Math.Clamp((int)Math.Round(capturedSlider.Value) + delta * step, min, max);
+            if (next == (int)Math.Round(capturedSlider.Value)) return;
+            capturedSlider.Value = next;
             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Move);
         };
 
@@ -687,9 +931,10 @@ public sealed partial class GameLibraryPage
         bool isOn,
         bool enabled,
         CornerRadius radius,
-        Action<bool> onToggled)
+        Action<bool> onToggled,
+        out ToggleSwitch toggle)
     {
-        var toggle = new ToggleSwitch
+        toggle = new ToggleSwitch
         {
             IsOn = isOn,
             IsEnabled = enabled,
@@ -700,7 +945,8 @@ public sealed partial class GameLibraryPage
             Tag = GameThemeVisuals.PanelOptionTag
         };
         AutomationProperties.SetName(toggle, title);
-        toggle.Toggled += (_, _) => onToggled(toggle.IsOn);
+        var capturedToggle = toggle;
+        toggle.Toggled += (_, _) => onToggled(capturedToggle.IsOn);
 
         var grid = new Grid { ColumnSpacing = 8 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

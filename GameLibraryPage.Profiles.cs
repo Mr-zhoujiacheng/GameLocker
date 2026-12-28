@@ -15,7 +15,10 @@ namespace GameLocker;
 public sealed partial class GameLibraryPage
 {
     private sealed record SaveCardVisual(Border Card, Border TintOverlay);
-    private static readonly ConditionalWeakTable<Control, SaveCardVisual> SaveActionOwners = new();
+    private sealed record SaveActionBinding(SaveCardVisual Visual, string RecordKey, bool IsDelete);
+    private static readonly ConditionalWeakTable<Control, SaveActionBinding> SaveActionOwners = new();
+    private static readonly SolidColorBrush LocalSaveBadgeBackground = new(Color.FromArgb(32, 139, 231, 172));
+    private static readonly SolidColorBrush LocalSaveBadgeBorder = new(Color.FromArgb(110, 139, 231, 172));
 
     private SaveCardVisual? _highlightedSaveCard;
     private bool _saveSettingsOpen;
@@ -33,6 +36,16 @@ public sealed partial class GameLibraryPage
     private FontIcon? _oneClickSaveGlyph;
     private TextBlock? _oneClickSaveTitle;
     private TextBlock? _oneClickSaveSubtext;
+
+    private static string SaveRecordKey(LibrarySaveRecord record) =>
+        $"{record.IsCloud}|{record.Provider}|{record.Location}|{record.FileName}";
+
+    private void InvalidateSaveNavCache()
+    {
+        var saveIndex = FindDetailSectionIndex(GameLibraryCardIds.Save);
+        if (saveIndex >= 0)
+            _detailSections[saveIndex].CachedNavRows = null;
+    }
 
     private void ResetSaveViewState()
     {
@@ -53,8 +66,8 @@ public sealed partial class GameLibraryPage
 
     private void SyncHighlightedSaveCardFor(Control? control)
     {
-        if (control is not null && SaveActionOwners.TryGetValue(control, out var visual))
-            SetHighlightedSaveCard(visual);
+        if (control is not null && SaveActionOwners.TryGetValue(control, out var binding))
+            SetHighlightedSaveCard(binding.Visual);
         else
             SetHighlightedSaveCard(null);
     }
@@ -127,6 +140,7 @@ public sealed partial class GameLibraryPage
             }
             await Task.CompletedTask;
         });
+        control.SettingsChanged += InvalidateSaveNavCache;
         _activeSaveSettingsControl = control;
         host.Children.Add(control);
 
@@ -402,9 +416,13 @@ public sealed partial class GameLibraryPage
     private void SetOneClickButtonState(string title, string subtext, string glyph = "\uE74E", int resetAfterMs = 0)
     {
         CancelOneClickStatusReset();
-        if (_oneClickSaveTitle is not null) _oneClickSaveTitle.Text = title;
-        if (_oneClickSaveSubtext is not null) _oneClickSaveSubtext.Text = subtext;
-        if (_oneClickSaveGlyph is not null) _oneClickSaveGlyph.Glyph = glyph;
+        var btn = _oneClickSaveButton;
+        var titleBlock = _oneClickSaveTitle;
+        var subtextBlock = _oneClickSaveSubtext;
+        var glyphIcon = _oneClickSaveGlyph;
+        if (titleBlock is not null) titleBlock.Text = title;
+        if (subtextBlock is not null) subtextBlock.Text = subtext;
+        if (glyphIcon is not null) glyphIcon.Glyph = glyph;
 
         if (resetAfterMs <= 0) return;
         var cts = new CancellationTokenSource();
@@ -415,10 +433,11 @@ public sealed partial class GameLibraryPage
             if (token.IsCancellationRequested) return;
             DispatcherQueue.TryEnqueue(() =>
             {
-                if (token.IsCancellationRequested || _saveOperationBusy) return;
-                if (_oneClickSaveTitle is not null) _oneClickSaveTitle.Text = "一键存档";
-                if (_oneClickSaveSubtext is not null) _oneClickSaveSubtext.Text = BuildIdleSaveSubtext();
-                if (_oneClickSaveGlyph is not null) _oneClickSaveGlyph.Glyph = "\uE74E";
+                if (token.IsCancellationRequested || _saveOperationBusy || !ReferenceEquals(_oneClickSaveButton, btn)) return;
+                if (btn is not null) ToolTipService.SetToolTip(btn, null);
+                if (titleBlock is not null) titleBlock.Text = "一键存档";
+                if (subtextBlock is not null) subtextBlock.Text = BuildIdleSaveSubtext();
+                if (glyphIcon is not null) glyphIcon.Glyph = "\uE74E";
             });
         }, TaskScheduler.Default);
     }
@@ -426,8 +445,17 @@ public sealed partial class GameLibraryPage
     private async Task RunOneClickSaveAsync(GameLibraryEntry game)
     {
         if (_saveOperationBusy) return;
+        var btn = _oneClickSaveButton;
+        var subtext = _oneClickSaveSubtext;
+        bool IsCurrentSaveView() =>
+            _game?.Id == game.Id && !_saveSettingsOpen && ReferenceEquals(_oneClickSaveButton, btn);
+
         _saveOperationBusy = true;
-        if (_oneClickSaveButton is not null) _oneClickSaveButton.IsEnabled = false;
+        if (btn is not null)
+        {
+            btn.IsEnabled = false;
+            ToolTipService.SetToolTip(btn, null);
+        }
         SetOneClickButtonState("正在存档", "定位中…", "\uE895");
         try
         {
@@ -435,24 +463,33 @@ public sealed partial class GameLibraryPage
             var result = await SaveBackupService.BackupLibraryGameAsync(latest, isAuto: false, progress =>
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (_oneClickSaveSubtext is not null) _oneClickSaveSubtext.Text = progress;
+                    if (IsCurrentSaveView() && subtext is not null) subtext.Text = progress;
                 }));
             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
-            SetOneClickButtonState("已存档", $"{result.Record.SourceLabel} · {SaveBackupService.FormatSize(result.Record.Size)}", "\uE73E", resetAfterMs: 2600);
-            RefreshSaveRecordsAsync(latest);
+            if (IsCurrentSaveView())
+            {
+                if (btn is not null) ToolTipService.SetToolTip(btn, null);
+                SetOneClickButtonState("已存档", $"{result.Record.SourceLabel} · {SaveBackupService.FormatSize(result.Record.Size)}", "\uE73E", resetAfterMs: 2600);
+                RefreshSaveRecordsAsync(latest);
+            }
         }
         catch (Exception error)
         {
             DebugLog.Write($"[游戏库] 一键存档失败({game.DisplayName})：{error.GetType().Name}: {error.Message}");
             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
-            if (_oneClickSaveButton is not null) ToolTipService.SetToolTip(_oneClickSaveButton, error.Message);
-            SetOneClickButtonState("存档失败", error.Message, "\uE7BA", resetAfterMs: 3600);
-            SetStatus($"存档失败：{error.Message}");
+            if (IsCurrentSaveView())
+            {
+                if (btn is not null) ToolTipService.SetToolTip(btn, error.Message);
+                SetOneClickButtonState("存档失败", error.Message, "\uE7BA", resetAfterMs: 3600);
+            }
+            if (_game?.Id == game.Id)
+                SetStatus($"存档失败：{error.Message}");
         }
         finally
         {
             _saveOperationBusy = false;
-            if (_oneClickSaveButton is not null) _oneClickSaveButton.IsEnabled = true;
+            if (IsCurrentSaveView() && btn is not null)
+                btn.IsEnabled = true;
         }
     }
 
@@ -530,6 +567,19 @@ public sealed partial class GameLibraryPage
         bool cloudLoading,
         string? cloudWarning = null)
     {
+        string? anchoredKey = null;
+        var anchoredIsDelete = false;
+        var hadCursorInHost = false;
+        if (_detailCursor is { } currentCursor)
+        {
+            if (SaveActionOwners.TryGetValue(currentCursor, out var actionBinding))
+            {
+                anchoredKey = actionBinding.RecordKey;
+                anchoredIsDelete = actionBinding.IsDelete;
+            }
+            hadCursorInHost = IsDescendantOf(currentCursor, host) || !currentCursor.IsLoaded;
+        }
+
         SetHighlightedSaveCard(null);
         host.Children.Clear();
         if (countText is not null)
@@ -542,6 +592,7 @@ public sealed partial class GameLibraryPage
             ToolTipService.SetToolTip(countText, string.IsNullOrWhiteSpace(cloudWarning) ? null : cloudWarning);
         }
 
+        Button? matchedButton = null;
         if (records.Count == 0)
         {
             var emptyStack = new StackPanel { Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center, Padding = new Thickness(8, 12, 8, 12) };
@@ -572,14 +623,46 @@ public sealed partial class GameLibraryPage
                 });
             }
             host.Children.Add(CreateDetailCard(emptyStack));
-            return;
+        }
+        else
+        {
+            foreach (var record in records)
+            {
+                var (card, restoreBtn, deleteBtn) = CreateSaveRecordCard(game, record);
+                host.Children.Add(card);
+                if (anchoredKey is not null && SaveRecordKey(record) == anchoredKey)
+                    matchedButton = anchoredIsDelete ? deleteBtn : restoreBtn;
+            }
         }
 
-        foreach (var record in records)
-            host.Children.Add(CreateSaveRecordCard(game, record));
+        InvalidateSaveNavCache();
+        if (hadCursorInHost)
+        {
+            if (CurrentDetailCardId == GameLibraryCardIds.Save && !_saveSettingsOpen && !_detailCursorOnNavBar)
+            {
+                var anchor = (Control?)matchedButton ?? _oneClickSaveButton;
+                if (anchor is not null)
+                {
+                    SetDetailCursor(anchor, scrollIntoView: false);
+                    if (!anchor.IsLoaded)
+                    {
+                        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                        {
+                            if (ReferenceEquals(_detailCursor, anchor) && !_detailCursorOnNavBar && !IsDetailTransitionActive)
+                                _detailGlow?.Refresh();
+                        });
+                    }
+                }
+            }
+            else
+            {
+                RestoreDetailCursorVisual();
+                _detailCursor = null;
+            }
+        }
     }
 
-    private Border CreateSaveRecordCard(GameLibraryEntry game, LibrarySaveRecord record)
+    private (Border Card, Button RestoreButton, Button DeleteButton) CreateSaveRecordCard(GameLibraryEntry game, LibrarySaveRecord record)
     {
         var grid = new Grid { ColumnSpacing = 8 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -595,10 +678,10 @@ public sealed partial class GameLibraryPage
             CornerRadius = new CornerRadius(5),
             Background = record.IsCloud
                 ? LauncherPageTheme.AccentTint
-                : new SolidColorBrush(Color.FromArgb(32, 139, 231, 172)),
+                : LocalSaveBadgeBackground,
             BorderBrush = record.IsCloud
                 ? LauncherPageTheme.AccentBorder
-                : new SolidColorBrush(Color.FromArgb(110, 139, 231, 172)),
+                : LocalSaveBadgeBorder,
             BorderThickness = new Thickness(1),
             Child = new StackPanel
             {
@@ -757,8 +840,9 @@ public sealed partial class GameLibraryPage
         };
 
         var visual = new SaveCardVisual(card, tintOverlay);
-        SaveActionOwners.Add(restoreBtn, visual);
-        SaveActionOwners.Add(deleteBtn, visual);
+        var recordKey = SaveRecordKey(record);
+        SaveActionOwners.Add(restoreBtn, new SaveActionBinding(visual, recordKey, IsDelete: false));
+        SaveActionOwners.Add(deleteBtn, new SaveActionBinding(visual, recordKey, IsDelete: true));
 
         void BindDualSelection(Button btn)
         {
@@ -770,7 +854,7 @@ public sealed partial class GameLibraryPage
         BindDualSelection(restoreBtn);
         BindDualSelection(deleteBtn);
 
-        return card;
+        return (card, restoreBtn, deleteBtn);
     }
 
     private async Task RestoreSaveRecordAsync(GameLibraryEntry game, LibrarySaveRecord record, Button button, TextBlock label, FontIcon icon)
@@ -787,31 +871,46 @@ public sealed partial class GameLibraryPage
                 badgeText: $"备份大小 {SaveBackupService.FormatSize(record.Size)}",
                 detailNote: "请先退出游戏再还原。操作前会自动备份一份当前本地存档作为保护快照。") != ContentDialogResult.Primary) return;
 
+        if (_saveOperationBusy || _game?.Id != game.Id || _saveSettingsOpen) return;
+
         _saveOperationBusy = true;
         button.IsEnabled = false;
+        ToolTipService.SetToolTip(button, null);
         label.Text = "还原中…";
         try
         {
             var latest = _games.Find(g => g.Id == game.Id) ?? game;
             await SaveBackupService.RestoreLibraryGameAsync(latest, record, progress =>
-                DispatcherQueue.TryEnqueue(() => label.Text = progress));
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_game?.Id == game.Id && !_saveSettingsOpen && button.IsLoaded)
+                        label.Text = progress;
+                }));
             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
-            icon.Glyph = "\uE73E";
-            label.Text = "已还原";
-            _ = ResetButtonAfterDelayAsync(button, label, icon, "还原", "\uE777", 2400);
+            if (_game?.Id == game.Id && !_saveSettingsOpen && button.IsLoaded)
+            {
+                ToolTipService.SetToolTip(button, null);
+                icon.Glyph = "\uE73E";
+                label.Text = "已还原";
+                _ = ResetButtonAfterDelayAsync(button, label, icon, "还原", "\uE777", 2400);
+            }
         }
         catch (Exception error)
         {
             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
-            ToolTipService.SetToolTip(button, error.Message);
-            icon.Glyph = "\uE7BA";
-            label.Text = error.Message.Length <= 8 ? error.Message : "还原失败";
-            _ = ResetButtonAfterDelayAsync(button, label, icon, "还原", "\uE777", 3000);
+            if (_game?.Id == game.Id && !_saveSettingsOpen && button.IsLoaded)
+            {
+                ToolTipService.SetToolTip(button, error.Message);
+                icon.Glyph = "\uE7BA";
+                label.Text = error.Message.Length <= 8 ? error.Message : "还原失败";
+                _ = ResetButtonAfterDelayAsync(button, label, icon, "还原", "\uE777", 3000);
+            }
         }
         finally
         {
             _saveOperationBusy = false;
-            button.IsEnabled = true;
+            if (_game?.Id == game.Id && !_saveSettingsOpen && button.IsLoaded)
+                button.IsEnabled = true;
         }
     }
 
@@ -829,22 +928,36 @@ public sealed partial class GameLibraryPage
                 badgeText: $"备份大小 {SaveBackupService.FormatSize(record.Size)}",
                 detailNote: "删除后无法恢复，不会影响游戏当前正在使用的本地存档文件。") != ContentDialogResult.Primary) return;
 
+        if (_saveOperationBusy || _game?.Id != game.Id || _saveSettingsOpen) return;
+
         _saveOperationBusy = true;
         button.IsEnabled = false;
+        ToolTipService.SetToolTip(button, null);
         label.Text = "删除中…";
         try
         {
             await SaveBackupService.DeleteLibraryBackupAsync(record);
             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
-            RefreshSaveRecordsAsync(game);
+            if (_game?.Id == game.Id && !_saveSettingsOpen)
+                RefreshSaveRecordsAsync(game);
         }
         catch (Exception error)
         {
             if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Error);
-            ToolTipService.SetToolTip(button, error.Message);
-            label.Text = "删除失败";
-            button.IsEnabled = true;
-            _ = Task.Delay(2500).ContinueWith(_ => DispatcherQueue.TryEnqueue(() => label.Text = "删除"));
+            if (_game?.Id == game.Id && !_saveSettingsOpen && button.IsLoaded)
+            {
+                ToolTipService.SetToolTip(button, error.Message);
+                label.Text = "删除失败";
+                button.IsEnabled = true;
+                _ = Task.Delay(2500).ContinueWith(_ => DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_game?.Id == game.Id && !_saveSettingsOpen && button.IsLoaded)
+                    {
+                        ToolTipService.SetToolTip(button, null);
+                        label.Text = "删除";
+                    }
+                }));
+            }
         }
         finally
         {
@@ -859,6 +972,7 @@ public sealed partial class GameLibraryPage
         {
             if (button.IsLoaded)
             {
+                ToolTipService.SetToolTip(button, null);
                 label.Text = defaultLabel;
                 icon.Glyph = defaultGlyph;
             }
@@ -908,20 +1022,29 @@ public sealed partial class GameLibraryPage
     {
         control.Bind(game, () => _heroGameRunning, async (useCustom, customProfile) =>
         {
-            if (GameLibraryStore.Update(game.Id, current => current with
+            GameLibraryEntry? updatedEntry = null;
+            if (GameLibraryStore.Update(game.Id, current =>
             {
-                Profile = current.Profile with
+                updatedEntry = current with
                 {
-                    UseCustomPerformance = useCustom,
-                    CustomPerformance = customProfile?.Copy()
-                }
+                    Profile = current.Profile with
+                    {
+                        UseCustomPerformance = useCustom,
+                        CustomPerformance = customProfile?.Copy()
+                    }
+                };
+                return updatedEntry;
             }))
             {
-                _games = GameLibraryStore.Load();
-                if (_game?.Id == game.Id)
-                    _game = _games.Find(g => g.Id == game.Id) ?? _game;
+                if (updatedEntry is not null)
+                {
+                    var idx = _games.FindIndex(g => g.Id == game.Id);
+                    if (idx >= 0) _games[idx] = updatedEntry;
+                    if (_game?.Id == game.Id)
+                        _game = updatedEntry;
+                }
                 GameLibrarySessions.Update(_games);
-                var latest = _games.Find(g => g.Id == game.Id) ?? game;
+                var latest = updatedEntry ?? _games.Find(g => g.Id == game.Id) ?? game;
                 await GameLibrarySessions.SyncRunningGamePerformanceAsync(latest);
             }
         });

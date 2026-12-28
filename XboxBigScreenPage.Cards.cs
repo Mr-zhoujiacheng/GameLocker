@@ -147,6 +147,7 @@ public sealed partial class XboxBigScreenPage
         if (!_pageActive) { _pendingDetailGame = game; return; }
         _detailRebuildTimer?.Stop();
         _pendingDetailGame = null;
+        App.Main?.ScheduleBigScreenLibraryPrewarm(game.Id, assumedRunning: false, delayMs: 260);
         DetailShelfStage.Opacity = 1;
         DetailShelfStage.IsHitTestVisible = true;
         CancelOverviewLoads();

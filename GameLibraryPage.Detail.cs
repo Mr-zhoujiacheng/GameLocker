@@ -23,6 +23,9 @@ public sealed partial class GameLibraryPage
     private static readonly Windows.UI.ViewManagement.UISettings UiSettings = new();
 
     private DetailSection[] _detailSections = [];
+    private readonly Dictionary<string, DetailSection> _detailSectionPool = new(StringComparer.OrdinalIgnoreCase);
+    private Models.GameLibraryEntry? _builtGame;
+    private bool _pendingRevealDetailGlow;
     private int _detailSection;
     private int _detailBuildSeq;
     private int _viewTransitionSeq;
@@ -145,7 +148,7 @@ public sealed partial class GameLibraryPage
         SetDetailNavExpanded(false, animate: false);
     }
 
-    /// <summary>按当前卡包配置同步详情页导航卡片；配置未变时不重建控件，返回是否发生了重建。</summary>
+    /// <summary>按当前卡包配置同步详情页导航卡片；按卡片 ID 池化复用 ScrollViewer 与扇形导航视觉树，避免切换联网/运行状态时反复销毁重建。</summary>
     private bool SyncDetailSections()
     {
         // 在全屏模式游戏库中呼出卡包时隐藏「详情」卡片（全屏游戏库本身即详情页）；
@@ -178,7 +181,20 @@ public sealed partial class GameLibraryPage
 
         var list = new DetailSection[activeCards.Count];
         for (var i = 0; i < activeCards.Count; i++)
-            list[i] = CreateDetailSection(i, activeCards[i]);
+        {
+            var card = activeCards[i];
+            if (!_detailSectionPool.TryGetValue(card.Id, out var section))
+            {
+                section = CreateDetailSection(card);
+                _detailSectionPool[card.Id] = section;
+            }
+            section.IsHovered = false;
+            section.View.Visibility = Visibility.Collapsed;
+            section.View.IsHitTestVisible = false;
+            DetailPages.Children.Add(section.View);
+            DetailNavigation.Children.Add(section.NavigationCard);
+            list[i] = section;
+        }
         _detailSections = list;
         var keptIdx = !string.IsNullOrEmpty(prevCardId) ? FindDetailSectionIndex(prevCardId) : -1;
         _detailSection = keptIdx >= 0 ? keptIdx : 0;
@@ -191,7 +207,7 @@ public sealed partial class GameLibraryPage
         return true;
     }
 
-    private DetailSection CreateDetailSection(int index, GameLibraryCardDefinition card)
+    private DetailSection CreateDetailSection(GameLibraryCardDefinition card)
     {
         var title = card.Title;
         var glyph = card.Glyph;
@@ -220,7 +236,6 @@ public sealed partial class GameLibraryPage
         };
         AutomationProperties.SetName(view, title);
         ElementCompositionPreview.SetIsTranslationEnabled(view, true);
-        DetailPages.Children.Add(view);
 
         var whiteInk = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xF5, 0xF7, 0xFC));
         var accentBrush = new SolidColorBrush(accent);
@@ -399,9 +414,9 @@ public sealed partial class GameLibraryPage
         {
             if (_detailNavSwipedAt != long.MinValue && Environment.TickCount64 - _detailNavSwipedAt < 160) return;
             ShowDetailNavigationTemporarily();
-            SwitchDetailSection(index, focusContent: true);
+            var idx = Array.IndexOf(_detailSections, section);
+            if (idx >= 0) SwitchDetailSection(idx, focusContent: true);
         };
-        DetailNavigation.Children.Add(navigationCard);
         return section;
     }
 
@@ -409,7 +424,9 @@ public sealed partial class GameLibraryPage
     {
         if (_game is not { } game) return;
         SyncDetailSections();
+        _builtGame = game;
         var buildSeq = ++_detailBuildSeq;
+        _pendingOverviewLoads = null;
         CancelNewsFetch();
         CancelAchievementsFetch();
         CancelMediaFetch();
@@ -435,9 +452,8 @@ public sealed partial class GameLibraryPage
         _detailGlow?.SetPageStyle(SettingsService.Current.TileTheme);
         _detailGlow?.Hide();
 
-        for (var index = 0; index < _detailSections.Length; index++)
+        foreach (var section in _detailSectionPool.Values)
         {
-            var section = _detailSections[index];
             section.IsBuilt = false;
             section.PrimaryFocusTarget = null;
             section.CachedNavRows = null;
@@ -453,9 +469,15 @@ public sealed partial class GameLibraryPage
         }
 
         ShowDetailSection();
-        FocusDetailContent();
-        if (!_deferSummonWork)
+        if (_deferSummonWork || _prewarmingGameDetail)
+        {
+            _pendingRevealDetailGlow = true;
+        }
+        else
+        {
+            FocusDetailContent();
             ScheduleWarmRemainingDetailSections(buildSeq);
+        }
     }
 
     private void EnsureDetailSectionBuilt(int index, Models.GameLibraryEntry? gameOverride = null)
@@ -673,7 +695,7 @@ public sealed partial class GameLibraryPage
             _detailCardTransitionActive = false;
 
         LayoutDetailNavigation(animate);
-        if (_deferSummonWork)
+        if (_deferSummonWork || _prewarmingGameDetail)
             _pendingDetailSectionActivate = true;
         else
             ActivateCurrentDetailSection();
@@ -684,6 +706,10 @@ public sealed partial class GameLibraryPage
     {
         _pendingDetailSectionActivate = false;
         var currentId = CurrentDetailCardId;
+        if (currentId == GameLibraryCardIds.Overview)
+            OnOverviewSectionActivated();
+        if (currentId == GameLibraryCardIds.Save)
+            OnSaveSectionActivated();
         _activePerformanceControl?.SetActive(currentId == GameLibraryCardIds.Performance);
         if (currentId == GameLibraryCardIds.Trainer)
             OnTrainerSectionActivated();
@@ -1595,13 +1621,18 @@ public sealed partial class GameLibraryPage
     private void FocusDetailContent()
     {
         if (_detailSections.Length == 0) return;
+        if (_deferSummonWork || _prewarmingGameDetail)
+        {
+            _pendingRevealDetailGlow = true;
+            return;
+        }
         var section = _detailSections[_detailSection];
         if (section.View.Content is not StackPanel body) return;
         if (section.View.VerticalOffset > 0.5)
             section.View.ChangeView(null, 0, null, disableAnimation: true);
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            if (_game is null || _detailSections.Length == 0 || !ReferenceEquals(_detailSections[_detailSection], section) || !ReferenceEquals(section.View.Content, body)) return;
+            if (_game is null || _deferSummonWork || _prewarmingGameDetail || _detailSections.Length == 0 || !ReferenceEquals(_detailSections[_detailSection], section) || !ReferenceEquals(section.View.Content, body)) return;
             var target = ResolveFirstDetailControl(section, body);
             if (target is not null) SetDetailCursor(target, scrollIntoView: true, isFirstRow: true);
         });
@@ -1621,9 +1652,15 @@ public sealed partial class GameLibraryPage
     private void RevealDetailGlowAfterTransition()
     {
         if (_game is null || IsDetailTransitionActive || _dialog is not null) return;
+        if (_deferSummonWork || _prewarmingGameDetail)
+        {
+            _pendingRevealDetailGlow = true;
+            return;
+        }
+        _pendingRevealDetailGlow = false;
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
         {
-            if (_game is null || IsDetailTransitionActive || _dialog is not null || _detailSections.Length == 0) return;
+            if (_game is null || _deferSummonWork || _prewarmingGameDetail || IsDetailTransitionActive || _dialog is not null || _detailSections.Length == 0) return;
             var activeSection = _detailSections[_detailSection];
             activeSection.View.UpdateLayout();
             if (_detailCursorOnNavBar)
@@ -2293,6 +2330,10 @@ public sealed partial class GameLibraryPage
     private void BeginCloseDetailContent()
     {
         _detailTransitionSeq++;
+        ++_onlineProbeSeq;
+        _builtGame = null;
+        _pendingOverviewLoads = null;
+        _pendingRevealDetailGlow = false;
         _detailViewTransitionActive = false;
         _detailCardTransitionActive = false;
         CancelNewsFetch();
@@ -2334,7 +2375,7 @@ public sealed partial class GameLibraryPage
         ++_detailBuildSeq;
         DetachCachedPerformanceControl();
         SetDetailNavExpanded(false, animate: false);
-        foreach (var section in _detailSections)
+        foreach (var section in _detailSectionPool.Values)
         {
             section.IsBuilt = false;
             section.CachedNavRows = null;

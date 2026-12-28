@@ -530,6 +530,7 @@ public sealed partial class MainWindow
         var moveOffscreenBeforeSwap = _shown && _summoning && CanAnimateSummon;
         if (active)
         {
+            Interlocked.Increment(ref _libraryPrewarmSeq);
             _pendingLibraryRelease = null;
             (LauncherFrame.Content as MainPage)?.SetBackground(true);
             _restoreFullscreenAfterGameLibrary = _fullscreen;
@@ -547,8 +548,8 @@ public sealed partial class MainWindow
         }
         else
         {
-            // 左右连续切换或游戏内收起卡包时保留已构建的页面实例 30 秒（暂停后台任务），再次呼出同一游戏可秒开；
-            // 超时未再呼出时再释放内存。
+            // 左右连续切换或游戏内收起卡包时保留已构建的页面实例（暂停后台任务），再次呼出同一游戏可秒开；
+            // 超时未再呼出时再裁剪非当前卡片与网格内存，但仍保留当前游戏的已构建卡片。
             if (GameLibraryFrame.Content is GameLibraryPage page)
             {
                 if (_shown && _summoning && page.ParkLibraryGrid())
@@ -558,7 +559,7 @@ public sealed partial class MainWindow
                 else if (!page.HasOpenDialog && !page.IsCapturing)
                 {
                     page.SuspendForParkedReuse();
-                    _ = ReleaseParkedLibraryAsync(page, _parkedLibraryVersion, 30000);
+                    _ = ReleaseParkedLibraryAsync(page, _parkedLibraryVersion, 120000);
                 }
                 else if (_shown && _summoning && CanAnimateSummon)
                 {
@@ -584,6 +585,102 @@ public sealed partial class MainWindow
         }
     }
 
+    private int _libraryPrewarmSeq;
+    private Guid _lastRunningPrewarmGameId;
+    private long _lastRunningPrewarmAtMs;
+
+    /// <summary>
+    /// 全屏模式选中或启动某个游戏后，防抖在后台预热该游戏的联网检测、游玩时长、配置索引与卡包首屏卡片，
+    /// 使玩家首次按快捷键呼出该游戏卡包时直接命中复用快路径，达到与第二次呼出一致的零卡顿体验。
+    /// </summary>
+    internal void ScheduleBigScreenLibraryPrewarm(Guid gameId, bool assumedRunning = false, int delayMs = 260)
+    {
+        if (_exiting || gameId == Guid.Empty || _closingBigScreenGame) return;
+        var settings = SettingsService.Current;
+        if (!settings.GameLibraryEnabled && !settings.XboxBigScreenMode && !IsInXboxBigScreen) return;
+        ScheduleLibraryGamePrewarmCore(gameId, hideOverviewCard: !assumedRunning, assumedRunning: assumedRunning, delayMs: delayMs);
+    }
+
+    /// <summary>检测到库内游戏切至前台运行时，静默预热该游戏的卡包（防抖且同一游戏 90 秒内不重复触发）。</summary>
+    internal void ScheduleRunningGameLibraryPrewarm(Guid gameId)
+    {
+        if (_exiting || gameId == Guid.Empty || _shown || _inGameLibrary || _closingBigScreenGame) return;
+        var settings = SettingsService.Current;
+        if (!settings.GameLibraryEnabled && !settings.XboxBigScreenMode && !IsInXboxBigScreen) return;
+        var now = Environment.TickCount64;
+        if (_lastRunningPrewarmGameId == gameId && now - Volatile.Read(ref _lastRunningPrewarmAtMs) < 90_000)
+            return;
+        _lastRunningPrewarmGameId = gameId;
+        Volatile.Write(ref _lastRunningPrewarmAtMs, now);
+        ScheduleLibraryGamePrewarmCore(gameId, hideOverviewCard: false, assumedRunning: true, delayMs: 1800);
+    }
+
+    private void ScheduleLibraryGamePrewarmCore(Guid gameId, bool hideOverviewCard, bool assumedRunning, int delayMs)
+    {
+        var seq = Interlocked.Increment(ref _libraryPrewarmSeq);
+        _ = Task.Run(async () =>
+        {
+            if (delayMs > 0)
+                await Task.Delay(delayMs).ConfigureAwait(false);
+            if (_exiting || seq != Volatile.Read(ref _libraryPrewarmSeq)) return;
+
+            GameLibraryEntry? game = null;
+            try
+            {
+                var games = GameLibraryStore.Load();
+                game = games.Find(g => g.Id == gameId);
+            }
+            catch { }
+            if (game is null || _exiting || seq != Volatile.Read(ref _libraryPrewarmSeq)) return;
+
+            // 在后台线程预热所有同步磁盘/VDF/反作弊探测缓存，避免 UI 线程产生任何 I/O 阻塞。
+            OnlineGameDetector.WarmupForCardPack(
+                runningPid: 0,
+                exePath: game.GameExecutable ?? game.Executable ?? game.Target,
+                displayName: game.DisplayName,
+                matchName: game.MatchName,
+                installDirectory: game.InstallDirectory,
+                genre: game.Metadata?.Genre);
+            if (!hideOverviewCard)
+                GameLibraryPlatformDataService.WarmupPlaytime(game);
+            try { GameLibraryOptiService.WarmupStore(); } catch { }
+            try { GameLibraryTrainerService.WarmupStore(); } catch { }
+
+            if (_exiting || seq != Volatile.Read(ref _libraryPrewarmSeq)) return;
+            var targetGame = game;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (_exiting || _shown || _inGameLibrary || _closingBigScreenGame || seq != Volatile.Read(ref _libraryPrewarmSeq))
+                    return;
+                var settings = SettingsService.Current;
+                if (!settings.GameLibraryEnabled && !settings.XboxBigScreenMode && !IsInXboxBigScreen)
+                    return;
+                try
+                {
+                    if (GameLibraryFrame.Content is not GameLibraryPage)
+                    {
+                        GameLibraryPage.NextInstanceIsPrewarm = true;
+                        try
+                        {
+                            GameLibraryFrame.NavigateToType(typeof(GameLibraryPage), null, new FrameNavigationOptions
+                            {
+                                IsNavigationStackEnabled = false,
+                                TransitionInfoOverride = new SuppressNavigationTransitionInfo()
+                            });
+                        }
+                        finally { GameLibraryPage.NextInstanceIsPrewarm = false; }
+                    }
+                    if (GameLibraryFrame.Content is GameLibraryPage page)
+                        page.PrewarmForGame(targetGame, hideOverviewCard: hideOverviewCard, assumedRunning: assumedRunning);
+                }
+                catch (Exception ex)
+                {
+                    DebugLog.Write("[卡包] 后台游戏预热异常：" + ex.Message);
+                }
+            });
+        });
+    }
+
     private void SchedulePrewarmGameLibrary()
     {
         _ = Task.Run(async () =>
@@ -591,6 +688,8 @@ public sealed partial class MainWindow
             await Task.Delay(1200).ConfigureAwait(false);
             if (_exiting) return;
             try { GameLibraryStore.Load(); } catch { }
+            try { GameLibraryOptiService.WarmupStore(); } catch { }
+            try { GameLibraryTrainerService.WarmupStore(); } catch { }
             if (_exiting) return;
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
@@ -634,7 +733,7 @@ public sealed partial class MainWindow
         if (_exiting || _inGameLibrary || version != _parkedLibraryVersion) return;
         if (ReferenceEquals(GameLibraryFrame.Content, page))
         {
-            // 释放游戏详情内容与封面内存，但保留轻量 GameLibraryPage 壳体与已解析 XAML，避免再次呼出时冷启动卡顿。
+            // 释放非当前卡片与网格/视频内存，保留当前游戏的已构建卡片与轻量壳体，长时间后再次呼出仍可秒开。
             if (page.HasOpenDialog || page.IsCapturing) GameLibraryFrame.Content = null;
             else page.TrimParkedResources();
         }

@@ -117,8 +117,9 @@ public sealed partial class MainWindow
         Guid? knownGameId = null;
         nint onlineWindow = 0;
         var onlinePid = 0;
+        var xboxHomeHwnd = _xboxHomeWindow is { IsClosed: false } xh ? xh.Hwnd : 0;
         // 重开卡包、切换页面或切回来时复用同一次暂停，不先恢复再挂起。
-        if (ForegroundWatcherService.AutomaticPause is null && source != _hwnd && SettingsService.Current.PauseGameOnSummon)
+        if (ForegroundWatcherService.AutomaticPause is null && source != _hwnd && source != xboxHomeHwnd && SettingsService.Current.PauseGameOnSummon)
         {
             try { target = GameLibrarySessions.FindPauseTarget(source); }
             catch (Exception ex) { DebugLog.Write("[自动暂停] 识别游戏失败：" + ex.Message); }

@@ -109,6 +109,25 @@ internal static partial class GameLibraryPlatformDataService
         return false;
     }
 
+    private static readonly object PlaytimeCacheLock = new();
+    private static readonly Dictionary<string, (DateTime WriteUtc, long Length, long CheckedAtMs, Dictionary<string, (int TotalMinutes, int TwoWeeksMinutes)> Map)> SteamVdfPlaytimeCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, (DateTime WriteUtc, long Length, long CheckedAtMs, Dictionary<string, int> Map)> EpicPlaytimeCache = new(StringComparer.OrdinalIgnoreCase);
+    private static string[]? _cachedSteamAccounts;
+    private static string? _cachedSteamAccountsRoot;
+    private static long _cachedSteamAccountsAtMs;
+    private const long PlaytimeFileVerifyTtlMs = 30_000;
+
+    /// <summary>后台线程预热 Steam/Epic 游玩时长缓存，避免在 UI 线程首次解析 localconfig.vdf 造成卡顿。</summary>
+    internal static void WarmupPlaytime(GameLibraryEntry game)
+    {
+        try
+        {
+            if (game.IsPlatformGame)
+                _ = TryReadPlatformPlaytime(game);
+        }
+        catch { }
+    }
+
     internal static GamePlaytimeInfo GetPlaytime(GameLibraryEntry game)
     {
         var localRecent = ComputeLocalRecentTwoWeeksSeconds(game);
@@ -117,11 +136,16 @@ internal static partial class GameLibraryPlatformDataService
             var platformPlay = TryReadPlatformPlaytime(game);
             if (platformPlay is { } play)
             {
-                // 同步缓存到仓库记录（静默忽略并发写异常）
+                // 异步回写缓存到仓库记录，绝不在 UI 线程同步写 JSON 落盘
                 if (game.PlatformPlaytimeMinutes != play.TotalMinutes)
                 {
-                    try { GameLibraryStore.Update(game.Id, current => current with { PlatformPlaytimeMinutes = play.TotalMinutes }); }
-                    catch { }
+                    var gameId = game.Id;
+                    var totalMinutes = play.TotalMinutes;
+                    _ = Task.Run(() =>
+                    {
+                        try { GameLibraryStore.Update(gameId, current => current.PlatformPlaytimeMinutes == totalMinutes ? current : current with { PlatformPlaytimeMinutes = totalMinutes }); }
+                        catch { }
+                    });
                 }
                 return new GamePlaytimeInfo(
                     Math.Max(0, play.TotalMinutes) * 60,
@@ -521,6 +545,28 @@ internal static partial class GameLibraryPlatformDataService
         }, token);
     }
 
+    private static string[] GetCachedSteamAccountIds(string steamRoot)
+    {
+        var now = Environment.TickCount64;
+        lock (PlaytimeCacheLock)
+        {
+            if (_cachedSteamAccounts is not null
+                && string.Equals(_cachedSteamAccountsRoot, steamRoot, StringComparison.OrdinalIgnoreCase)
+                && now - _cachedSteamAccountsAtMs < PlaytimeFileVerifyTtlMs)
+            {
+                return _cachedSteamAccounts;
+            }
+        }
+        var accounts = EnumerateSteamAccountIds(steamRoot).ToArray();
+        lock (PlaytimeCacheLock)
+        {
+            _cachedSteamAccounts = accounts;
+            _cachedSteamAccountsRoot = steamRoot;
+            _cachedSteamAccountsAtMs = now;
+        }
+        return accounts;
+    }
+
     private static (int TotalMinutes, int TwoWeeksMinutes)? TryReadPlatformPlaytime(GameLibraryEntry game)
     {
         if (string.Equals(game.Platform, "Epic", StringComparison.OrdinalIgnoreCase))
@@ -535,12 +581,12 @@ internal static partial class GameLibraryPlatformDataService
         var steamRoot = FindSteamPath();
         if (steamRoot is null) return null;
 
-        foreach (var accountId in EnumerateSteamAccountIds(steamRoot))
+        foreach (var accountId in GetCachedSteamAccountIds(steamRoot))
         {
             var localConfig = Path.Combine(steamRoot, "userdata", accountId, "config", "localconfig.vdf");
-            if (!File.Exists(localConfig)) continue;
-            var play = TryParseSteamLocalConfigPlaytime(localConfig, appId);
-            if (play.HasValue) return play.Value;
+            var map = GetOrParseSteamLocalConfigPlaytimeMap(localConfig);
+            if (map is not null && map.TryGetValue(appId, out var play))
+                return play;
         }
         return null;
     }
@@ -563,26 +609,68 @@ internal static partial class GameLibraryPlatformDataService
                 foreach (var accountDir in Directory.EnumerateDirectories(accountRoot))
                 {
                     var path = Path.Combine(accountDir, "playtime-cache.json");
-                    if (!File.Exists(path)) continue;
-                    using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
-                    if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object
-                        || !doc.RootElement.TryGetProperty("items", out var items)
-                        || items.ValueKind != System.Text.Json.JsonValueKind.Array) continue;
-                    foreach (var item in items.EnumerateArray())
-                    {
-                        if (item.ValueKind != System.Text.Json.JsonValueKind.Object) continue;
-                        if (!item.TryGetProperty("artifactId", out var idProp)
-                            || idProp.ValueKind != System.Text.Json.JsonValueKind.String
-                            || !string.Equals(idProp.GetString(), artifactId, StringComparison.OrdinalIgnoreCase))
-                            continue;
-                        if (item.TryGetProperty("totalTime", out var timeProp) && timeProp.TryGetInt64(out var seconds) && seconds > 0)
-                            return ((int)(seconds / 60), 0);
-                    }
+                    var map = GetOrParseEpicPlaytimeMap(path);
+                    if (map is not null && map.TryGetValue(artifactId, out var minutes))
+                        return (minutes, 0);
                 }
             }
         }
         catch { }
         return null;
+    }
+
+    private static Dictionary<string, int>? GetOrParseEpicPlaytimeMap(string path)
+    {
+        var now = Environment.TickCount64;
+        lock (PlaytimeCacheLock)
+        {
+            if (EpicPlaytimeCache.TryGetValue(path, out var fast)
+                && now - fast.CheckedAtMs < PlaytimeFileVerifyTtlMs)
+                return fast.Map;
+        }
+
+        FileInfo info;
+        try { info = new FileInfo(path); }
+        catch { return null; }
+        if (!info.Exists) return null;
+
+        var writeUtc = info.LastWriteTimeUtc;
+        var length = info.Length;
+        lock (PlaytimeCacheLock)
+        {
+            if (EpicPlaytimeCache.TryGetValue(path, out var hit)
+                && hit.WriteUtc == writeUtc && hit.Length == length)
+            {
+                EpicPlaytimeCache[path] = (writeUtc, length, now, hit.Map);
+                return hit.Map;
+            }
+        }
+
+        var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+            if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("items", out var items)
+                && items.ValueKind == System.Text.Json.JsonValueKind.Array)
+            {
+                foreach (var item in items.EnumerateArray())
+                {
+                    if (item.ValueKind != System.Text.Json.JsonValueKind.Object) continue;
+                    if (!item.TryGetProperty("artifactId", out var idProp)
+                        || idProp.ValueKind != System.Text.Json.JsonValueKind.String
+                        || idProp.GetString() is not { Length: > 0 } id)
+                        continue;
+                    if (item.TryGetProperty("totalTime", out var timeProp) && timeProp.TryGetInt64(out var seconds) && seconds > 0)
+                        map[id] = (int)(seconds / 60);
+                }
+            }
+        }
+        catch { }
+
+        lock (PlaytimeCacheLock)
+            EpicPlaytimeCache[path] = (writeUtc, length, now, map);
+        return map;
     }
 
     private static GameAchievementSummary? LoadPlatformAchievements(GameLibraryEntry game)
@@ -812,78 +900,143 @@ internal static partial class GameLibraryPlatformDataService
         return ordered;
     }
 
-    private static (int TotalMinutes, int TwoWeeksMinutes)? TryParseSteamLocalConfigPlaytime(string path, string appId)
+    private static bool TryExtractQuotedTokens(ReadOnlySpan<char> line, out ReadOnlySpan<char> first, out ReadOnlySpan<char> second, out bool hasSecond)
     {
+        first = default;
+        second = default;
+        hasSecond = false;
+        if (line.Length < 2 || line[0] != '"') return false;
+        var end1 = line[1..].IndexOf('"');
+        if (end1 < 0) return false;
+        first = line.Slice(1, end1);
+        var rest = line[(end1 + 2)..].TrimStart();
+        if (rest.Length == 0) return true;
+        if (rest[0] != '"') return false;
+        var end2 = rest[1..].IndexOf('"');
+        if (end2 < 0) return false;
+        second = rest.Slice(1, end2);
+        hasSecond = true;
+        return true;
+    }
+
+    private static Dictionary<string, (int TotalMinutes, int TwoWeeksMinutes)>? GetOrParseSteamLocalConfigPlaytimeMap(string path)
+    {
+        var now = Environment.TickCount64;
+        lock (PlaytimeCacheLock)
+        {
+            if (SteamVdfPlaytimeCache.TryGetValue(path, out var fast)
+                && now - fast.CheckedAtMs < PlaytimeFileVerifyTtlMs)
+                return fast.Map;
+        }
+
+        FileInfo info;
+        try { info = new FileInfo(path); }
+        catch { return null; }
+        if (!info.Exists) return null;
+
+        var writeUtc = info.LastWriteTimeUtc;
+        var length = info.Length;
+        lock (PlaytimeCacheLock)
+        {
+            if (SteamVdfPlaytimeCache.TryGetValue(path, out var hit)
+                && hit.WriteUtc == writeUtc && hit.Length == length)
+            {
+                SteamVdfPlaytimeCache[path] = (writeUtc, length, now, hit.Map);
+                return hit.Map;
+            }
+        }
+
+        var map = new Dictionary<string, (int TotalMinutes, int TwoWeeksMinutes)>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            var stack = new Stack<string>();
+            var stack = new List<string>(16);
             string? pendingKey = null;
-            var insideTargetApp = false;
-            var targetDepth = -1;
+            var insideApps = false;
+            var appsDepth = -1;
+            string? currentAppId = null;
+            var currentAppDepth = -1;
             var totalMinutes = 0;
             var twoWeeksMinutes = 0;
 
             foreach (var rawLine in File.ReadLines(path))
             {
-                var line = rawLine.Trim();
+                var line = rawLine.AsSpan().Trim();
                 if (line.Length == 0) continue;
 
-                if (line == "{")
+                if (line.Length == 1 && line[0] == '{')
                 {
                     var key = pendingKey ?? "";
                     pendingKey = null;
-                    stack.Push(key);
+                    stack.Add(key);
+                    var depth = stack.Count;
 
                     // 定位 Software -> Valve -> Steam -> apps -> <appId>
-                    if (!insideTargetApp && key.Equals(appId, StringComparison.OrdinalIgnoreCase)
-                        && stack.Count >= 5)
+                    if (!insideApps
+                        && depth >= 4
+                        && key.Equals("apps", StringComparison.OrdinalIgnoreCase)
+                        && stack[depth - 2].Equals("Steam", StringComparison.OrdinalIgnoreCase))
                     {
-                        var arr = stack.ToArray(); // [0]=appId, [1]=apps, [2]=Steam, [3]=Valve, [4]=Software
-                        if (arr[1].Equals("apps", StringComparison.OrdinalIgnoreCase)
-                            && arr[2].Equals("Steam", StringComparison.OrdinalIgnoreCase))
-                        {
-                            insideTargetApp = true;
-                            targetDepth = stack.Count;
-                        }
+                        insideApps = true;
+                        appsDepth = depth;
+                    }
+                    else if (insideApps && currentAppId is null && depth == appsDepth + 1 && key.Length > 0)
+                    {
+                        currentAppId = key;
+                        currentAppDepth = depth;
+                        totalMinutes = 0;
+                        twoWeeksMinutes = 0;
                     }
                     continue;
                 }
 
-                if (line == "}")
+                if (line.Length == 1 && line[0] == '}')
                 {
-                    if (insideTargetApp && stack.Count == targetDepth)
-                        return (totalMinutes, twoWeeksMinutes);
-                    if (stack.Count > 0) stack.Pop();
+                    var depth = stack.Count;
+                    if (currentAppId is not null && depth == currentAppDepth)
+                    {
+                        map[currentAppId] = (totalMinutes, twoWeeksMinutes);
+                        currentAppId = null;
+                        currentAppDepth = -1;
+                    }
+                    else if (insideApps && depth == appsDepth)
+                    {
+                        insideApps = false;
+                        appsDepth = -1;
+                    }
+                    if (depth > 0) stack.RemoveAt(depth - 1);
                     pendingKey = null;
                     continue;
                 }
 
-                var pair = QuotedPair().Match(line);
-                if (pair.Success)
+                if (!TryExtractQuotedTokens(line, out var tok1, out var tok2, out var hasSecond))
+                    continue;
+
+                if (hasSecond)
                 {
                     pendingKey = null;
-                    if (insideTargetApp && stack.Count == targetDepth
-                        && int.TryParse(pair.Groups[2].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var minutes))
+                    if (currentAppId is not null && stack.Count == currentAppDepth
+                        && int.TryParse(tok2, NumberStyles.Integer, CultureInfo.InvariantCulture, out var minutes))
                     {
-                        var field = pair.Groups[1].Value;
-                        if (field.Equals("Playtime", StringComparison.OrdinalIgnoreCase))
+                        if (tok1.Equals("Playtime".AsSpan(), StringComparison.OrdinalIgnoreCase))
                             totalMinutes = Math.Max(0, minutes);
-                        else if (field.Equals("Playtime2wks", StringComparison.OrdinalIgnoreCase))
+                        else if (tok1.Equals("Playtime2wks".AsSpan(), StringComparison.OrdinalIgnoreCase))
                             twoWeeksMinutes = Math.Max(0, minutes);
                     }
-                    continue;
                 }
-
-                var single = QuotedSingle().Match(line);
-                if (single.Success)
-                    pendingKey = single.Groups[1].Value;
+                else
+                {
+                    pendingKey = tok1.ToString();
+                }
             }
         }
         catch (Exception error)
         {
             DebugLog.Write($"[平台时长] 读取 localconfig.vdf 失败：{error.GetType().Name}");
         }
-        return null;
+
+        lock (PlaytimeCacheLock)
+            SteamVdfPlaytimeCache[path] = (writeUtc, length, now, map);
+        return map;
     }
 
     private static Dictionary<string, object> ParseBinaryVdf(byte[] data)

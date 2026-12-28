@@ -65,7 +65,7 @@ internal static class GameLibrarySessions
     internal static GameFrameHistory.Target? FindPerformanceGame(nint window)
     {
         var settings = SettingsService.Current;
-        if (window == 0 || _allGames.Length == 0 || !settings.GameLibraryEnabled ||
+        if (window == 0 || _allGames.Length == 0 || (!settings.GameLibraryEnabled && !settings.XboxBigScreenMode) ||
             (settings.GameLibraryCardPack is { } pack &&
              !pack.Contains(GameLibraryCardIds.Performance, StringComparer.OrdinalIgnoreCase))) return null;
         var target = LaunchService.FindPerformanceTarget(_allGames, window);

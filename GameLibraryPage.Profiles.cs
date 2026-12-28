@@ -23,6 +23,7 @@ public sealed partial class GameLibraryPage
     private SaveCardVisual? _highlightedSaveCard;
     private bool _saveSettingsOpen;
     private bool _saveOperationBusy;
+    private bool _saveRecordsPendingRefresh;
     private CancellationTokenSource? _saveListCts;
     private CancellationTokenSource? _oneClickStatusResetCts;
     private GameLibrarySaveSettingsControl? _activeSaveSettingsControl;
@@ -55,6 +56,7 @@ public sealed partial class GameLibraryPage
         _activeSaveSettingsControl?.CancelPendingOperations();
         _activeSaveSettingsControl = null;
         _saveSettingsOpen = false;
+        _saveRecordsPendingRefresh = false;
         _resolvedSavePathSummary = null;
         _saveRecordsHost = null;
         _saveCountBadgeText = null;
@@ -62,6 +64,13 @@ public sealed partial class GameLibraryPage
         _oneClickSaveGlyph = null;
         _oneClickSaveTitle = null;
         _oneClickSaveSubtext = null;
+    }
+
+    private void OnSaveSectionActivated()
+    {
+        if (!_saveRecordsPendingRefresh || _saveSettingsOpen || _game is not { } game) return;
+        _saveRecordsPendingRefresh = false;
+        RefreshSaveRecordsAsync(game);
     }
 
     private void SyncHighlightedSaveCardFor(Control? control)
@@ -271,7 +280,10 @@ public sealed partial class GameLibraryPage
         _saveRecordsHost = recordsHost;
         card.Children.Add(recordsHost);
 
-        RefreshSaveRecordsAsync(game);
+        if (_deferSummonWork || _prewarmingGameDetail)
+            _saveRecordsPendingRefresh = true;
+        else
+            RefreshSaveRecordsAsync(game);
         return oneClickButton;
     }
 
@@ -1073,7 +1085,7 @@ public sealed partial class GameLibraryPage
             _cachedPerformanceHost = card;
         }
         _activePerformanceControl = control;
-        if (_deferSummonWork)
+        if (_deferSummonWork || _prewarmingGameDetail)
             _pendingDetailSectionActivate = true;
         else
             control.SetActive(CurrentDetailCardId == GameLibraryCardIds.Performance);

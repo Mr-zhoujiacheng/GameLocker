@@ -36,6 +36,8 @@ internal static class GameLibraryMediaCache
 
     private static readonly object HeroLock = new();
     private static readonly Dictionary<string, (LoadedImageSurface Surface, long Ticks)> HeroSurfaceCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, (LoadedImageSurface Surface, long VerifiedTicks)> FastPathHeroSurfaceCache = new(StringComparer.OrdinalIgnoreCase);
+    private const long HeroFastPathVerifyTtlMs = 15_000;
 
     private static readonly object StateLock = new();
     private static Dictionary<string, ScrapeStateEntry>? _scrapeStates;
@@ -95,17 +97,27 @@ internal static class GameLibraryMediaCache
 
     internal static LoadedImageSurface? GetOrCreateHeroSurface(string? heroPath)
     {
-        if (string.IsNullOrWhiteSpace(heroPath) || !File.Exists(heroPath)) return null;
+        if (string.IsNullOrWhiteSpace(heroPath)) return null;
+        var now = Environment.TickCount64;
+        lock (HeroLock)
+        {
+            if (FastPathHeroSurfaceCache.TryGetValue(heroPath, out var fastHit)
+                && now - fastHit.VerifiedTicks < HeroFastPathVerifyTtlMs)
+            {
+                return fastHit.Surface;
+            }
+        }
+        if (!File.Exists(heroPath)) return null;
         try
         {
             var stamp = File.GetLastWriteTimeUtc(heroPath).Ticks;
             var key = $"{heroPath}|{stamp}";
-            var now = Environment.TickCount64;
             lock (HeroLock)
             {
                 if (HeroSurfaceCache.TryGetValue(key, out var hit))
                 {
                     HeroSurfaceCache[key] = (hit.Surface, now);
+                    FastPathHeroSurfaceCache[heroPath] = (hit.Surface, now);
                     return hit.Surface;
                 }
             }
@@ -117,9 +129,12 @@ internal static class GameLibraryMediaCache
                 {
                     var oldest = HeroSurfaceCache.OrderBy(kv => kv.Value.Ticks).First();
                     HeroSurfaceCache.Remove(oldest.Key);
+                    foreach (var fastEntry in FastPathHeroSurfaceCache.Where(kv => ReferenceEquals(kv.Value.Surface, oldest.Value.Surface)).ToArray())
+                        FastPathHeroSurfaceCache.Remove(fastEntry.Key);
                     try { oldest.Value.Surface.Dispose(); } catch { }
                 }
                 HeroSurfaceCache[key] = (surface, now);
+                FastPathHeroSurfaceCache[heroPath] = (surface, now);
             }
             return surface;
         }

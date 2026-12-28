@@ -269,7 +269,11 @@ public static class MonitorService
         if (Interlocked.Exchange(ref _historyPid, pid) != pid)
             DebugLog.Write($"[游戏状态] 帧率目标 pid={pid} 暂停={frozen} 助手={IsHelperRunning()}");
         if (pid > 0 && !frozen)
+        {
             GameLibrarySessions.WarmupOnlineDetection(pid, window, target?.Game);
+            if (target is { Game: var gameId } && gameId != Guid.Empty)
+                App.Main?.ScheduleRunningGameLibraryPrewarm(gameId);
+        }
         else if (rawForeground != 0 && owner != Environment.ProcessId && owner > 4
             && SettingsService.Current.PauseGameOnSummon
             && (LaunchService.IsTrackedProcess((int)owner) || GameWindowDetector.IsGameForSystemBars(rawForeground, owner)))

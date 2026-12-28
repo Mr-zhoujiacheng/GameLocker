@@ -98,8 +98,9 @@ internal static class OnlineGameDetector
     private static readonly ConcurrentDictionary<string, CachedDetection> DetectionCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, CachedDetection> StaticAntiCheatCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, CachedDetection> ActiveAntiCheatCache = new(StringComparer.OrdinalIgnoreCase);
-    private const long PositiveCacheTtlMs = 60_000;
-    private const long NegativeCacheTtlMs = 15_000;
+    private const long PositiveCacheTtlMs = 120_000;
+    private const long NegativeCacheTtlMs = 60_000;
+    private const long StaticAntiCheatCacheTtlMs = 30 * 60_000;
     private static int _lastWarmupPid;
     private static long _lastWarmupAtMs;
 
@@ -126,9 +127,26 @@ internal static class OnlineGameDetector
         Volatile.Write(ref _lastWarmupAtMs, now);
         _ = Task.Run(() =>
         {
-            try { Detect(pid, exePath, gameName, installDirectory, genre); }
+            try
+            {
+                Detect(pid, exePath, gameName, installDirectory, genre);
+                HasCachedStaticAlwaysOnlineAntiCheat(exePath, installDirectory);
+            }
             catch { }
         });
+    }
+
+    /// <summary>后台线程预热卡包联网/反作弊缓存（大屏选中游戏或启动游戏前调用）。</summary>
+    internal static void WarmupForCardPack(
+        int runningPid,
+        string? exePath,
+        string? displayName,
+        string? matchName = null,
+        string? installDirectory = null,
+        string? genre = null)
+    {
+        try { DetectForCardPack(runningPid, exePath, displayName, matchName, installDirectory, genre); }
+        catch { }
     }
 
     internal static DetectionResult Detect(
@@ -203,6 +221,61 @@ internal static class OnlineGameDetector
     }
 
     /// <summary>
+    /// UI 线程呼出卡包专用零阻塞探测：仅使用内存静态特征与已命中的缓存，绝不在呼出热路径做磁盘 stat 或进程枚举；
+    /// 若缓存未命中则设置 <paramref name="needsBackgroundProbe"/> 为 true，由调用方在后台补探。
+    /// </summary>
+    internal static DetectionResult DetectForCardPackFast(
+        int runningPid,
+        string? exePath,
+        string? displayName,
+        string? matchName,
+        string? installDirectory,
+        string? genre,
+        out bool needsBackgroundProbe)
+    {
+        needsBackgroundProbe = false;
+        var hit = DetectByStaticHints(exePath, displayName, installDirectory, genre);
+        if (hit.IsOnline) return hit;
+
+        if (!string.IsNullOrWhiteSpace(matchName)
+            && !string.Equals(matchName, displayName, StringComparison.OrdinalIgnoreCase))
+        {
+            hit = DetectByStaticHints(exePath, matchName, installDirectory, genre);
+            if (hit.IsOnline) return hit;
+        }
+
+        if (string.IsNullOrWhiteSpace(exePath) && string.IsNullOrWhiteSpace(installDirectory))
+            return new(false, null);
+
+        var key = $"{installDirectory ?? ""}|{exePath ?? ""}";
+        var now = Environment.TickCount64;
+        if (StaticAntiCheatCache.TryGetValue(key, out var staticCached) && now < staticCached.ExpiresAtMs)
+        {
+            if (staticCached.Result.IsOnline)
+                return new(true, "检测到强在线反作弊组件");
+        }
+        else
+        {
+            needsBackgroundProbe = true;
+        }
+
+        if (runningPid > 4)
+        {
+            if (ActiveAntiCheatCache.TryGetValue(key, out var activeCached) && now < activeCached.ExpiresAtMs)
+            {
+                if (activeCached.Result.IsOnline)
+                    return new(true, "检测到活跃反作弊保护");
+            }
+            else
+            {
+                needsBackgroundProbe = true;
+            }
+        }
+
+        return new(false, null);
+    }
+
+    /// <summary>
     /// 供游戏卡包与自动存档判断是否属于「联网/反作弊游戏」（从而隐藏「存档」与「修改器」卡片或跳过自动存档）：
     /// 1) 静态特征命中（可执行文件名、中英文标题/原名、安装目录、MMO/网游分类）；
     /// 2) 安装目录存在强在线内核反作弊标记（带缓存，零重复磁盘阻塞）；
@@ -264,7 +337,7 @@ internal static class OnlineGameDetector
 
         var found = HasAlwaysOnlineAntiCheatMarker(exePath, installDirectory);
         if (StaticAntiCheatCache.Count > 128) StaticAntiCheatCache.Clear();
-        StaticAntiCheatCache[key] = new CachedDetection(new(found, null), now + PositiveCacheTtlMs);
+        StaticAntiCheatCache[key] = new CachedDetection(new(found, null), now + StaticAntiCheatCacheTtlMs);
         return found;
     }
 

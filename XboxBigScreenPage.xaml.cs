@@ -2699,6 +2699,7 @@ public sealed partial class XboxBigScreenPage : Page
                 return;
             }
             GameLibrarySessions.NotifyLaunched(game);
+            App.Main?.ScheduleBigScreenLibraryPrewarm(game.Id, assumedRunning: true, delayMs: 2200);
             try { GameLibraryStore.Update(game.Id, cur => cur.RecordLaunch(DateTimeOffset.Now)); }
             catch { }
             _selectedGameId = game.Id;

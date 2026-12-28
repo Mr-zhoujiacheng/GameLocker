@@ -276,7 +276,7 @@ public sealed partial class GameLibraryPage
         var latest = _games.Find(g => g.Id == game.Id) ?? game;
         var profile = latest.Profile.DisplayProfile ?? new GameDisplayProfile();
         var state = _displayState;
-        if (state is null && !_displayProbing)
+        if (!_deferSummonWork && !_prewarmingGameDetail && state is null && !_displayProbing)
             _ = RefreshDisplayStateAsync(game.Id, rebuildOnComplete: true);
 
         var theme = SettingsService.Current.TileTheme;

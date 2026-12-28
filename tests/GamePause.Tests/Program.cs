@@ -6,18 +6,48 @@ using System.Runtime.InteropServices;
 static extern nint CreateWindowEx(int exStyle, string windowClass, string title, int style, int x, int y,
     int width, int height, nint parent, nint menu, nint instance, nint param);
 
+static void Check(bool condition, string description)
+{
+    if (!condition) throw new Exception(description);
+    Console.WriteLine("PASS " + description);
+}
+
+// 跨平台验证卡包零阻塞联网探测与预热缓存
+{
+    var tempRoot = Path.Combine(Path.GetTempPath(), "gl-online-fast-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(tempRoot);
+    try
+    {
+        var offlineExe = Path.Combine(tempRoot, "SoloAdventure.exe");
+        var cold = OnlineGameDetector.DetectForCardPackFast(0, offlineExe, "Solo Adventure", null, tempRoot, "Action", out var needsProbe);
+        Check(!cold.IsOnline && needsProbe, "cold offline game fast probe requests background warmup without blocking");
+
+        OnlineGameDetector.WarmupForCardPack(0, offlineExe, "Solo Adventure", null, tempRoot, "Action");
+        var warm = OnlineGameDetector.DetectForCardPackFast(0, offlineExe, "Solo Adventure", null, tempRoot, "Action", out var warmNeedsProbe);
+        Check(!warm.IsOnline && !warmNeedsProbe, "warmed offline game hits fast cache with zero background probe");
+
+        var antiCheatRoot = Path.Combine(tempRoot, "AcGame");
+        Directory.CreateDirectory(Path.Combine(antiCheatRoot, "AntiCheatExpert"));
+        var acExe = Path.Combine(antiCheatRoot, "AcGame.exe");
+        OnlineGameDetector.WarmupForCardPack(0, acExe, "Some Game", null, antiCheatRoot, "Action");
+        var acHit = OnlineGameDetector.DetectForCardPackFast(0, acExe, "Some Game", null, antiCheatRoot, "Action", out var acNeedsProbe);
+        Check(acHit.IsOnline && !acNeedsProbe, "warmed static anti-cheat marker hits fast cache immediately");
+
+        var staticOnline = OnlineGameDetector.DetectForCardPackFast(0, Path.Combine(tempRoot, "cs2.exe"), "CS2", null, tempRoot, "FPS", out var staticNeedsProbe);
+        Check(staticOnline.IsOnline && !staticNeedsProbe, "known online executable short-circuits without disk probe");
+    }
+    finally
+    {
+        try { Directory.Delete(tempRoot, recursive: true); } catch { }
+    }
+}
+
 if (!OperatingSystem.IsWindows()) return;
 if (args is ["--child"])
 {
     Console.WriteLine(CreateWindowEx(0, "STATIC", "", 0, 0, 0, 0, 0, -3, 0, 0, 0));
     while (Console.ReadLine() is not null) Console.WriteLine("pong");
     return;
-}
-
-static void Check(bool condition, string description)
-{
-    if (!condition) throw new Exception(description);
-    Console.WriteLine("PASS " + description);
 }
 
 var id = Guid.NewGuid();

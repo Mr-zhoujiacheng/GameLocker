@@ -167,6 +167,20 @@ internal static class GameLibraryTrainerService
             return LoadStoreLocked().GetValueOrDefault(gameId)?.ExePath;
     }
 
+    /// <summary>后台线程预热本地修改器索引缓存。</summary>
+    internal static void WarmupStore()
+    {
+        lock (StoreLock)
+            _ = LoadStoreLocked();
+    }
+
+    /// <summary>UI 线程零磁盘扫描快速读取已登记的修改器记录（不执行 File.Exists 与旧目录扫描，由后台激活校验补齐）。</summary>
+    internal static GameLibraryTrainerRecord? TryLoadCachedForGame(Guid gameId)
+    {
+        lock (StoreLock)
+            return LoadStoreLocked().GetValueOrDefault(gameId);
+    }
+
     internal static GameLibraryTrainerRecord? LoadForGame(GameLibraryEntry game)
     {
         lock (StoreLock)

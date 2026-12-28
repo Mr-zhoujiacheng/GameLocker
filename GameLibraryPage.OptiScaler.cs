@@ -161,6 +161,7 @@ public sealed partial class GameLibraryPage
         _currentOptiState = null;
         _optiStateGameId = null;
         _optiLastIniWriteUtc = DateTime.MinValue;
+        _optiNeedsInitialRefresh = false;
         _optiSyncUpscalerCount = 0;
         _optiUpscalerCommitSeq++;
         _optiPrimaryButton = null;
@@ -191,10 +192,17 @@ public sealed partial class GameLibraryPage
     }
 
     private DateTime _optiLastIniWriteUtc;
+    private bool _optiNeedsInitialRefresh;
 
     private void OnOptiSectionActivated()
     {
         if (_game is not { } game || _optiSettingsOpen || _optiBusy) return;
+        if (_optiNeedsInitialRefresh)
+        {
+            _optiNeedsInitialRefresh = false;
+            _ = RefreshOptiStateAsync(game, rebuildOnComplete: true);
+            return;
+        }
         var state = _currentOptiState;
         if (state is null || _optiStateGameId != game.Id || !state.IsInjected) return;
         if (_optiMonitorTimer is null && !string.IsNullOrWhiteSpace(state.ExeName))
@@ -395,7 +403,13 @@ public sealed partial class GameLibraryPage
             var cfg = GameLibraryOptiService.LoadConfig(game.Id);
             state = new GameOptiState { Config = cfg, Menu = cfg.Menu.Clone() };
             SetCurrentOptiState(state, game.Id, DateTime.MinValue);
-            _ = RefreshOptiStateAsync(game, rebuildOnComplete: true);
+            if (_deferSummonWork || _prewarmingGameDetail)
+                _optiNeedsInitialRefresh = true;
+            else
+            {
+                _optiNeedsInitialRefresh = false;
+                _ = RefreshOptiStateAsync(game, rebuildOnComplete: true);
+            }
         }
 
         var isInjected = state.IsInjected;

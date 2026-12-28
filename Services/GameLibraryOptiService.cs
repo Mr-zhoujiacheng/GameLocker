@@ -238,16 +238,38 @@ internal static class GameLibraryOptiService
 
     // ---- 按游戏配置持久化 ----
 
+    private static Dictionary<string, GameLibraryOptiConfig>? _cachedAll;
+    private static string? _cachedStorePath;
+    private static DateTime _cachedStoreWriteUtc;
+    private static long _cachedStoreLength = -1;
+    private static long _cachedCheckedAtMs;
+    private const long StoreFastVerifyTtlMs = 5000;
+
+    private static GameLibraryOptiConfig CloneConfig(GameLibraryOptiConfig src) => new()
+    {
+        TargetExePath = src.TargetExePath,
+        Channel = src.Channel,
+        VersionTag = src.VersionTag,
+        LocalPackage = src.LocalPackage,
+        DllName = src.DllName,
+        Fsr4Files = src.Fsr4Files,
+        Fsr4VersionTag = src.Fsr4VersionTag,
+        Menu = (src.Menu ?? new OptiMenuSettings()).Clone()
+    };
+
+    internal static void WarmupStore()
+    {
+        lock (StoreLock)
+            _ = ReadAllLocked();
+    }
+
     public static GameLibraryOptiConfig LoadConfig(Guid gameId)
     {
         lock (StoreLock)
         {
             var map = ReadAllLocked();
             if (map.TryGetValue(gameId.ToString("N"), out var cfg) && cfg is not null)
-            {
-                cfg.Menu ??= new OptiMenuSettings();
-                return cfg;
-            }
+                return CloneConfig(cfg);
             return new GameLibraryOptiConfig();
         }
     }
@@ -257,30 +279,90 @@ internal static class GameLibraryOptiService
         lock (StoreLock)
         {
             var map = ReadAllLocked();
-            map[gameId.ToString("N")] = config;
+            map[gameId.ToString("N")] = CloneConfig(config);
             WriteAllLocked(map);
         }
     }
 
-    private static Dictionary<string, GameLibraryOptiConfig> ReadAllLocked()
+    private static bool TryGetStoreStamp(string path, out DateTime writeUtc, out long length)
     {
         try
         {
-            if (!File.Exists(StorePath)) return new(StringComparer.OrdinalIgnoreCase);
-            return JsonSerializer.Deserialize<Dictionary<string, GameLibraryOptiConfig>>(File.ReadAllText(StorePath))
-                   ?? new(StringComparer.OrdinalIgnoreCase);
+            var info = new FileInfo(path);
+            if (info.Exists)
+            {
+                writeUtc = info.LastWriteTimeUtc;
+                length = info.Length;
+                return true;
+            }
         }
-        catch { return new(StringComparer.OrdinalIgnoreCase); }
+        catch { }
+        writeUtc = default;
+        length = -1;
+        return false;
+    }
+
+    private static Dictionary<string, GameLibraryOptiConfig> ReadAllLocked()
+    {
+        var path = StorePath;
+        var now = Environment.TickCount64;
+        if (_cachedAll is not null
+            && string.Equals(_cachedStorePath, path, StringComparison.OrdinalIgnoreCase)
+            && now - _cachedCheckedAtMs < StoreFastVerifyTtlMs)
+        {
+            return _cachedAll;
+        }
+
+        var hasFile = TryGetStoreStamp(path, out var writeUtc, out var length);
+        if (_cachedAll is not null
+            && string.Equals(_cachedStorePath, path, StringComparison.OrdinalIgnoreCase)
+            && ((!hasFile && _cachedStoreLength == -1)
+                || (hasFile && writeUtc == _cachedStoreWriteUtc && length == _cachedStoreLength)))
+        {
+            _cachedCheckedAtMs = now;
+            return _cachedAll;
+        }
+
+        Dictionary<string, GameLibraryOptiConfig> loaded;
+        try
+        {
+            if (!hasFile)
+                loaded = new(StringComparer.OrdinalIgnoreCase);
+            else
+                loaded = JsonSerializer.Deserialize<Dictionary<string, GameLibraryOptiConfig>>(File.ReadAllText(path))
+                    ?? new(StringComparer.OrdinalIgnoreCase);
+        }
+        catch { loaded = new(StringComparer.OrdinalIgnoreCase); }
+
+        _cachedAll = loaded;
+        _cachedStorePath = path;
+        _cachedStoreWriteUtc = writeUtc;
+        _cachedStoreLength = hasFile ? length : -1;
+        _cachedCheckedAtMs = now;
+        return loaded;
     }
 
     private static void WriteAllLocked(Dictionary<string, GameLibraryOptiConfig> map)
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(StorePath)!);
-            var tmp = StorePath + ".tmp";
+            var path = StorePath;
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var tmp = path + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(map, JsonOptions));
-            File.Move(tmp, StorePath, overwrite: true);
+            File.Move(tmp, path, overwrite: true);
+            _cachedAll = map;
+            _cachedStorePath = path;
+            _cachedCheckedAtMs = Environment.TickCount64;
+            if (TryGetStoreStamp(path, out var writeUtc, out var length))
+            {
+                _cachedStoreWriteUtc = writeUtc;
+                _cachedStoreLength = length;
+            }
+            else
+            {
+                _cachedStoreLength = -1;
+            }
         }
         catch (Exception ex)
         {

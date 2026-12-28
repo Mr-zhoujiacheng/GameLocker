@@ -18,6 +18,7 @@ public sealed partial class GameLibraryPage
     private bool _trainerBusy;
     private bool _trainerRunning;
     private bool _trainerPollInFlight;
+    private bool _trainerNeedsVerify;
     private int _trainerPollSeq;
     private int _trainerOpSeq;
     private GameLibraryTrainerRecord? _currentTrainerRecord;
@@ -70,6 +71,7 @@ public sealed partial class GameLibraryPage
         StopTrainerMonitor();
         _trainerBusy = false;
         _trainerRunning = false;
+        _trainerNeedsVerify = false;
         _trainerOptionPending = false;
         _currentTrainerRecord = null;
         _trainerPrimaryButton = null;
@@ -107,7 +109,33 @@ public sealed partial class GameLibraryPage
 
     private void OnTrainerSectionActivated()
     {
-        if (_game is not { } game || _currentTrainerRecord is null) return;
+        if (_game is not { } game) return;
+        if (_trainerNeedsVerify)
+        {
+            _trainerNeedsVerify = false;
+            var opSeq = _trainerOpSeq;
+            var expectedExe = _currentTrainerRecord?.ExePath;
+            _ = Task.Run(() => GameLibraryTrainerService.LoadForGame(game)).ContinueWith(t =>
+            {
+                if (t.IsFaulted || t.IsCanceled) return;
+                var verified = t.Result;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_game?.Id != game.Id || _trainerBusy || opSeq != _trainerOpSeq) return;
+                    if (!string.Equals(verified?.ExePath, expectedExe, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _currentTrainerRecord = verified;
+                        RebuildTrainerSectionOnly(focusContent: CurrentDetailCardId == GameLibraryCardIds.Trainer && !_detailCursorOnNavBar);
+                        if (CurrentDetailCardId == GameLibraryCardIds.Trainer && _currentTrainerRecord is not null)
+                        {
+                            StartTrainerMonitor(game);
+                            _ = PollTrainerRunningStateAsync(game);
+                        }
+                    }
+                });
+            }, TaskScheduler.Default);
+        }
+        if (_currentTrainerRecord is null) return;
         if (_trainerMonitorTimer is null)
             StartTrainerMonitor(game);
         else if (!_trainerMonitorTimer.IsRunning)
@@ -225,9 +253,10 @@ public sealed partial class GameLibraryPage
         _trainerSliderTipText = null;
         var theme = SettingsService.Current.TileTheme;
         var btnRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 10));
-        var record = GameLibraryTrainerService.LoadForGame(game);
+        var record = GameLibraryTrainerService.TryLoadCachedForGame(game.Id);
         _currentTrainerRecord = record;
-        _trainerRunning = record is not null && GameLibraryTrainerService.IsTrainerRunning(record.ExePath);
+        _trainerNeedsVerify = true;
+        _trainerRunning = record is not null && CardTrainerSession.RunningPid(record.ExePath) is not null;
         if (!_trainerRunning)
             GameLibraryTrainerService.ClearActiveHotkeys(game.Id);
 

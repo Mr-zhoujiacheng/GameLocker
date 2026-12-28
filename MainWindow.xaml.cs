@@ -1515,8 +1515,9 @@ public sealed partial class MainWindow : Window
             : new Windows.Graphics.PointInt32(target.X - size.Width, target.Y);
     }
 
+    private static readonly Windows.UI.ViewManagement.UISettings MainUiSettings = new();
     private bool CanAnimateSummon => SettingsService.Current.SummonAnimation
-        && new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
+        && MainUiSettings.AnimationsEnabled;
 
     partial void SyncSummonInGameState(nint source, bool openingLibrary, bool detectedInGame)
     {

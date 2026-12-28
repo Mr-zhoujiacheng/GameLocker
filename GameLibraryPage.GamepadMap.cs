@@ -1097,6 +1097,11 @@ public sealed partial class GameLibraryPage
         if (_selectedMapSource == GamepadButtons.None)
             _selectedMapSource = draft.Count > 0 ? draft.Keys.First() : GamepadButtons.A;
 
+        var suppressExtraCombo = false;
+        var editorArrangeQueued = false;
+        var editorPendingWidth = 0.0;
+        var editorLastArrangedWidth = 0.0;
+
         // 1) 顶部标题与完成按钮卡
         var topHeaderGrid = new Grid { ColumnSpacing = 10 };
         topHeaderGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -1518,11 +1523,6 @@ public sealed partial class GameLibraryPage
         host.Children.Add(backBottomBtn);
 
         // ---- 内部交互与即时同步逻辑 ----
-        var suppressExtraCombo = false;
-        var editorArrangeQueued = false;
-        var editorPendingWidth = 0.0;
-        var editorLastArrangedWidth = 0.0;
-
         GamepadMapping? FindDraft(GamepadButtons source) => draft.GetValueOrDefault(source);
 
         double CurrentDiagramWidth() =>

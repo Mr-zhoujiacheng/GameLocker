@@ -1464,7 +1464,8 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
             JitterText.Text = "—";
             JitterText.Foreground = LauncherPageTheme.MutedInk;
             JitterDot.Fill = LauncherPageTheme.MutedInk;
-            LowBarFill.Width = 0;
+            _lastLowRatio = 0;
+            UpdateLowBarWidth();
             foreach (var seg in segments) seg.Background = TrackInactiveBrush;
             WaveMetaText.Text = string.Empty;
             WaveStandbyText.Text = sample?.StandbyHint ?? "正在读取游戏状态";
@@ -1498,8 +1499,8 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         RenderFpsGauge(Math.Clamp(fps / gaugeMax, 0.04, 1.0), fpsColor, active: fps > 0);
 
         LowFpsText.Text = $"{low:0.0} FPS";
-        var lowTrackW = LowBarTrack.ActualWidth;
-        if (lowTrackW > 0) LowBarFill.Width = Math.Max(6, lowTrackW * Math.Clamp(low / gaugeMax, 0, 1));
+        _lastLowRatio = Math.Clamp(low / gaugeMax, 0, 1);
+        UpdateLowBarWidth();
 
         // 帧波动 5 段稳定性指示条
         var litCount = sample.StabilityPercent switch
@@ -1526,17 +1527,38 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         RenderFrameWave(sample.FrameHistoryMs, waveColor, hasData: true);
     }
 
+    private void UpdateLowBarWidth()
+    {
+        if (_lastLowRatio <= 0)
+        {
+            LowBarFill.Width = 0;
+            return;
+        }
+        var lowTrackW = LowBarTrack.ActualWidth;
+        if (lowTrackW > 0)
+            LowBarFill.Width = Math.Max(6, lowTrackW * _lastLowRatio);
+    }
+
+    private void RenderFpsGauge() => RenderFpsGauge(_lastGaugeRatio, _lastGaugeColor, _lastGaugeActive);
+
     /// <summary>绘制 240° 环形 FPS 仪表盘（底轨 + 发光晕环 + 进度圆弧）。</summary>
     private void RenderFpsGauge(double ratio, Color accentColor, bool active)
     {
+        _lastGaugeRatio = ratio;
+        _lastGaugeColor = accentColor;
+        _lastGaugeActive = active;
+
         FpsGaugeCanvas.Children.Clear();
         const double cx = 48.0, cy = 48.0, radius = 40.0;
         const double startDeg = 150.0;
         const double totalSweep = 240.0;
+        var trackColor = IsLightTheme
+            ? Color.FromArgb(0x28, 0x10, 0x18, 0x28)
+            : Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF);
 
         // 底轨圆弧
         FpsGaugeCanvas.Children.Add(CreateArcPath(cx, cy, radius, startDeg, totalSweep,
-            new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)), thickness: 7.5));
+            new SolidColorBrush(trackColor), thickness: 7.5));
 
         if (!active || ratio <= 0.005) return;
 
@@ -1578,13 +1600,23 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         };
     }
 
+    private void RenderFrameWave() => RenderFrameWave(_lastWaveHistory, _lastWaveColor, _lastWaveHasData);
+
     /// <summary>按有效游玩时间绘制历史帧时间曲线。</summary>
     private void RenderFrameWave(double[] historyMs, Color strokeColor, bool hasData)
     {
+        _lastWaveHistory = historyMs;
+        _lastWaveColor = strokeColor;
+        _lastWaveHasData = hasData;
+
         FrameWaveCanvas.Children.Clear();
         var width = FrameWaveCanvas.ActualWidth;
         var height = FrameWaveCanvas.ActualHeight;
         if (width <= 8 || height <= 8) return;
+
+        var light = IsLightTheme;
+        var guideColor = light ? Color.FromArgb(0x1E, 0x10, 0x18, 0x28) : Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF);
+        var idleColor = light ? Color.FromArgb(0x30, 0x10, 0x18, 0x28) : Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF);
 
         // 顶部/中段参考水平辅助线
         foreach (var frac in new[] { 0.35, 0.70 })
@@ -1595,7 +1627,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
                 X2 = width,
                 Y1 = height * frac,
                 Y2 = height * frac,
-                Stroke = new SolidColorBrush(Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF)),
+                Stroke = new SolidColorBrush(guideColor),
                 StrokeThickness = 1,
                 StrokeDashArray = [3, 4]
             });
@@ -1609,7 +1641,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
                 X2 = width,
                 Y1 = height * 0.72,
                 Y2 = height * 0.72,
-                Stroke = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
+                Stroke = new SolidColorBrush(idleColor),
                 StrokeThickness = 1.5
             });
             return;

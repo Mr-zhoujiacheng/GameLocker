@@ -160,7 +160,7 @@ public sealed partial class GameLibraryPage : Page
             && Equals(built.Profile.CustomPerformance, game.Profile.CustomPerformance)
             && Equals(built.Profile.DisplayProfile, game.Profile.DisplayProfile)
             && built.Profile.AutoApplyMappings == game.Profile.AutoApplyMappings
-            && built.Profile.Mappings.Count == game.Profile.Mappings.Count;
+            && built.Profile.Mappings.Length == game.Profile.Mappings.Length;
     }
 
     private void ResetSectionViewStateById(string cardId)

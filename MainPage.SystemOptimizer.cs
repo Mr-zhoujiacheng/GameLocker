@@ -14,6 +14,7 @@ public sealed partial class MainPage
     private enum SysOptFocusZone
     {
         ModeBar,
+        IdleSlider,
         DelaySlider,
         SwitchGrid
     }
@@ -47,6 +48,9 @@ public sealed partial class MainPage
     private readonly List<(SystemOptimizerService.TweakCategory Category, Border Tab, TextBlock Label, Border Indicator)> _sysOptCategoryTabs = [];
     private readonly List<(HandheldSleepMode Mode, Border Pill, TextBlock Label)> _sysOptModePills = [];
 
+    private Border? _sysOptIdleCard;
+    private Slider? _sysOptIdleSlider;
+    private TextBlock? _sysOptIdleValueText;
     private Border? _sysOptDelayCard;
     private Slider? _sysOptDelaySlider;
     private TextBlock? _sysOptDelayValueText;
@@ -341,6 +345,11 @@ public sealed partial class MainPage
         };
     }
 
+    private bool HasIdleSlider =>
+        _sysOptCategory == SystemOptimizerService.TweakCategory.Sleep
+        && SettingsService.Current.HandheldSleepMode != HandheldSleepMode.Off
+        && _sysOptIdleCard is not null;
+
     private bool HasDelaySlider =>
         _sysOptCategory == SystemOptimizerService.TweakCategory.Sleep
         && SettingsService.Current.HandheldSleepMode == HandheldSleepMode.SleepThenHibernate
@@ -350,6 +359,9 @@ public sealed partial class MainPage
     {
         _sysOptRows.Clear();
         _sysOptModePills.Clear();
+        _sysOptIdleCard = null;
+        _sysOptIdleSlider = null;
+        _sysOptIdleValueText = null;
         _sysOptDelayCard = null;
         _sysOptDelaySlider = null;
         _sysOptDelayValueText = null;
@@ -435,8 +447,10 @@ public sealed partial class MainPage
 
         if (_sysOptCategory != SystemOptimizerService.TweakCategory.Sleep)
             _sysOptFocusZone = SysOptFocusZone.SwitchGrid;
-        else if (_sysOptFocusZone == SysOptFocusZone.DelaySlider && !HasDelaySlider)
+        else if (_sysOptFocusZone == SysOptFocusZone.IdleSlider && !HasIdleSlider)
             _sysOptFocusZone = SysOptFocusZone.ModeBar;
+        else if (_sysOptFocusZone == SysOptFocusZone.DelaySlider && !HasDelaySlider)
+            _sysOptFocusZone = HasIdleSlider ? SysOptFocusZone.IdleSlider : SysOptFocusZone.ModeBar;
         else if (_sysOptFocusZone == SysOptFocusZone.SwitchGrid && _sysOptRows.Count == 0)
             _sysOptFocusZone = SysOptFocusZone.ModeBar;
 
@@ -448,6 +462,7 @@ public sealed partial class MainPage
     private void BuildSleepPolicyCard(double cardRadius, double badgeRadius, double tagRadius)
     {
         var activeMode = SettingsService.Current.HandheldSleepMode;
+        var idleMinutes = SystemOptimizerService.ClampIdleSleepMinutes(SettingsService.Current.IdleSleepMinutes);
         var delayMinutes = SystemOptimizerService.ClampHibernateDelay(SettingsService.Current.SleepToHibernateMinutes);
         var isActive = activeMode != HandheldSleepMode.Off;
 
@@ -552,7 +567,7 @@ public sealed partial class MainPage
 
         _sysOptSleepSummaryText = new TextBlock
         {
-            Text = SystemOptimizerService.SleepModeSummary(activeMode, delayMinutes),
+            Text = SystemOptimizerService.SleepModeSummary(activeMode, idleMinutes, delayMinutes),
             FontSize = 11.5,
             Foreground = LauncherPageTheme.MutedInk,
             TextWrapping = TextWrapping.Wrap,
@@ -563,6 +578,102 @@ public sealed partial class MainPage
         root.Children.Add(header);
         root.Children.Add(modeGrid);
         root.Children.Add(_sysOptSleepSummaryText);
+
+        // 开启接管（睡眠 / 休眠 / 睡眠后休眠）时显示「无操作自动熄屏进入睡眠/休眠」滑块
+        if (activeMode != HandheldSleepMode.Off)
+        {
+            var idleTitle = activeMode switch
+            {
+                HandheldSleepMode.Hibernate => "无操作多久后熄屏并休眠",
+                HandheldSleepMode.SleepThenHibernate => "无操作多久后熄屏睡眠",
+                _ => "无操作多久后熄屏并睡眠"
+            };
+            var idleHeader = new Grid { ColumnSpacing = 8 };
+            idleHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            idleHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var idleLabel = new TextBlock
+            {
+                Text = idleTitle,
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = LauncherPageTheme.Ink,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(idleLabel, 0);
+            idleHeader.Children.Add(idleLabel);
+
+            _sysOptIdleValueText = new TextBlock
+            {
+                Text = SystemOptimizerService.FormatIdleSleep(idleMinutes),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = LauncherPageTheme.Accent,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var idleBadge = new Border
+            {
+                CornerRadius = new CornerRadius(tagRadius),
+                Padding = new Thickness(7, 2, 7, 2),
+                Background = LauncherPageTheme.AccentTint,
+                BorderBrush = LauncherPageTheme.AccentBorder,
+                BorderThickness = new Thickness(1),
+                Child = _sysOptIdleValueText
+            };
+            Grid.SetColumn(idleBadge, 1);
+            idleHeader.Children.Add(idleBadge);
+
+            _sysOptIdleSlider = new Slider
+            {
+                Minimum = 0,
+                Maximum = 60,
+                StepFrequency = 5,
+                SmallChange = 5,
+                LargeChange = 15,
+                Value = idleMinutes,
+                IsThumbToolTipEnabled = false,
+                IsTabStop = false,
+                Margin = new Thickness(0, -2, 0, -4)
+            };
+            _sysOptIdleSlider.ValueChanged += (_, e) =>
+            {
+                if (_sysOptSuppressSlider) return;
+                var minutes = SystemOptimizerService.ClampIdleSleepMinutes((int)Math.Round(e.NewValue));
+                OnSleepTimeoutChanged(minutes, SystemOptimizerService.ClampHibernateDelay(SettingsService.Current.SleepToHibernateMinutes),
+                    isIdleSlider: true, applyImmediately: false);
+            };
+
+            var idleScaleRow = new Grid();
+            idleScaleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            idleScaleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var idleMinText = new TextBlock { Text = "从不（仅按键/合盖）", FontSize = 10.5, Foreground = LauncherPageTheme.MutedInk };
+            var idleMaxText = new TextBlock { Text = "1 小时", FontSize = 10.5, Foreground = LauncherPageTheme.MutedInk };
+            Grid.SetColumn(idleMinText, 0);
+            Grid.SetColumn(idleMaxText, 1);
+            idleScaleRow.Children.Add(idleMinText);
+            idleScaleRow.Children.Add(idleMaxText);
+
+            var idleStack = new StackPanel { Spacing = 4 };
+            idleStack.Children.Add(idleHeader);
+            idleStack.Children.Add(_sysOptIdleSlider);
+            idleStack.Children.Add(idleScaleRow);
+
+            _sysOptIdleCard = new Border
+            {
+                CornerRadius = new CornerRadius(Math.Max(8, cardRadius - 4)),
+                Padding = new Thickness(10, 8, 10, 8),
+                BorderThickness = new Thickness(1.2),
+                Background = LauncherPageTheme.Surface,
+                BorderBrush = LauncherPageTheme.Border,
+                Child = idleStack
+            };
+            _sysOptIdleCard.PointerEntered += (_, _) =>
+            {
+                _sysOptFocusZone = SysOptFocusZone.IdleSlider;
+                UpdateSystemOptimizerFocusVisual(bringIntoView: false);
+            };
+            root.Children.Add(_sysOptIdleCard);
+        }
 
         // 仅选择「睡眠后休眠」时显示多久后休眠滑块
         if (activeMode == HandheldSleepMode.SleepThenHibernate)
@@ -618,7 +729,8 @@ public sealed partial class MainPage
             {
                 if (_sysOptSuppressSlider) return;
                 var minutes = SystemOptimizerService.ClampHibernateDelay((int)Math.Round(e.NewValue));
-                OnSleepDelayChanged(minutes, applyImmediately: false);
+                OnSleepTimeoutChanged(SystemOptimizerService.ClampIdleSleepMinutes(SettingsService.Current.IdleSleepMinutes), minutes,
+                    isIdleSlider: false, applyImmediately: false);
             };
 
             var scaleRow = new Grid();
@@ -901,6 +1013,7 @@ public sealed partial class MainPage
     private void UpdateSystemOptimizerFocusVisual(bool bringIntoView, bool updateStatus = true)
     {
         var activeMode = SettingsService.Current.HandheldSleepMode;
+        var idleMinutes = SystemOptimizerService.ClampIdleSleepMinutes(SettingsService.Current.IdleSleepMinutes);
         var delayMinutes = SystemOptimizerService.ClampHibernateDelay(SettingsService.Current.SleepToHibernateMinutes);
 
         // 1. 睡眠/休眠四档策略按钮视觉
@@ -925,7 +1038,19 @@ public sealed partial class MainPage
                 SysOptSleepPolicyHost.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true });
         }
 
-        // 2. 睡眠后休眠滑块区视觉
+        // 2. 无操作自动熄屏滑块区视觉
+        if (_sysOptIdleCard is not null)
+        {
+            var focused = _sysOptCategory == SystemOptimizerService.TweakCategory.Sleep
+                && _sysOptFocusZone == SysOptFocusZone.IdleSlider;
+            _sysOptIdleCard.BorderBrush = focused ? LauncherPageTheme.Accent : LauncherPageTheme.Border;
+            _sysOptIdleCard.BorderThickness = new Thickness(focused ? 2.0 : 1.2);
+            _sysOptIdleCard.Background = focused ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface;
+            if (focused && bringIntoView)
+                _sysOptIdleCard.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true });
+        }
+
+        // 3. 睡眠后休眠滑块区视觉
         if (_sysOptDelayCard is not null)
         {
             var focused = _sysOptCategory == SystemOptimizerService.TweakCategory.Sleep
@@ -937,7 +1062,7 @@ public sealed partial class MainPage
                 _sysOptDelayCard.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true });
         }
 
-        // 3. 优化开关卡片视觉
+        // 4. 优化开关卡片视觉
         for (var i = 0; i < _sysOptRows.Count; i++)
         {
             var focused = _sysOptFocusZone == SysOptFocusZone.SwitchGrid && i == _sysOptFocusIndex;
@@ -958,12 +1083,22 @@ public sealed partial class MainPage
             var detail = highlighted switch
             {
                 HandheldSleepMode.Off => "关闭接管：不强制覆盖 Windows 电源设置，保持系统当前睡眠/休眠配置",
-                HandheldSleepMode.Sleep => "强制覆盖系统设置：短按电源键进入睡眠并关闭自动转休眠，下方仅展示睡眠优化项",
-                HandheldSleepMode.Hibernate => "强制覆盖系统设置：启用 S4 深度休眠且短按电源键直接休眠（装包零掉电），下方仅展示休眠优化项",
-                HandheldSleepMode.SleepThenHibernate => $"强制覆盖系统设置：短按电源键先睡眠，{SystemOptimizerService.FormatHibernateDelay(delayMinutes)}后自动转 S4 休眠，下方同时展示睡眠与休眠优化项",
+                HandheldSleepMode.Sleep => "强制覆盖电源键/合盖与无操作熄屏全部进入睡眠，关闭自动转休眠，下方仅展示睡眠优化项",
+                HandheldSleepMode.Hibernate => "强制启用 S4 休眠并覆盖电源键/合盖直接休眠，无操作熄屏后也自动进 S4 休眠，下方仅展示休眠优化项",
+                HandheldSleepMode.SleepThenHibernate => $"强制覆盖电源键/合盖与熄屏先进入睡眠，{SystemOptimizerService.FormatHibernateDelay(delayMinutes)}后自动转 S4 休眠，下方同时展示睡眠与休眠优化项",
                 _ => ""
             };
             SetSystemOptimizerStatus(title, detail, isWarning: false);
+        }
+        else if (_sysOptCategory == SystemOptimizerService.TweakCategory.Sleep && _sysOptFocusZone == SysOptFocusZone.IdleSlider)
+        {
+            var idleText = SystemOptimizerService.FormatIdleSleep(idleMinutes);
+            var desc = idleMinutes == 0
+                ? "左右方向键按 5 分钟步进调节；设为「从不」时不会自动熄屏，仅在按电源键或合盖时触发"
+                : activeMode == HandheldSleepMode.Hibernate
+                    ? $"无操作 {idleText} 自动熄屏后随即进入 S4 深度休眠（插电与电池同步强制覆盖）"
+                    : $"无操作 {idleText} 后自动熄屏并触发睡眠（插电与电池同步强制覆盖）";
+            SetSystemOptimizerStatus($"无操作自动熄屏 · {idleText}", desc, isWarning: false);
         }
         else if (_sysOptCategory == SystemOptimizerService.TweakCategory.Sleep && _sysOptFocusZone == SysOptFocusZone.DelaySlider)
         {
@@ -983,12 +1118,13 @@ public sealed partial class MainPage
     {
         if (_sysOptBusy) return;
         _sysOptBusy = true;
+        var idle = SystemOptimizerService.ClampIdleSleepMinutes(SettingsService.Current.IdleSleepMinutes);
         var delay = SystemOptimizerService.ClampHibernateDelay(SettingsService.Current.SleepToHibernateMinutes);
         var label = SystemOptimizerService.SleepModeLabel(mode);
         SetSystemOptimizerStatus($"切换至「{label}」", "正在强制覆盖 Windows 电源方案设置…", isWarning: false);
         try
         {
-            var res = await SystemOptimizerService.ApplyHandheldSleepPolicyAsync(mode, delay);
+            var res = await SystemOptimizerService.ApplyHandheldSleepPolicyAsync(mode, idle, delay);
             var latestStates = await Task.Run(SystemOptimizerService.ReadAllStates);
             _sysOptStates.Clear();
             foreach (var kv in latestStates) _sysOptStates[kv.Key] = kv.Value;
@@ -1015,49 +1151,50 @@ public sealed partial class MainPage
         }
     }
 
-    private void OnSleepDelayChanged(int minutes, bool applyImmediately)
+    private void OnSleepTimeoutChanged(int idleMinutes, int delayMinutes, bool isIdleSlider, bool applyImmediately)
     {
-        SettingsService.Current.SleepToHibernateMinutes = minutes;
+        var activeMode = SettingsService.Current.HandheldSleepMode;
+        SettingsService.Current.IdleSleepMinutes = idleMinutes;
+        SettingsService.Current.SleepToHibernateMinutes = delayMinutes;
         SettingsService.Save(SettingsService.Current);
 
+        if (_sysOptIdleValueText is not null)
+            _sysOptIdleValueText.Text = SystemOptimizerService.FormatIdleSleep(idleMinutes);
         if (_sysOptDelayValueText is not null)
-            _sysOptDelayValueText.Text = SystemOptimizerService.FormatHibernateDelay(minutes);
+            _sysOptDelayValueText.Text = SystemOptimizerService.FormatHibernateDelay(delayMinutes);
         if (_sysOptSleepSummaryText is not null)
-            _sysOptSleepSummaryText.Text = SystemOptimizerService.SleepModeSummary(HandheldSleepMode.SleepThenHibernate, minutes);
-        if (_sysOptFocusZone == SysOptFocusZone.DelaySlider)
-        {
-            SetSystemOptimizerStatus(
-                $"睡眠后自动休眠 · {SystemOptimizerService.FormatHibernateDelay(minutes)}",
-                "正在同步到系统电源方案…",
-                isWarning: false);
-        }
+            _sysOptSleepSummaryText.Text = SystemOptimizerService.SleepModeSummary(activeMode, idleMinutes, delayMinutes);
+
+        var statusTitle = isIdleSlider
+            ? $"无操作自动熄屏 · {SystemOptimizerService.FormatIdleSleep(idleMinutes)}"
+            : $"睡眠后自动休眠 · {SystemOptimizerService.FormatHibernateDelay(delayMinutes)}";
+        if (_sysOptFocusZone is SysOptFocusZone.IdleSlider or SysOptFocusZone.DelaySlider)
+            SetSystemOptimizerStatus(statusTitle, "正在同步到系统电源方案…", isWarning: false);
 
         _sysOptDelayDebounceCts?.Cancel();
         _sysOptDelayDebounceCts?.Dispose();
         var cts = new CancellationTokenSource();
         _sysOptDelayDebounceCts = cts;
-        _ = ApplySleepDelayDebouncedAsync(minutes, applyImmediately ? 0 : 350, cts.Token);
+        _ = ApplySleepTimeoutDebouncedAsync(activeMode, idleMinutes, delayMinutes, statusTitle, applyImmediately ? 0 : 350, cts.Token);
     }
 
-    private async Task ApplySleepDelayDebouncedAsync(int minutes, int delayMs, CancellationToken token)
+    private async Task ApplySleepTimeoutDebouncedAsync(
+        HandheldSleepMode mode, int idleMinutes, int delayMinutes, string statusTitle, int delayMs, CancellationToken token)
     {
         try
         {
             if (delayMs > 0) await Task.Delay(delayMs, token);
             if (token.IsCancellationRequested) return;
-            if (SettingsService.Current.HandheldSleepMode != HandheldSleepMode.SleepThenHibernate) return;
+            if (SettingsService.Current.HandheldSleepMode != mode || mode == HandheldSleepMode.Off) return;
 
-            var res = await SystemOptimizerService.ApplyHandheldSleepPolicyAsync(HandheldSleepMode.SleepThenHibernate, minutes);
+            var res = await SystemOptimizerService.ApplyHandheldSleepPolicyAsync(mode, idleMinutes, delayMinutes);
             if (token.IsCancellationRequested || !_sysOptOpen) return;
-            SetSystemOptimizerStatus(
-                $"睡眠后自动休眠 · {SystemOptimizerService.FormatHibernateDelay(minutes)}",
-                res.Message,
-                isWarning: !res.Ok);
+            SetSystemOptimizerStatus(statusTitle, res.Message, isWarning: !res.Ok);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            DebugLog.Write($"[系统优化] 更新休眠超时失败：{ex.Message}");
+            DebugLog.Write($"[系统优化] 更新睡眠/休眠超时失败：{ex.Message}");
         }
     }
 
@@ -1222,7 +1359,13 @@ public sealed partial class MainPage
             }
             if (b.HasFlag(GamepadButtons.DPadDown))
             {
-                if (HasDelaySlider)
+                if (HasIdleSlider)
+                {
+                    _sysOptFocusZone = SysOptFocusZone.IdleSlider;
+                    UpdateSystemOptimizerFocusVisual(bringIntoView: true);
+                    if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Move);
+                }
+                else if (HasDelaySlider)
                 {
                     _sysOptFocusZone = SysOptFocusZone.DelaySlider;
                     UpdateSystemOptimizerFocusVisual(bringIntoView: true);
@@ -1256,6 +1399,59 @@ public sealed partial class MainPage
             return true;
         }
 
+        if (isSleepTab && _sysOptFocusZone == SysOptFocusZone.IdleSlider && HasIdleSlider)
+        {
+            if (b.HasFlag(GamepadButtons.DPadLeft) || b.HasFlag(GamepadButtons.DPadRight))
+            {
+                var delta = b.HasFlag(GamepadButtons.DPadRight) ? 5 : -5;
+                var next = SystemOptimizerService.ClampIdleSleepMinutes(SettingsService.Current.IdleSleepMinutes + delta);
+                if (_sysOptIdleSlider is not null)
+                {
+                    _sysOptSuppressSlider = true;
+                    try { _sysOptIdleSlider.Value = next; }
+                    finally { _sysOptSuppressSlider = false; }
+                }
+                OnSleepTimeoutChanged(next, SystemOptimizerService.ClampHibernateDelay(SettingsService.Current.SleepToHibernateMinutes),
+                    isIdleSlider: true, applyImmediately: false);
+                if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Move);
+                return true;
+            }
+            if (b.HasFlag(GamepadButtons.DPadUp))
+            {
+                _sysOptFocusZone = SysOptFocusZone.ModeBar;
+                UpdateSystemOptimizerFocusVisual(bringIntoView: true);
+                if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Move);
+                return true;
+            }
+            if (b.HasFlag(GamepadButtons.DPadDown))
+            {
+                if (HasDelaySlider)
+                {
+                    _sysOptFocusZone = SysOptFocusZone.DelaySlider;
+                    UpdateSystemOptimizerFocusVisual(bringIntoView: true);
+                    if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Move);
+                }
+                else if (_sysOptRows.Count > 0)
+                {
+                    _sysOptFocusZone = SysOptFocusZone.SwitchGrid;
+                    _sysOptFocusIndex = 0;
+                    UpdateSystemOptimizerFocusVisual(bringIntoView: true);
+                    if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Move);
+                }
+                return true;
+            }
+            if (b.HasFlag(GamepadButtons.A))
+            {
+                OnSleepTimeoutChanged(
+                    SystemOptimizerService.ClampIdleSleepMinutes(SettingsService.Current.IdleSleepMinutes),
+                    SystemOptimizerService.ClampHibernateDelay(SettingsService.Current.SleepToHibernateMinutes),
+                    isIdleSlider: true, applyImmediately: true);
+                if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
+                return true;
+            }
+            return true;
+        }
+
         if (isSleepTab && _sysOptFocusZone == SysOptFocusZone.DelaySlider && HasDelaySlider)
         {
             if (b.HasFlag(GamepadButtons.DPadLeft) || b.HasFlag(GamepadButtons.DPadRight))
@@ -1268,13 +1464,14 @@ public sealed partial class MainPage
                     try { _sysOptDelaySlider.Value = next; }
                     finally { _sysOptSuppressSlider = false; }
                 }
-                OnSleepDelayChanged(next, applyImmediately: false);
+                OnSleepTimeoutChanged(SystemOptimizerService.ClampIdleSleepMinutes(SettingsService.Current.IdleSleepMinutes), next,
+                    isIdleSlider: false, applyImmediately: false);
                 if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Move);
                 return true;
             }
             if (b.HasFlag(GamepadButtons.DPadUp))
             {
-                _sysOptFocusZone = SysOptFocusZone.ModeBar;
+                _sysOptFocusZone = HasIdleSlider ? SysOptFocusZone.IdleSlider : SysOptFocusZone.ModeBar;
                 UpdateSystemOptimizerFocusVisual(bringIntoView: true);
                 if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Move);
                 return true;
@@ -1289,7 +1486,10 @@ public sealed partial class MainPage
             }
             if (b.HasFlag(GamepadButtons.A))
             {
-                OnSleepDelayChanged(SystemOptimizerService.ClampHibernateDelay(SettingsService.Current.SleepToHibernateMinutes), applyImmediately: true);
+                OnSleepTimeoutChanged(
+                    SystemOptimizerService.ClampIdleSleepMinutes(SettingsService.Current.IdleSleepMinutes),
+                    SystemOptimizerService.ClampHibernateDelay(SettingsService.Current.SleepToHibernateMinutes),
+                    isIdleSlider: false, applyImmediately: true);
                 if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
                 return true;
             }
@@ -1322,7 +1522,9 @@ public sealed partial class MainPage
                 {
                     if (isSleepTab)
                     {
-                        _sysOptFocusZone = HasDelaySlider ? SysOptFocusZone.DelaySlider : SysOptFocusZone.ModeBar;
+                        _sysOptFocusZone = HasDelaySlider ? SysOptFocusZone.DelaySlider
+                            : HasIdleSlider ? SysOptFocusZone.IdleSlider
+                            : SysOptFocusZone.ModeBar;
                     }
                     else
                     {

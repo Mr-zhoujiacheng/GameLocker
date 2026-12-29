@@ -603,6 +603,9 @@ public class AppSettings
     /// <summary>掌机睡眠/休眠接管档位（非 Off 时强制覆盖系统电源策略，并在启动/唤醒/切换电源方案时自动校准）</summary>
     public HandheldSleepMode HandheldSleepMode { get; set; } = HandheldSleepMode.Off;
 
+    /// <summary>无操作多久后自动熄屏进入睡眠/休眠（0=从不，5–60 分钟，默认 10）</summary>
+    public int IdleSleepMinutes { get; set; } = 10;
+
     /// <summary>「睡眠后休眠」模式下，睡眠多少分钟后自动转入 S4 深度休眠（5–180 分钟，默认 30）</summary>
     public int SleepToHibernateMinutes { get; set; } = 30;
 

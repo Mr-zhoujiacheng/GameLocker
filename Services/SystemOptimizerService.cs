@@ -172,7 +172,7 @@ internal static class SystemOptimizerService
     internal static string CategoryLabel(TweakCategory category) => category switch
     {
         TweakCategory.Gaming => "游戏",
-        TweakCategory.Sleep => "睡眠休眠",
+        TweakCategory.Sleep => "睡眠",
         TweakCategory.Memory => "内存",
         TweakCategory.Visual => "视觉",
         TweakCategory.Privacy => "隐私",
@@ -197,16 +197,40 @@ internal static class SystemOptimizerService
         return rem == 0 ? $"{h} 小时" : $"{h} 小时 {rem} 分钟";
     }
 
+    internal static int ClampIdleSleepMinutes(int minutes)
+    {
+        if (minutes <= 0) return 0;
+        return Math.Clamp(((minutes + 2) / 5) * 5, 5, 60);
+    }
+
+    internal static string FormatIdleSleep(int minutes)
+    {
+        var m = ClampIdleSleepMinutes(minutes);
+        if (m == 0) return "从不";
+        return m == 60 ? "1 小时" : $"{m} 分钟";
+    }
+
     internal static int ClampHibernateDelay(int minutes) => Math.Clamp(((minutes + 2) / 5) * 5, 5, 180);
 
-    internal static string SleepModeSummary(HandheldSleepMode mode, int delayMinutes) => mode switch
+    internal static string SleepModeSummary(HandheldSleepMode mode, int idleMinutes, int delayMinutes)
     {
-        HandheldSleepMode.Off => "未接管系统电源策略，保持 Windows 当前设置",
-        HandheldSleepMode.Sleep => "已强制覆盖系统设置：短按电源键进入睡眠，不自动转休眠",
-        HandheldSleepMode.Hibernate => "已强制覆盖系统设置：开启 S4 深度休眠，短按电源键直接休眠（零掉电）",
-        HandheldSleepMode.SleepThenHibernate => $"已强制覆盖系统设置：短按电源键先睡眠，{FormatHibernateDelay(delayMinutes)}后自动转 S4 深度休眠",
-        _ => "未接管系统电源策略"
-    };
+        var idle = ClampIdleSleepMinutes(idleMinutes);
+        var delay = ClampHibernateDelay(delayMinutes);
+        return mode switch
+        {
+            HandheldSleepMode.Off => "未接管系统电源策略，保持 Windows 当前设置",
+            HandheldSleepMode.Sleep => idle == 0
+                ? "强制覆盖电源键/合盖为睡眠，关闭自动熄屏与自动转休眠"
+                : $"强制覆盖电源键/合盖为睡眠，无操作 {FormatIdleSleep(idle)} 后自动熄屏睡眠（不转休眠）",
+            HandheldSleepMode.Hibernate => idle == 0
+                ? "强制覆盖电源键/合盖直接 S4 休眠，关闭无操作自动熄屏休眠"
+                : $"强制覆盖电源键/合盖直接 S4 休眠，无操作 {FormatIdleSleep(idle)} 熄屏后自动进入 S4 休眠",
+            HandheldSleepMode.SleepThenHibernate => idle == 0
+                ? $"强制覆盖电源键/合盖先睡眠（不自动熄屏），睡眠 {FormatHibernateDelay(delay)} 后转 S4 休眠"
+                : $"强制覆盖电源键/合盖先睡眠；无操作 {FormatIdleSleep(idle)} 自动熄屏睡眠，{FormatHibernateDelay(delay)} 后转 S4 休眠",
+            _ => "未接管系统电源策略"
+        };
+    }
 
     // ==================== 实时内存快照 ====================
 
@@ -547,13 +571,15 @@ internal static class SystemOptimizerService
     private const string PolicyOpHibernate = "policy_hibernate";
     private const string PolicyOpSleepThenHibernate = "policy_sleep_hibernate";
 
-    internal static async Task<ActionResult> ApplyHandheldSleepPolicyAsync(HandheldSleepMode mode, int delayMinutes)
+    internal static async Task<ActionResult> ApplyHandheldSleepPolicyAsync(HandheldSleepMode mode, int idleMinutes, int delayMinutes)
     {
-        var minutes = ClampHibernateDelay(delayMinutes);
+        var idle = ClampIdleSleepMinutes(idleMinutes);
+        var delay = ClampHibernateDelay(delayMinutes);
         if (mode == HandheldSleepMode.Off)
         {
             SettingsService.Current.HandheldSleepMode = HandheldSleepMode.Off;
-            SettingsService.Current.SleepToHibernateMinutes = minutes;
+            SettingsService.Current.IdleSleepMinutes = idle;
+            SettingsService.Current.SleepToHibernateMinutes = delay;
             SettingsService.Save(SettingsService.Current);
             DebugLog.Write("[系统优化] 掌机睡眠/休眠强接管已关闭");
             return new ActionResult(true, "已关闭掌机睡眠/休眠接管，不再强制覆盖系统设置");
@@ -569,7 +595,7 @@ internal static class SystemOptimizerService
                 try
                 {
                     if (needsHiberEnable) EnableFullHibernation();
-                    return TryApplyPolicyPowerSchemes(mode, minutes);
+                    return TryApplyPolicyPowerSchemes(mode, idle, delay);
                 }
                 catch (Exception ex)
                 {
@@ -578,18 +604,18 @@ internal static class SystemOptimizerService
                 }
             });
 
-            if (directOk && VerifyHandheldSleepPolicy(mode, minutes))
+            if (directOk && VerifyHandheldSleepPolicy(mode, idle, delay))
             {
-                SaveHandheldSleepPolicy(mode, minutes);
-                return new ActionResult(true, SleepModeSummary(mode, minutes));
+                SaveHandheldSleepPolicy(mode, idle, delay);
+                return new ActionResult(true, SleepModeSummary(mode, idle, delay));
             }
         }
 
         var token = mode switch
         {
-            HandheldSleepMode.Sleep => $"{PolicyOpSleep}:0",
-            HandheldSleepMode.Hibernate => $"{PolicyOpHibernate}:0",
-            HandheldSleepMode.SleepThenHibernate => $"{PolicyOpSleepThenHibernate}:{minutes}",
+            HandheldSleepMode.Sleep => $"{PolicyOpSleep}:{idle}",
+            HandheldSleepMode.Hibernate => $"{PolicyOpHibernate}:{idle}",
+            HandheldSleepMode.SleepThenHibernate => $"{PolicyOpSleepThenHibernate}:{idle}-{delay}",
             _ => ""
         };
         if (string.IsNullOrEmpty(token))
@@ -598,20 +624,21 @@ internal static class SystemOptimizerService
         var code = await RunElevatedBatchAsync(token);
         if (code == 1223)
             return new ActionResult(false, "已取消管理员授权，系统睡眠/休眠设置未更改");
-        if (code == 0 && VerifyHandheldSleepPolicy(mode, minutes))
+        if (code == 0 && VerifyHandheldSleepPolicy(mode, idle, delay))
         {
-            SaveHandheldSleepPolicy(mode, minutes);
-            return new ActionResult(true, SleepModeSummary(mode, minutes));
+            SaveHandheldSleepPolicy(mode, idle, delay);
+            return new ActionResult(true, SleepModeSummary(mode, idle, delay));
         }
         return new ActionResult(false, $"强制覆盖系统睡眠/休眠设置未完成（错误码 {code}）");
     }
 
-    private static void SaveHandheldSleepPolicy(HandheldSleepMode mode, int minutes)
+    private static void SaveHandheldSleepPolicy(HandheldSleepMode mode, int idleMinutes, int delayMinutes)
     {
         SettingsService.Current.HandheldSleepMode = mode;
-        SettingsService.Current.SleepToHibernateMinutes = minutes;
+        SettingsService.Current.IdleSleepMinutes = idleMinutes;
+        SettingsService.Current.SleepToHibernateMinutes = delayMinutes;
         SettingsService.Save(SettingsService.Current);
-        DebugLog.Write($"[系统优化] 掌机睡眠/休眠策略已强制接管：mode={mode} delay={minutes}m");
+        DebugLog.Write($"[系统优化] 掌机睡眠/休眠策略已强制接管：mode={mode} idle={idleMinutes}m delay={delayMinutes}m");
     }
 
     internal static void EnforceHandheldSleepPolicyOnResume() =>
@@ -625,19 +652,20 @@ internal static class SystemOptimizerService
     {
         var mode = SettingsService.Current.HandheldSleepMode;
         if (mode == HandheldSleepMode.Off) return;
-        var minutes = ClampHibernateDelay(SettingsService.Current.SleepToHibernateMinutes);
+        var idle = ClampIdleSleepMinutes(SettingsService.Current.IdleSleepMinutes);
+        var delay = ClampHibernateDelay(SettingsService.Current.SleepToHibernateMinutes);
         _ = Task.Run(() =>
         {
             try
             {
-                if (VerifyHandheldSleepPolicy(mode, minutes)) return;
+                if (VerifyHandheldSleepPolicy(mode, idle, delay)) return;
                 if (mode is HandheldSleepMode.Hibernate or HandheldSleepMode.SleepThenHibernate
                     && !IsHibernationEnabled() && IsCurrentProcessAdmin())
                 {
                     EnableFullHibernation();
                 }
-                var ok = TryApplyPolicyPowerSchemes(mode, minutes);
-                DebugLog.Write($"[系统优化] 后台校准掌机睡眠/休眠策略({reason})：mode={mode} delay={minutes}m ok={ok}");
+                var ok = TryApplyPolicyPowerSchemes(mode, idle, delay);
+                DebugLog.Write($"[系统优化] 后台校准掌机睡眠/休眠策略({reason})：mode={mode} idle={idle}m delay={delay}m ok={ok}");
             }
             catch (Exception ex)
             {
@@ -646,22 +674,55 @@ internal static class SystemOptimizerService
         });
     }
 
-    private static bool VerifyHandheldSleepPolicy(HandheldSleepMode mode, int minutes)
+    private static (uint BtnAction, uint IdleSec, uint HibernateIdleSec) ResolvePolicyValues(
+        HandheldSleepMode mode, int idleMinutes, int delayMinutes)
     {
-        var expectedBtn = mode == HandheldSleepMode.Hibernate ? 2u : 1u;
-        var expectedIdle = mode == HandheldSleepMode.SleepThenHibernate ? (uint)(minutes * 60) : 0u;
+        var modernStandby = IsModernStandby();
+        var btnAction = mode == HandheldSleepMode.Hibernate ? 2u : 1u;
+        var idleSec = idleMinutes > 0 ? (uint)(idleMinutes * 60) : 0u;
+        uint hiberIdleSec = mode switch
+        {
+            HandheldSleepMode.Sleep => 0u,
+            HandheldSleepMode.Hibernate => idleMinutes <= 0
+                ? 0u
+                : modernStandby ? 60u : idleSec, // S0 现代待机下熄屏即入睡眠，1 分钟无操作后自动转 S4 休眠；S3 下到达 idleSec 直接休眠
+            HandheldSleepMode.SleepThenHibernate => modernStandby
+                ? (uint)(delayMinutes * 60)
+                : idleMinutes > 0
+                    ? (uint)((idleMinutes + delayMinutes) * 60)
+                    : (uint)(delayMinutes * 60),
+            _ => 0u
+        };
+        return (btnAction, idleSec, hiberIdleSec);
+    }
+
+    private static bool VerifyHandheldSleepPolicy(HandheldSleepMode mode, int idleMinutes, int delayMinutes)
+    {
+        var (expectedBtn, expectedIdle, expectedHiberIdle) = ResolvePolicyValues(mode, idleMinutes, delayMinutes);
         if (mode is HandheldSleepMode.Hibernate or HandheldSleepMode.SleepThenHibernate && !IsHibernationEnabled())
             return false;
         if (!TryReadPowerIndices(SubButtonsGuid, PowerButtonActionGuid, out var pbAc, out var pbDc)
             || pbAc != expectedBtn || pbDc != expectedBtn)
             return false;
+        if (TryReadPowerIndices(SubButtonsGuid, SleepButtonActionGuid, out var sbAc, out var sbDc)
+            && (sbAc != expectedBtn || sbDc != expectedBtn))
+            return false;
+        if (TryReadPowerIndices(SubButtonsGuid, LidActionGuid, out var lidAc, out var lidDc)
+            && (lidAc != expectedBtn || lidDc != expectedBtn))
+            return false;
+        if (TryReadPowerIndices(SubVideoGuid, VideoIdleGuid, out var vidAc, out var vidDc)
+            && (vidAc != expectedIdle || vidDc != expectedIdle))
+            return false;
+        if (TryReadPowerIndices(SubSleepGuid, StandbyIdleGuid, out var stAc, out var stDc)
+            && (stAc != expectedIdle || stDc != expectedIdle))
+            return false;
         if (TryReadPowerIndices(SubSleepGuid, HibernateIdleGuid, out var hiAc, out var hiDc)
-            && (hiAc != expectedIdle || hiDc != expectedIdle))
+            && (hiAc != expectedHiberIdle || hiDc != expectedHiberIdle))
             return false;
         return true;
     }
 
-    private static bool TryApplyPolicyPowerSchemes(HandheldSleepMode mode, int minutes)
+    private static bool TryApplyPolicyPowerSchemes(HandheldSleepMode mode, int idleMinutes, int delayMinutes)
     {
         if (PowerGetActiveScheme(IntPtr.Zero, out var activePtr) != 0 || activePtr == IntPtr.Zero)
             return false;
@@ -669,8 +730,7 @@ internal static class SystemOptimizerService
         try { activeScheme = Marshal.PtrToStructure<Guid>(activePtr); }
         finally { LocalFree(activePtr); }
 
-        var btnValue = mode == HandheldSleepMode.Hibernate ? 2u : 1u;
-        var idleSeconds = mode == HandheldSleepMode.SleepThenHibernate ? (uint)(minutes * 60) : 0u;
+        var (btnValue, idleSec, hiberIdleSec) = ResolvePolicyValues(mode, idleMinutes, delayMinutes);
 
         var schemes = EnumeratePowerSchemes();
         schemes.Add(activeScheme);
@@ -679,25 +739,27 @@ internal static class SystemOptimizerService
         foreach (var scheme in schemes)
         {
             var s = scheme;
-            var subBtn = SubButtonsGuid;
-            var setBtn = PowerButtonActionGuid;
-            var rBtnAc = PowerWriteACValueIndex(IntPtr.Zero, ref s, ref subBtn, ref setBtn, btnValue);
-            var rBtnDc = PowerWriteDCValueIndex(IntPtr.Zero, ref s, ref subBtn, ref setBtn, btnValue);
-
-            var subSleep = SubSleepGuid;
-            var setIdle = HibernateIdleGuid;
-            var rIdleAc = PowerWriteACValueIndex(IntPtr.Zero, ref s, ref subSleep, ref setIdle, idleSeconds);
-            var rIdleDc = PowerWriteDCValueIndex(IntPtr.Zero, ref s, ref subSleep, ref setIdle, idleSeconds);
-
-            var schemeOk = rBtnAc == 0 && rBtnDc == 0
-                && (rIdleAc == 0 || rIdleAc == 2)
-                && (rIdleDc == 0 || rIdleDc == 2);
-            if (scheme == activeScheme) activeOk = schemeOk;
+            var ok = WriteSchemeValue(ref s, SubButtonsGuid, PowerButtonActionGuid, btnValue, required: true);
+            ok &= WriteSchemeValue(ref s, SubButtonsGuid, SleepButtonActionGuid, btnValue, required: false);
+            ok &= WriteSchemeValue(ref s, SubButtonsGuid, LidActionGuid, btnValue, required: false);
+            ok &= WriteSchemeValue(ref s, SubVideoGuid, VideoIdleGuid, idleSec, required: false);
+            ok &= WriteSchemeValue(ref s, SubSleepGuid, StandbyIdleGuid, idleSec, required: false);
+            ok &= WriteSchemeValue(ref s, SubSleepGuid, HibernateIdleGuid, hiberIdleSec, required: false);
+            if (scheme == activeScheme) activeOk = ok;
         }
 
         if (activeOk)
             PowerSetActiveScheme(IntPtr.Zero, ref activeScheme);
         return activeOk;
+    }
+
+    private static bool WriteSchemeValue(ref Guid scheme, Guid subGroup, Guid setting, uint value, bool required)
+    {
+        var rAc = PowerWriteACValueIndex(IntPtr.Zero, ref scheme, ref subGroup, ref setting, value);
+        var rDc = PowerWriteDCValueIndex(IntPtr.Zero, ref scheme, ref subGroup, ref setting, value);
+        var acOk = rAc == 0 || (!required && rAc == 2);
+        var dcOk = rDc == 0 || (!required && rDc == 2);
+        return acOk && dcOk;
     }
 
     private static HashSet<Guid> EnumeratePowerSchemes()
@@ -770,7 +832,7 @@ internal static class SystemOptimizerService
                 || !string.Equals(parent.MainModule?.FileName, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
                 return 3;
 
-            var ops = new List<(string Id, int Value)>();
+            var ops = new List<(string Id, int Arg1, int Arg2)>();
             foreach (var token in spec.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
                 var parts = token.Split(':');
@@ -778,17 +840,24 @@ internal static class SystemOptimizerService
                 var key = parts[0];
                 if (TweakMap.ContainsKey(key) && parts[1] is ("0" or "1"))
                 {
-                    ops.Add((key, parts[1] == "1" ? 1 : 0));
+                    ops.Add((key, parts[1] == "1" ? 1 : 0, 0));
                 }
-                else if (key is PolicyOpSleep or PolicyOpHibernate && parts[1] == "0")
+                else if (key is PolicyOpSleep or PolicyOpHibernate
+                    && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var idleMins)
+                    && idleMins is >= 0 and <= 60)
                 {
-                    ops.Add((key, 0));
+                    ops.Add((key, idleMins, 0));
                 }
-                else if (key == PolicyOpSleepThenHibernate
-                    && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var mins)
-                    && mins is >= 5 and <= 180)
+                else if (key == PolicyOpSleepThenHibernate)
                 {
-                    ops.Add((key, mins));
+                    var range = parts[1].Split('-');
+                    if (range.Length != 2
+                        || !int.TryParse(range[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var sIdle)
+                        || !int.TryParse(range[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var sDelay)
+                        || sIdle is < 0 or > 60
+                        || sDelay is < 5 or > 180)
+                        return 2;
+                    ops.Add((key, sIdle, sDelay));
                 }
                 else
                 {
@@ -806,27 +875,27 @@ internal static class SystemOptimizerService
                 if (!acquired) return 1460;
 
                 var failures = 0;
-                foreach (var (id, value) in ops)
+                foreach (var (id, arg1, arg2) in ops)
                 {
                     try
                     {
                         if (id == PolicyOpSleep)
                         {
-                            if (!TryApplyPolicyPowerSchemes(HandheldSleepMode.Sleep, 0)) failures++;
+                            if (!TryApplyPolicyPowerSchemes(HandheldSleepMode.Sleep, arg1, 0)) failures++;
                         }
                         else if (id == PolicyOpHibernate)
                         {
                             if (!IsHibernationEnabled()) EnableFullHibernation();
-                            if (!TryApplyPolicyPowerSchemes(HandheldSleepMode.Hibernate, 0)) failures++;
+                            if (!TryApplyPolicyPowerSchemes(HandheldSleepMode.Hibernate, arg1, 0)) failures++;
                         }
                         else if (id == PolicyOpSleepThenHibernate)
                         {
                             if (!IsHibernationEnabled()) EnableFullHibernation();
-                            if (!TryApplyPolicyPowerSchemes(HandheldSleepMode.SleepThenHibernate, value)) failures++;
+                            if (!TryApplyPolicyPowerSchemes(HandheldSleepMode.SleepThenHibernate, arg1, arg2)) failures++;
                         }
                         else
                         {
-                            ApplyTweakCore(id, value == 1);
+                            ApplyTweakCore(id, arg1 == 1);
                         }
                     }
                     catch { failures++; }
@@ -1290,7 +1359,10 @@ internal static class SystemOptimizerService
     private static readonly Guid SubNoneGuid = new("fea3413e-7e05-4911-9a71-700331f1c294");
     private static readonly Guid ConsoleLockGuid = new("0e796bdb-100d-47d6-a2d5-f7d2daa51f51");
     private static readonly Guid StandbyConnectivityGuid = new("f15576e8-98b7-4186-b944-eafa664402d9");
+    private static readonly Guid SubVideoGuid = new("7516b95f-f776-4464-8c53-06167f40cc99");
+    private static readonly Guid VideoIdleGuid = new("3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e");
     private static readonly Guid SubSleepGuid = new("238c9fa8-0aad-41ed-83f4-97be242c8f20");
+    private static readonly Guid StandbyIdleGuid = new("29f6c1db-86da-48c5-9fdb-f2b67b1f44da");
     private static readonly Guid RtcWakeGuid = new("bd3b718a-0680-4d9d-8ab2-e1d2b4ac806d");
     private static readonly Guid HybridSleepGuid = new("94ac6d29-73ce-41a6-809f-6363ba21b47e");
     private static readonly Guid HibernateIdleGuid = new("9d7815a6-7ee4-497e-8888-515a05f02364");
@@ -1298,6 +1370,8 @@ internal static class SystemOptimizerService
     private static readonly Guid UsbSelectiveSuspendGuid = new("48e6b7a6-50f5-4782-a5d4-53bb8f07e226");
     private static readonly Guid SubButtonsGuid = new("4f971e89-eebd-4455-a8de-9e59040e7347");
     private static readonly Guid PowerButtonActionGuid = new("7648efa3-dd9c-4e3e-b566-50f929386280");
+    private static readonly Guid SleepButtonActionGuid = new("96996bc0-ad50-47ec-923b-6f41874dd9eb");
+    private static readonly Guid LidActionGuid = new("5ca83367-6e45-459f-a27b-476b1d01c936");
 
     private const string PowerRequestOverrideProcessKey = @"SYSTEM\CurrentControlSet\Control\Power\PowerRequestOverride\Process";
     private static readonly string[] SleepPreventerProcesses =
@@ -1445,6 +1519,66 @@ internal static class SystemOptimizerService
             LocalFree(schemePtr);
         }
     }
+
+    private static bool IsModernStandby()
+    {
+        try
+        {
+            var size = (uint)Marshal.SizeOf<SYSTEM_POWER_CAPABILITIES>();
+            if (CallNtPowerInformation(4, IntPtr.Zero, 0, out var caps, size) == 0)
+                return caps.AoAc;
+        }
+        catch { }
+        return true;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BATTERY_REPORTING_SCALE
+    {
+        public uint Granularity;
+        public uint Capacity;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SYSTEM_POWER_CAPABILITIES
+    {
+        [MarshalAs(UnmanagedType.U1)] public bool PowerButtonPresent;
+        [MarshalAs(UnmanagedType.U1)] public bool SleepButtonPresent;
+        [MarshalAs(UnmanagedType.U1)] public bool LidPresent;
+        [MarshalAs(UnmanagedType.U1)] public bool SystemS1;
+        [MarshalAs(UnmanagedType.U1)] public bool SystemS2;
+        [MarshalAs(UnmanagedType.U1)] public bool SystemS3;
+        [MarshalAs(UnmanagedType.U1)] public bool SystemS4;
+        [MarshalAs(UnmanagedType.U1)] public bool SystemS5;
+        [MarshalAs(UnmanagedType.U1)] public bool HiberFilePresent;
+        [MarshalAs(UnmanagedType.U1)] public bool FullWake;
+        [MarshalAs(UnmanagedType.U1)] public bool VideoDimPresent;
+        [MarshalAs(UnmanagedType.U1)] public bool ApmPresent;
+        [MarshalAs(UnmanagedType.U1)] public bool UpsPresent;
+        [MarshalAs(UnmanagedType.U1)] public bool ThermalControl;
+        [MarshalAs(UnmanagedType.U1)] public bool ProcessorThrottle;
+        public byte ProcessorMinThrottle;
+        public byte ProcessorMaxThrottle;
+        [MarshalAs(UnmanagedType.U1)] public bool FastSystemS4;
+        [MarshalAs(UnmanagedType.U1)] public bool Hiberboot;
+        [MarshalAs(UnmanagedType.U1)] public bool WakeAlarmPresent;
+        [MarshalAs(UnmanagedType.U1)] public bool AoAc;
+        [MarshalAs(UnmanagedType.U1)] public bool DiskSpinDown;
+        public byte HiberFileType;
+        [MarshalAs(UnmanagedType.U1)] public bool AoAcConnectivitySupported;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 6)] public byte[] Spare3;
+        [MarshalAs(UnmanagedType.U1)] public bool SystemBatteriesPresent;
+        [MarshalAs(UnmanagedType.U1)] public bool BatteriesAreShortTerm;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 3)] public BATTERY_REPORTING_SCALE[] BatteryScale;
+        public uint AcOnLineWake;
+        public uint SoftLidWake;
+        public uint RtcWake;
+        public uint MinDeviceWakeState;
+        public uint DefaultLowLatencyWake;
+    }
+
+    [DllImport("powrprof.dll")]
+    private static extern uint CallNtPowerInformation(int informationLevel, IntPtr inputBuffer, uint inputBufferLength, out SYSTEM_POWER_CAPABILITIES outputBuffer, uint outputBufferLength);
 
     [DllImport("powrprof.dll")]
     private static extern uint PowerEnumerate(IntPtr rootPowerKey, IntPtr schemeGuid, IntPtr subGroupOfPowerSettingsGuid, uint accessFlags, uint index, IntPtr buffer, ref uint bufferSize);

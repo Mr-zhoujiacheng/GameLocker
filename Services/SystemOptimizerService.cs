@@ -1151,11 +1151,13 @@ internal static class SystemOptimizerService
 
     private static bool IsWindowsUpdateDisabled()
     {
+        // WaaSMedicSvc（受保护修复服务）会在睡眠唤醒或计划维护后把 wuauserv 的 Start 从 4 改回 3，
+        // 但组策略禁止自动更新与 2099 暂停仍持续生效；因此不再以 wuauserv Start==4 作为硬条件，避免开关误掉回关闭。
         var noAutoUpdate = ReadHklmDword(WuAuPolicyKey, "NoAutoUpdate", 0) == 1;
-        var serviceDisabled = ReadHklmDword(@"SYSTEM\CurrentControlSet\Services\wuauserv", "Start", 3) == 4;
-        var pauseExpiry = ReadHklmString(WuUxSettingsKey, "PauseUpdatesExpiryTime", "");
         var policyBlocked = ReadHklmDword(WuPolicyKey, "DisableWindowsUpdateAccess", 0) == 1;
-        return noAutoUpdate && serviceDisabled && (pauseExpiry.StartsWith("2099-", StringComparison.Ordinal) || policyBlocked);
+        var pauseExpiry = ReadHklmString(WuUxSettingsKey, "PauseUpdatesExpiryTime", "");
+        var pausedTo2099 = pauseExpiry.StartsWith("2099-", StringComparison.Ordinal);
+        return noAutoUpdate && (policyBlocked || pausedTo2099);
     }
 
     private static void ApplyWindowsUpdateDisable(bool disable)
@@ -1173,6 +1175,7 @@ internal static class SystemOptimizerService
             // 2. 兼容 Windows 家庭版：将系统更新暂停期限延长并锁定至 2099-12-31
             var nowIso = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
             WriteHklmDword(WuUxSettingsKey, "FlightSettingsMaxPauseDays", 36500);
+            WriteHklmString(WuUxSettingsKey, "PauseUpdatesStartTime", nowIso);
             WriteHklmString(WuUxSettingsKey, "PauseUpdatesExpiryTime", WuPauseUntilIso);
             WriteHklmString(WuUxSettingsKey, "PauseFeatureUpdatesStartTime", nowIso);
             WriteHklmString(WuUxSettingsKey, "PauseFeatureUpdatesEndTime", WuPauseUntilIso);
@@ -1206,6 +1209,7 @@ internal static class SystemOptimizerService
             // 2. 清理 2099 暂停键值，恢复系统设置页正常检查更新
             DeleteHklmValues(WuUxSettingsKey,
                 "FlightSettingsMaxPauseDays",
+                "PauseUpdatesStartTime",
                 "PauseUpdatesExpiryTime",
                 "PauseFeatureUpdatesStartTime",
                 "PauseFeatureUpdatesEndTime",

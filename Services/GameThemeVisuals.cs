@@ -271,7 +271,7 @@ internal static class GameThemeVisuals
             root.Children.Remove(current);
 
         if (page is not MainPage && (hadPanelDetails || hasDetails || (isLibrary && previousTheme != theme)))
-            ApplyPanelDetails(root, theme, useMechaCardMount: page is not SettingsPage);
+            ApplyPanelDetails(root, theme, useMechaCardMount: true);
 
         if (page is GameLibraryPage libraryPage)
             libraryPage.ApplyThemeVisuals(theme);
@@ -836,6 +836,7 @@ internal static class GameThemeVisuals
         bool useMechaCardMount = true)
     {
         var arcade = theme == TileTheme.PixelArcade;
+        var sharp = theme is TileTheme.PixelArcade or TileTheme.RetroCrt or TileTheme.Cyberpunk;
         double? radius = theme switch
         {
             TileTheme.Cyberpunk or TileTheme.PixelArcade or TileTheme.RetroCrt => 0,
@@ -858,9 +859,13 @@ internal static class GameThemeVisuals
                 PixelArcadeVisuals.ApplyLabel(text, arcade && (popup || cardContent));
                 break;
             case Border border:
-                if (arcade && (cardContent || popup) && (ReferenceEquals(border.Background, LauncherPageTheme.Surface) ||
-                    ReferenceEquals(border.Background, LauncherPageTheme.AccentTint)))
-                    ApplyCorner(border, Border.CornerRadiusProperty, 0);
+                var isSurfaceOrTint = ReferenceEquals(border.Background, LauncherPageTheme.Surface) ||
+                    ReferenceEquals(border.Background, LauncherPageTheme.AccentTint);
+                if ((cardContent || popup) && isSurfaceOrTint)
+                {
+                    ApplyCorner(border, Border.CornerRadiusProperty,
+                        sharp ? 0 : LauncherAppearance.UsesSharedPanelMaterial(theme) ? radius : null);
+                }
                 else if (LauncherAppearance.UsesSharedPanelMaterial(theme) && ReferenceEquals(border.Background, LauncherPageTheme.Surface))
                     ApplyCorner(border, Border.CornerRadiusProperty, radius);
                 else if (radius is null || ReferenceEquals(border.Background, LauncherPageTheme.Card) ||
@@ -882,16 +887,17 @@ internal static class GameThemeVisuals
                 break;
             case ContentControl control:
                 var card = ReferenceEquals(control.Background, LauncherPageTheme.Card);
-                var panelControl = (theme is TileTheme.MechaWorkshop or TileTheme.PixelArcade || LauncherAppearance.UsesSharedPanelMaterial(theme)) &&
+                var panelControl = radius is not null &&
                     (ReferenceEquals(control.BorderBrush, LauncherPageTheme.Border) ||
                      ReferenceEquals(control.BorderBrush, LauncherPageTheme.AccentBorder));
                 if (control.Name == "PageBackButton")
-                    ApplyCorner(control, Control.CornerRadiusProperty, arcade ? 0 : null);
+                    ApplyCorner(control, Control.CornerRadiusProperty, PanelCornerRadius(theme, 11));
                 else if (radius is null || card || panelControl || ReferenceEquals(control.Background, LauncherPageTheme.Surface))
                     ApplyCorner(control, Control.CornerRadiusProperty, radius);
                 if (control.Content is Grid contentGrid)
                 {
                     ApplyMechaCardMount(contentGrid, useMechaCardMount && card && theme == TileTheme.MechaWorkshop);
+                    ApplyCyberCardMarker(contentGrid, card && theme == TileTheme.Cyberpunk);
                     ApplyVoyageCardBeacon(contentGrid, card && theme == TileTheme.NightVoyage);
                     ApplyArcadeCardMarker(contentGrid, card && theme == TileTheme.PixelArcade);
                     ApplyPopComicCardTag(contentGrid, card && theme == TileTheme.PopComic);
@@ -902,9 +908,39 @@ internal static class GameThemeVisuals
                 if (control.Content is UIElement controlContent) ApplyPanelDetails(controlContent, theme, popup, card || cardContent, useMechaCardMount);
                 break;
             case Control input when input is TextBox or ComboBox:
-                ApplyCorner(input, Control.CornerRadiusProperty,
-                    theme is TileTheme.MechaWorkshop or TileTheme.PixelArcade || LauncherAppearance.UsesSharedPanelMaterial(theme) ? radius : null);
+                ApplyCorner(input, Control.CornerRadiusProperty, radius);
                 break;
+        }
+    }
+
+    private static void ApplyCyberCardMarker(Grid content, bool enabled)
+    {
+        const string markerName = "CyberCardRailMarker";
+        var marker = content.Children.OfType<StackPanel>().FirstOrDefault(child => child.Name == markerName);
+        if (enabled && marker is null)
+        {
+            marker = new StackPanel
+            {
+                Name = markerName,
+                Orientation = Orientation.Horizontal,
+                Spacing = 2,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, -6, 0, 0),
+                IsHitTestVisible = false,
+                Children =
+                {
+                    new Rectangle { Width = 14, Height = 2.5, Fill = new SolidColorBrush(CyberInventorySlot.ActiveRail) },
+                    new Rectangle { Width = 5, Height = 2.5, Fill = new SolidColorBrush(CyberInventorySlot.FocusColor) }
+                }
+            };
+            Grid.SetColumnSpan(marker, Math.Max(1, content.ColumnDefinitions.Count));
+            Grid.SetRowSpan(marker, Math.Max(1, content.RowDefinitions.Count));
+            content.Children.Insert(0, marker);
+        }
+        else if (!enabled && marker is not null)
+        {
+            content.Children.Remove(marker);
         }
     }
 

@@ -35,6 +35,7 @@ internal static class LauncherPageTheme
     internal static Brush? MaterialCardEdge => SettingsService.Current.TileTheme switch
     {
         TileTheme.NeonCyber or TileTheme.NightVoyage or TileTheme.PixelArcade
+            or TileTheme.MechaWorkshop or TileTheme.Cyberpunk
             or TileTheme.BlackGold or TileTheme.WarmPaper or TileTheme.SilverMist
             or TileTheme.PopComic or TileTheme.RetroCrt
             or TileTheme.CrimsonObsidian or TileTheme.AuroraEmerald => IdleCardEdgeBrush,
@@ -180,6 +181,8 @@ internal static class LauncherPageTheme
         {
             TileTheme.PopComic => PopComicVisuals.Ink,
             TileTheme.RetroCrt => RetroCrtVisuals.Wire,
+            TileTheme.MechaWorkshop => WithAlpha(palette.Edge, 0x8C),
+            TileTheme.Cyberpunk => WithAlpha(palette.Edge, 0x8E),
             TileTheme.BlackGold => WithAlpha(palette.Edge, 0x82),
             TileTheme.CrimsonObsidian => WithAlpha(palette.Edge, 0x88),
             TileTheme.AuroraEmerald => WithAlpha(palette.Edge, 0x8C),

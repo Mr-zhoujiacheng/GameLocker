@@ -434,13 +434,17 @@ public static class TileStyle
     private static SolidColorBrush TileInk(Border tile, byte alpha = 255) =>
         TileInk(tile.RequestedTheme == ElementTheme.Light, alpha);
 
+    internal static SolidColorBrush ThemeGlyphBrush(bool darkInk, Color accent, bool noColor) =>
+        TileGlyphInk(darkInk, accent, noColor);
+
     private static SolidColorBrush TileGlyphInk(bool darkInk, Color accent, bool noColor) =>
         SettingsService.Current.TileTheme switch
         {
-            TileTheme.SilverMist when !noColor => new SolidColorBrush(SilverGlyphColor(accent, darkInk)),
-            TileTheme.BlackGold when !darkInk && !noColor => new SolidColorBrush(BlackGoldGlyph),
-            TileTheme.CrimsonObsidian when !darkInk && !noColor => new SolidColorBrush(CrimsonGlyph),
-            TileTheme.AuroraEmerald when !darkInk && !noColor => new SolidColorBrush(AuroraGlyph),
+            TileTheme.SilverMist => new SolidColorBrush(SilverGlyphColor(noColor ? Color.FromArgb(255, 37, 99, 235) : accent, darkInk)),
+            TileTheme.BlackGold when !darkInk => new SolidColorBrush(BlackGoldGlyph),
+            TileTheme.CrimsonObsidian when !darkInk => new SolidColorBrush(CrimsonGlyph),
+            TileTheme.AuroraEmerald when !darkInk => new SolidColorBrush(AuroraGlyph),
+            TileTheme.Cyberpunk when !darkInk => new SolidColorBrush(CyberInventorySlot.Glyph),
             TileTheme.PopComic when darkInk => new SolidColorBrush(PopComicVisuals.Ink),
             TileTheme.RetroCrt => new SolidColorBrush(RetroCrtVisuals.Phosphor),
             _ => TileInk(darkInk)
@@ -1404,7 +1408,7 @@ public static class TileStyle
         var grid = new Grid();
         if (item.Size == TileSize.Small)
         {
-            // 小：图标上下按键名
+            // 小：图标 + 名称（一眼辨认）
             var stack = new StackPanel
             {
                 Spacing = 2,
@@ -1426,7 +1430,7 @@ public static class TileStyle
         }
         else if (item.Size == TileSize.Wide)
         {
-            // 长：左图标 + 右按键名（居中横排）
+            // 长：左图标 + 右（按键名 + 轻量微键帽单提示）
             var row = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -1435,22 +1439,26 @@ public static class TileStyle
                 VerticalAlignment = VerticalAlignment.Center
             };
             row.Children.Add(WidgetIcons.Create(WidgetKind.Mapping, 32, glyphBrush));
-            row.Children.Add(new TextBlock
+            var col = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+            col.Children.Add(new TextBlock
             {
                 Text = label,
-                FontSize = 16,
+                FontSize = 15,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = ink,
-                VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = width - 96,
+                MaxWidth = Math.Max(68, width - 76),
                 IsHitTestVisible = false
             });
+            var hint = BuildTileKeyHints(ink, 11, 12.5, ("A", "触发"));
+            hint.HorizontalAlignment = HorizontalAlignment.Left;
+            col.Children.Add(hint);
+            row.Children.Add(col);
             grid.Children.Add(row);
         }
         else
         {
-            // 大：居中竖排，图标 + 按键名 + 提示
+            // 大：居中竖排，图标 + 按键名 + 精巧微键帽提示
             var stack = new StackPanel
             {
                 Spacing = 6,
@@ -1470,15 +1478,7 @@ public static class TileStyle
                 MaxWidth = width - 28,
                 IsHitTestVisible = false
             });
-            stack.Children.Add(new TextBlock
-            {
-                Text = "按 A 触发",
-                FontSize = 12,
-                Opacity = 0.75,
-                Foreground = ink,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            stack.Children.Add(BuildTileKeyHints(ink, 11.5, 13, ("A", "触发")));
             grid.Children.Add(stack);
         }
 
@@ -1511,7 +1511,7 @@ public static class TileStyle
         var grid = new Grid();
         if (item.Size == TileSize.Small)
         {
-            // 小：图标上下名称
+            // 小：图标 + 名称
             var stack = new StackPanel
             {
                 Spacing = 2,
@@ -1533,7 +1533,7 @@ public static class TileStyle
         }
         else if (item.Size == TileSize.Wide)
         {
-            // 长：左图标 + 右名称（居中横排）
+            // 长：左图标 + 右（名称 + 轻量微键帽单提示）
             var row = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -1542,22 +1542,26 @@ public static class TileStyle
                 VerticalAlignment = VerticalAlignment.Center
             };
             row.Children.Add(WidgetIcons.Create(WidgetKind.Trainer, 32, glyphBrush));
-            row.Children.Add(new TextBlock
+            var col = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+            col.Children.Add(new TextBlock
             {
                 Text = label,
-                FontSize = 16,
+                FontSize = 15,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = ink,
-                VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = width - 96,
+                MaxWidth = Math.Max(68, width - 76),
                 IsHitTestVisible = false
             });
+            var hint = BuildTileKeyHints(ink, 11, 12.5, ("A", "打开修改器"));
+            hint.HorizontalAlignment = HorizontalAlignment.Left;
+            col.Children.Add(hint);
+            row.Children.Add(col);
             grid.Children.Add(row);
         }
         else
         {
-            // 大：居中竖排，图标 + 名称 + 提示
+            // 大：居中竖排，图标 + 名称 + 精巧微键帽提示
             var stack = new StackPanel
             {
                 Spacing = 6,
@@ -1577,15 +1581,7 @@ public static class TileStyle
                 MaxWidth = width - 28,
                 IsHitTestVisible = false
             });
-            stack.Children.Add(new TextBlock
-            {
-                Text = "按 A 打开修改器",
-                FontSize = 12,
-                Opacity = 0.75,
-                Foreground = ink,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            stack.Children.Add(BuildTileKeyHints(ink, 11.5, 13, ("A", "打开修改器")));
             grid.Children.Add(stack);
         }
 
@@ -1648,17 +1644,21 @@ public static class TileStyle
                 VerticalAlignment = VerticalAlignment.Center
             };
             row.Children.Add(WidgetIcons.Create(WidgetKind.OptiScaler, 32, glyphBrush));
-            row.Children.Add(new TextBlock
+            var col = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+            col.Children.Add(new TextBlock
             {
                 Text = label,
-                FontSize = 16,
+                FontSize = 15,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = ink,
-                VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = width - 96,
+                MaxWidth = Math.Max(68, width - 76),
                 IsHitTestVisible = false
             });
+            var hint = BuildTileKeyHints(ink, 11, 12.5, ("A", "呼出菜单"));
+            hint.HorizontalAlignment = HorizontalAlignment.Left;
+            col.Children.Add(hint);
+            row.Children.Add(col);
             grid.Children.Add(row);
         }
         else
@@ -1682,15 +1682,7 @@ public static class TileStyle
                 MaxWidth = width - 28,
                 IsHitTestVisible = false
             });
-            stack.Children.Add(new TextBlock
-            {
-                Text = "A 呼出菜单 · Y 注入",
-                FontSize = 12,
-                Opacity = 0.75,
-                Foreground = ink,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            stack.Children.Add(BuildTileKeyHints(ink, 11.5, 13, ("A", "呼出菜单"), ("Y", "注入")));
             grid.Children.Add(stack);
         }
 
@@ -1724,7 +1716,7 @@ public static class TileStyle
         var grid = new Grid();
         if (item.Size == TileSize.Small)
         {
-            // 小：图标上下名称
+            // 小：图标 + 名称
             var stack = new StackPanel
             {
                 Spacing = 2,
@@ -1746,7 +1738,7 @@ public static class TileStyle
         }
         else if (item.Size == TileSize.Wide)
         {
-            // 长：左图标 + 右名称（居中横排）
+            // 长：左图标 + 右（名称 + 轻量微键帽单提示）
             var row = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -1755,22 +1747,26 @@ public static class TileStyle
                 VerticalAlignment = VerticalAlignment.Center
             };
             row.Children.Add(WidgetIcons.Create(WidgetKind.Backup, 32, glyphBrush));
-            row.Children.Add(new TextBlock
+            var col = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+            col.Children.Add(new TextBlock
             {
                 Text = label,
-                FontSize = 16,
+                FontSize = 15,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = ink,
-                VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = width - 96,
+                MaxWidth = Math.Max(68, width - 76),
                 IsHitTestVisible = false
             });
+            var hint = BuildTileKeyHints(ink, 11, 12.5, ("A", "备份存档"));
+            hint.HorizontalAlignment = HorizontalAlignment.Left;
+            col.Children.Add(hint);
+            row.Children.Add(col);
             grid.Children.Add(row);
         }
         else
         {
-            // 大：居中竖排，图标 + 名称 + 提示
+            // 大：居中竖排，图标 + 名称 + 精巧微键帽提示
             var stack = new StackPanel
             {
                 Spacing = 6,
@@ -1790,15 +1786,7 @@ public static class TileStyle
                 MaxWidth = width - 28,
                 IsHitTestVisible = false
             });
-            stack.Children.Add(new TextBlock
-            {
-                Text = "按 A 备份 · Y 恢复",
-                FontSize = 12,
-                Opacity = 0.75,
-                Foreground = ink,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            stack.Children.Add(BuildTileKeyHints(ink, 11.5, 13, ("A", "备份"), ("Y", "恢复")));
             grid.Children.Add(stack);
         }
 
@@ -1930,15 +1918,7 @@ public static class TileStyle
                 IsHitTestVisible = false
             });
             stack.Children.Add(BuildSwitchIcon(34, 18, 10, darkInk, out refs.Track, out refs.Knob));
-            stack.Children.Add(new TextBlock
-            {
-                Text = "A:开关映射 · 长按:关闭",
-                FontSize = 12,
-                Opacity = 0.75,
-                Foreground = ink,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            stack.Children.Add(BuildTileKeyHints(ink, 11.5, 13, ("A", "开关映射"), ("长按", "关闭")));
             grid.Children.Add(stack);
         }
 
@@ -1974,7 +1954,8 @@ public static class TileStyle
         public Border Tile = null!;               // 磁贴外壳
         public Microsoft.UI.Xaml.Shapes.Ellipse Dot = null!; // 状态圆点
         public TextBlock Status = null!;          // 运行状态文字
-        public TextBlock Summary = null!;         // 读数摘要（长/大尺寸才有）
+        public TextBlock Summary = null!;         // 读数摘要（大尺寸才有）
+        public UIElement? SummaryKeycap;          // 未监控时的 A 微键帽
     }
 
     /// <summary>
@@ -2051,14 +2032,16 @@ public static class TileStyle
             col.Children.Add(new TextBlock
             {
                 Text = label,
-                FontSize = 16,
+                FontSize = 15.5,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = ink,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = width - 96,
+                MaxWidth = Math.Max(68, width - 76),
                 IsHitTestVisible = false
             });
-            col.Children.Add(StatusRow(refs, 12));
+            var statusRow = StatusRow(refs, 12);
+            statusRow.HorizontalAlignment = HorizontalAlignment.Left;
+            col.Children.Add(statusRow);
             row.Children.Add(col);
             grid.Children.Add(row);
             refs.Summary = new TextBlock { Visibility = Visibility.Collapsed };
@@ -2087,16 +2070,28 @@ public static class TileStyle
             stack.Children.Add(StatusRow(refs, 13));
             refs.Summary = new TextBlock
             {
-                Text = "A:开启置顶监控条",
-                FontSize = 12,
-                Opacity = 0.75,
+                Text = "开启置顶监控条",
+                FontSize = 11.5,
+                Opacity = 0.78,
                 Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = width - 28,
+                MaxWidth = Math.Max(60, width - 48),
                 IsHitTestVisible = false
             };
-            stack.Children.Add(refs.Summary);
+            refs.SummaryKeycap = BuildTileKeycap("A", 13, ink);
+            var hintRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 4.5,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            hintRow.Children.Add(refs.SummaryKeycap);
+            hintRow.Children.Add(refs.Summary);
+            stack.Children.Add(hintRow);
             grid.Children.Add(stack);
         }
 
@@ -2119,8 +2114,10 @@ public static class TileStyle
     public sealed class DownloadModeTileRefs
     {
         public Border Tile = null!;
+        public Microsoft.UI.Xaml.Shapes.Ellipse? Dot;
         public TextBlock Status = null!;
         public TextBlock Summary = null!;
+        public UIElement? SummaryKeycap;
     }
 
     /// <summary>
@@ -2150,6 +2147,32 @@ public static class TileStyle
             IsHitTestVisible = false
         };
 
+        StackPanel StatusDotRow(double fontSize, HorizontalAlignment align)
+        {
+            var row = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                HorizontalAlignment = align,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            refs.Dot = new Microsoft.UI.Xaml.Shapes.Ellipse
+            {
+                Width = 7,
+                Height = 7,
+                Fill = TileInk(darkInk, 0x55),
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            refs.Status = Status(fontSize);
+            refs.Status.Visibility = Visibility.Visible;
+            refs.Status.HorizontalAlignment = align;
+            row.Children.Add(refs.Dot);
+            row.Children.Add(refs.Status);
+            return row;
+        }
+
         if (item.Size == TileSize.Small)
         {
             refs.Summary = new TextBlock { Visibility = Visibility.Collapsed };
@@ -2160,9 +2183,8 @@ public static class TileStyle
                 VerticalAlignment = VerticalAlignment.Center
             };
             stack.Children.Add(WidgetIcons.Create(WidgetKind.DownloadMode, 26, glyphBrush));
-            refs.Status = Status(10);
-            refs.Status.MaxWidth = width - 12;
-            stack.Children.Add(refs.Status);
+            stack.Children.Add(StatusDotRow(10, HorizontalAlignment.Center));
+            refs.Status.MaxWidth = Math.Max(36, width - 22);
             grid.Children.Add(stack);
         }
         else if (item.Size == TileSize.Wide)
@@ -2180,16 +2202,15 @@ public static class TileStyle
             col.Children.Add(new TextBlock
             {
                 Text = label,
-                FontSize = 16,
+                FontSize = 15.5,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = ink,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = width - 96,
+                MaxWidth = Math.Max(68, width - 76),
                 IsHitTestVisible = false
             });
-            refs.Status = Status(12);
-            refs.Status.HorizontalAlignment = HorizontalAlignment.Left;
-            col.Children.Add(refs.Status);
+            col.Children.Add(StatusDotRow(12, HorizontalAlignment.Left));
+            refs.Status.MaxWidth = Math.Max(56, width - 92);
             row.Children.Add(col);
             grid.Children.Add(row);
         }
@@ -2214,21 +2235,32 @@ public static class TileStyle
                 MaxWidth = width - 28,
                 IsHitTestVisible = false
             });
-            refs.Status = Status(13);
-            refs.Status.MaxWidth = width - 28;
-            stack.Children.Add(refs.Status);
+            stack.Children.Add(StatusDotRow(13, HorizontalAlignment.Center));
+            refs.Status.MaxWidth = width - 42;
             refs.Summary = new TextBlock
             {
-                Text = "A:设置并进入下载模式",
-                FontSize = 12,
-                Opacity = 0.72,
+                Text = "设置并进入下载模式",
+                FontSize = 11.5,
+                Opacity = 0.78,
                 Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = width - 28,
+                MaxWidth = Math.Max(60, width - 48),
                 IsHitTestVisible = false
             };
-            stack.Children.Add(refs.Summary);
+            refs.SummaryKeycap = BuildTileKeycap("A", 13, ink);
+            var hintRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 4.5,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            hintRow.Children.Add(refs.SummaryKeycap);
+            hintRow.Children.Add(refs.Summary);
+            stack.Children.Add(hintRow);
             grid.Children.Add(stack);
         }
 
@@ -2253,12 +2285,20 @@ public static class TileStyle
     {
         if (!DownloadModeService.IsActive)
         {
-            refs.Status.Visibility = Visibility.Collapsed;
-            refs.Status.Text = "";
-            if (refs.Summary.Visibility != Visibility.Collapsed) refs.Summary.Text = "A:设置并进入下载模式";
+            if (refs.Dot is not null)
+                refs.Dot.Fill = SignalInk(refs.Tile, Windows.UI.Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF));
+            refs.Status.Visibility = Visibility.Visible;
+            refs.Status.Text = "未开启";
+            if (refs.Summary.Visibility != Visibility.Collapsed)
+            {
+                if (refs.SummaryKeycap is not null) refs.SummaryKeycap.Visibility = Visibility.Visible;
+                refs.Summary.Text = "设置并进入下载模式";
+            }
             return;
         }
 
+        if (refs.Dot is not null)
+            refs.Dot.Fill = SignalInk(refs.Tile, Windows.UI.Color.FromArgb(0xFF, 0x66, 0xE0, 0x8A));
         refs.Status.Visibility = Visibility.Visible;
         var remain = DownloadModeService.Remaining;
         if (remain <= TimeSpan.Zero)
@@ -2274,6 +2314,7 @@ public static class TileStyle
 
         if (refs.Summary.Visibility != Visibility.Collapsed)
         {
+            if (refs.SummaryKeycap is not null) refs.SummaryKeycap.Visibility = Visibility.Collapsed;
             refs.Summary.Text = "完成后：" + DownloadModeService.AfterAction switch
             {
                 PowerAction.Sleep => "睡眠",
@@ -2284,15 +2325,202 @@ public static class TileStyle
         }
     }
 
-    /// <summary>系统优化磁贴的动态元素引用（内存占用刷新或清理完成后只改文字，不重建磁贴）</summary>
+    /// <summary>系统优化磁贴的动态元素引用（内存占用刷新或清理完成后只改弧线与文字，不重建磁贴）</summary>
     public sealed class SystemOptimizerTileRefs
     {
         public Border Tile { get; set; } = null!;
+        public Microsoft.UI.Xaml.Shapes.Path GaugeArc { get; set; } = null!;
+        public Microsoft.UI.Xaml.Shapes.Path GaugeBolt { get; set; } = null!;
+        public TextBlock GaugePercent { get; set; } = null!;
+        public Brush GlyphBrush { get; set; } = null!;
+        public UIElement ActionKeycap { get; set; } = null!;
         public TextBlock Status { get; set; } = null!;
         public TextBlock Summary { get; set; } = null!;
     }
 
-    /// <summary>构建「系统优化」小组件磁贴（小 1×1 / 长 2×1 / 大 2×2）：显示护盾闪电矢量图标、实时内存占用与主页触发动作。</summary>
+    /// <summary>构建磁贴内联精巧半透描边微键帽（跟磁贴文字色协调融合，尺寸克制与正文字号齐平，无冒号）。</summary>
+    private static Border BuildTileKeycap(string key, double side, Brush? inkBrush = null)
+    {
+        var theme = SettingsService.Current.TileTheme;
+        var flat = theme is TileTheme.PixelArcade or TileTheme.RetroCrt or TileTheme.Cyberpunk;
+        var radius = new CornerRadius(flat ? 0 : Math.Max(2.5, side * 0.27));
+        var isWide = key.Length > 1;
+        var capWidth = isWide ? Math.Max(side * 1.55, key.Length * side * 0.68 + 5) : side;
+
+        var inkColor = inkBrush is SolidColorBrush scb ? scb.Color : Microsoft.UI.Colors.White;
+        var isLightInk = inkColor.R + inkColor.G + inkColor.B > 380;
+        var bgAlpha = isLightInk ? (byte)0x20 : (byte)0x14;
+        var borderAlpha = isLightInk ? (byte)0x5C : (byte)0x48;
+
+        return new Border
+        {
+            Width = capWidth,
+            Height = side,
+            CornerRadius = radius,
+            Background = new SolidColorBrush(Color.FromArgb(bgAlpha, inkColor.R, inkColor.G, inkColor.B)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(borderAlpha, inkColor.R, inkColor.G, inkColor.B)),
+            BorderThickness = new Thickness(0.9),
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
+            Child = new TextBlock
+            {
+                Text = key,
+                FontSize = Math.Max(7.5, isWide ? side * 0.54 : side * 0.66),
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromArgb(0xEC, inkColor.R, inkColor.G, inkColor.B)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            }
+        };
+    }
+
+    /// <summary>构建磁贴底部单行或多组精巧微键帽提示条（格式：[键帽] 说明 · [键帽] 说明，全程无冒号）。</summary>
+    private static StackPanel BuildTileKeyHints(Brush ink, double fontSize, double keySize, params (string Key, string Label)[] items)
+    {
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4.5,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+        for (var i = 0; i < items.Length; i++)
+        {
+            if (i > 0)
+            {
+                row.Children.Add(new TextBlock
+                {
+                    Text = "·",
+                    FontSize = fontSize,
+                    Opacity = 0.50,
+                    Foreground = ink,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(1, 0, 1, 0),
+                    IsHitTestVisible = false
+                });
+            }
+            var (key, label) = items[i];
+            if (!string.IsNullOrEmpty(key)) row.Children.Add(BuildTileKeycap(key, keySize, ink));
+            if (!string.IsNullOrEmpty(label))
+            {
+                row.Children.Add(new TextBlock
+                {
+                    Text = label,
+                    FontSize = fontSize,
+                    Opacity = 0.78,
+                    Foreground = ink,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    IsHitTestVisible = false
+                });
+            }
+        }
+        return row;
+    }
+
+    private static Border BuildOptimizerActionKeycap(double side, Brush ink) => BuildTileKeycap("A", side, ink);
+
+    private static PathGeometry BuildOptimizerGaugeArcGeometry(double sweepDegrees)
+    {
+        const double cx = 24.0;
+        const double cy = 24.0;
+        const double r = 18.5;
+        const double startDeg = 135.0;
+        var clamped = Math.Clamp(sweepDegrees, 2.0, 270.0);
+        var startRad = startDeg * Math.PI / 180.0;
+        var endRad = (startDeg + clamped) * Math.PI / 180.0;
+
+        var startPt = new Windows.Foundation.Point(cx + r * Math.Cos(startRad), cy + r * Math.Sin(startRad));
+        var endPt = new Windows.Foundation.Point(cx + r * Math.Cos(endRad), cy + r * Math.Sin(endRad));
+
+        var fig = new PathFigure { StartPoint = startPt, IsClosed = false, IsFilled = false };
+        fig.Segments.Add(new ArcSegment
+        {
+            Point = endPt,
+            Size = new Windows.Foundation.Size(r, r),
+            IsLargeArc = clamped > 180.0,
+            SweepDirection = SweepDirection.Clockwise
+        });
+        return new PathGeometry { Figures = { fig } };
+    }
+
+    /// <summary>构建内存环形仪表与清理闪电融合图标（48×48 矢量坐标系，任意磁贴尺寸锐利无锯齿）。</summary>
+    private static Viewbox BuildSystemOptimizerGaugeIcon(
+        double size, Brush glyphBrush, Brush ink, SystemOptimizerTileRefs refs)
+    {
+        var canvas = new Canvas { Width = 48, Height = 48, IsHitTestVisible = false };
+
+        // 270° 环形底轨
+        var track = new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Data = BuildOptimizerGaugeArcGeometry(270.0),
+            Stroke = glyphBrush,
+            Opacity = 0.24,
+            StrokeThickness = 3.6,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            IsHitTestVisible = false
+        };
+        canvas.Children.Add(track);
+
+        // 动态内存占用进度弧
+        var arc = new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Data = BuildOptimizerGaugeArcGeometry(2.0),
+            Stroke = glyphBrush,
+            StrokeThickness = 3.8,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            IsHitTestVisible = false
+        };
+        canvas.Children.Add(arc);
+        refs.GaugeArc = arc;
+
+        // 底部开口处融合清理提速闪电徽标
+        var bolt = new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Data = (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(
+                typeof(Geometry), "M25.3,34.4 L20.6,40.5 H23.9 L22.7,45.8 L27.5,39.5 H24.2 Z"),
+            Fill = glyphBrush,
+            IsHitTestVisible = false
+        };
+        canvas.Children.Add(bolt);
+        refs.GaugeBolt = bolt;
+
+        // 环心实时内存占用百分比
+        var percentText = new TextBlock
+        {
+            Text = "--%",
+            FontSize = 13.0,
+            FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+            Foreground = ink,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextAlignment = TextAlignment.Center,
+            IsHitTestVisible = false
+        };
+        var centerHost = new Grid { Width = 48, Height = 42, IsHitTestVisible = false };
+        centerHost.Children.Add(percentText);
+        Canvas.SetLeft(centerHost, 0);
+        Canvas.SetTop(centerHost, 1);
+        canvas.Children.Add(centerHost);
+        refs.GaugePercent = percentText;
+        refs.GlyphBrush = glyphBrush;
+
+        return new Viewbox
+        {
+            Width = size,
+            Height = size,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
+            Child = canvas
+        };
+    }
+
+    /// <summary>构建「系统优化」小组件磁贴（小 1×1 / 长 2×1 / 大 2×2）：将实时内存环与清理闪电融合进图标本体，提示精简为 A:一键清理。</summary>
     public static (Border Tile, SystemOptimizerTileRefs Refs) BuildSystemOptimizerTile(
         LaunchItem item, double width, double height, Windows.UI.Color accent, bool noColor)
     {
@@ -2320,14 +2548,26 @@ public static class TileStyle
             refs.Summary = new TextBlock { Visibility = Visibility.Collapsed };
             var stack = new StackPanel
             {
-                Spacing = 4,
+                Spacing = 3,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            stack.Children.Add(WidgetIcons.Create(WidgetKind.SystemOptimizer, 26, glyphBrush));
-            refs.Status = MakeSub(10.5, 0.88);
-            refs.Status.MaxWidth = Math.Max(40, width - 12);
-            stack.Children.Add(refs.Status);
+            stack.Children.Add(BuildSystemOptimizerGaugeIcon(Math.Min(42, Math.Max(34, width * 0.48)), glyphBrush, ink, refs));
+            var hintRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 3.5,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            refs.ActionKeycap = BuildOptimizerActionKeycap(11.5, ink);
+            hintRow.Children.Add(refs.ActionKeycap);
+            refs.Status = MakeSub(10, 0.82);
+            refs.Status.VerticalAlignment = VerticalAlignment.Center;
+            refs.Status.MaxWidth = Math.Max(36, width - 26);
+            hintRow.Children.Add(refs.Status);
+            stack.Children.Add(hintRow);
             grid.Children.Add(stack);
         }
         else if (item.Size == TileSize.Wide)
@@ -2336,12 +2576,12 @@ public static class TileStyle
             var row = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                Spacing = 9,
+                Spacing = 10,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            row.Children.Add(WidgetIcons.Create(WidgetKind.SystemOptimizer, 30, glyphBrush));
-            var col = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+            row.Children.Add(BuildSystemOptimizerGaugeIcon(Math.Min(48, Math.Max(38, height * 0.54)), glyphBrush, ink, refs));
+            var col = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
             col.Children.Add(new TextBlock
             {
                 Text = label,
@@ -2349,13 +2589,25 @@ public static class TileStyle
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = ink,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = Math.Max(70, width - 58),
+                MaxWidth = Math.Max(70, width - 70),
                 IsHitTestVisible = false
             });
-            refs.Status = MakeSub(11, 0.80);
+            var hintRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            refs.ActionKeycap = BuildOptimizerActionKeycap(12.5, ink);
+            hintRow.Children.Add(refs.ActionKeycap);
+            refs.Status = MakeSub(11, 0.82);
             refs.Status.HorizontalAlignment = HorizontalAlignment.Left;
-            refs.Status.MaxWidth = Math.Max(70, width - 58);
-            col.Children.Add(refs.Status);
+            refs.Status.VerticalAlignment = VerticalAlignment.Center;
+            refs.Status.MaxWidth = Math.Max(56, width - 88);
+            hintRow.Children.Add(refs.Status);
+            col.Children.Add(hintRow);
             row.Children.Add(col);
             grid.Children.Add(row);
         }
@@ -2368,11 +2620,11 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            stack.Children.Add(WidgetIcons.Create(WidgetKind.SystemOptimizer, 38, glyphBrush));
+            stack.Children.Add(BuildSystemOptimizerGaugeIcon(Math.Min(70, Math.Max(54, height * 0.38)), glyphBrush, ink, refs));
             stack.Children.Add(new TextBlock
             {
                 Text = label,
-                FontSize = 19,
+                FontSize = 18.5,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -2380,12 +2632,24 @@ public static class TileStyle
                 MaxWidth = Math.Max(80, width - 28),
                 IsHitTestVisible = false
             });
-            refs.Status = MakeSub(13, 0.88);
+            refs.Status = MakeSub(12, 0.78);
             refs.Status.MaxWidth = Math.Max(80, width - 28);
             stack.Children.Add(refs.Status);
-            refs.Summary = MakeSub(11.5, 0.70);
-            refs.Summary.MaxWidth = Math.Max(80, width - 28);
-            stack.Children.Add(refs.Summary);
+            var hintRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            refs.ActionKeycap = BuildOptimizerActionKeycap(13, ink);
+            hintRow.Children.Add(refs.ActionKeycap);
+            refs.Summary = MakeSub(11.5, 0.80);
+            refs.Summary.VerticalAlignment = VerticalAlignment.Center;
+            refs.Summary.MaxWidth = Math.Max(60, width - 48);
+            hintRow.Children.Add(refs.Summary);
+            stack.Children.Add(hintRow);
             grid.Children.Add(stack);
         }
 
@@ -2404,36 +2668,57 @@ public static class TileStyle
         return (tile, refs);
     }
 
-    /// <summary>刷新「系统优化」磁贴状态：显示实时内存占用率与主页 A 键动作，清理完成后可短暂展示释放结果。</summary>
+    /// <summary>刷新「系统优化」磁贴状态：同步融合图标内的内存环进度与百分比，提示统一精简为 A:一键清理。</summary>
     public static void FillSystemOptimizerState(SystemOptimizerTileRefs refs, LaunchItem item, string? transientBadge = null)
     {
         var mem = SystemOptimizerService.ReadMemory();
         var actionLabel = SystemOptimizerService.ActionShortLabel(item.OptimizerHomeAction);
+        var hasTransient = !string.IsNullOrWhiteSpace(transientBadge);
+
+        if (mem.TotalBytes > 0)
+        {
+            var pct = Math.Clamp(mem.LoadPercent, 0, 100);
+            refs.GaugePercent.Text = $"{pct}%";
+            refs.GaugeArc.Data = BuildOptimizerGaugeArcGeometry(Math.Max(4.0, pct * 2.7));
+            var arcBrush = hasTransient
+                ? SignalInk(refs.Tile, Color.FromArgb(0xFF, 0x5C, 0xE6, 0x9A))
+                : pct >= 85
+                    ? SignalInk(refs.Tile, Color.FromArgb(0xFF, 0xFF, 0x7A, 0x6B))
+                    : refs.GlyphBrush;
+            refs.GaugeArc.Stroke = arcBrush;
+            refs.GaugeBolt.Fill = arcBrush;
+        }
+        else
+        {
+            refs.GaugePercent.Text = "--%";
+            refs.GaugeArc.Data = BuildOptimizerGaugeArcGeometry(4.0);
+            refs.GaugeArc.Stroke = refs.GlyphBrush;
+            refs.GaugeBolt.Fill = refs.GlyphBrush;
+        }
+
         if (item.Size == TileSize.Small)
         {
-            refs.Status.Text = !string.IsNullOrWhiteSpace(transientBadge)
-                ? transientBadge!
-                : mem.TotalBytes > 0 ? $"内存 {mem.LoadPercent}%" : actionLabel;
+            refs.ActionKeycap.Visibility = hasTransient ? Visibility.Collapsed : Visibility.Visible;
+            refs.Status.Text = hasTransient ? transientBadge! : actionLabel;
             return;
         }
 
         if (item.Size == TileSize.Wide)
         {
-            refs.Status.Text = !string.IsNullOrWhiteSpace(transientBadge)
-                ? transientBadge!
-                : mem.TotalBytes > 0
-                    ? $"内存 {mem.LoadPercent}% · {actionLabel}"
-                    : actionLabel;
+            refs.ActionKeycap.Visibility = hasTransient ? Visibility.Collapsed : Visibility.Visible;
+            refs.Status.Text = hasTransient ? transientBadge! : actionLabel;
             return;
         }
 
-        refs.Status.Text = !string.IsNullOrWhiteSpace(transientBadge)
+        refs.ActionKeycap.Visibility = Visibility.Visible;
+        refs.Status.Text = hasTransient
             ? transientBadge!
             : mem.TotalBytes > 0
-                ? $"内存 {mem.LoadPercent}% · 可用 {mem.AvailableGb:F1} GB"
-                : "Windows 系统调优";
+                ? $"可用 {mem.AvailableGb:F1} / {mem.TotalGb:F1} GB"
+                : "";
+        refs.Status.Visibility = string.IsNullOrEmpty(refs.Status.Text) ? Visibility.Collapsed : Visibility.Visible;
         if (refs.Summary.Visibility != Visibility.Collapsed)
-            refs.Summary.Text = $"A:{actionLabel} · Y:优化开关";
+            refs.Summary.Text = actionLabel;
     }
 
     /// <summary>把监控开关状态与读数摘要写入磁贴引用</summary>
@@ -2448,9 +2733,11 @@ public static class TileStyle
 
         if (!running)
         {
-            refs.Summary.Text = "A:开启置顶监控条";
+            if (refs.SummaryKeycap is not null) refs.SummaryKeycap.Visibility = Visibility.Visible;
+            refs.Summary.Text = "开启置顶监控条";
             return;
         }
+        if (refs.SummaryKeycap is not null) refs.SummaryKeycap.Visibility = Visibility.Collapsed;
         var s = MonitorService.Current;
         var metrics = item.MonitorMetrics;
         var parts = new List<string>();
@@ -2472,6 +2759,8 @@ public static class TileStyle
         public Microsoft.UI.Xaml.Shapes.Ellipse Dot = null!; // 状态圆点
         public TextBlock Status = null!;          // 安装/运行状态文字
         public TextBlock Summary = null!;         // 操作摘要（长/大尺寸才有）
+        public UIElement? SummaryKeycap;          // A 微键帽
+        public UIElement? EditKeycap;             // 未安装时的 R3 微键帽
         public ContentControl Icon = null!;       // 引擎图标容器（切引擎时换内容）
         public TextBlock? Title;                  // 标题（长/大尺寸才有）
         public double IconSize;                   // 当前图标尺寸
@@ -2570,15 +2859,17 @@ public static class TileStyle
             refs.Title = new TextBlock
             {
                 Text = EngineTitle(item),
-                FontSize = 16,
+                FontSize = 15.5,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = ink,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = width - 96,
+                MaxWidth = Math.Max(68, width - 84),
                 IsHitTestVisible = false
             };
             col.Children.Add(refs.Title);
-            col.Children.Add(StatusRow(refs, 12));
+            var statusRow = StatusRow(refs, 12);
+            statusRow.HorizontalAlignment = HorizontalAlignment.Left;
+            col.Children.Add(statusRow);
             row.Children.Add(col);
             grid.Children.Add(row);
             refs.Summary = new TextBlock { Visibility = Visibility.Collapsed };
@@ -2608,16 +2899,31 @@ public static class TileStyle
             stack.Children.Add(StatusRow(refs, 13));
             refs.Summary = new TextBlock
             {
-                Text = "A:一键补帧",
-                FontSize = 12,
-                Opacity = 0.75,
+                Text = "一键补帧",
+                FontSize = 11.5,
+                Opacity = 0.78,
                 Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = width - 28,
+                MaxWidth = Math.Max(60, width - 48),
                 IsHitTestVisible = false
             };
-            stack.Children.Add(refs.Summary);
+            refs.SummaryKeycap = BuildTileKeycap("A", 13, ink);
+            refs.EditKeycap = BuildTileKeycap("R3", 13, ink);
+            refs.EditKeycap.Visibility = Visibility.Collapsed;
+            var hintRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 4.5,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            hintRow.Children.Add(refs.SummaryKeycap);
+            hintRow.Children.Add(refs.EditKeycap);
+            hintRow.Children.Add(refs.Summary);
+            stack.Children.Add(hintRow);
             grid.Children.Add(stack);
         }
 
@@ -2664,10 +2970,12 @@ public static class TileStyle
             : "未运行";
 
         if (refs.Summary.Visibility == Visibility.Collapsed) return;
+        if (refs.SummaryKeycap is not null) refs.SummaryKeycap.Visibility = installed ? Visibility.Visible : Visibility.Collapsed;
+        if (refs.EditKeycap is not null) refs.EditKeycap.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
         refs.Summary.Text = !installed
-            ? "R3:编辑 · 指定程序"
-            : scaling ? "A:关闭插帧"
-            : "A:开启插帧";
+            ? "编辑 · 指定程序"
+            : scaling ? "关闭插帧"
+            : "开启插帧";
     }
 
     /// <summary>屏幕翻译磁贴的可刷新元素引用（开关状态变化时只改文字/状态点，不重建磁贴）</summary>
@@ -2753,14 +3061,16 @@ public static class TileStyle
             col.Children.Add(new TextBlock
             {
                 Text = label,
-                FontSize = 16,
+                FontSize = 15.5,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = ink,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = width - 96,
+                MaxWidth = Math.Max(68, width - 76),
                 IsHitTestVisible = false
             });
-            col.Children.Add(StatusRow(12));
+            var statusRow = StatusRow(12);
+            statusRow.HorizontalAlignment = HorizontalAlignment.Left;
+            col.Children.Add(statusRow);
             row.Children.Add(col);
             grid.Children.Add(row);
             refs.Summary = new TextBlock { Visibility = Visibility.Collapsed };
@@ -2789,16 +3099,27 @@ public static class TileStyle
             stack.Children.Add(StatusRow(13));
             refs.Summary = new TextBlock
             {
-                Text = "A:开启翻译",
-                FontSize = 12,
-                Opacity = 0.75,
+                Text = "开启翻译",
+                FontSize = 11.5,
+                Opacity = 0.78,
                 Foreground = ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = width - 28,
+                MaxWidth = Math.Max(60, width - 48),
                 IsHitTestVisible = false
             };
-            stack.Children.Add(refs.Summary);
+            var hintRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 4.5,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            hintRow.Children.Add(BuildTileKeycap("A", 13, ink));
+            hintRow.Children.Add(refs.Summary);
+            stack.Children.Add(hintRow);
             grid.Children.Add(stack);
         }
 
@@ -2828,7 +3149,7 @@ public static class TileStyle
 
         if (refs.Summary.Visibility == Visibility.Collapsed) return;
         var target = item.TranslateTarget switch { "en" => "英文", "ja" => "日文", _ => "中文" };
-        refs.Summary.Text = on ? $"A:关闭翻译 · 译为{target}" : $"A:开启翻译 · 译为{target}";
+        refs.Summary.Text = on ? $"关闭翻译 · 译为{target}" : $"开启翻译 · 译为{target}";
     }
 
     /// <summary>前台应用监测磁贴的可刷新元素引用（前台应用或冻结状态变化时只改内容，不重建磁贴）</summary>
@@ -2954,15 +3275,7 @@ public static class TileStyle
             stack.Children.Add(refs.Name);
             stack.Children.Add(refs.Title);
             stack.Children.Add(refs.State);
-            stack.Children.Add(new TextBlock
-            {
-                Text = "A:冻结/解冻 · Y:结束",
-                FontSize = 12,
-                Opacity = 0.75,
-                Foreground = ink,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                IsHitTestVisible = false
-            });
+            stack.Children.Add(BuildTileKeyHints(ink, 11.5, 13, ("A", "冻结/解冻"), ("Y", "结束")));
             grid.Children.Add(stack);
         }
 
@@ -3175,6 +3488,7 @@ public static class TileStyle
         public TextBlock PowerSource = null!;
         public Grid SlideRow = null!;     // 内容整体（切换查看项时左右滑动 + 淡入的动画载体）
         public TextBlock Hint = null!;    // 底部状态（当前生效 / 待应用）
+        public UIElement? HintKeycap;     // 底部 A 键帽（仅按 A 启用/接管时显示）
         public Microsoft.UI.Xaml.Shapes.Path ModeIcon = null!; // 当前快捷项的图形
         /// <summary>限帧后端的品牌标识（NVIDIA / AMD / intel / RTSS），与 ModeIcon 互斥显示</summary>
         public TextBlock Brand = null!;
@@ -3368,21 +3682,34 @@ public static class TileStyle
         {
             Text = "",
             FontSize = 12,
-            Opacity = 0.7,
+            Opacity = 0.78,
             Foreground = ink,
             HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
             TextAlignment = TextAlignment.Center,
-            // 固定 18 高 + 单行：提示文字切换（当前生效/待应用/按 A 启用）不改变整体布局
-            Height = 18,
             MaxLines = 1,
             TextWrapping = TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Width = width - 32,
+            MaxWidth = Math.Max(60, width - 52),
             IsHitTestVisible = false
         };
+        var hintKeycap = BuildTileKeycap("A", 12.5, ink);
+        hintKeycap.Visibility = Visibility.Collapsed;
         refs.Hint = hint;
-        Grid.SetRow(hint, 1);
-        grid.Children.Add(hint);
+        refs.HintKeycap = hintKeycap;
+        var hintRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 5,
+            Height = 18,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+        hintRow.Children.Add(hintKeycap);
+        hintRow.Children.Add(hint);
+        Grid.SetRow(hintRow, 1);
+        grid.Children.Add(hintRow);
 
         var tile = new Border
         {
@@ -3466,6 +3793,7 @@ public static class TileStyle
             refs.ModeIcon.Visibility = Visibility.Collapsed;
             refs.Brand.Visibility = Visibility.Collapsed;
             refs.Reading.Text = power.Available ? power.Display : "—";
+            if (refs.HintKeycap is not null) refs.HintKeycap.Visibility = Visibility.Collapsed;
             refs.Hint.Text = "";
             return;
         }
@@ -3531,14 +3859,16 @@ public static class TileStyle
                     FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                     Foreground = TileInk(refs.Tile, 0xC0)
                 });
-                refs.Hint.Text = "已保存 · 按 A 接管";
+                if (refs.HintKeycap is not null) refs.HintKeycap.Visibility = Visibility.Visible;
+                refs.Hint.Text = "接管已保存功耗";
                 refs.Hint.Foreground = SignalInk(refs.Tile, Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xB3, 0x66));
                 return;
             }
             // 尚未授权：磁贴提示按 A 启用（A 会拉起管理员授权助手）
             refs.ModeIcon.Opacity = 0.5;
             refs.Reading.Inlines.Add(new Run { Text = "未启用", FontSize = 20 });
-            refs.Hint.Text = "按 A 启用";
+            if (refs.HintKeycap is not null) refs.HintKeycap.Visibility = Visibility.Visible;
+            refs.Hint.Text = "启用功耗控制";
             refs.Hint.Foreground = SignalInk(refs.Tile, Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xB3, 0x66));
             return;
         }
@@ -3547,6 +3877,7 @@ public static class TileStyle
         {
             refs.ModeIcon.Opacity = 0.5;
             refs.Reading.Inlines.Add(new Run { Text = "不可用", FontSize = 20 });
+            if (refs.HintKeycap is not null) refs.HintKeycap.Visibility = Visibility.Collapsed;
             refs.Hint.Text = "";
             return;
         }
@@ -3593,6 +3924,7 @@ public static class TileStyle
             refs.ModeIcon.Visibility = Visibility.Collapsed;
             refs.Brand.Visibility = Visibility.Collapsed;
             refs.Reading.Text = "不可用";
+            if (refs.HintKeycap is not null) refs.HintKeycap.Visibility = Visibility.Collapsed;
             refs.Hint.Text = "";
             return;
         }
@@ -3670,6 +4002,7 @@ public static class TileStyle
         {
             refs.ModeIcon.Opacity = 0.5;
             refs.Reading.Inlines.Add(new Run { Text = "不可用", FontSize = 20 });
+            if (refs.HintKeycap is not null) refs.HintKeycap.Visibility = Visibility.Collapsed;
             refs.Hint.Text = "";
             return;
         }
@@ -3733,6 +4066,7 @@ public static class TileStyle
             refs.BoostPill.Background = TileInk(refs.Tile, 0x1F);
             refs.BoostDot.HorizontalAlignment = HorizontalAlignment.Left;
             refs.BoostDot.Margin = new Thickness(3, 0, 0, 0);
+            if (refs.HintKeycap is not null) refs.HintKeycap.Visibility = Visibility.Collapsed;
             refs.Hint.Text = "";
             return;
         }
@@ -3751,6 +4085,7 @@ public static class TileStyle
     /// <summary>快捷项底部状态：当前生效 / 待应用</summary>
     private static void SetQuickHint(PerformanceTileRefs refs, bool applied)
     {
+        if (refs.HintKeycap is not null) refs.HintKeycap.Visibility = Visibility.Collapsed;
         refs.Hint.Text = applied ? "当前生效" : "待应用";
         refs.Hint.Foreground = applied ? TileInk(refs.Tile, 0xB3) : SignalInk(refs.Tile, Color.FromArgb(255, 255, 179, 102));
     }
@@ -3781,6 +4116,7 @@ public static class TileStyle
     {
         var (background, darkInk) = TileLook(accent, noColor);
         var ink = TileInk(darkInk);
+        var glyphBrush = TileGlyphInk(darkInk, accent, noColor);
         var label = string.IsNullOrWhiteSpace(item.Name) ? "Clash" : item.Name;
 
         var refs = new ProxyTileRefs();
@@ -3838,7 +4174,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            stack.Children.Add(MakeCatIcon(30, ink));
+            stack.Children.Add(MakeCatIcon(30, glyphBrush));
             stack.Children.Add(StatusRow(10));
             refs.Node = new TextBlock { Visibility = Visibility.Collapsed };
             grid.Children.Add(stack);
@@ -3852,20 +4188,22 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            row.Children.Add(MakeCatIcon(36, ink));
+            row.Children.Add(MakeCatIcon(36, glyphBrush));
             var col = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
             col.Children.Add(new TextBlock
             {
                 Text = label,
-                FontSize = 16,
+                FontSize = 15.5,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = ink,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = width - 96,
+                MaxWidth = Math.Max(68, width - 80),
                 IsHitTestVisible = false
             });
-            col.Children.Add(StatusRow(12));
-            refs.Node = NodeText(11, width - 96);
+            var statusRow = StatusRow(12);
+            statusRow.HorizontalAlignment = HorizontalAlignment.Left;
+            col.Children.Add(statusRow);
+            refs.Node = NodeText(11, Math.Max(68, width - 80));
             refs.Node.HorizontalAlignment = HorizontalAlignment.Left;
             col.Children.Add(refs.Node);
             row.Children.Add(col);
@@ -3881,7 +4219,7 @@ public static class TileStyle
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            stack.Children.Add(MakeCatIcon(46, ink));
+            stack.Children.Add(MakeCatIcon(46, glyphBrush));
             stack.Children.Add(new TextBlock
             {
                 Text = label,
@@ -3896,18 +4234,8 @@ public static class TileStyle
             stack.Children.Add(StatusRow(13));
             refs.Node = NodeText(12, width - 28);
             stack.Children.Add(refs.Node);
-            refs.Summary = new TextBlock
-            {
-                Text = "A:连接 · Y:最快",
-                FontSize = 11,
-                Opacity = 0.75,
-                Foreground = ink,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = width - 28,
-                IsHitTestVisible = false
-            };
-            stack.Children.Add(refs.Summary);
+            refs.Summary = new TextBlock { Visibility = Visibility.Collapsed };
+            stack.Children.Add(BuildTileKeyHints(ink, 11, 12.5, ("A", "连接"), ("Y", "最快")));
             grid.Children.Add(stack);
         }
 
@@ -3940,8 +4268,6 @@ public static class TileStyle
         if (refs.Node.Visibility != Visibility.Collapsed)
             refs.Node.Text = s.Running
                 ? (s.Node.Length > 0 ? s.Node : "未选择节点")
-                : string.IsNullOrWhiteSpace(item.ProxySubscription) ? "未配置订阅" : "A 开始代理";
-        if (refs.Summary.Visibility != Visibility.Collapsed)
-            refs.Summary.Text = "A:连接 · Y:最快";
+                : string.IsNullOrWhiteSpace(item.ProxySubscription) ? "未配置订阅" : "待连接";
     }
 }

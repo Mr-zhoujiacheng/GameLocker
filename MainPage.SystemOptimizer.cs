@@ -139,10 +139,13 @@ public sealed partial class MainPage
 
     /// <summary>打开「系统优化」手柄主机风开关面板（主页按 Y 或长按磁贴呼出）</summary>
     public void OpenSystemOptimizerPanel(LaunchItem? item = null)
+        => OpenSystemOptimizerPanel(item, SystemOptimizerService.TweakCategory.Gaming);
+
+    internal void OpenSystemOptimizerPanel(LaunchItem? item, SystemOptimizerService.TweakCategory initialCategory)
     {
         if (_sysOptOpen) return;
         _sysOptOpen = true;
-        _sysOptCategory = SystemOptimizerService.TweakCategory.Gaming;
+        _sysOptCategory = initialCategory;
         _sysOptFocusIndex = 0;
 
         SysOptHeaderIconHost.Child = WidgetIcons.Create(WidgetKind.SystemOptimizer, 21, LauncherPageTheme.Accent);
@@ -307,6 +310,11 @@ public sealed partial class MainPage
             for (var r = 0; r < rowCount; r++)
                 SysOptSwitchGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
+            var theme = SettingsService.Current.TileTheme;
+            var cardRadius = GameThemeVisuals.PanelCornerRadius(theme, 14);
+            var badgeRadius = GameThemeVisuals.PanelCornerRadius(theme, 7);
+            var tagRadius = GameThemeVisuals.PanelCornerRadius(theme, 5);
+
             for (var i = 0; i < tweaks.Length; i++)
             {
                 var def = tweaks[i];
@@ -318,7 +326,7 @@ public sealed partial class MainPage
                 {
                     Width = 26,
                     Height = 26,
-                    CornerRadius = new CornerRadius(7),
+                    CornerRadius = new CornerRadius(badgeRadius),
                     Background = LauncherPageTheme.AccentTint,
                     BorderBrush = LauncherPageTheme.AccentBorder,
                     BorderThickness = new Thickness(1),
@@ -369,11 +377,11 @@ public sealed partial class MainPage
 
                 var tags = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
                 if (def.RecommendedForGaming)
-                    tags.Children.Add(CreateSysOptTag("推荐", LauncherPageTheme.AccentTint, LauncherPageTheme.Accent));
+                    tags.Children.Add(CreateSysOptTag("推荐", LauncherPageTheme.AccentTint, LauncherPageTheme.Accent, tagRadius));
                 if (def.RequiresAdmin)
-                    tags.Children.Add(CreateSysOptTag("管理员", LauncherPageTheme.Surface, LauncherPageTheme.MutedInk));
+                    tags.Children.Add(CreateSysOptTag("管理员", LauncherPageTheme.Surface, LauncherPageTheme.MutedInk, tagRadius));
                 if (def.NeedsReboot)
-                    tags.Children.Add(CreateSysOptTag("重启", LauncherPageTheme.Surface, LauncherPageTheme.Warning));
+                    tags.Children.Add(CreateSysOptTag("重启", LauncherPageTheme.Surface, LauncherPageTheme.Warning, tagRadius));
                 Grid.SetColumn(tags, 1);
                 topBar.Children.Add(tags);
 
@@ -397,7 +405,7 @@ public sealed partial class MainPage
 
                 var card = new Border
                 {
-                    CornerRadius = new CornerRadius(14),
+                    CornerRadius = new CornerRadius(cardRadius),
                     Padding = new Thickness(12, 11, 12, 11),
                     MinHeight = 92,
                     BorderThickness = new Thickness(1.6),
@@ -447,9 +455,9 @@ public sealed partial class MainPage
         return false;
     }
 
-    private static Border CreateSysOptTag(string text, Brush background, Brush foreground) => new()
+    private static Border CreateSysOptTag(string text, Brush background, Brush foreground, double radius = 5) => new()
     {
-        CornerRadius = new CornerRadius(5),
+        CornerRadius = new CornerRadius(radius),
         Padding = new Thickness(5, 1, 5, 1),
         Background = background,
         VerticalAlignment = VerticalAlignment.Center,

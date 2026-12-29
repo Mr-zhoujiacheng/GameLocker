@@ -20,7 +20,6 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
     private bool _ready;
     private bool _openingCategory;
     private bool _twoColumn = true;
-    private bool _mechaLayout;
     private SelectionGlow? _glow;
 
     public SettingsPage()
@@ -30,14 +29,15 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
         if (Content is Panel root) _glow = SelectionGlow.Attach(root, themeBrush: LauncherPageTheme.Accent);
         _cards = [GeneralCard, AppearanceCard, DrawerCard, ControlCard, SystemCard, GameLibraryCard, AboutCard];
         foreach (var card in _cards) card.UseSystemFocusVisuals = false;
-        foreach (var c in _cards) c.RenderTransform = new CompositeTransform();
 
         RefreshStatusBadges();
+        ApplyCategoryTheme(SettingsService.Current.TileTheme);
 
         CategoryScroll.SizeChanged += (_, _) => LayoutCategories();
         Loaded += (_, _) =>
         {
             RefreshStatusBadges();
+            ApplyCategoryTheme(SettingsService.Current.TileTheme);
             LayoutCategories();
             UpdateCursor();
         };
@@ -100,20 +100,16 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
         label.Foreground = active ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
     }
 
-    /// <summary>分类磁贴网格：400+ DIP（含侧边栏与居中/全屏）统一双列排布，极窄窗口回退单列。</summary>
+    /// <summary>分类磁贴网格：全部 12 套主题统一 400+ DIP 双列排布与一致卡片高度，极窄窗口回退单列。</summary>
     private void LayoutCategories()
     {
         if (CoreGrid is null || ExtGrid is null || CategoryScroll is null) return;
         var avail = CategoryScroll.ViewportWidth;
         if (avail <= 0) return;
-        _twoColumn = avail >= 400 && (!_mechaLayout || avail >= 460);
-        var compact = _mechaLayout || SettingsService.Current.TileTheme == TileTheme.BlackGold;
+        _twoColumn = avail >= 400;
 
-        LayoutGrid(CoreGrid, [GeneralCard, AppearanceCard, DrawerCard, ControlCard], _twoColumn, compact);
-        LayoutGrid(ExtGrid, [SystemCard, GameLibraryCard], _twoColumn, compact);
-
-        if (compact) AboutCard.MinHeight = 64;
-        else AboutCard.ClearValue(MinHeightProperty);
+        LayoutGrid(CoreGrid, [GeneralCard, AppearanceCard, DrawerCard, ControlCard], _twoColumn);
+        LayoutGrid(ExtGrid, [SystemCard, GameLibraryCard], _twoColumn);
 
         if (_ready)
         {
@@ -124,35 +120,36 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
         }
     }
 
-    private static void LayoutGrid(Grid grid, Button[] items, bool two, bool compact)
+    private static void LayoutGrid(Grid grid, Button[] items, bool two)
     {
         grid.ColumnDefinitions[1].Width = two
             ? new GridLength(1, GridUnitType.Star)
             : new GridLength(0);
         grid.ColumnSpacing = two ? 11 : 0;
-        grid.RowSpacing = compact ? 9 : 11;
+        grid.RowSpacing = 11;
 
         for (var i = 0; i < items.Length; i++)
         {
-            if (compact) items[i].MinHeight = 106;
-            else items[i].ClearValue(MinHeightProperty);
             Grid.SetRow(items[i], two ? i / 2 : i);
             Grid.SetColumn(items[i], two ? i % 2 : 0);
         }
     }
 
+    /// <summary>按当前主题同步顶栏材质、底线与卡片焦点（与全部设置子页 SettingsHeader 保持一致，全部 12 套主题统一布局）。</summary>
     internal void ApplyCategoryTheme(TileTheme theme)
     {
-        var mecha = theme == TileTheme.MechaWorkshop;
-        if (_mechaLayout == mecha) return;
-        _mechaLayout = mecha;
-        MechaHeaderRule.Visibility = mecha ? Visibility.Visible : Visibility.Collapsed;
-        var template = (ControlTemplate)Resources["MechaCategoryTemplate"];
-        foreach (var card in _cards)
-        {
-            if (mecha) card.Template = template;
-            else card.ClearValue(TemplateProperty);
-        }
+        var showRule = theme is TileTheme.MechaWorkshop or TileTheme.BlackGold
+            or TileTheme.Cyberpunk or TileTheme.RetroCrt or TileTheme.PopComic
+            or TileTheme.CrimsonObsidian or TileTheme.AuroraEmerald;
+        MechaHeaderRule.Visibility = showRule ? Visibility.Visible : Visibility.Collapsed;
+        MechaHeaderRule.Opacity = theme is TileTheme.BlackGold or TileTheme.AuroraEmerald ? 0.55
+            : theme == TileTheme.PopComic ? 0.85 : 0.75;
+        HeaderBar.Background = theme is TileTheme.MechaWorkshop or TileTheme.PixelArcade or TileTheme.PopComic or TileTheme.RetroCrt
+            || LauncherAppearance.UsesSharedPanelMaterial(theme)
+            ? LauncherPageTheme.Header
+            : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+
+        RefreshStatusBadges();
         LayoutCategories();
         if (_ready && IsLoaded) UpdateCursor();
     }
@@ -162,8 +159,7 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
         base.OnNavigatedTo(e);
         _ready = true;
         _openingCategory = false;
-        RefreshStatusBadges();
-        LayoutCategories();
+        ApplyCategoryTheme(SettingsService.Current.TileTheme);
         UpdateCursor();
     }
 
@@ -205,37 +201,15 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
     private void UpdateCursor()
     {
         if (_cards.Length == 0) return;
-        var cyber = SettingsService.Current.TileTheme == TileTheme.Cyberpunk;
-        var idle = _mechaLayout ? new SolidColorBrush(Microsoft.UI.Colors.Transparent) : LauncherPageTheme.Border;
+        var idle = LauncherPageTheme.Border;
         for (var i = 0; i < _cards.Length; i++)
         {
             var on = i == _index;
-            GameThemeVisuals.ApplyCyberCategoryFrame(_cards[i], cyber, on);
             _cards[i].BorderBrush = on ? LauncherPageTheme.Accent : idle;
-            AnimateLift(_cards[i], on && SettingsService.Current.TileTheme is not
-                (TileTheme.MechaWorkshop or TileTheme.BlackGold or TileTheme.Cyberpunk
-                    or TileTheme.PixelArcade or TileTheme.RetroCrt or TileTheme.CrimsonObsidian) ? -3 : 0);
         }
         _glow?.Show(_cards[_index]);
         FocusRing.HideCurrent(XamlRoot);
         if (_ready) SelectionGlow.ScrollIntoView(CategoryScroll, _cards[_index]);
-    }
-
-    private static void AnimateLift(Control c, double to)
-    {
-        if (c.RenderTransform is not CompositeTransform t) return;
-        var anim = new DoubleAnimation
-        {
-            To = to,
-            Duration = new Duration(TimeSpan.FromMilliseconds(140)),
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            EnableDependentAnimation = true
-        };
-        Storyboard.SetTarget(anim, t);
-        Storyboard.SetTargetProperty(anim, "TranslateY");
-        var sb = new Storyboard();
-        sb.Children.Add(anim);
-        sb.Begin();
     }
 
     private void OpenCategory(int index)

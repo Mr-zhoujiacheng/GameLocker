@@ -11,7 +11,7 @@ namespace GameLocker.Services;
 /// <summary>
 /// 系统优化小组件（WidgetKind.SystemOptimizer）的领域服务：
 /// 1. 提供主页按 A 触发的快捷维护动作（默认一键清理释放内存，可选清理临时文件、刷新 DNS、深度清理或打开优化面板）；
-/// 2. 提供 16 项真实、可逆的 Windows 系统与游戏优化开关（涵盖游戏图形、内存存储、响应视觉与隐私网络），
+/// 2. 提供 26 项真实、可逆的 Windows 系统与游戏优化开关（涵盖游戏图形、休眠睡眠、内存存储、响应视觉与隐私网络），
 ///    参考 YeManCC（硬件加速 GPU 计划、虚拟内存 1GB–32GB、任务栏搜索精简、内存整理）及主流 Windows 调优方案；
 /// 3. 实时从 Windows 注册表 / 服务读回当前状态：用户态（HKCU）开关即时无感生效，
 ///    系统态（HKLM / 服务 / powercfg）走独立安全 UAC 助手（--sysopt-helper）且支持单次提权批量开启推荐游戏优化。
@@ -148,6 +148,9 @@ internal static class SystemOptimizerService
         new("disable_nagle", TweakCategory.Privacy, "游戏网络低延迟（禁用 Nagle）",
             "为当前活动网卡开启 TCPNoDelay / TcpAckFrequency，降低联机与串流延迟",
             RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: true),
+        new("disable_windows_update", TweakCategory.Privacy, "永久禁用 Windows 更新",
+            "通过组策略、暂停更新至 2099 年并禁用更新服务与计划任务，彻底阻止系统自动更新与重启（关闭可随时恢复）",
+            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: false),
     ];
 
     private static readonly Dictionary<string, TweakDef> TweakMap =
@@ -164,11 +167,11 @@ internal static class SystemOptimizerService
 
     internal static string ActionShortLabel(SystemOptimizerAction action) => action switch
     {
-        SystemOptimizerAction.CleanMemory => "清理内存",
+        SystemOptimizerAction.CleanMemory => "一键清理",
         SystemOptimizerAction.CleanTempFiles => "清临时文件",
         SystemOptimizerAction.FlushDns => "刷新DNS",
         SystemOptimizerAction.DeepClean => "深度清理",
-        _ => "清理内存"
+        _ => "一键清理"
     };
 
     internal static string CategoryLabel(TweakCategory category) => category switch
@@ -420,6 +423,7 @@ internal static class SystemOptimizerService
                     ReadHkcuDword(@"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager", "SystemPaneSuggestionsEnabled", 1) == 0 &&
                     ReadHkcuDword(@"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager", "SubscribedContent-338388Enabled", 1) == 0,
                 "disable_nagle" => IsNagleDisabled(),
+                "disable_windows_update" => IsWindowsUpdateDisabled(),
                 _ => false
             };
         }
@@ -756,6 +760,10 @@ internal static class SystemOptimizerService
             case "disable_nagle":
                 ApplyNagleTweak(enable);
                 break;
+
+            case "disable_windows_update":
+                ApplyWindowsUpdateDisable(enable);
+                break;
         }
     }
 
@@ -843,6 +851,130 @@ internal static class SystemOptimizerService
         if (nic.GetValue("IPAddress") is string[] ips && ips.Any(ip => !string.IsNullOrWhiteSpace(ip) && ip != "0.0.0.0"))
             return true;
         return false;
+    }
+
+    private const string WuPolicyKey = @"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate";
+    private const string WuAuPolicyKey = @"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU";
+    private const string WuUxSettingsKey = @"SOFTWARE\Microsoft\WindowsUpdate\UX\Settings";
+    private const string WuPauseUntilIso = "2099-12-31T23:59:59Z";
+    private static readonly string[] WuScheduledTasks =
+    [
+        @"\Microsoft\Windows\WindowsUpdate\Scheduled Start",
+        @"\Microsoft\Windows\UpdateOrchestrator\Schedule Scan",
+        @"\Microsoft\Windows\UpdateOrchestrator\Schedule Scan Static Task",
+        @"\Microsoft\Windows\UpdateOrchestrator\USO_UxBroker",
+        @"\Microsoft\Windows\WaaSMedic\PerformRemediation"
+    ];
+
+    private static bool IsWindowsUpdateDisabled()
+    {
+        var noAutoUpdate = ReadHklmDword(WuAuPolicyKey, "NoAutoUpdate", 0) == 1;
+        var serviceDisabled = ReadHklmDword(@"SYSTEM\CurrentControlSet\Services\wuauserv", "Start", 3) == 4;
+        var pauseExpiry = ReadHklmString(WuUxSettingsKey, "PauseUpdatesExpiryTime", "");
+        var policyBlocked = ReadHklmDword(WuPolicyKey, "DisableWindowsUpdateAccess", 0) == 1;
+        return noAutoUpdate && serviceDisabled && (pauseExpiry.StartsWith("2099-", StringComparison.Ordinal) || policyBlocked);
+    }
+
+    private static void ApplyWindowsUpdateDisable(bool disable)
+    {
+        if (disable)
+        {
+            // 1. 组策略彻底禁止自动更新、禁止连接公网更新服务器与自动重启
+            WriteHklmDword(WuPolicyKey, "DoNotConnectToWindowsUpdateInternetLocations", 1);
+            WriteHklmDword(WuPolicyKey, "DisableWindowsUpdateAccess", 1);
+            WriteHklmDword(WuPolicyKey, "ExcludeWUDriversInQualityUpdate", 1);
+            WriteHklmDword(WuAuPolicyKey, "NoAutoUpdate", 1);
+            WriteHklmDword(WuAuPolicyKey, "AUOptions", 2);
+            WriteHklmDword(WuAuPolicyKey, "NoAutoRebootWithLoggedOnUsers", 1);
+
+            // 2. 兼容 Windows 家庭版：将系统更新暂停期限延长并锁定至 2099-12-31
+            var nowIso = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+            WriteHklmDword(WuUxSettingsKey, "FlightSettingsMaxPauseDays", 36500);
+            WriteHklmString(WuUxSettingsKey, "PauseUpdatesExpiryTime", WuPauseUntilIso);
+            WriteHklmString(WuUxSettingsKey, "PauseFeatureUpdatesStartTime", nowIso);
+            WriteHklmString(WuUxSettingsKey, "PauseFeatureUpdatesEndTime", WuPauseUntilIso);
+            WriteHklmString(WuUxSettingsKey, "PauseQualityUpdatesStartTime", nowIso);
+            WriteHklmString(WuUxSettingsKey, "PauseQualityUpdatesEndTime", WuPauseUntilIso);
+
+            // 3. 禁用 Windows Update 主服务及更新编排/修复服务（受保护服务尽力处理不中断主流程）
+            SetWindowsService("wuauserv", disable: true);
+            TrySetServiceStart("UsoSvc", disable: true, restoreStartType: "auto", restoreStartDword: 2);
+            TrySetServiceStart("WaaSMedicSvc", disable: true, restoreStartType: "demand", restoreStartDword: 3);
+
+            // 4. 禁用自动扫描与唤醒计划任务
+            foreach (var task in WuScheduledTasks)
+            {
+                try { RunProcessQuiet("schtasks.exe", $"/Change /TN \"{task}\" /DISABLE", 5000); }
+                catch { }
+            }
+        }
+        else
+        {
+            // 1. 清理组策略拦截项
+            DeleteHklmValues(WuPolicyKey,
+                "DoNotConnectToWindowsUpdateInternetLocations",
+                "DisableWindowsUpdateAccess",
+                "ExcludeWUDriversInQualityUpdate");
+            DeleteHklmValues(WuAuPolicyKey,
+                "NoAutoUpdate",
+                "AUOptions",
+                "NoAutoRebootWithLoggedOnUsers");
+
+            // 2. 清理 2099 暂停键值，恢复系统设置页正常检查更新
+            DeleteHklmValues(WuUxSettingsKey,
+                "FlightSettingsMaxPauseDays",
+                "PauseUpdatesExpiryTime",
+                "PauseFeatureUpdatesStartTime",
+                "PauseFeatureUpdatesEndTime",
+                "PauseQualityUpdatesStartTime",
+                "PauseQualityUpdatesEndTime");
+
+            // 3. 恢复 Windows Update 及相关服务启动类型
+            RunProcessQuiet("sc.exe", "config \"wuauserv\" start= demand", 6000);
+            WriteHklmDword(@"SYSTEM\CurrentControlSet\Services\wuauserv", "Start", 3);
+            TrySetServiceStart("UsoSvc", disable: false, restoreStartType: "auto", restoreStartDword: 2);
+            TrySetServiceStart("WaaSMedicSvc", disable: false, restoreStartType: "demand", restoreStartDword: 3);
+
+            // 4. 恢复更新计划任务
+            foreach (var task in WuScheduledTasks)
+            {
+                try { RunProcessQuiet("schtasks.exe", $"/Change /TN \"{task}\" /ENABLE", 5000); }
+                catch { }
+            }
+        }
+    }
+
+    private static void TrySetServiceStart(string serviceName, bool disable, string restoreStartType, int restoreStartDword)
+    {
+        try
+        {
+            var startType = disable ? "disabled" : restoreStartType;
+            RunProcessQuiet("sc.exe", $"config \"{serviceName}\" start= {startType}", 6000);
+            if (disable) RunProcessQuiet("sc.exe", $"stop \"{serviceName}\"", 6000);
+        }
+        catch { }
+        try
+        {
+            WriteHklmDword($@"SYSTEM\CurrentControlSet\Services\{serviceName}", "Start", disable ? 4 : restoreStartDword);
+        }
+        catch { }
+    }
+
+    private static string ReadHklmString(string path, string name, string fallback)
+    {
+        using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        using var key = machine.OpenSubKey(path);
+        return key?.GetValue(name)?.ToString() ?? fallback;
+    }
+
+    private static void DeleteHklmValues(string path, params string[] names)
+    {
+        using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        using var key = machine.OpenSubKey(path, writable: true);
+        if (key is null) return;
+        foreach (var name in names)
+            key.DeleteValue(name, throwOnMissingValue: false);
+        key.Flush();
     }
 
     private static bool IsCurrentProcessAdmin()

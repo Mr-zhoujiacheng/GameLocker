@@ -183,6 +183,270 @@ public partial class App : Application
             return;
         }
 
+        // 仅显示系统优化预览（--sysopt-preview [panel|tiles]）：核对融合内存图标与隐私禁用更新开关，不启动常驻托盘。
+        var sysOptPreviewIndex = Array.IndexOf(argv, "--sysopt-preview");
+        if (sysOptPreviewIndex >= 0)
+        {
+            var mode = sysOptPreviewIndex + 1 < argv.Length ? argv[sysOptPreviewIndex + 1].ToLowerInvariant() : "panel";
+            var preview = new Window { Title = $"系统优化预览 · {mode}" };
+            preview.ExtendsContentIntoTitleBar = true;
+            if (preview.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
+            {
+                presenter.SetBorderAndTitleBar(false, false);
+                presenter.IsResizable = false;
+            }
+            var frame = CreateLauncherPreviewFrame(preview);
+            preview.Content = frame;
+            if (mode == "icons")
+            {
+                preview.AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(0, 0, 1400, 1080));
+                var host = new Grid
+                {
+                    Background = LauncherPageTheme.WorkSurface,
+                    Padding = new Thickness(24)
+                };
+                var grid = new Grid { ColumnSpacing = 12, RowSpacing = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                for (var c = 0; c < 6; c++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(98) });
+                for (var r = 0; r < 4; r++) grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(92) });
+
+                var accent = Windows.UI.Color.FromArgb(0xFF, 0x0E, 0xB4, 0xA4);
+                var brush = TileStyle.ThemeGlyphBrush(darkInk: false, accent, noColor: false);
+                var entries = new (Models.WidgetKind Kind, string Name)[]
+                {
+                    (Models.WidgetKind.Music, "音乐"),
+                    (Models.WidgetKind.Weather, "天气"),
+                    (Models.WidgetKind.System, "系统"),
+                    (Models.WidgetKind.Performance, "性能控制"),
+                    (Models.WidgetKind.Monitor, "性能监控"),
+                    (Models.WidgetKind.DownloadMode, "下载模式"),
+                    (Models.WidgetKind.Trainer, "修改器"),
+                    (Models.WidgetKind.Backup, "游戏存档"),
+                    (Models.WidgetKind.OptiScaler, "OptiScaler"),
+                    (Models.WidgetKind.LosslessScaling, "小黄鸭"),
+                    (Models.WidgetKind.Photos, "图片组"),
+                    (Models.WidgetKind.Wallpaper, "壁纸"),
+                    (Models.WidgetKind.Mapping, "磁贴映射"),
+                    (Models.WidgetKind.GamepadMap, "手柄映射"),
+                    (Models.WidgetKind.Foreground, "前台应用"),
+                    (Models.WidgetKind.ScreenTranslate, "屏幕翻译"),
+                    (Models.WidgetKind.Clash, "Clash"),
+                    (Models.WidgetKind.FileTransfer, "文件传输"),
+                    (Models.WidgetKind.Keyboard, "屏幕键盘"),
+                    (Models.WidgetKind.RecycleBin, "回收站"),
+                    (Models.WidgetKind.SystemOptimizer, "系统优化"),
+                    (Models.WidgetKind.Power, "电源"),
+                    (Models.WidgetKind.Settings, "设置"),
+                };
+                for (var i = 0; i < entries.Length; i++)
+                {
+                    var (kind, name) = entries[i];
+                    var card = new Border
+                    {
+                        CornerRadius = new CornerRadius(10),
+                        Background = LauncherPageTheme.Card,
+                        BorderBrush = LauncherPageTheme.Border,
+                        BorderThickness = new Thickness(1),
+                        Padding = new Thickness(6),
+                        Child = new StackPanel
+                        {
+                            Spacing = 7,
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Children =
+                            {
+                                WidgetIcons.Create(kind, 34, brush),
+                                new TextBlock
+                                {
+                                    Text = name,
+                                    FontSize = 11.5,
+                                    Foreground = LauncherPageTheme.Ink,
+                                    HorizontalAlignment = HorizontalAlignment.Center
+                                }
+                            }
+                        }
+                    };
+                    Grid.SetRow(card, i / 6);
+                    Grid.SetColumn(card, i % 6);
+                    grid.Children.Add(card);
+                }
+                host.Children.Add(grid);
+                frame.Content = host;
+                preview.Activate();
+                return;
+            }
+
+            if (mode == "widgets")
+            {
+                preview.AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(0, 0, 1380, 960));
+                var host = new Grid
+                {
+                    Background = LauncherPageTheme.WorkSurface,
+                    Padding = new Thickness(24)
+                };
+                var outer = new StackPanel
+                {
+                    Spacing = 14,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                var small = TileStyle.Unit;
+                var wideW = TileStyle.Unit * 2 + TileStyle.Gap;
+                var accent = Windows.UI.Color.FromArgb(0xFF, 0x0E, 0xB4, 0xA4);
+
+                // Row 1: 1x1 Small 尺寸合集（6 款）
+                var smallRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, HorizontalAlignment = HorizontalAlignment.Center };
+                var monS = new Models.LaunchItem { Name = "性能监控", Kind = Models.LaunchKind.Widget, WidgetKind = Models.WidgetKind.Monitor, Size = Models.TileSize.Small };
+                var (monSTile, monSRefs) = TileStyle.BuildMonitorTile(monS, small, small, accent, false);
+                TileStyle.FillMonitorState(monSRefs, monS);
+                var dlS = new Models.LaunchItem { Name = "下载模式", Kind = Models.LaunchKind.Widget, WidgetKind = Models.WidgetKind.DownloadMode, Size = Models.TileSize.Small };
+                var (dlSTile, dlSRefs) = TileStyle.BuildDownloadTile(dlS, small, small, accent, false);
+                TileStyle.FillDownloadState(dlSRefs, dlS);
+                var trS = new Models.LaunchItem { Name = "屏幕翻译", Kind = Models.LaunchKind.Widget, WidgetKind = Models.WidgetKind.ScreenTranslate, Size = Models.TileSize.Small };
+                var (trSTile, trSRefs) = TileStyle.BuildScreenTranslateTile(trS, small, small, accent, false);
+                TileStyle.FillScreenTranslateState(trSRefs, trS);
+                var optiSTile = TileStyle.BuildOptiScalerTile(new Models.LaunchItem { Name = "OptiScaler", Kind = Models.LaunchKind.Widget, WidgetKind = Models.WidgetKind.OptiScaler, Size = Models.TileSize.Small }, small, small, accent, false);
+                var bakSTile = TileStyle.BuildBackupTile(new Models.LaunchItem { Name = "游戏存档", Kind = Models.LaunchKind.Widget, WidgetKind = Models.WidgetKind.Backup, Size = Models.TileSize.Small }, small, small, accent, false);
+                var clashS = new Models.LaunchItem { Name = "Clash", Kind = Models.LaunchKind.Widget, WidgetKind = Models.WidgetKind.Clash, Size = Models.TileSize.Small };
+                var (clashSTile, clashSRefs) = TileStyle.BuildProxyTile(clashS, small, small, accent, false);
+                TileStyle.FillProxyTile(clashSRefs, clashS);
+                foreach (var t in new UIElement[] { monSTile, dlSTile, trSTile, optiSTile, bakSTile, clashSTile })
+                    smallRow.Children.Add(t);
+                outer.Children.Add(smallRow);
+
+                // Row 2: 2x1 Wide 尺寸合集（2 行 × 3 列）
+                var wideGrid = new Grid { ColumnSpacing = 12, RowSpacing = 12, HorizontalAlignment = HorizontalAlignment.Center };
+                for (var c = 0; c < 3; c++) wideGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                for (var r = 0; r < 2; r++) wideGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+                var monW = new Models.LaunchItem { Name = "性能监控", Kind = Models.LaunchKind.Widget, WidgetKind = Models.WidgetKind.Monitor, Size = Models.TileSize.Wide };
+                var (monWTile, monWRefs) = TileStyle.BuildMonitorTile(monW, wideW, small, accent, false);
+                TileStyle.FillMonitorState(monWRefs, monW);
+                var dlW = new Models.LaunchItem { Name = "下载模式", Kind = Models.LaunchKind.Widget, WidgetKind = Models.WidgetKind.DownloadMode, Size = Models.TileSize.Wide };
+                var (dlWTile, dlWRefs) = TileStyle.BuildDownloadTile(dlW, wideW, small, accent, false);
+                TileStyle.FillDownloadState(dlWRefs, dlW);
+                var trW = new Models.LaunchItem { Name = "屏幕翻译", Kind = Models.LaunchKind.Widget, WidgetKind = Models.WidgetKind.ScreenTranslate, Size = Models.TileSize.Wide };
+                var (trWTile, trWRefs) = TileStyle.BuildScreenTranslateTile(trW, wideW, small, accent, false);
+                TileStyle.FillScreenTranslateState(trWRefs, trW);
+                var optiWTile = TileStyle.BuildOptiScalerTile(new Models.LaunchItem { Name = "OptiScaler", Kind = Models.LaunchKind.Widget, WidgetKind = Models.WidgetKind.OptiScaler, Size = Models.TileSize.Wide }, wideW, small, accent, false);
+                var bakWTile = TileStyle.BuildBackupTile(new Models.LaunchItem { Name = "游戏存档", Kind = Models.LaunchKind.Widget, WidgetKind = Models.WidgetKind.Backup, Size = Models.TileSize.Wide }, wideW, small, accent, false);
+                var clashW = new Models.LaunchItem { Name = "Clash", Kind = Models.LaunchKind.Widget, WidgetKind = Models.WidgetKind.Clash, Size = Models.TileSize.Wide };
+                var (clashWTile, clashWRefs) = TileStyle.BuildProxyTile(clashW, wideW, small, accent, false);
+                TileStyle.FillProxyTile(clashWRefs, clashW);
+
+                UIElement[] wTiles = [monWTile, dlWTile, trWTile, optiWTile, bakWTile, clashWTile];
+                for (var i = 0; i < wTiles.Length; i++)
+                {
+                    Grid.SetRow((FrameworkElement)wTiles[i], i / 3);
+                    Grid.SetColumn((FrameworkElement)wTiles[i], i % 3);
+                    wideGrid.Children.Add(wTiles[i]);
+                }
+                outer.Children.Add(wideGrid);
+
+                // Row 3: 2x2 Large 尺寸合集（3 款：有状态 + 双键）
+                var largeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, HorizontalAlignment = HorizontalAlignment.Center };
+                var monL = new Models.LaunchItem { Name = "性能监控", Kind = Models.LaunchKind.Widget, WidgetKind = Models.WidgetKind.Monitor, Size = Models.TileSize.Large };
+                var (monLTile, monLRefs) = TileStyle.BuildMonitorTile(monL, wideW, wideW, accent, false);
+                TileStyle.FillMonitorState(monLRefs, monL);
+                var optiLTile = TileStyle.BuildOptiScalerTile(new Models.LaunchItem { Name = "OptiScaler", Kind = Models.LaunchKind.Widget, WidgetKind = Models.WidgetKind.OptiScaler, Size = Models.TileSize.Large }, wideW, wideW, accent, false);
+                var clashL = new Models.LaunchItem { Name = "Clash", Kind = Models.LaunchKind.Widget, WidgetKind = Models.WidgetKind.Clash, Size = Models.TileSize.Large };
+                var (clashLTile, clashLRefs) = TileStyle.BuildProxyTile(clashL, wideW, wideW, accent, false);
+                TileStyle.FillProxyTile(clashLRefs, clashL);
+                foreach (var t in new UIElement[] { monLTile, optiLTile, clashLTile })
+                    largeRow.Children.Add(t);
+                outer.Children.Add(largeRow);
+
+                host.Children.Add(outer);
+                frame.Content = host;
+                preview.Activate();
+                return;
+            }
+
+            if (mode == "tiles")
+            {
+                preview.AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(0, 0, 760, 440));
+                var host = new Grid
+                {
+                    Background = LauncherPageTheme.WorkSurface,
+                    Padding = new Thickness(28, 24, 28, 24)
+                };
+                var stack = new StackPanel
+                {
+                    Spacing = 20,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                var topHint = new Border
+                {
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Padding = new Thickness(12, 6, 12, 6),
+                    CornerRadius = new CornerRadius(10),
+                    Background = LauncherPageTheme.Surface,
+                    BorderBrush = LauncherPageTheme.Border,
+                    BorderThickness = new Thickness(1),
+                    Child = new Controls.GamepadHintBar
+                    {
+                        BadgeScale = 0.9,
+                        Highlight = true,
+                        KeycapStyle = true,
+                        TextScale = 1.25,
+                        Hints = "A:一键清理",
+                        UseLauncherTheme = true
+                    }
+                };
+                stack.Children.Add(topHint);
+
+                var row = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 18,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                var accent = Windows.UI.Color.FromArgb(0xFF, 0x0E, 0xB4, 0xA4);
+                var sizes = new[]
+                {
+                    (Models.TileSize.Small, TileStyle.Unit, TileStyle.Unit),
+                    (Models.TileSize.Wide, TileStyle.Unit * 2 + TileStyle.Gap, TileStyle.Unit),
+                    (Models.TileSize.Large, TileStyle.Unit * 2 + TileStyle.Gap, TileStyle.Unit * 2 + TileStyle.Gap)
+                };
+                foreach (var (sz, w, h) in sizes)
+                {
+                    var sample = new Models.LaunchItem
+                    {
+                        Name = "系统优化",
+                        Kind = Models.LaunchKind.Widget,
+                        WidgetKind = Models.WidgetKind.SystemOptimizer,
+                        OptimizerHomeAction = Models.SystemOptimizerAction.CleanMemory,
+                        Size = sz
+                    };
+                    var (tile, refs) = TileStyle.BuildSystemOptimizerTile(sample, w, h, accent, noColor: false);
+                    TileStyle.FillSystemOptimizerState(refs, sample);
+                    row.Children.Add(tile);
+                }
+                stack.Children.Add(row);
+                host.Children.Add(stack);
+                frame.Content = host;
+                preview.Activate();
+                return;
+            }
+
+            preview.AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(0, 0, 740, 820));
+            frame.Navigate(typeof(MainPage));
+            preview.Activate();
+            if (frame.Content is MainPage mp)
+            {
+                mp.Loaded += (_, _) =>
+                {
+                    mp.DispatcherQueue.TryEnqueue(async () =>
+                    {
+                        await Task.Delay(180);
+                        mp.OpenSystemOptimizerPanel(null, SystemOptimizerService.TweakCategory.Privacy);
+                    });
+                };
+            }
+            return;
+        }
+
         // 仅显示指定设置页（--settings-page-preview <name> [width height]）：用于批量截图核对所有设置页版式。
         var settingsPagePreviewIndex = Array.IndexOf(argv, "--settings-page-preview");
         if (settingsPagePreviewIndex >= 0 && settingsPagePreviewIndex + 1 < argv.Length)
@@ -529,6 +793,14 @@ public partial class App : Application
     {
         var frame = new Frame();
         var settings = SettingsService.Current;
+        var argv = Environment.GetCommandLineArgs();
+        var themeIdx = Array.IndexOf(argv, "--preview-theme");
+        if (themeIdx >= 0 && themeIdx + 1 < argv.Length
+            && Enum.TryParse<Models.TileTheme>(argv[themeIdx + 1], ignoreCase: true, out var overrideTheme))
+        {
+            settings.TileTheme = overrideTheme;
+            settings.BackgroundColor = LauncherAppearance.ThemeBackground(overrideTheme);
+        }
         AlwaysActiveAcrylicBackdrop? acrylic = null;
         var glass = LauncherPageTheme.ApplyWindowGlass(window, settings, ref acrylic);
         LauncherPageTheme.Apply(frame, settings, glass);

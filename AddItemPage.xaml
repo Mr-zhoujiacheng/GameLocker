@@ -1826,7 +1826,7 @@
                                                                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                         </Border>
                                                         <TextBlock Grid.Row="1" Grid.Column="1" VerticalAlignment="Center" FontSize="12.5" Foreground="{StaticResource LauncherPageMutedInk}"
-                                                                   TextWrapping="Wrap" Text="按 Y（或长按磁贴）呼出「系统优化面板」，使用方向键与 LT/RT 直接开关 26 项 Windows、休眠睡眠与隐私禁用更新优化。"/>
+                                                                   TextWrapping="Wrap" Text="按 Y（或长按磁贴）呼出「系统优化面板」，使用方向键与 LT/RT 直接开关 21 项 Windows 优化及掌机睡眠/休眠强接管策略。"/>
                                                     </Grid>
                                                 </StackPanel>
                                             </Border>

@@ -11,21 +11,46 @@ namespace GameLocker;
 
 public sealed partial class MainPage
 {
+    private enum SysOptFocusZone
+    {
+        ModeBar,
+        DelaySlider,
+        SwitchGrid
+    }
+
+    private sealed record SysOptRowEntry(
+        Border Card,
+        SystemOptimizerService.TweakDef Def,
+        ToggleSwitch Toggle,
+        TextBlock StateText,
+        int VisualRow,
+        int VisualCol);
+
     private readonly Dictionary<TileStyle.SystemOptimizerTileRefs, LaunchItem> _sysOptRefs = [];
 
     private bool _sysOptOpen;
     private bool _sysOptBusy;
     private bool _sysOptSuppressToggle;
+    private bool _sysOptSuppressSlider;
     private Storyboard? _sysOptIn;
     private SystemOptimizerService.TweakCategory _sysOptCategory = SystemOptimizerService.TweakCategory.Gaming;
+    private SysOptFocusZone _sysOptFocusZone = SysOptFocusZone.SwitchGrid;
+    private int _sysOptModeFocusIndex;
     private int _sysOptFocusIndex;
     private int _sysOptColumns = 2;
     private string? _sysOptTransientBadge;
     private long _sysOptTransientUntil;
+    private CancellationTokenSource? _sysOptDelayDebounceCts;
     private readonly Dictionary<string, bool> _sysOptStates = new(StringComparer.OrdinalIgnoreCase);
 
-    private readonly List<(Border Card, SystemOptimizerService.TweakDef Def, ToggleSwitch Toggle, TextBlock StateText)> _sysOptRows = [];
+    private readonly List<SysOptRowEntry> _sysOptRows = [];
     private readonly List<(SystemOptimizerService.TweakCategory Category, Border Tab, TextBlock Label, Border Indicator)> _sysOptCategoryTabs = [];
+    private readonly List<(HandheldSleepMode Mode, Border Pill, TextBlock Label)> _sysOptModePills = [];
+
+    private Border? _sysOptDelayCard;
+    private Slider? _sysOptDelaySlider;
+    private TextBlock? _sysOptDelayValueText;
+    private TextBlock? _sysOptSleepSummaryText;
 
     private static readonly SystemOptimizerService.TweakCategory[] SysOptCategories =
     [
@@ -34,6 +59,14 @@ public sealed partial class MainPage
         SystemOptimizerService.TweakCategory.Memory,
         SystemOptimizerService.TweakCategory.Visual,
         SystemOptimizerService.TweakCategory.Privacy
+    ];
+
+    private static readonly HandheldSleepMode[] SysOptSleepModes =
+    [
+        HandheldSleepMode.Off,
+        HandheldSleepMode.Sleep,
+        HandheldSleepMode.Hibernate,
+        HandheldSleepMode.SleepThenHibernate
     ];
 
     private void InitSystemOptimizerUi()
@@ -75,7 +108,7 @@ public sealed partial class MainPage
             var tab = new Border
             {
                 Height = 30,
-                Padding = new Thickness(12, 0, 12, 0),
+                Padding = new Thickness(11, 0, 11, 0),
                 CornerRadius = new CornerRadius(7),
                 Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
                 Child = stack
@@ -146,7 +179,7 @@ public sealed partial class MainPage
         if (_sysOptOpen) return;
         _sysOptOpen = true;
         _sysOptCategory = initialCategory;
-        _sysOptFocusIndex = 0;
+        ResetCategoryFocus();
 
         SysOptHeaderIconHost.Child = WidgetIcons.Create(WidgetKind.SystemOptimizer, 21, LauncherPageTheme.Accent);
 
@@ -249,6 +282,21 @@ public sealed partial class MainPage
         SysOptStatusText.Text = detail;
     }
 
+    private void ResetCategoryFocus()
+    {
+        if (_sysOptCategory == SystemOptimizerService.TweakCategory.Sleep)
+        {
+            _sysOptFocusZone = SysOptFocusZone.ModeBar;
+            _sysOptModeFocusIndex = Math.Max(0, Array.IndexOf(SysOptSleepModes, SettingsService.Current.HandheldSleepMode));
+            _sysOptFocusIndex = 0;
+        }
+        else
+        {
+            _sysOptFocusZone = SysOptFocusZone.SwitchGrid;
+            _sysOptFocusIndex = 0;
+        }
+    }
+
     private void StepSystemOptimizerCategory(int delta)
     {
         var idx = Array.IndexOf(SysOptCategories, _sysOptCategory);
@@ -260,7 +308,7 @@ public sealed partial class MainPage
     {
         if (_sysOptCategory == category) return;
         _sysOptCategory = category;
-        _sysOptFocusIndex = 0;
+        ResetCategoryFocus();
         UpdateSystemOptimizerCategoryPills();
         RebuildSystemOptimizerSwitchGrid();
         SysOptSwitchScroll.ChangeView(null, 0, null, true);
@@ -279,167 +327,547 @@ public sealed partial class MainPage
         }
     }
 
-    private static string TweakGlyph(SystemOptimizerService.TweakCategory category) => category switch
+    private static string TweakGlyph(SystemOptimizerService.TweakDef def)
     {
-        SystemOptimizerService.TweakCategory.Gaming => "\uE7FC",
-        SystemOptimizerService.TweakCategory.Sleep => "\uE708",
-        SystemOptimizerService.TweakCategory.Memory => "\uE950",
-        SystemOptimizerService.TweakCategory.Visual => "\uE7F4",
-        SystemOptimizerService.TweakCategory.Privacy => "\uE72E",
-        _ => "\uE9D9"
-    };
+        if (def.Category == SystemOptimizerService.TweakCategory.Sleep)
+            return def.Scope == SystemOptimizerService.SleepScope.Hibernate ? "\uE769" : "\uE708";
+        return def.Category switch
+        {
+            SystemOptimizerService.TweakCategory.Gaming => "\uE7FC",
+            SystemOptimizerService.TweakCategory.Memory => "\uE950",
+            SystemOptimizerService.TweakCategory.Visual => "\uE7F4",
+            SystemOptimizerService.TweakCategory.Privacy => "\uE72E",
+            _ => "\uE9D9"
+        };
+    }
 
-    private void RebuildSystemOptimizerSwitchGrid()
+    private bool HasDelaySlider =>
+        _sysOptCategory == SystemOptimizerService.TweakCategory.Sleep
+        && SettingsService.Current.HandheldSleepMode == HandheldSleepMode.SleepThenHibernate
+        && _sysOptDelayCard is not null;
+
+    private void RebuildSystemOptimizerSwitchGrid(bool preserveStatus = false)
     {
         _sysOptRows.Clear();
-        SysOptSwitchGrid.Children.Clear();
-        SysOptSwitchGrid.ColumnDefinitions.Clear();
-        SysOptSwitchGrid.RowDefinitions.Clear();
+        _sysOptModePills.Clear();
+        _sysOptDelayCard = null;
+        _sysOptDelaySlider = null;
+        _sysOptDelayValueText = null;
+        _sysOptSleepSummaryText = null;
+        SysOptSwitchSections.Children.Clear();
 
-        for (var c = 0; c < _sysOptColumns; c++)
-            SysOptSwitchGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var theme = SettingsService.Current.TileTheme;
+        var cardRadius = GameThemeVisuals.PanelCornerRadius(theme, 14);
+        var badgeRadius = GameThemeVisuals.PanelCornerRadius(theme, 7);
+        var tagRadius = GameThemeVisuals.PanelCornerRadius(theme, 5);
 
         _sysOptSuppressToggle = true;
+        _sysOptSuppressSlider = true;
         try
         {
-            var tweaks = _sysOptCategory == SystemOptimizerService.TweakCategory.All
-                ? SystemOptimizerService.AllTweaks
-                : SystemOptimizerService.AllTweaks.Where(t => t.Category == _sysOptCategory).ToArray();
-
-            var rowCount = (tweaks.Length + _sysOptColumns - 1) / _sysOptColumns;
-            for (var r = 0; r < rowCount; r++)
-                SysOptSwitchGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-            var theme = SettingsService.Current.TileTheme;
-            var cardRadius = GameThemeVisuals.PanelCornerRadius(theme, 14);
-            var badgeRadius = GameThemeVisuals.PanelCornerRadius(theme, 7);
-            var tagRadius = GameThemeVisuals.PanelCornerRadius(theme, 5);
-
-            for (var i = 0; i < tweaks.Length; i++)
+            if (_sysOptCategory == SystemOptimizerService.TweakCategory.Sleep)
             {
-                var def = tweaks[i];
-                var cardIndex = i;
-                var isOn = _sysOptStates.TryGetValue(def.Id, out var state) && state;
+                BuildSleepPolicyCard(cardRadius, badgeRadius, tagRadius);
+                SysOptSleepPolicyHost.Visibility = Visibility.Visible;
 
-                // 顶部行：分类小图标徽章 + 右侧胶囊开关
-                var iconBadge = new Border
+                var activeMode = SettingsService.Current.HandheldSleepMode;
+                var allSleepTweaks = SystemOptimizerService.AllTweaks
+                    .Where(t => t.Category == SystemOptimizerService.TweakCategory.Sleep)
+                    .ToArray();
+
+                var visualRowOffset = 0;
+                switch (activeMode)
                 {
-                    Width = 26,
-                    Height = 26,
-                    CornerRadius = new CornerRadius(badgeRadius),
-                    Background = LauncherPageTheme.AccentTint,
-                    BorderBrush = LauncherPageTheme.AccentBorder,
-                    BorderThickness = new Thickness(1),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Child = new FontIcon
+                    case HandheldSleepMode.Off:
+                        SysOptSwitchSections.Children.Add(BuildSleepOffPlaceholder(cardRadius));
+                        break;
+
+                    case HandheldSleepMode.Sleep:
                     {
-                        Glyph = TweakGlyph(def.Category),
-                        FontSize = 12.5,
-                        Foreground = LauncherPageTheme.Accent,
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                        VerticalAlignment = VerticalAlignment.Center
+                        var sleepItems = allSleepTweaks
+                            .Where(t => t.Scope.HasFlag(SystemOptimizerService.SleepScope.Sleep))
+                            .ToArray();
+                        AddSwitchSection("睡眠优化", "\uE708", sleepItems, ref visualRowOffset, cardRadius, badgeRadius, tagRadius);
+                        break;
                     }
-                };
 
-                var toggle = new ToggleSwitch
-                {
-                    Style = (Style)Resources["SysOptToggleStyle"],
-                    IsOn = isOn,
-                    OnContent = "",
-                    OffContent = "",
-                    MinWidth = 44,
-                    Margin = new Thickness(0),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    HorizontalAlignment = HorizontalAlignment.Right,
-                    IsTabStop = false
-                };
+                    case HandheldSleepMode.Hibernate:
+                    {
+                        var hiberItems = allSleepTweaks
+                            .Where(t => t.Scope.HasFlag(SystemOptimizerService.SleepScope.Hibernate))
+                            .ToArray();
+                        AddSwitchSection("休眠优化", "\uE769", hiberItems, ref visualRowOffset, cardRadius, badgeRadius, tagRadius);
+                        break;
+                    }
 
-                var stateText = new TextBlock
-                {
-                    Text = FormatTweakStateLine(def, isOn),
-                    FontSize = 11,
-                    Foreground = isOn ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk,
-                    TextTrimming = TextTrimming.CharacterEllipsis
-                };
+                    case HandheldSleepMode.SleepThenHibernate:
+                    {
+                        var sleepItems = allSleepTweaks
+                            .Where(t => t.Scope.HasFlag(SystemOptimizerService.SleepScope.Sleep))
+                            .ToArray();
+                        // 唤醒免密码已在睡眠优化中展示，休眠优化区仅展示休眠专属项避免重复
+                        var hiberItems = allSleepTweaks
+                            .Where(t => t.Scope == SystemOptimizerService.SleepScope.Hibernate)
+                            .ToArray();
+                        AddSwitchSection("睡眠优化", "\uE708", sleepItems, ref visualRowOffset, cardRadius, badgeRadius, tagRadius);
+                        AddSwitchSection("休眠优化", "\uE769", hiberItems, ref visualRowOffset, cardRadius, badgeRadius, tagRadius);
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                SysOptSleepPolicyHost.Visibility = Visibility.Collapsed;
+                SysOptSleepPolicyHost.Child = null;
 
-                toggle.Toggled += (_, _) =>
-                {
-                    if (_sysOptSuppressToggle) return;
-                    _ = ApplySystemOptimizerSwitchAsync(def, toggle, stateText, toggle.IsOn);
-                };
-
-                var topBar = new Grid { ColumnSpacing = 8 };
-                topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                Grid.SetColumn(iconBadge, 0);
-                topBar.Children.Add(iconBadge);
-
-                var tags = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-                if (def.RecommendedForGaming)
-                    tags.Children.Add(CreateSysOptTag("推荐", LauncherPageTheme.AccentTint, LauncherPageTheme.Accent, tagRadius));
-                if (def.RequiresAdmin)
-                    tags.Children.Add(CreateSysOptTag("管理员", LauncherPageTheme.Surface, LauncherPageTheme.MutedInk, tagRadius));
-                if (def.NeedsReboot)
-                    tags.Children.Add(CreateSysOptTag("重启", LauncherPageTheme.Surface, LauncherPageTheme.Warning, tagRadius));
-                Grid.SetColumn(tags, 1);
-                topBar.Children.Add(tags);
-
-                Grid.SetColumn(toggle, 2);
-                topBar.Children.Add(toggle);
-
-                var title = new TextBlock
-                {
-                    Text = def.Title,
-                    FontSize = 13.5,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = LauncherPageTheme.Ink,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    MaxLines = 1
-                };
-
-                var body = new StackPanel { Spacing = 7 };
-                body.Children.Add(topBar);
-                body.Children.Add(title);
-                body.Children.Add(stateText);
-
-                var card = new Border
-                {
-                    CornerRadius = new CornerRadius(cardRadius),
-                    Padding = new Thickness(12, 11, 12, 11),
-                    MinHeight = 92,
-                    BorderThickness = new Thickness(1.6),
-                    Background = LauncherPageTheme.Surface,
-                    BorderBrush = LauncherPageTheme.Border,
-                    Child = body
-                };
-                card.PointerEntered += (_, _) =>
-                {
-                    _sysOptFocusIndex = cardIndex;
-                    UpdateSystemOptimizerFocusVisual(bringIntoView: false);
-                };
-                card.Tapped += (_, e) =>
-                {
-                    if (e.OriginalSource is DependencyObject src && IsDescendantOf(src, toggle)) return;
-                    e.Handled = true;
-                    _sysOptFocusIndex = cardIndex;
-                    UpdateSystemOptimizerFocusVisual(bringIntoView: false);
-                    toggle.IsOn = !toggle.IsOn;
-                };
-
-                Grid.SetRow(card, i / _sysOptColumns);
-                Grid.SetColumn(card, i % _sysOptColumns);
-                SysOptSwitchGrid.Children.Add(card);
-                _sysOptRows.Add((card, def, toggle, stateText));
+                var tweaks = _sysOptCategory == SystemOptimizerService.TweakCategory.All
+                    ? SystemOptimizerService.AllTweaks
+                    : SystemOptimizerService.AllTweaks.Where(t => t.Category == _sysOptCategory).ToArray();
+                var visualRowOffset = 0;
+                AddSwitchSection(null, null, tweaks, ref visualRowOffset, cardRadius, badgeRadius, tagRadius);
             }
         }
         finally
         {
             _sysOptSuppressToggle = false;
+            _sysOptSuppressSlider = false;
         }
 
+        if (_sysOptCategory != SystemOptimizerService.TweakCategory.Sleep)
+            _sysOptFocusZone = SysOptFocusZone.SwitchGrid;
+        else if (_sysOptFocusZone == SysOptFocusZone.DelaySlider && !HasDelaySlider)
+            _sysOptFocusZone = SysOptFocusZone.ModeBar;
+        else if (_sysOptFocusZone == SysOptFocusZone.SwitchGrid && _sysOptRows.Count == 0)
+            _sysOptFocusZone = SysOptFocusZone.ModeBar;
+
+        _sysOptModeFocusIndex = Math.Clamp(_sysOptModeFocusIndex, 0, SysOptSleepModes.Length - 1);
         _sysOptFocusIndex = Math.Clamp(_sysOptFocusIndex, 0, Math.Max(0, _sysOptRows.Count - 1));
-        UpdateSystemOptimizerFocusVisual(bringIntoView: false);
+        UpdateSystemOptimizerFocusVisual(bringIntoView: false, updateStatus: !preserveStatus);
+    }
+
+    private void BuildSleepPolicyCard(double cardRadius, double badgeRadius, double tagRadius)
+    {
+        var activeMode = SettingsService.Current.HandheldSleepMode;
+        var delayMinutes = SystemOptimizerService.ClampHibernateDelay(SettingsService.Current.SleepToHibernateMinutes);
+        var isActive = activeMode != HandheldSleepMode.Off;
+
+        SysOptSleepPolicyHost.CornerRadius = new CornerRadius(cardRadius);
+        SysOptSleepPolicyHost.Padding = new Thickness(13, 11, 13, 11);
+        SysOptSleepPolicyHost.Background = LauncherPageTheme.Surface;
+        SysOptSleepPolicyHost.BorderBrush = isActive ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border;
+        SysOptSleepPolicyHost.BorderThickness = new Thickness(1.2);
+
+        var header = new Grid { ColumnSpacing = 8 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var iconBadge = new Border
+        {
+            Width = 26,
+            Height = 26,
+            CornerRadius = new CornerRadius(badgeRadius),
+            Background = LauncherPageTheme.AccentTint,
+            BorderBrush = LauncherPageTheme.AccentBorder,
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new FontIcon
+            {
+                Glyph = activeMode == HandheldSleepMode.Hibernate ? "\uE769" : "\uE708",
+                FontSize = 12.5,
+                Foreground = LauncherPageTheme.Accent,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+        Grid.SetColumn(iconBadge, 0);
+        header.Children.Add(iconBadge);
+
+        var titleText = new TextBlock
+        {
+            Text = "掌机睡眠 / 休眠策略",
+            FontSize = 13.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Ink,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(titleText, 1);
+        header.Children.Add(titleText);
+
+        var statusBadge = CreateSysOptTag(
+            isActive ? "强制覆盖系统设置" : "未接管",
+            isActive ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface,
+            isActive ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk,
+            tagRadius);
+        statusBadge.BorderBrush = isActive ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border;
+        statusBadge.BorderThickness = new Thickness(1);
+        statusBadge.Padding = new Thickness(7, 2, 7, 2);
+        Grid.SetColumn(statusBadge, 2);
+        header.Children.Add(statusBadge);
+
+        // 四档模式选择条：关闭 | 睡眠 | 休眠 | 睡眠后休眠
+        var modeGrid = new Grid { ColumnSpacing = 6 };
+        for (var i = 0; i < SysOptSleepModes.Length; i++)
+            modeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        for (var i = 0; i < SysOptSleepModes.Length; i++)
+        {
+            var mode = SysOptSleepModes[i];
+            var modeIdx = i;
+            var label = new TextBlock
+            {
+                Text = SystemOptimizerService.SleepModeLabel(mode),
+                FontSize = 12.5,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            var pill = new Border
+            {
+                Height = 32,
+                Padding = new Thickness(6, 0, 6, 0),
+                CornerRadius = new CornerRadius(Math.Max(6, badgeRadius + 1)),
+                BorderThickness = new Thickness(1.4),
+                Child = label
+            };
+            pill.PointerEntered += (_, _) =>
+            {
+                _sysOptFocusZone = SysOptFocusZone.ModeBar;
+                _sysOptModeFocusIndex = modeIdx;
+                UpdateSystemOptimizerFocusVisual(bringIntoView: false);
+            };
+            pill.Tapped += (_, e) =>
+            {
+                e.Handled = true;
+                _sysOptFocusZone = SysOptFocusZone.ModeBar;
+                _sysOptModeFocusIndex = modeIdx;
+                UpdateSystemOptimizerFocusVisual(bringIntoView: false);
+                _ = ApplySleepModeAsync(mode);
+            };
+
+            Grid.SetColumn(pill, i);
+            modeGrid.Children.Add(pill);
+            _sysOptModePills.Add((mode, pill, label));
+        }
+
+        _sysOptSleepSummaryText = new TextBlock
+        {
+            Text = SystemOptimizerService.SleepModeSummary(activeMode, delayMinutes),
+            FontSize = 11.5,
+            Foreground = LauncherPageTheme.MutedInk,
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 2
+        };
+
+        var root = new StackPanel { Spacing = 9 };
+        root.Children.Add(header);
+        root.Children.Add(modeGrid);
+        root.Children.Add(_sysOptSleepSummaryText);
+
+        // 仅选择「睡眠后休眠」时显示多久后休眠滑块
+        if (activeMode == HandheldSleepMode.SleepThenHibernate)
+        {
+            var delayHeader = new Grid { ColumnSpacing = 8 };
+            delayHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            delayHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var delayLabel = new TextBlock
+            {
+                Text = "睡眠多久后自动休眠",
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = LauncherPageTheme.Ink,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(delayLabel, 0);
+            delayHeader.Children.Add(delayLabel);
+
+            _sysOptDelayValueText = new TextBlock
+            {
+                Text = SystemOptimizerService.FormatHibernateDelay(delayMinutes),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = LauncherPageTheme.Accent,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var delayBadge = new Border
+            {
+                CornerRadius = new CornerRadius(tagRadius),
+                Padding = new Thickness(7, 2, 7, 2),
+                Background = LauncherPageTheme.AccentTint,
+                BorderBrush = LauncherPageTheme.AccentBorder,
+                BorderThickness = new Thickness(1),
+                Child = _sysOptDelayValueText
+            };
+            Grid.SetColumn(delayBadge, 1);
+            delayHeader.Children.Add(delayBadge);
+
+            _sysOptDelaySlider = new Slider
+            {
+                Minimum = 5,
+                Maximum = 180,
+                StepFrequency = 5,
+                SmallChange = 5,
+                LargeChange = 15,
+                Value = delayMinutes,
+                IsThumbToolTipEnabled = false,
+                IsTabStop = false,
+                Margin = new Thickness(0, -2, 0, -4)
+            };
+            _sysOptDelaySlider.ValueChanged += (_, e) =>
+            {
+                if (_sysOptSuppressSlider) return;
+                var minutes = SystemOptimizerService.ClampHibernateDelay((int)Math.Round(e.NewValue));
+                OnSleepDelayChanged(minutes, applyImmediately: false);
+            };
+
+            var scaleRow = new Grid();
+            scaleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            scaleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var minText = new TextBlock { Text = "5 分钟", FontSize = 10.5, Foreground = LauncherPageTheme.MutedInk };
+            var maxText = new TextBlock { Text = "3 小时", FontSize = 10.5, Foreground = LauncherPageTheme.MutedInk };
+            Grid.SetColumn(minText, 0);
+            Grid.SetColumn(maxText, 1);
+            scaleRow.Children.Add(minText);
+            scaleRow.Children.Add(maxText);
+
+            var delayStack = new StackPanel { Spacing = 4 };
+            delayStack.Children.Add(delayHeader);
+            delayStack.Children.Add(_sysOptDelaySlider);
+            delayStack.Children.Add(scaleRow);
+
+            _sysOptDelayCard = new Border
+            {
+                CornerRadius = new CornerRadius(Math.Max(8, cardRadius - 4)),
+                Padding = new Thickness(10, 8, 10, 8),
+                BorderThickness = new Thickness(1.2),
+                Background = LauncherPageTheme.Surface,
+                BorderBrush = LauncherPageTheme.Border,
+                Child = delayStack
+            };
+            _sysOptDelayCard.PointerEntered += (_, _) =>
+            {
+                _sysOptFocusZone = SysOptFocusZone.DelaySlider;
+                UpdateSystemOptimizerFocusVisual(bringIntoView: false);
+            };
+            root.Children.Add(_sysOptDelayCard);
+        }
+
+        SysOptSleepPolicyHost.Child = root;
+    }
+
+    private Border BuildSleepOffPlaceholder(double cardRadius)
+    {
+        var stack = new StackPanel
+        {
+            Spacing = 6,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        stack.Children.Add(new FontIcon
+        {
+            Glyph = "\uE708",
+            FontSize = 22,
+            Foreground = LauncherPageTheme.MutedInk,
+            HorizontalAlignment = HorizontalAlignment.Center
+        });
+        stack.Children.Add(new TextBlock
+        {
+            Text = "未启用掌机睡眠/休眠强接管",
+            FontSize = 13.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Ink,
+            HorizontalAlignment = HorizontalAlignment.Center
+        });
+        stack.Children.Add(new TextBlock
+        {
+            Text = "在上方选择「睡眠」「休眠」或「睡眠后休眠」后，将强制覆盖系统电源设置，并在下方展开对应的优化开关。",
+            FontSize = 11.5,
+            Foreground = LauncherPageTheme.MutedInk,
+            TextAlignment = TextAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = 420
+        });
+        return new Border
+        {
+            CornerRadius = new CornerRadius(cardRadius),
+            Padding = new Thickness(18, 22, 18, 22),
+            Background = LauncherPageTheme.Surface,
+            BorderBrush = LauncherPageTheme.Border,
+            BorderThickness = new Thickness(1),
+            Child = stack
+        };
+    }
+
+    private void AddSwitchSection(
+        string? sectionTitle,
+        string? sectionGlyph,
+        SystemOptimizerService.TweakDef[] tweaks,
+        ref int visualRowOffset,
+        double cardRadius,
+        double badgeRadius,
+        double tagRadius)
+    {
+        if (tweaks.Length == 0) return;
+
+        var sectionStack = new StackPanel { Spacing = 7 };
+        if (!string.IsNullOrWhiteSpace(sectionTitle))
+        {
+            var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(2, 2, 0, 0) };
+            if (!string.IsNullOrEmpty(sectionGlyph))
+            {
+                header.Children.Add(new FontIcon
+                {
+                    Glyph = sectionGlyph,
+                    FontSize = 12,
+                    Foreground = LauncherPageTheme.Accent,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+            header.Children.Add(new TextBlock
+            {
+                Text = sectionTitle,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = LauncherPageTheme.MutedInk,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            sectionStack.Children.Add(header);
+        }
+
+        var grid = new Grid { ColumnSpacing = 9, RowSpacing = 9 };
+        for (var c = 0; c < _sysOptColumns; c++)
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var rowCount = (tweaks.Length + _sysOptColumns - 1) / _sysOptColumns;
+        for (var r = 0; r < rowCount; r++)
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        for (var i = 0; i < tweaks.Length; i++)
+        {
+            var def = tweaks[i];
+            var cardIndex = _sysOptRows.Count;
+            var localRow = i / _sysOptColumns;
+            var localCol = i % _sysOptColumns;
+            var visualRow = visualRowOffset + localRow;
+            var isOn = _sysOptStates.TryGetValue(def.Id, out var state) && state;
+
+            var iconBadge = new Border
+            {
+                Width = 26,
+                Height = 26,
+                CornerRadius = new CornerRadius(badgeRadius),
+                Background = LauncherPageTheme.AccentTint,
+                BorderBrush = LauncherPageTheme.AccentBorder,
+                BorderThickness = new Thickness(1),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new FontIcon
+                {
+                    Glyph = TweakGlyph(def),
+                    FontSize = 12.5,
+                    Foreground = LauncherPageTheme.Accent,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+
+            var toggle = new ToggleSwitch
+            {
+                Style = (Style)Resources["SysOptToggleStyle"],
+                IsOn = isOn,
+                OnContent = "",
+                OffContent = "",
+                MinWidth = 44,
+                Margin = new Thickness(0),
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                IsTabStop = false
+            };
+
+            var stateText = new TextBlock
+            {
+                Text = FormatTweakStateLine(def, isOn),
+                FontSize = 11,
+                Foreground = isOn ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+
+            toggle.Toggled += (_, _) =>
+            {
+                if (_sysOptSuppressToggle) return;
+                _ = ApplySystemOptimizerSwitchAsync(def, toggle, stateText, toggle.IsOn);
+            };
+
+            var topBar = new Grid { ColumnSpacing = 8 };
+            topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(iconBadge, 0);
+            topBar.Children.Add(iconBadge);
+
+            var tags = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            if (def.RecommendedForGaming)
+                tags.Children.Add(CreateSysOptTag("推荐", LauncherPageTheme.AccentTint, LauncherPageTheme.Accent, tagRadius));
+            if (def.RequiresAdmin)
+                tags.Children.Add(CreateSysOptTag("管理员", LauncherPageTheme.Surface, LauncherPageTheme.MutedInk, tagRadius));
+            if (def.NeedsReboot)
+                tags.Children.Add(CreateSysOptTag("重启", LauncherPageTheme.Surface, LauncherPageTheme.Warning, tagRadius));
+            Grid.SetColumn(tags, 1);
+            topBar.Children.Add(tags);
+
+            Grid.SetColumn(toggle, 2);
+            topBar.Children.Add(toggle);
+
+            var title = new TextBlock
+            {
+                Text = def.Title,
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = LauncherPageTheme.Ink,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxLines = 1
+            };
+
+            var body = new StackPanel { Spacing = 7 };
+            body.Children.Add(topBar);
+            body.Children.Add(title);
+            body.Children.Add(stateText);
+
+            var card = new Border
+            {
+                CornerRadius = new CornerRadius(cardRadius),
+                Padding = new Thickness(12, 11, 12, 11),
+                MinHeight = 92,
+                BorderThickness = new Thickness(1.6),
+                Background = LauncherPageTheme.Surface,
+                BorderBrush = LauncherPageTheme.Border,
+                Child = body
+            };
+            card.PointerEntered += (_, _) =>
+            {
+                _sysOptFocusZone = SysOptFocusZone.SwitchGrid;
+                _sysOptFocusIndex = cardIndex;
+                UpdateSystemOptimizerFocusVisual(bringIntoView: false);
+            };
+            card.Tapped += (_, e) =>
+            {
+                if (e.OriginalSource is DependencyObject src && IsDescendantOf(src, toggle)) return;
+                e.Handled = true;
+                _sysOptFocusZone = SysOptFocusZone.SwitchGrid;
+                _sysOptFocusIndex = cardIndex;
+                UpdateSystemOptimizerFocusVisual(bringIntoView: false);
+                toggle.IsOn = !toggle.IsOn;
+            };
+
+            Grid.SetRow(card, localRow);
+            Grid.SetColumn(card, localCol);
+            grid.Children.Add(card);
+            _sysOptRows.Add(new SysOptRowEntry(card, def, toggle, stateText, visualRow, localCol));
+        }
+
+        visualRowOffset += rowCount;
+        sectionStack.Children.Add(grid);
+        SysOptSwitchSections.Children.Add(sectionStack);
     }
 
     private static string FormatTweakStateLine(SystemOptimizerService.TweakDef def, bool isOn)
@@ -470,22 +898,166 @@ public sealed partial class MainPage
         }
     };
 
-    private void UpdateSystemOptimizerFocusVisual(bool bringIntoView)
+    private void UpdateSystemOptimizerFocusVisual(bool bringIntoView, bool updateStatus = true)
     {
+        var activeMode = SettingsService.Current.HandheldSleepMode;
+        var delayMinutes = SystemOptimizerService.ClampHibernateDelay(SettingsService.Current.SleepToHibernateMinutes);
+
+        // 1. 睡眠/休眠四档策略按钮视觉
+        for (var i = 0; i < _sysOptModePills.Count; i++)
+        {
+            var (mode, pill, label) = _sysOptModePills[i];
+            var selected = mode == activeMode;
+            var focused = _sysOptCategory == SystemOptimizerService.TweakCategory.Sleep
+                && _sysOptFocusZone == SysOptFocusZone.ModeBar
+                && i == _sysOptModeFocusIndex;
+
+            pill.Background = selected
+                ? LauncherPageTheme.AccentTint
+                : focused ? LauncherPageTheme.AccentTint : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            pill.BorderBrush = focused
+                ? LauncherPageTheme.Accent
+                : selected ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border;
+            pill.BorderThickness = new Thickness(focused ? 2.0 : selected ? 1.5 : 1.0);
+            label.Foreground = (selected || focused) ? LauncherPageTheme.Ink : LauncherPageTheme.MutedInk;
+            label.FontWeight = (selected || focused) ? FontWeights.SemiBold : FontWeights.Normal;
+            if (focused && bringIntoView)
+                SysOptSleepPolicyHost.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true });
+        }
+
+        // 2. 睡眠后休眠滑块区视觉
+        if (_sysOptDelayCard is not null)
+        {
+            var focused = _sysOptCategory == SystemOptimizerService.TweakCategory.Sleep
+                && _sysOptFocusZone == SysOptFocusZone.DelaySlider;
+            _sysOptDelayCard.BorderBrush = focused ? LauncherPageTheme.Accent : LauncherPageTheme.Border;
+            _sysOptDelayCard.BorderThickness = new Thickness(focused ? 2.0 : 1.2);
+            _sysOptDelayCard.Background = focused ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface;
+            if (focused && bringIntoView)
+                _sysOptDelayCard.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true });
+        }
+
+        // 3. 优化开关卡片视觉
         for (var i = 0; i < _sysOptRows.Count; i++)
         {
-            var focused = i == _sysOptFocusIndex;
-            var (card, _, _, _) = _sysOptRows[i];
+            var focused = _sysOptFocusZone == SysOptFocusZone.SwitchGrid && i == _sysOptFocusIndex;
+            var card = _sysOptRows[i].Card;
             card.BorderBrush = focused ? LauncherPageTheme.Accent : LauncherPageTheme.Border;
             card.BorderThickness = new Thickness(focused ? 2.0 : 1.2);
             card.Background = focused ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface;
             if (focused && bringIntoView)
                 card.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true });
         }
-        if (_sysOptRows.Count > 0 && _sysOptFocusIndex >= 0 && _sysOptFocusIndex < _sysOptRows.Count)
+
+        if (!updateStatus) return;
+
+        if (_sysOptCategory == SystemOptimizerService.TweakCategory.Sleep && _sysOptFocusZone == SysOptFocusZone.ModeBar)
+        {
+            var highlighted = SysOptSleepModes[Math.Clamp(_sysOptModeFocusIndex, 0, SysOptSleepModes.Length - 1)];
+            var title = $"策略档位 · {SystemOptimizerService.SleepModeLabel(highlighted)}";
+            var detail = highlighted switch
+            {
+                HandheldSleepMode.Off => "关闭接管：不强制覆盖 Windows 电源设置，保持系统当前睡眠/休眠配置",
+                HandheldSleepMode.Sleep => "强制覆盖系统设置：短按电源键进入睡眠并关闭自动转休眠，下方仅展示睡眠优化项",
+                HandheldSleepMode.Hibernate => "强制覆盖系统设置：启用 S4 深度休眠且短按电源键直接休眠（装包零掉电），下方仅展示休眠优化项",
+                HandheldSleepMode.SleepThenHibernate => $"强制覆盖系统设置：短按电源键先睡眠，{SystemOptimizerService.FormatHibernateDelay(delayMinutes)}后自动转 S4 休眠，下方同时展示睡眠与休眠优化项",
+                _ => ""
+            };
+            SetSystemOptimizerStatus(title, detail, isWarning: false);
+        }
+        else if (_sysOptCategory == SystemOptimizerService.TweakCategory.Sleep && _sysOptFocusZone == SysOptFocusZone.DelaySlider)
+        {
+            SetSystemOptimizerStatus(
+                $"睡眠后自动休眠 · {SystemOptimizerService.FormatHibernateDelay(delayMinutes)}",
+                "左右方向键按 5 分钟步进调节超时时间，超时后系统自动从睡眠转入 S4 深度休眠彻底断电",
+                isWarning: false);
+        }
+        else if (_sysOptRows.Count > 0 && _sysOptFocusIndex >= 0 && _sysOptFocusIndex < _sysOptRows.Count)
         {
             var def = _sysOptRows[_sysOptFocusIndex].Def;
             SetSystemOptimizerStatus(def.Title, def.Description, isWarning: false);
+        }
+    }
+
+    private async Task ApplySleepModeAsync(HandheldSleepMode mode)
+    {
+        if (_sysOptBusy) return;
+        _sysOptBusy = true;
+        var delay = SystemOptimizerService.ClampHibernateDelay(SettingsService.Current.SleepToHibernateMinutes);
+        var label = SystemOptimizerService.SleepModeLabel(mode);
+        SetSystemOptimizerStatus($"切换至「{label}」", "正在强制覆盖 Windows 电源方案设置…", isWarning: false);
+        try
+        {
+            var res = await SystemOptimizerService.ApplyHandheldSleepPolicyAsync(mode, delay);
+            var latestStates = await Task.Run(SystemOptimizerService.ReadAllStates);
+            _sysOptStates.Clear();
+            foreach (var kv in latestStates) _sysOptStates[kv.Key] = kv.Value;
+            UpdateSysOptEnabledCounter();
+            if (_sysOptOpen && _sysOptCategory == SystemOptimizerService.TweakCategory.Sleep)
+            {
+                _sysOptFocusZone = SysOptFocusZone.ModeBar;
+                _sysOptModeFocusIndex = Math.Max(0, Array.IndexOf(SysOptSleepModes, SettingsService.Current.HandheldSleepMode));
+                RebuildSystemOptimizerSwitchGrid(preserveStatus: true);
+            }
+            SetSystemOptimizerStatus($"掌机策略 · {SystemOptimizerService.SleepModeLabel(SettingsService.Current.HandheldSleepMode)}",
+                res.Message, isWarning: !res.Ok);
+            if (SettingsService.Current.UiSoundEnabled)
+                UiSound.Play(res.Ok ? UiSoundKind.Select : UiSoundKind.Back);
+        }
+        catch (Exception ex)
+        {
+            SetSystemOptimizerStatus($"切换「{label}」失败", ex.Message, isWarning: true);
+            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Back);
+        }
+        finally
+        {
+            _sysOptBusy = false;
+        }
+    }
+
+    private void OnSleepDelayChanged(int minutes, bool applyImmediately)
+    {
+        SettingsService.Current.SleepToHibernateMinutes = minutes;
+        SettingsService.Save(SettingsService.Current);
+
+        if (_sysOptDelayValueText is not null)
+            _sysOptDelayValueText.Text = SystemOptimizerService.FormatHibernateDelay(minutes);
+        if (_sysOptSleepSummaryText is not null)
+            _sysOptSleepSummaryText.Text = SystemOptimizerService.SleepModeSummary(HandheldSleepMode.SleepThenHibernate, minutes);
+        if (_sysOptFocusZone == SysOptFocusZone.DelaySlider)
+        {
+            SetSystemOptimizerStatus(
+                $"睡眠后自动休眠 · {SystemOptimizerService.FormatHibernateDelay(minutes)}",
+                "正在同步到系统电源方案…",
+                isWarning: false);
+        }
+
+        _sysOptDelayDebounceCts?.Cancel();
+        _sysOptDelayDebounceCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _sysOptDelayDebounceCts = cts;
+        _ = ApplySleepDelayDebouncedAsync(minutes, applyImmediately ? 0 : 350, cts.Token);
+    }
+
+    private async Task ApplySleepDelayDebouncedAsync(int minutes, int delayMs, CancellationToken token)
+    {
+        try
+        {
+            if (delayMs > 0) await Task.Delay(delayMs, token);
+            if (token.IsCancellationRequested) return;
+            if (SettingsService.Current.HandheldSleepMode != HandheldSleepMode.SleepThenHibernate) return;
+
+            var res = await SystemOptimizerService.ApplyHandheldSleepPolicyAsync(HandheldSleepMode.SleepThenHibernate, minutes);
+            if (token.IsCancellationRequested || !_sysOptOpen) return;
+            SetSystemOptimizerStatus(
+                $"睡眠后自动休眠 · {SystemOptimizerService.FormatHibernateDelay(minutes)}",
+                res.Message,
+                isWarning: !res.Ok);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            DebugLog.Write($"[系统优化] 更新休眠超时失败：{ex.Message}");
         }
     }
 
@@ -503,10 +1075,18 @@ public sealed partial class MainPage
         try
         {
             var res = await SystemOptimizerService.SetTweakAsync(def.Id, targetOn);
+            var latestStates = await Task.Run(SystemOptimizerService.ReadAllStates);
+            _sysOptStates.Clear();
+            foreach (var kv in latestStates) _sysOptStates[kv.Key] = kv.Value;
             _sysOptStates[def.Id] = res.ActualState;
-            SetToggleQuiet(toggle, res.ActualState);
-            stateText.Text = FormatTweakStateLine(def, res.ActualState);
-            stateText.Foreground = res.ActualState ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
+
+            foreach (var row in _sysOptRows)
+            {
+                var rowOn = _sysOptStates.TryGetValue(row.Def.Id, out var s) && s;
+                SetToggleQuiet(row.Toggle, rowOn);
+                row.StateText.Text = FormatTweakStateLine(row.Def, rowOn);
+                row.StateText.Foreground = rowOn ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
+            }
             UpdateSysOptEnabledCounter();
             SetSystemOptimizerStatus(def.Title, res.Message, isWarning: !res.Ok);
             if (SettingsService.Current.UiSoundEnabled)
@@ -571,7 +1151,7 @@ public sealed partial class MainPage
             _sysOptStates.Clear();
             foreach (var kv in states) _sysOptStates[kv.Key] = kv.Value;
             UpdateSysOptEnabledCounter();
-            if (_sysOptOpen) RebuildSystemOptimizerSwitchGrid();
+            if (_sysOptOpen) RebuildSystemOptimizerSwitchGrid(preserveStatus: true);
             SetSystemOptimizerStatus("一键游戏优化", res.Message, isWarning: !res.Ok);
             if (SettingsService.Current.UiSoundEnabled)
                 UiSound.Play(res.Ok ? UiSoundKind.Select : UiSoundKind.Back);
@@ -580,6 +1160,18 @@ public sealed partial class MainPage
         {
             _sysOptBusy = false;
         }
+    }
+
+    private int FindRowIndex(int targetRow, int preferredCol)
+    {
+        var best = -1;
+        for (var i = 0; i < _sysOptRows.Count; i++)
+        {
+            if (_sysOptRows[i].VisualRow != targetRow) continue;
+            best = i;
+            if (_sysOptRows[i].VisualCol == preferredCol) return i;
+        }
+        return best;
     }
 
     private bool HandleSystemOptimizer(GamepadButtons b)
@@ -599,10 +1191,117 @@ public sealed partial class MainPage
             StepSystemOptimizerCategory(1);
             return true;
         }
+        if (b.HasFlag(GamepadButtons.X))
+        {
+            _ = RunSystemOptimizerCleanMemoryInPanelAsync();
+            return true;
+        }
+        if (b.HasFlag(GamepadButtons.Y))
+        {
+            _ = RunSystemOptimizerRecommendedAsync();
+            return true;
+        }
+
+        var isSleepTab = _sysOptCategory == SystemOptimizerService.TweakCategory.Sleep;
+
+        if (isSleepTab && _sysOptFocusZone == SysOptFocusZone.ModeBar)
+        {
+            if (b.HasFlag(GamepadButtons.DPadLeft))
+            {
+                _sysOptModeFocusIndex = (_sysOptModeFocusIndex - 1 + SysOptSleepModes.Length) % SysOptSleepModes.Length;
+                UpdateSystemOptimizerFocusVisual(bringIntoView: true);
+                if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Move);
+                return true;
+            }
+            if (b.HasFlag(GamepadButtons.DPadRight))
+            {
+                _sysOptModeFocusIndex = (_sysOptModeFocusIndex + 1) % SysOptSleepModes.Length;
+                UpdateSystemOptimizerFocusVisual(bringIntoView: true);
+                if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Move);
+                return true;
+            }
+            if (b.HasFlag(GamepadButtons.DPadDown))
+            {
+                if (HasDelaySlider)
+                {
+                    _sysOptFocusZone = SysOptFocusZone.DelaySlider;
+                    UpdateSystemOptimizerFocusVisual(bringIntoView: true);
+                    if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Move);
+                }
+                else if (_sysOptRows.Count > 0)
+                {
+                    _sysOptFocusZone = SysOptFocusZone.SwitchGrid;
+                    _sysOptFocusIndex = 0;
+                    UpdateSystemOptimizerFocusVisual(bringIntoView: true);
+                    if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Move);
+                }
+                return true;
+            }
+            if (b.HasFlag(GamepadButtons.DPadUp))
+            {
+                if (_sysOptRows.Count > 0)
+                {
+                    _sysOptFocusZone = SysOptFocusZone.SwitchGrid;
+                    _sysOptFocusIndex = _sysOptRows.Count - 1;
+                    UpdateSystemOptimizerFocusVisual(bringIntoView: true);
+                    if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Move);
+                }
+                return true;
+            }
+            if (b.HasFlag(GamepadButtons.A))
+            {
+                _ = ApplySleepModeAsync(SysOptSleepModes[Math.Clamp(_sysOptModeFocusIndex, 0, SysOptSleepModes.Length - 1)]);
+                return true;
+            }
+            return true;
+        }
+
+        if (isSleepTab && _sysOptFocusZone == SysOptFocusZone.DelaySlider && HasDelaySlider)
+        {
+            if (b.HasFlag(GamepadButtons.DPadLeft) || b.HasFlag(GamepadButtons.DPadRight))
+            {
+                var delta = b.HasFlag(GamepadButtons.DPadRight) ? 5 : -5;
+                var next = SystemOptimizerService.ClampHibernateDelay(SettingsService.Current.SleepToHibernateMinutes + delta);
+                if (_sysOptDelaySlider is not null)
+                {
+                    _sysOptSuppressSlider = true;
+                    try { _sysOptDelaySlider.Value = next; }
+                    finally { _sysOptSuppressSlider = false; }
+                }
+                OnSleepDelayChanged(next, applyImmediately: false);
+                if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Move);
+                return true;
+            }
+            if (b.HasFlag(GamepadButtons.DPadUp))
+            {
+                _sysOptFocusZone = SysOptFocusZone.ModeBar;
+                UpdateSystemOptimizerFocusVisual(bringIntoView: true);
+                if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Move);
+                return true;
+            }
+            if (b.HasFlag(GamepadButtons.DPadDown) && _sysOptRows.Count > 0)
+            {
+                _sysOptFocusZone = SysOptFocusZone.SwitchGrid;
+                _sysOptFocusIndex = 0;
+                UpdateSystemOptimizerFocusVisual(bringIntoView: true);
+                if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Move);
+                return true;
+            }
+            if (b.HasFlag(GamepadButtons.A))
+            {
+                OnSleepDelayChanged(SystemOptimizerService.ClampHibernateDelay(SettingsService.Current.SleepToHibernateMinutes), applyImmediately: true);
+                if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
+                return true;
+            }
+            return true;
+        }
+
         if (_sysOptRows.Count > 0)
         {
-            var cols = Math.Max(1, _sysOptColumns);
             var count = _sysOptRows.Count;
+            var cur = _sysOptRows[Math.Clamp(_sysOptFocusIndex, 0, count - 1)];
+            var maxRow = _sysOptRows.Max(r => r.VisualRow);
+
             if (b.HasFlag(GamepadButtons.DPadLeft))
             {
                 _sysOptFocusIndex = (_sysOptFocusIndex - 1 + count) % count;
@@ -619,44 +1318,56 @@ public sealed partial class MainPage
             }
             if (b.HasFlag(GamepadButtons.DPadUp))
             {
-                var next = _sysOptFocusIndex - cols;
-                if (next < 0)
+                if (cur.VisualRow == 0)
                 {
-                    var col = _sysOptFocusIndex % cols;
-                    var lastRow = (count - 1) / cols;
-                    next = Math.Min(count - 1, lastRow * cols + col);
+                    if (isSleepTab)
+                    {
+                        _sysOptFocusZone = HasDelaySlider ? SysOptFocusZone.DelaySlider : SysOptFocusZone.ModeBar;
+                    }
+                    else
+                    {
+                        var wrapped = FindRowIndex(maxRow, cur.VisualCol);
+                        if (wrapped >= 0) _sysOptFocusIndex = wrapped;
+                    }
                 }
-                _sysOptFocusIndex = next;
+                else
+                {
+                    var prev = FindRowIndex(cur.VisualRow - 1, cur.VisualCol);
+                    if (prev >= 0) _sysOptFocusIndex = prev;
+                }
                 UpdateSystemOptimizerFocusVisual(bringIntoView: true);
                 if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Move);
                 return true;
             }
             if (b.HasFlag(GamepadButtons.DPadDown))
             {
-                var next = _sysOptFocusIndex + cols;
-                if (next >= count)
-                    next = _sysOptFocusIndex % cols;
-                _sysOptFocusIndex = Math.Clamp(next, 0, count - 1);
+                if (cur.VisualRow >= maxRow)
+                {
+                    if (isSleepTab)
+                    {
+                        _sysOptFocusZone = SysOptFocusZone.ModeBar;
+                    }
+                    else
+                    {
+                        var wrapped = FindRowIndex(0, cur.VisualCol);
+                        if (wrapped >= 0) _sysOptFocusIndex = wrapped;
+                    }
+                }
+                else
+                {
+                    var next = FindRowIndex(cur.VisualRow + 1, cur.VisualCol);
+                    if (next >= 0) _sysOptFocusIndex = next;
+                }
                 UpdateSystemOptimizerFocusVisual(bringIntoView: true);
                 if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Move);
                 return true;
             }
             if (b.HasFlag(GamepadButtons.A) && _sysOptFocusIndex < count)
             {
-                var (_, _, toggle, _) = _sysOptRows[_sysOptFocusIndex];
+                var toggle = _sysOptRows[_sysOptFocusIndex].Toggle;
                 toggle.IsOn = !toggle.IsOn;
                 return true;
             }
-        }
-        if (b.HasFlag(GamepadButtons.X))
-        {
-            _ = RunSystemOptimizerCleanMemoryInPanelAsync();
-            return true;
-        }
-        if (b.HasFlag(GamepadButtons.Y))
-        {
-            _ = RunSystemOptimizerRecommendedAsync();
-            return true;
         }
         return true;
     }

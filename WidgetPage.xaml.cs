@@ -130,7 +130,7 @@ public sealed partial class WidgetPage : Page
             "按 A 快速打开系统回收站查看文件，按 Y 一键清空释放磁盘空间",
             TileSize.Wide),
         new(WidgetKind.SystemOptimizer, WidgetCategory.Tools, "systemoptimizer", "系统优化", "\uE9D9",
-            "内置 26 项 Windows 游戏、休眠睡眠、隐私与永久禁用更新开关，开启即生效；内存状态与清理融合在图标上，主页按 A 一键清理，按 Y 打开优化面板",
+            "内置 21 项 Windows 游戏、隐私与永久禁用更新开关，并支持掌机睡眠/休眠四档强接管策略；内存状态与清理融合在图标上，主页按 A 一键清理，按 Y 打开优化面板",
             TileSize.Wide),
     ];
 

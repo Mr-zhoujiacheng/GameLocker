@@ -1546,8 +1546,10 @@
                                        Foreground="{StaticResource LauncherPageMutedInk}"
                                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
-                        <StackPanel x:Name="SysOptCategoryRail" Grid.Column="1" Orientation="Horizontal"
-                                    HorizontalAlignment="Center" Spacing="6" VerticalAlignment="Center"/>
+                        <Viewbox Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center" StretchDirection="DownOnly">
+                            <StackPanel x:Name="SysOptCategoryRail" Orientation="Horizontal"
+                                        HorizontalAlignment="Center" Spacing="4" VerticalAlignment="Center"/>
+                        </Viewbox>
                         <Border x:Name="SysOptRtBtn" Grid.Column="2" Height="26" MinWidth="34" Padding="8,0" CornerRadius="7"
                                 Background="{StaticResource LauncherPageSurface}"
                                 BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
@@ -1558,11 +1560,14 @@
                         </Border>
                     </Grid>
 
-                    <!-- 4. 双列主机风格开关卡片网格（由外层 Row="*" 精确分配可视高度，彻底避免底行被底部详情栏遮挡） -->
+                    <!-- 4. 双列主机风格开关卡片区域（睡眠休眠分类顶部含四档强接管策略与条件滑块；由外层 Row="*" 精确分配可视高度） -->
                     <ScrollViewer x:Name="SysOptSwitchScroll" Grid.Row="3"
                                   VerticalAlignment="Stretch" HorizontalAlignment="Stretch"
                                   VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
-                        <Grid x:Name="SysOptSwitchGrid" ColumnSpacing="9" RowSpacing="9" Margin="0,2,0,12"/>
+                        <StackPanel x:Name="SysOptScrollContent" Spacing="10" Margin="0,2,0,12">
+                            <Border x:Name="SysOptSleepPolicyHost" Visibility="Collapsed"/>
+                            <StackPanel x:Name="SysOptSwitchSections" Spacing="10"/>
+                        </StackPanel>
                     </ScrollViewer>
 
                     <!-- 5. 底部聚焦详情栏（固定高度，展示当前手柄焦点项的完整说明或操作结果） -->

@@ -821,9 +821,12 @@ public partial class App : Application
             if (token.IsCancellationRequested) return;
             PowerProfileService.SynchronizeSavedCpuTarget();
             PowerProfileWatcher.Start();
+            PowerProfileWatcher.Applied += SystemOptimizerService.EnforceHandheldSleepPolicyOnPowerChange;
             PowerResumeWatcher.Resumed += CpuPowerAutoApply.ReapplyIfActive;
+            PowerResumeWatcher.Resumed += SystemOptimizerService.EnforceHandheldSleepPolicyOnResume;
             PowerResumeWatcher.Start();
             if (!token.IsCancellationRequested) CpuPowerService.ResumeSavedTakeover();
+            if (!token.IsCancellationRequested) SystemOptimizerService.EnforceHandheldSleepPolicyIfActive("启动");
         }
         catch (Exception ex) { DebugLog.Write("后台初始化失败：" + ex); }
     }
@@ -844,7 +847,9 @@ public partial class App : Application
     internal async Task StopBackgroundWorkAsync()
     {
         await _startupWork;
+        PowerProfileWatcher.Applied -= SystemOptimizerService.EnforceHandheldSleepPolicyOnPowerChange;
         PowerResumeWatcher.Resumed -= CpuPowerAutoApply.ReapplyIfActive;
+        PowerResumeWatcher.Resumed -= SystemOptimizerService.EnforceHandheldSleepPolicyOnResume;
         await PowerProfileWatcher.StopAsync();
     }
 

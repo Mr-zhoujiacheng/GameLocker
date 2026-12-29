@@ -11,7 +11,7 @@ namespace GameLocker.Services;
 /// <summary>
 /// 系统优化小组件（WidgetKind.SystemOptimizer）的领域服务：
 /// 1. 提供主页按 A 触发的快捷维护动作（默认一键清理释放内存，可选清理临时文件、刷新 DNS、深度清理或打开优化面板）；
-/// 2. 提供 26 项真实、可逆的 Windows 系统与游戏优化开关（涵盖游戏图形、休眠睡眠、内存存储、响应视觉与隐私网络），
+/// 2. 提供 21 项真实、可逆的 Windows 系统与游戏优化开关，以及掌机睡眠/休眠四档强接管策略（关闭 / 睡眠 / 休眠 / 睡眠后休眠），
 ///    参考 YeManCC（硬件加速 GPU 计划、虚拟内存 1GB–32GB、任务栏搜索精简、内存整理）及主流 Windows 调优方案；
 /// 3. 实时从 Windows 注册表 / 服务读回当前状态：用户态（HKCU）开关即时无感生效，
 ///    系统态（HKLM / 服务 / powercfg）走独立安全 UAC 助手（--sysopt-helper）且支持单次提权批量开启推荐游戏优化。
@@ -30,6 +30,15 @@ internal static class SystemOptimizerService
         Privacy
     }
 
+    [Flags]
+    internal enum SleepScope
+    {
+        None = 0,
+        Sleep = 1,
+        Hibernate = 2,
+        Both = Sleep | Hibernate
+    }
+
     internal sealed record TweakDef(
         string Id,
         TweakCategory Category,
@@ -37,7 +46,8 @@ internal static class SystemOptimizerService
         string Description,
         bool RequiresAdmin,
         bool NeedsReboot,
-        bool RecommendedForGaming);
+        bool RecommendedForGaming,
+        SleepScope Scope = SleepScope.None);
 
     internal readonly record struct MemorySnapshot(
         int LoadPercent,
@@ -81,37 +91,22 @@ internal static class SystemOptimizerService
             "提高游戏线程 CPU/GPU 调度优先级并解除多媒体网络节流",
             RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: true),
 
-        // ── 休眠与睡眠（参考 YeManCC 睡眠/休眠优化与防拦截名单） ──
-        new("enable_hibernation", TweakCategory.Sleep, "开启系统休眠 (S4)",
-            "启用 Windows S4 深度休眠（长待机零掉电）；关闭将删除 hiberfil.sys 释放 C 盘空间",
-            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: false),
-        new("compact_hiberfile", TweakCategory.Sleep, "精简休眠文件体积 (40%)",
-            "保留完整 S4 休眠能力的同时将 hiberfil.sys 压至物理内存的 40%，兼顾空间与休眠",
-            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: false),
-        new("powerbtn_hibernate", TweakCategory.Sleep, "电源键一键 S4 休眠",
-            "短按电源键直接进入 S4 深度休眠（插电/离电同步），关闭则恢复普通睡眠",
-            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: false),
-        new("disable_wake_password", TweakCategory.Sleep, "休眠/睡眠唤醒免密码",
-            "从休眠或睡眠唤醒后直接回到游戏与桌面，无需重复输入锁屏密码",
-            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: false),
-        new("disable_wake_timers", TweakCategory.Sleep, "禁用睡眠唤醒定时器",
-            "禁止 Windows 更新与计划任务在睡眠/休眠期间自动唤醒，杜绝半夜偷跑掉电",
-            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: true),
-        new("disable_standby_net", TweakCategory.Sleep, "待机期间断开网络",
-            "禁止现代待机期间后台保持 Wi-Fi 联网同步，降低待机发热与一夜掉电",
-            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: true),
-        new("block_sleep_preventers", TweakCategory.Sleep, "阻止后台程序拦截睡眠",
-            "参考 YeManCC 睡眠白名单，屏蔽浏览器/Steam/下载器/音频进程阻止系统进入睡眠",
-            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: true),
-        new("disable_hybrid_sleep", TweakCategory.Sleep, "关闭混合睡眠加快速度",
-            "关闭睡眠时同步写入硬盘的混合模式，加快进出睡眠速度并减少 SSD 写入",
-            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: false),
+        // ── 睡眠与休眠（统一分类：上方四档策略强接管系统设置，下方按所选档位展示对应优化开关） ──
+        new("sleep_power_opt", TweakCategory.Sleep, "睡眠深度省电优化",
+            "一键禁用唤醒定时器、待机期间断网、屏蔽后台程序拦截睡眠并关闭混合睡眠，解决睡眠偷跑发热与一夜掉电",
+            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: true, Scope: SleepScope.Sleep),
         new("disable_usb_suspend", TweakCategory.Sleep, "禁用 USB 暂停防断手柄",
-            "关闭 USB 选择性暂停节能，解决睡眠/休眠唤醒后手柄、接收器或扩展坞失灵断连",
-            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: true),
+            "关闭 USB 选择性暂停节能，解决睡眠唤醒后手柄、接收器或扩展坞失灵断连",
+            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: true, Scope: SleepScope.Sleep),
+        new("disable_wake_password", TweakCategory.Sleep, "唤醒免密码直达桌面",
+            "从睡眠或休眠唤醒后直接回到游戏与桌面，无需重复输入锁屏密码",
+            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: false, Scope: SleepScope.Both),
+        new("compact_hiberfile", TweakCategory.Sleep, "精简休眠文件体积 (40%)",
+            "保留完整 S4 深度休眠能力的同时将 hiberfil.sys 压至物理内存 40%，大幅节省 C 盘空间",
+            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: false, Scope: SleepScope.Hibernate),
         new("disable_fast_startup", TweakCategory.Sleep, "关闭快速启动（彻底关机）",
-            "关闭混合关机使每次关机彻底清空内核状态，减少休眠与驱动偶发异常",
-            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: false),
+            "关闭混合关机（Hiberboot）使每次关机彻底清空内核与驱动状态，减少休眠与外设偶发异常",
+            RequiresAdmin: true, NeedsReboot: false, RecommendedForGaming: false, Scope: SleepScope.Hibernate),
 
         // ── 内存与存储 ──
         new("virtual_memory", TweakCategory.Memory, "优化虚拟内存 (1GB–32GB)",
@@ -177,11 +172,40 @@ internal static class SystemOptimizerService
     internal static string CategoryLabel(TweakCategory category) => category switch
     {
         TweakCategory.Gaming => "游戏",
-        TweakCategory.Sleep => "睡眠",
+        TweakCategory.Sleep => "睡眠休眠",
         TweakCategory.Memory => "内存",
         TweakCategory.Visual => "视觉",
         TweakCategory.Privacy => "隐私",
         _ => "游戏"
+    };
+
+    internal static string SleepModeLabel(HandheldSleepMode mode) => mode switch
+    {
+        HandheldSleepMode.Off => "关闭",
+        HandheldSleepMode.Sleep => "睡眠",
+        HandheldSleepMode.Hibernate => "休眠",
+        HandheldSleepMode.SleepThenHibernate => "睡眠后休眠",
+        _ => "关闭"
+    };
+
+    internal static string FormatHibernateDelay(int minutes)
+    {
+        var m = ClampHibernateDelay(minutes);
+        if (m < 60) return $"{m} 分钟";
+        var h = m / 60;
+        var rem = m % 60;
+        return rem == 0 ? $"{h} 小时" : $"{h} 小时 {rem} 分钟";
+    }
+
+    internal static int ClampHibernateDelay(int minutes) => Math.Clamp(((minutes + 2) / 5) * 5, 5, 180);
+
+    internal static string SleepModeSummary(HandheldSleepMode mode, int delayMinutes) => mode switch
+    {
+        HandheldSleepMode.Off => "未接管系统电源策略，保持 Windows 当前设置",
+        HandheldSleepMode.Sleep => "已强制覆盖系统设置：短按电源键进入睡眠，不自动转休眠",
+        HandheldSleepMode.Hibernate => "已强制覆盖系统设置：开启 S4 深度休眠，短按电源键直接休眠（零掉电）",
+        HandheldSleepMode.SleepThenHibernate => $"已强制覆盖系统设置：短按电源键先睡眠，{FormatHibernateDelay(delayMinutes)}后自动转 S4 深度休眠",
+        _ => "未接管系统电源策略"
     };
 
     // ==================== 实时内存快照 ====================
@@ -392,18 +416,11 @@ internal static class SystemOptimizerService
                 "mmcss_gaming" =>
                     ReadHklmDword(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games", "Priority", 2) >= 6 &&
                     ReadHklmDword(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile", "NetworkThrottlingIndex", 10) == unchecked((int)0xFFFFFFFF),
-                "enable_hibernation" => ReadHklmDword(@"SYSTEM\CurrentControlSet\Control\Power", "HibernateEnabled", 0) == 1,
-                "powerbtn_hibernate" => TryReadPowerIndices(SubButtonsGuid, PowerButtonActionGuid, out var pbAc, out var pbDc) && pbAc == 2 && pbDc == 2,
-                "disable_wake_password" => TryReadPowerIndices(SubNoneGuid, ConsoleLockGuid, out var wpAc, out var wpDc) && wpAc == 0 && wpDc == 0,
-                "disable_wake_timers" => TryReadPowerIndices(SubSleepGuid, RtcWakeGuid, out var wtAc, out var wtDc) && wtAc == 0 && wtDc == 0,
-                "disable_standby_net" => TryReadPowerIndices(SubNoneGuid, StandbyConnectivityGuid, out var snAc, out var snDc) && snAc == 0 && snDc == 0,
-                "block_sleep_preventers" => IsSleepPreventersBlocked(),
-                "disable_hybrid_sleep" => TryReadPowerIndices(SubSleepGuid, HybridSleepGuid, out var hsAc, out var hsDc) && hsAc == 0 && hsDc == 0,
+                "sleep_power_opt" => IsSleepPowerOptimized(),
                 "disable_usb_suspend" => TryReadPowerIndices(SubUsbGuid, UsbSelectiveSuspendGuid, out var usbAc, out var usbDc) && usbAc == 0 && usbDc == 0,
+                "disable_wake_password" => TryReadPowerIndices(SubNoneGuid, ConsoleLockGuid, out var wpAc, out var wpDc) && wpAc == 0 && wpDc == 0,
+                "compact_hiberfile" => IsHiberFileCompact(),
                 "disable_fast_startup" => ReadHklmDword(@"SYSTEM\CurrentControlSet\Control\Session Manager\Power", "HiberbootEnabled", 1) == 0,
-                "compact_hiberfile" =>
-                    ReadHklmDword(@"SYSTEM\CurrentControlSet\Control\Power", "HibernateEnabled", 0) == 1 &&
-                    ReadHklmDword(@"SYSTEM\CurrentControlSet\Control\Power", "HiberFileSizePercent", 100) <= 45,
                 "virtual_memory" => IsCustomVirtualMemoryConfigured(),
                 "disable_sysmain" => ReadHklmDword(@"SYSTEM\CurrentControlSet\Services\SysMain", "Start", 2) == 4,
                 "disable_wsearch" => ReadHklmDword(@"SYSTEM\CurrentControlSet\Services\WSearch", "Start", 2) == 4,
@@ -524,6 +541,187 @@ internal static class SystemOptimizerService
             : "推荐优化未成功写入，请确认权限后重试");
     }
 
+    // ==================== 掌机睡眠/休眠强接管策略 ====================
+
+    private const string PolicyOpSleep = "policy_sleep";
+    private const string PolicyOpHibernate = "policy_hibernate";
+    private const string PolicyOpSleepThenHibernate = "policy_sleep_hibernate";
+
+    internal static async Task<ActionResult> ApplyHandheldSleepPolicyAsync(HandheldSleepMode mode, int delayMinutes)
+    {
+        var minutes = ClampHibernateDelay(delayMinutes);
+        if (mode == HandheldSleepMode.Off)
+        {
+            SettingsService.Current.HandheldSleepMode = HandheldSleepMode.Off;
+            SettingsService.Current.SleepToHibernateMinutes = minutes;
+            SettingsService.Save(SettingsService.Current);
+            DebugLog.Write("[系统优化] 掌机睡眠/休眠强接管已关闭");
+            return new ActionResult(true, "已关闭掌机睡眠/休眠接管，不再强制覆盖系统设置");
+        }
+
+        var needsHiberEnable = mode is HandheldSleepMode.Hibernate or HandheldSleepMode.SleepThenHibernate
+            && !IsHibernationEnabled();
+
+        if (!needsHiberEnable || IsCurrentProcessAdmin())
+        {
+            var directOk = await Task.Run(() =>
+            {
+                try
+                {
+                    if (needsHiberEnable) EnableFullHibernation();
+                    return TryApplyPolicyPowerSchemes(mode, minutes);
+                }
+                catch (Exception ex)
+                {
+                    DebugLog.Write($"[系统优化] 直接写入睡眠/休眠策略失败：{ex.Message}");
+                    return false;
+                }
+            });
+
+            if (directOk && VerifyHandheldSleepPolicy(mode, minutes))
+            {
+                SaveHandheldSleepPolicy(mode, minutes);
+                return new ActionResult(true, SleepModeSummary(mode, minutes));
+            }
+        }
+
+        var token = mode switch
+        {
+            HandheldSleepMode.Sleep => $"{PolicyOpSleep}:0",
+            HandheldSleepMode.Hibernate => $"{PolicyOpHibernate}:0",
+            HandheldSleepMode.SleepThenHibernate => $"{PolicyOpSleepThenHibernate}:{minutes}",
+            _ => ""
+        };
+        if (string.IsNullOrEmpty(token))
+            return new ActionResult(false, "未知睡眠/休眠策略档位");
+
+        var code = await RunElevatedBatchAsync(token);
+        if (code == 1223)
+            return new ActionResult(false, "已取消管理员授权，系统睡眠/休眠设置未更改");
+        if (code == 0 && VerifyHandheldSleepPolicy(mode, minutes))
+        {
+            SaveHandheldSleepPolicy(mode, minutes);
+            return new ActionResult(true, SleepModeSummary(mode, minutes));
+        }
+        return new ActionResult(false, $"强制覆盖系统睡眠/休眠设置未完成（错误码 {code}）");
+    }
+
+    private static void SaveHandheldSleepPolicy(HandheldSleepMode mode, int minutes)
+    {
+        SettingsService.Current.HandheldSleepMode = mode;
+        SettingsService.Current.SleepToHibernateMinutes = minutes;
+        SettingsService.Save(SettingsService.Current);
+        DebugLog.Write($"[系统优化] 掌机睡眠/休眠策略已强制接管：mode={mode} delay={minutes}m");
+    }
+
+    internal static void EnforceHandheldSleepPolicyOnResume() =>
+        EnforceHandheldSleepPolicyIfActive("睡眠/休眠恢复");
+
+    internal static void EnforceHandheldSleepPolicyOnPowerChange() =>
+        EnforceHandheldSleepPolicyIfActive("电源方案切换");
+
+    /// <summary>后台静默强覆盖：仅在已开启接管且无 UAC 弹窗前提下校准电源方案设置，防止系统或厂商工具改回。</summary>
+    internal static void EnforceHandheldSleepPolicyIfActive(string reason)
+    {
+        var mode = SettingsService.Current.HandheldSleepMode;
+        if (mode == HandheldSleepMode.Off) return;
+        var minutes = ClampHibernateDelay(SettingsService.Current.SleepToHibernateMinutes);
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                if (VerifyHandheldSleepPolicy(mode, minutes)) return;
+                if (mode is HandheldSleepMode.Hibernate or HandheldSleepMode.SleepThenHibernate
+                    && !IsHibernationEnabled() && IsCurrentProcessAdmin())
+                {
+                    EnableFullHibernation();
+                }
+                var ok = TryApplyPolicyPowerSchemes(mode, minutes);
+                DebugLog.Write($"[系统优化] 后台校准掌机睡眠/休眠策略({reason})：mode={mode} delay={minutes}m ok={ok}");
+            }
+            catch (Exception ex)
+            {
+                DebugLog.Write($"[系统优化] 后台校准掌机睡眠/休眠策略失败({reason})：{ex.Message}");
+            }
+        });
+    }
+
+    private static bool VerifyHandheldSleepPolicy(HandheldSleepMode mode, int minutes)
+    {
+        var expectedBtn = mode == HandheldSleepMode.Hibernate ? 2u : 1u;
+        var expectedIdle = mode == HandheldSleepMode.SleepThenHibernate ? (uint)(minutes * 60) : 0u;
+        if (mode is HandheldSleepMode.Hibernate or HandheldSleepMode.SleepThenHibernate && !IsHibernationEnabled())
+            return false;
+        if (!TryReadPowerIndices(SubButtonsGuid, PowerButtonActionGuid, out var pbAc, out var pbDc)
+            || pbAc != expectedBtn || pbDc != expectedBtn)
+            return false;
+        if (TryReadPowerIndices(SubSleepGuid, HibernateIdleGuid, out var hiAc, out var hiDc)
+            && (hiAc != expectedIdle || hiDc != expectedIdle))
+            return false;
+        return true;
+    }
+
+    private static bool TryApplyPolicyPowerSchemes(HandheldSleepMode mode, int minutes)
+    {
+        if (PowerGetActiveScheme(IntPtr.Zero, out var activePtr) != 0 || activePtr == IntPtr.Zero)
+            return false;
+        Guid activeScheme;
+        try { activeScheme = Marshal.PtrToStructure<Guid>(activePtr); }
+        finally { LocalFree(activePtr); }
+
+        var btnValue = mode == HandheldSleepMode.Hibernate ? 2u : 1u;
+        var idleSeconds = mode == HandheldSleepMode.SleepThenHibernate ? (uint)(minutes * 60) : 0u;
+
+        var schemes = EnumeratePowerSchemes();
+        schemes.Add(activeScheme);
+
+        var activeOk = false;
+        foreach (var scheme in schemes)
+        {
+            var s = scheme;
+            var subBtn = SubButtonsGuid;
+            var setBtn = PowerButtonActionGuid;
+            var rBtnAc = PowerWriteACValueIndex(IntPtr.Zero, ref s, ref subBtn, ref setBtn, btnValue);
+            var rBtnDc = PowerWriteDCValueIndex(IntPtr.Zero, ref s, ref subBtn, ref setBtn, btnValue);
+
+            var subSleep = SubSleepGuid;
+            var setIdle = HibernateIdleGuid;
+            var rIdleAc = PowerWriteACValueIndex(IntPtr.Zero, ref s, ref subSleep, ref setIdle, idleSeconds);
+            var rIdleDc = PowerWriteDCValueIndex(IntPtr.Zero, ref s, ref subSleep, ref setIdle, idleSeconds);
+
+            var schemeOk = rBtnAc == 0 && rBtnDc == 0
+                && (rIdleAc == 0 || rIdleAc == 2)
+                && (rIdleDc == 0 || rIdleDc == 2);
+            if (scheme == activeScheme) activeOk = schemeOk;
+        }
+
+        if (activeOk)
+            PowerSetActiveScheme(IntPtr.Zero, ref activeScheme);
+        return activeOk;
+    }
+
+    private static HashSet<Guid> EnumeratePowerSchemes()
+    {
+        var result = new HashSet<Guid>();
+        const uint accessScheme = 16;
+        var buffer = Marshal.AllocHGlobal(Marshal.SizeOf<Guid>());
+        try
+        {
+            for (uint i = 0; i < 64; i++)
+            {
+                var size = (uint)Marshal.SizeOf<Guid>();
+                var err = PowerEnumerate(IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, accessScheme, i, buffer, ref size);
+                if (err != 0) break;
+                result.Add(Marshal.PtrToStructure<Guid>(buffer));
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+        return result;
+    }
+
     // ==================== 提权助手入口（App.xaml.cs 调用）====================
 
     private static async Task<int> RunElevatedBatchAsync(string spec)
@@ -559,7 +757,7 @@ internal static class SystemOptimizerService
         }
     }
 
-    /// <summary>安全提权助手：仅接受白名单内预定义优化项 ID + 0/1，并校验父进程身份。</summary>
+    /// <summary>安全提权助手：仅接受白名单内预定义优化项 ID + 0/1 或睡眠策略指令，并校验父进程身份。</summary>
     public static int RunHelper(string spec, int parentId, long parentStartTicks)
     {
         if (string.IsNullOrWhiteSpace(spec)) return 2;
@@ -572,13 +770,30 @@ internal static class SystemOptimizerService
                 || !string.Equals(parent.MainModule?.FileName, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
                 return 3;
 
-            var ops = new List<(string Id, bool Enable)>();
+            var ops = new List<(string Id, int Value)>();
             foreach (var token in spec.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
                 var parts = token.Split(':');
-                if (parts.Length != 2 || !TweakMap.ContainsKey(parts[0]) || parts[1] is not ("0" or "1"))
+                if (parts.Length != 2) return 2;
+                var key = parts[0];
+                if (TweakMap.ContainsKey(key) && parts[1] is ("0" or "1"))
+                {
+                    ops.Add((key, parts[1] == "1" ? 1 : 0));
+                }
+                else if (key is PolicyOpSleep or PolicyOpHibernate && parts[1] == "0")
+                {
+                    ops.Add((key, 0));
+                }
+                else if (key == PolicyOpSleepThenHibernate
+                    && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var mins)
+                    && mins is >= 5 and <= 180)
+                {
+                    ops.Add((key, mins));
+                }
+                else
+                {
                     return 2;
-                ops.Add((parts[0], parts[1] == "1"));
+                }
             }
             if (ops.Count == 0) return 2;
 
@@ -591,9 +806,29 @@ internal static class SystemOptimizerService
                 if (!acquired) return 1460;
 
                 var failures = 0;
-                foreach (var (id, enable) in ops)
+                foreach (var (id, value) in ops)
                 {
-                    try { ApplyTweakCore(id, enable); }
+                    try
+                    {
+                        if (id == PolicyOpSleep)
+                        {
+                            if (!TryApplyPolicyPowerSchemes(HandheldSleepMode.Sleep, 0)) failures++;
+                        }
+                        else if (id == PolicyOpHibernate)
+                        {
+                            if (!IsHibernationEnabled()) EnableFullHibernation();
+                            if (!TryApplyPolicyPowerSchemes(HandheldSleepMode.Hibernate, 0)) failures++;
+                        }
+                        else if (id == PolicyOpSleepThenHibernate)
+                        {
+                            if (!IsHibernationEnabled()) EnableFullHibernation();
+                            if (!TryApplyPolicyPowerSchemes(HandheldSleepMode.SleepThenHibernate, value)) failures++;
+                        }
+                        else
+                        {
+                            ApplyTweakCore(id, value == 1);
+                        }
+                    }
                     catch { failures++; }
                 }
                 return failures == 0 ? 0 : 1;
@@ -650,41 +885,16 @@ internal static class SystemOptimizerService
                     "Scheduling Category", enable ? "High" : "Medium");
                 break;
 
-            case "enable_hibernation":
-                RunProcessQuiet("powercfg.exe", enable ? "/h on" : "/h off", 10000);
-                break;
-
-            case "powerbtn_hibernate":
-                if (enable) RunProcessQuiet("powercfg.exe", "/h on", 10000);
-                WritePowerIndices(SubButtonsGuid, PowerButtonActionGuid, enable ? 2u : 1u, enable ? 2u : 1u);
-                break;
-
-            case "disable_wake_password":
-                WritePowerIndices(SubNoneGuid, ConsoleLockGuid, enable ? 0u : 1u, enable ? 0u : 1u);
-                break;
-
-            case "disable_wake_timers":
-                WritePowerIndices(SubSleepGuid, RtcWakeGuid, enable ? 0u : 1u, enable ? 0u : 1u);
-                break;
-
-            case "disable_standby_net":
-                WritePowerIndices(SubNoneGuid, StandbyConnectivityGuid, enable ? 0u : 2u, enable ? 0u : 2u);
-                break;
-
-            case "block_sleep_preventers":
-                ApplySleepPreventersOverride(enable);
-                break;
-
-            case "disable_hybrid_sleep":
-                WritePowerIndices(SubSleepGuid, HybridSleepGuid, enable ? 0u : 1u, enable ? 0u : 1u);
+            case "sleep_power_opt":
+                ApplySleepPowerOptimization(enable);
                 break;
 
             case "disable_usb_suspend":
                 WritePowerIndices(SubUsbGuid, UsbSelectiveSuspendGuid, enable ? 0u : 1u, enable ? 0u : 1u);
                 break;
 
-            case "disable_fast_startup":
-                WriteHklmDword(@"SYSTEM\CurrentControlSet\Control\Session Manager\Power", "HiberbootEnabled", enable ? 0 : 1);
+            case "disable_wake_password":
+                WritePowerIndices(SubNoneGuid, ConsoleLockGuid, enable ? 0u : 1u, enable ? 0u : 1u);
                 break;
 
             case "compact_hiberfile":
@@ -699,6 +909,10 @@ internal static class SystemOptimizerService
                     RunProcessQuiet("powercfg.exe", "/hibernate /type full", 10000);
                     RunProcessQuiet("powercfg.exe", "/hibernate /size 100", 10000);
                 }
+                break;
+
+            case "disable_fast_startup":
+                WriteHklmDword(@"SYSTEM\CurrentControlSet\Control\Session Manager\Power", "HiberbootEnabled", enable ? 0 : 1);
                 break;
 
             case "virtual_memory":
@@ -1079,6 +1293,7 @@ internal static class SystemOptimizerService
     private static readonly Guid SubSleepGuid = new("238c9fa8-0aad-41ed-83f4-97be242c8f20");
     private static readonly Guid RtcWakeGuid = new("bd3b718a-0680-4d9d-8ab2-e1d2b4ac806d");
     private static readonly Guid HybridSleepGuid = new("94ac6d29-73ce-41a6-809f-6363ba21b47e");
+    private static readonly Guid HibernateIdleGuid = new("9d7815a6-7ee4-497e-8888-515a05f02364");
     private static readonly Guid SubUsbGuid = new("2a737441-1930-4402-8d77-b2bebba308a3");
     private static readonly Guid UsbSelectiveSuspendGuid = new("48e6b7a6-50f5-4782-a5d4-53bb8f07e226");
     private static readonly Guid SubButtonsGuid = new("4f971e89-eebd-4455-a8de-9e59040e7347");
@@ -1098,6 +1313,75 @@ internal static class SystemOptimizerService
         "audiodg.exe",
         "SearchHost.exe"
     ];
+
+    private static bool IsHibernationEnabled()
+    {
+        using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        using var key = machine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Power");
+        if (key?.GetValue("HibernateEnabled") is int explicitVal)
+            return explicitVal == 1;
+        if (key?.GetValue("HibernateEnabledDefault") is int defaultVal)
+            return defaultVal == 1;
+        return false;
+    }
+
+    private static bool IsHiberFileCompact()
+    {
+        if (!IsHibernationEnabled()) return false;
+        var pct = ReadHklmDword(@"SYSTEM\CurrentControlSet\Control\Power", "HiberFileSizePercent", 0);
+        return pct == 0 || pct <= 45;
+    }
+
+    private static void EnableFullHibernation()
+    {
+        RunProcessQuiet("powercfg.exe", "/h on", 10000);
+        RunProcessQuiet("powercfg.exe", "/hibernate /type full", 10000);
+    }
+
+    private static bool IsSleepPowerOptimized()
+    {
+        if (!IsSleepPreventersBlocked()) return false;
+        if (!TryReadPowerIndices(SubSleepGuid, RtcWakeGuid, out var wtAc, out var wtDc) || wtAc != 0 || wtDc != 0)
+            return false;
+        if (TryReadPowerIndices(SubNoneGuid, StandbyConnectivityGuid, out var snAc, out var snDc) && (snAc != 0 || snDc != 0))
+            return false;
+        if (TryReadPowerIndices(SubSleepGuid, HybridSleepGuid, out var hsAc, out var hsDc) && (hsAc != 0 || hsDc != 0))
+            return false;
+        return true;
+    }
+
+    private static void ApplySleepPowerOptimization(bool enable)
+    {
+        ApplySleepPreventersOverride(enable);
+        WritePowerIndicesBatch(
+            (SubSleepGuid, RtcWakeGuid, enable ? 0u : 1u, enable ? 0u : 1u, Required: true),
+            (SubNoneGuid, StandbyConnectivityGuid, enable ? 0u : 2u, enable ? 0u : 2u, Required: false),
+            (SubSleepGuid, HybridSleepGuid, enable ? 0u : 1u, enable ? 0u : 1u, Required: false));
+    }
+
+    private static void WritePowerIndicesBatch(params (Guid SubGroup, Guid Setting, uint AcValue, uint DcValue, bool Required)[] entries)
+    {
+        if (PowerGetActiveScheme(IntPtr.Zero, out var schemePtr) != 0 || schemePtr == IntPtr.Zero)
+            throw new IOException("无法获取当前活动电源方案");
+        try
+        {
+            var scheme = Marshal.PtrToStructure<Guid>(schemePtr);
+            foreach (var entry in entries)
+            {
+                var subGroup = entry.SubGroup;
+                var setting = entry.Setting;
+                var rAc = PowerWriteACValueIndex(IntPtr.Zero, ref scheme, ref subGroup, ref setting, entry.AcValue);
+                if (rAc != 0 && (entry.Required || rAc != 2)) throw new Win32Exception((int)rAc);
+                var rDc = PowerWriteDCValueIndex(IntPtr.Zero, ref scheme, ref subGroup, ref setting, entry.DcValue);
+                if (rDc != 0 && (entry.Required || rDc != 2)) throw new Win32Exception((int)rDc);
+            }
+            PowerSetActiveScheme(IntPtr.Zero, ref scheme);
+        }
+        finally
+        {
+            LocalFree(schemePtr);
+        }
+    }
 
     private static bool IsSleepPreventersBlocked()
     {
@@ -1161,6 +1445,9 @@ internal static class SystemOptimizerService
             LocalFree(schemePtr);
         }
     }
+
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerEnumerate(IntPtr rootPowerKey, IntPtr schemeGuid, IntPtr subGroupOfPowerSettingsGuid, uint accessFlags, uint index, IntPtr buffer, ref uint bufferSize);
 
     [DllImport("powrprof.dll")]
     private static extern uint PowerGetActiveScheme(IntPtr userRootPowerKey, out IntPtr activePolicyGuid);

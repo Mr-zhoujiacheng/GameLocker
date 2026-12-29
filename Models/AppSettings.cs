@@ -72,6 +72,19 @@ public enum CloudProvider
     Baidu
 }
 
+/// <summary>掌机睡眠/休眠接管策略档位</summary>
+public enum HandheldSleepMode
+{
+    /// <summary>关闭：不接管系统睡眠/休眠设置</summary>
+    Off = 0,
+    /// <summary>睡眠：短按电源键睡眠，禁止自动转休眠</summary>
+    Sleep = 1,
+    /// <summary>休眠：启用 S4 深度休眠，短按电源键直接休眠</summary>
+    Hibernate = 2,
+    /// <summary>睡眠后休眠：短按电源键先睡眠，超过设定时间后自动转入 S4 深度休眠</summary>
+    SleepThenHibernate = 3
+}
+
 /// <summary>性能控制面板的一套参数，可共用或按供电方式分别保存</summary>
 public sealed class PowerProfile
 {
@@ -586,6 +599,12 @@ public class AppSettings
     /// </summary>
     public static int DockBarHeight(int iconSize, int indicatorExtra) =>
         (int)Math.Ceiling((Math.Clamp(iconSize, DockIconMin, DockIconMax) + Math.Max(0, indicatorExtra)) * 1.14) + 8;
+
+    /// <summary>掌机睡眠/休眠接管档位（非 Off 时强制覆盖系统电源策略，并在启动/唤醒/切换电源方案时自动校准）</summary>
+    public HandheldSleepMode HandheldSleepMode { get; set; } = HandheldSleepMode.Off;
+
+    /// <summary>「睡眠后休眠」模式下，睡眠多少分钟后自动转入 S4 深度休眠（5–180 分钟，默认 30）</summary>
+    public int SleepToHibernateMinutes { get; set; } = 30;
 
     /// <summary>图标尺寸归一化到小/中/大预设；旧配置里的条高字段已废弃。</summary>
     public void NormalizeDockGeometry() => DockIconSize = DockIconPreset(DockIconSize);

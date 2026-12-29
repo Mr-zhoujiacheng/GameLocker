@@ -415,16 +415,20 @@ internal sealed class GamepadMapDiagram
             .Where(item => HasTarget(item.Mapping))
             .ToLookup(item => MapCalloutSide(item.Zone.Button));
 
+        var padX = _forceDarkStageInk ? 14.0 : 0.0;
+        var padY = _forceDarkStageInk ? 6.0 : 0.0;
+
         MapCallout[] MakeCallouts(MapCalloutEdge edge)
         {
             var group = groups[edge];
             var horizontal = edge is MapCalloutEdge.Top or MapCalloutEdge.Bottom;
-            var maxWidth = horizontal ? Math.Min(152, width / Math.Max(1, group.Count()) - 12) : labelWidth;
+            var outerWidth = horizontal ? Math.Min(152, width / Math.Max(1, group.Count()) - 12) : labelWidth;
+            var innerWidth = Math.Max(36, outerWidth - padX);
             var alignment = horizontal ? TextAlignment.Center
                 : edge == MapCalloutEdge.Left ? TextAlignment.Right : TextAlignment.Left;
             return group.Select(item =>
             {
-                var label = ControlHelp.CreateCalloutLabel(null, TargetTextOf(item.Mapping!), maxWidth, alignment);
+                var label = ControlHelp.CreateCalloutLabel(null, TargetTextOf(item.Mapping!), innerWidth, alignment);
                 if (_forceDarkStageInk)
                 {
                     foreach (var tb in label.Children.OfType<TextBlock>())
@@ -436,7 +440,7 @@ internal sealed class GamepadMapDiagram
                 }
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(label,
                     Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-                label.Measure(new Size(maxWidth, double.PositiveInfinity));
+                label.Measure(new Size(innerWidth, double.PositiveInfinity));
                 return new MapCallout(item.Zone, label);
             }).ToArray();
         }
@@ -455,23 +459,23 @@ internal sealed class GamepadMapDiagram
         var padHeight = _profile.CanvasHeight * padScale;
         var padLeft = leftReserve + (padMaxWidth - padWidth) / 2;
 
-        var topHeight = HorizontalCalloutHeight(top);
-        var bodyHeight = Math.Max(padHeight + 10, Math.Max(VerticalCalloutHeight(left), VerticalCalloutHeight(right)));
+        var topHeight = HorizontalCalloutHeight(top, padY);
+        var bodyHeight = Math.Max(padHeight + 10, Math.Max(VerticalCalloutHeight(left, padY), VerticalCalloutHeight(right, padY)));
         var padTop = topHeight + (bodyHeight - padHeight) / 2;
         var bodyBottom = topHeight + bodyHeight;
 
         _canvas.Width = width;
-        _canvas.Height = bodyBottom + HorizontalCalloutHeight(bottom);
+        _canvas.Height = bodyBottom + HorizontalCalloutHeight(bottom, padY);
         _artScale.ScaleX = padScale;
         _artScale.ScaleY = padScale;
         Canvas.SetLeft(_artLayer, padLeft);
         Canvas.SetTop(_artLayer, padTop);
         PositionMapZones(padLeft, padTop, padScale);
 
-        PlaceSideCallouts(left, leftSide: true, width, labelWidth, topHeight, bodyBottom);
-        PlaceSideCallouts(right, leftSide: false, width, labelWidth, topHeight, bodyBottom);
-        PlaceHorizontalCallouts(top, above: true, width, topHeight);
-        PlaceHorizontalCallouts(bottom, above: false, width, bodyBottom);
+        PlaceSideCallouts(left, leftSide: true, width, labelWidth, topHeight, bodyBottom, padY);
+        PlaceSideCallouts(right, leftSide: false, width, labelWidth, topHeight, bodyBottom, padY);
+        PlaceHorizontalCallouts(top, above: true, width, topHeight, padX, padY);
+        PlaceHorizontalCallouts(bottom, above: false, width, bodyBottom, padX, padY);
     }
 
     private MapCalloutEdge MapCalloutSide(GamepadButtons button)
@@ -499,11 +503,11 @@ internal sealed class GamepadMapDiagram
         };
     }
 
-    private static double VerticalCalloutHeight(MapCallout[] entries) =>
-        entries.Sum(entry => entry.Label.DesiredSize.Height) + Math.Max(0, entries.Length - 1) * MapCalloutGap;
+    private static double VerticalCalloutHeight(MapCallout[] entries, double padY) =>
+        entries.Sum(entry => entry.Label.DesiredSize.Height + padY) + Math.Max(0, entries.Length - 1) * MapCalloutGap;
 
-    private static double HorizontalCalloutHeight(MapCallout[] entries) =>
-        entries.Length == 0 ? 0 : entries.Max(entry => entry.Label.DesiredSize.Height) + 16;
+    private static double HorizontalCalloutHeight(MapCallout[] entries, double padY) =>
+        entries.Length == 0 ? 0 : entries.Max(entry => entry.Label.DesiredSize.Height + padY) + 16;
 
     private void PositionMapZones(double offsetX, double offsetY, double scale)
     {
@@ -575,35 +579,37 @@ internal sealed class GamepadMapDiagram
     }
 
     private void PlaceSideCallouts(MapCallout[] entries, bool leftSide, double width, double labelWidth,
-        double top, double bottom)
+        double top, double bottom, double padY)
     {
-        var remaining = VerticalCalloutHeight(entries);
+        var remaining = VerticalCalloutHeight(entries, padY);
         var labelX = leftSide ? 0 : width - labelWidth;
         var lineX = leftSide ? labelWidth + 4 : labelX - 4;
         var elbowX = leftSide ? lineX + 8 : lineX - 8;
         foreach (var entry in entries.OrderBy(entry => entry.Zone.Center.Y))
         {
-            var y = Math.Clamp(entry.Zone.Center.Y - 10, top, Math.Max(top, bottom - remaining));
-            var lineY = y + 10;
+            var outerHeight = entry.Label.DesiredSize.Height + padY;
+            var y = Math.Clamp(entry.Zone.Center.Y - outerHeight / 2, top, Math.Max(top, bottom - remaining));
+            var lineY = y + outerHeight / 2;
             AddMapCallout(entry, labelX, y, new(lineX, lineY), new(elbowX, lineY), entry.Zone.Center);
-            top = y + entry.Label.DesiredSize.Height + MapCalloutGap;
-            remaining -= entry.Label.DesiredSize.Height + MapCalloutGap;
+            top = y + outerHeight + MapCalloutGap;
+            remaining -= outerHeight + MapCalloutGap;
         }
     }
 
-    private void PlaceHorizontalCallouts(MapCallout[] entries, bool above, double width, double edge)
+    private void PlaceHorizontalCallouts(MapCallout[] entries, bool above, double width, double edge, double padX, double padY)
     {
         var ordered = entries.OrderBy(entry => entry.Zone.Center.X).ToArray();
         for (var i = 0; i < ordered.Length; i++)
         {
             var entry = ordered[i];
-            var labelWidth = entry.Label.Width;
+            var outerWidth = entry.Label.Width + padX;
+            var outerHeight = entry.Label.DesiredSize.Height + padY;
             var x = ordered.Length == 1
-                ? Math.Clamp(entry.Zone.Center.X, labelWidth / 2, width - labelWidth / 2)
+                ? Math.Clamp(entry.Zone.Center.X, outerWidth / 2, width - outerWidth / 2)
                 : (i + 0.5) * width / ordered.Length;
-            var y = above ? edge - 16 - entry.Label.DesiredSize.Height : edge + 13;
+            var y = above ? edge - 16 - outerHeight : edge + 13;
             var lineY = above ? edge - 13 : edge + 9;
-            AddMapCallout(entry, x - labelWidth / 2, y, new(x, lineY),
+            AddMapCallout(entry, x - outerWidth / 2, y, new(x, lineY),
                 new(x, above ? edge + 2 : edge - 3), entry.Zone.Center);
         }
     }

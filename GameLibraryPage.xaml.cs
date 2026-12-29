@@ -1300,8 +1300,8 @@ public sealed partial class GameLibraryPage : Page
         // 1. 无边框全出血长背景壁纸直接融入页面上方（左侧标题与信息，右侧成就在上/游玩在下，底部开始游戏）
         var primaryButton = BuildHeroBanner(card, game, out var heroAchievementBadge, out var heroAchievementText, out var playtimeInfo);
 
-        // 下方内容区统一 16px 左右边距，向上轻叠 24px 承接壁纸底部羽化尾段，彻底消除分界线
-        var content = new StackPanel { Spacing = 12, Padding = new Thickness(16, 0, 16, 0), Margin = new Thickness(0, -24, 0, 0) };
+        // 下方内容区统一 16px 左右边距与响应式最大宽度，向上轻叠 24px 承接壁纸底部羽化尾段，彻底消除分界线
+        var content = CreateDetailContentStack(subView: false, topOverlap: -24);
 
         // 2. 关于这款游戏（内嵌手柄支持、近两周游玩、本地空间占用、开发商速览标签 + 简介）
         if (!string.IsNullOrWhiteSpace(game.Description) || game.Metadata is not null
@@ -1416,11 +1416,11 @@ public sealed partial class GameLibraryPage : Page
             var scrimBrush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
             if (compact)
             {
-                scrimBrush.GradientStops.Add(new GradientStop { Offset = 0.00, Color = Color.FromArgb(28, 10, 13, 20) });
-                scrimBrush.GradientStops.Add(new GradientStop { Offset = 0.22, Color = Color.FromArgb(52, 10, 13, 20) });
-                scrimBrush.GradientStops.Add(new GradientStop { Offset = 0.42, Color = Color.FromArgb(84, 10, 13, 20) });
-                scrimBrush.GradientStops.Add(new GradientStop { Offset = 0.58, Color = Color.FromArgb(58, 10, 13, 20) });
-                scrimBrush.GradientStops.Add(new GradientStop { Offset = 0.74, Color = Color.FromArgb(24, 10, 13, 20) });
+                scrimBrush.GradientStops.Add(new GradientStop { Offset = 0.00, Color = Color.FromArgb(36, 10, 13, 20) });
+                scrimBrush.GradientStops.Add(new GradientStop { Offset = 0.22, Color = Color.FromArgb(72, 10, 13, 20) });
+                scrimBrush.GradientStops.Add(new GradientStop { Offset = 0.42, Color = Color.FromArgb(112, 10, 13, 20) });
+                scrimBrush.GradientStops.Add(new GradientStop { Offset = 0.58, Color = Color.FromArgb(76, 10, 13, 20) });
+                scrimBrush.GradientStops.Add(new GradientStop { Offset = 0.74, Color = Color.FromArgb(28, 10, 13, 20) });
                 scrimBrush.GradientStops.Add(new GradientStop { Offset = 0.88, Color = Color.FromArgb(6, 10, 13, 20) });
                 scrimBrush.GradientStops.Add(new GradientStop { Offset = 1.00, Color = Color.FromArgb(0, 10, 13, 20) });
             }
@@ -1513,7 +1513,9 @@ public sealed partial class GameLibraryPage : Page
         var overlay = new StackPanel
         {
             VerticalAlignment = VerticalAlignment.Bottom,
-            Padding = new Thickness(18, 56, 18, 30),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            MaxWidth = DetailContentMaxWidth,
+            Padding = new Thickness(16, 56, 16, 30),
             Spacing = 8
         };
 
@@ -1801,7 +1803,7 @@ public sealed partial class GameLibraryPage : Page
             HorizontalAlignment = HorizontalAlignment.Stretch,
             MinHeight = 40,
             Padding = new Thickness(6, 7, 6, 7),
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 10)),
             Background = CreateHeroLaunchBrush(warning: warning, running: false),
             Foreground = warning ? LauncherPageTheme.Warning : LauncherPageTheme.OnAccent,
             BorderBrush = warning ? LauncherPageTheme.Warning : new SolidColorBrush(Color.FromArgb(84, 255, 255, 255)),
@@ -2183,15 +2185,22 @@ public sealed partial class GameLibraryPage : Page
         var strip = new Grid { Height = 116 };
         strip.Children.Add(CreateSeamlessHeroBackdrop(heroPath, minHeight: 116, compact: true));
 
-        strip.Children.Add(new TextBlock
+        strip.Children.Add(new Border
         {
-            Text = game.DisplayName,
-            FontSize = 20,
-            FontWeight = FontWeights.Bold,
-            TextTrimming = TextTrimming.CharacterEllipsis,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            MaxWidth = DetailContentMaxWidth,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(18, 10, 18, 44),
-            Foreground = lightNoHero ? LauncherPageTheme.Ink : new SolidColorBrush(Microsoft.UI.Colors.White)
+            Padding = new Thickness(16, 10, 16, 44),
+            Child = new TextBlock
+            {
+                Text = game.DisplayName,
+                FontSize = 20,
+                FontWeight = FontWeights.Bold,
+                FontFamily = GameThemeVisuals.HeadingFont(SettingsService.Current.TileTheme),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxLines = 1,
+                Foreground = lightNoHero ? LauncherPageTheme.Ink : new SolidColorBrush(Microsoft.UI.Colors.White)
+            }
         });
         return strip;
     }
@@ -2200,8 +2209,9 @@ public sealed partial class GameLibraryPage : Page
         bool highlight = false, Brush? highlightBrush = null, bool lightSurface = false)
     {
         var activeBrush = highlightBrush ?? LauncherPageTheme.Accent;
+        var activeColor = activeBrush is SolidColorBrush sb ? sb.Color : LauncherPageTheme.Accent.Color;
         Brush bg = highlight
-            ? new SolidColorBrush(Color.FromArgb(72, 255, 92, 119))
+            ? new SolidColorBrush(Color.FromArgb(lightSurface ? (byte)0x28 : (byte)0x48, activeColor.R, activeColor.G, activeColor.B))
             : lightSurface ? LauncherPageTheme.Surface : new SolidColorBrush(Color.FromArgb(76, 12, 16, 24));
         Brush border = highlight
             ? activeBrush
@@ -2215,7 +2225,7 @@ public sealed partial class GameLibraryPage : Page
             Width = 40,
             Height = 40,
             Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 10)),
             Background = bg,
             BorderBrush = border,
             BorderThickness = new Thickness(1),
@@ -2266,6 +2276,7 @@ public sealed partial class GameLibraryPage : Page
         using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancelToken, timeoutCts.Token);
 
+        var loadingGold = LauncherPageTheme.ReadableStatus(AchievementGoldBrush);
         host.Children.Clear();
         host.Children.Add(CreateDetailCard(new StackPanel
         {
@@ -2273,7 +2284,7 @@ public sealed partial class GameLibraryPage : Page
             Spacing = 8,
             Children =
             {
-                new FontIcon { Glyph = "\uE735", FontSize = 13, Foreground = AchievementGoldBrush, VerticalAlignment = VerticalAlignment.Center },
+                new FontIcon { Glyph = "\uE735", FontSize = 13, Foreground = loadingGold, VerticalAlignment = VerticalAlignment.Center },
                 new TextBlock { Text = "正在读取平台成就数据…", FontSize = 12, Foreground = LauncherPageTheme.MutedInk, VerticalAlignment = VerticalAlignment.Center }
             }
         }));
@@ -2338,8 +2349,9 @@ public sealed partial class GameLibraryPage : Page
         topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+        var summaryGold = LauncherPageTheme.ReadableStatus(AchievementGoldBrush);
         var countRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
-        countRow.Children.Add(new FontIcon { Glyph = "\uE735", FontSize = 13.5, Foreground = AchievementGoldBrush, VerticalAlignment = VerticalAlignment.Center });
+        countRow.Children.Add(new FontIcon { Glyph = "\uE735", FontSize = 13.5, Foreground = summaryGold, VerticalAlignment = VerticalAlignment.Center });
         countRow.Children.Add(new TextBlock
         {
             Text = $"已解锁 {summary.UnlockedCount} / {summary.TotalCount}",
@@ -2410,7 +2422,7 @@ public sealed partial class GameLibraryPage : Page
                 GradientStops =
                 {
                     new GradientStop { Offset = 0.0, Color = accent },
-                    new GradientStop { Offset = 1.0, Color = Color.FromArgb(255, 255, 209, 102) }
+                    new GradientStop { Offset = 1.0, Color = LauncherPageTheme.ReadableColor(Color.FromArgb(255, 255, 209, 102)) }
                 }
             }
         };
@@ -2576,12 +2588,13 @@ public sealed partial class GameLibraryPage : Page
 
     private static Border CreateAchievementIconBox(GameAchievementItem item, double size)
     {
+        var goldBrush = LauncherPageTheme.ReadableStatus(AchievementGoldBrush);
         var box = new Grid { Width = size, Height = size };
         box.Children.Add(new FontIcon
         {
             Glyph = item.Unlocked ? "\uE735" : "\uE72E",
             FontSize = size * 0.42,
-            Foreground = item.Unlocked ? AchievementGoldBrush : LauncherPageTheme.MutedInk,
+            Foreground = item.Unlocked ? goldBrush : LauncherPageTheme.MutedInk,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         });
@@ -2599,9 +2612,9 @@ public sealed partial class GameLibraryPage : Page
         {
             Width = size,
             Height = size,
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 8)),
             Background = LauncherPageTheme.Surface,
-            BorderBrush = item.Unlocked ? AchievementGoldBrush : LauncherPageTheme.Border,
+            BorderBrush = item.Unlocked ? goldBrush : LauncherPageTheme.Border,
             BorderThickness = new Thickness(item.Unlocked ? 1.2 : 1),
             VerticalAlignment = VerticalAlignment.Center,
             Child = box
@@ -2740,7 +2753,7 @@ public sealed partial class GameLibraryPage : Page
                     CornerRadius = new CornerRadius(8),
                     Background = isTarget ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface,
                     BorderBrush = isTarget ? LauncherPageTheme.Accent : restBorder,
-                    BorderThickness = new Thickness(isTarget ? 2 : 1),
+                    BorderThickness = new Thickness(1),
                     Opacity = isTarget ? 1.0 : restOpacity
                 };
                 AutomationProperties.SetName(rowBtn, $"{(item.Unlocked ? "已解锁" : "未解锁")}：{item.Name}");
@@ -2748,7 +2761,6 @@ public sealed partial class GameLibraryPage : Page
                 {
                     rowBtn.Background = LauncherPageTheme.AccentTint;
                     rowBtn.BorderBrush = LauncherPageTheme.Accent;
-                    rowBtn.BorderThickness = new Thickness(2);
                     rowBtn.Opacity = 1.0;
                     ScrollRowIntoView(rowBtn, center: false);
                     AnimateFocusScale(rowBtn, focused: true);
@@ -2757,7 +2769,6 @@ public sealed partial class GameLibraryPage : Page
                 {
                     rowBtn.Background = LauncherPageTheme.Surface;
                     rowBtn.BorderBrush = restBorder;
-                    rowBtn.BorderThickness = new Thickness(1);
                     rowBtn.Opacity = restOpacity;
                     AnimateFocusScale(rowBtn, focused: false);
                 };
@@ -2951,9 +2962,10 @@ public sealed partial class GameLibraryPage : Page
 
     private Button CreateNewsCard(GameNewsItem item, ImageSource? fallbackBmp, CancellationToken token)
     {
+        var newsRadius = GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 12);
         var root = new Grid
         {
-            CornerRadius = new CornerRadius(12),
+            CornerRadius = new CornerRadius(Math.Max(0, newsRadius - 1)),
             Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x0C, 0x12, 0x20))
         };
 
@@ -3570,6 +3582,29 @@ public sealed partial class GameLibraryPage : Page
         }
 
         // 底部柔和暗纱 + 日期与来源标签
+        var shotCaptionGrid = new Grid { ColumnSpacing = 6 };
+        shotCaptionGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        shotCaptionGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        shotCaptionGrid.Children.Add(new TextBlock
+        {
+            Text = item.IsVideo ? "录屏" : item.Source,
+            FontSize = 10,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(Color.FromArgb(236, 255, 255, 255)),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1,
+            HorizontalAlignment = HorizontalAlignment.Left
+        });
+        var shotTimeText = new TextBlock
+        {
+            Text = item.CapturedAt > DateTimeOffset.MinValue ? item.CapturedAt.ToLocalTime().ToString("MM/dd HH:mm") : "",
+            FontSize = 10,
+            Foreground = new SolidColorBrush(Color.FromArgb(204, 224, 232, 244)),
+            HorizontalAlignment = HorizontalAlignment.Right
+        };
+        Grid.SetColumn(shotTimeText, 1);
+        shotCaptionGrid.Children.Add(shotTimeText);
+        var shotRadius = GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 10);
         surface.Children.Add(new Border
         {
             VerticalAlignment = VerticalAlignment.Bottom,
@@ -3584,32 +3619,12 @@ public sealed partial class GameLibraryPage : Page
                     new GradientStop { Offset = 1.0, Color = Color.FromArgb(186, 6, 9, 14) }
                 }
             },
-            Child = new Grid
-            {
-                Children =
-                {
-                    new TextBlock
-                    {
-                        Text = item.IsVideo ? "录屏" : item.Source,
-                        FontSize = 10,
-                        FontWeight = FontWeights.SemiBold,
-                        Foreground = new SolidColorBrush(Color.FromArgb(236, 255, 255, 255)),
-                        HorizontalAlignment = HorizontalAlignment.Left
-                    },
-                    new TextBlock
-                    {
-                        Text = item.CapturedAt > DateTimeOffset.MinValue ? item.CapturedAt.ToLocalTime().ToString("MM/dd HH:mm") : "",
-                        FontSize = 10,
-                        Foreground = new SolidColorBrush(Color.FromArgb(204, 224, 232, 244)),
-                        HorizontalAlignment = HorizontalAlignment.Right
-                    }
-                }
-            }
+            Child = shotCaptionGrid
         });
 
         var clipHost = new Border
         {
-            CornerRadius = new CornerRadius(9),
+            CornerRadius = new CornerRadius(Math.Max(0, shotRadius - 1)),
             Child = surface
         };
 
@@ -3617,10 +3632,10 @@ public sealed partial class GameLibraryPage : Page
         {
             Content = clipHost,
             Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(shotRadius),
             Background = LauncherPageTheme.Card,
             BorderBrush = LauncherPageTheme.Border,
-            BorderThickness = new Thickness(1.5)
+            BorderThickness = new Thickness(1)
         };
         AutomationProperties.SetName(cardBtn, $"{item.Source} {item.CapturedAt.ToLocalTime():MM/dd HH:mm}");
         ToolTipService.SetToolTip(cardBtn, item.IsVideo ? "使用系统播放器打开录屏" : "点击预览大图");
@@ -3975,7 +3990,7 @@ public sealed partial class GameLibraryPage : Page
             {
                 Width = 22,
                 Height = 22,
-                CornerRadius = new CornerRadius(6),
+                CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 6)),
                 Background = LauncherPageTheme.AccentTint,
                 BorderBrush = LauncherPageTheme.AccentBorder,
                 BorderThickness = new Thickness(1),

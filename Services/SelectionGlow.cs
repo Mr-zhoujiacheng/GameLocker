@@ -63,7 +63,8 @@ internal sealed class SelectionGlow
     private readonly Canvas _layer = new() { IsHitTestVisible = false, IsTabStop = false };
     private readonly Border?[] _rings;
     private Border? _crispBorder;
-    private bool _adjustTargetBorder = true;
+    private bool _adjustTargetBorder;
+    private bool _hasExplicitRadius;
     private Microsoft.UI.Xaml.Shapes.Path? _mechaFrame;
     private Microsoft.UI.Xaml.Shapes.Path? _cyberFrame;
     private Microsoft.UI.Xaml.Shapes.Path? _cyberRail;
@@ -115,7 +116,7 @@ internal sealed class SelectionGlow
     /// <summary>在页面根 Grid 上挂一层光晕；根不是 Panel 时返回 null（页面自己判断）。</summary>
     public static SelectionGlow? Attach(Panel root, GlowProfile profile = GlowProfile.Full,
         Windows.UI.Color? color = null, bool clipToScrollHost = true, FrameworkElement? viewport = null,
-        SolidColorBrush? themeBrush = null, bool adjustTargetBorder = true)
+        SolidColorBrush? themeBrush = null, bool adjustTargetBorder = false)
     {
         var glow = new SelectionGlow(profile);
         if (color is { } c) glow._color = c;
@@ -139,16 +140,20 @@ internal sealed class SelectionGlow
         return null;
     }
 
-    /// <summary>把光晕贴到使用等圆角的控件上。</summary>
-    public void Show(FrameworkElement target) => Show(target, target switch
+    private static double ReadCornerRadius(FrameworkElement target) => target switch
     {
         Control control => control.CornerRadius.TopLeft,
         Border border => border.CornerRadius.TopLeft,
         _ => 0
-    });
+    };
+
+    /// <summary>把光晕贴到使用等圆角的控件上。</summary>
+    public void Show(FrameworkElement target) => ShowInternal(target, ReadCornerRadius(target), explicitRadius: false);
 
     /// <summary>把光晕贴到控件上，也可显式指定圆角。</summary>
-    public void Show(FrameworkElement target, double cornerRadius)
+    public void Show(FrameworkElement target, double cornerRadius) => ShowInternal(target, cornerRadius, explicitRadius: true);
+
+    private void ShowInternal(FrameworkElement target, double cornerRadius, bool explicitRadius)
     {
         if (!ReferenceEquals(_target, target))
         {
@@ -158,15 +163,18 @@ internal sealed class SelectionGlow
             target.Unloaded += OnTargetUnloaded;
             TrackTargetLayout(target);
         }
+        _hasExplicitRadius = explicitRadius;
         _radius = cornerRadius;
-        // 描边统一成 2.5px（原本多细都先记下来，移走时还原）
-        if (!Rest.TryGetValue(target, out var rest))
-        {
-            rest = new RestThickness { Value = ReadThickness(target) };
-            Rest.Add(target, rest);
-        }
+        // 仅在显式开启时才修改目标 BorderThickness；默认走覆盖层绘制，避免改边框厚度触发布局重排或换行导致页面跳动。
         if (_adjustTargetBorder)
+        {
+            if (!Rest.TryGetValue(target, out var rest))
+            {
+                rest = new RestThickness { Value = ReadThickness(target) };
+                Rest.Add(target, rest);
+            }
             WriteThickness(target, new Thickness(PageCursorThickness));
+        }
         Move();
     }
 
@@ -343,9 +351,11 @@ internal sealed class SelectionGlow
             _clipBounds = clip;
             _layer.Clip = clip is { } bounds ? new RectangleGeometry { Rect = bounds } : null;
         }
-        if (_drawnBounds is { } previous && previous.Equals(rect) && _drawnRadius == _radius) return;
+        var radius = _hasExplicitRadius ? _radius : ReadCornerRadius(_target);
+        if (_drawnBounds is { } previous && previous.Equals(rect) && _drawnRadius == radius) return;
         _drawnBounds = rect;
-        _drawnRadius = _radius;
+        _drawnRadius = radius;
+        _radius = radius;
 
         if (_cyberStyle)
         {

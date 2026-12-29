@@ -56,6 +56,7 @@ public sealed partial class GameLibraryPage
     private TextBlock? _optiLiveSyncTipText;
     private Action<bool>? _setOptiRestartVisible;
     private Action<bool>? _syncOptiOverlayToggle;
+    private string? _optiPrimaryIdleTitle;
 
     private sealed record OptiStatusBrushes(
         SolidColorBrush GreenFg,
@@ -334,14 +335,14 @@ public sealed partial class GameLibraryPage
     {
         if (_optiSettingsOpen)
         {
-            var settingsContent = new StackPanel { Spacing = 12, Padding = new Thickness(16, 14, 16, 0) };
+            var settingsContent = CreateDetailContentStack(subView: true);
             var settingsPrimary = BuildOptiSettingsPage(settingsContent, game);
             body.Children.Add(settingsContent);
             return settingsPrimary;
         }
 
         body.Children.Add(BuildCompactHeroStrip(game));
-        var content = new StackPanel { Spacing = 12, Padding = new Thickness(16, 0, 16, 0), Margin = new Thickness(0, -40, 0, 0) };
+        var content = CreateDetailContentStack();
         var primary = BuildOptiCard(content, game);
         body.Children.Add(content);
         return primary;
@@ -484,8 +485,9 @@ public sealed partial class GameLibraryPage
         {
             Tag = GameThemeVisuals.PanelOptionTag,
             Content = primaryContent,
-            Height = 46,
+            MinHeight = 46,
             HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             CornerRadius = actionRadius,
             Background = isInjected
@@ -495,7 +497,7 @@ public sealed partial class GameLibraryPage
                 ? LauncherPageTheme.Accent
                 : (isUnsupported ? dangerBorder : LauncherPageTheme.Accent),
             BorderThickness = new Thickness(1, 1, 1, 2),
-            Padding = new Thickness(12, 4, 12, 4)
+            Padding = new Thickness(12, 5, 12, 5)
         };
         AutomationProperties.SetName(primaryBtn, isInjected ? "已注入 OptiScaler（点此重新注入）" : "一键注入 OptiScaler");
         primaryBtn.Click += async (_, _) => await HandleOptiPrimaryClickAsync(game);
@@ -651,39 +653,44 @@ public sealed partial class GameLibraryPage
 
         if (!isInjected)
         {
-            card.Children.Add(new Border
+            // 未注入时不平铺整屏灰掉的长控制列表，改为紧凑功能导览卡，视觉清爽无死灰感
+            var guideStack = new StackPanel { Spacing = 9 };
+            guideStack.Children.Add(new TextBlock
             {
-                CornerRadius = GetOptiControlRadius(10),
-                Background = LauncherPageTheme.Surface,
-                BorderBrush = LauncherPageTheme.Border,
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(12, 9, 12, 9),
-                Child = new TextBlock
-                {
-                    Text = "请先点击上方「一键注入」。注入完成后即可直接在此修改 OptiScaler 菜单各项功能并查看实时生效状态。",
-                    FontSize = 11.5,
-                    Foreground = LauncherPageTheme.MutedInk,
-                    TextWrapping = TextWrapping.Wrap
-                }
+                Text = "点击上方「一键注入」后，可直接在卡片内调节以下功能：",
+                FontSize = 11.8,
+                Foreground = LauncherPageTheme.MutedInk,
+                TextWrapping = TextWrapping.Wrap
             });
+            guideStack.Children.Add(CreateModGuideFeatureRow(
+                new FontIcon { Glyph = "\uE7F4", FontSize = 13.5, Foreground = LauncherPageTheme.Accent },
+                LauncherPageTheme.Accent.Color,
+                "实时超分替换",
+                "按 DX11/DX12/Vulkan 管线自由切换 XeSS / FSR2 / FSR3 / FSR4 / DLSS"));
+            guideStack.Children.Add(CreateModGuideFeatureRow(
+                new FontIcon { Glyph = "\uE9D9", FontSize = 13.5, Foreground = LauncherPageTheme.Success },
+                LauncherPageTheme.Success.Color,
+                "帧生成与延迟优化",
+                "支持 OptiFG / DLSSG / FSRFG 帧生成、倍率与 HUD 防闪烁"));
+            guideStack.Children.Add(CreateModGuideFeatureRow(
+                new FontIcon { Glyph = "\uE790", FontSize = 13.5, Foreground = LauncherPageTheme.ReadableStatus(LauncherPageTheme.Warning) },
+                LauncherPageTheme.Warning.Color,
+                "锐化、输出缩放与 FPS 浮层",
+                "内置 RCAS 锐化、分辨率缩放与实时性能浮层热键联动"));
+            card.Children.Add(CreateDetailCard(guideStack));
+            return primaryBtn;
         }
 
-        var controlsHost = new StackPanel
-        {
-            Spacing = 10,
-            Opacity = isInjected ? 1.0 : 0.42
-        };
+        var controlsHost = new StackPanel { Spacing = 10 };
 
         controlsHost.Children.Add(BuildOptiUpscalerCard(game, state, isInjected));
         controlsHost.Children.Add(BuildOptiFrameGenCard(game, state, isInjected));
         controlsHost.Children.Add(BuildOptiSharpnessAndScalingCard(game, state, isInjected));
         controlsHost.Children.Add(BuildOptiFramerateAndOverlayCard(game, state, isInjected));
-
-        if (isInjected)
-            controlsHost.Children.Add(BuildOptiIniActionRow(game, state));
+        controlsHost.Children.Add(BuildOptiIniActionRow(game, state));
 
         card.Children.Add(controlsHost);
-        if (isInjected) UpdateOptiLiveStatusDashboard(state);
+        UpdateOptiLiveStatusDashboard(state);
         return primaryBtn;
     }
 
@@ -1464,7 +1471,7 @@ public sealed partial class GameLibraryPage
         {
             Text = "提示：当前游戏目录尚未部署所选 FSR4 模型 DLL。",
             FontSize = 11,
-            Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xFB, 0xBF, 0x24)),
+            Foreground = LauncherPageTheme.ReadableStatus(LauncherPageTheme.Warning),
             TextWrapping = TextWrapping.Wrap
         };
         _optiFsr4MissingTip = fsr4MissingTip;
@@ -1623,22 +1630,12 @@ public sealed partial class GameLibraryPage
         var stack = new StackPanel { Spacing = 10 };
         stack.Children.Add(BuildOptiCardTitle("锐化与分辨率缩放", "\uE790"));
 
-        stack.Children.Add(BuildOptiToggleRow(
-            "覆写画面锐化",
-            "启用后接管游戏自带锐化强度",
-            menu.OverrideSharpness,
-            enabled,
-            next =>
-            {
-                menu.OverrideSharpness = next;
-                CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: true);
-            }));
-
         var sharpValueText = new TextBlock
         {
             Text = $"{Math.Round(menu.Sharpness * 100):0}%",
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
+            FontFamily = new FontFamily("Consolas"),
             Foreground = LauncherPageTheme.Accent,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -1650,7 +1647,8 @@ public sealed partial class GameLibraryPage
             SmallChange = 5,
             LargeChange = 10,
             Value = Math.Round(Math.Clamp(menu.Sharpness, 0.0, 1.0) * 100),
-            IsEnabled = enabled,
+            IsEnabled = enabled && menu.OverrideSharpness,
+            IsThumbToolTipEnabled = false,
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
         AutomationProperties.SetName(sharpSlider, "锐化强度滑块");
@@ -1661,7 +1659,22 @@ public sealed partial class GameLibraryPage
             sharpValueText.Text = $"{Math.Round(e.NewValue):0}%";
             CommitOptiMenuChange(game, state, immediate: false, requiresRestartIfRunning: true);
         };
-        stack.Children.Add(BuildOptiSliderBlock("锐化强度 (Sharpness)", sharpValueText, sharpSlider));
+        var sharpBlock = BuildOptiSliderBlock("锐化强度", sharpValueText, sharpSlider, "0%", "100%");
+        sharpBlock.Opacity = enabled && menu.OverrideSharpness ? 1.0 : 0.48;
+
+        stack.Children.Add(BuildOptiToggleRow(
+            "覆写画面锐化",
+            "启用后接管游戏自带锐化强度",
+            menu.OverrideSharpness,
+            enabled,
+            next =>
+            {
+                menu.OverrideSharpness = next;
+                sharpSlider.IsEnabled = enabled && next;
+                sharpBlock.Opacity = enabled && next ? 1.0 : 0.48;
+                CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: true);
+            }));
+        stack.Children.Add(sharpBlock);
 
         stack.Children.Add(BuildOptiToggleRow(
             "RCAS / CAS 对比度锐化",
@@ -1674,22 +1687,12 @@ public sealed partial class GameLibraryPage
                 CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: true);
             }));
 
-        stack.Children.Add(BuildOptiToggleRow(
-            "输出分辨率缩放 (OutputScaling)",
-            "按比例超采样或降采样输出分辨率",
-            menu.OutputScalingEnabled,
-            enabled,
-            next =>
-            {
-                menu.OutputScalingEnabled = next;
-                CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: true);
-            }));
-
         var scaleValueText = new TextBlock
         {
             Text = $"{menu.OutputScalingMultiplier:0.00}x",
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
+            FontFamily = new FontFamily("Consolas"),
             Foreground = LauncherPageTheme.Accent,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -1701,7 +1704,8 @@ public sealed partial class GameLibraryPage
             SmallChange = 5,
             LargeChange = 10,
             Value = Math.Round(Math.Clamp(menu.OutputScalingMultiplier, 0.50, 2.00) * 100),
-            IsEnabled = enabled,
+            IsEnabled = enabled && menu.OutputScalingEnabled,
+            IsThumbToolTipEnabled = false,
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
         AutomationProperties.SetName(scaleSlider, "输出缩放倍率滑块");
@@ -1712,7 +1716,22 @@ public sealed partial class GameLibraryPage
             scaleValueText.Text = $"{menu.OutputScalingMultiplier:0.00}x";
             CommitOptiMenuChange(game, state, immediate: false, requiresRestartIfRunning: true);
         };
-        stack.Children.Add(BuildOptiSliderBlock("缩放倍率 (Multiplier)", scaleValueText, scaleSlider));
+        var scaleBlock = BuildOptiSliderBlock("缩放倍率", scaleValueText, scaleSlider, "0.50x", "2.00x");
+        scaleBlock.Opacity = enabled && menu.OutputScalingEnabled ? 1.0 : 0.48;
+
+        stack.Children.Add(BuildOptiToggleRow(
+            "输出分辨率缩放 (OutputScaling)",
+            "按比例超采样或降采样输出分辨率",
+            menu.OutputScalingEnabled,
+            enabled,
+            next =>
+            {
+                menu.OutputScalingEnabled = next;
+                scaleSlider.IsEnabled = enabled && next;
+                scaleBlock.Opacity = enabled && next ? 1.0 : 0.48;
+                CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: true);
+            }));
+        stack.Children.Add(scaleBlock);
 
         return WrapOptiSectionCard(stack);
     }
@@ -1820,7 +1839,9 @@ public sealed partial class GameLibraryPage
             {
                 menu.OverlayMenu = next;
                 CommitOptiMenuChange(game, state, immediate: true, requiresRestartIfRunning: true);
-            }));
+            },
+            out var syncOverlayToggle));
+        _syncOptiOverlayToggle = syncOverlayToggle;
 
         stack.Children.Add(BuildOptiToggleRow(
             "显卡伪装 (DLSS Spoofing)",
@@ -1886,7 +1907,12 @@ public sealed partial class GameLibraryPage
         var state = _currentOptiState;
         var cfg = state?.Config ?? GameLibraryOptiService.LoadConfig(game.Id);
 
-        host.Children.Add(CreateSectionHeader("OptiScaler 卡片设置", "\uE713"));
+        host.Children.Add(CreateSubViewHeaderBar(
+            "OptiScaler 设置",
+            "\uE713",
+            CloseOptiSettings,
+            out _,
+            subtitle: game.DisplayName));
 
         // 1. 目标游戏主程序 (.exe)
         var exeCardStack = new StackPanel { Spacing = 8 };
@@ -2826,8 +2852,19 @@ public sealed partial class GameLibraryPage
         if (_optiPrimaryButton is not null) _optiPrimaryButton.IsEnabled = !busy;
         if (_optiRestoreButton is not null)
             _optiRestoreButton.IsEnabled = !busy && (_currentOptiState?.HasBackup ?? false);
-        if (busy && busyTitle is not null && _optiPrimaryTitle is not null)
-            _optiPrimaryTitle.Text = busyTitle;
+        if (_optiPrimaryTitle is not null)
+        {
+            if (busy && busyTitle is not null)
+            {
+                _optiPrimaryIdleTitle ??= _optiPrimaryTitle.Text;
+                _optiPrimaryTitle.Text = busyTitle;
+            }
+            else if (!busy && _optiPrimaryIdleTitle is not null)
+            {
+                _optiPrimaryTitle.Text = _optiPrimaryIdleTitle;
+                _optiPrimaryIdleTitle = null;
+            }
+        }
     }
 
     private void ShowOptiStatus(string message, double? progress, int autoHideMs = 0)
@@ -3036,7 +3073,7 @@ public sealed partial class GameLibraryPage
     {
         var row = new Grid { ColumnSpacing = 10 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(168, GridUnitType.Pixel) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(198, GridUnitType.Pixel) });
 
         var textCol = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
         textCol.Children.Add(new TextBlock
@@ -3061,22 +3098,58 @@ public sealed partial class GameLibraryPage
         return row;
     }
 
-    private static StackPanel BuildOptiSliderBlock(string label, TextBlock valueText, Slider slider)
+    private static Border BuildOptiSliderBlock(string label, TextBlock valueText, Slider slider, string? minHint = null, string? maxHint = null)
     {
-        var header = new Grid();
+        slider.IsThumbToolTipEnabled = false;
+        slider.Margin = new Thickness(0, -2, 0, -4);
+
+        var header = new Grid { ColumnSpacing = 6 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(new TextBlock { Text = label, FontSize = 11.5, Foreground = LauncherPageTheme.MutedInk });
+        header.Children.Add(new TextBlock
+        {
+            Text = label,
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Ink,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1,
+            VerticalAlignment = VerticalAlignment.Center
+        });
         Grid.SetColumn(valueText, 1);
         header.Children.Add(valueText);
-        return new StackPanel { Spacing = 2, Children = { header, slider } };
+
+        var inner = new StackPanel { Spacing = 3, Children = { header, slider } };
+        if (!string.IsNullOrEmpty(minHint) || !string.IsNullOrEmpty(maxHint))
+        {
+            var rangeRow = new Grid();
+            if (!string.IsNullOrEmpty(minHint))
+                rangeRow.Children.Add(new TextBlock { Text = minHint, FontSize = 9.5, Foreground = LauncherPageTheme.MutedInk, Opacity = 0.72 });
+            if (!string.IsNullOrEmpty(maxHint))
+                rangeRow.Children.Add(new TextBlock { Text = maxHint, FontSize = 9.5, Foreground = LauncherPageTheme.MutedInk, Opacity = 0.72, HorizontalAlignment = HorizontalAlignment.Right });
+            inner.Children.Add(rangeRow);
+        }
+
+        return new Border
+        {
+            Background = LauncherPageTheme.Surface,
+            BorderBrush = LauncherPageTheme.Border,
+            BorderThickness = new Thickness(1),
+            CornerRadius = GetOptiControlRadius(8),
+            Padding = new Thickness(10, 8, 10, 8),
+            Child = inner
+        };
     }
 
     private static Button BuildOptiToggleRow(string title, string subtitle, bool initial, bool enabled, Action<bool> onChanged)
+        => BuildOptiToggleRow(title, subtitle, initial, enabled, onChanged, out _);
+
+    private static Button BuildOptiToggleRow(string title, string subtitle, bool initial, bool enabled, Action<bool> onChanged, out Action<bool> syncExternal)
     {
         var current = initial;
         var theme = SettingsService.Current.TileTheme;
-        var sharpTrack = theme is TileTheme.Cyberpunk or TileTheme.PixelArcade or TileTheme.RetroCrt;
+        var sharpTrack = theme is TileTheme.Cyberpunk or TileTheme.PixelArcade or TileTheme.RetroCrt
+            or TileTheme.MechaWorkshop or TileTheme.CrimsonObsidian;
         var track = new Border
         {
             Width = 38,
@@ -3106,6 +3179,7 @@ public sealed partial class GameLibraryPage
 
         void Sync(bool on)
         {
+            current = on;
             track.Background = on ? LauncherPageTheme.Accent : LauncherPageTheme.Surface;
             track.BorderBrush = on ? LauncherPageTheme.Accent : LauncherPageTheme.Border;
             knob.Background = on ? LauncherPageTheme.OnAccent : LauncherPageTheme.Ink;
@@ -3114,6 +3188,7 @@ public sealed partial class GameLibraryPage
             stateLabel.Foreground = on ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk;
         }
         Sync(current);
+        syncExternal = Sync;
 
         var row = new Grid { ColumnSpacing = 8 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

@@ -243,19 +243,14 @@ public sealed partial class GameLibraryPage
         _syncMapRunningVisual = null;
         if (_gamepadMapEditorOpen)
         {
-            var editorHost = new StackPanel { Spacing = 12, Padding = new Thickness(16, 14, 16, 0) };
+            var editorHost = CreateDetailContentStack(subView: true);
             var editorPrimary = BuildGamepadMapEditorView(editorHost, game);
             body.Children.Add(editorHost);
             return editorPrimary;
         }
 
         body.Children.Add(BuildCompactHeroStrip(game));
-        var content = new StackPanel
-        {
-            Spacing = 12,
-            Padding = new Thickness(16, 0, 16, 0),
-            Margin = new Thickness(0, -40, 0, 0)
-        };
+        var content = CreateDetailContentStack();
         var primary = BuildGamepadMapMainView(content, game);
         body.Children.Add(content);
         return primary;
@@ -589,21 +584,21 @@ public sealed partial class GameLibraryPage
 
             if (!hasRules && currentMode != LibraryMappingMode.Off)
             {
-                stateDot.Fill = LauncherPageTheme.Warning;
+                var warnBrush = LauncherPageTheme.ReadableStatus(LauncherPageTheme.Warning);
+                stateDot.Fill = warnBrush;
                 badgeText.Text = currentMode == LibraryMappingMode.Automatic ? "自动 · 待配规则" : "本次 · 待配规则";
-                badgeText.Foreground = LauncherPageTheme.Warning;
+                badgeText.Foreground = warnBrush;
                 badgeBorder.Background = new SolidColorBrush(Color.FromArgb(light ? (byte)0x1E : (byte)0x28, 0xFF, 0xB3, 0x47));
-                badgeBorder.BorderBrush = LauncherPageTheme.Warning;
+                badgeBorder.BorderBrush = warnBrush;
             }
             else if (activeAndReady)
             {
-                var green = Color.FromArgb(0xFF, 0x10, 0xB9, 0x81);
-                var greenFg = light ? Color.FromArgb(0xFF, 0x04, 0x78, 0x57) : Color.FromArgb(0xFF, 0x34, 0xD3, 0x99);
-                stateDot.Fill = _heroGameRunning ? new SolidColorBrush(green) : LauncherPageTheme.Accent;
+                var green = LauncherPageTheme.Success.Color;
+                stateDot.Fill = _heroGameRunning ? LauncherPageTheme.Success : LauncherPageTheme.Accent;
                 badgeText.Text = _heroGameRunning
                     ? "游戏运行生效中"
                     : (currentMode == LibraryMappingMode.Automatic ? "前台自动待命" : "本次运行已启用");
-                badgeText.Foreground = _heroGameRunning ? new SolidColorBrush(greenFg) : LauncherPageTheme.Accent;
+                badgeText.Foreground = _heroGameRunning ? LauncherPageTheme.Success : LauncherPageTheme.Accent;
                 badgeBorder.Background = _heroGameRunning
                     ? new SolidColorBrush(Color.FromArgb(light ? (byte)0x20 : (byte)0x2A, green.R, green.G, green.B))
                     : LauncherPageTheme.AccentTint;
@@ -809,30 +804,29 @@ public sealed partial class GameLibraryPage
         var stageHeader = new Grid { ColumnSpacing = 8 };
         stageHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         stageHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        stageHeader.Children.Add(new StackPanel
+        var stageTitleRow = new Grid { ColumnSpacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        stageTitleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        stageTitleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        stageTitleRow.Children.Add(new FontIcon
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            VerticalAlignment = VerticalAlignment.Center,
-            Children =
-            {
-                new FontIcon
-                {
-                    Glyph = "\uE7FC",
-                    FontSize = 12,
-                    Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0x7D, 0xB8, 0xFF)),
-                    VerticalAlignment = VerticalAlignment.Center
-                },
-                new TextBlock
-                {
-                    Text = $"手柄键位总览 · {diagram.BrandDisplayName}",
-                    FontSize = 12,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = new SolidColorBrush(Color.FromArgb(0xF0, 0xF1, 0xF5, 0xFB)),
-                    VerticalAlignment = VerticalAlignment.Center
-                }
-            }
+            Glyph = "\uE7FC",
+            FontSize = 12,
+            Foreground = LauncherPageTheme.Accent,
+            VerticalAlignment = VerticalAlignment.Center
         });
+        var stageTitleText = new TextBlock
+        {
+            Text = $"手柄键位总览 · {diagram.BrandDisplayName}",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(Color.FromArgb(0xF0, 0xF1, 0xF5, 0xFB)),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(stageTitleText, 1);
+        stageTitleRow.Children.Add(stageTitleText);
+        stageHeader.Children.Add(stageTitleRow);
         var stageTip = new TextBlock
         {
             Text = "点按按键或背键可直接改键",
@@ -1204,12 +1198,9 @@ public sealed partial class GameLibraryPage
             Children = { diagramView, sourceHintText }
         });
 
-        var sourceCardStack = new StackPanel
-        {
-            Spacing = 10,
-            Children = { sourceToolbar, darkDiagramStage }
-        };
-        host.Children.Add(CreateDetailCard(sourceCardStack));
+        // 直接平铺工具栏 + 全宽手柄舞台，取消外层双套 CreateDetailCard，编辑图与概览图保持同样宽大
+        host.Children.Add(sourceToolbar);
+        host.Children.Add(darkDiagramStage);
 
         // 3) 当前选中按键的输出绑定卡
         var bindingChipsHost = new GameLibraryWrapPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -1356,7 +1347,7 @@ public sealed partial class GameLibraryPage
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Children =
                 {
-                    new FontIcon { Glyph = "\uE765", FontSize = 13, Foreground = LauncherPageTheme.Accent, VerticalAlignment = VerticalAlignment.Center },
+                    new FontIcon { Glyph = "\uE75B", FontSize = 13, Foreground = LauncherPageTheme.Accent, VerticalAlignment = VerticalAlignment.Center },
                     new TextBlock { Text = "屏幕键盘", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = LauncherPageTheme.Ink, VerticalAlignment = VerticalAlignment.Center }
                 }
             },
@@ -1447,45 +1438,48 @@ public sealed partial class GameLibraryPage
         Grid.SetColumn(mouseTipText, 1);
         mouseHeader.Children.Add(mouseTipText);
 
-        var mouseGrid = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
-        for (var c = 0; c < 4; c++)
-            mouseGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var mouseRows = (QuickMouseButtons.Length + 3) / 4;
-        for (var r = 0; r < mouseRows; r++)
-            mouseGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-        for (var i = 0; i < QuickMouseButtons.Length; i++)
+        // 按行等宽排布（首行 4 格，末行不足 4 格时自动均分整行宽度，消除右下角孤立空位）
+        var mouseGrid = new StackPanel { Spacing = 6 };
+        const int mousePerRow = 4;
+        for (var rowStart = 0; rowStart < QuickMouseButtons.Length; rowStart += mousePerRow)
         {
-            var qm = QuickMouseButtons[i];
-            var tb = new TextBlock
+            var countInRow = Math.Min(mousePerRow, QuickMouseButtons.Length - rowStart);
+            var rowGrid = new Grid { ColumnSpacing = 6 };
+            for (var c = 0; c < countInRow; c++)
             {
-                Text = qm.ShortLabel,
-                FontSize = 11.5,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            var chip = new Button
-            {
-                Content = tb,
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                MinHeight = 32,
-                Padding = new Thickness(4, 3, 4, 3),
-                CornerRadius = chipRadius
-            };
-            var fullMouseName = KeySendService.MouseLabel(qm.Code);
-            AutomationProperties.SetName(chip, $"绑定输出：{fullMouseName}");
-            ToolTipService.SetToolTip(chip, $"{fullMouseName}（触发时鼠标指针需位于游戏窗口内）");
-            var code = qm.Code;
-            chip.Click += (_, _) => ApplyTargetBinding(new GamepadMapping
-            {
-                Source = _selectedMapSource,
-                TargetKind = MappingTargetKind.Mouse,
-                TargetMouse = code
-            });
-            Grid.SetRow(chip, i / 4);
-            Grid.SetColumn(chip, i % 4);
-            mouseGrid.Children.Add(chip);
-            quickMouseChips[i] = (code, chip, tb);
+                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                var i = rowStart + c;
+                var qm = QuickMouseButtons[i];
+                var tb = new TextBlock
+                {
+                    Text = qm.ShortLabel,
+                    FontSize = 11.5,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                var chip = new Button
+                {
+                    Content = tb,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    MinHeight = 32,
+                    Padding = new Thickness(4, 3, 4, 3),
+                    CornerRadius = chipRadius
+                };
+                var fullMouseName = KeySendService.MouseLabel(qm.Code);
+                AutomationProperties.SetName(chip, $"绑定输出：{fullMouseName}");
+                ToolTipService.SetToolTip(chip, $"{fullMouseName}（触发时鼠标指针需位于游戏窗口内）");
+                var code = qm.Code;
+                chip.Click += (_, _) => ApplyTargetBinding(new GamepadMapping
+                {
+                    Source = _selectedMapSource,
+                    TargetKind = MappingTargetKind.Mouse,
+                    TargetMouse = code
+                });
+                Grid.SetColumn(chip, c);
+                rowGrid.Children.Add(chip);
+                quickMouseChips[i] = (code, chip, tb);
+            }
+            mouseGrid.Children.Add(rowGrid);
         }
 
         var targetCardStack = new StackPanel

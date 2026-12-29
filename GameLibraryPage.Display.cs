@@ -31,18 +31,18 @@ public sealed partial class GameLibraryPage
             _ = RefreshDisplayStateAsync(game.Id, rebuildOnComplete: true);
     }
 
-    private void ScheduleRebuildDisplaySectionOnly(bool focusContent = false)
+    private void ScheduleRebuildDisplaySectionOnly(bool focusContent = false, bool resetScroll = false)
     {
         if (_displayRebuildQueued) return;
         _displayRebuildQueued = true;
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
         {
             _displayRebuildQueued = false;
-            RebuildDisplaySectionOnly(focusContent);
+            RebuildDisplaySectionOnly(focusContent, resetScroll);
         });
     }
 
-    private void RebuildDisplaySectionOnly(bool focusContent = false)
+    private void RebuildDisplaySectionOnly(bool focusContent = false, bool resetScroll = false)
     {
         _displayRebuildQueued = false;
         var index = FindDetailSectionIndex(GameLibraryCardIds.Display);
@@ -50,7 +50,7 @@ public sealed partial class GameLibraryPage
 
         var section = _detailSections[index];
         if (!section.IsBuilt && _detailSection != index) return;
-        var keepScroll = section.View.VerticalOffset;
+        var keepScroll = resetScroll ? 0 : section.View.VerticalOffset;
         var wasOnDisplayContent = _detailSection == index && !_detailCursorOnNavBar;
         if (_detailSection == index)
         {
@@ -71,7 +71,11 @@ public sealed partial class GameLibraryPage
         GameThemeVisuals.ApplyPanelDetailsTo(body, currentTheme);
         GameThemeVisuals.ApplyTypography(body, currentTheme);
         section.View.Content = body;
-        if (keepScroll > 0)
+        if (resetScroll)
+        {
+            section.View.ChangeView(null, 0, null, disableAnimation: true);
+        }
+        else if (keepScroll > 0)
         {
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
@@ -254,18 +258,13 @@ public sealed partial class GameLibraryPage
         _displaySliderSteppers.Clear();
         if (_displayLosslessSettingsOpen)
         {
-            var settingsHost = new StackPanel { Spacing = 12, Padding = new Thickness(16, 14, 16, 0) };
+            var settingsHost = CreateDetailContentStack(subView: true);
             var settingsPrimary = BuildDisplayLosslessSettingsPage(settingsHost, game);
             body.Children.Add(settingsHost);
             return settingsPrimary;
         }
         body.Children.Add(BuildCompactHeroStrip(game));
-        var content = new StackPanel
-        {
-            Spacing = 12,
-            Padding = new Thickness(16, 0, 16, 0),
-            Margin = new Thickness(0, -40, 0, 0)
-        };
+        var content = CreateDetailContentStack();
         var primary = BuildDisplayCard(content, game);
         body.Children.Add(content);
         return primary;
@@ -342,11 +341,12 @@ public sealed partial class GameLibraryPage
         var resetBtn = new Button
         {
             Tag = GameThemeVisuals.PanelOptionTag,
-            Height = 46,
+            MinHeight = 46,
             HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             CornerRadius = actionRadius,
-            Padding = new Thickness(12, 4, 12, 4),
+            Padding = new Thickness(12, 5, 12, 5),
             Background = hasAnyCustom ? LauncherPageTheme.Accent : LauncherPageTheme.Card,
             BorderBrush = hasAnyCustom ? LauncherPageTheme.Accent : LauncherPageTheme.Border,
             BorderThickness = new Thickness(1, 1, 1, 2),
@@ -622,17 +622,17 @@ public sealed partial class GameLibraryPage
                 if (_game?.Id != game.Id || _displayLosslessSettingsOpen || losslessBadgeBorder is null || losslessBadgeText is null)
                     return;
                 var c = installed ? Color.FromArgb(0xFF, 0x22, 0xC5, 0x5E) : Color.FromArgb(0xFF, 0x94, 0xA3, 0xB8);
+                var fg = LauncherPageTheme.ReadableColor(c);
                 losslessBadgeText.Text = installed ? "已安装" : "未检测到";
-                losslessBadgeText.Foreground = new SolidColorBrush(c);
+                losslessBadgeText.Foreground = new SolidColorBrush(fg);
                 losslessBadgeBorder.Background = new SolidColorBrush(Color.FromArgb(light ? (byte)0x1E : (byte)0x24, c.R, c.G, c.B));
-                losslessBadgeBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, c.R, c.G, c.B));
+                losslessBadgeBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, fg.R, fg.G, fg.B));
             });
         });
 
         var losslessSettingsBtn = new Button
         {
-            Tag = GameThemeVisuals.PanelOptionTag,
-            CornerRadius = cardCorner,
+            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 10)),
             Width = 70,
             MinHeight = 66,
             Padding = new Thickness(6, 8, 6, 8),
@@ -689,7 +689,7 @@ public sealed partial class GameLibraryPage
         statusHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var runColor = isRunning ? Color.FromArgb(0xFF, 0x22, 0xC5, 0x5E) : Color.FromArgb(0xFF, 0x94, 0xA3, 0xB8);
-        var runFg = isRunning && light ? Color.FromArgb(0xFF, 0x15, 0x80, 0x3D) : runColor;
+        var runFg = LauncherPageTheme.ReadableColor(runColor);
 
         statusHeader.Children.Add(new StackPanel
         {
@@ -905,14 +905,14 @@ public sealed partial class GameLibraryPage
     {
         if (string.Equals(backendId, "amd-adlx", StringComparison.OrdinalIgnoreCase)
             || vendorLabel?.Contains("AMD", StringComparison.OrdinalIgnoreCase) == true)
-            return ("AMD", Color.FromArgb(0xFF, 0xF8, 0x71, 0x71));
+            return ("AMD", LauncherPageTheme.ReadableColor(Color.FromArgb(0xFF, 0xF8, 0x71, 0x71)));
         if (string.Equals(backendId, "nvidia-nvapi", StringComparison.OrdinalIgnoreCase)
             || vendorLabel?.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) == true)
-            return ("NVIDIA", Color.FromArgb(0xFF, 0x4A, 0xDE, 0x80));
+            return ("NVIDIA", LauncherPageTheme.ReadableColor(Color.FromArgb(0xFF, 0x4A, 0xDE, 0x80)));
         if (string.Equals(backendId, "intel-igcl", StringComparison.OrdinalIgnoreCase)
             || vendorLabel?.Contains("Intel", StringComparison.OrdinalIgnoreCase) == true)
-            return ("Intel", Color.FromArgb(0xFF, 0x38, 0xBD, 0xF8));
-        return ("驱动", Color.FromArgb(0xFF, 0x22, 0xD3, 0xEE));
+            return ("Intel", LauncherPageTheme.ReadableColor(Color.FromArgb(0xFF, 0x38, 0xBD, 0xF8)));
+        return ("驱动", LauncherPageTheme.ReadableColor(Color.FromArgb(0xFF, 0x22, 0xD3, 0xEE)));
     }
 
     /// <summary>定制小黄鸭（Lossless Scaling）原生矢量图标，清晰耐看且无 SVG 跨窗体 COM 风险。</summary>
@@ -1038,18 +1038,19 @@ public sealed partial class GameLibraryPage
         };
         grid.Children.Add(iconBox);
 
+        var badgeFg = LauncherPageTheme.ReadableColor(badgeColor);
         var badgeTextBlock = new TextBlock
         {
             Text = badgeText,
             FontSize = 9.5,
             FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(badgeColor)
+            Foreground = new SolidColorBrush(badgeFg)
         };
         var badgeBorder = new Border
         {
             CornerRadius = badgeRadius,
             Background = new SolidColorBrush(Color.FromArgb(light ? (byte)0x1E : (byte)0x24, badgeColor.R, badgeColor.G, badgeColor.B)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, badgeColor.R, badgeColor.G, badgeColor.B)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, badgeFg.R, badgeFg.G, badgeFg.B)),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(6, 1, 6, 1),
             VerticalAlignment = VerticalAlignment.Center,
@@ -1186,7 +1187,6 @@ public sealed partial class GameLibraryPage
 
         var resetBtn = new Button
         {
-            Tag = GameThemeVisuals.PanelOptionTag,
             Content = new FontIcon { Glyph = "\uE7A7", FontSize = 10, Foreground = LauncherPageTheme.MutedInk },
             Width = 22,
             Height = 22,
@@ -1367,7 +1367,7 @@ public sealed partial class GameLibraryPage
         return cardBorder;
     }
 
-    private static Color AccentColorForDisplayControl(DisplayAdjustmentKind kind) => kind switch
+    private static Color AccentColorForDisplayControl(DisplayAdjustmentKind kind) => LauncherPageTheme.ReadableColor(kind switch
     {
         DisplayAdjustmentKind.Brightness => Color.FromArgb(0xFF, 0xFB, 0xBF, 0x24),
         DisplayAdjustmentKind.Contrast => Color.FromArgb(0xFF, 0x38, 0xBD, 0xF8),
@@ -1377,7 +1377,7 @@ public sealed partial class GameLibraryPage
         DisplayAdjustmentKind.Sharpness => Color.FromArgb(0xFF, 0x2D, 0xD4, 0xBF),
         DisplayAdjustmentKind.Gamma => Color.FromArgb(0xFF, 0x81, 0x8C, 0xF8),
         _ => Color.FromArgb(0xFF, 0x38, 0xBD, 0xF8)
-    };
+    });
 
     private static string GlyphForDisplayControl(DisplayAdjustmentKind kind) => kind switch
     {

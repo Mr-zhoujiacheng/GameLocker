@@ -9,8 +9,8 @@
             <Setter Property="Background" Value="{StaticResource LauncherPageCard}"/>
             <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="12"/>
-            <Setter Property="Padding" Value="13,11"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Padding" Value="14,12"/>
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
         </Style>
 
@@ -26,10 +26,10 @@
             <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
             <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
             <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
-            <Setter Property="BorderThickness" Value="1.5"/>
+            <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="9"/>
             <Setter Property="Padding" Value="8,6"/>
-            <Setter Property="MinHeight" Value="40"/>
+            <Setter Property="MinHeight" Value="36"/>
             <Setter Property="MinWidth" Value="0"/>
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
             <Setter Property="HorizontalContentAlignment" Value="Center"/>
@@ -42,6 +42,8 @@
                                 BorderThickness="{TemplateBinding BorderThickness}"
                                 CornerRadius="{TemplateBinding CornerRadius}">
                             <Grid>
+                                <Border x:Name="RadioHover" CornerRadius="{TemplateBinding CornerRadius}"
+                                        Background="{StaticResource LauncherPageInk}" Opacity="0" IsHitTestVisible="False"/>
                                 <Border x:Name="Accent" Width="3" MaxHeight="22" CornerRadius="1.5"
                                         Background="{StaticResource LauncherPageAccent}" Margin="4,8,0,8" HorizontalAlignment="Left"
                                         Visibility="Collapsed"/>
@@ -52,8 +54,16 @@
                             <VisualStateManager.VisualStateGroups>
                                 <VisualStateGroup x:Name="CommonStates">
                                     <VisualState x:Name="Normal"/>
-                                    <VisualState x:Name="PointerOver"/>
-                                    <VisualState x:Name="Pressed"/>
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="RadioHover.Opacity" Value="0.06"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="RadioHover.Opacity" Value="0.12"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
                                     <VisualState x:Name="Disabled">
                                         <VisualState.Setters>
                                             <Setter Target="Root.Opacity" Value="0.42"/>
@@ -82,7 +92,7 @@
             <Setter Property="Background" Value="{StaticResource LauncherPageSurface}"/>
             <Setter Property="Foreground" Value="{StaticResource LauncherPageInk}"/>
             <Setter Property="BorderBrush" Value="{StaticResource LauncherPageBorder}"/>
-            <Setter Property="BorderThickness" Value="1.5"/>
+            <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="10"/>
             <Setter Property="Padding" Value="10,8"/>
             <Setter Property="MinWidth" Value="0"/>
@@ -127,7 +137,8 @@
             </Grid.ColumnDefinitions>
             <Button x:Name="ModeToggleButton"
                     HorizontalAlignment="Stretch"
-                    MinHeight="46"
+                    VerticalAlignment="Stretch"
+                    MinHeight="48"
                     Padding="12,6,12,6"
                     CornerRadius="10"
                     Background="{StaticResource LauncherPageAccentTint}"
@@ -144,24 +155,25 @@
                     </StackPanel>
                     <TextBlock x:Name="ModeButtonSubtext" Text="同步软件主要参数 · 点击切换独立配置" FontSize="10.5"
                                Foreground="{StaticResource LauncherPageMutedInk}" Opacity="0.86"
-                               TextTrimming="CharacterEllipsis" HorizontalAlignment="Center"/>
+                               TextTrimming="CharacterEllipsis" MaxLines="1" HorizontalAlignment="Center"/>
                 </StackPanel>
             </Button>
 
             <Button x:Name="MonitorToggleButton"
                     Grid.Column="1"
                     Width="132"
-                    MinHeight="52"
+                    VerticalAlignment="Stretch"
+                    MinHeight="48"
                     Padding="8,6"
-                    CornerRadius="12"
+                    CornerRadius="10"
                     Background="{StaticResource LauncherPageSurface}"
                     BorderBrush="{StaticResource LauncherPageBorder}"
                     BorderThickness="1"
                     Click="OnMonitorToggleClick"
                     AutomationProperties.Name="性能监控开关">
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="7" HorizontalAlignment="Stretch">
-                    <Border Width="29" Height="29" CornerRadius="8" VerticalAlignment="Center"
-                            Background="{StaticResource LauncherPageAccentTint}">
+                    <Border x:Name="MonitorIconBadge" Width="28" Height="28" CornerRadius="7" VerticalAlignment="Center"
+                            Background="{StaticResource PerfSubtleFillBrush}">
                         <FontIcon x:Name="MonitorButtonIcon" Glyph="&#xE9D9;" FontSize="14"
                                   Foreground="{StaticResource LauncherPageMutedInk}"/>
                     </Border>
@@ -262,19 +274,19 @@
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
 
-                    <!-- 环形 FPS 仪表盘 -->
-                    <Border Style="{StaticResource PerfSubSurfaceStyle}" Padding="8" Width="114" Height="114"
-                            VerticalAlignment="Center">
+                    <!-- 环形 FPS 仪表盘（等高拉伸对齐右侧三行指标） -->
+                    <Border Style="{StaticResource PerfSubSurfaceStyle}" Padding="10,8" MinWidth="120"
+                            VerticalAlignment="Stretch">
                         <Grid>
                             <Canvas x:Name="FpsGaugeCanvas" Width="96" Height="96"
                                     HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
                             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,2,0,0" Spacing="0">
-                                <TextBlock x:Name="FpsHeroText" Text="--" FontSize="24" FontWeight="Bold"
+                                <TextBlock x:Name="FpsHeroText" Text="--" FontSize="22" FontWeight="Bold"
                                            FontFamily="Consolas" HorizontalAlignment="Center"
                                            Foreground="{StaticResource LauncherPageMutedInk}"/>
-                                <TextBlock x:Name="FpsHeroLabel" Text="当前 FPS" FontSize="9.5" FontWeight="SemiBold" CharacterSpacing="60"
+                                <TextBlock x:Name="FpsHeroLabel" Text="当前 FPS" FontSize="9.5" FontWeight="SemiBold" CharacterSpacing="20"
                                            HorizontalAlignment="Center" Foreground="{StaticResource LauncherPageMutedInk}"
-                                           Margin="0,-3,0,2"/>
+                                           Margin="0,-2,0,2"/>
                                 <Border Padding="6,1" CornerRadius="5" Background="{StaticResource PerfSubtleFillBrush}" HorizontalAlignment="Center">
                                     <TextBlock x:Name="FrameMsPillText" Text="待机" FontSize="9.5" FontFamily="Consolas"
                                                Foreground="{StaticResource LauncherPageMutedInk}"/>
@@ -286,21 +298,21 @@
                     <!-- 右侧三大帧率图形指标条 -->
                     <StackPanel Grid.Column="1" Spacing="8" VerticalAlignment="Center">
                         <!-- 最近一局的前台游玩时长 -->
-                        <Border Style="{StaticResource PerfSubSurfaceStyle}" Padding="9,11">
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                        <Border Style="{StaticResource PerfSubSurfaceStyle}" Padding="10,7">
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
                                 <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                                     <Ellipse Width="6" Height="6" Fill="#FF4CC9F0" VerticalAlignment="Center"/>
                                     <TextBlock Text="上次游玩" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageMutedInk}"/>
                                 </StackPanel>
-                                <Viewbox Grid.Column="1" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Right">
-                                    <TextBlock x:Name="LastPlayedText" Text="—" FontSize="11.5" FontWeight="SemiBold"
-                                               Foreground="{StaticResource LauncherPageInk}"/>
-                                </Viewbox>
+                                <TextBlock x:Name="LastPlayedText" Grid.Column="1" Text="—" FontSize="11.5" FontWeight="SemiBold"
+                                           HorizontalAlignment="Right" VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis" MaxLines="1"
+                                           Foreground="{StaticResource LauncherPageInk}"/>
                             </Grid>
                         </Border>
 
                         <!-- 1% Low 帧 -->
-                        <Border Style="{StaticResource PerfSubSurfaceStyle}" Padding="9,6">
+                        <Border Style="{StaticResource PerfSubSurfaceStyle}" Padding="10,7">
                             <StackPanel Spacing="5">
                                 <Grid>
                                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
@@ -324,7 +336,7 @@
                         </Border>
 
                         <!-- 帧波动分段指示器 -->
-                        <Border Style="{StaticResource PerfSubSurfaceStyle}" Padding="9,6">
+                        <Border Style="{StaticResource PerfSubSurfaceStyle}" Padding="10,7">
                             <StackPanel Spacing="5">
                                 <Grid>
                                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
@@ -767,11 +779,11 @@
                         <TextBlock Text="CPU 睿频" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
                         <TextBlock x:Name="BoostStateText" Grid.Column="1" Text="—" FontSize="11.5"
                                    Foreground="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center"/>
-                        <Border x:Name="BoostPill" Grid.Column="2" Width="36" Height="18" CornerRadius="9"
+                        <Border x:Name="BoostPill" Grid.Column="2" Width="38" Height="20" CornerRadius="10"
                                 Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}"
                                 BorderThickness="1" VerticalAlignment="Center">
-                            <Border x:Name="BoostDot" Width="12" Height="12" CornerRadius="6"
-                                    Background="{StaticResource LauncherPageInk}" Margin="2,0,0,0"
+                            <Border x:Name="BoostDot" Width="14" Height="14" CornerRadius="7"
+                                    Background="{StaticResource LauncherPageInk}" Margin="3,0,0,0"
                                     HorizontalAlignment="Left" VerticalAlignment="Center"/>
                         </Border>
                     </Grid>
@@ -788,6 +800,10 @@
                         <Slider x:Name="FrequencySlider" Style="{StaticResource PerfSliderStyle}"
                                 Maximum="5.0" Minimum="0.9" Value="0.9" StepFrequency="0.1" IsEnabled="False"
                                 AutomationProperties.Name="CPU 最高频率滑块"/>
+                        <Grid>
+                            <TextBlock Text="不限制" FontSize="9.5" Foreground="{StaticResource LauncherPageMutedInk}" Opacity="0.72"/>
+                            <TextBlock Text="5.0 GHz" FontSize="9.5" HorizontalAlignment="Right" Foreground="{StaticResource LauncherPageMutedInk}" Opacity="0.72"/>
+                        </Grid>
                     </StackPanel>
                 </Border>
 

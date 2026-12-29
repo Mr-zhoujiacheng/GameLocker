@@ -155,18 +155,18 @@ public sealed partial class GameLibraryPage
         // 宽度与高度完全自适应当前侧边栏/全屏窗口尺寸，留出呼吸边距且不越界
         var horizPad = hostW >= 720 ? 48.0 : 20.0;
         var vertPad = hostH >= 760 ? 44.0 : 24.0;
-        var targetWidth = Math.Clamp(hostW - horizPad, 280.0, 760.0);
+        var targetWidth = Math.Min(760.0, Math.Max(260.0, hostW - horizPad));
         _modModalCard.Width = targetWidth;
 
         if (_modModalInProgressView || _modModalMode == ModModalMode.Logout)
         {
             _modModalCard.Height = double.NaN;
-            _modModalCard.MaxHeight = Math.Clamp(hostH - vertPad, 240.0, 420.0);
+            _modModalCard.MaxHeight = Math.Min(420.0, Math.Max(220.0, hostH - vertPad));
         }
         else
         {
             _modModalCard.MaxHeight = double.PositiveInfinity;
-            _modModalCard.Height = Math.Clamp(hostH - vertPad, 380.0, 740.0);
+            _modModalCard.Height = Math.Min(740.0, Math.Max(260.0, hostH - vertPad));
         }
     }
 
@@ -195,15 +195,18 @@ public sealed partial class GameLibraryPage
 
         var theme = SettingsService.Current.TileTheme;
         var light = LauncherAppearance.UsesLightPages(theme);
-        var modalRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 12));
+        var modalRadiusValue = GameThemeVisuals.PanelCornerRadius(theme, 12);
+        var modalRadius = new CornerRadius(modalRadiusValue);
         var btnRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 7));
+        var opaquePopupBrush = LauncherPageTheme.CreateOpaquePopupBrush(SettingsService.Current);
 
         // 半透明主题遮罩（点击遮罩空白处可关闭，下载中与退出清理中防误触）
+        var maskBrush = Application.Current.Resources.TryGetValue("LauncherPopupMask", out var rawMask) && rawMask is Brush themedMask
+            ? themedMask
+            : new SolidColorBrush(light ? Color.FromArgb(0x88, 0x0F, 0x17, 0x2A) : Color.FromArgb(0xBE, 0x04, 0x07, 0x0D));
         var backdrop = new Border
         {
-            Background = new SolidColorBrush(light
-                ? Color.FromArgb(0x88, 0x0F, 0x17, 0x2A)
-                : Color.FromArgb(0xBE, 0x04, 0x07, 0x0D)),
+            Background = maskBrush,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch
         };
@@ -213,11 +216,12 @@ public sealed partial class GameLibraryPage
                 CloseModWebModal(cancelled: true, userInitiated: true);
         };
 
-        // 弹窗内容根网格
+        // 弹窗内容根网格（顶栏 + 进度条 + WebView/下载体 + 圆角底部提示栏）
         var cardGrid = new Grid();
         cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         cardGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         // 1) 顶部主题标题栏
         var headerGrid = new Grid { ColumnSpacing = 8 };
@@ -234,37 +238,38 @@ public sealed partial class GameLibraryPage
             TextTrimming = TextTrimming.CharacterEllipsis
         };
 
+        var titleLine = new Grid { ColumnSpacing = 7 };
+        titleLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        titleLine.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        titleLine.Children.Add(mode == ModModalMode.Logout
+            ? new FontIcon
+            {
+                Glyph = "\uE7E8",
+                FontSize = 14,
+                Foreground = LauncherPageTheme.Accent,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+            : CreateNexusModsLogo(17, branded: true));
+        var modalTitleText = new TextBlock
+        {
+            Text = title,
+            FontSize = 13.8,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Ink,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(modalTitleText, 1);
+        titleLine.Children.Add(modalTitleText);
+
         var titleStack = new StackPanel
         {
             Spacing = 2,
             VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 7,
-                    Children =
-                    {
-                        mode == ModModalMode.Logout
-                            ? new FontIcon
-                            {
-                                Glyph = "\uE7E8",
-                                FontSize = 14,
-                                Foreground = LauncherPageTheme.Accent,
-                                VerticalAlignment = VerticalAlignment.Center
-                            }
-                            : CreateNexusModsLogo(17, branded: true),
-                        new TextBlock
-                        {
-                            Text = title,
-                            FontSize = 13.8,
-                            FontWeight = FontWeights.SemiBold,
-                            Foreground = LauncherPageTheme.Ink,
-                            TextTrimming = TextTrimming.CharacterEllipsis
-                        }
-                    }
-                },
+                titleLine,
                 subtitleBlock
             }
         };
@@ -435,7 +440,7 @@ public sealed partial class GameLibraryPage
         var nativeProgressPanel = new Border
         {
             Padding = new Thickness(20, 22, 20, 20),
-            Background = LauncherPageTheme.Popup,
+            Background = opaquePopupBrush,
             Visibility = mode == ModModalMode.Logout ? Visibility.Visible : Visibility.Collapsed,
             Child = new StackPanel
             {
@@ -468,16 +473,46 @@ public sealed partial class GameLibraryPage
         bodyHost.Children.Add(nativeProgressPanel);
         cardGrid.Children.Add(bodyHost);
 
+        // 4) 圆角底部提示栏（隔离原生 WebView2 直角底边并提供快捷键提示）
+        var footerBar = new Border
+        {
+            Height = 28,
+            Padding = new Thickness(14, 0, 14, 0),
+            Background = LauncherPageTheme.Surface,
+            BorderBrush = LauncherPageTheme.Border,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            CornerRadius = new CornerRadius(0, 0, Math.Max(0, modalRadiusValue - 1), Math.Max(0, modalRadiusValue - 1)),
+            Child = new TextBlock
+            {
+                Text = mode == ModModalMode.Logout ? "正在清理登录状态…" : "按 B 或 Esc 关闭窗口",
+                FontSize = 10.5,
+                Foreground = LauncherPageTheme.MutedInk,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+        Grid.SetRow(footerBar, 3);
+        cardGrid.Children.Add(footerBar);
+
+        var modalFrameHost = new Grid();
+        modalFrameHost.Children.Add(cardGrid);
+        if (GameThemeVisuals.CreateDialogFrame(theme) is { } themeDialogFrame)
+        {
+            themeDialogFrame.IsHitTestVisible = false;
+            Canvas.SetZIndex(themeDialogFrame, 50);
+            modalFrameHost.Children.Add(themeDialogFrame);
+        }
+
         // 弹窗外框（完全跟随当前软件主题，含赛博切角/机甲细节/像素直角/浅色适配）
         var modalCard = new Border
         {
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             CornerRadius = modalRadius,
-            Background = LauncherPageTheme.Popup,
+            Background = opaquePopupBrush,
             BorderBrush = LauncherPageTheme.AccentBorder,
-            BorderThickness = new Thickness(1.2),
-            Child = cardGrid
+            BorderThickness = new Thickness(1),
+            Child = modalFrameHost
         };
         _modModalCard = modalCard;
 

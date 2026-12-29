@@ -144,6 +144,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         ActualThemeChanged += (_, _) =>
         {
             ApplyThemeBrushes();
+            RenderCoreTicks();
             RenderFpsGauge();
             RenderFrameWave();
         };
@@ -161,10 +162,24 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
     private void ApplyThemeBrushes()
     {
         var light = IsLightTheme;
+        var accent = LauncherPageTheme.Accent.Color;
+        OrangeAccent.Color = LauncherPageTheme.ReadableColor(Color.FromArgb(0xFF, 0xFF, 0x9A, 0x4D));
+        CyanAccentBrush.Color = LauncherPageTheme.ReadableColor(CyanAccentColor);
+        SmoothGreenBrush.Color = LauncherPageTheme.ReadableColor(SmoothGreenColor);
+        WarmAmberBrush.Color = LauncherPageTheme.ReadableColor(WarmAmberColor);
+        CoralRedBrush.Color = LauncherPageTheme.ReadableColor(CoralRedColor);
         if (Resources.TryGetValue("SliderTrackFill", out var stf) && stf is SolidColorBrush sliderTrack)
             sliderTrack.Color = light ? Color.FromArgb(0x2E, 0x10, 0x18, 0x28) : Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF);
         if (Resources.TryGetValue("SliderTrackFillDisabled", out var stfd) && stfd is SolidColorBrush sliderTrackDisabled)
             sliderTrackDisabled.Color = light ? Color.FromArgb(0x1C, 0x10, 0x18, 0x28) : Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF);
+        if (Resources.TryGetValue("SliderTrackValueFill", out var stvf) && stvf is SolidColorBrush sliderValueFill)
+            sliderValueFill.Color = accent;
+        if (Resources.TryGetValue("SliderThumbBackground", out var stb) && stb is SolidColorBrush sliderThumb)
+            sliderThumb.Color = accent;
+        if (Resources.TryGetValue("SliderThumbBackgroundPointerOver", out var stbo) && stbo is SolidColorBrush sliderThumbOver)
+            sliderThumbOver.Color = accent;
+        if (Resources.TryGetValue("SliderThumbBackgroundPressed", out var stbp) && stbp is SolidColorBrush sliderThumbPressed)
+            sliderThumbPressed.Color = accent;
         if (Resources.TryGetValue("PerfTrackInactiveBrush", out var pti) && pti is SolidColorBrush perfTrackInactive)
             perfTrackInactive.Color = light ? Color.FromArgb(0x24, 0x10, 0x18, 0x28) : Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF);
         if (Resources.TryGetValue("PerfSubtleFillBrush", out var psf) && psf is SolidColorBrush perfSubtleFill)
@@ -1057,6 +1072,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         {
             MonitorToggleButton.Background = MonitorActiveBg;
             MonitorToggleButton.BorderBrush = MonitorActiveBorder;
+            MonitorIconBadge.Background = new SolidColorBrush(Color.FromArgb(0x2E, SmoothGreenColor.R, SmoothGreenColor.G, SmoothGreenColor.B));
             MonitorButtonIcon.Foreground = SmoothGreenBrush;
             MonitorStatusDot.Fill = SmoothGreenBrush;
             MonitorButtonTitle.Foreground = LauncherPageTheme.Ink;
@@ -1071,6 +1087,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         {
             MonitorToggleButton.Background = LauncherPageTheme.Surface;
             MonitorToggleButton.BorderBrush = LauncherPageTheme.Border;
+            MonitorIconBadge.Background = SubtleFillBrush;
             MonitorButtonIcon.Foreground = LauncherPageTheme.MutedInk;
             MonitorStatusDot.Fill = busy ? WarmAmberBrush : LauncherPageTheme.MutedInk;
             MonitorButtonTitle.Foreground = LauncherPageTheme.Ink;
@@ -1446,7 +1463,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         }
 
         var segments = new[] { StabSeg0, StabSeg1, StabSeg2, StabSeg3, StabSeg4 };
-        FpsHeroLabel.Text = sample?.IsReview == true ? "上次平均 FPS" : sample?.Paused == true ? "暂停前 FPS" : "当前 FPS";
+        FpsHeroLabel.Text = sample?.IsReview == true ? "平均 FPS" : sample?.Paused == true ? "暂停前 FPS" : "当前 FPS";
         var played = TimeSpan.FromSeconds(sample?.PlaySeconds ?? 0);
         LastPlayedText.Text = played.TotalHours >= 1 ? $"{(long)played.TotalHours}小时{played.Minutes:00}分"
             : played.TotalMinutes >= 1 ? $"{played.Minutes}分{played.Seconds:00}秒"
@@ -1614,9 +1631,14 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         var height = FrameWaveCanvas.ActualHeight;
         if (width <= 8 || height <= 8) return;
 
+        if (!hasData || historyMs.Length < 2)
+        {
+            // 待机态不绘制背景参考虚线，避免穿过居中的提示文案造成视觉杂乱
+            return;
+        }
+
         var light = IsLightTheme;
         var guideColor = light ? Color.FromArgb(0x1E, 0x10, 0x18, 0x28) : Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF);
-        var idleColor = light ? Color.FromArgb(0x30, 0x10, 0x18, 0x28) : Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF);
 
         // 顶部/中段参考水平辅助线
         foreach (var frac in new[] { 0.35, 0.70 })
@@ -1631,20 +1653,6 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
                 StrokeThickness = 1,
                 StrokeDashArray = [3, 4]
             });
-        }
-
-        if (!hasData || historyMs.Length < 2)
-        {
-            FrameWaveCanvas.Children.Add(new Line
-            {
-                X1 = 0,
-                X2 = width,
-                Y1 = height * 0.72,
-                Y2 = height * 0.72,
-                Stroke = new SolidColorBrush(idleColor),
-                StrokeThickness = 1.5
-            });
-            return;
         }
 
         var maxVal = Math.Max(33.3, historyMs.Max() * 1.18);
@@ -1739,6 +1747,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         if (IsCustomMode)
         {
             ModeToggleButton.Background = LauncherPageTheme.Accent;
+            ModeToggleButton.BorderBrush = LauncherPageTheme.Accent;
             ModeButtonIcon.Glyph = "\uE7FC";
             ModeButtonIcon.Foreground = LauncherPageTheme.OnAccent;
             ModeButtonTitle.Text = "独立配置";
@@ -1748,6 +1757,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         else
         {
             ModeToggleButton.Background = LauncherPageTheme.AccentTint;
+            ModeToggleButton.BorderBrush = LauncherPageTheme.AccentBorder;
             ModeButtonIcon.Glyph = "\uE770";
             ModeButtonIcon.Foreground = LauncherPageTheme.Accent;
             ModeButtonTitle.Text = "跟随系统";

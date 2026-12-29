@@ -33,8 +33,6 @@ public sealed partial class GameLibraryPage
     private ProgressBar? _trainerProgressBar;
     private TextBlock? _trainerOptionsTipText;
     private TextBlock? _trainerSliderTipText;
-    private SolidColorBrush? _trainerStopBgBrush;
-    private SolidColorBrush? _trainerStopFgBrush;
     private sealed class TrainerEditableBinding(
         TrainerOptionItem option,
         int editOrdinal,
@@ -211,7 +209,7 @@ public sealed partial class GameLibraryPage
     private Control BuildTrainerSection(StackPanel body, GameLibraryEntry game)
     {
         body.Children.Add(BuildCompactHeroStrip(game));
-        var content = new StackPanel { Spacing = 12, Padding = new Thickness(16, 0, 16, 0), Margin = new Thickness(0, -40, 0, 0) };
+        var content = CreateDetailContentStack();
         var primary = BuildTrainerCard(content, game);
         body.Children.Add(content);
         return primary;
@@ -727,21 +725,39 @@ public sealed partial class GameLibraryPage
         var valueText = new TextBlock
         {
             Text = FormatTrainerSliderValue(spec.DefaultValue, spec.Decimals, spec.Suffix),
-            FontSize = 13,
+            FontSize = 12.5,
             FontWeight = FontWeights.Bold,
+            FontFamily = new FontFamily("Consolas"),
             Foreground = LauncherPageTheme.Accent,
+            HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
+        };
+        var valuePill = new Border
+        {
+            MinWidth = 54,
+            Padding = new Thickness(7, 2, 7, 2),
+            CornerRadius = keyRadius,
+            Background = LauncherPageTheme.AccentTint,
+            BorderBrush = LauncherPageTheme.AccentBorder,
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = valueText
         };
 
         var stateDot = new Ellipse { Width = 6, Height = 6, VerticalAlignment = VerticalAlignment.Center };
         var stateLabel = new TextBlock { FontSize = 10, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-        var statePill = new Border
+        var statePill = new Button
         {
+            Tag = GameThemeVisuals.PanelOptionTag,
+            MinWidth = 0,
+            MinHeight = 24,
             CornerRadius = keyRadius,
-            Padding = new Thickness(7, 2.5, 7, 2.5),
+            Padding = new Thickness(7, 2, 7, 2),
             BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new StackPanel
+            IsTabStop = false,
+            AllowFocusOnInteraction = false,
+            Content = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 Spacing = 4,
@@ -749,8 +765,9 @@ public sealed partial class GameLibraryPage
                 Children = { stateDot, stateLabel }
             }
         };
+        AutomationProperties.SetName(statePill, $"应用并发送 {option.DisplayLabel} 数值");
 
-        var topLine = new Grid { ColumnSpacing = 8 };
+        var topLine = new Grid { ColumnSpacing = 7 };
         topLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         topLine.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         topLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -758,8 +775,8 @@ public sealed partial class GameLibraryPage
         topLine.Children.Add(keyBadge);
         Grid.SetColumn(titleText, 1);
         topLine.Children.Add(titleText);
-        Grid.SetColumn(valueText, 2);
-        topLine.Children.Add(valueText);
+        Grid.SetColumn(valuePill, 2);
+        topLine.Children.Add(valuePill);
         Grid.SetColumn(statePill, 3);
         topLine.Children.Add(statePill);
 
@@ -773,9 +790,28 @@ public sealed partial class GameLibraryPage
             Value = spec.DefaultValue,
             IsThumbToolTipEnabled = false,
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            Margin = new Thickness(0, 2, 0, -6)
+            Margin = new Thickness(0, 0, 0, -2)
         };
         AutomationProperties.SetName(slider, $"滑块调整 {option.DisplayLabel}，按 A 发送热键 {option.Hotkey}");
+
+        var rangeRow = new Grid();
+        rangeRow.Children.Add(new TextBlock
+        {
+            Text = FormatTrainerSliderValue(spec.Min, spec.Decimals, spec.Suffix),
+            FontSize = 9.5,
+            FontFamily = new FontFamily("Consolas"),
+            Foreground = LauncherPageTheme.MutedInk,
+            Opacity = 0.72
+        });
+        rangeRow.Children.Add(new TextBlock
+        {
+            Text = FormatTrainerSliderValue(spec.Max, spec.Decimals, spec.Suffix),
+            FontSize = 9.5,
+            FontFamily = new FontFamily("Consolas"),
+            Foreground = LauncherPageTheme.MutedInk,
+            Opacity = 0.72,
+            HorizontalAlignment = HorizontalAlignment.Right
+        });
 
         var bodyStack = new StackPanel { Spacing = 4 };
         bodyStack.Children.Add(topLine);
@@ -794,16 +830,26 @@ public sealed partial class GameLibraryPage
             });
         }
         bodyStack.Children.Add(slider);
+        bodyStack.Children.Add(rangeRow);
 
         var hostCard = new Border
         {
-            Padding = new Thickness(11, 8, 11, 8),
+            Padding = new Thickness(11, 9, 11, 8),
             CornerRadius = rowRadius,
             Background = LauncherPageTheme.Card,
             BorderBrush = LauncherPageTheme.Border,
             BorderThickness = new Thickness(1),
             Child = bodyStack
         };
+
+        void SyncCardHighlight(bool highlighted)
+        {
+            hostCard.BorderBrush = highlighted ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border;
+        }
+        slider.GotFocus += (_, _) => SyncCardHighlight(true);
+        slider.LostFocus += (_, _) => SyncCardHighlight(false);
+        hostCard.PointerEntered += (_, _) => SyncCardHighlight(true);
+        hostCard.PointerExited += (_, _) => SyncCardHighlight(slider.FocusState != FocusState.Unfocused);
 
         void ApplyRowVisual(bool active, bool pulsing = false)
         {
@@ -850,9 +896,8 @@ public sealed partial class GameLibraryPage
             if (!_trainerBusy) _ = TriggerTrainerSliderOptionAsync(game, record, binding);
         };
         slider.Tag = triggerAction;
-        statePill.Tapped += (_, args) =>
+        statePill.Click += (_, _) =>
         {
-            args.Handled = true;
             if (_trainerRunning) triggerAction();
         };
 
@@ -902,9 +947,13 @@ public sealed partial class GameLibraryPage
             }
         };
 
+        keyText.TextTrimming = TextTrimming.CharacterEllipsis;
+        keyText.MaxLines = 1;
+        keyBadge.HorizontalAlignment = HorizontalAlignment.Left;
+
         var topLine = new Grid { ColumnSpacing = 6 };
-        topLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         topLine.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        topLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         topLine.Children.Add(keyBadge);
         Grid.SetColumn(statePill, 1);
         topLine.Children.Add(statePill);
@@ -940,6 +989,7 @@ public sealed partial class GameLibraryPage
             });
         }
 
+        Button? rowBtnRef = null;
         void ApplyRowVisual(bool active, bool pulsing = false)
         {
             if (active || pulsing)
@@ -953,6 +1003,12 @@ public sealed partial class GameLibraryPage
                 stateDot.Fill = LauncherPageTheme.Accent;
                 stateLabel.Foreground = LauncherPageTheme.Accent;
                 stateLabel.Text = option.IsValueEdit ? "已发送" : "已开启";
+
+                if (rowBtnRef is not null)
+                {
+                    rowBtnRef.Background = LauncherPageTheme.AccentTint;
+                    rowBtnRef.BorderBrush = LauncherPageTheme.AccentBorder;
+                }
             }
             else
             {
@@ -965,13 +1021,19 @@ public sealed partial class GameLibraryPage
                 stateDot.Fill = LauncherPageTheme.MutedInk;
                 stateLabel.Foreground = LauncherPageTheme.MutedInk;
                 stateLabel.Text = option.IsValueEdit ? "编辑" : "触发";
+
+                if (rowBtnRef is not null)
+                {
+                    rowBtnRef.Background = LauncherPageTheme.Card;
+                    rowBtnRef.BorderBrush = LauncherPageTheme.Border;
+                }
             }
         }
-        ApplyRowVisual(isActive);
 
         var rowBtn = new Button
         {
             Content = bodyStack,
+            MinHeight = 64,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
@@ -982,6 +1044,8 @@ public sealed partial class GameLibraryPage
             BorderBrush = LauncherPageTheme.Border,
             BorderThickness = new Thickness(1)
         };
+        rowBtnRef = rowBtn;
+        ApplyRowVisual(isActive);
         AutomationProperties.SetName(rowBtn, $"{(option.IsValueEdit ? "编辑数值" : "触发修改器")} {option.Hotkey} {option.DisplayLabel}");
         if (!string.IsNullOrWhiteSpace(option.Note))
             ToolTipService.SetToolTip(rowBtn, option.Note);
@@ -1023,16 +1087,16 @@ public sealed partial class GameLibraryPage
         }
         else if (_trainerRunning)
         {
-            var white = _trainerStopFgBrush ??= new SolidColorBrush(Microsoft.UI.Colors.White);
-            var red = _trainerStopBgBrush ??= new SolidColorBrush(Color.FromArgb(255, 210, 52, 68));
-            _trainerPrimaryButton.Background = red;
-            _trainerPrimaryButton.Foreground = white;
+            var stopBg = LauncherPageTheme.Danger;
+            var stopFg = LauncherPageTheme.OnAccent;
+            _trainerPrimaryButton.Background = stopBg;
+            _trainerPrimaryButton.Foreground = stopFg;
             _trainerPrimaryGlyph.Glyph = "\uE711";
-            _trainerPrimaryGlyph.Foreground = white;
+            _trainerPrimaryGlyph.Foreground = stopFg;
             _trainerPrimaryTitle.Text = "关闭修改器";
-            _trainerPrimaryTitle.Foreground = white;
+            _trainerPrimaryTitle.Foreground = stopFg;
             _trainerPrimarySubtext.Text = "修改器运行中 · 按下方列表直接触发热键";
-            _trainerPrimarySubtext.Foreground = white;
+            _trainerPrimarySubtext.Foreground = stopFg;
             AutomationProperties.SetName(_trainerPrimaryButton, "关闭修改器");
         }
         else
@@ -1069,7 +1133,7 @@ public sealed partial class GameLibraryPage
             return;
         }
         _trainerStatusBanner.Visibility = Visibility.Visible;
-        _trainerStatusBanner.BorderBrush = isError ? LauncherPageTheme.Warning : LauncherPageTheme.AccentBorder;
+        _trainerStatusBanner.BorderBrush = isError ? LauncherPageTheme.Danger : LauncherPageTheme.AccentBorder;
         _trainerStatusText.Text = text;
         if (progress is { } value)
         {
@@ -1089,13 +1153,17 @@ public sealed partial class GameLibraryPage
         foreach (var (btn, _) in _trainerOptionButtons)
         {
             btn.IsEnabled = enabled;
-            btn.Opacity = enabled ? 1.0 : 0.42;
+            // WinUI Disabled 态本身会柔化前景，不再叠加极低 0.42 透明度导致未启动时看不清热键列表
+            btn.Opacity = enabled ? 1.0 : 0.76;
         }
         foreach (var item in _trainerEditableBindings)
         {
             item.Slider.IsEnabled = enabled;
-            item.HostCard.Opacity = enabled ? 1.0 : 0.42;
+            item.HostCard.Opacity = enabled ? 1.0 : 0.72;
         }
+        var trainerIndex = FindDetailSectionIndex(GameLibraryCardIds.Trainer);
+        if (trainerIndex >= 0 && trainerIndex < _detailSections.Length)
+            _detailSections[trainerIndex].CachedNavRows = null;
         if (_trainerOptionsTipText is not null)
         {
             _trainerOptionsTipText.Text = enabled

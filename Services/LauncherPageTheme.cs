@@ -214,12 +214,17 @@ internal static class LauncherPageTheme
         Brush<SolidColorBrush>("LauncherPopupMask").Color = WithAlpha(mask, settings.GlassEffect ? (byte)0x58 : (byte)0x98);
     }
 
+    internal static Color ReadableColor(Color color)
+    {
+        if (!LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme)) return color;
+        var dark = Color.FromArgb(0x9A, Ink.Color.R, Ink.Color.G, Ink.Color.B);
+        return LauncherAppearance.CompositeLayer(dark, color);
+    }
+
     internal static SolidColorBrush ReadableStatus(SolidColorBrush brush)
     {
         if (!LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme)) return brush;
-        var color = brush.Color;
-        var dark = Color.FromArgb(0x9A, Ink.Color.R, Ink.Color.G, Ink.Color.B);
-        return new SolidColorBrush(LauncherAppearance.CompositeLayer(dark, color));
+        return new SolidColorBrush(ReadableColor(brush.Color));
     }
 
     internal static void ApplyPopup(Grid overlay, bool card = true)

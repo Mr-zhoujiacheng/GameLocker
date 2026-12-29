@@ -257,9 +257,6 @@ internal static class GameThemeVisuals
         if (content is not Panel root) return;
         // 首次引导页采用无边框通透玻璃样式，不叠加主题外框描边，也不覆盖其圆角布局。
         if (page is OnboardingPage) return;
-        foreach (var layer in root.Children.OfType<Canvas>())
-            if (layer.Tag is WeakReference<SelectionGlow> reference && reference.TryGetTarget(out var glow))
-                glow.SetPageStyle(theme);
         var hasDetails = HasPanelDetails(theme);
         var isLibrary = page is GameLibraryPage;
         var chromeRadius = isLibrary || UsesSquareWindowCorners(theme) ? 0 : windowCornerRadius;
@@ -272,6 +269,10 @@ internal static class GameThemeVisuals
 
         if (page is not MainPage && (hadPanelDetails || hasDetails || (isLibrary && previousTheme != theme)))
             ApplyPanelDetails(root, theme, useMechaCardMount: true);
+
+        foreach (var layer in root.Children.OfType<Canvas>())
+            if (layer.Tag is WeakReference<SelectionGlow> reference && reference.TryGetTarget(out var glow))
+                glow.SetPageStyle(theme);
 
         if (page is GameLibraryPage libraryPage)
             libraryPage.ApplyThemeVisuals(theme);
@@ -319,6 +320,9 @@ internal static class GameThemeVisuals
                 break;
             case ScrollViewer { Content: UIElement scrollContent }:
                 ApplyTypography(scrollContent, theme, tileContent);
+                break;
+            case UserControl { Content: UIElement userControlContent }:
+                ApplyTypography(userControlContent, theme, tileContent);
                 break;
             case ContentControl { Content: UIElement content }:
                 ApplyTypography(content, theme, tileContent);
@@ -880,6 +884,9 @@ internal static class GameThemeVisuals
                 break;
             case ScrollViewer { Content: UIElement scrollContent }:
                 ApplyPanelDetails(scrollContent, theme, popup, cardContent, useMechaCardMount);
+                break;
+            case UserControl { Content: UIElement userControlContent }:
+                ApplyPanelDetails(userControlContent, theme, popup, cardContent, useMechaCardMount);
                 break;
             // 选项的强调色会随选中态变化，不能用背景色判断是否应用主题圆角。
             case Control { Tag: PanelOptionTag } option:

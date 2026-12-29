@@ -44,7 +44,7 @@ public sealed partial class GameLibraryPage
     {
         if (_game is null || _displayLosslessSettingsOpen) return;
         _displayLosslessSettingsOpen = true;
-        ScheduleRebuildDisplaySectionOnly(focusContent: true);
+        ScheduleRebuildDisplaySectionOnly(focusContent: true, resetScroll: true);
     }
 
     private void CloseDisplayLosslessSettings(bool deferRebuild = false)
@@ -52,9 +52,9 @@ public sealed partial class GameLibraryPage
         if (!_displayLosslessSettingsOpen) return;
         _displayLosslessSettingsOpen = false;
         if (deferRebuild)
-            ScheduleRebuildDisplaySectionOnly(focusContent: true);
+            ScheduleRebuildDisplaySectionOnly(focusContent: true, resetScroll: true);
         else
-            RebuildDisplaySectionOnly(focusContent: true);
+            RebuildDisplaySectionOnly(focusContent: true, resetScroll: true);
     }
 
     private void InvalidateDisplayNavRows()
@@ -288,9 +288,28 @@ public sealed partial class GameLibraryPage
                     pathValueText.Text = found is not null
                         ? $"自动检测：{found}"
                         : "未检测到 LosslessScaling.exe，请手动选择";
+                    if (!string.IsNullOrWhiteSpace(found))
+                        ToolTipService.SetToolTip(pathValueText, found);
                 });
             });
         }
+        var pathStripGrid = new Grid { ColumnSpacing = 7 };
+        pathStripGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        pathStripGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var pathFolderIcon = new FontIcon
+        {
+            Glyph = "\uE8B7",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(LauncherPageTheme.ReadableColor(duckColor)),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        pathStripGrid.Children.Add(pathFolderIcon);
+        Grid.SetColumn(pathValueText, 1);
+        pathValueText.MaxLines = 1;
+        pathStripGrid.Children.Add(pathValueText);
+        if (!string.IsNullOrWhiteSpace(currentPath))
+            ToolTipService.SetToolTip(pathValueText, currentPath);
+
         var pathDisplayStrip = new Border
         {
             Background = LauncherPageTheme.Surface,
@@ -298,16 +317,7 @@ public sealed partial class GameLibraryPage
             BorderThickness = new Thickness(1),
             CornerRadius = tileRadius,
             Padding = new Thickness(10, 7, 10, 7),
-            Child = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 7,
-                Children =
-                {
-                    new FontIcon { Glyph = "\uE8B7", FontSize = 12, Foreground = new SolidColorBrush(duckColor), VerticalAlignment = VerticalAlignment.Center },
-                    pathValueText
-                }
-            }
+            Child = pathStripGrid
         };
         pathStack.Children.Add(pathDisplayStrip);
 
@@ -493,14 +503,14 @@ public sealed partial class GameLibraryPage
 
         fgStack.Children.Add(BuildTwoColGrid(fgAlgoRow, fgModeRow));
 
-        var multTile = BuildLosslessSliderTile("帧率倍率（Multiplier）", 2, 10, 1, currentParams.LsfgMultiplier, v => $"×{v}", !fgOff, tileRadius, v =>
+        var multTile = BuildLosslessSliderTile("帧率倍率", 2, 10, 1, currentParams.LsfgMultiplier, v => $"×{v}", !fgOff, tileRadius, v =>
         {
             if (suppressControlEvents) return;
             CommitParams(currentParams with { LsfgMultiplier = v }, debounce: true);
         }, out var multSlider, out var multValText);
         multTile.Visibility = !isAdaptive ? Visibility.Visible : Visibility.Collapsed;
 
-        var targetTile = BuildLosslessSliderTile("目标帧率（Target FPS）", 30, 240, 5, currentParams.LsfgTarget, v => $"{v} FPS", !fgOff, tileRadius, v =>
+        var targetTile = BuildLosslessSliderTile("目标帧率", 30, 240, 5, currentParams.LsfgTarget, v => $"{v} FPS", !fgOff, tileRadius, v =>
         {
             if (suppressControlEvents) return;
             CommitParams(currentParams with { LsfgTarget = v }, debounce: true);
@@ -511,7 +521,7 @@ public sealed partial class GameLibraryPage
         multOrTargetHost.Children.Add(multTile);
         multOrTargetHost.Children.Add(targetTile);
 
-        var flowScaleTile = BuildLosslessSliderTile("流缩放（Flow Scale）", 25, 100, 5, currentParams.FlowScale, v => $"{v}%", !fgOff, tileRadius, v =>
+        var flowScaleTile = BuildLosslessSliderTile("流缩放", 25, 100, 5, currentParams.FlowScale, v => $"{v}%", !fgOff, tileRadius, v =>
         {
             if (suppressControlEvents) return;
             CommitParams(currentParams with { FlowScale = v }, debounce: true);
@@ -519,7 +529,7 @@ public sealed partial class GameLibraryPage
 
         fgStack.Children.Add(BuildTwoColGrid(multOrTargetHost, flowScaleTile));
 
-        var perfSwitchTile = BuildLosslessSwitchTile("性能模式（Performance）", "降低插帧显存与 GPU 负载，掌机推荐",
+        var perfSwitchTile = BuildLosslessSwitchTile("性能模式", "降低插帧显存与 GPU 负载，掌机推荐",
             currentParams.PerformanceMode, !fgOff, tileRadius, on =>
             {
                 if (suppressControlEvents) return;
@@ -639,34 +649,34 @@ public sealed partial class GameLibraryPage
         // =====================================================================
         // 6) 显示与辅助选项
         // =====================================================================
-        var flagsStack = new StackPanel { Spacing = 8 };
+        var flagsStack = new StackPanel { Spacing = 10 };
         flagsStack.Children.Add(BuildLosslessSubCardTitle("显示与辅助选项", "\uE7F4"));
 
-        var hdrSupportTile = BuildLosslessSwitchTile("HDR 支持", "HdrSupport", currentParams.HdrSupport, true, tileRadius, on =>
+        var hdrSupportTile = BuildLosslessSwitchTile("HDR 支持", "保留 HDR 宽色域输出", currentParams.HdrSupport, true, tileRadius, on =>
         {
             if (suppressControlEvents) return;
             CommitParams(currentParams with { HdrSupport = on }, debounce: false);
         }, out var hdrSupportToggle);
-        var gsyncTile = BuildLosslessSwitchTile("G-Sync / VRR", "GsyncSupport", currentParams.GsyncSupport, true, tileRadius, on =>
+        var gsyncTile = BuildLosslessSwitchTile("G-Sync / VRR", "适配可变刷新率防撕裂", currentParams.GsyncSupport, true, tileRadius, on =>
         {
             if (suppressControlEvents) return;
             CommitParams(currentParams with { GsyncSupport = on }, debounce: false);
         }, out var gsyncToggle);
         flagsStack.Children.Add(BuildTwoColGrid(hdrSupportTile, gsyncTile));
 
-        var drawFpsTile = BuildLosslessSwitchTile("显示 FPS 计数器", "DrawFps", currentParams.DrawFps, true, tileRadius, on =>
+        var drawFpsTile = BuildLosslessSwitchTile("显示 FPS 计数器", "在画面角落叠加帧率", currentParams.DrawFps, true, tileRadius, on =>
         {
             if (suppressControlEvents) return;
             CommitParams(currentParams with { DrawFps = on }, debounce: false);
         }, out var drawFpsToggle);
-        var clipCursorTile = BuildLosslessSwitchTile("限制鼠标在窗口内", "ClipCursor", currentParams.ClipCursor, true, tileRadius, on =>
+        var clipCursorTile = BuildLosslessSwitchTile("限制鼠标在窗口内", "防止多屏时鼠标滑出", currentParams.ClipCursor, true, tileRadius, on =>
         {
             if (suppressControlEvents) return;
             CommitParams(currentParams with { ClipCursor = on }, debounce: false);
         }, out var clipCursorToggle);
         flagsStack.Children.Add(BuildTwoColGrid(drawFpsTile, clipCursorTile));
 
-        var multiDispTile = BuildLosslessSwitchTile("多显示器模式", "MultiDisplayMode",
+        var multiDispTile = BuildLosslessSwitchTile("多显示器模式", "允许在多块屏幕间切换捕获",
             currentParams.MultiDisplayMode, true, tileRadius, on =>
             {
                 if (suppressControlEvents) return;
@@ -849,7 +859,14 @@ public sealed partial class GameLibraryPage
             Spacing = 4,
             Children =
             {
-                new TextBlock { Text = label, FontSize = 11.5, Foreground = LauncherPageTheme.MutedInk },
+                new TextBlock
+                {
+                    Text = label,
+                    FontSize = 11.5,
+                    Foreground = LauncherPageTheme.MutedInk,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    MaxLines = 1
+                },
                 combo
             }
         };
@@ -875,11 +892,24 @@ public sealed partial class GameLibraryPage
             FontSize = 12.5,
             FontWeight = FontWeights.Bold,
             Foreground = LauncherPageTheme.Accent,
-            HorizontalAlignment = HorizontalAlignment.Right
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center
         };
 
-        var header = new Grid();
-        header.Children.Add(new TextBlock { Text = label, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = LauncherPageTheme.Ink });
+        var header = new Grid { ColumnSpacing = 6 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.Children.Add(new TextBlock
+        {
+            Text = label,
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Ink,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        Grid.SetColumn(valText, 1);
         header.Children.Add(valText);
 
         slider = new Slider

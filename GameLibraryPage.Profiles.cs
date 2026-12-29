@@ -17,8 +17,6 @@ public sealed partial class GameLibraryPage
     private sealed record SaveCardVisual(Border Card, Border TintOverlay);
     private sealed record SaveActionBinding(SaveCardVisual Visual, string RecordKey, bool IsDelete);
     private static readonly ConditionalWeakTable<Control, SaveActionBinding> SaveActionOwners = new();
-    private static readonly SolidColorBrush LocalSaveBadgeBackground = new(Color.FromArgb(32, 139, 231, 172));
-    private static readonly SolidColorBrush LocalSaveBadgeBorder = new(Color.FromArgb(110, 139, 231, 172));
 
     private SaveCardVisual? _highlightedSaveCard;
     private bool _saveSettingsOpen;
@@ -133,6 +131,13 @@ public sealed partial class GameLibraryPage
 
     private Control BuildSaveSettingsPage(StackPanel host, GameLibraryEntry game)
     {
+        host.Children.Add(CreateSubViewHeaderBar(
+            "存档设置",
+            "\uE74E",
+            CloseSaveSettings,
+            out var topBackBtn,
+            subtitle: game.DisplayName));
+
         _activeSaveSettingsControl?.CancelPendingOperations();
         var control = new GameLibrarySaveSettingsControl();
         control.Bind(game, _resolvedSavePathSummary, async saveDirectory =>
@@ -160,7 +165,7 @@ public sealed partial class GameLibraryPage
         });
         backButton.HorizontalContentAlignment = HorizontalAlignment.Center;
         host.Children.Add(backButton);
-        return control.PrimaryFocusTarget;
+        return topBackBtn;
     }
 
     private Control BuildSaveCard(StackPanel card, GameLibraryEntry game, GameLibraryProfile profile)
@@ -202,9 +207,10 @@ public sealed partial class GameLibraryPage
         {
             Content = saveContent,
             HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
             MinHeight = 46,
             Padding = new Thickness(12, 6, 12, 6),
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 10)),
             Background = LauncherPageTheme.Accent,
             Foreground = LauncherPageTheme.OnAccent,
             BorderBrush = LauncherPageTheme.Accent,
@@ -329,31 +335,20 @@ public sealed partial class GameLibraryPage
 
         var row = new Grid { ColumnSpacing = 10 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        row.Children.Add(new Border
-        {
-            Width = 3,
-            Height = 28,
-            CornerRadius = new CornerRadius(1.5),
-            Background = LauncherPageTheme.Accent,
-            VerticalAlignment = VerticalAlignment.Center
-        });
 
         var iconBadge = new Border
         {
             Width = 30,
             Height = 30,
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 8)),
             Background = LauncherPageTheme.AccentTint,
             BorderBrush = LauncherPageTheme.AccentBorder,
             BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center,
             Child = new FontIcon { Glyph = "\uE895", FontSize = 14, Foreground = LauncherPageTheme.Accent }
         };
-        Grid.SetColumn(iconBadge, 1);
         row.Children.Add(iconBadge);
 
         var textCol = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
@@ -370,7 +365,7 @@ public sealed partial class GameLibraryPage
             FontSize = 11,
             Foreground = LauncherPageTheme.MutedInk
         });
-        Grid.SetColumn(textCol, 2);
+        Grid.SetColumn(textCol, 1);
         row.Children.Add(textCol);
 
         var rightCol = new StackPanel
@@ -380,7 +375,7 @@ public sealed partial class GameLibraryPage
             VerticalAlignment = VerticalAlignment.Center,
             Children = { stateLabel, switchHost }
         };
-        Grid.SetColumn(rightCol, 3);
+        Grid.SetColumn(rightCol, 2);
         row.Children.Add(rightCol);
 
         var toggleButton = new Button
@@ -682,18 +677,23 @@ public sealed partial class GameLibraryPage
 
         var infoStack = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
 
+        var successColor = LauncherPageTheme.Success.Color;
+        var lightTheme = LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+        var localBadgeBg = new SolidColorBrush(Color.FromArgb(lightTheme ? (byte)0x20 : (byte)0x24, successColor.R, successColor.G, successColor.B));
+        var localBadgeBorder = new SolidColorBrush(Color.FromArgb(lightTheme ? (byte)0x7A : (byte)0x70, successColor.R, successColor.G, successColor.B));
+
         // 顶行：本地 / 云端 徽标 + 自动标签 + 相对时间
         var badgeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
         badgeRow.Children.Add(new Border
         {
             Padding = new Thickness(6, 1.5, 6, 1.5),
-            CornerRadius = new CornerRadius(5),
+            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 5)),
             Background = record.IsCloud
                 ? LauncherPageTheme.AccentTint
-                : LocalSaveBadgeBackground,
+                : localBadgeBg,
             BorderBrush = record.IsCloud
                 ? LauncherPageTheme.AccentBorder
-                : LocalSaveBadgeBorder,
+                : localBadgeBorder,
             BorderThickness = new Thickness(1),
             Child = new StackPanel
             {
@@ -787,10 +787,10 @@ public sealed partial class GameLibraryPage
             },
             MinHeight = 34,
             Padding = new Thickness(10, 5, 10, 5),
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 8)),
             Background = LauncherPageTheme.AccentTint,
             BorderBrush = LauncherPageTheme.AccentBorder,
-            BorderThickness = new Thickness(1, 1, 1, 2),
+            BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center
         };
         AutomationProperties.SetName(restoreBtn, $"还原 {record.Created:MM-dd HH:mm} {record.SourceLabel}存档");
@@ -807,8 +807,8 @@ public sealed partial class GameLibraryPage
                 Children = { deleteIcon, deleteLabel }
             },
             MinHeight = 34,
-            Padding = new Thickness(9, 5, 9, 5),
-            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 5, 10, 5),
+            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 8)),
             Background = LauncherPageTheme.Surface,
             BorderBrush = LauncherPageTheme.Border,
             BorderThickness = new Thickness(1),
@@ -831,9 +831,10 @@ public sealed partial class GameLibraryPage
 
         grid.Padding = new Thickness(14, 11, 14, 11);
 
+        var saveCardRadius = GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 10);
         var tintOverlay = new Border
         {
-            CornerRadius = new CornerRadius(9),
+            CornerRadius = new CornerRadius(Math.Max(0, saveCardRadius - 1)),
             Background = LauncherPageTheme.AccentTint,
             Opacity = 0,
             IsHitTestVisible = false
@@ -844,7 +845,7 @@ public sealed partial class GameLibraryPage
 
         var card = new Border
         {
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(saveCardRadius),
             Background = LauncherPageTheme.Card,
             BorderBrush = LauncherPageTheme.Border,
             BorderThickness = new Thickness(1),

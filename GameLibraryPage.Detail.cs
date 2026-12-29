@@ -546,18 +546,123 @@ public sealed partial class GameLibraryPage
         });
     }
 
+    private const double DetailContentMaxWidth = 720;
+
+    private static StackPanel CreateDetailContentStack(bool subView = false, double topOverlap = -40) => new()
+    {
+        Spacing = 12,
+        MaxWidth = DetailContentMaxWidth,
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+        Padding = subView ? new Thickness(16, 14, 16, 0) : new Thickness(16, 0, 16, 0),
+        Margin = subView ? default : new Thickness(0, topOverlap, 0, 0)
+    };
+
+    private static Grid CreateSubViewHeaderBar(string title, string glyph, Action onBack,
+        out Button backButton, FrameworkElement? rightAction = null, string? subtitle = null)
+    {
+        var theme = SettingsService.Current.TileTheme;
+        var controlRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8));
+        var iconRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 6));
+
+        var row = new Grid { ColumnSpacing = 8 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        if (rightAction is not null)
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        backButton = new Button
+        {
+            Tag = GameThemeVisuals.PanelOptionTag,
+            MinHeight = 36,
+            Padding = new Thickness(10, 6, 12, 6),
+            CornerRadius = controlRadius,
+            Background = LauncherPageTheme.Card,
+            BorderBrush = LauncherPageTheme.Border,
+            BorderThickness = new Thickness(1),
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE72B", FontSize = 12, Foreground = LauncherPageTheme.Ink, VerticalAlignment = VerticalAlignment.Center },
+                    new TextBlock { Text = "返回", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = LauncherPageTheme.Ink, VerticalAlignment = VerticalAlignment.Center }
+                }
+            }
+        };
+        AutomationProperties.SetName(backButton, $"返回（退出{title}）");
+        backButton.Click += (_, _) => onBack();
+        row.Children.Add(backButton);
+
+        var center = new Grid { ColumnSpacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        center.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        center.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        center.Children.Add(new Border
+        {
+            Width = 24,
+            Height = 24,
+            CornerRadius = iconRadius,
+            Background = LauncherPageTheme.AccentTint,
+            BorderBrush = LauncherPageTheme.AccentBorder,
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new FontIcon
+            {
+                Glyph = glyph,
+                FontSize = 12,
+                Foreground = LauncherPageTheme.Accent,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        });
+
+        var titleStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        titleStack.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 13.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Ink,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1
+        });
+        if (!string.IsNullOrWhiteSpace(subtitle))
+        {
+            titleStack.Children.Add(new TextBlock
+            {
+                Text = subtitle,
+                FontSize = 10.5,
+                Foreground = LauncherPageTheme.MutedInk,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxLines = 1
+            });
+        }
+        Grid.SetColumn(titleStack, 1);
+        center.Children.Add(titleStack);
+        Grid.SetColumn(center, 1);
+        row.Children.Add(center);
+
+        if (rightAction is not null)
+        {
+            Grid.SetColumn(rightAction, 2);
+            row.Children.Add(rightAction);
+        }
+        return row;
+    }
+
     private Control BuildSaveSection(StackPanel body, Models.GameLibraryEntry game)
     {
         if (_saveSettingsOpen)
         {
-            var settingsContent = new StackPanel { Spacing = 12, Padding = new Thickness(16, 14, 16, 0) };
+            var settingsContent = CreateDetailContentStack(subView: true);
             var settingsPrimary = BuildSaveSettingsPage(settingsContent, game);
             body.Children.Add(settingsContent);
             return settingsPrimary;
         }
 
         body.Children.Add(BuildCompactHeroStrip(game));
-        var content = new StackPanel { Spacing = 12, Padding = new Thickness(16, 0, 16, 0), Margin = new Thickness(0, -40, 0, 0) };
+        var content = CreateDetailContentStack();
         var primary = BuildSaveCard(content, game, game.Profile);
         body.Children.Add(content);
         return primary;
@@ -592,7 +697,7 @@ public sealed partial class GameLibraryPage
     private Control BuildPerformanceSection(StackPanel body, Models.GameLibraryEntry game)
     {
         body.Children.Add(BuildCompactHeroStrip(game));
-        var content = new StackPanel { Spacing = 12, Padding = new Thickness(16, 0, 16, 0), Margin = new Thickness(0, -40, 0, 0) };
+        var content = CreateDetailContentStack();
         var primary = BuildPerformanceCard(content, game, game.Profile);
         body.Children.Add(content);
         return primary;
@@ -1175,10 +1280,11 @@ public sealed partial class GameLibraryPage
                 ? HorizontalAlignment.Center
                 : (side > 0 ? HorizontalAlignment.Right : HorizontalAlignment.Left);
 
-            // 选中卡始终显示精致色标图标胶囊；未选中窄卡切换为利落的竖向专属色条，信息清晰不拥挤
+            // 选中卡始终显示精致色标图标胶囊；未选中窄卡在空间充裕时显示竖向专属色条，7-8 张卡极窄露边时隐藏色条避免挡字
             bool showBadge = selected || showSideIcons;
+            bool showPip = !showBadge && !(count >= 6 && slotWidth < 56);
             section.IconBadge.Visibility = showBadge ? Visibility.Visible : Visibility.Collapsed;
-            section.AccentPip.Visibility = showBadge ? Visibility.Collapsed : Visibility.Visible;
+            section.AccentPip.Visibility = showPip ? Visibility.Visible : Visibility.Collapsed;
             section.AccentPip.Opacity = hovered ? 1.0 : 0.85;
 
             // 专属卡片氛围渐变 + 顶光 + 磨砂描边（融合当前主题底色，状态未变化时跳过重复创建 Brush）
@@ -1189,17 +1295,14 @@ public sealed partial class GameLibraryPage
             {
                 section.NavBrushState = brushState;
                 card.Background = BuildDetailNavCardFill(section.Accent, palette, lightTheme, selected, hovered);
+                card.BorderThickness = new Thickness(theme == Models.TileTheme.PopComic ? 2.0 : 1.5);
                 if (selected && _detailCursorOnNavBar)
                 {
                     card.BorderBrush = LauncherPageTheme.Accent;
-                    card.BorderThickness = new Thickness(theme == Models.TileTheme.PopComic ? 2.5 : 2.2);
                 }
                 else
                 {
                     card.BorderBrush = BuildDetailNavCardBorder(section.Accent, palette, theme, lightTheme, selected, hovered);
-                    card.BorderThickness = new Thickness(theme == Models.TileTheme.PopComic
-                        ? (selected ? 2.2 : 1.8)
-                        : (selected ? 1.6 : 1.0));
                 }
             }
             section.TopRibbon.Opacity = selected ? 1.0 : (hovered ? 0.88 : 0.56);

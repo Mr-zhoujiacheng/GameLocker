@@ -266,28 +266,28 @@ public sealed partial class GameLibraryPage
 
         if (_modSubView == ModSubView.Browse)
         {
-            var browseContent = new StackPanel { Spacing = 12, Padding = new Thickness(16, 14, 16, 0) };
+            var browseContent = CreateDetailContentStack(subView: true);
             var browsePrimary = BuildModBrowsePage(browseContent, game, _currentModConfig);
             body.Children.Add(browseContent);
             return browsePrimary;
         }
         if (_modSubView == ModSubView.ModDetail)
         {
-            var detailContent = new StackPanel { Spacing = 12, Padding = new Thickness(16, 14, 16, 0) };
+            var detailContent = CreateDetailContentStack(subView: true);
             var detailPrimary = BuildModDetailPage(detailContent, game, _currentModConfig);
             body.Children.Add(detailContent);
             return detailPrimary;
         }
         if (_modSubView == ModSubView.Settings)
         {
-            var settingsContent = new StackPanel { Spacing = 12, Padding = new Thickness(16, 14, 16, 0) };
+            var settingsContent = CreateDetailContentStack(subView: true);
             var settingsPrimary = BuildModSettingsPage(settingsContent, game, _currentModConfig);
             body.Children.Add(settingsContent);
             return settingsPrimary;
         }
 
         body.Children.Add(BuildCompactHeroStrip(game));
-        var content = new StackPanel { Spacing = 12, Padding = new Thickness(16, 0, 16, 0), Margin = new Thickness(0, -40, 0, 0) };
+        var content = CreateDetailContentStack();
         var primary = BuildModManageCard(content, game, _currentModConfig);
         body.Children.Add(content);
         return primary;
@@ -441,12 +441,14 @@ public sealed partial class GameLibraryPage
 
     private static Border CreateModTagBadge(string text, Color accent, double maxTextWidth = double.PositiveInfinity, string? toolTip = null)
     {
+        var light = LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+        var fg = LauncherPageTheme.ReadableColor(accent);
         var tb = new TextBlock
         {
             Text = text,
             FontSize = 10,
             FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(accent),
+            Foreground = new SolidColorBrush(fg),
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 1
         };
@@ -457,8 +459,8 @@ public sealed partial class GameLibraryPage
         {
             Padding = new Thickness(6, 1.5, 6, 1.5),
             CornerRadius = GetModBadgeRadius(),
-            Background = new SolidColorBrush(Color.FromArgb(0x28, accent.R, accent.G, accent.B)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x80, accent.R, accent.G, accent.B)),
+            Background = new SolidColorBrush(Color.FromArgb(light ? (byte)0x20 : (byte)0x28, accent.R, accent.G, accent.B)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(light ? (byte)0x7A : (byte)0x80, fg.R, fg.G, fg.B)),
             BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center,
             Child = tb
@@ -920,25 +922,23 @@ public sealed partial class GameLibraryPage
         dashHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         dashHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        dashHeader.Children.Add(new StackPanel
+        var dashLeft = new Grid { ColumnSpacing = 7, VerticalAlignment = VerticalAlignment.Center };
+        dashLeft.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        dashLeft.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        dashLeft.Children.Add(CreateNexusModsLogo(16, branded: true));
+        var dashTitle = new TextBlock
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 7,
-            VerticalAlignment = VerticalAlignment.Center,
-            Children =
-            {
-                CreateNexusModsLogo(16, branded: true),
-                new TextBlock
-                {
-                    Text = !string.IsNullOrWhiteSpace(config.NexusGameName) ? config.NexusGameName : "MOD 管理总览",
-                    FontSize = 12.6,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = LauncherPageTheme.Ink,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    VerticalAlignment = VerticalAlignment.Center
-                }
-            }
-        });
+            Text = !string.IsNullOrWhiteSpace(config.NexusGameName) ? config.NexusGameName : "MOD 管理总览",
+            FontSize = 12.6,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Ink,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(dashTitle, 1);
+        dashLeft.Children.Add(dashTitle);
+        dashHeader.Children.Add(dashLeft);
 
         var accountBadgeHost = new Border { VerticalAlignment = VerticalAlignment.Center };
         void RefreshAccountBadge()
@@ -954,14 +954,14 @@ public sealed partial class GameLibraryPage
             }
             else
             {
-                var nexusOrange = Color.FromArgb(0xFF, 0xFB, 0x92, 0x3C);
+                var nexusOrange = LauncherPageTheme.ReadableColor(Color.FromArgb(0xFF, 0xFB, 0x92, 0x3C));
                 var quickLoginBtn = new Button
                 {
                     MinHeight = 26,
                     Padding = new Thickness(9, 3, 9, 3),
                     CornerRadius = GetModBadgeRadius(),
-                    Background = new SolidColorBrush(Color.FromArgb(0x24, 0xF9, 0x73, 0x16)),
-                    BorderBrush = new SolidColorBrush(Color.FromArgb(0x90, 0xF9, 0x73, 0x16)),
+                    Background = new SolidColorBrush(Color.FromArgb(0x22, 0xF9, 0x73, 0x16)),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(0x90, nexusOrange.R, nexusOrange.G, nexusOrange.B)),
                     BorderThickness = new Thickness(1),
                     Content = new StackPanel
                     {
@@ -1009,9 +1009,9 @@ public sealed partial class GameLibraryPage
             statsGrid.Children.Add(sizeTile);
 
             var (healthValue, healthBrush) = conflicts.Count > 0
-                ? ($"{conflicts.Count} 处冲突", LauncherPageTheme.Warning)
+                ? ($"{conflicts.Count} 处冲突", LauncherPageTheme.ReadableStatus(LauncherPageTheme.Warning))
                 : (updateCount > 0
-                    ? ($"{updateCount} 可更新", new SolidColorBrush(Color.FromArgb(0xFF, 0xFB, 0x92, 0x3C)))
+                    ? ($"{updateCount} 可更新", new SolidColorBrush(LauncherPageTheme.ReadableColor(Color.FromArgb(0xFF, 0xFB, 0x92, 0x3C))))
                     : ("正常无冲突", LauncherPageTheme.Success));
             var healthTile = CreateModStatTile("运行状态", healthValue, healthBrush);
             Grid.SetColumn(healthTile, 2);
@@ -1230,16 +1230,21 @@ public sealed partial class GameLibraryPage
             TextTrimming = TextTrimming.CharacterEllipsis
         });
 
-        // 徽章行（更新 / 冲突 / 子路径 / 来源，防长路径溢出）
-        var badges = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        // 徽章行（自动换行，防窄屏下多徽章溢出裁切）
+        var badges = new Controls.GameLibraryWrapPanel { Margin = new Thickness(0, 0, 0, -4) };
+        void AddBadge(Border b)
+        {
+            b.Margin = new Thickness(0, 0, 5, 4);
+            badges.Children.Add(b);
+        }
         if (mod.HasUpdate)
-            badges.Children.Add(CreateModTagBadge($"有新版 v{mod.LatestVersion}", Color.FromArgb(0xFF, 0xFB, 0x92, 0x3C)));
+            AddBadge(CreateModTagBadge($"有新版 v{mod.LatestVersion}", Color.FromArgb(0xFF, 0xFB, 0x92, 0x3C)));
         if (conflict is not null)
-            badges.Children.Add(CreateModTagBadge($"冲突 {conflict.ConflictFileCount} 文件", Color.FromArgb(0xFF, 0xF8, 0x71, 0x71)));
+            AddBadge(CreateModTagBadge($"冲突 {conflict.ConflictFileCount} 文件", Color.FromArgb(0xFF, 0xF8, 0x71, 0x71)));
         if (!string.IsNullOrWhiteSpace(mod.TargetSubPath))
-            badges.Children.Add(CreateModTagBadge($"→ {mod.TargetSubPath}", Color.FromArgb(0xFF, 0x38, 0xBD, 0xF8), maxTextWidth: 168, toolTip: $"部署子路径：{mod.TargetSubPath}"));
+            AddBadge(CreateModTagBadge($"→ {mod.TargetSubPath}", Color.FromArgb(0xFF, 0x38, 0xBD, 0xF8), maxTextWidth: 168, toolTip: $"部署子路径：{mod.TargetSubPath}"));
         if (mod.NexusModId is > 0 && badges.Children.Count == 0)
-            badges.Children.Add(CreateModTagBadge($"Nexus #{mod.NexusModId}", Color.FromArgb(0xFF, 0x94, 0xA3, 0xB8)));
+            AddBadge(CreateModTagBadge($"Nexus #{mod.NexusModId}", Color.FromArgb(0xFF, 0x94, 0xA3, 0xB8)));
         if (badges.Children.Count > 0)
             infoStack.Children.Add(badges);
 
@@ -1468,26 +1473,24 @@ public sealed partial class GameLibraryPage
             Foreground = LauncherPageTheme.Ink,
             TextTrimming = TextTrimming.CharacterEllipsis
         });
-        titleStack.Children.Add(new StackPanel
+        var browseSubtitleRow = new Grid { ColumnSpacing = 5, VerticalAlignment = VerticalAlignment.Center };
+        browseSubtitleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        browseSubtitleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        browseSubtitleRow.Children.Add(CreateNexusModsLogo(13, branded: true));
+        var browseSubtitleText = new TextBlock
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 5,
-            VerticalAlignment = VerticalAlignment.Center,
-            Children =
-            {
-                CreateNexusModsLogo(13, branded: true),
-                new TextBlock
-                {
-                    Text = !string.IsNullOrWhiteSpace(config.NexusGameDomain)
-                        ? $"Nexus Mods · {config.NexusGameDomain}"
-                        : "正在匹配 N 网游戏专区",
-                    FontSize = 10.8,
-                    Foreground = LauncherPageTheme.MutedInk,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    VerticalAlignment = VerticalAlignment.Center
-                }
-            }
-        });
+            Text = !string.IsNullOrWhiteSpace(config.NexusGameDomain)
+                ? $"Nexus Mods · {config.NexusGameDomain}"
+                : "正在匹配 N 网游戏专区",
+            FontSize = 10.8,
+            Foreground = LauncherPageTheme.MutedInk,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(browseSubtitleText, 1);
+        browseSubtitleRow.Children.Add(browseSubtitleText);
+        titleStack.Children.Add(browseSubtitleRow);
         Grid.SetColumn(titleStack, 1);
         headerRow.Children.Add(titleStack);
 
@@ -1616,12 +1619,12 @@ public sealed partial class GameLibraryPage
         // 3. 独立排序与类型分段栏（一体化分段胶囊容器：4 排序标签 + 更多分类下拉筛选）
         var sortBar = new Grid { ColumnSpacing = 3 };
         var sortInnerRadius = new CornerRadius(Math.Max(0, GameThemeVisuals.PanelCornerRadius(theme, 6)));
-        var sortTabs = new (NexusModSort Sort, string Label)[]
+        var sortTabs = new (NexusModSort Sort, string Label, string FullName)[]
         {
-            (NexusModSort.Endorsements, "热门赞赏"),
-            (NexusModSort.Downloads, "最多下载"),
-            (NexusModSort.Updated, "最近更新"),
-            (NexusModSort.Created, "最新发布")
+            (NexusModSort.Endorsements, "热门", "热门赞赏"),
+            (NexusModSort.Downloads, "下载", "最多下载"),
+            (NexusModSort.Updated, "更新", "最近更新"),
+            (NexusModSort.Created, "最新", "最新发布")
         };
         for (var i = 0; i < sortTabs.Length; i++)
         {
@@ -1642,13 +1645,14 @@ public sealed partial class GameLibraryPage
                 Content = new TextBlock
                 {
                     Text = tab.Label,
-                    FontSize = 11.3,
+                    FontSize = 11.5,
                     FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
                     Foreground = active ? LauncherPageTheme.OnAccent : LauncherPageTheme.MutedInk,
                     TextTrimming = TextTrimming.CharacterEllipsis
                 }
             };
-            AutomationProperties.SetName(tabBtn, $"按{tab.Label}排序");
+            AutomationProperties.SetName(tabBtn, $"按{tab.FullName}排序");
+            ToolTipService.SetToolTip(tabBtn, tab.FullName);
             var capturedSort = tab.Sort;
             tabBtn.Click += (_, _) =>
             {
@@ -1662,8 +1666,8 @@ public sealed partial class GameLibraryPage
             sortBar.Children.Add(tabBtn);
         }
 
-        // 第 5 个分类：更多分类（点击下拉按 MOD 类型筛选：界面与菜单、动作动画、模型与材质等）
-        sortBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.18, GridUnitType.Star) });
+        // 第 5 个分类：更多分类（给中文分类名留足宽度）
+        sortBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.55, GridUnitType.Star) });
         var hasCategoryFilter = !string.IsNullOrWhiteSpace(_modBrowseCategory);
         var activeCategoryLabel = hasCategoryFilter
             ? FormatModCategoryDisplayName(_modBrowseCategory!)
@@ -2210,7 +2214,7 @@ public sealed partial class GameLibraryPage
             {
                 img.Source = new BitmapImage
                 {
-                    DecodePixelWidth = 420,
+                    DecodePixelWidth = 720,
                     UriSource = uri
                 };
             }
@@ -2225,7 +2229,7 @@ public sealed partial class GameLibraryPage
                     if (fellBack) return;
                     fellBack = true;
                     if (Uri.TryCreate(fallbackThumbUrl, UriKind.Absolute, out var fbUri))
-                        img.Source = new BitmapImage { DecodePixelWidth = 420, UriSource = fbUri };
+                        img.Source = new BitmapImage { DecodePixelWidth = 720, UriSource = fbUri };
                 };
             }
 
@@ -2415,7 +2419,7 @@ public sealed partial class GameLibraryPage
                 Text = $"有新版 v{mod.Version} 可更新",
                 FontSize = 11,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xFB, 0x92, 0x3C)),
+                Foreground = new SolidColorBrush(LauncherPageTheme.ReadableColor(Color.FromArgb(0xFF, 0xFB, 0x92, 0x3C))),
                 Margin = new Thickness(0, 2, 0, 0)
             });
         }
@@ -2802,6 +2806,7 @@ public sealed partial class GameLibraryPage
         };
         var detailLangBtn = new Button
         {
+            MinWidth = 68,
             MinHeight = 36,
             Padding = new Thickness(10, 6, 10, 6),
             CornerRadius = controlRadius,
@@ -3553,18 +3558,23 @@ public sealed partial class GameLibraryPage
         if (file.SizeBytes > 0) fileMeta.Add(GameLibraryModService.FormatFileSize(file.SizeBytes));
         if (file.UploadedAt.HasValue) fileMeta.Add(file.UploadedAt.Value.ToLocalTime().ToString("yyyy-MM-dd"));
 
-        var metaRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+        var metaRow = new Grid { ColumnSpacing = 7 };
+        metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         metaRow.Children.Add(CreateModTagBadge(catLabel, catColor));
         if (fileMeta.Count > 0)
         {
-            metaRow.Children.Add(new TextBlock
+            var metaText = new TextBlock
             {
                 Text = string.Join(" · ", fileMeta),
                 FontSize = 11,
                 Foreground = LauncherPageTheme.MutedInk,
                 VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis
-            });
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxLines = 1
+            };
+            Grid.SetColumn(metaText, 1);
+            metaRow.Children.Add(metaText);
         }
         left.Children.Add(metaRow);
         top.Children.Add(left);
@@ -3573,7 +3583,7 @@ public sealed partial class GameLibraryPage
         if (isAlreadyDownloaded)
         {
             // 非交互式翡翠绿状态胶囊：物理不可点击，且避免 Button.IsEnabled=false 在 WinUI3 下被系统灰化失色
-            var doneGreen = Color.FromArgb(0xFF, 0x34, 0xD3, 0x99);
+            var doneGreen = LauncherPageTheme.ReadableColor(Color.FromArgb(0xFF, 0x34, 0xD3, 0x99));
             var donePill = new Border
             {
                 MinHeight = 36,

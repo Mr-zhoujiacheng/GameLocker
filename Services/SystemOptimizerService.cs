@@ -1373,7 +1373,10 @@ internal static class SystemOptimizerService
     private static readonly Guid SleepButtonActionGuid = new("96996bc0-ad50-47ec-923b-6f41874dd9eb");
     private static readonly Guid LidActionGuid = new("5ca83367-6e45-459f-a27b-476b1d01c936");
 
+    private const string StandbyConnectivityPolicyKey = @"SOFTWARE\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9";
     private const string PowerRequestOverrideProcessKey = @"SYSTEM\CurrentControlSet\Control\Power\PowerRequestOverride\Process";
+    private const string PowerRequestOverrideServiceKey = @"SYSTEM\CurrentControlSet\Control\Power\PowerRequestOverride\Service";
+    private const int SleepOverrideMask = 2 | 4 | 8; // SYSTEM | AWAYMODE | EXECUTION（不屏蔽 DISPLAY，正常看视频不误熄屏）
     private static readonly string[] SleepPreventerProcesses =
     [
         "msedge.exe",
@@ -1385,7 +1388,12 @@ internal static class SystemOptimizerService
         "BaiduNetdisk.exe",
         "Thunder.exe",
         "audiodg.exe",
-        "SearchHost.exe"
+        "SearchHost.exe",
+        "OneDrive.exe",
+        "XboxPcApp.exe",
+        "GamingServices.exe",
+        "MSICenterM.exe",
+        "MSI.CentralServer.exe"
     ];
 
     private static bool IsHibernationEnabled()
@@ -1412,9 +1420,14 @@ internal static class SystemOptimizerService
         RunProcessQuiet("powercfg.exe", "/hibernate /type full", 10000);
     }
 
+    private static bool IsStandbyDisconnectedByPolicy() =>
+        ReadHklmDword(StandbyConnectivityPolicyKey, "ACSettingIndex", -1) == 0 &&
+        ReadHklmDword(StandbyConnectivityPolicyKey, "DCSettingIndex", -1) == 0;
+
     private static bool IsSleepPowerOptimized()
     {
         if (!IsSleepPreventersBlocked()) return false;
+        if (!IsStandbyDisconnectedByPolicy()) return false;
         if (!TryReadPowerIndices(SubSleepGuid, RtcWakeGuid, out var wtAc, out var wtDc) || wtAc != 0 || wtDc != 0)
             return false;
         if (TryReadPowerIndices(SubNoneGuid, StandbyConnectivityGuid, out var snAc, out var snDc) && (snAc != 0 || snDc != 0))
@@ -1427,6 +1440,16 @@ internal static class SystemOptimizerService
     private static void ApplySleepPowerOptimization(bool enable)
     {
         ApplySleepPreventersOverride(enable);
+        // Win11 24H2 现代待机（S0ix）需同时写入组策略键，才能真正切换到“网络已断开连接”的深度待机
+        if (enable)
+        {
+            WriteHklmDword(StandbyConnectivityPolicyKey, "ACSettingIndex", 0);
+            WriteHklmDword(StandbyConnectivityPolicyKey, "DCSettingIndex", 0);
+        }
+        else
+        {
+            DeleteHklmValues(StandbyConnectivityPolicyKey, "ACSettingIndex", "DCSettingIndex");
+        }
         WritePowerIndicesBatch(
             (SubSleepGuid, RtcWakeGuid, enable ? 0u : 1u, enable ? 0u : 1u, Required: true),
             (SubNoneGuid, StandbyConnectivityGuid, enable ? 0u : 2u, enable ? 0u : 2u, Required: false),
@@ -1437,49 +1460,61 @@ internal static class SystemOptimizerService
     {
         if (PowerGetActiveScheme(IntPtr.Zero, out var schemePtr) != 0 || schemePtr == IntPtr.Zero)
             throw new IOException("无法获取当前活动电源方案");
-        try
+        Guid activeScheme;
+        try { activeScheme = Marshal.PtrToStructure<Guid>(schemePtr); }
+        finally { LocalFree(schemePtr); }
+
+        var schemes = EnumeratePowerSchemes();
+        schemes.Add(activeScheme);
+
+        foreach (var item in schemes)
         {
-            var scheme = Marshal.PtrToStructure<Guid>(schemePtr);
+            var scheme = item;
+            var isActive = scheme == activeScheme;
             foreach (var entry in entries)
             {
                 var subGroup = entry.SubGroup;
                 var setting = entry.Setting;
                 var rAc = PowerWriteACValueIndex(IntPtr.Zero, ref scheme, ref subGroup, ref setting, entry.AcValue);
-                if (rAc != 0 && (entry.Required || rAc != 2)) throw new Win32Exception((int)rAc);
+                if (isActive && rAc != 0 && (entry.Required || rAc != 2)) throw new Win32Exception((int)rAc);
                 var rDc = PowerWriteDCValueIndex(IntPtr.Zero, ref scheme, ref subGroup, ref setting, entry.DcValue);
-                if (rDc != 0 && (entry.Required || rDc != 2)) throw new Win32Exception((int)rDc);
+                if (isActive && rDc != 0 && (entry.Required || rDc != 2)) throw new Win32Exception((int)rDc);
             }
-            PowerSetActiveScheme(IntPtr.Zero, ref scheme);
         }
-        finally
-        {
-            LocalFree(schemePtr);
-        }
+        PowerSetActiveScheme(IntPtr.Zero, ref activeScheme);
     }
 
     private static bool IsSleepPreventersBlocked()
     {
         using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
-        using var key = machine.OpenSubKey(PowerRequestOverrideProcessKey);
-        if (key is null) return false;
+        using var procKey = machine.OpenSubKey(PowerRequestOverrideProcessKey);
+        if (procKey is null) return false;
         foreach (var proc in SleepPreventerProcesses)
         {
-            if (key.GetValue(proc) is not int v || (v & 8) == 0) return false;
+            if (procKey.GetValue(proc) is not int v || (v & SleepOverrideMask) != SleepOverrideMask) return false;
         }
+        using var svcKey = machine.OpenSubKey(PowerRequestOverrideServiceKey);
+        if (svcKey?.GetValue("SRVNET") is not int srv || (srv & 2) == 0) return false;
         return true;
     }
 
     private static void ApplySleepPreventersOverride(bool block)
     {
         using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
-        using var key = machine.CreateSubKey(PowerRequestOverrideProcessKey, writable: true)
+        using var procKey = machine.CreateSubKey(PowerRequestOverrideProcessKey, writable: true)
             ?? throw new IOException("无法打开电源请求覆盖注册表键");
         foreach (var proc in SleepPreventerProcesses)
         {
-            if (block) key.SetValue(proc, 8, RegistryValueKind.DWord);
-            else key.DeleteValue(proc, throwOnMissingValue: false);
+            if (block) procKey.SetValue(proc, SleepOverrideMask, RegistryValueKind.DWord);
+            else procKey.DeleteValue(proc, throwOnMissingValue: false);
         }
-        key.Flush();
+        procKey.Flush();
+
+        using var svcKey = machine.CreateSubKey(PowerRequestOverrideServiceKey, writable: true)
+            ?? throw new IOException("无法打开服务电源请求覆盖注册表键");
+        if (block) svcKey.SetValue("SRVNET", 2, RegistryValueKind.DWord);
+        else svcKey.DeleteValue("SRVNET", throwOnMissingValue: false);
+        svcKey.Flush();
     }
 
     private static bool TryReadPowerIndices(Guid subGroup, Guid setting, out uint acValue, out uint dcValue)

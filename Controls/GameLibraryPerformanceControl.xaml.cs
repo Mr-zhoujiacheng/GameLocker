@@ -75,7 +75,6 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
     private Control? _cursorControl;
     private Control? _hoveredControl;
     private Control? _focusedControl;
-    private DispatcherQueueTimer? _refreshBadgeResetTimer;
 
     private GameLibraryEntry? _game;
     private Func<bool, PowerProfile?, Task>? _saveGameProfileAsync;
@@ -219,20 +218,6 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         RegisterDualSelection(CorePerfRadio, cpuSection, CoreModeCard);
         RegisterDualSelection(CoreEffRadio, cpuSection, CoreModeCard);
         RegisterDualSelection(CoreSelectionSlider, cpuSection, CoreSelectionCard);
-
-        GameStatusCardButton.GotFocus += (_, _) => SetGameStatusRefreshHintFocused(true);
-        GameStatusCardButton.LostFocus += (_, _) => SetGameStatusRefreshHintFocused(false);
-        GameStatusCardButton.PointerEntered += (_, _) => SetGameStatusRefreshHintFocused(true);
-        GameStatusCardButton.PointerExited += (_, _) => SetGameStatusRefreshHintFocused(ReferenceEquals(_cursorControl, GameStatusCardButton));
-    }
-
-    private void SetGameStatusRefreshHintFocused(bool focused)
-    {
-        if (_refreshBadgeResetTimer is { IsRunning: true }) return;
-        GameStatusRefreshBadge.Background = focused ? FramePillActiveBg : LauncherPageTheme.Surface;
-        GameStatusRefreshBadge.BorderBrush = focused ? CyanAccentBrush : LauncherPageTheme.Border;
-        GameStatusRefreshIcon.Foreground = focused ? CyanAccentBrush : LauncherPageTheme.MutedInk;
-        GameStatusRefreshLabel.Foreground = focused ? CyanAccentBrush : LauncherPageTheme.MutedInk;
     }
 
     private void RegisterDualSelection(Control control, SectionCardVisual section, Border? subCard)
@@ -274,7 +259,6 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
             _focusedControl = null;
             if (previous is not null) RestoreStatefulButtonBorder(previous);
         }
-        SetGameStatusRefreshHintFocused(ReferenceEquals(cursorControl, GameStatusCardButton));
         RefreshDualSelection();
     }
 
@@ -305,7 +289,6 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         _cursorControl = null;
         _hoveredControl = null;
         _focusedControl = null;
-        SetGameStatusRefreshHintFocused(false);
         RefreshDualSelection();
     }
 
@@ -491,10 +474,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
                 _ = CommitCurrentValuesAsync();
             }
             _statusResetTimer?.Stop();
-            _refreshBadgeResetTimer?.Stop();
             _telemetryVersion++;
-            GameStatusRefreshLabel.Text = "刷新";
-            SetGameStatusRefreshHintFocused(false);
         }
     }
 
@@ -1354,47 +1334,6 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
             FlashModeStatus($"保存失败：{ex.Message}", warn: true);
         }
         finally { _saving = false; }
-    }
-
-    private async void OnGameStatusRefreshClick(object sender, RoutedEventArgs e)
-    {
-        if (!_active || _game is null) return;
-        PlaySelectSound();
-        _refreshBadgeResetTimer?.Stop();
-        GameStatusRefreshBadge.Background = FramePillActiveBg;
-        GameStatusRefreshBadge.BorderBrush = CyanAccentBrush;
-        GameStatusRefreshIcon.Foreground = CyanAccentBrush;
-        GameStatusRefreshLabel.Foreground = CyanAccentBrush;
-        GameStatusRefreshLabel.Text = "刷新中…";
-
-        var version = _telemetryVersion;
-        var previous = _lastGameTelemetry?.LastFrame ?? 0;
-        var updated = await RefreshTelemetryAsync(force: true);
-        if (!_active || version != _telemetryVersion) return;
-
-        var fresh = updated && _lastGameTelemetry is { Paused: false } latest && latest.LastFrame > previous;
-        var review = updated && _lastGameTelemetry?.IsReview == true;
-        var color = fresh ? SmoothGreenBrush : LauncherPageTheme.MutedInk;
-        GameStatusRefreshBadge.Background = fresh ? MonitorActiveBg : LauncherPageTheme.Surface;
-        GameStatusRefreshBadge.BorderBrush = fresh ? MonitorActiveBorder : LauncherPageTheme.Border;
-        GameStatusRefreshIcon.Foreground = color;
-        GameStatusRefreshLabel.Foreground = LauncherPageTheme.ReadableStatus(color);
-        GameStatusRefreshLabel.Text = !updated ? "请重试" : review ? "已读取" : fresh ? "已更新"
-            : _lastGameTelemetry?.Paused == true ? "已暂停" : "无新帧";
-
-        if (_refreshBadgeResetTimer is null)
-        {
-            _refreshBadgeResetTimer = DispatcherQueue.CreateTimer();
-            _refreshBadgeResetTimer.IsRepeating = false;
-            _refreshBadgeResetTimer.Tick += (_, _) =>
-            {
-                GameStatusRefreshLabel.Text = "刷新";
-                SetGameStatusRefreshHintFocused(ReferenceEquals(_cursorControl, GameStatusCardButton));
-            };
-        }
-        _refreshBadgeResetTimer.Interval = TimeSpan.FromMilliseconds(1300);
-        _refreshBadgeResetTimer.Stop();
-        _refreshBadgeResetTimer.Start();
     }
 
     internal void RefreshGameStatus()

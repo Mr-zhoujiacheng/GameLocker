@@ -14,6 +14,14 @@ public enum DockSide
 
 public enum GameLibrarySide { Automatic, Left, Right }
 
+/// <summary>全屏模式主机主题样式（PlayStation / Xbox / Switch）</summary>
+public enum BigScreenTheme
+{
+    PlayStation = 0,
+    Xbox = 1,
+    Switch = 2
+}
+
 /// <summary>启动器外观中的磁贴主题。</summary>
 public enum TileTheme
 {
@@ -176,8 +184,11 @@ public class AppSettings
     /// <summary>启动时进入全屏（旧版字段，兼容已有配置文件）</summary>
     public bool StartFullscreen { get; set; }
 
-    /// <summary>开启 Xbox 大屏幕模式：启用 PS5 风格游戏库+卡片大屏主页，并注册为 Xbox 全屏体验启动项</summary>
+    /// <summary>开启 Xbox 大屏幕模式：启用主机风格游戏库+卡片大屏主页，并注册为 Xbox 全屏体验启动项</summary>
     public bool XboxBigScreenMode { get; set; }
+
+    /// <summary>全屏模式主机主题样式（默认 PlayStation，可选 Xbox / Switch）</summary>
+    public BigScreenTheme BigScreenTheme { get; set; } = BigScreenTheme.PlayStation;
 
     /// <summary>开启 Xbox 大屏幕模式前「设置→系统」的启用状态（关闭大屏幕模式后按此值恢复）</summary>
     public bool? XboxBigScreenSavedSystemEnabled { get; set; }

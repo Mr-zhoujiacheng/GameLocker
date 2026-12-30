@@ -193,17 +193,10 @@
         </Grid>
 
         <!-- 2. 当前游戏与有效运行统计 -->
-        <Button x:Name="GameStatusCardButton"
-                HorizontalAlignment="Stretch"
-                HorizontalContentAlignment="Stretch"
-                VerticalContentAlignment="Stretch"
+        <Border x:Name="GameStatusCard"
+                Style="{StaticResource PerfCardStyle}"
                 Padding="13,11"
-                CornerRadius="12"
-                Background="{StaticResource LauncherPageCard}"
-                BorderBrush="{StaticResource LauncherPageBorder}"
-                BorderThickness="1"
-                Click="OnGameStatusRefreshClick"
-                AutomationProperties.Name="刷新游戏状态统计">
+                CornerRadius="12">
             <StackPanel Spacing="10">
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
@@ -253,16 +246,6 @@
                             <StackPanel Orientation="Horizontal" Spacing="4">
                                 <FontIcon x:Name="BatteryIcon" Glyph="&#xE850;" FontSize="11" Foreground="{StaticResource LauncherPageMutedInk}"/>
                                 <TextBlock x:Name="BatteryPercentText" Text="—" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource LauncherPageMutedInk}"/>
-                            </StackPanel>
-                        </Border>
-                        <Border x:Name="GameStatusRefreshBadge" Padding="6,2" CornerRadius="6"
-                                Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
-                                VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal" Spacing="4">
-                                <FontIcon x:Name="GameStatusRefreshIcon" Glyph="&#xE72C;" FontSize="10"
-                                          Foreground="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="GameStatusRefreshLabel" Text="刷新" FontSize="10" FontWeight="SemiBold"
-                                           Foreground="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -376,7 +359,7 @@
                     </StackPanel>
                 </Border>
             </StackPanel>
-        </Button>
+        </Border>
 
         <!-- 3. 功耗控制（紧接游戏状态下方：开关融入持续功耗，短时/瞬时功耗默认折叠，按需展开） -->
         <Border x:Name="PowerSectionCard" Style="{StaticResource PerfCardStyle}" Padding="0">

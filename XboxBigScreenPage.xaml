@@ -229,6 +229,8 @@
             <Setter Property="Height" Value="46"/>
             <Setter Property="MinWidth" Value="46"/>
             <Setter Property="Padding" Value="16,0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="CornerRadius" Value="23"/>
             <Setter Property="Background" Value="#34192338"/>
             <Setter Property="Foreground" Value="#F2FFFFFF"/>
@@ -253,8 +255,8 @@
                                     Opacity="0"
                                     IsHitTestVisible="False"/>
                             <ContentPresenter Margin="{TemplateBinding Padding}"
-                                              HorizontalAlignment="Center"
-                                              VerticalAlignment="Center"/>
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
                             <VisualStateManager.VisualStateGroups>
                                 <VisualStateGroup x:Name="CommonStates">
                                     <VisualState x:Name="Normal"/>
@@ -280,9 +282,9 @@
 
     <Grid x:Name="RootGrid" Background="#FF060911" AllowDrop="True" DragOver="OnPageDragOver" Drop="OnPageDrop">
 
-        <!-- 0. 全出血 PS5 动态背景层（支持双缓冲视差淡入壁纸 + 预告视频） -->
+        <!-- 0. 全出血主机动态背景层（支持双缓冲视差淡入壁纸 + 预告视频） -->
         <Grid x:Name="BackdropStage" IsHitTestVisible="False">
-            <Border>
+            <Border x:Name="BackdropBaseBorder">
                 <Border.Background>
                     <RadialGradientBrush Center="0.72,0.22" GradientOrigin="0.72,0.22" RadiusX="0.85" RadiusY="0.85">
                         <GradientStop Offset="0.00" Color="#FF14284B"/>
@@ -316,12 +318,12 @@
                                     IsHitTestVisible="False"/>
             </Grid>
 
-            <!-- 「全部游戏」主页磁贴专属 PS5 风格动态封面墙环境背景 -->
+            <!-- 「全部游戏」主页磁贴专属动态封面墙环境背景 -->
             <Grid x:Name="AllGamesBackdropStage" Opacity="0" Visibility="Collapsed" IsHitTestVisible="False">
                 <Grid.OpacityTransition>
                     <ScalarTransition Duration="0:0:0.36"/>
                 </Grid.OpacityTransition>
-                <Border>
+                <Border x:Name="AllGamesBackdropBase">
                     <Border.Background>
                         <RadialGradientBrush Center="0.76,0.36" GradientOrigin="0.76,0.36" RadiusX="0.78" RadiusY="0.78">
                             <GradientStop Offset="0.00" Color="#FF1E4688"/>
@@ -330,7 +332,7 @@
                         </RadialGradientBrush>
                     </Border.Background>
                 </Border>
-                <Border>
+                <Border x:Name="AllGamesBackdropGlow">
                     <Border.Background>
                         <RadialGradientBrush Center="0.58,0.22" GradientOrigin="0.58,0.22" RadiusX="0.52" RadiusY="0.52">
                             <GradientStop Offset="0.00" Color="#3E38BDF8"/>
@@ -361,8 +363,8 @@
                 </Border>
             </Grid>
 
-            <!-- PS5 标志性电影级暗纱：顶部柔和渐暗保证无边框白字顶栏清晰，中上与右侧留出大片呼吸空间让壁纸透出，底部自然加深衬托画报卡片 -->
-            <Border>
+            <!-- 主机电影级暗纱：随 PlayStation / Xbox / Switch 主题动态切换 -->
+            <Border x:Name="BackdropVerticalScrim">
                 <Border.Background>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                         <GradientStop Offset="0.00" Color="#BA04070F"/>
@@ -374,7 +376,7 @@
                     </LinearGradientBrush>
                 </Border.Background>
             </Border>
-            <Border>
+            <Border x:Name="BackdropHorizontalScrim">
                 <Border.Background>
                     <LinearGradientBrush StartPoint="0,0.4" EndPoint="1,0.4">
                         <GradientStop Offset="0.00" Color="#9C050810"/>
@@ -389,36 +391,271 @@
         <!-- 1. PS5 三段主界面：纯净无边框顶栏 | 叠层动态舞台（顶排封面 + 半遮盖/上升置顶详情页） | 底部提示条 -->
         <Grid x:Name="ConsoleShell" RowDefinitions="Auto,*,Auto" Padding="0">
 
-            <Grid x:Name="TopBar" Grid.Row="0" Margin="52,18,52,6" MinHeight="44" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
-                <!-- 左侧 PS5 纯净大字分类导航（无厚重黑底框，悬浮在顶部柔光暗纱上） -->
-                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <Border Style="{StaticResource ShoulderKey}" Margin="0,0,6,0">
-                        <TextBlock Text="LB" FontSize="10" FontWeight="SemiBold" Foreground="#B8E4F2FF"/>
-                    </Border>
-                    <Button x:Name="GamesTabButton" Style="{StaticResource PsTopTabButton}" Click="OnTopTabClicked"
-                            Tag="Games" AutomationProperties.Name="游戏">
-                        <StackPanel Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <TextBlock x:Name="GamesTabLabel" Text="游戏" CharacterSpacing="26" HorizontalAlignment="Center"/>
-                            <Border x:Name="GamesTabIndicator" Width="22" Height="2.5" CornerRadius="1.5"
-                                    Background="#F5FFFFFF" HorizontalAlignment="Center"/>
-                        </StackPanel>
-                    </Button>
-                    <Button x:Name="FavoritesTabButton" Style="{StaticResource PsTopTabButton}" Click="OnTopTabClicked"
-                            Tag="Favorites" AutomationProperties.Name="喜欢">
-                        <StackPanel Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <TextBlock x:Name="FavoritesTabLabel" Text="喜欢" CharacterSpacing="26" HorizontalAlignment="Center"/>
-                            <Border x:Name="FavoritesTabIndicator" Width="22" Height="2.5" CornerRadius="1.5"
-                                    Background="#F5FFFFFF" HorizontalAlignment="Center" Opacity="0"/>
-                        </StackPanel>
-                    </Button>
-                    <Border Style="{StaticResource ShoulderKey}" Margin="6,0,0,0">
-                        <TextBlock Text="RB" FontSize="10" FontWeight="SemiBold" Foreground="#B8E4F2FF"/>
-                    </Border>
-                </StackPanel>
+            <!-- 顶栏宿主：PS5 / Xbox / Switch 三套完全独立的原生顶栏构图 -->
+            <Grid Grid.Row="0">
+                <!-- 1) PS5 原生顶栏 -->
+                <Grid x:Name="TopBar" Margin="52,18,52,6" MinHeight="44" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
+                    <!-- 左侧纯净大字分类导航 -->
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Border Style="{StaticResource ShoulderKey}" Margin="0,0,6,0">
+                            <TextBlock x:Name="TopLbText" Text="LB" FontSize="10" FontWeight="SemiBold" Foreground="#B8E4F2FF"/>
+                        </Border>
+                        <Button x:Name="GamesTabButton" Style="{StaticResource PsTopTabButton}" Click="OnTopTabClicked"
+                                Tag="Games" AutomationProperties.Name="游戏">
+                            <StackPanel Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <TextBlock x:Name="GamesTabLabel" Text="游戏" CharacterSpacing="26" HorizontalAlignment="Center"/>
+                                <Border x:Name="GamesTabIndicator" Width="22" Height="2.5" CornerRadius="1.5"
+                                        Background="#F5FFFFFF" HorizontalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="FavoritesTabButton" Style="{StaticResource PsTopTabButton}" Click="OnTopTabClicked"
+                                Tag="Favorites" AutomationProperties.Name="喜欢">
+                            <StackPanel Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <TextBlock x:Name="FavoritesTabLabel" Text="喜欢" CharacterSpacing="26" HorizontalAlignment="Center"/>
+                                <Border x:Name="FavoritesTabIndicator" Width="22" Height="2.5" CornerRadius="1.5"
+                                        Background="#F5FFFFFF" HorizontalAlignment="Center" Opacity="0"/>
+                            </StackPanel>
+                        </Button>
+                        <Border Style="{StaticResource ShoulderKey}" Margin="6,0,0,0">
+                            <TextBlock x:Name="TopRbText" Text="RB" FontSize="10" FontWeight="SemiBold" Foreground="#B8E4F2FF"/>
+                        </Border>
+                    </StackPanel>
 
-                <!-- 搜索栏仅在点击搜索图标或按下 Y / F 后展开，使用中间的可用宽度。 -->
-                <Border x:Name="SearchBoxHost" Grid.Column="1" Visibility="Collapsed" MaxWidth="360" Height="40"
-                        Style="{StaticResource TopSearchGlass}" Padding="14,0,6,0">
+                    <!-- 居中搜索框已提升至顶栏外层宿主，供 PS / Xbox / Switch 三套主题共用 -->
+                    <Border Grid.Column="1" IsHitTestVisible="False"/>
+
+                    <!-- 右侧图标按钮和系统状态 -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Button x:Name="MuteVideoButton" Style="{StaticResource PsTopIconButton}"
+                                Visibility="Collapsed" Click="OnToggleMuteClicked" AutomationProperties.Name="切换预告视频声音"
+                                ToolTipService.ToolTip="切换预告视频声音">
+                            <FontIcon x:Name="MuteVideoIcon" Glyph="&#xE74F;" FontSize="17"/>
+                        </Button>
+                        <Button x:Name="BackgroundModeButton" Style="{StaticResource PsTopIconButton}"
+                                Click="OnBackgroundModeClicked">
+                            <FontIcon x:Name="BackgroundModeIcon" FontSize="18"/>
+                        </Button>
+                        <Button x:Name="SearchIconButton" Style="{StaticResource PsTopIconButton}"
+                                Click="OnSearchIconClicked" AutomationProperties.Name="搜索游戏" ToolTipService.ToolTip="搜索游戏 (Y / F)">
+                            <FontIcon Glyph="&#xE721;" FontSize="17"/>
+                        </Button>
+                        <Button x:Name="SettingsIconButton" Style="{StaticResource PsTopIconButton}"
+                                Click="OnSettingsClicked" AutomationProperties.Name="设置" ToolTipService.ToolTip="设置 (Menu)">
+                            <FontIcon Glyph="&#xE713;" FontSize="18"/>
+                        </Button>
+
+                        <Border Width="1" Height="18" Background="#2EFFFFFF" Margin="10,0,12,0" VerticalAlignment="Center"/>
+
+                        <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
+                            <FontIcon x:Name="NetworkStatusIcon" Glyph="&#xE701;" FontSize="16" Foreground="#DCF0F8FF"
+                                      ToolTipService.ToolTip="网络状态"/>
+                            <FontIcon x:Name="GamepadStatusIcon" Glyph="&#xE7FC;" FontSize="17.5" Foreground="#FF5CE698"
+                                      ToolTipService.ToolTip="手柄连接状态"/>
+                            <StackPanel x:Name="BatteryStatusPanel" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
+                                        ToolTipService.ToolTip="电池电量">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Grid Width="26" Height="13.5">
+                                        <Border CornerRadius="3.8" BorderBrush="#DCF2F8FF" BorderThickness="1.35"
+                                                Background="#20FFFFFF" Padding="1.8">
+                                            <Border x:Name="BatteryFillBar" HorizontalAlignment="Left" VerticalAlignment="Stretch"
+                                                    Width="19.6" CornerRadius="1.8" Background="#F2FFFFFF"/>
+                                        </Border>
+                                        <Viewbox x:Name="BatteryBoltIcon" Width="8.5" Height="10.5" Visibility="Collapsed"
+                                                 HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <Path Data="M 6.4,0 L 0.5,7.4 L 4.7,7.4 L 3.4,13 L 9.5,5.6 L 5.3,5.6 Z"
+                                                  Fill="#FFFFFFFF" Stroke="#D808121E" StrokeThickness="0.95"
+                                                  StrokeLineJoin="Round"/>
+                                        </Viewbox>
+                                    </Grid>
+                                    <Border Width="2.2" Height="6" CornerRadius="0,1.5,1.5,0"
+                                            Background="#CCF0F7FF" Margin="1.2,0,0,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <TextBlock x:Name="BatteryStatusText" Text="--%" FontSize="13.5" FontWeight="Medium"
+                                           Foreground="#EAF4FCFF" VerticalAlignment="Center" CharacterSpacing="8"/>
+                            </StackPanel>
+                        </StackPanel>
+
+                        <TextBlock x:Name="ClockText" Text="00:00" FontSize="22" FontWeight="Normal"
+                                   Foreground="#F6FFFFFF" VerticalAlignment="Center"
+                                   CharacterSpacing="20" Margin="16,0,0,1"/>
+                    </StackPanel>
+                </Grid>
+
+                <!-- 2) Xbox Series X|S 招牌三段式顶栏：左上 Gamerpic 玩家徽章 | 顶部正中悬浮图标坞 | 右上洁净白系统状态 -->
+                <Grid x:Name="XboxTopBar" Visibility="Collapsed" Margin="48,18,48,6" MinHeight="46"
+                      ColumnDefinitions="*,Auto,*" ColumnSpacing="16">
+                    <!-- 左上：Xbox Gamerpic + Gamertag + G 成就摘要（带在线绿点） -->
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                        <Grid Width="40" Height="40" VerticalAlignment="Center">
+                            <Border Width="38" Height="38" CornerRadius="19" BorderThickness="1.5" BorderBrush="#38FFFFFF"
+                                    HorizontalAlignment="Left" VerticalAlignment="Center">
+                                <Border.Background>
+                                    <RadialGradientBrush Center="0.35,0.3" GradientOrigin="0.35,0.3" RadiusX="0.8" RadiusY="0.8">
+                                        <GradientStop Offset="0.0" Color="#FF189836"/>
+                                        <GradientStop Offset="0.6" Color="#FF106B1C"/>
+                                        <GradientStop Offset="1.0" Color="#FF0B2F12"/>
+                                    </RadialGradientBrush>
+                                </Border.Background>
+                                <FontIcon Glyph="&#xE7FC;" FontSize="16" Foreground="#FFF4FFF6"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <Border Width="11" Height="11" CornerRadius="5.5" Background="#FF24D85E"
+                                    BorderBrush="#FF0C0F11" BorderThickness="2"
+                                    HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,1,1"/>
+                        </Grid>
+                        <StackPanel Spacing="1.5" VerticalAlignment="Center">
+                            <TextBlock Text="Game Locker" FontSize="14.5" FontWeight="SemiBold" Foreground="#FFF6F8FA"/>
+                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <Border Width="13" Height="13" CornerRadius="6.5" Background="#D8E8EEF2" VerticalAlignment="Center">
+                                    <TextBlock Text="G" FontSize="9" FontWeight="Bold" Foreground="#FF111518"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock x:Name="XboxProfileSummaryText" Text="游戏库就绪" FontSize="11.5"
+                                           Foreground="#C2DCE4E0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- 顶部正中：Xbox 2024+ 招牌居中悬浮图标快捷栏 -->
+                    <Border x:Name="XboxCenterDock" Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                            CornerRadius="22" Padding="6,4" Background="#C4161A1E"
+                            BorderBrush="#22FFFFFF" BorderThickness="1">
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <Button x:Name="XboxNavAllGamesBtn" Style="{StaticResource PsTopIconButton}"
+                                    Width="36" Height="36" CornerRadius="18" Click="OnOpenAllGamesClicked"
+                                    ToolTipService.ToolTip="我的游戏与应用">
+                                <FontIcon Glyph="&#xF0E2;" FontSize="15"/>
+                            </Button>
+                            <Button x:Name="XboxNavGamesBtn" Style="{StaticResource PsTopTabButton}"
+                                    Height="34" FontSize="14" Padding="14,0" CornerRadius="17"
+                                    Tag="Games" Click="OnTopTabClicked">
+                                <TextBlock x:Name="XboxNavGamesLabel" Text="游戏" VerticalAlignment="Center"/>
+                            </Button>
+                            <Button x:Name="XboxNavFavoritesBtn" Style="{StaticResource PsTopTabButton}"
+                                    Height="34" FontSize="14" Padding="14,0" CornerRadius="17"
+                                    Tag="Favorites" Click="OnTopTabClicked">
+                                <TextBlock x:Name="XboxNavFavoritesLabel" Text="喜欢" VerticalAlignment="Center"/>
+                            </Button>
+
+                            <Border Width="1" Height="16" Background="#26FFFFFF" Margin="4,0" VerticalAlignment="Center"/>
+
+                            <Button x:Name="XboxNavMuteBtn" Style="{StaticResource PsTopIconButton}"
+                                    Width="36" Height="36" CornerRadius="18" Visibility="Collapsed"
+                                    Click="OnToggleMuteClicked" ToolTipService.ToolTip="切换预告视频声音">
+                                <FontIcon x:Name="XboxNavMuteIcon" Glyph="&#xE74F;" FontSize="15"/>
+                            </Button>
+                            <Button x:Name="XboxNavBgModeBtn" Style="{StaticResource PsTopIconButton}"
+                                    Width="36" Height="36" CornerRadius="18" Click="OnBackgroundModeClicked"
+                                    ToolTipService.ToolTip="切换视频/图片背景">
+                                <FontIcon x:Name="XboxNavBgModeIcon" Glyph="&#xE714;" FontSize="15.5"/>
+                            </Button>
+                            <Button x:Name="XboxNavSearchBtn" Style="{StaticResource PsTopIconButton}"
+                                    Width="36" Height="36" CornerRadius="18" Click="OnSearchIconClicked"
+                                    ToolTipService.ToolTip="搜索游戏 (Y / F)">
+                                <FontIcon Glyph="&#xE721;" FontSize="15"/>
+                            </Button>
+                            <Button x:Name="XboxNavSettingsBtn" Style="{StaticResource PsTopIconButton}"
+                                    Width="36" Height="36" CornerRadius="18" Click="OnSettingsClicked"
+                                    ToolTipService.ToolTip="系统设置 (Menu)">
+                                <FontIcon Glyph="&#xE713;" FontSize="15.5"/>
+                            </Button>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 右上：Xbox 原生洁净白系统状态 -->
+                    <StackPanel Grid.Column="2" HorizontalAlignment="Right" Orientation="Horizontal" Spacing="13" VerticalAlignment="Center">
+                        <FontIcon x:Name="XboxNetworkIcon" Glyph="&#xE701;" FontSize="15.5" Foreground="#E8F4F8FA"/>
+                        <FontIcon x:Name="XboxGamepadIcon" Glyph="&#xE7FC;" FontSize="16.5" Foreground="#E8F4F8FA"/>
+                        <StackPanel x:Name="XboxBatteryPanel" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Grid Width="24" Height="12.5">
+                                    <Border CornerRadius="2.5" BorderBrush="#E4F4F8FA" BorderThickness="1.3"
+                                            Background="#18FFFFFF" Padding="1.6">
+                                        <Border x:Name="XboxBatteryFillBar" HorizontalAlignment="Left" VerticalAlignment="Stretch"
+                                                Width="18" CornerRadius="1" Background="#F4FFFFFF"/>
+                                    </Border>
+                                    <Viewbox x:Name="XboxBatteryBoltIcon" Width="8" Height="9.5" Visibility="Collapsed"
+                                             HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <Path Data="M 6.4,0 L 0.5,7.4 L 4.7,7.4 L 3.4,13 L 9.5,5.6 L 5.3,5.6 Z"
+                                              Fill="#FFFFFFFF" Stroke="#D808121E" StrokeThickness="0.95" StrokeLineJoin="Round"/>
+                                    </Viewbox>
+                                </Grid>
+                                <Border Width="2" Height="5.5" CornerRadius="0,1,1,0"
+                                        Background="#D8F4F8FA" Margin="1.2,0,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <TextBlock x:Name="XboxBatteryText" Text="--%" FontSize="13" FontWeight="Medium"
+                                       Foreground="#ECF4F8" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <TextBlock x:Name="XboxClockText" Text="00:00" FontSize="20.5" FontWeight="SemiLight"
+                                   Foreground="#F8FFFFFF" VerticalAlignment="Center" CharacterSpacing="12" Margin="4,0,0,1"/>
+                    </StackPanel>
+                </Grid>
+
+                <!-- 3) Nintendo Switch 极简原生顶栏：左上经典红底白环圆形头像 + 哑光分类切换 | 右上纯白时间/Wi-Fi/电量 -->
+                <Grid x:Name="SwitchTopBar" Visibility="Collapsed" Margin="52,24,52,8" MinHeight="48"
+                      ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
+                    <!-- 左上：Switch 标志性白边圆形头像 + 极简扁平分类切换 -->
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+                        <Border Width="48" Height="48" CornerRadius="24" BorderThickness="2.4" BorderBrush="#EBFFFFFF">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                    <GradientStop Offset="0.00" Color="#FFE60012"/>
+                                    <GradientStop Offset="1.00" Color="#FFFF3B4E"/>
+                                </LinearGradientBrush>
+                            </Border.Background>
+                            <FontIcon Glyph="&#xE77B;" FontSize="21" Foreground="#FFFFFFFF"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+
+                        <Border CornerRadius="18" Padding="4" Background="#FF3B3B3B" BorderBrush="#1CFFFFFF" BorderThickness="1"
+                                VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="2">
+                                <Button x:Name="SwitchNavGamesBtn" Style="{StaticResource PsTopTabButton}"
+                                        Height="32" FontSize="14.5" Padding="15,0" CornerRadius="15"
+                                        Tag="Games" Click="OnTopTabClicked">
+                                    <TextBlock x:Name="SwitchNavGamesLabel" Text="全部软件" VerticalAlignment="Center"/>
+                                </Button>
+                                <Button x:Name="SwitchNavFavoritesBtn" Style="{StaticResource PsTopTabButton}"
+                                        Height="32" FontSize="14.5" Padding="15,0" CornerRadius="15"
+                                        Tag="Favorites" Click="OnTopTabClicked">
+                                    <TextBlock x:Name="SwitchNavFavoritesLabel" Text="喜欢" VerticalAlignment="Center"/>
+                                </Button>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- 右上：Nintendo Switch 原味极简状态（纯白时间 · Wi-Fi · 电量%） -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+                        <TextBlock x:Name="SwitchClockText" Text="00:00" FontSize="22" FontWeight="Medium"
+                                   Foreground="#FFF5F7FA" VerticalAlignment="Center" CharacterSpacing="10"/>
+                        <FontIcon x:Name="SwitchNetworkIcon" Glyph="&#xE701;" FontSize="17" Foreground="#FFF0F2F5"/>
+                        <StackPanel x:Name="SwitchBatteryPanel" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                            <TextBlock x:Name="SwitchBatteryText" Text="--%" FontSize="14.5" FontWeight="SemiBold"
+                                       Foreground="#FFF4F6F8" VerticalAlignment="Center"/>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Grid Width="28" Height="14">
+                                    <Border CornerRadius="2" BorderBrush="#F2FFFFFF" BorderThickness="1.6"
+                                            Background="Transparent" Padding="2">
+                                        <Border x:Name="SwitchBatteryFillBar" HorizontalAlignment="Left" VerticalAlignment="Stretch"
+                                                Width="20.8" CornerRadius="0.8" Background="#F8FFFFFF"/>
+                                    </Border>
+                                    <Viewbox x:Name="SwitchBatteryBoltIcon" Width="8.5" Height="10" Visibility="Collapsed"
+                                             HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <Path Data="M 6.4,0 L 0.5,7.4 L 4.7,7.4 L 3.4,13 L 9.5,5.6 L 5.3,5.6 Z"
+                                              Fill="#FFFFFFFF" Stroke="#FF2D2D2D" StrokeThickness="1.0" StrokeLineJoin="Round"/>
+                                    </Viewbox>
+                                </Grid>
+                                <Border Width="2.5" Height="6" CornerRadius="0,1,1,0"
+                                        Background="#F2FFFFFF" Margin="1.2,0,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+
+                <!-- 跨主题共用顶栏居中搜索框（按 Y / F 或点击搜索展开） -->
+                <Border x:Name="SearchBoxHost" Visibility="Collapsed" Width="380" Height="42"
+                        HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,12,0,0"
+                        Style="{StaticResource TopSearchGlass}" Padding="14,0,6,0" Canvas.ZIndex="30">
                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
                         <FontIcon Glyph="&#xE721;" FontSize="13.5" Foreground="#A8DCE8F8" VerticalAlignment="Center"/>
                         <TextBox x:Name="SearchBox" Grid.Column="1" PlaceholderText="搜索游戏…" MinWidth="0"
@@ -431,85 +668,327 @@
                         </Button>
                     </Grid>
                 </Border>
-
-                <!-- 右侧图标按钮和系统状态 -->
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <Button x:Name="MuteVideoButton" Style="{StaticResource PsTopIconButton}"
-                            Visibility="Collapsed" Click="OnToggleMuteClicked" AutomationProperties.Name="切换预告视频声音"
-                            ToolTipService.ToolTip="切换预告视频声音">
-                        <FontIcon x:Name="MuteVideoIcon" Glyph="&#xE74F;" FontSize="17"/>
-                    </Button>
-                    <Button x:Name="BackgroundModeButton" Style="{StaticResource PsTopIconButton}"
-                            Click="OnBackgroundModeClicked">
-                        <FontIcon x:Name="BackgroundModeIcon" FontSize="18"/>
-                    </Button>
-                    <Button x:Name="SearchIconButton" Style="{StaticResource PsTopIconButton}"
-                            Click="OnSearchIconClicked" AutomationProperties.Name="搜索游戏" ToolTipService.ToolTip="搜索游戏 (Y / F)">
-                        <FontIcon Glyph="&#xE721;" FontSize="17"/>
-                    </Button>
-                    <Button x:Name="SettingsIconButton" Style="{StaticResource PsTopIconButton}"
-                            Click="OnSettingsClicked" AutomationProperties.Name="设置" ToolTipService.ToolTip="设置 (Menu)">
-                        <FontIcon Glyph="&#xE713;" FontSize="18"/>
-                    </Button>
-
-                    <Border Width="1" Height="18" Background="#2EFFFFFF" Margin="10,0,12,0" VerticalAlignment="Center"/>
-
-                    <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
-                        <FontIcon x:Name="NetworkStatusIcon" Glyph="&#xE701;" FontSize="16" Foreground="#DCF0F8FF"
-                                  ToolTipService.ToolTip="网络状态"/>
-                        <FontIcon x:Name="GamepadStatusIcon" Glyph="&#xE7FC;" FontSize="17.5" Foreground="#FF5CE698"
-                                  ToolTipService.ToolTip="手柄连接状态"/>
-                        <!-- 精致小巧的主机矢量电池与内置闪电充电徽标 -->
-                        <StackPanel x:Name="BatteryStatusPanel" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
-                                    ToolTipService.ToolTip="电池电量">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Grid Width="26" Height="13.5">
-                                    <Border CornerRadius="3.8" BorderBrush="#DCF2F8FF" BorderThickness="1.35"
-                                            Background="#20FFFFFF" Padding="1.8">
-                                        <Border x:Name="BatteryFillBar" HorizontalAlignment="Left" VerticalAlignment="Stretch"
-                                                Width="19.6" CornerRadius="1.8" Background="#F2FFFFFF"/>
-                                    </Border>
-                                    <Viewbox x:Name="BatteryBoltIcon" Width="8.5" Height="10.5" Visibility="Collapsed"
-                                             HorizontalAlignment="Center" VerticalAlignment="Center">
-                                        <Path Data="M 6.4,0 L 0.5,7.4 L 4.7,7.4 L 3.4,13 L 9.5,5.6 L 5.3,5.6 Z"
-                                              Fill="#FFFFFFFF" Stroke="#D808121E" StrokeThickness="0.95"
-                                              StrokeLineJoin="Round"/>
-                                    </Viewbox>
-                                </Grid>
-                                <Border Width="2.2" Height="6" CornerRadius="0,1.5,1.5,0"
-                                        Background="#CCF0F7FF" Margin="1.2,0,0,0" VerticalAlignment="Center"/>
-                            </StackPanel>
-                            <TextBlock x:Name="BatteryStatusText" Text="--%" FontSize="13.5" FontWeight="Medium"
-                                       Foreground="#EAF4FCFF" VerticalAlignment="Center" CharacterSpacing="8"/>
-                        </StackPanel>
-                    </StackPanel>
-
-                    <TextBlock x:Name="ClockText" Text="00:00" FontSize="22" FontWeight="Normal"
-                               Foreground="#F6FFFFFF" VerticalAlignment="Center"
-                               CharacterSpacing="20" Margin="16,0,0,1"/>
-                </StackPanel>
             </Grid>
 
             <!-- Row 1 (*): PS5 动态舞台（顶排封面与详情区叠层共生：常态下详情半遮盖在底端露一点，往下移时丝滑上升置顶展示全部内容） -->
             <Grid x:Name="MainStage" Grid.Row="1" SizeChanged="OnMainStageSizeChanged" PointerWheelChanged="OnMainStagePointerWheelChanged">
 
-                <!-- 1A. PS5 顶部一排横向正方形大圆角游戏封面栏（紧密节奏、顶部齐平、选中舒展 + 纤细留白光环） -->
+                <!-- 1A. 主机游戏封面横排（PS5 贴顶圆角 | Xbox 下沉底齐 Fluent | Switch 居中大号方卡 + 顶部标志青色标题） -->
                 <Grid x:Name="TopRowStage" VerticalAlignment="Top" Margin="0,0,0,0">
                     <Grid.RenderTransform>
                         <CompositeTransform x:Name="TopRowTransform"/>
                     </Grid.RenderTransform>
-                    <ScrollViewer x:Name="GameStripScroll"
-                                  HorizontalScrollMode="Enabled"
-                                  HorizontalScrollBarVisibility="Hidden"
-                                  VerticalScrollMode="Disabled"
-                                  VerticalScrollBarVisibility="Hidden"
-                                  Padding="0">
-                        <Canvas x:Name="GameStripPanel" Margin="52,10,52,14" Height="148"
-                                VerticalAlignment="Top" HorizontalAlignment="Left"/>
-                    </ScrollViewer>
+                    <StackPanel Spacing="6">
+                        <!-- Switch 主题专属：跟随当前选中软件图标正上方悬浮的招牌霓虹青标题（无多余竖杠，还原原生 Switch Home） -->
+                        <StackPanel x:Name="SwitchSelectedTitleHost" Orientation="Horizontal" Spacing="10"
+                                    Margin="56,0,56,4" Visibility="Collapsed" VerticalAlignment="Center"
+                                    HorizontalAlignment="Left">
+                            <StackPanel.RenderTransform>
+                                <TranslateTransform x:Name="SwitchTitleTransform" X="0"/>
+                            </StackPanel.RenderTransform>
+                            <TextBlock x:Name="SwitchSelectedTitleText" Text="" FontSize="25" FontWeight="SemiBold"
+                                       Foreground="#FF1EE8DC" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" MaxLines="1" MaxWidth="720"/>
+                            <Border x:Name="SwitchSelectedSubBadge" CornerRadius="10" Padding="9,2.5"
+                                    Background="#FF3E3E3E" BorderBrush="#26FFFFFF" BorderThickness="0.8"
+                                    VerticalAlignment="Center" Margin="0,2,0,0">
+                                <TextBlock x:Name="SwitchSelectedSubText" Text="" FontSize="11.5" FontWeight="Medium"
+                                           Foreground="#E2F0F4"/>
+                            </Border>
+                        </StackPanel>
+
+                        <ScrollViewer x:Name="GameStripScroll"
+                                      HorizontalScrollMode="Enabled"
+                                      HorizontalScrollBarVisibility="Hidden"
+                                      VerticalScrollMode="Disabled"
+                                      VerticalScrollBarVisibility="Hidden"
+                                      Padding="0">
+                            <Canvas x:Name="GameStripPanel" Margin="52,10,52,14" Height="148"
+                                    VerticalAlignment="Top" HorizontalAlignment="Left"/>
+                        </ScrollViewer>
+                    </StackPanel>
                 </Grid>
 
-                <!-- 1B. PS5 详情区（常态沉底半遮盖露出标题+操作+第一排一点信息；光标下移时平滑上升使标题和按钮置顶） -->
+                <!-- 1B-Xbox. Xbox Series X|S 专属下半区 Fluent Bento 瓷砖排（纯正 Xbox 4px 锐角暗炭瓷砖 + 翡翠绿启动卡） -->
+                <Grid x:Name="XboxHomeStage" VerticalAlignment="Bottom" Margin="48,0,48,20" Visibility="Collapsed">
+                    <Grid.OpacityTransition>
+                        <ScalarTransition Duration="0:0:0.22"/>
+                    </Grid.OpacityTransition>
+                    <StackPanel Spacing="10">
+                        <!-- 游戏标题与平台信息行（左侧游戏大字 + 右侧轻提示可按↓展开详情流） -->
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                <Border x:Name="XboxHeroRunningPill" CornerRadius="3" Padding="8,2.5"
+                                        Background="#FF107C10" Visibility="Collapsed">
+                                    <TextBlock Text="正在运行" FontSize="11" FontWeight="Bold" Foreground="#FFFFFFFF"/>
+                                </Border>
+                                <TextBlock x:Name="XboxHeroGameTitle" Text="" FontSize="24" FontWeight="Bold"
+                                           Foreground="#FFF8FAF9" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                                <TextBlock x:Name="XboxHeroMetaLine" Text="" FontSize="13" Foreground="#BFD4DED8"
+                                           VerticalAlignment="Bottom" Margin="4,0,0,3" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Bottom" Margin="0,0,2,3" Opacity="0.72">
+                                <FontIcon Glyph="&#xE74B;" FontSize="11" Foreground="#C8DCE6E0" VerticalAlignment="Center"/>
+                                <TextBlock Text="展开详情与动态" FontSize="11.5" Foreground="#C8DCE6E0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Xbox Fluent Bento 卡片排：翡翠绿启动大卡 + 游玩时长卡 + 成就进度卡 + 方形 Fluent 快捷瓷砖 -->
+                        <Grid ColumnSpacing="10" Height="96">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="248"/>
+                                <ColumnDefinition Width="*" MaxWidth="236"/>
+                                <ColumnDefinition Width="*" MaxWidth="256"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <!-- 1) Xbox 原生翡翠绿启动主瓷贴 -->
+                            <Button x:Name="XboxBentoPlayBtn" Grid.Column="0" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                    Height="96" CornerRadius="4" Padding="18,12" HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                                    BorderThickness="0" Click="OnPlayPrimaryClicked">
+                                <Button.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                        <GradientStop Offset="0.0" Color="#FF107C10"/>
+                                        <GradientStop Offset="1.0" Color="#FF15941E"/>
+                                    </LinearGradientBrush>
+                                </Button.Background>
+                                <Grid RowDefinitions="Auto,*,Auto">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon x:Name="XboxBentoPlayIcon" Glyph="&#xE768;" FontSize="13.5" Foreground="#FFFFFFFF"/>
+                                        <TextBlock x:Name="XboxBentoPlayEyebrow" Text="快速启动" FontSize="11" FontWeight="SemiBold"
+                                                   Foreground="#DCF0FFF2"/>
+                                    </StackPanel>
+                                    <TextBlock x:Name="XboxBentoPlayLabel" Grid.Row="1" Text="开始游玩" FontSize="21" FontWeight="Bold"
+                                               Foreground="#FFFFFFFF" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="XboxBentoPlaySub" Grid.Row="2" Text="按 A 或点击立即启动" FontSize="11"
+                                               Foreground="#D2E8FFEC" TextTrimming="CharacterEllipsis"/>
+                                </Grid>
+                            </Button>
+
+                            <!-- 2) 游玩记录 Fluent 暗炭磁贴 -->
+                            <Button x:Name="XboxBentoPlaytimeBtn" Grid.Column="1" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                    Height="96" CornerRadius="4" Padding="16,12" HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                                    Background="#E81E2226" BorderBrush="#26FFFFFF" BorderThickness="1"
+                                    Click="OnXboxExpandDetailsClicked">
+                                <Grid RowDefinitions="Auto,*,Auto">
+                                    <StackPanel Orientation="Horizontal" Spacing="7">
+                                        <FontIcon Glyph="&#xE823;" FontSize="12" Foreground="#CCDAE2DE" VerticalAlignment="Center"/>
+                                        <TextBlock Text="游玩时长" FontSize="11.5" FontWeight="SemiBold" Foreground="#C0D6E0DA"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                        <TextBlock x:Name="XboxBentoPlaytimeNum" Text="0" FontSize="24" FontWeight="Bold" Foreground="#FFFFFFFF"/>
+                                        <TextBlock x:Name="XboxBentoPlaytimeUnit" Text="分钟" FontSize="12" FontWeight="SemiBold"
+                                                   Foreground="#B4CCD6D0" VerticalAlignment="Bottom" Margin="0,0,0,3"/>
+                                    </StackPanel>
+                                    <TextBlock x:Name="XboxBentoLastPlayed" Grid.Row="2" Text="尚未游玩" FontSize="11"
+                                               Foreground="#9CB6C2BC" TextTrimming="CharacterEllipsis"/>
+                                </Grid>
+                            </Button>
+
+                            <!-- 3) 成就 / 回忆 Fluent 暗炭磁贴（左对齐 + 通栏 Xbox 绿进度条） -->
+                            <Button x:Name="XboxBentoAchievementBtn" Grid.Column="2" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                    Height="96" CornerRadius="4" Padding="16,12" HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                                    Background="#E81E2226" BorderBrush="#26FFFFFF" BorderThickness="1"
+                                    Click="OnXboxExpandDetailsClicked">
+                                <Grid RowDefinitions="Auto,*,Auto">
+                                    <StackPanel Orientation="Horizontal" Spacing="7">
+                                        <Border Width="15" Height="15" CornerRadius="7.5" Background="#E6EBF0EC" VerticalAlignment="Center">
+                                            <TextBlock Text="G" FontSize="9.5" FontWeight="Bold" Foreground="#FF121619"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <TextBlock x:Name="XboxBentoAchTitle" Text="奖杯与成就" FontSize="11.5" FontWeight="SemiBold" Foreground="#C0D6E0DA"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <TextBlock x:Name="XboxBentoAchValue" Text="--" FontSize="23" FontWeight="Bold" Foreground="#FFFFFFFF"/>
+                                        <Border CornerRadius="3" Padding="6,1.5" Background="#1EFFFFFF" VerticalAlignment="Bottom" Margin="0,0,0,3">
+                                            <TextBlock x:Name="XboxBentoAchCount" Text="" FontSize="11" FontWeight="SemiBold" Foreground="#D4E2EA"/>
+                                        </Border>
+                                    </StackPanel>
+                                    <Grid Grid.Row="2" Height="3.5" CornerRadius="1.75" Background="#28FFFFFF" VerticalAlignment="Center">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition x:Name="XboxBentoAchFillCol" Width="0*"/>
+                                            <ColumnDefinition x:Name="XboxBentoAchRestCol" Width="100*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Border Grid.Column="0" CornerRadius="1.75" Background="#FF24D85E"/>
+                                    </Grid>
+                                </Grid>
+                            </Button>
+
+                            <!-- 4) 右侧紧凑方形 Xbox Fluent 快捷瓷砖组（克制单色白图标，突出主色绿） -->
+                            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="10">
+                                <Button x:Name="XboxBentoStopBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                        Width="84" Height="96" CornerRadius="4" Padding="8" Visibility="Collapsed"
+                                        Background="#E82A181A" BorderBrush="#48FF6B6B" Click="OnStopGameClicked">
+                                    <StackPanel Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE71A;" FontSize="18" Foreground="#FFFF7B7B"/>
+                                        <TextBlock Text="关闭游戏" FontSize="11.5" FontWeight="SemiBold" Foreground="#FFFFC8C8"/>
+                                    </StackPanel>
+                                </Button>
+
+                                <Button x:Name="XboxBentoFavoriteBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                        Width="84" Height="96" CornerRadius="4" Padding="8"
+                                        Background="#E81E2226" BorderBrush="#26FFFFFF" Click="OnToggleFavoriteClicked">
+                                    <StackPanel Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <FontIcon x:Name="XboxBentoFavoriteIcon" Glyph="&#xEB51;" FontSize="18.5" Foreground="#FFF2F6F4"/>
+                                        <TextBlock x:Name="XboxBentoFavoriteLabel" Text="喜欢" FontSize="11.5" FontWeight="SemiBold" Foreground="#DCE4E8"/>
+                                    </StackPanel>
+                                </Button>
+
+                                <Button x:Name="XboxBentoDetailsBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                        Width="84" Height="96" CornerRadius="4" Padding="8"
+                                        Background="#E81E2226" BorderBrush="#26FFFFFF" Click="OnXboxExpandDetailsClicked">
+                                    <StackPanel Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE8A1;" FontSize="18.5" Foreground="#FFF2F6F4"/>
+                                        <TextBlock Text="游戏详情" FontSize="11.5" FontWeight="SemiBold" Foreground="#DCE4E8"/>
+                                    </StackPanel>
+                                </Button>
+
+                                <Button x:Name="XboxBentoSettingsBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                        Width="84" Height="96" CornerRadius="4" Padding="8"
+                                        Background="#E81E2226" BorderBrush="#26FFFFFF" Click="OnGameSettingsActionClicked">
+                                    <StackPanel Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE9E9;" FontSize="18.5" Foreground="#FFF2F6F4"/>
+                                        <TextBlock Text="管理游戏" FontSize="11.5" FontWeight="SemiBold" Foreground="#DCE4E8"/>
+                                    </StackPanel>
+                                </Button>
+
+                                <Button x:Name="XboxBentoModBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                        Width="84" Height="96" CornerRadius="4" Padding="8" Visibility="Collapsed"
+                                        Background="#E81E2226" BorderBrush="#26FFFFFF" Click="OnModActionClicked">
+                                    <StackPanel Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xEA86;" FontSize="18.5" Foreground="#FFF2F6F4"/>
+                                        <TextBlock Text="MOD 专区" FontSize="11.5" FontWeight="SemiBold" Foreground="#DCE4E8"/>
+                                    </StackPanel>
+                                </Button>
+
+                                <Button x:Name="XboxBentoCloudBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                        Width="84" Height="96" CornerRadius="4" Padding="8" Visibility="Collapsed"
+                                        Background="#E81E2226" BorderBrush="#26FFFFFF" Click="OnCloudSaveStatusClicked">
+                                    <StackPanel Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <FontIcon x:Name="XboxBentoCloudIcon" Glyph="&#xE753;" FontSize="18.5" Foreground="#FFF2F6F4"/>
+                                        <TextBlock x:Name="XboxBentoCloudLabel" Text="云存档" FontSize="11.5" FontWeight="SemiBold" Foreground="#DCE4E8"/>
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Grid>
+
+                <!-- 1B-Switch. Nintendo Switch 标志性底部居中圆形系统图标栏（最左任天堂红圆盘 + 高对比度哑光灰圆盘 + 焦点青字浮现） -->
+                <Grid x:Name="SwitchHomeStage" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+                      Margin="52,0,52,28" Visibility="Collapsed">
+                    <Grid.OpacityTransition>
+                        <ScalarTransition Duration="0:0:0.22"/>
+                    </Grid.OpacityTransition>
+                    <StackPanel Spacing="14" HorizontalAlignment="Center">
+                        <!-- 居中一排 Nintendo Switch 招牌彩色圆盘系统按钮 -->
+                        <StackPanel x:Name="SwitchCircularDockRow" Orientation="Horizontal" Spacing="22" HorizontalAlignment="Center">
+                            <StackPanel Spacing="8" HorizontalAlignment="Center">
+                                <Button x:Name="SwitchDockPlayBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                        Width="68" Height="68" CornerRadius="34" Padding="0"
+                                        Background="#FFE60012" BorderBrush="#20FFFFFF" BorderThickness="1"
+                                        Click="OnPlayPrimaryClicked">
+                                    <FontIcon x:Name="SwitchDockPlayIcon" Glyph="&#xE768;" FontSize="24" Foreground="#FFFFFFFF"/>
+                                </Button>
+                                <TextBlock x:Name="SwitchDockPlayLabel" Text="开始游玩" FontSize="12" FontWeight="Medium"
+                                           Foreground="#A8D0D8E0" HorizontalAlignment="Center"/>
+                            </StackPanel>
+
+                            <StackPanel x:Name="SwitchDockStopWrap" Spacing="8" HorizontalAlignment="Center" Visibility="Collapsed">
+                                <Button x:Name="SwitchDockStopBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                        Width="68" Height="68" CornerRadius="34" Padding="0"
+                                        Background="#FF484848" BorderBrush="#1CFFFFFF" BorderThickness="1"
+                                        Click="OnStopGameClicked">
+                                    <FontIcon Glyph="&#xE71A;" FontSize="22" Foreground="#FFFF6B6B"/>
+                                </Button>
+                                <TextBlock x:Name="SwitchDockStopLabel" Text="关闭游戏" FontSize="12" FontWeight="Medium"
+                                           Foreground="#A8D0D8E0" HorizontalAlignment="Center"/>
+                            </StackPanel>
+
+                            <StackPanel Spacing="8" HorizontalAlignment="Center">
+                                <Button x:Name="SwitchDockFavoriteBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                        Width="68" Height="68" CornerRadius="34" Padding="0"
+                                        Background="#FF484848" BorderBrush="#1CFFFFFF" BorderThickness="1"
+                                        Click="OnToggleFavoriteClicked">
+                                    <FontIcon x:Name="SwitchDockFavoriteIcon" Glyph="&#xEB51;" FontSize="23" Foreground="#FFFF5678"/>
+                                </Button>
+                                <TextBlock x:Name="SwitchDockFavoriteLabel" Text="喜欢" FontSize="12" FontWeight="Medium"
+                                           Foreground="#A8D0D8E0" HorizontalAlignment="Center"/>
+                            </StackPanel>
+
+                            <StackPanel Spacing="8" HorizontalAlignment="Center">
+                                <Button x:Name="SwitchDockDetailsBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                        Width="68" Height="68" CornerRadius="34" Padding="0"
+                                        Background="#FF484848" BorderBrush="#1CFFFFFF" BorderThickness="1"
+                                        Click="OnXboxExpandDetailsClicked">
+                                    <FontIcon Glyph="&#xE8A1;" FontSize="23" Foreground="#FF2EE076"/>
+                                </Button>
+                                <TextBlock x:Name="SwitchDockDetailsLabel" Text="游戏详情" FontSize="12" FontWeight="Medium"
+                                           Foreground="#A8D0D8E0" HorizontalAlignment="Center"/>
+                            </StackPanel>
+
+                            <StackPanel Spacing="8" HorizontalAlignment="Center">
+                                <Button x:Name="SwitchDockAllGamesBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                        Width="68" Height="68" CornerRadius="34" Padding="0"
+                                        Background="#FF484848" BorderBrush="#1CFFFFFF" BorderThickness="1"
+                                        Click="OnOpenAllGamesClicked">
+                                    <FontIcon Glyph="&#xF0E2;" FontSize="22" Foreground="#FFFF9E0A"/>
+                                </Button>
+                                <TextBlock x:Name="SwitchDockAllGamesLabel" Text="全部软件" FontSize="12" FontWeight="Medium"
+                                           Foreground="#A8D0D8E0" HorizontalAlignment="Center"/>
+                            </StackPanel>
+
+                            <StackPanel x:Name="SwitchDockModWrap" Spacing="8" HorizontalAlignment="Center" Visibility="Collapsed">
+                                <Button x:Name="SwitchDockModBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                        Width="68" Height="68" CornerRadius="34" Padding="0"
+                                        Background="#FF484848" BorderBrush="#1CFFFFFF" BorderThickness="1"
+                                        Click="OnModActionClicked">
+                                    <FontIcon Glyph="&#xEA86;" FontSize="23" Foreground="#FF24BAFF"/>
+                                </Button>
+                                <TextBlock x:Name="SwitchDockModLabel" Text="MOD 专区" FontSize="12" FontWeight="Medium"
+                                           Foreground="#A8D0D8E0" HorizontalAlignment="Center"/>
+                            </StackPanel>
+
+                            <StackPanel Spacing="8" HorizontalAlignment="Center">
+                                <Button x:Name="SwitchDockManageBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                        Width="68" Height="68" CornerRadius="34" Padding="0"
+                                        Background="#FF484848" BorderBrush="#1CFFFFFF" BorderThickness="1"
+                                        Click="OnGameSettingsActionClicked">
+                                    <FontIcon Glyph="&#xE9E9;" FontSize="23" Foreground="#FFE0E5EC"/>
+                                </Button>
+                                <TextBlock x:Name="SwitchDockManageLabel" Text="软件管理" FontSize="12" FontWeight="Medium"
+                                           Foreground="#A8D0D8E0" HorizontalAlignment="Center"/>
+                            </StackPanel>
+
+                            <StackPanel Spacing="8" HorizontalAlignment="Center">
+                                <Button x:Name="SwitchDockSearchBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                        Width="68" Height="68" CornerRadius="34" Padding="0"
+                                        Background="#FF484848" BorderBrush="#1CFFFFFF" BorderThickness="1"
+                                        Click="OnSearchIconClicked">
+                                    <FontIcon Glyph="&#xE721;" FontSize="22" Foreground="#FFFFD542"/>
+                                </Button>
+                                <TextBlock x:Name="SwitchDockSearchLabel" Text="搜索" FontSize="12" FontWeight="Medium"
+                                           Foreground="#A8D0D8E0" HorizontalAlignment="Center"/>
+                            </StackPanel>
+
+                            <StackPanel Spacing="8" HorizontalAlignment="Center">
+                                <Button x:Name="SwitchDockSettingsBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                        Width="68" Height="68" CornerRadius="34" Padding="0"
+                                        Background="#FF484848" BorderBrush="#1CFFFFFF" BorderThickness="1"
+                                        Click="OnSettingsClicked">
+                                    <FontIcon Glyph="&#xE713;" FontSize="23" Foreground="#FFECEFF4"/>
+                                </Button>
+                                <TextBlock x:Name="SwitchDockSettingsLabel" Text="系统设置" FontSize="12" FontWeight="Medium"
+                                           Foreground="#A8D0D8E0" HorizontalAlignment="Center"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+
+                <!-- 1B. 详情区（PS5 常态半遮盖；Xbox/Switch 常态隐藏，按向下/点详情后平滑升起展示三排完整详情） -->
                 <Grid x:Name="DetailStage" VerticalAlignment="Stretch" Margin="0,0,0,0">
                     <Grid.RenderTransform>
                         <CompositeTransform x:Name="DetailStageTransform"/>
@@ -633,8 +1112,8 @@
                                     </LinearGradientBrush>
                                 </Border.BorderBrush>
                                 <Grid CornerRadius="19">
-                                    <!-- 左侧冷蓝微光 + 右侧动态金色/暖琥珀微光 -->
-                                    <Border IsHitTestVisible="False">
+                                    <!-- 左侧主题微光 + 右侧动态金色/暖琥珀微光 -->
+                                    <Border x:Name="DetailStatsLeftGlow" IsHitTestVisible="False">
                                         <Border.Background>
                                             <RadialGradientBrush Center="0.16,0.12" GradientOrigin="0.16,0.12" RadiusX="0.62" RadiusY="0.95">
                                                 <GradientStop Offset="0.00" Color="#2260C8FF"/>
@@ -666,9 +1145,9 @@
                                         <!-- 左列：游玩时长 -->
                                         <StackPanel Grid.Column="0" Spacing="4" MinWidth="126" VerticalAlignment="Center">
                                             <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                                                <Border Width="20" Height="20" CornerRadius="6"
+                                                <Border x:Name="StatsPlaytimeIconBadge" Width="20" Height="20" CornerRadius="6"
                                                         Background="#2460C8FF" BorderBrush="#3C70D2FF" BorderThickness="0.8">
-                                                    <FontIcon Glyph="&#xE823;" FontSize="10.5" Foreground="#FF7AD4FF"
+                                                    <FontIcon x:Name="StatsPlaytimeIcon" Glyph="&#xE823;" FontSize="10.5" Foreground="#FF7AD4FF"
                                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                 </Border>
                                                 <TextBlock Text="游玩时长" FontSize="11.5" FontWeight="SemiBold"
@@ -683,7 +1162,7 @@
                                             </StackPanel>
 
                                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="0,1,0,0">
-                                                <Ellipse Width="4.5" Height="4.5" Fill="#CC60C8FF" VerticalAlignment="Center"/>
+                                                <Ellipse x:Name="StatsPlaytimeDot" Width="4.5" Height="4.5" Fill="#CC60C8FF" VerticalAlignment="Center"/>
                                                 <TextBlock x:Name="StatsLastPlayedValue" Text="尚未游玩" FontSize="11.5"
                                                            Foreground="#A4C4DAF2" TextTrimming="CharacterEllipsis" MaxLines="1"/>
                                             </StackPanel>
@@ -1025,7 +1504,7 @@
                         <Border Width="1" Height="18" Background="#2EFFFFFF" Margin="8,0,6,0" VerticalAlignment="Center"/>
 
                         <Border Style="{StaticResource ShoulderKey}" Margin="0,0,2,0">
-                            <TextBlock Text="LB" FontSize="10" FontWeight="SemiBold" Foreground="#B8E4F2FF"/>
+                            <TextBlock x:Name="AllGamesLbText" Text="LB" FontSize="10" FontWeight="SemiBold" Foreground="#B8E4F2FF"/>
                         </Border>
                         <Button x:Name="AllGamesTabAllButton" Style="{StaticResource PsTopTabButton}"
                                 Click="OnAllGamesFilterTabClicked" Tag="All" FontSize="17" Height="38" Padding="14,0"
@@ -1046,7 +1525,7 @@
                             </StackPanel>
                         </Button>
                         <Border Style="{StaticResource ShoulderKey}" Margin="2,0,0,0">
-                            <TextBlock Text="RB" FontSize="10" FontWeight="SemiBold" Foreground="#B8E4F2FF"/>
+                            <TextBlock x:Name="AllGamesRbText" Text="RB" FontSize="10" FontWeight="SemiBold" Foreground="#B8E4F2FF"/>
                         </Border>
                     </StackPanel>
 
@@ -1130,7 +1609,7 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <Border Grid.Row="0" Height="1" Margin="0,0,0,10">
+                <Border x:Name="BottomHintRule" Grid.Row="0" Height="1" Margin="0,0,0,10">
                     <Border.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
                             <GradientStop Offset="0.00" Color="#00FFFFFF"/>
@@ -1143,8 +1622,19 @@
 
                 <Grid Grid.Row="1" MinHeight="26">
                     <Grid x:Name="HintKeysRow" ColumnDefinitions="Auto,*,Auto">
-                        <!-- 左侧：方向移动 + 肩键切页 -->
+                        <!-- 左侧：方向移动 + 肩键切页（Switch 主题显示经典青红 Joy-Con 掌机图标） -->
                         <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="22" VerticalAlignment="Center">
+                            <StackPanel x:Name="SwitchHandheldBadge" Orientation="Horizontal" Spacing="2"
+                                        VerticalAlignment="Center" Visibility="Collapsed" Margin="0,0,-6,0">
+                                <Border Width="8" Height="20" CornerRadius="4,1,1,4" Background="#FF00C3E3">
+                                    <Ellipse Width="3.5" Height="3.5" Fill="#CC14181E" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,4.5,0,0"/>
+                                </Border>
+                                <Border Width="26" Height="20" CornerRadius="1.5" Background="#FF1E1E1E"
+                                        BorderBrush="#D8FFFFFF" BorderThickness="1.4"/>
+                                <Border Width="8" Height="20" CornerRadius="1,4,4,1" Background="#FFFF4554">
+                                    <Ellipse Width="3.5" Height="3.5" Fill="#CC14181E" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,4.5"/>
+                                </Border>
+                            </StackPanel>
                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                 <Border Width="22" Height="22" CornerRadius="11" Background="#20FFFFFF"
                                         BorderBrush="#4AFFFFFF" BorderThickness="1.2">
@@ -1161,7 +1651,7 @@
                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                 <Border Height="21" Padding="8,0" CornerRadius="10.5" Background="#1CFFFFFF"
                                         BorderBrush="#42FFFFFF" BorderThickness="1.1">
-                                    <TextBlock Text="LB / RB" FontSize="10.5" FontWeight="SemiBold" Foreground="#EBF4FF"
+                                    <TextBlock x:Name="HintShoulderText" Text="LB / RB" FontSize="10.5" FontWeight="SemiBold" Foreground="#EBF4FF"
                                                VerticalAlignment="Center" CharacterSpacing="15"/>
                                 </Border>
                                 <TextBlock Text="切换分类" FontSize="13.5" FontWeight="Medium" Foreground="#B4D4ECFF" VerticalAlignment="Center"/>
@@ -1171,8 +1661,8 @@
                         <!-- 右侧：主操作 A + 次操作 B / X / Y / Menu -->
                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="22" VerticalAlignment="Center">
                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                <Border Width="22" Height="22" CornerRadius="11" Background="#F4FFFFFF">
-                                    <TextBlock Text="A" FontSize="12" FontWeight="Bold" Foreground="#FF0A101C"
+                                <Border x:Name="HintABadge" Width="22" Height="22" CornerRadius="11" Background="#F4FFFFFF">
+                                    <TextBlock x:Name="HintALetter" Text="A" FontSize="12" FontWeight="Bold" Foreground="#FF0A101C"
                                                HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-0.5,0,0"/>
                                 </Border>
                                 <TextBlock x:Name="HintConfirmLabel" Text="开始游玩" FontSize="13.5" FontWeight="SemiBold"
@@ -1180,36 +1670,36 @@
                             </StackPanel>
 
                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                <Border Width="22" Height="22" CornerRadius="11" Background="#28101828"
+                                <Border x:Name="HintBBadge" Width="22" Height="22" CornerRadius="11" Background="#28101828"
                                         BorderBrush="#72FF7575" BorderThickness="1.4">
-                                    <TextBlock Text="B" FontSize="11.5" FontWeight="Bold" Foreground="#FFFF8282"
+                                    <TextBlock x:Name="HintBLetter" Text="B" FontSize="11.5" FontWeight="Bold" Foreground="#FFFF8282"
                                                HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-0.5,0,0"/>
                                 </Border>
                                 <TextBlock Text="返回" FontSize="13.5" FontWeight="Medium" Foreground="#D6E8F6FF" VerticalAlignment="Center"/>
                             </StackPanel>
 
                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                <Border Width="22" Height="22" CornerRadius="11" Background="#28101828"
+                                <Border x:Name="HintXBadge" Width="22" Height="22" CornerRadius="11" Background="#28101828"
                                         BorderBrush="#725CC0FF" BorderThickness="1.4">
-                                    <TextBlock Text="X" FontSize="11.5" FontWeight="Bold" Foreground="#FF74CAFF"
+                                    <TextBlock x:Name="HintXLetter" Text="X" FontSize="11.5" FontWeight="Bold" Foreground="#FF74CAFF"
                                                HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-0.5,0,0"/>
                                 </Border>
                                 <TextBlock Text="添加" FontSize="13.5" FontWeight="Medium" Foreground="#D6E8F6FF" VerticalAlignment="Center"/>
                             </StackPanel>
 
                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                <Border Width="22" Height="22" CornerRadius="11" Background="#28101828"
+                                <Border x:Name="HintYBadge" Width="22" Height="22" CornerRadius="11" Background="#28101828"
                                         BorderBrush="#72FFD25E" BorderThickness="1.4">
-                                    <TextBlock Text="Y" FontSize="11.5" FontWeight="Bold" Foreground="#FFFFD870"
+                                    <TextBlock x:Name="HintYLetter" Text="Y" FontSize="11.5" FontWeight="Bold" Foreground="#FFFFD870"
                                                HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-0.5,0,0"/>
                                 </Border>
                                 <TextBlock Text="搜索" FontSize="13.5" FontWeight="Medium" Foreground="#D6E8F6FF" VerticalAlignment="Center"/>
                             </StackPanel>
 
                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                <Border Width="22" Height="22" CornerRadius="11" Background="#20FFFFFF"
+                                <Border x:Name="HintMenuBadge" Width="22" Height="22" CornerRadius="11" Background="#20FFFFFF"
                                         BorderBrush="#4AFFFFFF" BorderThickness="1.2">
-                                    <FontIcon Glyph="&#xE700;" FontSize="10" Foreground="#EEF5FF"
+                                    <FontIcon x:Name="HintMenuIcon" Glyph="&#xE700;" FontSize="10" Foreground="#EEF5FF"
                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Border>
                                 <TextBlock Text="设置" FontSize="13.5" FontWeight="Medium" Foreground="#B4D4ECFF" VerticalAlignment="Center"/>

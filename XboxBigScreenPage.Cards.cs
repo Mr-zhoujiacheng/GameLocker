@@ -261,8 +261,8 @@ public sealed partial class XboxBigScreenPage
             MinWidth = 0,
             MinHeight = 0,
             Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(20),
-            Background = CardDarkBg,
+            CornerRadius = new CornerRadius(ThemeCardCornerRadius),
+            Background = ThemeCardSurfaceBrush,
             BorderBrush = GetThemeIdleBorderBrush(),
             BorderThickness = new Thickness(1),
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
@@ -304,8 +304,8 @@ public sealed partial class XboxBigScreenPage
             MinWidth = 0,
             MinHeight = 0,
             Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(16),
-            Background = CardDarkBg,
+            CornerRadius = new CornerRadius(ThemeShelfCornerRadius),
+            Background = ThemeCardSurfaceBrush,
             BorderBrush = GetThemeIdleBorderBrush(),
             BorderThickness = new Thickness(1),
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
@@ -334,11 +334,14 @@ public sealed partial class XboxBigScreenPage
 
     private Grid BuildAboutPosterCard(GameLibraryEntry game, ImageSource? coverBmp, ImageSource? heroBmp, out TextBlock footerRightText)
     {
-        var root = CreateVisualCardCanvas(heroBmp ?? coverBmp, 0.34, cornerRadius: 19);
+        var root = CreateVisualCardCanvas(heroBmp ?? coverBmp, 0.34, cornerRadius: Math.Max(4, ThemeCardCornerRadius - 1));
 
         // 左上柔光主题环境晕染 + 顶部玻璃高光边
-        var accentColor = AccentBrush.Color;
-        try { accentColor = LauncherPageTheme.Accent.Color; } catch { }
+        var accentColor = ThemeAccentColor;
+        if (_bigScreenTheme == BigScreenTheme.PlayStation)
+        {
+            try { accentColor = LauncherPageTheme.Accent.Color; } catch { }
+        }
         root.Children.Add(new Border
         {
             IsHitTestVisible = false,
@@ -541,7 +544,7 @@ public sealed partial class XboxBigScreenPage
 
     private Grid CreateTrophyCanvas()
     {
-        var canvas = CreateVisualCardCanvas(null, 0, cornerRadius: 19);
+        var canvas = CreateVisualCardCanvas(null, 0, cornerRadius: Math.Max(4, ThemeCardCornerRadius - 1));
         canvas.Children.Add(new Border
         {
             IsHitTestVisible = false,
@@ -576,7 +579,7 @@ public sealed partial class XboxBigScreenPage
 
     private Grid CreateMemoryCanvas(ImageSource? backdropArt)
     {
-        var canvas = CreateVisualCardCanvas(backdropArt, backdropArt is not null ? 0.22 : 0, cornerRadius: 19);
+        var canvas = CreateVisualCardCanvas(backdropArt, backdropArt is not null ? 0.22 : 0, cornerRadius: Math.Max(4, ThemeCardCornerRadius - 1));
         canvas.Children.Add(new Border
         {
             IsHitTestVisible = false,
@@ -1509,13 +1512,14 @@ public sealed partial class XboxBigScreenPage
         return root;
     }
 
-    private static Grid CreateVisualCardCanvas(ImageSource? art, double artOpacity, bool lighterScrim = false,
-        double cornerRadius = 16, Image? poster = null)
+    private Grid CreateVisualCardCanvas(ImageSource? art, double artOpacity, bool lighterScrim = false,
+        double cornerRadius = -1, Image? poster = null)
     {
+        var r = cornerRadius >= 0 ? cornerRadius : ThemeShelfCornerRadius;
         var root = new Grid
         {
-            Background = CardDarkBg,
-            CornerRadius = new CornerRadius(cornerRadius)
+            Background = ThemeCardSurfaceBrush,
+            CornerRadius = new CornerRadius(r)
         };
         if (art is not null)
         {
@@ -1530,6 +1534,18 @@ public sealed partial class XboxBigScreenPage
         }
         else
         {
+            var topColor = _bigScreenTheme switch
+            {
+                BigScreenTheme.Xbox => Color.FromArgb(0xFF, 0x1D, 0x24, 0x28),
+                BigScreenTheme.Switch => Color.FromArgb(0xFF, 0x2D, 0x31, 0x3B),
+                _ => Color.FromArgb(0xFF, 0x1A, 0x26, 0x3E)
+            };
+            var botColor = _bigScreenTheme switch
+            {
+                BigScreenTheme.Xbox => Color.FromArgb(0xFF, 0x13, 0x16, 0x1A),
+                BigScreenTheme.Switch => Color.FromArgb(0xFF, 0x22, 0x25, 0x2D),
+                _ => Color.FromArgb(0xFF, 0x0C, 0x12, 0x20)
+            };
             root.Children.Add(new Border
             {
                 Background = new LinearGradientBrush
@@ -1538,8 +1554,8 @@ public sealed partial class XboxBigScreenPage
                     EndPoint = new Windows.Foundation.Point(1, 1),
                     GradientStops =
                     {
-                        new GradientStop { Offset = 0, Color = Color.FromArgb(0xFF, 0x1A, 0x26, 0x3E) },
-                        new GradientStop { Offset = 1, Color = Color.FromArgb(0xFF, 0x0C, 0x12, 0x20) }
+                        new GradientStop { Offset = 0, Color = topColor },
+                        new GradientStop { Offset = 1, Color = botColor }
                     }
                 }
             });

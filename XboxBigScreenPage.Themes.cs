@@ -1,0 +1,1067 @@
+using GameLocker.Models;
+using GameLocker.Services;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
+using Windows.UI;
+
+namespace GameLocker;
+
+public sealed partial class XboxBigScreenPage
+{
+    private BigScreenTheme _bigScreenTheme = BigScreenTheme.PlayStation;
+
+    private bool IsXboxTheme => _bigScreenTheme == BigScreenTheme.Xbox;
+    private bool IsSwitchTheme => _bigScreenTheme == BigScreenTheme.Switch;
+    private bool UsesCustomHomeStage => IsXboxTheme || IsSwitchTheme;
+
+    // ---- 主题驱动几何尺寸：PS5 顶部小圆角 | Xbox 下沉底齐锐角大磁贴 | Switch 居中超大图标 ----
+
+    private double TileUnselectedSize => _bigScreenTheme switch
+    {
+        BigScreenTheme.Xbox => 128.0,
+        BigScreenTheme.Switch => 184.0,
+        _ => 100.0
+    };
+
+    private double TileSelectedSize => _bigScreenTheme switch
+    {
+        BigScreenTheme.Xbox => 176.0,
+        BigScreenTheme.Switch => 198.0,
+        _ => 140.0
+    };
+
+    private double TileUnselectedScale => TileUnselectedSize / TileSelectedSize;
+
+    private double TileSpacing => _bigScreenTheme switch
+    {
+        BigScreenTheme.Xbox => 12.0,
+        BigScreenTheme.Switch => 14.0,
+        _ => 4.0
+    };
+
+    private double TileArtCornerRadius => _bigScreenTheme switch
+    {
+        BigScreenTheme.Xbox => 4.0,
+        BigScreenTheme.Switch => 2.5,
+        _ => 20.0
+    };
+
+    private double TileFocusRingCornerRadius => _bigScreenTheme switch
+    {
+        BigScreenTheme.Xbox => 7.0,
+        BigScreenTheme.Switch => 5.5,
+        _ => 25.0
+    };
+
+    private double TileHaloCornerRadius => _bigScreenTheme switch
+    {
+        BigScreenTheme.Xbox => 9.0,
+        BigScreenTheme.Switch => 7.5,
+        _ => 27.0
+    };
+
+    private double TileFocusBorderThickness => _bigScreenTheme switch
+    {
+        BigScreenTheme.Xbox => 2.8,
+        BigScreenTheme.Switch => 3.8,
+        _ => 1.6
+    };
+
+    private double ThemeCardCornerRadius => _bigScreenTheme switch
+    {
+        BigScreenTheme.Xbox => 4.0,
+        BigScreenTheme.Switch => 10.0,
+        _ => 20.0
+    };
+
+    private double ThemeShelfCornerRadius => _bigScreenTheme switch
+    {
+        BigScreenTheme.Xbox => 4.0,
+        BigScreenTheme.Switch => 8.0,
+        _ => 16.0
+    };
+
+    private double ThemeAllGamesCardCornerRadius => _bigScreenTheme switch
+    {
+        BigScreenTheme.Xbox => 4.0,
+        BigScreenTheme.Switch => 4.0,
+        _ => 16.0
+    };
+
+    // ---- 主题动态色板 ----
+
+    private Color ThemeAccentColor => _bigScreenTheme switch
+    {
+        BigScreenTheme.Xbox => Color.FromArgb(0xFF, 0x22, 0xD8, 0x5E),
+        BigScreenTheme.Switch => Color.FromArgb(0xFF, 0x1E, 0xE8, 0xDC),
+        _ => Color.FromArgb(0xFF, 0x60, 0xC8, 0xFF)
+    };
+
+    private SolidColorBrush ThemeAccentBrush => new(ThemeAccentColor);
+
+    private SolidColorBrush ThemeFocusRingBrush => _bigScreenTheme switch
+    {
+        BigScreenTheme.Xbox => new(Color.FromArgb(0xFF, 0x24, 0xDC, 0x62)),
+        BigScreenTheme.Switch => new(Color.FromArgb(0xFF, 0x1C, 0xF2, 0xE4)),
+        _ => FocusRingBrush
+    };
+
+    private SolidColorBrush ThemeSoftFocusRingBrush => _bigScreenTheme switch
+    {
+        BigScreenTheme.Xbox => new(Color.FromArgb(0x78, 0x24, 0xDC, 0x62)),
+        BigScreenTheme.Switch => new(Color.FromArgb(0x90, 0x1C, 0xF2, 0xE4)),
+        _ => SoftFocusRingBrush
+    };
+
+    private SolidColorBrush ThemeHaloGlowBrush => _bigScreenTheme switch
+    {
+        BigScreenTheme.Xbox => new(Color.FromArgb(0x52, 0x18, 0xB8, 0x4E)),
+        BigScreenTheme.Switch => new(Color.FromArgb(0x6E, 0x14, 0xF0, 0xE2)),
+        _ => HaloGlowBrush
+    };
+
+    private SolidColorBrush ThemeTopBarFocusFill => _bigScreenTheme switch
+    {
+        BigScreenTheme.Xbox => new(Color.FromArgb(0x3A, 0x1D, 0xB9, 0x54)),
+        BigScreenTheme.Switch => new(Color.FromArgb(0x32, 0x1C, 0xE8, 0xF5)),
+        _ => TopBarFocusFill
+    };
+
+    private SolidColorBrush ThemeTopBarIdleIconBg => _bigScreenTheme switch
+    {
+        BigScreenTheme.Xbox => ClearBrush,
+        BigScreenTheme.Switch => ClearBrush,
+        _ => ClearBrush
+    };
+
+    private SolidColorBrush ThemeTopBarIdleIconBorder => ClearBrush;
+
+    private SolidColorBrush ThemeCardSurfaceBrush => _bigScreenTheme switch
+    {
+        BigScreenTheme.Xbox => new(Color.FromArgb(0xFF, 0x16, 0x1A, 0x1E)),
+        BigScreenTheme.Switch => new(Color.FromArgb(0xFF, 0x2C, 0x2F, 0x38)),
+        _ => CardDarkBg
+    };
+
+    private SolidColorBrush ThemeCardIdleBorderBrush => _bigScreenTheme switch
+    {
+        BigScreenTheme.Xbox => new(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
+        BigScreenTheme.Switch => new(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)),
+        _ => new(Color.FromArgb(0x6E, 0x60, 0xC8, 0xFF))
+    };
+
+    private SolidColorBrush ThemeSecondaryIdleBorderBrush => _bigScreenTheme switch
+    {
+        BigScreenTheme.Xbox => new(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
+        BigScreenTheme.Switch => new(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)),
+        _ => SecondaryPillIdleBorder
+    };
+
+    private SolidColorBrush ThemeTabIndicatorBrush => _bigScreenTheme switch
+    {
+        BigScreenTheme.Xbox => new(Color.FromArgb(0xFF, 0x24, 0xE0, 0x60)),
+        BigScreenTheme.Switch => new(Color.FromArgb(0xFF, 0x1C, 0xE8, 0xF5)),
+        _ => new(Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF))
+    };
+
+    // Switch 基础黑主页采用纯正哑光炭灰底盘（零壁纸干扰），进入详情页后柔和透出背景；Xbox/PS 全出血展示动态壁纸
+    private double ThemeHeroBackdropOpacity => _bigScreenTheme switch
+    {
+        BigScreenTheme.Xbox => 0.96,
+        BigScreenTheme.Switch => (_detailExpanded || _libraryDetailGame is not null) ? 0.34 : 0.0,
+        _ => 0.94
+    };
+
+    private double ThemeCoverFallbackOpacity => _bigScreenTheme switch
+    {
+        BigScreenTheme.Xbox => 0.48,
+        BigScreenTheme.Switch => (_detailExpanded || _libraryDetailGame is not null) ? 0.22 : 0.0,
+        _ => 0.44
+    };
+
+    // ---- 三套主题完全独立的舞台纵向布局 ----
+
+    private double GetCollapsedTopRowOffset()
+    {
+        var stageH = MainStage.ActualHeight > 100 ? MainStage.ActualHeight : 684.0;
+        return _bigScreenTheme switch
+        {
+            // Xbox Series X|S：上半屏大面积留空展示全出血动态壁纸，磁贴行沉在 Bento 卡片排正上方
+            BigScreenTheme.Xbox => Math.Clamp(Math.Round(stageH - 356.0), 32.0, Math.Max(32.0, Math.Round(stageH * 0.49))),
+            // Nintendo Switch：巨型游戏图标居中偏上占据绝对视觉焦点，下方留足空间给居中彩色圆盘系统栏
+            BigScreenTheme.Switch => Math.Clamp(Math.Round((stageH - 392.0) * 0.46), 24.0, 146.0),
+            // PlayStation 5：紧凑贴顶横排
+            _ => 0.0
+        };
+    }
+
+    private double GetStripTileRestY(bool selected) => _bigScreenTheme switch
+    {
+        // Xbox：底边精准齐平，选中主磁贴向上高高拔起
+        BigScreenTheme.Xbox => selected ? 0.0 : Math.Round((TileSelectedSize - 7.0) * (1.0 - TileUnselectedScale)),
+        // Switch：垂直居中对齐，选中大图标均匀向外舒展
+        BigScreenTheme.Switch => selected ? 0.0 : Math.Round((TileSelectedSize - TileUnselectedSize) * 0.5),
+        // PS5：顶边精准齐平
+        _ => selected ? 0.0 : 2.0
+    };
+
+    // ---- 完整主题应用入口 ----
+
+    private void ApplyBigScreenTheme(BigScreenTheme theme, bool rebuildContent = true)
+    {
+        _bigScreenTheme = theme;
+        if (!IsLoaded && RootGrid is null) return;
+
+        // 切换独立原生顶栏
+        TopBar.Visibility = !IsXboxTheme && !IsSwitchTheme ? Visibility.Visible : Visibility.Collapsed;
+        XboxTopBar.Visibility = IsXboxTheme ? Visibility.Visible : Visibility.Collapsed;
+        SwitchTopBar.Visibility = IsSwitchTheme ? Visibility.Visible : Visibility.Collapsed;
+
+        // 同步顶栏导航列表
+        RebuildActiveTopBarButtons();
+
+        ApplyBackdropTheme();
+        ApplyTopBarTheme();
+        ApplyDetailChromeTheme();
+        ApplyAllGamesThemeChrome();
+        ApplyBottomHintBarTheme();
+
+        GameStripPanel.Height = TileSelectedSize + 12;
+        SwitchSelectedTitleHost.Visibility = IsSwitchTheme ? Visibility.Visible : Visibility.Collapsed;
+        UpdateSwitchTitleBanner();
+        SyncCustomHomeStageVisibility();
+
+        if (!_detailExpanded)
+        {
+            TopRowTransform.TranslateY = GetCollapsedTopRowOffset();
+            DetailStageTransform.TranslateY = GetCollapsedDetailOffset();
+        }
+
+        if (rebuildContent && _stripSlots.Count > 0)
+        {
+            BuildGameStrip();
+            for (var i = 0; i < _stripSlots.Count; i++)
+                ApplyStripTileState(_stripSlots[i], i, selected: i == _selectedStripIndex, animate: false);
+            if (_allGamesOpen)
+            {
+                RebuildAllGamesGrid(preserveSelection: true);
+            }
+            else if (SelectedGame is { } cur)
+            {
+                UpdateGameDetailHeader(cur);
+                RenderBottomDetailOverview(cur);
+            }
+            else if (SelectedStripSlot?.Kind == StripTileKind.AllGames)
+            {
+                UpdateAllGamesPreviewView();
+            }
+        }
+
+        var activeBg = _backdropUsingA ? BackdropImageA : BackdropImageB;
+        if (activeBg.Source is not null && activeBg.Opacity > 0.01)
+            activeBg.Opacity = SelectedGame?.HeroPath is not null ? ThemeHeroBackdropOpacity : ThemeCoverFallbackOpacity;
+
+        RefreshSystemStatus();
+        RebuildDetailActionButtonsList();
+        UpdateFocusVisuals();
+    }
+
+    private void RebuildActiveTopBarButtons()
+    {
+        _topBarButtons.Clear();
+        switch (_bigScreenTheme)
+        {
+            case BigScreenTheme.Xbox:
+                _topBarButtons.AddRange([
+                    XboxNavAllGamesBtn, XboxNavGamesBtn, XboxNavFavoritesBtn,
+                    XboxNavMuteBtn, XboxNavBgModeBtn, XboxNavSearchBtn, XboxNavSettingsBtn
+                ]);
+                break;
+            case BigScreenTheme.Switch:
+                _topBarButtons.AddRange([
+                    SwitchNavGamesBtn, SwitchNavFavoritesBtn
+                ]);
+                break;
+            default:
+                _topBarButtons.AddRange([
+                    GamesTabButton, FavoritesTabButton,
+                    MuteVideoButton, BackgroundModeButton, SearchIconButton, SettingsIconButton
+                ]);
+                break;
+        }
+        _topBarFocusIndex = Math.Clamp(_topBarFocusIndex, 0, Math.Max(0, _topBarButtons.Count - 1));
+    }
+
+    private void SyncCustomHomeStageVisibility()
+    {
+        if (XboxHomeStage is null || SwitchHomeStage is null) return;
+        var onCustomHome = UsesCustomHomeStage && !_detailExpanded && _libraryDetailGame is null
+            && !_allGamesOpen && EmptyLibraryView.Visibility != Visibility.Visible
+            && AllGamesPreviewView.Visibility != Visibility.Visible;
+
+        var showXboxHome = onCustomHome && IsXboxTheme && SelectedGame is not null;
+        var showSwitchHome = onCustomHome && IsSwitchTheme && SelectedGame is not null;
+
+        XboxHomeStage.Visibility = showXboxHome ? Visibility.Visible : Visibility.Collapsed;
+        XboxHomeStage.Opacity = showXboxHome ? 1.0 : 0.0;
+        XboxHomeStage.IsHitTestVisible = showXboxHome;
+
+        SwitchHomeStage.Visibility = showSwitchHome ? Visibility.Visible : Visibility.Collapsed;
+        SwitchHomeStage.Opacity = showSwitchHome ? 1.0 : 0.0;
+        SwitchHomeStage.IsHitTestVisible = showSwitchHome;
+
+        // Xbox / Switch 主页态彻底隐藏 PS5 半截详情区与底部半遮盖暗纱，保持纯粹主机主页构图；
+        // 进入详情展开态或从「全部游戏」点进详情页时再展示完整三排详情流。
+        if (UsesCustomHomeStage && !_detailExpanded && _libraryDetailGame is null)
+        {
+            DetailStage.Opacity = 0;
+            DetailStage.IsHitTestVisible = false;
+            PeekBottomScrim.Visibility = Visibility.Collapsed;
+        }
+        else if (SelectedGame is not null && !_allGamesOpen)
+        {
+            DetailStage.Opacity = 1;
+            DetailStage.IsHitTestVisible = true;
+            PeekBottomScrim.Visibility = !UsesCustomHomeStage && !_detailExpanded ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        // Switch 主题在纯主页态彻底隐去壁纸，展开详情态柔和呈现背景图
+        if (IsSwitchTheme && BackdropImageA is not null && BackdropImageB is not null)
+        {
+            var activeBg = _backdropUsingA ? BackdropImageA : BackdropImageB;
+            if (activeBg.Source is not null)
+                activeBg.Opacity = SelectedGame?.HeroPath is not null ? ThemeHeroBackdropOpacity : ThemeCoverFallbackOpacity;
+        }
+    }
+
+    private void UpdateXboxAndSwitchHomeData(GameLibraryEntry game)
+    {
+        if (XboxHeroGameTitle is null) return;
+        var playtime = GameLibraryPlatformDataService.GetPlaytime(game);
+        var (playNum, playUnit) = GameLibraryPlatformDataService.FormatPlaytimeParts(playtime.TotalSeconds);
+        var running = _runningGameIds.Contains(game.Id);
+        var modInPack = GameLibraryCardCatalog.IsCardInPack(SettingsService.Current.GameLibraryCardPack, GameLibraryCardIds.Mod);
+
+        // ---- Xbox 顶栏玩家摘要 & Bento 瓷砖数据 ----
+        var totalHours = _allGames.Sum(g => GameLibraryPlatformDataService.GetPlaytime(g).TotalSeconds) / 3600.0;
+        XboxProfileSummaryText.Text = totalHours >= 0.1
+            ? $"{_allGames.Count} 款游戏 · 累计 {totalHours:0.0} 小时"
+            : $"{_allGames.Count} 款游戏";
+
+        XboxHeroGameTitle.Text = game.DisplayName;
+        var metaParts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(game.Platform)) metaParts.Add(game.Platform);
+        if (!string.IsNullOrWhiteSpace(game.Metadata?.Genre)) metaParts.Add(game.Metadata.Genre);
+        if (!string.IsNullOrWhiteSpace(game.Metadata?.Year)) metaParts.Add(game.Metadata.Year);
+        XboxHeroMetaLine.Text = string.Join("  ·  ", metaParts);
+        XboxHeroRunningPill.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+
+        XboxBentoPlayLabel.Text = running ? "继续游戏" : "开始游玩";
+        XboxBentoPlayEyebrow.Text = running ? "正在运行" : (string.IsNullOrWhiteSpace(game.Platform) ? "本地启动" : game.Platform);
+        XboxBentoPlaySub.Text = running ? "按 A 切回游戏画面" : "按 A 或点击立即启动";
+
+        XboxBentoPlaytimeNum.Text = playNum;
+        XboxBentoPlaytimeUnit.Text = playUnit;
+        XboxBentoLastPlayed.Text = StatsLastPlayedValue.Text;
+
+        SyncXboxBentoAchievementCard();
+
+        XboxBentoFavoriteIcon.Glyph = game.Favorite ? "\uEB52" : "\uEB51";
+        XboxBentoFavoriteIcon.Foreground = game.Favorite ? HeartPinkBrush : PureWhiteBrush;
+        XboxBentoFavoriteLabel.Text = game.Favorite ? "已喜欢" : "喜欢";
+        XboxBentoStopBtn.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+        XboxBentoModBtn.Visibility = (!running && modInPack) ? Visibility.Visible : Visibility.Collapsed;
+        SyncXboxBentoCloudButton();
+
+        // ---- Switch 居中圆形系统图标栏数据 ----
+        SwitchDockPlayLabel.Text = running ? "继续游戏" : "开始游玩";
+        SwitchDockPlayBtn.Background = running
+            ? new SolidColorBrush(Color.FromArgb(0xFF, 0x18, 0xA8, 0x4E))
+            : new SolidColorBrush(Color.FromArgb(0xFF, 0xE6, 0x00, 0x12));
+        SwitchDockPlayIcon.Foreground = PureWhiteBrush;
+        SwitchDockStopWrap.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+        SwitchDockFavoriteIcon.Glyph = game.Favorite ? "\uEB52" : "\uEB51";
+        SwitchDockFavoriteLabel.Text = game.Favorite ? "已喜欢" : "喜欢";
+        SwitchDockModWrap.Visibility = (!running && modInPack) ? Visibility.Visible : Visibility.Collapsed;
+
+        UpdateSwitchTitleBanner();
+    }
+
+    private void SyncXboxBentoAchievementCard()
+    {
+        if (XboxBentoAchTitle is null || StatsRightLabel is null) return;
+        XboxBentoAchTitle.Text = StatsRightLabel.Text;
+        XboxBentoAchValue.Text = string.IsNullOrEmpty(StatsRightPrimaryUnit.Text)
+            ? StatsAchievementValue.Text
+            : $"{StatsAchievementValue.Text}{StatsRightPrimaryUnit.Text}";
+        XboxBentoAchCount.Text = StatsRightBadge.Visibility == Visibility.Visible
+            ? StatsRightBadgeText.Text
+            : StatsInstallSizeValue.Text;
+        XboxBentoAchFillCol.Width = StatsTrophyProgressTrack.Visibility == Visibility.Visible
+            ? StatsTrophyProgressFillCol.Width
+            : new GridLength(0.01, GridUnitType.Star);
+        XboxBentoAchRestCol.Width = StatsTrophyProgressTrack.Visibility == Visibility.Visible
+            ? StatsTrophyProgressRestCol.Width
+            : new GridLength(100, GridUnitType.Star);
+    }
+
+    private void SyncXboxBentoCloudButton()
+    {
+        if (XboxBentoCloudBtn is null || CloudSaveStatusButton is null) return;
+        var cloudVisible = CloudSaveStatusButton.Visibility == Visibility.Visible;
+        XboxBentoCloudBtn.Visibility = cloudVisible ? Visibility.Visible : Visibility.Collapsed;
+        if (cloudVisible)
+        {
+            XboxBentoCloudIcon.Glyph = CloudSaveMainIcon.Glyph;
+            var isAlert = ReferenceEquals(CloudSaveMainIcon.Foreground, CloudFailedBrush)
+                || ReferenceEquals(CloudSaveMainIcon.Foreground, CloudWarnBrush)
+                || ReferenceEquals(CloudSaveMainIcon.Foreground, CloudUploadingBrush);
+            XboxBentoCloudIcon.Foreground = isAlert ? CloudSaveMainIcon.Foreground : PureWhiteBrush;
+            var tip = ToolTipService.GetToolTip(CloudSaveStatusButton);
+            ToolTipService.SetToolTip(XboxBentoCloudBtn, tip);
+        }
+    }
+
+    private void UpdateSwitchTitleBanner()
+    {
+        if (SwitchSelectedTitleText is null) return;
+        if (!IsSwitchTheme)
+        {
+            SwitchSelectedTitleHost.Visibility = Visibility.Collapsed;
+            return;
+        }
+        SwitchSelectedTitleHost.Visibility = Visibility.Visible;
+        if (SelectedGame is { } game)
+        {
+            SwitchSelectedTitleText.Text = game.DisplayName;
+            var playtime = GameLibraryPlatformDataService.GetPlaytime(game);
+            var ptStr = playtime.TotalSeconds >= 60
+                ? $" · {GameLibraryPlatformDataService.FormatPlaytime(playtime.TotalSeconds)}"
+                : "";
+            SwitchSelectedSubText.Text = (string.IsNullOrWhiteSpace(game.Platform) ? "本地软件" : game.Platform) + ptStr;
+            SwitchSelectedSubBadge.Visibility = Visibility.Visible;
+        }
+        else if (SelectedStripSlot?.Kind == StripTileKind.AllGames)
+        {
+            SwitchSelectedTitleText.Text = "全部软件";
+            SwitchSelectedSubText.Text = $"{_filteredGames.Count} 款";
+            SwitchSelectedSubBadge.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            SwitchSelectedTitleText.Text = "添加游戏";
+            SwitchSelectedSubBadge.Visibility = Visibility.Collapsed;
+        }
+
+        // 跟随当前选中软件图标水平定位标题（还原 Switch Home 标题始终悬浮在当前选中磁贴正上方的特色）
+        if (SwitchTitleTransform is not null)
+        {
+            var pitch = TileUnselectedSize + TileSpacing;
+            var scrollX = GameStripScroll?.HorizontalOffset ?? 0;
+            var rawX = Math.Max(0, _selectedStripIndex * pitch - scrollX);
+            var stageW = MainStage.ActualWidth > 200 ? MainStage.ActualWidth : 1180.0;
+            var maxX = Math.Max(0, stageW - 440.0);
+            SwitchTitleTransform.X = Math.Clamp(rawX, 0, maxX);
+        }
+    }
+
+    private void OnXboxExpandDetailsClicked(object sender, RoutedEventArgs e)
+    {
+        if (SelectedGame is null) return;
+        PlayUiSound(UiSoundKind.Confirm);
+        _focusZone = FocusZone.DetailRow1;
+        _row1FocusIndex = 0;
+        SetDetailExpanded(true, animate: true);
+        UpdateFocusVisuals();
+    }
+
+    private void ApplyBackdropTheme()
+    {
+        switch (_bigScreenTheme)
+        {
+            case BigScreenTheme.Xbox:
+                RootGrid.Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x0C, 0x0F, 0x11));
+                BackdropBaseBorder.Background = new RadialGradientBrush
+                {
+                    Center = new Point(0.50, 0.14),
+                    GradientOrigin = new Point(0.50, 0.14),
+                    RadiusX = 0.85,
+                    RadiusY = 0.85,
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0xFF, 0x13, 0x32, 0x1D) },
+                        new GradientStop { Offset = 0.52, Color = Color.FromArgb(0xFF, 0x0F, 0x14, 0x12) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0xFF, 0x0A, 0x0C, 0x0E) }
+                    }
+                };
+                // Xbox 2024+ 主页招牌：上半屏全出血动态背景极度通透，下半屏平滑加深托起 Fluent 磁贴与 Bento 排
+                BackdropVerticalScrim.Background = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(0, 1),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x88, 0x0A, 0x0D, 0x0F) },
+                        new GradientStop { Offset = 0.14, Color = Color.FromArgb(0x20, 0x0A, 0x0D, 0x0F) },
+                        new GradientStop { Offset = 0.42, Color = Color.FromArgb(0x06, 0x0A, 0x0D, 0x0F) },
+                        new GradientStop { Offset = 0.64, Color = Color.FromArgb(0x84, 0x0B, 0x0E, 0x10) },
+                        new GradientStop { Offset = 0.82, Color = Color.FromArgb(0xDA, 0x0C, 0x0F, 0x11) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0xF8, 0x0B, 0x0E, 0x10) }
+                    }
+                };
+                BackdropHorizontalScrim.Background = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0.5),
+                    EndPoint = new Point(1, 0.5),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x48, 0x0B, 0x0E, 0x10) },
+                        new GradientStop { Offset = 0.30, Color = Color.FromArgb(0x08, 0x0B, 0x0E, 0x10) },
+                        new GradientStop { Offset = 0.76, Color = Color.FromArgb(0x08, 0x0B, 0x0E, 0x10) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0x36, 0x0B, 0x0E, 0x10) }
+                    }
+                };
+                PeekBottomScrim.Background = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(0, 1),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x00, 0x0C, 0x0F, 0x11) },
+                        new GradientStop { Offset = 0.58, Color = Color.FromArgb(0xB4, 0x0C, 0x0F, 0x11) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0xF6, 0x0C, 0x0F, 0x11) }
+                    }
+                };
+                break;
+
+            case BigScreenTheme.Switch:
+                // Nintendo Switch 基础黑纯正哑光炭灰底盘（#2D2D2D）：极简纯净、让巨型彩色游戏图标与底部圆盘成为绝对主角
+                RootGrid.Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x2D, 0x2D, 0x2D));
+                BackdropBaseBorder.Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x2D, 0x2D, 0x2D));
+                BackdropVerticalScrim.Background = new SolidColorBrush(Color.FromArgb(0xB8, 0x2D, 0x2D, 0x2D));
+                BackdropHorizontalScrim.Background = ClearBrush;
+                PeekBottomScrim.Background = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(0, 1),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x00, 0x2D, 0x2D, 0x2D) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0xF0, 0x2D, 0x2D, 0x2D) }
+                    }
+                };
+                break;
+
+            default:
+                RootGrid.Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x06, 0x09, 0x11));
+                BackdropBaseBorder.Background = new RadialGradientBrush
+                {
+                    Center = new Point(0.72, 0.22),
+                    GradientOrigin = new Point(0.72, 0.22),
+                    RadiusX = 0.85,
+                    RadiusY = 0.85,
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0xFF, 0x14, 0x28, 0x4B) },
+                        new GradientStop { Offset = 0.52, Color = Color.FromArgb(0xFF, 0x0A, 0x12, 0x24) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0xFF, 0x05, 0x08, 0x10) }
+                    }
+                };
+                BackdropVerticalScrim.Background = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(0, 1),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0xBA, 0x04, 0x07, 0x0F) },
+                        new GradientStop { Offset = 0.16, Color = Color.FromArgb(0x4C, 0x05, 0x08, 0x10) },
+                        new GradientStop { Offset = 0.34, Color = Color.FromArgb(0x16, 0x05, 0x08, 0x10) },
+                        new GradientStop { Offset = 0.56, Color = Color.FromArgb(0x42, 0x06, 0x0A, 0x14) },
+                        new GradientStop { Offset = 0.78, Color = Color.FromArgb(0xBC, 0x06, 0x0A, 0x14) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0xF5, 0x05, 0x08, 0x10) }
+                    }
+                };
+                BackdropHorizontalScrim.Background = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0.4),
+                    EndPoint = new Point(1, 0.4),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x9C, 0x05, 0x08, 0x10) },
+                        new GradientStop { Offset = 0.38, Color = Color.FromArgb(0x3A, 0x05, 0x08, 0x10) },
+                        new GradientStop { Offset = 0.78, Color = Color.FromArgb(0x0E, 0x05, 0x08, 0x10) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0x26, 0x05, 0x08, 0x10) }
+                    }
+                };
+                PeekBottomScrim.Background = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(0, 1),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x00, 0x05, 0x08, 0x10) },
+                        new GradientStop { Offset = 0.58, Color = Color.FromArgb(0xA8, 0x05, 0x08, 0x10) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0xF4, 0x05, 0x08, 0x10) }
+                    }
+                };
+                break;
+        }
+    }
+
+    private void ApplyTopBarTheme()
+    {
+        if (AllGamesLbText is not null && AllGamesRbText is not null)
+        {
+            AllGamesLbText.Text = IsSwitchTheme ? "L" : "LB";
+            AllGamesRbText.Text = IsSwitchTheme ? "R" : "RB";
+        }
+
+        var searchRadius = IsXboxTheme ? new CornerRadius(8) : new CornerRadius(20);
+        var searchBg = _bigScreenTheme switch
+        {
+            BigScreenTheme.Xbox => new SolidColorBrush(Color.FromArgb(0xE8, 0x14, 0x19, 0x1D)),
+            BigScreenTheme.Switch => new SolidColorBrush(Color.FromArgb(0xF0, 0x2C, 0x30, 0x3A)),
+            _ => (Brush)new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(0, 1),
+                GradientStops =
+                {
+                    new GradientStop { Offset = 0, Color = Color.FromArgb(0xC8, 0x12, 0x1B, 0x2D) },
+                    new GradientStop { Offset = 1, Color = Color.FromArgb(0xD8, 0x09, 0x0F, 0x1C) }
+                }
+            }
+        };
+        var searchBorder = IsXboxTheme
+            ? new SolidColorBrush(Color.FromArgb(0x88, 0x24, 0xE0, 0x60))
+            : IsSwitchTheme
+                ? new SolidColorBrush(Color.FromArgb(0x88, 0x1C, 0xE8, 0xF5))
+                : new SolidColorBrush(Color.FromArgb(0x4A, 0xFF, 0xFF, 0xFF));
+
+        SearchBoxHost.CornerRadius = searchRadius;
+        SearchBoxHost.Background = searchBg;
+        SearchBoxHost.BorderBrush = searchBorder;
+        AllGamesSearchHost.CornerRadius = searchRadius;
+        AllGamesSearchHost.Background = searchBg;
+        AllGamesSearchHost.BorderBrush = searchBorder;
+
+        RebuildTopTabsVisual();
+    }
+
+    private void ApplyDetailChromeTheme()
+    {
+        var primaryRadius = IsXboxTheme ? new CornerRadius(6) : new CornerRadius(24);
+        var secondaryRadius = IsXboxTheme ? new CornerRadius(6) : new CornerRadius(23);
+
+        switch (_bigScreenTheme)
+        {
+            case BigScreenTheme.Xbox:
+                PlayPrimaryButton.CornerRadius = primaryRadius;
+                PlayPrimaryButton.Background = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 0),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.0, Color = Color.FromArgb(0xFF, 0x10, 0x7C, 0x10) },
+                        new GradientStop { Offset = 1.0, Color = Color.FromArgb(0xFF, 0x18, 0xA6, 0x3C) }
+                    }
+                };
+                PlayPrimaryButton.Foreground = PureWhiteBrush;
+
+                OpenAllGamesPrimaryButton.CornerRadius = primaryRadius;
+                OpenAllGamesPrimaryButton.Background = PlayPrimaryButton.Background;
+                OpenAllGamesPrimaryButton.Foreground = PureWhiteBrush;
+
+                var xbSecondaryBg = new SolidColorBrush(Color.FromArgb(0xD8, 0x1B, 0x20, 0x25));
+                foreach (var btn in new[] { StopGameButton, FavoriteActionButton, GameSettingsActionButton, ModActionButton, CloudSaveStatusButton, AllGamesPreviewAddButton, BackToAllGamesButton })
+                {
+                    btn.CornerRadius = secondaryRadius;
+                    btn.Background = xbSecondaryBg;
+                }
+
+                DetailStatsCard.CornerRadius = new CornerRadius(8);
+                DetailStatsCard.Background = new SolidColorBrush(Color.FromArgb(0xE2, 0x17, 0x1B, 0x1F));
+                DetailStatsCard.BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF));
+                DetailStatsLeftGlow.Background = new RadialGradientBrush
+                {
+                    Center = new Point(0.14, 0.14),
+                    GradientOrigin = new Point(0.14, 0.14),
+                    RadiusX = 0.65,
+                    RadiusY = 0.95,
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.0, Color = Color.FromArgb(0x28, 0x24, 0xE0, 0x60) },
+                        new GradientStop { Offset = 1.0, Color = Color.FromArgb(0x00, 0x24, 0xE0, 0x60) }
+                    }
+                };
+                DetailPlatformBadge.CornerRadius = new CornerRadius(4);
+                DetailPlatformBadge.Background = new SolidColorBrush(Color.FromArgb(0xCC, 0x1B, 0x20, 0x26));
+                DetailPlatformBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 0x24, 0xE0, 0x60));
+                StatsPlaytimeIconBadge.Background = new SolidColorBrush(Color.FromArgb(0x28, 0x24, 0xE0, 0x60));
+                StatsPlaytimeIconBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x46, 0x24, 0xE0, 0x60));
+                StatsPlaytimeIcon.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0x4C, 0xF0, 0x80));
+                StatsPlaytimeDot.Fill = new SolidColorBrush(Color.FromArgb(0xCC, 0x24, 0xE0, 0x60));
+                break;
+
+            case BigScreenTheme.Switch:
+                PlayPrimaryButton.CornerRadius = primaryRadius;
+                PlayPrimaryButton.Background = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 0),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.0, Color = Color.FromArgb(0xFF, 0xE6, 0x1C, 0x34) },
+                        new GradientStop { Offset = 1.0, Color = Color.FromArgb(0xFF, 0xFF, 0x42, 0x56) }
+                    }
+                };
+                PlayPrimaryButton.Foreground = PureWhiteBrush;
+
+                OpenAllGamesPrimaryButton.CornerRadius = primaryRadius;
+                OpenAllGamesPrimaryButton.Background = PlayPrimaryButton.Background;
+                OpenAllGamesPrimaryButton.Foreground = PureWhiteBrush;
+
+                var nsSecondaryBg = new SolidColorBrush(Color.FromArgb(0xE2, 0x34, 0x38, 0x42));
+                foreach (var btn in new[] { StopGameButton, FavoriteActionButton, GameSettingsActionButton, ModActionButton, CloudSaveStatusButton, AllGamesPreviewAddButton, BackToAllGamesButton })
+                {
+                    btn.CornerRadius = secondaryRadius;
+                    btn.Background = nsSecondaryBg;
+                }
+
+                DetailStatsCard.CornerRadius = new CornerRadius(12);
+                DetailStatsCard.Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x2D, 0x30, 0x39));
+                DetailStatsCard.BorderBrush = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+                DetailStatsLeftGlow.Background = new RadialGradientBrush
+                {
+                    Center = new Point(0.14, 0.14),
+                    GradientOrigin = new Point(0.14, 0.14),
+                    RadiusX = 0.65,
+                    RadiusY = 0.95,
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.0, Color = Color.FromArgb(0x26, 0x1C, 0xE8, 0xF5) },
+                        new GradientStop { Offset = 1.0, Color = Color.FromArgb(0x00, 0x1C, 0xE8, 0xF5) }
+                    }
+                };
+                DetailPlatformBadge.CornerRadius = new CornerRadius(10);
+                DetailPlatformBadge.Background = new SolidColorBrush(Color.FromArgb(0xCC, 0x33, 0x37, 0x42));
+                DetailPlatformBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x36, 0x1C, 0xE8, 0xF5));
+                StatsPlaytimeIconBadge.Background = new SolidColorBrush(Color.FromArgb(0x26, 0x1C, 0xE8, 0xF5));
+                StatsPlaytimeIconBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x44, 0x1C, 0xE8, 0xF5));
+                StatsPlaytimeIcon.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0x42, 0xEE, 0xFF));
+                StatsPlaytimeDot.Fill = new SolidColorBrush(Color.FromArgb(0xCC, 0x1C, 0xE8, 0xF5));
+                break;
+
+            default:
+                PlayPrimaryButton.CornerRadius = primaryRadius;
+                PlayPrimaryButton.Background = new SolidColorBrush(Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF));
+                PlayPrimaryButton.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0x0B, 0x10, 0x1B));
+
+                OpenAllGamesPrimaryButton.CornerRadius = primaryRadius;
+                OpenAllGamesPrimaryButton.Background = PlayPrimaryButton.Background;
+                OpenAllGamesPrimaryButton.Foreground = PlayPrimaryButton.Foreground;
+
+                var psSecondaryBg = new SolidColorBrush(Color.FromArgb(0x34, 0x19, 0x23, 0x38));
+                foreach (var btn in new[] { StopGameButton, FavoriteActionButton, GameSettingsActionButton, ModActionButton, CloudSaveStatusButton, AllGamesPreviewAddButton, BackToAllGamesButton })
+                {
+                    btn.CornerRadius = secondaryRadius;
+                    btn.Background = psSecondaryBg;
+                }
+
+                DetailStatsCard.CornerRadius = new CornerRadius(20);
+                DetailStatsCard.Background = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(0, 1),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x92, 0x0D, 0x15, 0x28) },
+                        new GradientStop { Offset = 0.55, Color = Color.FromArgb(0xA0, 0x09, 0x10, 0x20) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0xB4, 0x06, 0x0B, 0x16) }
+                    }
+                };
+                DetailStatsCard.BorderBrush = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(0, 1),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF) },
+                        new GradientStop { Offset = 0.45, Color = Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF) }
+                    }
+                };
+                DetailStatsLeftGlow.Background = new RadialGradientBrush
+                {
+                    Center = new Point(0.16, 0.12),
+                    GradientOrigin = new Point(0.16, 0.12),
+                    RadiusX = 0.62,
+                    RadiusY = 0.95,
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.0, Color = Color.FromArgb(0x22, 0x60, 0xC8, 0xFF) },
+                        new GradientStop { Offset = 1.0, Color = Color.FromArgb(0x00, 0x60, 0xC8, 0xFF) }
+                    }
+                };
+                DetailPlatformBadge.CornerRadius = new CornerRadius(8);
+                DetailPlatformBadge.Background = new SolidColorBrush(Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF));
+                DetailPlatformBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
+                StatsPlaytimeIconBadge.Background = new SolidColorBrush(Color.FromArgb(0x24, 0x60, 0xC8, 0xFF));
+                StatsPlaytimeIconBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x3C, 0x70, 0xD2, 0xFF));
+                StatsPlaytimeIcon.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0x7A, 0xD4, 0xFF));
+                StatsPlaytimeDot.Fill = new SolidColorBrush(Color.FromArgb(0xCC, 0x60, 0xC8, 0xFF));
+                break;
+        }
+    }
+
+    private void ApplyAllGamesThemeChrome()
+    {
+        var tabRadius = IsXboxTheme ? new CornerRadius(6) : new CornerRadius(19);
+        AllGamesTabAllButton.CornerRadius = tabRadius;
+        AllGamesTabFavButton.CornerRadius = tabRadius;
+        AllGamesTabAllIndicator.Background = ThemeTabIndicatorBrush;
+        AllGamesTabFavIndicator.Background = IsSwitchTheme
+            ? new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0x45, 0x54))
+            : ThemeTabIndicatorBrush;
+        AllGamesSortButton.CornerRadius = IsXboxTheme ? new CornerRadius(6) : new CornerRadius(19);
+        AllGamesSortButton.Background = _bigScreenTheme switch
+        {
+            BigScreenTheme.Xbox => new SolidColorBrush(Color.FromArgb(0xD8, 0x1B, 0x20, 0x25)),
+            BigScreenTheme.Switch => new SolidColorBrush(Color.FromArgb(0xE2, 0x34, 0x38, 0x42)),
+            _ => new SolidColorBrush(Color.FromArgb(0x34, 0x19, 0x23, 0x38))
+        };
+
+        switch (_bigScreenTheme)
+        {
+            case BigScreenTheme.Xbox:
+                AllGamesOverlay.Background = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(0, 1),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0xF4, 0x0D, 0x11, 0x13) },
+                        new GradientStop { Offset = 0.50, Color = Color.FromArgb(0xEC, 0x0E, 0x12, 0x14) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0xF8, 0x0A, 0x0C, 0x0E) }
+                    }
+                };
+                AllGamesBackdropBase.Background = new RadialGradientBrush
+                {
+                    Center = new Point(0.76, 0.36),
+                    GradientOrigin = new Point(0.76, 0.36),
+                    RadiusX = 0.78,
+                    RadiusY = 0.78,
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0xFF, 0x14, 0x52, 0x26) },
+                        new GradientStop { Offset = 0.46, Color = Color.FromArgb(0xFF, 0x0E, 0x20, 0x14) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0xFF, 0x0A, 0x0D, 0x0F) }
+                    }
+                };
+                AllGamesBackdropGlow.Background = new RadialGradientBrush
+                {
+                    Center = new Point(0.58, 0.22),
+                    GradientOrigin = new Point(0.58, 0.22),
+                    RadiusX = 0.52,
+                    RadiusY = 0.52,
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x3C, 0x24, 0xE0, 0x60) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0x00, 0x0A, 0x0D, 0x0F) }
+                    }
+                };
+                AllGamesPreviewStatsCard.CornerRadius = new CornerRadius(8);
+                AllGamesPreviewStatsCard.Background = new SolidColorBrush(Color.FromArgb(0xDE, 0x17, 0x1B, 0x1F));
+                AllGamesPreviewEyebrowBadge.Background = new SolidColorBrush(Color.FromArgb(0x28, 0x24, 0xE0, 0x60));
+                AllGamesPreviewEyebrowBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x52, 0x24, 0xE0, 0x60));
+                AllGamesPreviewEyebrowIcon.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0x4C, 0xF0, 0x80));
+                break;
+
+            case BigScreenTheme.Switch:
+                AllGamesOverlay.Background = new SolidColorBrush(Color.FromArgb(0xF8, 0x24, 0x26, 0x2D));
+                AllGamesBackdropBase.Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x24, 0x26, 0x2D));
+                AllGamesBackdropGlow.Background = new RadialGradientBrush
+                {
+                    Center = new Point(0.58, 0.22),
+                    GradientOrigin = new Point(0.58, 0.22),
+                    RadiusX = 0.52,
+                    RadiusY = 0.52,
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x22, 0x1C, 0xE8, 0xF5) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0x00, 0x24, 0x26, 0x2D) }
+                    }
+                };
+                AllGamesPreviewStatsCard.CornerRadius = new CornerRadius(12);
+                AllGamesPreviewStatsCard.Background = new SolidColorBrush(Color.FromArgb(0xE8, 0x2D, 0x31, 0x3B));
+                AllGamesPreviewEyebrowBadge.Background = new SolidColorBrush(Color.FromArgb(0x28, 0x1C, 0xE8, 0xF5));
+                AllGamesPreviewEyebrowBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x52, 0x1C, 0xE8, 0xF5));
+                AllGamesPreviewEyebrowIcon.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0x40, 0xEC, 0xFF));
+                break;
+
+            default:
+                AllGamesOverlay.Background = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(0, 1),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0xEB, 0x06, 0x0A, 0x14) },
+                        new GradientStop { Offset = 0.45, Color = Color.FromArgb(0xD4, 0x07, 0x0B, 0x16) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0xF2, 0x05, 0x08, 0x10) }
+                    }
+                };
+                AllGamesBackdropBase.Background = new RadialGradientBrush
+                {
+                    Center = new Point(0.76, 0.36),
+                    GradientOrigin = new Point(0.76, 0.36),
+                    RadiusX = 0.78,
+                    RadiusY = 0.78,
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0xFF, 0x1E, 0x46, 0x88) },
+                        new GradientStop { Offset = 0.46, Color = Color.FromArgb(0xFF, 0x10, 0x22, 0x47) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0xFF, 0x06, 0x0B, 0x16) }
+                    }
+                };
+                AllGamesBackdropGlow.Background = new RadialGradientBrush
+                {
+                    Center = new Point(0.58, 0.22),
+                    GradientOrigin = new Point(0.58, 0.22),
+                    RadiusX = 0.52,
+                    RadiusY = 0.52,
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x3E, 0x38, 0xBD, 0xF8) },
+                        new GradientStop { Offset = 0.55, Color = Color.FromArgb(0x14, 0x2B, 0x6C, 0xB0) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0x00, 0x06, 0x0B, 0x16) }
+                    }
+                };
+                AllGamesPreviewStatsCard.CornerRadius = new CornerRadius(16);
+                AllGamesPreviewStatsCard.Background = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 1),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.0, Color = Color.FromArgb(0x96, 0x11, 0x1D, 0x34) },
+                        new GradientStop { Offset = 1.0, Color = Color.FromArgb(0xA6, 0x07, 0x0D, 0x1A) }
+                    }
+                };
+                AllGamesPreviewEyebrowBadge.Background = new SolidColorBrush(Color.FromArgb(0x26, 0x38, 0xBD, 0xF8));
+                AllGamesPreviewEyebrowBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x44, 0x60, 0xC8, 0xFF));
+                AllGamesPreviewEyebrowIcon.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0x8C, 0xD8, 0xFF));
+                break;
+        }
+    }
+
+    private void ApplyBottomHintBarTheme()
+    {
+        if (HintABadge is null) return;
+        SwitchHandheldBadge.Visibility = IsSwitchTheme ? Visibility.Visible : Visibility.Collapsed;
+
+        switch (_bigScreenTheme)
+        {
+            case BigScreenTheme.Xbox:
+                // 原生 Xbox 主页底部无硬分割线，彩色立体 ABXY 按钮直接悬在底部暗纱上
+                BottomHintRule.Visibility = Visibility.Collapsed;
+                BottomHintRule.Margin = new Thickness(0);
+                HintShoulderText.Text = "LB / RB";
+                SetXboxDomeHintBadge(HintABadge, HintALetter, Color.FromArgb(0xFF, 0x36, 0xD8, 0x62), Color.FromArgb(0xFF, 0x0E, 0x7E, 0x28), Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
+                SetXboxDomeHintBadge(HintBBadge, HintBLetter, Color.FromArgb(0xFF, 0xF5, 0x54, 0x54), Color.FromArgb(0xFF, 0xB8, 0x1E, 0x1E), Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
+                SetXboxDomeHintBadge(HintXBadge, HintXLetter, Color.FromArgb(0xFF, 0x42, 0xA2, 0xF8), Color.FromArgb(0xFF, 0x16, 0x5C, 0xB8), Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
+                SetXboxDomeHintBadge(HintYBadge, HintYLetter, Color.FromArgb(0xFF, 0xFF, 0xD6, 0x42), Color.FromArgb(0xFF, 0xC8, 0x90, 0x08), Color.FromArgb(0xFF, 0x12, 0x14, 0x18));
+                HintMenuIcon.Glyph = "\uE700";
+                HintMenuIcon.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xEE, 0xF5, 0xFF));
+                HintMenuBadge.Background = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+                HintMenuBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x4A, 0xFF, 0xFF, 0xFF));
+                HintMenuBadge.BorderThickness = new Thickness(1.2);
+                break;
+
+            case BigScreenTheme.Switch:
+                // 原生 Nintendo Switch 标志性内缩细白线 + 黑白实心圆按键 +「+」选项键
+                BottomHintRule.Visibility = Visibility.Visible;
+                BottomHintRule.Margin = new Thickness(38, 0, 38, 0);
+                BottomHintRule.Background = new SolidColorBrush(Color.FromArgb(0x6E, 0xFF, 0xFF, 0xFF));
+                HintShoulderText.Text = "L / R";
+                var nsWhite = Color.FromArgb(0xFA, 0xF6, 0xF8, 0xFA);
+                var nsInk = Color.FromArgb(0xFF, 0x2D, 0x2D, 0x2D);
+                SetSolidHintBadge(HintABadge, HintALetter, nsWhite, nsInk);
+                SetSolidHintBadge(HintBBadge, HintBLetter, nsWhite, nsInk);
+                SetSolidHintBadge(HintXBadge, HintXLetter, nsWhite, nsInk);
+                SetSolidHintBadge(HintYBadge, HintYLetter, nsWhite, nsInk);
+                HintMenuIcon.Glyph = "\uE710";
+                HintMenuIcon.Foreground = new SolidColorBrush(nsInk);
+                HintMenuBadge.Background = new SolidColorBrush(nsWhite);
+                HintMenuBadge.BorderBrush = ClearBrush;
+                HintMenuBadge.BorderThickness = new Thickness(0);
+                break;
+
+            default:
+                BottomHintRule.Visibility = Visibility.Visible;
+                BottomHintRule.Margin = new Thickness(0);
+                BottomHintRule.Background = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 0),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF) },
+                        new GradientStop { Offset = 0.10, Color = Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF) },
+                        new GradientStop { Offset = 0.90, Color = Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF) }
+                    }
+                };
+                HintShoulderText.Text = "LB / RB";
+                SetSolidHintBadge(HintABadge, HintALetter, Color.FromArgb(0xF4, 0xFF, 0xFF, 0xFF), Color.FromArgb(0xFF, 0x0A, 0x10, 0x1C));
+                SetOutlinedHintBadge(HintBBadge, HintBLetter, Color.FromArgb(0x72, 0xFF, 0x75, 0x75), Color.FromArgb(0xFF, 0xFF, 0x82, 0x82));
+                SetOutlinedHintBadge(HintXBadge, HintXLetter, Color.FromArgb(0x72, 0x5C, 0xC0, 0xFF), Color.FromArgb(0xFF, 0x74, 0xCA, 0xFF));
+                SetOutlinedHintBadge(HintYBadge, HintYLetter, Color.FromArgb(0x72, 0xFF, 0xD2, 0x5E), Color.FromArgb(0xFF, 0xFF, 0xD8, 0x70));
+                HintMenuIcon.Glyph = "\uE700";
+                HintMenuIcon.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xEE, 0xF5, 0xFF));
+                HintMenuBadge.Background = new SolidColorBrush(Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF));
+                HintMenuBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x4A, 0xFF, 0xFF, 0xFF));
+                HintMenuBadge.BorderThickness = new Thickness(1.2);
+                break;
+        }
+    }
+
+    private static void SetXboxDomeHintBadge(Border badge, TextBlock letter, Color topGlow, Color baseColor, Color fg)
+    {
+        badge.Background = new RadialGradientBrush
+        {
+            Center = new Point(0.36, 0.28),
+            GradientOrigin = new Point(0.36, 0.28),
+            RadiusX = 0.78,
+            RadiusY = 0.78,
+            GradientStops =
+            {
+                new GradientStop { Offset = 0.0, Color = topGlow },
+                new GradientStop { Offset = 1.0, Color = baseColor }
+            }
+        };
+        badge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF));
+        badge.BorderThickness = new Thickness(0.8);
+        letter.Foreground = new SolidColorBrush(fg);
+    }
+
+    private static void SetSolidHintBadge(Border badge, TextBlock letter, Color bg, Color fg)
+    {
+        badge.Background = new SolidColorBrush(bg);
+        badge.BorderBrush = ClearBrush;
+        badge.BorderThickness = new Thickness(0);
+        letter.Foreground = new SolidColorBrush(fg);
+    }
+
+    private static void SetOutlinedHintBadge(Border badge, TextBlock letter, Color border, Color fg)
+    {
+        badge.Background = new SolidColorBrush(Color.FromArgb(0x28, 0x10, 0x18, 0x28));
+        badge.BorderBrush = new SolidColorBrush(border);
+        badge.BorderThickness = new Thickness(1.4);
+        letter.Foreground = new SolidColorBrush(fg);
+    }
+}

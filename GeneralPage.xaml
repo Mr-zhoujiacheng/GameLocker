@@ -262,6 +262,130 @@
                                 </Grid>
                             </Button>
                         </Grid>
+
+                        <!-- 全屏模式主题（仅在开启「全屏模式」后展开：PlayStation / Xbox / Switch 三列主机主题预览卡） -->
+                        <Border x:Name="BigScreenThemeCard" Visibility="Collapsed" CornerRadius="12" BorderThickness="1"
+                                BorderBrush="{StaticResource LauncherPageBorder}"
+                                Background="{StaticResource LauncherPageCard}"
+                                Padding="10,8,10,9" Margin="0,2,0,0">
+                            <StackPanel Spacing="7">
+                                <Grid Margin="2,0,2,0">
+                                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE790;" FontSize="12.5" Foreground="{StaticResource LauncherPageAccent}" VerticalAlignment="Center"/>
+                                        <TextBlock Text="全屏模式主题" FontSize="12.5" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right" VerticalAlignment="Center"
+                                            CornerRadius="10" Padding="9,1.5"
+                                            Background="{StaticResource LauncherPageAccentTint}"
+                                            BorderThickness="1" BorderBrush="{StaticResource LauncherPageAccentBorder}">
+                                        <TextBlock x:Name="BigScreenThemeBadgeText" Text="PlayStation" FontSize="10.5"
+                                                   FontWeight="SemiBold" Foreground="{StaticResource LauncherPageAccent}"/>
+                                    </Border>
+                                </Grid>
+
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <!-- PlayStation 主题 -->
+                                    <Button x:Name="BigScreenPsBtn" Grid.Column="0" Style="{StaticResource DockOptionCardStyle}"
+                                            Background="{StaticResource LauncherPageSurface}" Click="OnBigScreenThemeClick" Tag="PlayStation">
+                                        <Grid>
+                                            <Border x:Name="BigScreenPsCheckBadge" Width="18" Height="18" CornerRadius="9"
+                                                    Background="{StaticResource LauncherPageAccent}"
+                                                    HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed">
+                                                <FontIcon Glyph="&#xE73E;" FontSize="10" Foreground="{StaticResource LauncherPageOnAccent}"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <StackPanel Spacing="5" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Border Width="72" Height="38" CornerRadius="6" Background="#FF0A1428"
+                                                        BorderBrush="#4260C8FF" BorderThickness="1" Padding="5,4">
+                                                    <Grid RowDefinitions="Auto,*">
+                                                        <StackPanel Orientation="Horizontal" Spacing="3">
+                                                            <Border Width="13" Height="13" CornerRadius="3.5" Background="#FF244982" BorderBrush="#F2FFFFFF" BorderThickness="1"/>
+                                                            <Border Width="9" Height="9" CornerRadius="2.5" Background="#881D345E" VerticalAlignment="Top"/>
+                                                            <Border Width="9" Height="9" CornerRadius="2.5" Background="#661D345E" VerticalAlignment="Top"/>
+                                                        </StackPanel>
+                                                        <Border Grid.Row="1" Width="26" Height="5" CornerRadius="2.5" Background="#EEFFFFFF"
+                                                                HorizontalAlignment="Left" VerticalAlignment="Bottom"/>
+                                                    </Grid>
+                                                </Border>
+                                                <TextBlock Text="PlayStation" FontSize="11.5" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource LauncherPageInk}" HorizontalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Button>
+
+                                    <!-- Xbox 主题 -->
+                                    <Button x:Name="BigScreenXboxBtn" Grid.Column="1" Style="{StaticResource DockOptionCardStyle}"
+                                            Background="{StaticResource LauncherPageSurface}" Click="OnBigScreenThemeClick" Tag="Xbox">
+                                        <Grid>
+                                            <Border x:Name="BigScreenXboxCheckBadge" Width="18" Height="18" CornerRadius="9"
+                                                    Background="{StaticResource LauncherPageAccent}"
+                                                    HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed">
+                                                <FontIcon Glyph="&#xE73E;" FontSize="10" Foreground="{StaticResource LauncherPageOnAccent}"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <StackPanel Spacing="5" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Border Width="72" Height="38" CornerRadius="6" Background="#FF101513"
+                                                        BorderBrush="#4C24E060" BorderThickness="1" Padding="5,4">
+                                                    <Grid RowDefinitions="*,Auto" RowSpacing="3">
+                                                        <Border Width="28" Height="4" CornerRadius="2" Background="#48FFFFFF"
+                                                                HorizontalAlignment="Center" VerticalAlignment="Top"/>
+                                                        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="3" VerticalAlignment="Bottom">
+                                                            <Border Width="18" Height="14" CornerRadius="2" Background="#FF127A2C" BorderBrush="#FF24E060" BorderThickness="1"/>
+                                                            <Border Width="11" Height="10" CornerRadius="1.5" Background="#88262D29" VerticalAlignment="Bottom"/>
+                                                            <Border Width="11" Height="10" CornerRadius="1.5" Background="#66262D29" VerticalAlignment="Bottom"/>
+                                                            <Border Width="11" Height="10" CornerRadius="1.5" Background="#AA107C10" VerticalAlignment="Bottom"/>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                                <TextBlock Text="Xbox" FontSize="11.5" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource LauncherPageInk}" HorizontalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Button>
+
+                                    <!-- Switch 主题 -->
+                                    <Button x:Name="BigScreenSwitchBtn" Grid.Column="2" Style="{StaticResource DockOptionCardStyle}"
+                                            Background="{StaticResource LauncherPageSurface}" Click="OnBigScreenThemeClick" Tag="Switch">
+                                        <Grid>
+                                            <Border x:Name="BigScreenSwitchCheckBadge" Width="18" Height="18" CornerRadius="9"
+                                                    Background="{StaticResource LauncherPageAccent}"
+                                                    HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed">
+                                                <FontIcon Glyph="&#xE73E;" FontSize="10" Foreground="{StaticResource LauncherPageOnAccent}"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <StackPanel Spacing="5" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Border Width="72" Height="38" CornerRadius="6" Background="#FF24262D"
+                                                        BorderBrush="#4C1CE8F5" BorderThickness="1" Padding="5,4">
+                                                    <Grid RowDefinitions="*,Auto" RowSpacing="3">
+                                                        <StackPanel Orientation="Horizontal" Spacing="3" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                            <Border Width="14" Height="14" CornerRadius="2" Background="#FF363A46" BorderBrush="#FF1CE8F5" BorderThickness="1.2"/>
+                                                            <Border Width="11" Height="11" CornerRadius="2" Background="#AA363A46" VerticalAlignment="Center"/>
+                                                            <Border Width="11" Height="11" CornerRadius="5.5" Background="#AA424654" VerticalAlignment="Center"/>
+                                                        </StackPanel>
+                                                        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="3" HorizontalAlignment="Center">
+                                                            <Ellipse Width="5" Height="5" Fill="#FFFF3B4E"/>
+                                                            <Ellipse Width="5" Height="5" Fill="#FF3CE07A"/>
+                                                            <Ellipse Width="5" Height="5" Fill="#FFFF9F1C"/>
+                                                            <Ellipse Width="5" Height="5" Fill="#FF38BDF8"/>
+                                                            <Ellipse Width="5" Height="5" Fill="#FFE6ECF5"/>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                                <TextBlock Text="Switch" FontSize="11.5" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource LauncherPageInk}" HorizontalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Button>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
 
                     <!-- ═══ 分组二：窗口位置（替代开始菜单开启时整组折叠） ═══ -->

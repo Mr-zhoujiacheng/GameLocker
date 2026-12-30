@@ -18,7 +18,10 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
     private (Button row, ToggleSwitch toggle, Border iconBox, FontIcon icon)[] _switchRows = [];
     /// <summary>窗口位置选项卡片（左侧 / 居中 / 右侧）</summary>
     private (DockSide side, Button button, Border checkBadge)[] _dockOptions = [];
+    /// <summary>全屏模式主机主题选项卡片（PlayStation / Xbox / Switch）</summary>
+    private (BigScreenTheme theme, Button button, Border checkBadge)[] _bigScreenThemeOptions = [];
     private DockSide _selectedDockSide = DockSide.Left;
+    private BigScreenTheme _selectedBigScreenTheme = BigScreenTheme.PlayStation;
     private int _index;
     private bool _ready;
     private SelectionGlow? _glow;
@@ -45,6 +48,7 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
         TabletModeToggle.IsOn = s.TabletMode;
         StartMenuToggle.IsOn = s.StartMenuMode;
         _selectedDockSide = s.SidebarSide;
+        _selectedBigScreenTheme = s.BigScreenTheme;
 
         _switchRows =
         [
@@ -64,9 +68,17 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
             (DockSide.Center, CenterDockBtn, CenterDockCheckBadge),
             (DockSide.Right, RightDockBtn, RightDockCheckBadge)
         ];
+        _bigScreenThemeOptions =
+        [
+            (BigScreenTheme.PlayStation, BigScreenPsBtn, BigScreenPsCheckBadge),
+            (BigScreenTheme.Xbox, BigScreenXboxBtn, BigScreenXboxCheckBadge),
+            (BigScreenTheme.Switch, BigScreenSwitchBtn, BigScreenSwitchCheckBadge)
+        ];
         RefreshSwitchRowVisuals();
+        RefreshBigScreenThemeOptionVisuals();
         RefreshDockOptionVisuals();
 
+        UpdateBigScreenThemeVisibility();
         UpdateDockVisibility();
         RebuildControls();
 
@@ -121,7 +133,7 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
         }
     }
 
-    /// <summary>按开关状态重建导航控件表（严格遵循视觉自上而下顺序）：开始菜单模式下「窗口位置」整组折叠</summary>
+    /// <summary>按开关状态重建导航控件表（严格遵循视觉自上而下顺序）：全屏模式关闭时折叠主题选择；开始菜单模式下折叠窗口位置</summary>
     private void RebuildControls()
     {
         var list = new List<Control>
@@ -129,12 +141,19 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
             AutoStartRow, HideAfterLaunchRow,
             XboxBigScreenRow, StartMenuRow
         };
+        if (XboxBigScreenToggle.IsOn) list.AddRange([BigScreenPsBtn, BigScreenXboxBtn, BigScreenSwitchBtn]);
         if (!StartMenuToggle.IsOn) list.AddRange([LeftDockBtn, CenterDockBtn, RightDockBtn]);
         list.AddRange([UiSoundRow, TabletModeRow, EdgeGestureRow, OnboardingRow]);
         _controls = list.ToArray();
         // 这些卡片由手柄路由和页面自绘光标管理，不参与 WinUI 自动 XY/Tab 焦点。
         // 否则同一 A 键既被 GamepadService 处理，又可能激活系统当前焦点项。
         foreach (var control in _controls) control.IsTabStop = false;
+    }
+
+    /// <summary>仅当开启「全屏模式」时展示全屏主题选择卡片</summary>
+    private void UpdateBigScreenThemeVisibility()
+    {
+        BigScreenThemeCard.Visibility = XboxBigScreenToggle.IsOn ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>开始菜单模式下窗口固定居中停靠，隐藏「窗口位置」卡片</summary>
@@ -146,11 +165,19 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        _ready = true;
+        _ready = false;
         _index = 0;
+        XboxBigScreenToggle.IsOn = SettingsService.Current.XboxBigScreenMode;
+        StartMenuToggle.IsOn = SettingsService.Current.StartMenuMode;
         _selectedDockSide = SettingsService.Current.SidebarSide;
+        _selectedBigScreenTheme = SettingsService.Current.BigScreenTheme;
+        _ready = true;
+        UpdateXboxBigScreenHint();
         RefreshSwitchRowVisuals();
+        RefreshBigScreenThemeOptionVisuals();
         RefreshDockOptionVisuals();
+        UpdateBigScreenThemeVisibility();
+        UpdateDockVisibility();
         Focus(FocusState.Programmatic);
         RebuildControls();
         FocusIndex(0);
@@ -274,6 +301,14 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
             OnOnboardingRowClick(btn, new RoutedEventArgs());
             return;
         }
+        foreach (var (theme, optionBtn, _) in _bigScreenThemeOptions)
+        {
+            if (ReferenceEquals(optionBtn, btn))
+            {
+                SelectBigScreenTheme(theme);
+                return;
+            }
+        }
         foreach (var (side, optionBtn, _) in _dockOptions)
         {
             if (ReferenceEquals(optionBtn, btn))
@@ -324,22 +359,75 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
         {
             if (ctl is not Button btn) continue;
             var on = ReferenceEquals(btn, cursor);
-            var isDockOption = false;
-            foreach (var (side, optionBtn, _) in _dockOptions)
+            var isOptionCard = false;
+            foreach (var (theme, optionBtn, _) in _bigScreenThemeOptions)
             {
                 if (!ReferenceEquals(optionBtn, btn)) continue;
-                isDockOption = true;
-                var selected = side == _selectedDockSide;
+                isOptionCard = true;
+                var selected = theme == _selectedBigScreenTheme;
                 btn.BorderBrush = on ? LauncherPageTheme.Accent
                     : selected ? LauncherPageTheme.AccentBorder
                     : LauncherPageTheme.Border;
                 break;
             }
-            if (!isDockOption)
+            if (!isOptionCard)
+            {
+                foreach (var (side, optionBtn, _) in _dockOptions)
+                {
+                    if (!ReferenceEquals(optionBtn, btn)) continue;
+                    isOptionCard = true;
+                    var selected = side == _selectedDockSide;
+                    btn.BorderBrush = on ? LauncherPageTheme.Accent
+                        : selected ? LauncherPageTheme.AccentBorder
+                        : LauncherPageTheme.Border;
+                    break;
+                }
+            }
+            if (!isOptionCard)
                 btn.BorderBrush = on ? LauncherPageTheme.Accent : idleCard;
         }
         if (cursor is not null) _glow?.Show(cursor);
         else _glow?.Hide();
+    }
+
+    private void RefreshBigScreenThemeOptionVisuals()
+    {
+        BigScreenThemeBadgeText.Text = _selectedBigScreenTheme switch
+        {
+            BigScreenTheme.Xbox => "Xbox",
+            BigScreenTheme.Switch => "Switch",
+            _ => "PlayStation"
+        };
+        foreach (var (theme, btn, checkBadge) in _bigScreenThemeOptions)
+        {
+            var selected = theme == _selectedBigScreenTheme;
+            btn.Background = selected ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface;
+            checkBadge.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+        }
+        var current = _index >= 0 && _index < _controls.Length ? _controls[_index] : null;
+        UpdateCursor(current);
+    }
+
+    private void SelectBigScreenTheme(BigScreenTheme theme)
+    {
+        if (!_ready) return;
+        _selectedBigScreenTheme = theme;
+        RefreshBigScreenThemeOptionVisuals();
+        SettingsService.Update(s => s.BigScreenTheme = theme);
+        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
+    }
+
+    private void OnBigScreenThemeClick(object sender, RoutedEventArgs e)
+    {
+        if (!_ready || sender is not Button btn) return;
+        foreach (var (theme, optionBtn, _) in _bigScreenThemeOptions)
+        {
+            if (!ReferenceEquals(optionBtn, btn)) continue;
+            _index = Math.Max(0, Array.IndexOf(_controls, btn));
+            SelectBigScreenTheme(theme);
+            EnsureVisible(btn);
+            break;
+        }
     }
 
     private void RefreshDockOptionVisuals()
@@ -508,6 +596,7 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
         if (on) _selectedDockSide = DockSide.Center;
         RefreshSwitchRowVisuals();
         RefreshDockOptionVisuals();
+        UpdateBigScreenThemeVisibility();
         UpdateDockVisibility();
         RebuildControls();
         var startIdx = Array.IndexOf(_controls, StartMenuRow);
@@ -549,6 +638,11 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
             XboxBigScreenRow.IsEnabled = true;
             UpdateXboxBigScreenHint();
             RefreshSwitchRowVisuals();
+            UpdateBigScreenThemeVisibility();
+            RebuildControls();
+            var bigScreenIdx = Array.IndexOf(_controls, XboxBigScreenRow);
+            _index = bigScreenIdx >= 0 ? bigScreenIdx : Math.Clamp(_index, 0, _controls.Length - 1);
+            FocusIndex(_index);
         }
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
     }

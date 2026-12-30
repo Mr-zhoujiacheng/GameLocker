@@ -109,10 +109,21 @@ public partial class App : Application
             return;
         }
 
-        // 仅显示 XBOX 大屏幕模式预览（--xbox-big-screen-preview）：独立全屏预览新 PS5 风格游戏库主页，不启动常驻托盘。
+        // 仅显示 XBOX 大屏幕模式预览（--xbox-big-screen-preview [--bigscreen-theme ps|xbox|switch]）：独立全屏预览主机风格游戏库主页，不启动常驻托盘。
         if (Array.IndexOf(argv, XboxFullScreenStartupService.PreviewArgument) >= 0)
         {
-            var preview = new Window { Title = "Game Locker · XBOX 大屏幕模式预览" };
+            var bsThemeIdx = Array.IndexOf(argv, "--bigscreen-theme");
+            if (bsThemeIdx >= 0 && bsThemeIdx + 1 < argv.Length)
+            {
+                var raw = argv[bsThemeIdx + 1].Trim().ToLowerInvariant();
+                SettingsService.Current.BigScreenTheme = raw switch
+                {
+                    "xbox" or "xb" => Models.BigScreenTheme.Xbox,
+                    "switch" or "ns" or "nintendo" => Models.BigScreenTheme.Switch,
+                    _ => Models.BigScreenTheme.PlayStation
+                };
+            }
+            var preview = new Window { Title = "Game Locker · 全屏模式预览" };
             preview.ExtendsContentIntoTitleBar = true;
             if (preview.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
             {

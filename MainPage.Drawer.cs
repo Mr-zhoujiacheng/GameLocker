@@ -475,18 +475,18 @@ public sealed partial class MainPage
         DrawerPeekBar.Width = peekW;
         DrawerHandle.Width = Math.Min(w, peekW + 36);
 
-        // 居中大卡：保证足够宽以一排同时容纳 4 个 1×1 磁贴（4*Unit + 3*Gap + 内外留白），并同步加大高度
+        // 居中大卡：宽度精准贴合 4 列 1×1 磁贴 + 必要边框留白，左右不留多余空隙
         var cardMinH = h > 0 ? Math.Clamp(Math.Round(h * 0.74), 420, 680) : 520;
         var cardMaxH = h > 0 ? Math.Max(cardMinH, Math.Round(h * 0.86)) : 700;
         DrawerSheet.MinHeight = cardMinH;
         DrawerSheet.MaxHeight = cardMaxH;
         DrawerContentScroll.MaxHeight = Math.Max(200, cardMaxH - (IsViewingAllApps ? 168 : 130));
 
-        var fourColMinW = Math.Ceiling(4 * Unit + 3 * Gap + 52);
-        var cardW = Math.Clamp(Math.Max(fourColMinW, Math.Round(cardMinH * 0.80)), Math.Max(432, fourColMinW), 500);
-        var sheetMargin = w < 460 ? 16 : w < 540 ? 24 : 36;
+        const double drawerSheetChromeW = 42; // 外框边框 3 + 凹槽外边距 20 + 凹槽边框 2 + 滚动内边距 16 + 1 余量
+        var fourColCardW = Math.Ceiling(4 * Unit + 3 * Gap + drawerSheetChromeW);
+        var sheetMargin = w < 440 ? 12 : 24;
         DrawerSheet.HorizontalAlignment = HorizontalAlignment.Center;
-        DrawerSheet.Width = Math.Min(cardW, Math.Max(260, w - sheetMargin));
+        DrawerSheet.Width = Math.Min(fourColCardW, Math.Max(260, w - sheetMargin));
 
         if (App.Main?.IsWideOverlay == true)
         {
@@ -2431,7 +2431,7 @@ public sealed partial class MainPage
         var panelW = !double.IsNaN(DrawerSheet.Width) && DrawerSheet.Width > 0
             ? DrawerSheet.Width
             : DrawerSheet.ActualWidth > 0 ? DrawerSheet.ActualWidth : Math.Max(280, rootW - 44);
-        var contentW = Math.Max(Unit, panelW - 46);
+        var contentW = Math.Max(Unit, panelW - 42);
         var v = ResolveDrawerCardVisual();
 
         if (_drawerRunningApps.Count == 0)
@@ -3081,7 +3081,7 @@ public sealed partial class MainPage
         var panelW = !double.IsNaN(DrawerSheet.Width) && DrawerSheet.Width > 0
             ? DrawerSheet.Width
             : DrawerSheet.ActualWidth > 0 ? DrawerSheet.ActualWidth : Math.Max(280, rootW - 44);
-        var contentW = Math.Max(Unit, panelW - 46);
+        var contentW = Math.Max(Unit, panelW - 42);
         var drawerVisual = ResolveDrawerCardVisual();
 
         var allApps = DrawerAllAppsService.Cached;
@@ -3151,8 +3151,7 @@ public sealed partial class MainPage
             return;
         }
 
-        var usedCols = Math.Min(cols, filtered.Count);
-        var usedW = usedCols * pitch - Gap;
+        var usedW = cols * pitch - Gap;
         var offsetX = Math.Max(0, (contentW - usedW) / 2);
 
         var pendingIcons = new List<(DrawerAllAppEntry Entry, Image Img, FontIcon Glyph)>();
@@ -3516,14 +3515,14 @@ public sealed partial class MainPage
             ? _drawerInnerTiles[_drawerFocusPos].Tag as DrawerAllAppEntry
             : null;
 
-    /// <summary>计算抽屉展开卡片内的列数与单格磁贴尺寸：优先保证一排稳定容纳 4 个磁贴，窄窗时适度等比微缩。</summary>
+    /// <summary>计算抽屉展开卡片内的列数与单格磁贴尺寸：优先让 4 个磁贴严丝合缝铺满内容区宽度，不留多余左右空隙。</summary>
     private static (int Cols, double TileUnit) ComputeDrawerGridMetrics(double contentW, double gap)
     {
-        var fullCols = Math.Max(1, (int)((contentW + gap) / (Unit + gap)));
-        if (fullCols >= 4) return (fullCols, Unit);
         var fit4 = Math.Floor((contentW - 3 * gap) / 4.0);
-        if (fit4 >= 66) return (4, fit4);
-        return (fullCols, Unit);
+        if (fit4 >= 64) return (4, fit4);
+        var cols = Math.Max(1, (int)((contentW + gap) / (Unit + gap)));
+        var fit = Math.Floor((contentW - (cols - 1) * gap) / cols);
+        return (cols, Math.Max(60, fit));
     }
 
     private void LayoutDrawerContent(LaunchItem item)
@@ -3543,7 +3542,7 @@ public sealed partial class MainPage
         var panelW = !double.IsNaN(DrawerSheet.Width) && DrawerSheet.Width > 0
             ? DrawerSheet.Width
             : DrawerSheet.ActualWidth > 0 ? DrawerSheet.ActualWidth : Math.Max(280, rootW - 44);
-        var contentW = Math.Max(Unit, panelW - 46);
+        var contentW = Math.Max(Unit, panelW - 42);
         var (cols, unit) = ComputeDrawerGridMetrics(contentW, Gap);
         var pitch = unit + Gap;
         var drawerVisual = ResolveDrawerCardVisual();
@@ -3574,14 +3573,11 @@ public sealed partial class MainPage
         }
 
         var rows = boxes.Count == 0 ? 1 : boxes.Max(b => b.R + b.H);
-        var usedW = boxes.Count == 0 ? 0 : boxes.Max(b => b.C + b.W) * pitch - Gap;
         if (addSpot is { } sp)
-        {
             rows = Math.Max(rows, sp.R + 1);
-            usedW = Math.Max(usedW, (sp.C + 1) * pitch - Gap);
-        }
+        var gridW = cols * pitch - Gap;
         var canvasH = Math.Max(unit + 16, rows * pitch - Gap);
-        var offsetX = Math.Max(0, (contentW - usedW) / 2);
+        var offsetX = Math.Max(0, (contentW - gridW) / 2);
         canvas.Width = contentW;
         canvas.Height = canvasH;
 

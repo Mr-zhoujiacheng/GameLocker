@@ -339,6 +339,9 @@ public class AppSettings
     /// <summary>在抽屉中增加「全部应用」系统卡片：类似 Windows 开始菜单全部应用，展开后支持按分类浏览并启动本机已安装应用</summary>
     public bool DrawerShowAllApps { get; set; }
 
+    /// <summary>在抽屉中增加「运行中」任务切换卡：列出当前可见应用窗口，支持一键切前台、温和关闭或强制结束进程</summary>
+    public bool DrawerShowRunningApps { get; set; }
+
     /// <summary>顶栏显示时钟</summary>
     public bool ShowClock { get; set; } = true;
 

@@ -128,6 +128,7 @@
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
 
                             <!-- 抽屉总开关 -->
@@ -212,6 +213,35 @@
                                         <TextBlock Text="全部应用卡片" FontSize="14.5" FontWeight="SemiBold"
                                                    Foreground="{StaticResource LauncherPageInk}"/>
                                         <TextBlock Text="在抽屉中增加「全部应用」卡片，展开后按分类浏览并启动本机应用" FontSize="11.5"
+                                                   Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Button>
+
+                            <!-- 运行中应用任务切换卡 -->
+                            <Button x:Name="RunningAppsRow" Grid.Row="1" Grid.Column="1"
+                                    Style="{StaticResource ToggleTileStyle}" Click="OnRowClick">
+                                <Grid RowSpacing="8">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
+                                    <Grid>
+                                        <Border x:Name="RunningAppsIconBox" Width="32" Height="32" CornerRadius="9"
+                                                Background="{StaticResource LauncherPageSurface}"
+                                                BorderThickness="1" BorderBrush="{StaticResource LauncherPageBorder}"
+                                                HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <FontIcon x:Name="RunningAppsIcon" Glyph="&#xE737;" FontSize="15"/>
+                                        </Border>
+                                        <ToggleSwitch x:Name="RunningAppsToggle" Style="{StaticResource CleanToggleStyle}"
+                                                      IsHitTestVisible="False" IsTabStop="False"
+                                                      HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                      OnContent="" OffContent="" Toggled="OnRunningAppsChanged"/>
+                                    </Grid>
+                                    <StackPanel Grid.Row="1" Spacing="2" VerticalAlignment="Bottom">
+                                        <TextBlock Text="运行中任务卡" FontSize="14.5" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource LauncherPageInk}"/>
+                                        <TextBlock Text="在抽屉中增加「运行中」卡片，快速切换前台窗口或关闭卡死程序" FontSize="11.5"
                                                    Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </Grid>

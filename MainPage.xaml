@@ -452,12 +452,7 @@
                     <!-- 右下角大号抽屉水印（与扇形手牌呼应） -->
                     <FontIcon x:Name="DrawerSheetWatermark" Glyph="&#xE8F1;" FontSize="124" Opacity="0.065"
                               HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                              Margin="0,0,14,12" IsHitTestVisible="False"/>
-
-                    <!-- 左下角极淡卡序号印记（如 01 / 03，增添收藏卡质感） -->
-                    <TextBlock x:Name="DrawerSheetSerial" Text="" FontSize="10.5" Opacity="0.42"
-                               HorizontalAlignment="Left" VerticalAlignment="Bottom"
-                               Margin="16,0,0,9" IsHitTestVisible="False"/>
+                              Margin="0,0,14,28" IsHitTestVisible="False"/>
 
                     <Grid>
                         <Grid.RowDefinitions>
@@ -465,6 +460,7 @@
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
 
                         <!-- 卡牌标题行（强调色徽章图标 + 主题字体标题 + 计数徽章 + X 关闭按钮） -->
@@ -597,7 +593,7 @@
                         </Grid>
 
                         <!-- 内层磁贴凹槽容器 + 滚动区（与外层卡片拉开明暗层次，让内层磁贴/图标始终清晰分明） -->
-                        <Border x:Name="DrawerContentWell" Grid.Row="3" Margin="12,0,12,28"
+                        <Border x:Name="DrawerContentWell" Grid.Row="3" Margin="12,0,12,8"
                                 CornerRadius="8" BorderThickness="1">
                             <ScrollViewer x:Name="DrawerContentScroll" Padding="7,10,7,10"
                                           VerticalScrollMode="Auto" VerticalScrollBarVisibility="Hidden"
@@ -605,6 +601,22 @@
                                 <Canvas x:Name="DrawerInnerCanvas" HorizontalAlignment="Left" VerticalAlignment="Top"/>
                             </ScrollViewer>
                         </Border>
+
+                        <!-- 卡片底栏：左侧极淡卡序号 + 右侧手柄/点按操作提示条（所有展开卡片统一展示） -->
+                        <Grid Grid.Row="4" Margin="14,0,14,10" ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="DrawerSheetSerial" Grid.Column="0" Text="" FontSize="10.5" Opacity="0.46"
+                                       VerticalAlignment="Center" IsHitTestVisible="False"/>
+                            <ScrollViewer Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                          HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Hidden"
+                                          VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+                                <ctl:GamepadHintBar x:Name="DrawerSheetHintBar" TouchMode="True" CapsuleChips="False"
+                                                    BadgeScale="0.82" VerticalAlignment="Center"/>
+                            </ScrollViewer>
+                        </Grid>
                     </Grid>
                 </Grid>
             </Border>
@@ -715,10 +727,10 @@
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10">
                         <Border Width="30" Height="30" CornerRadius="15" Background="#28FF5B5B"
                                 BorderBrush="#66FF5B5B" BorderThickness="1" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE74D;" FontSize="14" Foreground="{StaticResource LauncherPageDanger}"
+                            <FontIcon x:Name="UninstallDialogIcon" Glyph="&#xE74D;" FontSize="14" Foreground="{StaticResource LauncherPageDanger}"
                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
-                        <TextBlock Text="确认卸载应用" FontSize="18" FontWeight="SemiBold"
+                        <TextBlock x:Name="UninstallDialogTitle" Text="确认卸载应用" FontSize="18" FontWeight="SemiBold"
                                    Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
                     </StackPanel>
 

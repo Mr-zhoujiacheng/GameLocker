@@ -30,7 +30,7 @@ public sealed partial class MainPage
                     home.Add(new("B", _drawerEditing ? "完成" : "关闭"));
                     return (edit, home);
                 }
-                if (IsAllAppsCardIndex(_drawerIndex))
+                if (IsVirtualCardIndex(_drawerIndex))
                 {
                     edit.Add(new("A", "展开"));
                     edit.Add(new("B", "关闭"));
@@ -53,6 +53,22 @@ public sealed partial class MainPage
                     home.Add(new("X", "添加"));
                     home.Add(new("B", "关闭"));
                 }
+                return (edit, home);
+            }
+
+            if (IsViewingRunningApps)
+            {
+                if (FocusedDrawerRunningApp() is not null)
+                {
+                    edit.Add(new("A", "切前台"));
+                    edit.Add(new("X", "关闭"));
+                    edit.Add(new("Y", "结束进程"));
+                    home.Add(new("A", "切前台"));
+                    home.Add(new("X", "关闭"));
+                    home.Add(new("Y", "结束进程"));
+                }
+                edit.Add(new("B", "返回"));
+                home.Add(new("B", "返回"));
                 return (edit, home);
             }
 

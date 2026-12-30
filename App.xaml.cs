@@ -455,6 +455,7 @@ public partial class App : Application
             var demo = string.Equals(arg, "demo", StringComparison.OrdinalIgnoreCase);
             var specialMode = string.Equals(arg, "allapps", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(arg, "allapps-cat", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(arg, "running", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(arg, "fan", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(arg, "uninstall", StringComparison.OrdinalIgnoreCase)
                 ? arg

@@ -62,10 +62,18 @@ public sealed partial class MainPage
     private int _drawerAnimVersion;
     /// <summary>抽屉改名遮罩是否打开</summary>
     private bool _renaming;
-    /// <summary>「全部应用」卸载确认弹窗是否打开</summary>
+    /// <summary>「全部应用」卸载确认弹窗（或「运行中」强制结束弹窗）是否打开</summary>
     private bool _uninstallConfirmOpen;
     /// <summary>待卸载确认的应用条目</summary>
     private DrawerAllAppEntry? _pendingUninstallApp;
+    /// <summary>待强制结束确认的运行中应用条目</summary>
+    private DrawerRunningAppEntry? _pendingKillApp;
+    /// <summary>「运行中」任务切换卡当前窗口快照</summary>
+    private List<DrawerRunningAppEntry> _drawerRunningApps = [];
+    /// <summary>「运行中」任务切换卡渲染版本号（刷新/关抽屉时丢弃过期的异步图标回填）</summary>
+    private int _drawerRunningRenderVersion;
+    /// <summary>「运行中」任务切换卡定时刷新器（仅在展开该卡时运行）</summary>
+    private DispatcherTimer? _runningAppsTimer;
     /// <summary>已校验过图标有效性的应用目标集合（避免重复解码比对）</summary>
     private readonly HashSet<string> _verifiedAllAppIcons = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>居中大卡上次已挂接的主题装饰框标识（避免重复重建视觉树）</summary>
@@ -83,11 +91,40 @@ public sealed partial class MainPage
     /// <summary>「全部应用」渲染版本号（切换分类/关抽屉时丢弃过期的异步图标回填）</summary>
     private int _drawerAllAppsRenderVersion;
 
+    private enum DrawerCardKind { UserPage, RunningApps, AllApps, AddCard }
+
+    private bool DrawerHasRunningApps => SettingsService.Current.DrawerShowRunningApps;
     private bool DrawerHasAllApps => SettingsService.Current.DrawerShowAllApps;
     private int UserDrawerCount => _drawerOwner?.Drawers?.Count ?? 0;
-    private int TotalDrawerCardCount => UserDrawerCount + (DrawerHasAllApps ? 1 : 0);
-    private bool IsAllAppsCardIndex(int idx) => DrawerHasAllApps && idx == UserDrawerCount;
+    private int RunningAppsCardIndex => DrawerHasRunningApps ? UserDrawerCount : -1;
+    private int AllAppsCardIndex => DrawerHasAllApps ? UserDrawerCount + (DrawerHasRunningApps ? 1 : 0) : -1;
+    private int TotalDrawerCardCount => UserDrawerCount + (DrawerHasRunningApps ? 1 : 0) + (DrawerHasAllApps ? 1 : 0);
+
+    private DrawerCardKind DrawerCardKindAt(int idx)
+    {
+        if (idx < 0) return DrawerCardKind.UserPage;
+        var userCount = UserDrawerCount;
+        if (idx < userCount) return DrawerCardKind.UserPage;
+        var next = userCount;
+        if (DrawerHasRunningApps)
+        {
+            if (idx == next) return DrawerCardKind.RunningApps;
+            next++;
+        }
+        if (DrawerHasAllApps)
+        {
+            if (idx == next) return DrawerCardKind.AllApps;
+            next++;
+        }
+        return DrawerCardKind.AddCard;
+    }
+
+    private bool IsRunningAppsCardIndex(int idx) => DrawerCardKindAt(idx) == DrawerCardKind.RunningApps;
+    private bool IsAllAppsCardIndex(int idx) => DrawerCardKindAt(idx) == DrawerCardKind.AllApps;
+    private bool IsVirtualCardIndex(int idx) => DrawerCardKindAt(idx) is DrawerCardKind.RunningApps or DrawerCardKind.AllApps;
+    private bool IsViewingRunningApps => _inDrawer && _drawerExpanded && IsRunningAppsCardIndex(_drawerIndex);
     private bool IsViewingAllApps => _inDrawer && _drawerExpanded && IsAllAppsCardIndex(_drawerIndex);
+    private bool IsViewingVirtualCard => IsViewingRunningApps || IsViewingAllApps;
 
     private readonly record struct DrawerCardVisual(
         TileTheme Theme,
@@ -349,11 +386,11 @@ public sealed partial class MainPage
             }
         };
 
-        // 展开大卡标题行：双击标题改名（系统「全部应用」卡不支持改名）；轻点 X 关闭回到手牌
+        // 展开大卡标题行：双击标题改名（系统内置「运行中 / 全部应用」卡不支持改名）；轻点 X 关闭回到手牌
         DrawerSheetTitleArea.DoubleTapped += (_, e) =>
         {
             e.Handled = true;
-            if (!IsViewingAllApps) BeginRenameDrawerTab();
+            if (!IsViewingVirtualCard) BeginRenameDrawerTab();
         };
         AttachDrawerPillHover(DrawerBackToFanBtn);
         DrawerBackToFanBtn.Tapped += (_, e) => { e.Handled = true; BackToDrawerFan(fromGamepad: false); };
@@ -389,6 +426,26 @@ public sealed partial class MainPage
         DrawerBtnMoveRight.Tapped += (_, e) => { e.Handled = true; ShiftDrawerTab(1); };
         AttachDrawerPillHover(DrawerBtnDeleteTab);
         DrawerBtnDeleteTab.Tapped += (_, e) => { e.Handled = true; DeleteCurrentDrawerTab(); };
+
+        // 卡片底部操作提示条：既给手柄用户清晰指示键位，也支持鼠标/触屏直接点击触发对应操作
+        DrawerSheetHintBar.HintTapped += key =>
+        {
+            if (!_inDrawer || !_drawerExpanded) return;
+            var k = key.ToUpperInvariant();
+            if (k == "LB/RB")
+            {
+                if (IsViewingAllApps) CycleAllAppsCategory(1);
+                else CycleDrawer(1);
+                return;
+            }
+            if (k == "LT/RT")
+            {
+                CycleDrawer(1);
+                return;
+            }
+            var btn = Controls.GamepadHintBar.ToGamepadButtons(k);
+            if (btn != GamepadButtons.None) HandleDrawerGamepad(btn);
+        };
     }
 
     private static void AttachDrawerPillHover(Border pill)
@@ -423,7 +480,7 @@ public sealed partial class MainPage
         var cardMaxH = h > 0 ? Math.Max(cardMinH, Math.Round(h * 0.86)) : 700;
         DrawerSheet.MinHeight = cardMinH;
         DrawerSheet.MaxHeight = cardMaxH;
-        DrawerContentScroll.MaxHeight = Math.Max(220, cardMaxH - (IsViewingAllApps ? 148 : 110));
+        DrawerContentScroll.MaxHeight = Math.Max(200, cardMaxH - (IsViewingAllApps ? 168 : 130));
 
         var fourColMinW = Math.Ceiling(4 * Unit + 3 * Gap + 52);
         var cardW = Math.Clamp(Math.Max(fourColMinW, Math.Round(cardMinH * 0.80)), Math.Max(432, fourColMinW), 500);
@@ -446,7 +503,8 @@ public sealed partial class MainPage
         {
             if (_drawerExpanded)
             {
-                if (IsAllAppsCardIndex(_drawerIndex)) LayoutAllAppsContent();
+                if (IsRunningAppsCardIndex(_drawerIndex)) LayoutRunningAppsContent(refreshSnapshot: false);
+                else if (IsAllAppsCardIndex(_drawerIndex)) LayoutAllAppsContent();
                 else LayoutDrawerContent(_drawerOwner);
                 UpdateDrawerSelection();
             }
@@ -580,8 +638,91 @@ public sealed partial class MainPage
             ? Color.FromArgb(0x1E, v.Ink.R, v.Ink.G, v.Ink.B)
             : Color.FromArgb(0x78, 0x05, 0x07, 0x0C));
         DrawerContentWell.BorderBrush = new SolidColorBrush(Color.FromArgb(v.IsLight ? (byte)0x34 : (byte)0x2E, v.Edge.R, v.Edge.G, v.Edge.B));
+
+        // 卡片底部操作提示条同步卡面主题配色（含自定义抽屉深浅色自适应）
+        var hintKeycap = v.IsLight
+            ? Color.FromArgb(0xFF, 0xE6, 0xEA, 0xF0)
+            : Color.FromArgb(0xFF, 0x1E, 0x25, 0x30);
+        var flatKeycaps = v.Theme is TileTheme.MechaWorkshop or TileTheme.Cyberpunk or TileTheme.BlackGold
+            or TileTheme.PixelArcade or TileTheme.PopComic or TileTheme.RetroCrt
+            or TileTheme.CrimsonObsidian or TileTheme.AuroraEmerald
+            || LauncherAppearance.UsesSharedPanelMaterial(v.Theme);
+        DrawerSheetHintBar.SetHomeStyle(ink, hintKeycap, flatKeycaps, v.Theme);
+        UpdateDrawerSheetHints();
+
         if (IsViewingAllApps && DrawerAllAppsService.Cached is { } cachedApps)
             BuildAllAppsCategoryBar(cachedApps);
+    }
+
+    /// <summary>刷新展开大卡底部的实时操作提示条（运行中 / 全部应用 / 普通抽屉卡按焦点与模式动态更新）。</summary>
+    private void UpdateDrawerSheetHints()
+    {
+        if (!_inDrawer || !_drawerExpanded) return;
+
+        var parts = new List<string>(5);
+        if (IsViewingRunningApps)
+        {
+            if (FocusedDrawerRunningApp() is not null)
+            {
+                parts.Add("A:切前台");
+                parts.Add("X:关闭");
+                parts.Add("Y:结束进程");
+            }
+            parts.Add("R3:刷新");
+            parts.Add("B:返回");
+        }
+        else if (IsViewingAllApps)
+        {
+            if (FocusedDrawerAllApp() is not null)
+            {
+                parts.Add("A:打开");
+                parts.Add("X:加主页");
+                parts.Add("Y:卸载");
+            }
+            if (_drawerAllAppsCategories.Count > 1)
+                parts.Add("LB/RB:分类");
+            parts.Add("B:返回");
+        }
+        else if (_moving && _marked.Count > 0)
+        {
+            parts.Add("A:移入");
+            parts.Add("B:返回");
+        }
+        else if (_drawerEditing)
+        {
+            if (FocusedDrawerIsAddTile())
+                parts.Add("A:添加");
+            else if (FocusedDrawerItem() is not null)
+            {
+                parts.Add("A:移出");
+                parts.Add("Y:删除");
+            }
+            else
+            {
+                parts.Add("X:新建");
+            }
+            parts.Add("B:完成");
+        }
+        else
+        {
+            if (FocusedDrawerItem() is { } inner)
+            {
+                var shortA = inner.Kind switch
+                {
+                    LaunchKind.Url or LaunchKind.Folder => "打开",
+                    LaunchKind.Widget => ShortDrawerWidgetAction(inner),
+                    _ => "启动"
+                };
+                if (shortA.Length > 0) parts.Add($"A:{shortA}");
+            }
+            parts.Add("X:添加");
+            parts.Add("L3:管理");
+            parts.Add("B:返回");
+        }
+
+        var spec = string.Join("|", parts);
+        if (!string.Equals(DrawerSheetHintBar.Hints, spec, StringComparison.Ordinal))
+            DrawerSheetHintBar.Hints = spec;
     }
 
     /// <summary>抽屉设置（开关/隐藏拉手/全部应用卡片/颜色）变更后即时生效</summary>
@@ -596,6 +737,8 @@ public sealed partial class MainPage
 
         if (s.DrawerEnabled && s.DrawerShowAllApps && DrawerAllAppsService.Cached is null)
             EnsureAllAppsLoadedAsync();
+        if (s.DrawerEnabled && s.DrawerShowRunningApps)
+            _drawerRunningApps = DrawerRunningAppsService.Snapshot();
 
         RenderDrawerPanel();
         ApplyDrawerTheme();
@@ -612,6 +755,7 @@ public sealed partial class MainPage
         var owner = SettingsService.Current.DrawerEnabled ? DrawerService.FindDrawer(_items.ToList()) : null;
         if (owner?.Drawers is not { Count: > 0 })
         {
+            StopRunningAppsTimer();
             _drawerOwner = null;
             _drawerInnerTiles.Clear();
             _drawerAddTile = null;
@@ -633,7 +777,7 @@ public sealed partial class MainPage
         var cardCount = TotalDrawerCardCount;
         var maxIdx = _drawerExpanded ? cardCount - 1 : cardCount;
         _drawerIndex = Math.Clamp(_drawerIndex, 0, Math.Max(0, maxIdx));
-        if (_drawerExpanded && IsAllAppsCardIndex(_drawerIndex)) _drawerEditing = false;
+        if (_drawerExpanded && IsVirtualCardIndex(_drawerIndex)) _drawerEditing = false;
 
         DrawerHandle.Visibility = DrawerHandleVisible && !_inDrawer ? Visibility.Visible : Visibility.Collapsed;
         UpdateDrawerPeekVisual();
@@ -641,6 +785,7 @@ public sealed partial class MainPage
 
         if (!_inDrawer)
         {
+            StopRunningAppsTimer();
             DrawerOverlay.Visibility = Visibility.Collapsed;
             return;
         }
@@ -654,12 +799,23 @@ public sealed partial class MainPage
             DrawerFanStage.Visibility = Visibility.Collapsed;
             DrawerSheet.Visibility = Visibility.Visible;
             ApplyDrawerSheetSurface();
-            UpdateDrawerSheetHeader(owner);
-            if (IsAllAppsCardIndex(_drawerIndex)) LayoutAllAppsContent();
-            else LayoutDrawerContent(owner);
+            if (IsRunningAppsCardIndex(_drawerIndex))
+            {
+                LayoutRunningAppsContent(refreshSnapshot: true);
+                UpdateDrawerSheetHeader(owner);
+                StartRunningAppsTimer();
+            }
+            else
+            {
+                StopRunningAppsTimer();
+                UpdateDrawerSheetHeader(owner);
+                if (IsAllAppsCardIndex(_drawerIndex)) LayoutAllAppsContent();
+                else LayoutDrawerContent(owner);
+            }
         }
         else
         {
+            StopRunningAppsTimer();
             DrawerSheet.Visibility = Visibility.Collapsed;
             DrawerFanStage.Visibility = Visibility.Visible;
             var entrance = _fanEntrancePending;
@@ -680,7 +836,17 @@ public sealed partial class MainPage
     {
         var drawers = owner.Drawers ?? [];
         if (drawers.Count == 0) return;
-        var totalCards = drawers.Count + (DrawerHasAllApps ? 1 : 0);
+        var totalCards = TotalDrawerCardCount;
+        if (IsRunningAppsCardIndex(_drawerIndex))
+        {
+            DrawerSheetIcon.Glyph = "\uE737";
+            DrawerSheetWatermark.Glyph = "\uE737";
+            DrawerSheetTitle.Text = "运行中";
+            var count = _drawerRunningApps.Count;
+            DrawerSheetCount.Text = count == 0 ? "空闲" : $"{count} 个窗口";
+            DrawerSheetSerial.Text = $"{_drawerIndex + 1:D2} / {totalCards:D2}";
+            return;
+        }
         if (IsAllAppsCardIndex(_drawerIndex))
         {
             DrawerSheetIcon.Glyph = "\uE71D";
@@ -753,6 +919,8 @@ public sealed partial class MainPage
 
         if (DrawerHasAllApps && DrawerAllAppsService.Cached is null)
             EnsureAllAppsLoadedAsync();
+        if (DrawerHasRunningApps)
+            _drawerRunningApps = DrawerRunningAppsService.Snapshot();
 
         HideHomeGamepadHelp();
         ApplyDrawerTheme(relayoutFan: false);
@@ -766,7 +934,9 @@ public sealed partial class MainPage
     public void CloseDrawer(bool animate = true)
     {
         if (!_inDrawer) return;
+        StopRunningAppsTimer();
         ++_drawerAllAppsRenderVersion;
+        ++_drawerRunningRenderVersion;
         _inDrawer = false;
         _drawerExpanded = false;
         _drawerEditing = false;
@@ -880,15 +1050,17 @@ public sealed partial class MainPage
         // 主页编辑模式带入已标记磁贴时，点选普通卡牌直接移入该卡
         if (_moving && _marked.Count > 0)
         {
-            if (IsAllAppsCardIndex(_drawerIndex))
+            if (IsVirtualCardIndex(_drawerIndex))
             {
-                ShowToast("「全部应用」为系统应用列表，请移入普通抽屉卡牌", ToastKind.Warning);
+                ShowToast(IsRunningAppsCardIndex(_drawerIndex)
+                    ? "「运行中」为实时任务切换卡，请移入普通抽屉卡牌"
+                    : "「全部应用」为系统应用列表，请移入普通抽屉卡牌", ToastKind.Warning);
                 return;
             }
             MoveMarkedIntoDrawer(_drawerIndex);
             return;
         }
-        if (IsAllAppsCardIndex(_drawerIndex)) _drawerEditing = false;
+        if (IsVirtualCardIndex(_drawerIndex)) _drawerEditing = false;
 
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
 
@@ -961,6 +1133,8 @@ public sealed partial class MainPage
     private void BackToDrawerFan(bool fromGamepad = true)
     {
         if (!_inDrawer || !_drawerExpanded) return;
+        StopRunningAppsTimer();
+        if (DrawerHasRunningApps) _drawerRunningApps = DrawerRunningAppsService.Snapshot();
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Back);
 
         var version = ++_drawerAnimVersion;
@@ -1053,8 +1227,9 @@ public sealed partial class MainPage
                 : Math.Max(280, rootW - 16));
 
         var userCount = drawers.Count;
+        var hasRunning = DrawerHasRunningApps;
         var hasAllApps = DrawerHasAllApps;
-        var cardCount = userCount + (hasAllApps ? 1 : 0);
+        var cardCount = userCount + (hasRunning ? 1 : 0) + (hasAllApps ? 1 : 0);
         var slots = cardCount + 1; // 呼出态末尾带一张“+ 添加卡牌”，无需在牌堆上方堆额外控件
         var scale = FanCardStyle.ScaleForViewport(avail, rootH, slots);
         _drawerFanScale = scale;
@@ -1089,9 +1264,27 @@ public sealed partial class MainPage
             _drawerCards.Add(card);
         }
 
+        var nextSlot = userCount;
+        if (hasRunning)
+        {
+            var runIdx = nextSlot++;
+            var runCard = BuildRunningAppsFanCard(runIdx, cardW, _drawerCardHeight);
+            Canvas.SetLeft(runCard, track.Left(runIdx));
+            Canvas.SetTop(runCard, _drawerFanRestTop + track.Drop(runIdx, _drawerFanEdgeDrop));
+            runCard.RenderTransformOrigin = new Point(0.5, 1);
+            var runGroup = new TransformGroup();
+            runGroup.Children.Add(new ScaleTransform());
+            runGroup.Children.Add(new RotateTransform());
+            runGroup.Children.Add(new TranslateTransform());
+            runCard.RenderTransform = runGroup;
+            AttachDrawerCardInput(runCard, runIdx, canvas);
+            canvas.Children.Add(runCard);
+            _drawerCards.Add(runCard);
+        }
+
         if (hasAllApps)
         {
-            var allAppsIdx = userCount;
+            var allAppsIdx = nextSlot++;
             var allAppsCard = BuildAllAppsFanCard(allAppsIdx, cardW, _drawerCardHeight);
             Canvas.SetLeft(allAppsCard, track.Left(allAppsIdx));
             Canvas.SetTop(allAppsCard, _drawerFanRestTop + track.Drop(allAppsIdx, _drawerFanEdgeDrop));
@@ -1692,6 +1885,224 @@ public sealed partial class MainPage
         card.DoubleTapped += (_, e) => e.Handled = true;
     }
 
+    /// <summary>构建扇形手牌里的「运行中」实时任务切换卡：展示当前可切换窗口数与前排应用名称。</summary>
+    private Border BuildRunningAppsFanCard(int idx, double w, double h)
+    {
+        var v = ResolveDrawerCardVisual();
+        var ink = new SolidColorBrush(v.Ink);
+        var accentBrush = new SolidColorBrush(v.Accent);
+
+        var card = new Border
+        {
+            Width = w,
+            Height = h,
+            CornerRadius = new CornerRadius(v.Radius),
+            Background = BuildCardGradient(v),
+            BorderThickness = new Thickness(v.Theme == TileTheme.PopComic ? 2 : 1.5),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(v.IsLight ? (byte)0xB0 : (byte)0x72, v.Edge.R, v.Edge.G, v.Edge.B)),
+            Tag = idx
+        };
+
+        var compact = w < 140;
+        var ultraCompact = w < 112;
+        var body = new Grid
+        {
+            Padding = ultraCompact ? new Thickness(7, 8, 7, 7) : compact ? new Thickness(9, 10, 9, 9) : new Thickness(13, 12, 13, 11),
+            IsHitTestVisible = false
+        };
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        var title = new Grid();
+        title.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        title.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        title.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var iconBadge = new Border
+        {
+            Width = ultraCompact ? 16 : compact ? 18 : 22,
+            Height = ultraCompact ? 16 : compact ? 18 : 22,
+            CornerRadius = new CornerRadius(v.BadgeRadius),
+            Background = new SolidColorBrush(v.IsLight
+                ? Color.FromArgb(0x16, v.Accent.R, v.Accent.G, v.Accent.B)
+                : Color.FromArgb(0x38, 0x05, 0x08, 0x0C)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x88, v.Accent.R, v.Accent.G, v.Accent.B)),
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, ultraCompact ? 4 : compact ? 5 : 7, 0),
+            Child = new FontIcon
+            {
+                Glyph = "\uE737",
+                FontSize = ultraCompact ? 9 : compact ? 10 : 11.5,
+                Foreground = accentBrush,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+        title.Children.Add(iconBadge);
+
+        var name = new TextBlock
+        {
+            Text = "运行中",
+            FontSize = ultraCompact ? 11 : compact ? 12.5 : 14.5,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            FontFamily = v.HeadingFont,
+            Foreground = ink,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(name, 1);
+        title.Children.Add(name);
+
+        var running = _drawerRunningApps;
+        if (!compact)
+        {
+            var badgeStack = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 4,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            if (running.Count > 0)
+            {
+                badgeStack.Children.Add(new Border
+                {
+                    Width = 6,
+                    Height = 6,
+                    CornerRadius = new CornerRadius(3),
+                    Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x2E, 0xD5, 0x73)),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+            badgeStack.Children.Add(new TextBlock
+            {
+                Text = running.Count == 0 ? "空闲" : $"{running.Count}",
+                FontSize = 10,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                FontFamily = v.BodyFont,
+                Foreground = v.IsLight ? accentBrush : ink,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            var countBadge = new Border
+            {
+                CornerRadius = new CornerRadius(v.BadgeRadius),
+                Padding = new Thickness(5, 1, 5, 1),
+                Background = new SolidColorBrush(Color.FromArgb(v.IsLight ? (byte)0x16 : (byte)0x20, v.Accent.R, v.Accent.G, v.Accent.B)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, v.Accent.R, v.Accent.G, v.Accent.B)),
+                BorderThickness = new Thickness(1),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0),
+                Child = badgeStack
+            };
+            Grid.SetColumn(countBadge, 2);
+            title.Children.Add(countBadge);
+        }
+        body.Children.Add(title);
+
+        var divider = new Border
+        {
+            Height = 1,
+            Margin = ultraCompact ? new Thickness(0, 5, 0, 5) : new Thickness(0, 7, 0, 7),
+            Background = BuildHorizontalFade(v.Edge, v.IsLight ? (byte)0x50 : (byte)0x48)
+        };
+        Grid.SetRow(divider, 1);
+        body.Children.Add(divider);
+
+        var preview = new StackPanel { Spacing = ultraCompact ? 1.5 : 2.5 };
+        var maxPreview = ultraCompact ? 2 : compact ? 3 : 4;
+        if (running.Count > 0)
+        {
+            for (var i = 0; i < Math.Min(maxPreview, running.Count); i++)
+            {
+                var app = running[i];
+                var suffix = app.IsHung ? " · 无响应" : app.IsMinimized ? " · 最小化" : "";
+                preview.Children.Add(new TextBlock
+                {
+                    Text = $"· {app.AppName}{suffix}",
+                    FontSize = ultraCompact ? 9.5 : compact ? 10 : 11.5,
+                    FontFamily = v.BodyFont,
+                    Opacity = Math.Max(0.30, 0.88 - i * 0.17),
+                    Foreground = app.IsHung
+                        ? new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0x6B, 0x6B))
+                        : ink,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+            }
+            if (running.Count > maxPreview)
+            {
+                preview.Children.Add(new TextBlock
+                {
+                    Text = $"共 {running.Count} 个窗口…",
+                    FontSize = ultraCompact ? 9 : 10.5,
+                    FontFamily = v.BodyFont,
+                    Opacity = 0.44,
+                    Foreground = ink
+                });
+            }
+        }
+        else
+        {
+            preview.Children.Add(new TextBlock
+            {
+                Text = ultraCompact ? "无运行窗口" : "当前无运行中应用",
+                FontSize = ultraCompact ? 9 : compact ? 9.5 : 11,
+                FontFamily = v.BodyFont,
+                Opacity = 0.68,
+                Foreground = ink
+            });
+            preview.Children.Add(new TextBlock
+            {
+                Text = "· 切前台 · 关闭 · 结束进程",
+                FontSize = ultraCompact ? 9 : compact ? 9.5 : 10.5,
+                FontFamily = v.BodyFont,
+                Opacity = 0.44,
+                Foreground = ink,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+        }
+        Grid.SetRow(preview, 2);
+        body.Children.Add(preview);
+
+        var sheen = new Border
+        {
+            Height = 2,
+            VerticalAlignment = VerticalAlignment.Top,
+            CornerRadius = new CornerRadius(v.Radius, v.Radius, 0, 0),
+            Background = BuildHorizontalFade(v.Accent, v.IsLight ? (byte)0x70 : (byte)0x84),
+            IsHitTestVisible = false
+        };
+        var innerFrame = new Border
+        {
+            Margin = new Thickness(4),
+            CornerRadius = new CornerRadius(Math.Max(0, v.Radius - 3)),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(v.IsLight ? (byte)0x20 : (byte)0x1C, v.Edge.R, v.Edge.G, v.Edge.B)),
+            IsHitTestVisible = false
+        };
+        var themeChrome = GameThemeVisuals.CreateDrawerChrome(v.Theme, v.Radius);
+        var watermark = new FontIcon
+        {
+            Glyph = "\uE737",
+            FontSize = Math.Max(26, Math.Round(46 * _drawerFanScale)),
+            Opacity = v.IsLight ? 0.08 : 0.07,
+            Foreground = v.IsLight ? accentBrush : ink,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, Math.Round(34 * _drawerFanScale), 8, 0),
+            IsHitTestVisible = false
+        };
+
+        var rootGrid = new Grid();
+        rootGrid.Children.Add(sheen);
+        rootGrid.Children.Add(innerFrame);
+        rootGrid.Children.Add(themeChrome);
+        rootGrid.Children.Add(body);
+        rootGrid.Children.Add(watermark);
+        card.Child = rootGrid;
+        return card;
+    }
+
     /// <summary>构建扇形手牌里的「全部应用」系统卡片：与普通手牌共用主题材质，自带分类预览。</summary>
     private Border BuildAllAppsFanCard(int idx, double w, double h)
     {
@@ -1908,7 +2319,7 @@ public sealed partial class MainPage
 
     private void ToggleDrawerEditing(bool fromBack = false)
     {
-        if (!_inDrawer || IsViewingAllApps) return;
+        if (!_inDrawer || IsViewingVirtualCard) return;
         _drawerEditing = !_drawerEditing;
         RenderDrawerPanel();
         if (_drawerExpanded)
@@ -1924,8 +2335,9 @@ public sealed partial class MainPage
     private void UpdateDrawerManageVisuals()
     {
         var viewingAllApps = IsViewingAllApps;
+        var viewingVirtual = IsViewingVirtualCard;
         DrawerAllAppsCategoryPanel.Visibility = viewingAllApps ? Visibility.Visible : Visibility.Collapsed;
-        DrawerManageScroll.Visibility = _drawerExpanded && _drawerEditing && !viewingAllApps ? Visibility.Visible : Visibility.Collapsed;
+        DrawerManageScroll.Visibility = _drawerExpanded && _drawerEditing && !viewingVirtual ? Visibility.Visible : Visibility.Collapsed;
 
         var count = _drawerOwner?.Drawers?.Count ?? 0;
         var canReorder = count > 1;
@@ -1935,6 +2347,527 @@ public sealed partial class MainPage
         DrawerBtnMoveRight.Opacity = _drawerIndex < count - 1 ? 1.0 : 0.38;
         DrawerBtnDeleteTab.Opacity = count > 1 ? 1.0 : 0.45;
     }
+
+    // ---- 「运行中」任务切换卡：实时窗口列表、切前台、关闭与强制结束 ----
+
+    private void StartRunningAppsTimer()
+    {
+        if (_runningAppsTimer is null)
+        {
+            _runningAppsTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2500) };
+            _runningAppsTimer.Tick += (_, _) =>
+            {
+                if (!IsViewingRunningApps) { StopRunningAppsTimer(); return; }
+                if (_uninstallConfirmOpen) return;
+                RefreshRunningApps(preserveFocus: true, silent: true);
+            };
+        }
+        if (!_runningAppsTimer.IsEnabled) _runningAppsTimer.Start();
+    }
+
+    private void StopRunningAppsTimer()
+    {
+        if (_runningAppsTimer is { IsEnabled: true }) _runningAppsTimer.Stop();
+    }
+
+    private static bool RunningAppsSnapshotChanged(
+        IReadOnlyList<DrawerRunningAppEntry> oldList,
+        IReadOnlyList<DrawerRunningAppEntry> newList)
+    {
+        if (oldList.Count != newList.Count) return true;
+        for (var i = 0; i < oldList.Count; i++)
+        {
+            var a = oldList[i];
+            var b = newList[i];
+            if (a.Handle != b.Handle || a.IsMinimized != b.IsMinimized || a.IsHung != b.IsHung
+                || !string.Equals(a.WindowTitle, b.WindowTitle, StringComparison.Ordinal))
+                return true;
+        }
+        return false;
+    }
+
+    private void RefreshRunningApps(bool preserveFocus = true, bool silent = false)
+    {
+        var focusedHandle = preserveFocus ? FocusedDrawerRunningApp()?.Handle ?? IntPtr.Zero : IntPtr.Zero;
+        var prevPos = _drawerFocusPos;
+        var next = DrawerRunningAppsService.Snapshot();
+        if (silent && !RunningAppsSnapshotChanged(_drawerRunningApps, next))
+            return;
+
+        _drawerRunningApps = next;
+        if (!IsViewingRunningApps) return;
+
+        LayoutRunningAppsContent(refreshSnapshot: false);
+        if (_drawerOwner is not null) UpdateDrawerSheetHeader(_drawerOwner);
+
+        if (_drawerInnerTiles.Count == 0)
+            _drawerFocusPos = -1;
+        else if (focusedHandle != IntPtr.Zero)
+        {
+            var matched = _drawerRunningApps.FindIndex(e => e.Handle == focusedHandle);
+            _drawerFocusPos = matched >= 0
+                ? matched
+                : Math.Clamp(prevPos, 0, _drawerInnerTiles.Count - 1);
+        }
+        else
+            _drawerFocusPos = Math.Clamp(prevPos < 0 ? 0 : prevPos, 0, _drawerInnerTiles.Count - 1);
+
+        UpdateDrawerSelection(animateHalo: false);
+    }
+
+    private void LayoutRunningAppsContent(bool refreshSnapshot = true)
+    {
+        var version = ++_drawerRunningRenderVersion;
+        if (refreshSnapshot)
+            _drawerRunningApps = DrawerRunningAppsService.Snapshot();
+
+        var canvas = DrawerInnerCanvas;
+        _drawerInnerCanvas = canvas;
+        canvas.Children.Clear();
+        _drawerInnerTiles.Clear();
+        _drawerAddTile = null;
+
+        var rootW = ((FrameworkElement)Content).ActualWidth;
+        var panelW = !double.IsNaN(DrawerSheet.Width) && DrawerSheet.Width > 0
+            ? DrawerSheet.Width
+            : DrawerSheet.ActualWidth > 0 ? DrawerSheet.ActualWidth : Math.Max(280, rootW - 44);
+        var contentW = Math.Max(Unit, panelW - 46);
+        var v = ResolveDrawerCardVisual();
+
+        if (_drawerRunningApps.Count == 0)
+        {
+            var emptyH = Math.Max(Unit + 32, DrawerSheet.MinHeight > 160 ? DrawerSheet.MinHeight - 168 : 220);
+            canvas.Width = contentW;
+            canvas.Height = emptyH;
+
+            var emptyStack = new StackPanel
+            {
+                Width = contentW,
+                Spacing = 8,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            emptyStack.Children.Add(new FontIcon
+            {
+                Glyph = "\uE737",
+                FontSize = 30,
+                Foreground = new SolidColorBrush(v.Ink),
+                Opacity = 0.35,
+                HorizontalAlignment = HorizontalAlignment.Center
+            });
+            emptyStack.Children.Add(new TextBlock
+            {
+                Text = "当前没有运行中的应用窗口",
+                FontSize = 13.5,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                FontFamily = v.BodyFont,
+                Foreground = new SolidColorBrush(v.Ink),
+                Opacity = 0.78,
+                HorizontalAlignment = HorizontalAlignment.Center
+            });
+            emptyStack.Children.Add(new TextBlock
+            {
+                Text = "打开其他应用后，可在此一键切换、关闭或结束进程",
+                FontSize = 11.5,
+                FontFamily = v.BodyFont,
+                Foreground = new SolidColorBrush(v.Ink),
+                Opacity = 0.48,
+                HorizontalAlignment = HorizontalAlignment.Center
+            });
+            Canvas.SetLeft(emptyStack, 0);
+            Canvas.SetTop(emptyStack, Math.Max(12, emptyH / 2 - 44));
+            canvas.Children.Add(emptyStack);
+            return;
+        }
+
+        const double rowH = 62;
+        const double rowGap = 8;
+        var rowRadius = Math.Max(0, v.Radius - 2);
+        var idleBorder = TileStyle.DrawerIdleBorderColor(v.IsLight);
+        var rowBg = v.IsLight
+            ? Color.FromArgb(0xEC, 0xFF, 0xFF, 0xFF)
+            : Color.FromArgb(0xCC, 0x1A, 0x1F, 0x2A);
+        var rowHoverBg = v.IsLight
+            ? Color.FromArgb(0xFF, 0xF5, 0xF7, 0xFB)
+            : Color.FromArgb(0xE0, 0x23, 0x2A, 0x38);
+        var iconWellBg = v.IsLight
+            ? Color.FromArgb(0x14, v.Ink.R, v.Ink.G, v.Ink.B)
+            : Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF);
+        var inkBrush = new SolidColorBrush(v.Ink);
+        var pendingIcons = new List<(DrawerRunningAppEntry Entry, Image Img, FontIcon Glyph)>();
+
+        var curY = 0.0;
+        for (var i = 0; i < _drawerRunningApps.Count; i++)
+        {
+            var entry = _drawerRunningApps[i];
+            var k = i;
+            var appAccent = entry.IsHung
+                ? Color.FromArgb(0xFF, 0xFF, 0x5B, 0x5B)
+                : entry.IsMinimized
+                    ? Color.FromArgb(0x99, v.Ink.R, v.Ink.G, v.Ink.B)
+                    : TileStyle.Accents[Math.Abs(StringComparer.OrdinalIgnoreCase.GetHashCode(entry.AppName)) % TileStyle.Accents.Length];
+
+            var rowGrid = new Grid
+            {
+                Padding = new Thickness(10, 8, 10, 8),
+                ColumnSpacing = 10
+            };
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // 左侧色条
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // 图标
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // 标题与副标题
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // 快速关闭 X
+
+            var accentBar = new Border
+            {
+                Width = 3,
+                Height = 32,
+                CornerRadius = new CornerRadius(1.5),
+                Background = new SolidColorBrush(appAccent),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(accentBar, 0);
+            rowGrid.Children.Add(accentBar);
+
+            var iconGlyph = new FontIcon
+            {
+                Glyph = "\uE737",
+                FontSize = 18,
+                Foreground = new SolidColorBrush(appAccent),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var iconImg = new Image
+            {
+                Width = 26,
+                Height = 26,
+                Stretch = Stretch.Uniform,
+                Visibility = Visibility.Collapsed
+            };
+            if (!string.IsNullOrEmpty(entry.IconPath) && Models.LaunchItem.CachedImage(entry.IconPath, 96) is { } cachedSrc)
+            {
+                iconImg.Source = cachedSrc;
+                iconImg.Visibility = Visibility.Visible;
+                iconGlyph.Visibility = Visibility.Collapsed;
+            }
+            else if (!string.IsNullOrEmpty(entry.IconTarget))
+            {
+                pendingIcons.Add((entry, iconImg, iconGlyph));
+            }
+
+            var iconBox = new Border
+            {
+                Width = 38,
+                Height = 38,
+                CornerRadius = new CornerRadius(Math.Max(0, v.BadgeRadius + 2)),
+                Background = new SolidColorBrush(iconWellBg),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new Grid { Children = { iconGlyph, iconImg } }
+            };
+            Grid.SetColumn(iconBox, 1);
+            rowGrid.Children.Add(iconBox);
+
+            // 中间两行信息：第一行应用名 + 状态标签/圆点，第二行窗口标题或进程名
+            var topLine = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            topLine.Children.Add(new TextBlock
+            {
+                Text = entry.AppName,
+                FontSize = 13.5,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                FontFamily = v.BodyFont,
+                Foreground = inkBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = Math.Max(110, contentW - 188),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+
+            if (entry.IsHung)
+            {
+                topLine.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(5, 1, 5, 1),
+                    Background = new SolidColorBrush(Color.FromArgb(0x36, 0xFF, 0x4B, 0x4B)),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(0x78, 0xFF, 0x5B, 0x5B)),
+                    BorderThickness = new Thickness(1),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock
+                    {
+                        Text = "无响应",
+                        FontSize = 9.5,
+                        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                        Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0x7A, 0x7A))
+                    }
+                });
+            }
+            else if (entry.IsMinimized)
+            {
+                topLine.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(5, 1, 5, 1),
+                    Background = new SolidColorBrush(v.IsLight
+                        ? Color.FromArgb(0x14, v.Ink.R, v.Ink.G, v.Ink.B)
+                        : Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF)),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock
+                    {
+                        Text = "最小化",
+                        FontSize = 9.5,
+                        Foreground = inkBrush,
+                        Opacity = 0.68
+                    }
+                });
+            }
+            else
+            {
+                topLine.Children.Add(new Border
+                {
+                    Width = 6,
+                    Height = 6,
+                    CornerRadius = new CornerRadius(3),
+                    Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x2E, 0xD5, 0x73)),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+
+            var subText = string.Equals(entry.WindowTitle, entry.AppName, StringComparison.OrdinalIgnoreCase)
+                ? (string.IsNullOrEmpty(entry.ExeName) ? "运行中窗口" : $"{entry.ExeName}.exe")
+                : entry.WindowTitle;
+
+            var textStack = new StackPanel
+            {
+                Spacing = 2,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            textStack.Children.Add(topLine);
+            textStack.Children.Add(new TextBlock
+            {
+                Text = subText,
+                FontSize = 11,
+                FontFamily = v.BodyFont,
+                Foreground = inkBrush,
+                Opacity = 0.62,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            Grid.SetColumn(textStack, 2);
+            rowGrid.Children.Add(textStack);
+
+            // 右侧快捷关闭按钮（发 WM_CLOSE 温和关闭窗口）
+            var closeIdleBg = v.IsLight
+                ? Color.FromArgb(0x12, v.Ink.R, v.Ink.G, v.Ink.B)
+                : Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF);
+            var closeHoverBg = Color.FromArgb(0xCC, 0xE0, 0x43, 0x43);
+            var closeIcon = new FontIcon
+            {
+                Glyph = "\uE711",
+                FontSize = 11,
+                Foreground = inkBrush,
+                Opacity = 0.78,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var closeBtn = new Border
+            {
+                Width = 28,
+                Height = 28,
+                CornerRadius = new CornerRadius(Math.Max(0, v.BadgeRadius)),
+                Background = new SolidColorBrush(closeIdleBg),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = closeIcon
+            };
+            closeBtn.PointerEntered += (_, e) =>
+            {
+                if (e.Pointer.PointerDeviceType == PointerDeviceType.Mouse)
+                {
+                    closeBtn.Background = new SolidColorBrush(closeHoverBg);
+                    closeIcon.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
+                    closeIcon.Opacity = 1.0;
+                }
+            };
+            closeBtn.PointerExited += (_, e) =>
+            {
+                if (e.Pointer.PointerDeviceType == PointerDeviceType.Mouse)
+                {
+                    closeBtn.Background = new SolidColorBrush(closeIdleBg);
+                    closeIcon.Foreground = inkBrush;
+                    closeIcon.Opacity = 0.78;
+                }
+            };
+            closeBtn.Tapped += (_, e) =>
+            {
+                e.Handled = true;
+                FocusDrawerItem(k);
+                CloseRunningAppWindow(entry);
+            };
+            Grid.SetColumn(closeBtn, 3);
+            rowGrid.Children.Add(closeBtn);
+
+            var rowCard = new Border
+            {
+                Width = contentW,
+                Height = rowH,
+                CornerRadius = new CornerRadius(rowRadius),
+                Background = new SolidColorBrush(rowBg),
+                BorderBrush = new SolidColorBrush(idleBorder),
+                BorderThickness = new Thickness(1),
+                Child = rowGrid,
+                Tag = entry
+            };
+            rowCard.PointerEntered += (_, e) =>
+            {
+                if (e.Pointer.PointerDeviceType == PointerDeviceType.Mouse)
+                    rowCard.Background = new SolidColorBrush(rowHoverBg);
+            };
+            rowCard.PointerExited += (_, e) =>
+            {
+                if (e.Pointer.PointerDeviceType == PointerDeviceType.Mouse)
+                    rowCard.Background = new SolidColorBrush(rowBg);
+            };
+            rowCard.Tapped += (_, e) =>
+            {
+                e.Handled = true;
+                FocusDrawerItem(k);
+                SwitchToRunningApp(entry);
+            };
+            rowCard.RightTapped += (_, e) =>
+            {
+                e.Handled = true;
+                FocusDrawerItem(k);
+                ShowRunningAppContextMenu(rowCard, entry);
+            };
+            TileStyle.DisableInteractiveFocus(rowCard);
+
+            Canvas.SetLeft(rowCard, 0);
+            Canvas.SetTop(rowCard, curY);
+            canvas.Children.Add(rowCard);
+            _drawerInnerTiles.Add(rowCard);
+            curY += rowH + rowGap;
+        }
+
+        canvas.Width = contentW;
+        canvas.Height = Math.Max(rowH + 16, curY + 4);
+
+        if (pendingIcons.Count > 0)
+            LoadRunningAppsIconsAsync(pendingIcons, version);
+    }
+
+    private async void LoadRunningAppsIconsAsync(
+        List<(DrawerRunningAppEntry Entry, Image Img, FontIcon Glyph)> pending,
+        int version)
+    {
+        using var gate = new SemaphoreSlim(4, 4);
+        var tasks = pending.Select(async item =>
+        {
+            if (version != _drawerRunningRenderVersion) return;
+            await gate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (version != _drawerRunningRenderVersion) return;
+                var path = await IconExtractService.GetOrExtractIconPathAsync(item.Entry.IconTarget).ConfigureAwait(false);
+                if (version != _drawerRunningRenderVersion || string.IsNullOrEmpty(path)) return;
+                item.Entry.IconPath = path;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (version != _drawerRunningRenderVersion) return;
+                    if (Models.LaunchItem.CachedImage(path, 96) is { } src)
+                    {
+                        item.Img.Source = src;
+                        item.Img.Visibility = Visibility.Visible;
+                        item.Glyph.Visibility = Visibility.Collapsed;
+                    }
+                });
+            }
+            catch { }
+            finally { gate.Release(); }
+        });
+        await Task.WhenAll(tasks);
+    }
+
+    private void ShowRunningAppContextMenu(FrameworkElement anchor, DrawerRunningAppEntry entry)
+    {
+        var menu = new MenuFlyout();
+        var switchItem = new MenuFlyoutItem { Text = "切换到前台", Icon = new FontIcon { Glyph = "\uE8A7" } };
+        switchItem.Click += (_, _) => SwitchToRunningApp(entry);
+        var closeItem = new MenuFlyoutItem { Text = "关闭窗口", Icon = new FontIcon { Glyph = "\uE711" } };
+        closeItem.Click += (_, _) => CloseRunningAppWindow(entry);
+        var killItem = new MenuFlyoutItem { Text = "强制结束进程…", Icon = new FontIcon { Glyph = "\uE7E8" } };
+        killItem.Click += (_, _) => OpenForceKillConfirm(entry);
+        menu.Items.Add(switchItem);
+        menu.Items.Add(closeItem);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(killItem);
+        menu.ShowAt(anchor);
+    }
+
+    private void SwitchToRunningApp(DrawerRunningAppEntry? entry)
+    {
+        if (entry is null) return;
+        if (!DrawerRunningAppsService.SwitchTo(entry))
+        {
+            ShowToast($"「{entry.AppName}」窗口已关闭", ToastKind.Warning);
+            RefreshRunningApps(preserveFocus: true);
+            return;
+        }
+        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
+        CloseDrawer(animate: false);
+        if (SettingsService.Current.HideAfterLaunch)
+            App.Main?.HideToTray();
+    }
+
+    private async void CloseRunningAppWindow(DrawerRunningAppEntry? entry)
+    {
+        if (entry is null) return;
+        var ok = DrawerRunningAppsService.CloseWindow(entry);
+        if (!ok)
+        {
+            ShowToast($"「{entry.AppName}」窗口已关闭", ToastKind.Warning);
+            RefreshRunningApps(preserveFocus: true);
+            return;
+        }
+        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Back);
+        ShowToast($"已发送关闭请求给「{entry.AppName}」");
+        await Task.Delay(380);
+        if (IsViewingRunningApps) RefreshRunningApps(preserveFocus: true);
+    }
+
+    private void OpenForceKillConfirm(DrawerRunningAppEntry? entry)
+    {
+        if (entry is null) return;
+        _pendingUninstallApp = null;
+        _pendingKillApp = entry;
+        _uninstallConfirmOpen = true;
+        UninstallDialogIcon.Glyph = "\uE7E8";
+        UninstallDialogTitle.Text = "强制结束进程";
+        UninstallAppName.Text = entry.AppName;
+        UninstallAppGlyph.Glyph = "\uE737";
+        UninstallAppMessage.Text = string.Equals(entry.ExeName, "explorer", StringComparison.OrdinalIgnoreCase)
+            ? $"确定要关闭资源管理器窗口「{entry.WindowTitle}」吗？"
+            : $"确定要强制结束「{entry.AppName}」的进程吗？未保存的数据可能会丢失。";
+        UninstallHintBar.Hints = "A:强制结束|B:取消";
+        if (!string.IsNullOrEmpty(entry.IconPath) && Models.LaunchItem.CachedImage(entry.IconPath, 96) is { } img)
+        {
+            UninstallAppIcon.Source = img;
+            UninstallAppIcon.Visibility = Visibility.Visible;
+            UninstallAppGlyph.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            UninstallAppIcon.Source = null;
+            UninstallAppIcon.Visibility = Visibility.Collapsed;
+            UninstallAppGlyph.Visibility = Visibility.Visible;
+        }
+        UninstallOverlay.Visibility = Visibility.Visible;
+        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
+    }
+
+    private DrawerRunningAppEntry? FocusedDrawerRunningApp()
+        => IsViewingRunningApps && _drawerFocusPos >= 0 && _drawerFocusPos < _drawerInnerTiles.Count
+            ? _drawerInnerTiles[_drawerFocusPos].Tag as DrawerRunningAppEntry
+            : null;
 
     // ---- 「全部应用」卡片内容、分类条与异步图标加载 ----
 
@@ -2478,10 +3411,15 @@ public sealed partial class MainPage
     private void OpenUninstallConfirm(DrawerAllAppEntry? entry)
     {
         if (entry is null) return;
+        _pendingKillApp = null;
         _pendingUninstallApp = entry;
         _uninstallConfirmOpen = true;
+        UninstallDialogIcon.Glyph = "\uE74D";
+        UninstallDialogTitle.Text = "确认卸载应用";
         UninstallAppName.Text = entry.Name;
         UninstallAppGlyph.Glyph = entry.Glyph;
+        UninstallAppMessage.Text = "确定要卸载此应用吗？卸载后将从系统中移除该软件，无法直接撤销。";
+        UninstallHintBar.Hints = "A:确认卸载|B:取消";
         if (!string.IsNullOrEmpty(entry.IconPath) && Models.LaunchItem.CachedImage(entry.IconPath, 96) is { } img)
         {
             UninstallAppIcon.Source = img;
@@ -2503,6 +3441,7 @@ public sealed partial class MainPage
         if (!_uninstallConfirmOpen) return;
         _uninstallConfirmOpen = false;
         _pendingUninstallApp = null;
+        _pendingKillApp = null;
         UninstallOverlay.Visibility = Visibility.Collapsed;
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Back);
     }
@@ -2516,10 +3455,23 @@ public sealed partial class MainPage
 
     private async void ConfirmUninstallAllApp()
     {
+        var killEntry = _pendingKillApp;
         var entry = _pendingUninstallApp;
         _uninstallConfirmOpen = false;
         _pendingUninstallApp = null;
+        _pendingKillApp = null;
         UninstallOverlay.Visibility = Visibility.Collapsed;
+
+        if (killEntry is not null)
+        {
+            if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
+            var killResult = DrawerRunningAppsService.ForceKill(killEntry);
+            ShowToast(killResult.Message, killResult.Success ? ToastKind.Success : ToastKind.Warning);
+            await Task.Delay(320);
+            if (IsViewingRunningApps) RefreshRunningApps(preserveFocus: true);
+            return;
+        }
+
         if (entry is null) return;
 
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
@@ -2956,14 +3908,17 @@ public sealed partial class MainPage
 
             var cardCount = TotalDrawerCardCount;
             var addSelected = _drawerIndex >= cardCount;
-            var onAllApps = IsAllAppsCardIndex(_drawerIndex);
+            var onVirtual = IsVirtualCardIndex(_drawerIndex);
 
             if (buttons.HasFlag(GamepadButtons.A))
             {
                 if (addSelected) AddDrawerTab();
                 else if (_moving && _marked.Count > 0)
                 {
-                    if (onAllApps) ShowToast("「全部应用」为系统应用列表，请移入普通抽屉卡牌", ToastKind.Warning);
+                    if (onVirtual)
+                        ShowToast(IsRunningAppsCardIndex(_drawerIndex)
+                            ? "「运行中」为实时任务切换卡，请移入普通抽屉卡牌"
+                            : "「全部应用」为系统应用列表，请移入普通抽屉卡牌", ToastKind.Warning);
                     else MoveMarkedIntoDrawer(_drawerIndex);
                 }
                 else OpenDrawerCard(_drawerIndex, fromGamepad: true);
@@ -2972,17 +3927,17 @@ public sealed partial class MainPage
             if (buttons.HasFlag(GamepadButtons.X))
             {
                 if (_drawerEditing) AddDrawerTab();
-                else if (!addSelected && !onAllApps) BeginAddIntoDrawer();
+                else if (!addSelected && !onVirtual) BeginAddIntoDrawer();
                 return true;
             }
             if (buttons.HasFlag(GamepadButtons.Y))
             {
-                if (_drawerEditing && !addSelected && !onAllApps) DeleteCurrentDrawerTab();
+                if (_drawerEditing && !addSelected && !onVirtual) DeleteCurrentDrawerTab();
                 return true;
             }
             if (buttons.HasFlag(GamepadButtons.RightThumb))
             {
-                if (!addSelected && !onAllApps) BeginRenameDrawerTab();
+                if (!addSelected && !onVirtual) BeginRenameDrawerTab();
                 return true;
             }
             if (buttons.HasFlag(GamepadButtons.LeftThumb))
@@ -3002,6 +3957,25 @@ public sealed partial class MainPage
         // ---- 阶段 2：展开大卡层 ----
         if (buttons.HasFlag(GamepadButtons.LeftTrigger)) { CycleDrawer(-1); return true; }
         if (buttons.HasFlag(GamepadButtons.RightTrigger)) { CycleDrawer(1); return true; }
+
+        if (IsViewingRunningApps)
+        {
+            if (buttons.HasFlag(GamepadButtons.DPadUp)) { MoveInDrawer(0, -1); return true; }
+            if (buttons.HasFlag(GamepadButtons.DPadDown)) { MoveInDrawer(0, 1); return true; }
+            if (buttons.HasFlag(GamepadButtons.LeftShoulder)) { CycleDrawer(-1); return true; }
+            if (buttons.HasFlag(GamepadButtons.RightShoulder)) { CycleDrawer(1); return true; }
+            if (buttons.HasFlag(GamepadButtons.A)) { ActivateDrawerFocus(); return true; }
+            if (buttons.HasFlag(GamepadButtons.X)) { CloseRunningAppWindow(FocusedDrawerRunningApp()); return true; }
+            if (buttons.HasFlag(GamepadButtons.Y)) { OpenForceKillConfirm(FocusedDrawerRunningApp()); return true; }
+            if (buttons.HasFlag(GamepadButtons.RightThumb))
+            {
+                RefreshRunningApps(preserveFocus: true, silent: false);
+                ShowToast("已刷新运行中窗口");
+                return true;
+            }
+            if (buttons.HasFlag(GamepadButtons.B)) { BackToDrawerFan(fromGamepad: true); return true; }
+            return true;
+        }
 
         if (IsViewingAllApps)
         {
@@ -3123,7 +4097,7 @@ public sealed partial class MainPage
         _drawerIndex = ((_drawerIndex + dir) % count + count) % count;
         if (_drawerExpanded)
         {
-            if (IsAllAppsCardIndex(_drawerIndex)) _drawerEditing = false;
+            if (IsVirtualCardIndex(_drawerIndex)) _drawerEditing = false;
             RenderDrawerPanel();
             _drawerFocusPos = _drawerInnerTiles.Count > 0 ? 0 : -1;
             UpdateSelection(scrollToSelection: false);
@@ -3164,7 +4138,7 @@ public sealed partial class MainPage
 
     private void ShiftDrawerTab(int delta)
     {
-        if (IsAllAppsCardIndex(_drawerIndex)) return;
+        if (IsVirtualCardIndex(_drawerIndex)) return;
         var owner = _drawerOwner ?? DrawerService.FindDrawer(_items.ToList());
         if (owner?.Drawers is not { Count: > 1 } ds) return;
         var target = _drawerIndex + delta;
@@ -3180,7 +4154,7 @@ public sealed partial class MainPage
 
     private void DeleteCurrentDrawerTab()
     {
-        if (IsAllAppsCardIndex(_drawerIndex)) return;
+        if (IsVirtualCardIndex(_drawerIndex)) return;
         var owner = _drawerOwner ?? DrawerService.FindDrawer(_items.ToList());
         if (owner?.Drawers is not { Count: > 0 } ds) return;
         if (ds.Count <= 1)
@@ -3302,6 +4276,11 @@ public sealed partial class MainPage
 
     private void ActivateDrawerFocus()
     {
+        if (IsViewingRunningApps)
+        {
+            if (FocusedDrawerRunningApp() is { } runningApp) SwitchToRunningApp(runningApp);
+            return;
+        }
         if (IsViewingAllApps)
         {
             if (FocusedDrawerAllApp() is { } app) LaunchDrawerAllApp(app);
@@ -3329,7 +4308,7 @@ public sealed partial class MainPage
 
     private void BeginAddIntoDrawer()
     {
-        if (IsAllAppsCardIndex(_drawerIndex)) return;
+        if (IsVirtualCardIndex(_drawerIndex)) return;
         if (_drawerOwner is not { } owner || string.IsNullOrEmpty(owner.Target)) return;
         var count = owner.Drawers?.Count ?? 0;
         if (count == 0) return;
@@ -3339,7 +4318,7 @@ public sealed partial class MainPage
 
     private DrawerPage? CurrentDrawerPage()
     {
-        if (IsAllAppsCardIndex(_drawerIndex)) return null;
+        if (IsVirtualCardIndex(_drawerIndex)) return null;
         var ds = _drawerOwner?.Drawers;
         if (ds is null || ds.Count == 0) return null;
         return ds[Math.Clamp(_drawerIndex, 0, ds.Count - 1)];
@@ -3399,6 +4378,7 @@ public sealed partial class MainPage
         UpdateDrawerPeekVisual();
         if (_inDrawer && !_drawerExpanded && Environment.TickCount64 >= _fanEntranceUntil)
             ApplyDrawerFanState();
+        UpdateDrawerSheetHints();
         RefreshHomeHints(force: true);
     }
 
@@ -3445,14 +4425,21 @@ public sealed partial class MainPage
 
     private void ResetDrawerHover() => HighlightDrawerDrop(false);
 
-    /// <summary>预览模式专用：支持展示扇形手牌（fan）、展开「全部应用」（allapps）或展开指定下标卡片。</summary>
+    /// <summary>预览模式专用：支持展示扇形手牌（fan）、运行中任务卡（running）、展开「全部应用」（allapps）或展开指定下标卡片。</summary>
     internal void PreviewExpandedDrawer(int cardIndex = 0, bool demo = false, string? mode = null)
     {
+        if (string.Equals(mode, "running", StringComparison.OrdinalIgnoreCase))
+        {
+            SettingsService.Current.DrawerShowRunningApps = true;
+            OpenDrawer(fromGamepad: false);
+            OpenDrawerCard(RunningAppsCardIndex, fromGamepad: false);
+            return;
+        }
         if (string.Equals(mode, "uninstall", StringComparison.OrdinalIgnoreCase))
         {
             SettingsService.Current.DrawerShowAllApps = true;
             OpenDrawer(fromGamepad: false);
-            OpenDrawerCard(UserDrawerCount, fromGamepad: false);
+            OpenDrawerCard(AllAppsCardIndex, fromGamepad: false);
             _ = DispatcherQueue.TryEnqueue(async () =>
             {
                 await Task.Delay(1800);
@@ -3465,18 +4452,19 @@ public sealed partial class MainPage
             SettingsService.Current.DrawerShowAllApps = true;
             _drawerAllAppsCategory = AllAppsCategory.Tools;
             OpenDrawer(fromGamepad: false);
-            OpenDrawerCard(UserDrawerCount, fromGamepad: false);
+            OpenDrawerCard(AllAppsCardIndex, fromGamepad: false);
             return;
         }
         if (string.Equals(mode, "allapps", StringComparison.OrdinalIgnoreCase))
         {
             SettingsService.Current.DrawerShowAllApps = true;
             OpenDrawer(fromGamepad: false);
-            OpenDrawerCard(UserDrawerCount, fromGamepad: false);
+            OpenDrawerCard(AllAppsCardIndex, fromGamepad: false);
             return;
         }
         if (string.Equals(mode, "fan", StringComparison.OrdinalIgnoreCase))
         {
+            SettingsService.Current.DrawerShowRunningApps = true;
             SettingsService.Current.DrawerShowAllApps = true;
             OpenDrawer(fromGamepad: false);
             return;

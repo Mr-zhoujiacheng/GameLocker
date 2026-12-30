@@ -368,14 +368,15 @@ public sealed partial class GamepadHintBar : UserControl
         var row = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 7,
+            Spacing = _homeLabelBrush is not null ? 4.5 : 7,
             VerticalAlignment = VerticalAlignment.Center
         };
-        row.Children.Add(BuildBadge(key, 1.0, false, KeycapStyle,
-            UseLauncherTheme || UsesPanelKeycaps ? LauncherPageTheme.Keycap : null,
-            UsesPanelKeycaps, PanelKeycapRadius));
+        var keycapBrush = _homeKeycapBrush ?? (UseLauncherTheme || UsesPanelKeycaps ? LauncherPageTheme.Keycap : null);
+        var flat = _homeKeycapBrush is not null ? _flatHomeKeycaps : UsesPanelKeycaps;
+        var badgeScale = _homeLabelBrush is not null ? _scale : 1.0;
+        row.Children.Add(BuildBadge(key, badgeScale, false, KeycapStyle, keycapBrush, flat, PanelKeycapRadius));
         if (label.Length > 0)
-            row.Children.Add(BuildTouchLabel(label, 11));
+            row.Children.Add(BuildTouchLabel(label, _homeLabelBrush is not null ? 10.5 : 11));
         row.Tapped += (_, _) => HintTapped?.Invoke(key);
         return row;
     }
@@ -408,16 +409,18 @@ public sealed partial class GamepadHintBar : UserControl
 
     private TextBlock BuildTouchLabel(string label, double fontSize)
     {
-        var themed = UseLauncherTheme || UsesPanelKeycaps;
+        var hasCustom = _homeLabelBrush is not null;
+        var themed = hasCustom || UseLauncherTheme || UsesPanelKeycaps;
         var text = new TextBlock
         {
             Text = label,
             FontSize = fontSize * _textScale,
             FontFamily = HintFont,
-            Opacity = themed ? 1 : 0.75,
+            Opacity = hasCustom ? 0.86 : (themed ? 1 : 0.75),
             VerticalAlignment = VerticalAlignment.Center
         };
-        if (themed) text.Foreground = LauncherPageTheme.Ink;
+        if (hasCustom) text.Foreground = _homeLabelBrush;
+        else if (themed) text.Foreground = LauncherPageTheme.Ink;
         return text;
     }
 

@@ -282,6 +282,135 @@ public static class IconExtractService
         }
     }
 
+    /// <summary>检测 .exe/.dll/.ico 是否内嵌了至少一个真实图标资源（返回 false 说明只有系统空白默认图标）。</summary>
+    public static bool HasEmbeddedIcon(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return false;
+        if (!CanExtractEmbeddedIcon(path)) return true;
+        try
+        {
+            var count = ExtractIconExW(path, -1, out _, out _, 0);
+            if (count > 0) return true;
+            var icons = new IntPtr[1];
+            var ids = new int[1];
+            var extracted = PrivateExtractIconsW(path, 0, 32, 32, icons, ids, 1, 0);
+            if (icons[0] != IntPtr.Zero) DestroyIcon(icons[0]);
+            return extracted > 0;
+        }
+        catch { return false; }
+    }
+
+    private static readonly object GenericSigLock = new();
+    private static List<byte[]>? _genericPlaceholderSigs;
+
+    /// <summary>
+    /// 检测已提取的 PNG 图标是否是 Windows 默认的“白框蓝边空白程序/文档”占位图标。
+    /// 通过将系统 StockIcon(SIID_APPLICATION / SIID_DOCNOASSOC) 缩小到 16×16 进行像素指纹比对。
+    /// </summary>
+    public static async Task<bool> IsGenericPlaceholderIconAsync(string? pngPath)
+    {
+        if (string.IsNullOrWhiteSpace(pngPath) || !File.Exists(pngPath)) return true;
+        try
+        {
+            var sigs = GetGenericPlaceholderSignatures();
+            if (sigs.Count == 0) return false;
+            var sample = await SamplePng16Async(pngPath).ConfigureAwait(false);
+            if (sample is null) return true;
+
+            foreach (var refSig in sigs)
+            {
+                if (IsSameSignature(sample, refSig)) return true;
+            }
+            return false;
+        }
+        catch { return false; }
+    }
+
+    private static List<byte[]> GetGenericPlaceholderSignatures()
+    {
+        if (_genericPlaceholderSigs is not null) return _genericPlaceholderSigs;
+        lock (GenericSigLock)
+        {
+            if (_genericPlaceholderSigs is not null) return _genericPlaceholderSigs;
+            var list = new List<byte[]>();
+            const int size = 256;
+            uint[] stockIds = [2 /* SIID_APPLICATION */, 0 /* SIID_DOCNOASSOC */];
+            foreach (var siid in stockIds)
+            {
+                var info = new SHSTOCKICONINFO { cbSize = (uint)Marshal.SizeOf<SHSTOCKICONINFO>() };
+                if (SHGetStockIconInfo(siid, SHGSI_ICON | SHGSI_LARGEICON, ref info) != 0 || info.hIcon == IntPtr.Zero)
+                    continue;
+                try
+                {
+                    var buf = new byte[size * size * 4];
+                    if (TryDrawIconPixels(info.hIcon, size, buf))
+                    {
+                        list.Add(DownsampleBgraTo16(buf, size));
+                        var trimmed = (byte[])buf.Clone();
+                        TrimCenterPadding(trimmed, size);
+                        list.Add(DownsampleBgraTo16(trimmed, size));
+                    }
+                }
+                finally { DestroyIcon(info.hIcon); }
+            }
+            _genericPlaceholderSigs = list;
+            return list;
+        }
+    }
+
+    private static async Task<byte[]?> SamplePng16Async(string pngPath)
+    {
+        using var fs = File.OpenRead(pngPath);
+        var decoder = await BitmapDecoder.CreateAsync(fs.AsRandomAccessStream());
+        var transform = new BitmapTransform
+        {
+            ScaledWidth = 16,
+            ScaledHeight = 16,
+            InterpolationMode = BitmapInterpolationMode.Linear
+        };
+        var data = await decoder.GetPixelDataAsync(
+            BitmapPixelFormat.Bgra8,
+            BitmapAlphaMode.Premultiplied,
+            transform,
+            ExifOrientationMode.IgnoreExifOrientation,
+            ColorManagementMode.DoNotColorManage);
+        var bytes = data.DetachPixelData();
+        var visiblePixels = 0;
+        for (var i = 3; i < bytes.Length; i += 4)
+            if (bytes[i] > 20) visiblePixels++;
+        return visiblePixels < 6 ? null : bytes;
+    }
+
+    private static byte[] DownsampleBgraTo16(byte[] bgra, int size)
+    {
+        var dst = new byte[16 * 16 * 4];
+        var step = size / 16.0;
+        for (var y = 0; y < 16; y++)
+        {
+            var sy = Math.Min(size - 1, (int)((y + 0.5) * step));
+            for (var x = 0; x < 16; x++)
+            {
+                var sx = Math.Min(size - 1, (int)((x + 0.5) * step));
+                var si = (sy * size + sx) * 4;
+                var di = (y * 16 + x) * 4;
+                dst[di] = bgra[si];
+                dst[di + 1] = bgra[si + 1];
+                dst[di + 2] = bgra[si + 2];
+                dst[di + 3] = bgra[si + 3];
+            }
+        }
+        return dst;
+    }
+
+    private static bool IsSameSignature(byte[] a, byte[] b)
+    {
+        if (a.Length != b.Length) return false;
+        long totalDiff = 0;
+        for (var i = 0; i < a.Length; i++)
+            totalDiff += Math.Abs(a[i] - b[i]);
+        return (double)totalDiff / a.Length < 9.5;
+    }
+
     /// <summary>exe/dll/ico 才有内嵌图标可直接取；.lnk/文件夹仍走 Shell</summary>
     private static bool CanExtractEmbeddedIcon(string path)
     {
@@ -455,6 +584,23 @@ public static class IconExtractService
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int PrivateExtractIconsW(string lpszFile, int nIconIndex,
         int cxIcon, int cyIcon, IntPtr[] phicon, int[] piconid, int nIcons, int flags);
+
+    private const uint SHGSI_ICON = 0x000000100;
+    private const uint SHGSI_LARGEICON = 0x000000000;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct SHSTOCKICONINFO
+    {
+        public uint cbSize;
+        public IntPtr hIcon;
+        public int iSysImageIndex;
+        public int iIcon;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szPath;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHGetStockIconInfo(uint siid, uint uFlags, ref SHSTOCKICONINFO psii);
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern uint ExtractIconExW(string lpszFile, int nIconIndex,

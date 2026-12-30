@@ -336,6 +336,9 @@ public class AppSettings
     /// <summary>隐藏主页底部抽屉拉手：开启后主页底边不显示拉手，仅通过右摇杆上推或底边上划呼出抽屉（兼容旧版自动隐藏字段）</summary>
     public bool DrawerAutoHide { get; set; }
 
+    /// <summary>在抽屉中增加「全部应用」系统卡片：类似 Windows 开始菜单全部应用，展开后支持按分类浏览并启动本机已安装应用</summary>
+    public bool DrawerShowAllApps { get; set; }
+
     /// <summary>顶栏显示时钟</summary>
     public bool ShowClock { get; set; } = true;
 

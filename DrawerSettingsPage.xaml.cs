@@ -12,7 +12,7 @@ namespace GameLocker;
 /// </summary>
 public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
 {
-    /// <summary>可导航控件：2 张开关卡片 + 6 张大色卡</summary>
+    /// <summary>可导航控件：3 张开关卡片 + 6 张大色卡</summary>
     private Button[] _controls = [];
     /// <summary>开关卡片 → 对应开关及图标徽章（按 A / 点击时切换真正状态）</summary>
     private (Button row, ToggleSwitch toggle, Border iconBox, FontIcon icon)[] _switchRows = [];
@@ -47,17 +47,19 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
         var s = SettingsService.Current;
         DrawerToggle.IsOn = s.DrawerEnabled;
         AutoHideToggle.IsOn = s.DrawerAutoHide;
+        AllAppsToggle.IsOn = s.DrawerShowAllApps;
         _colorHex = s.DrawerColor;
 
         _switchRows =
         [
             (DrawerRow, DrawerToggle, DrawerIconBox, DrawerIcon),
-            (AutoHideRow, AutoHideToggle, AutoHideIconBox, AutoHideIcon)
+            (AutoHideRow, AutoHideToggle, AutoHideIconBox, AutoHideIcon),
+            (AllAppsRow, AllAppsToggle, AllAppsIconBox, AllAppsIcon)
         ];
 
         _controls =
         [
-            DrawerRow, AutoHideRow,
+            DrawerRow, AutoHideRow, AllAppsRow,
             DefaultColorCard, DarkGrayCard, BlackCard, BlueCard, PurpleCard, GreenCard
         ];
         foreach (var c in _controls) c.IsTabStop = false;
@@ -357,6 +359,15 @@ public sealed partial class DrawerSettingsPage : Page, ISettingsGamepad
         if (!_ready) return;
         RefreshSwitchRowVisuals();
         SettingsService.Update(s => s.DrawerAutoHide = AutoHideToggle.IsOn);
+        App.Main?.ApplyDrawerSettings();
+        if (_ready && SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
+    }
+
+    private void OnAllAppsChanged(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        RefreshSwitchRowVisuals();
+        SettingsService.Update(s => s.DrawerShowAllApps = AllAppsToggle.IsOn);
         App.Main?.ApplyDrawerSettings();
         if (_ready && SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
     }

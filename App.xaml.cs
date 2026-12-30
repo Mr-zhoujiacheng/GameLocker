@@ -447,6 +447,44 @@ public partial class App : Application
             return;
         }
 
+        // 仅显示抽屉展开大卡预览（--drawer-preview [index|demo|allapps|fan]）：用于截图核对抽屉卡片视觉，不启动常驻托盘。
+        var drawerPreviewIndex = Array.IndexOf(argv, "--drawer-preview");
+        if (drawerPreviewIndex >= 0)
+        {
+            var arg = drawerPreviewIndex + 1 < argv.Length ? argv[drawerPreviewIndex + 1] : "0";
+            var demo = string.Equals(arg, "demo", StringComparison.OrdinalIgnoreCase);
+            var specialMode = string.Equals(arg, "allapps", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(arg, "fan", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(arg, "uninstall", StringComparison.OrdinalIgnoreCase)
+                ? arg
+                : null;
+            var cardIndex = !demo && specialMode is null && int.TryParse(arg, out var idx) ? idx : 0;
+            var preview = new Window { Title = "抽屉展开预览" };
+            preview.ExtendsContentIntoTitleBar = true;
+            if (preview.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
+            {
+                presenter.SetBorderAndTitleBar(false, false);
+                presenter.IsResizable = false;
+            }
+            var frame = CreateLauncherPreviewFrame(preview);
+            preview.Content = frame;
+            preview.AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(120, 60, 720, 920));
+            frame.Navigate(typeof(MainPage));
+            preview.Activate();
+            if (frame.Content is MainPage mp)
+            {
+                mp.Loaded += (_, _) =>
+                {
+                    mp.DispatcherQueue.TryEnqueue(async () =>
+                    {
+                        await Task.Delay(260);
+                        mp.PreviewExpandedDrawer(cardIndex, demo, specialMode);
+                    });
+                };
+            }
+            return;
+        }
+
         // 仅显示指定设置页（--settings-page-preview <name> [width height]）：用于批量截图核对所有设置页版式。
         var settingsPagePreviewIndex = Array.IndexOf(argv, "--settings-page-preview");
         if (settingsPagePreviewIndex >= 0 && settingsPagePreviewIndex + 1 < argv.Length)

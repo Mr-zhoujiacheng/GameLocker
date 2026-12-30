@@ -455,9 +455,9 @@
                               Margin="0,0,14,12" IsHitTestVisible="False"/>
 
                     <!-- 左下角极淡卡序号印记（如 01 / 03，增添收藏卡质感） -->
-                    <TextBlock x:Name="DrawerSheetSerial" Text="" FontSize="10.5" Opacity="0.34"
+                    <TextBlock x:Name="DrawerSheetSerial" Text="" FontSize="10.5" Opacity="0.42"
                                HorizontalAlignment="Left" VerticalAlignment="Bottom"
-                               Margin="16,0,0,12" IsHitTestVisible="False"/>
+                               Margin="16,0,0,9" IsHitTestVisible="False"/>
 
                     <Grid>
                         <Grid.RowDefinitions>
@@ -467,7 +467,7 @@
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
 
-                        <!-- 卡牌标题行（强调色徽章图标 + 主题字体标题 + 计数徽章 + 收起回手牌） -->
+                        <!-- 卡牌标题行（强调色徽章图标 + 主题字体标题 + 计数徽章 + X 关闭按钮） -->
                         <Grid Grid.Row="0" Margin="18,16,18,11" ColumnSpacing="9">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
@@ -492,13 +492,12 @@
                                 </Border>
                             </StackPanel>
 
-                            <Border x:Name="DrawerBackToFanBtn" Grid.Column="2" Height="28" CornerRadius="7" Padding="10,0"
-                                    BorderThickness="1"
-                                    AutomationProperties.Name="收起回手牌">
-                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                    <TextBlock x:Name="DrawerBackToFanText" Text="收起" FontSize="11.5" VerticalAlignment="Center"/>
-                                    <FontIcon x:Name="DrawerBackToFanIcon" Glyph="&#xE70E;" FontSize="9" VerticalAlignment="Center"/>
-                                </StackPanel>
+                            <Border x:Name="DrawerBackToFanBtn" Grid.Column="2" Width="28" Height="28"
+                                    CornerRadius="7" BorderThickness="1" VerticalAlignment="Center"
+                                    ToolTipService.ToolTip="关闭卡牌"
+                                    AutomationProperties.Name="关闭卡牌">
+                                <FontIcon x:Name="DrawerBackToFanIcon" Glyph="&#xE711;" FontSize="11.5"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                         </Grid>
 
@@ -559,12 +558,52 @@
                             </StackPanel>
                         </ScrollViewer>
 
-                        <!-- 内层磁贴滚动区（充盈卡面主体，内容多时可纵向平滑滚动） -->
-                        <ScrollViewer x:Name="DrawerContentScroll" Grid.Row="3" Padding="16,4,16,28"
-                                      VerticalScrollMode="Auto" VerticalScrollBarVisibility="Hidden"
-                                      HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
-                            <Canvas x:Name="DrawerInnerCanvas" HorizontalAlignment="Left" VerticalAlignment="Top"/>
-                        </ScrollViewer>
+                        <!-- 全部应用分类条（参考小组件页：左右 LB/RB 键帽按钮 + 无框下划线分类标签，完美适配手柄与触屏/鼠标） -->
+                        <Grid x:Name="DrawerAllAppsCategoryPanel" Grid.Row="2" Visibility="Collapsed"
+                              Margin="12,0,12,8">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Grid Grid.Row="0" ColumnSpacing="4" Margin="0,0,0,5">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Border x:Name="DrawerAllAppsPrevCatBtn" Grid.Column="0" Height="24" MinWidth="28"
+                                        Padding="6,0" CornerRadius="5" BorderThickness="1" VerticalAlignment="Center"
+                                        ToolTipService.ToolTip="上一个分类 (LB)"
+                                        AutomationProperties.Name="上一个分类" AutomationProperties.AcceleratorKey="LB">
+                                    <TextBlock x:Name="DrawerAllAppsPrevCatText" Text="LB" FontSize="10" FontWeight="SemiBold"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <ScrollViewer x:Name="DrawerAllAppsCategoryScroll" Grid.Column="1"
+                                              HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Hidden"
+                                              VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+                                    <StackPanel x:Name="DrawerAllAppsCategoryBar" Orientation="Horizontal" Spacing="2"
+                                                HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </ScrollViewer>
+                                <Border x:Name="DrawerAllAppsNextCatBtn" Grid.Column="2" Height="24" MinWidth="28"
+                                        Padding="6,0" CornerRadius="5" BorderThickness="1" VerticalAlignment="Center"
+                                        ToolTipService.ToolTip="下一个分类 (RB)"
+                                        AutomationProperties.Name="下一个分类" AutomationProperties.AcceleratorKey="RB">
+                                    <TextBlock x:Name="DrawerAllAppsNextCatText" Text="RB" FontSize="10" FontWeight="SemiBold"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                            </Grid>
+                            <Border x:Name="DrawerAllAppsCategoryRule" Grid.Row="1" Height="1" Opacity="0.32" IsHitTestVisible="False"/>
+                        </Grid>
+
+                        <!-- 内层磁贴凹槽容器 + 滚动区（与外层卡片拉开明暗层次，让内层磁贴/图标始终清晰分明） -->
+                        <Border x:Name="DrawerContentWell" Grid.Row="3" Margin="12,0,12,28"
+                                CornerRadius="8" BorderThickness="1">
+                            <ScrollViewer x:Name="DrawerContentScroll" Padding="7,10,7,10"
+                                          VerticalScrollMode="Auto" VerticalScrollBarVisibility="Hidden"
+                                          HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+                                <Canvas x:Name="DrawerInnerCanvas" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+                            </ScrollViewer>
+                        </Border>
                     </Grid>
                 </Grid>
             </Border>
@@ -659,6 +698,55 @@
                     <!-- 触屏：图标行贴住面板底边，放大后的 A/B 图标可直接点按确认/取消 -->
                     <ctl:GamepadHintBar x:Name="RenameHintBar" TouchMode="True" CapsuleChips="True"
                                         HorizontalAlignment="Center" Margin="0,8,0,0" Hints="A:确认|B:取消" UseLauncherTheme="True"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- 全部应用卸载确认遮罩：抽屉「全部应用」按 Y 或右键「卸载」弹出（A 确认卸载，B/点遮罩取消） -->
+        <Grid x:Name="UninstallOverlay" Grid.Row="0" Grid.RowSpan="3" Visibility="Collapsed">
+            <Border x:Name="UninstallMask" Background="{StaticResource LauncherPopupMask}"/>
+
+            <Border HorizontalAlignment="Center" VerticalAlignment="Center"
+                    CornerRadius="16" Padding="20,18,20,0"
+                    Background="{StaticResource ComboBoxDropDownBackground}"
+                    BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.5">
+                <StackPanel Width="304" Spacing="12">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10">
+                        <Border Width="30" Height="30" CornerRadius="15" Background="#28FF5B5B"
+                                BorderBrush="#66FF5B5B" BorderThickness="1" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE74D;" FontSize="14" Foreground="{StaticResource LauncherPageDanger}"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock Text="确认卸载应用" FontSize="18" FontWeight="SemiBold"
+                                   Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
+                    </StackPanel>
+
+                    <Border CornerRadius="10" Padding="12,10"
+                            Background="{StaticResource LauncherPageSurface}"
+                            BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1">
+                        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                            <Grid Width="28" Height="28" VerticalAlignment="Center">
+                                <FontIcon x:Name="UninstallAppGlyph" Glyph="&#xE7F8;" FontSize="20"
+                                          Foreground="{StaticResource LauncherPageAccent}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <Image x:Name="UninstallAppIcon" Width="28" Height="28" Stretch="Uniform"
+                                       Visibility="Collapsed"/>
+                            </Grid>
+                            <TextBlock x:Name="UninstallAppName" Text="" FontSize="14.5" FontWeight="SemiBold"
+                                       Foreground="{StaticResource LauncherPageInk}"
+                                       TextTrimming="CharacterEllipsis" MaxWidth="220" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock x:Name="UninstallAppMessage"
+                               Text="确定要卸载此应用吗？卸载后将从系统中移除该软件，无法直接撤销。"
+                               FontSize="12.5" LineHeight="18" TextWrapping="Wrap"
+                               Foreground="{StaticResource LauncherPageMutedInk}"
+                               TextAlignment="Center"/>
+
+                    <ctl:GamepadHintBar x:Name="UninstallHintBar" TouchMode="True" CapsuleChips="True"
+                                        HorizontalAlignment="Center" Margin="0,6,0,0"
+                                        Hints="A:确认卸载|B:取消" UseLauncherTheme="True"/>
                 </StackPanel>
             </Border>
         </Grid>

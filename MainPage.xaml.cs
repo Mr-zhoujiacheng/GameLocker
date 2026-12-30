@@ -202,6 +202,8 @@ public sealed partial class MainPage : Page
         // 触屏：弹窗底部放大的提示图标可直接点按，走与手柄按键相同的处理入口
         ChoiceHintBar.HintTapped += key => HandleChoice(GamepadHintBar.ToGamepadButtons(key));
         RenameHintBar.HintTapped += key => HandleRename(GamepadHintBar.ToGamepadButtons(key));
+        UninstallHintBar.HintTapped += key => HandleUninstallConfirm(GamepadHintBar.ToGamepadButtons(key));
+        UninstallMask.Tapped += (_, _) => CloseUninstallConfirm();
         PowerHintBar.HintTapped += key => HandlePower(GamepadHintBar.ToGamepadButtons(key));
         PerformanceMask.Tapped += (_, _) => ClosePerformanceMenu();
         _perfCards = [PerfEco, PerfBalanced, PerfPerformance];
@@ -958,7 +960,7 @@ public sealed partial class MainPage : Page
         ThemeWash.Fill = TileStyle.HomeWash();
         ApplyHomeHintTheme();
         ApplyDrawerTheme();
-        foreach (var overlay in new[] { ChoiceOverlay, RenameOverlay, PowerOverlay, PerformanceOverlay,
+        foreach (var overlay in new[] { ChoiceOverlay, RenameOverlay, UninstallOverlay, PowerOverlay, PerformanceOverlay,
             WallpaperOverlay, FileTransferOverlay, SystemOptimizerOverlay, SearchOverlay })
             LauncherPageTheme.ApplyPopup(overlay);
         LauncherPageTheme.ApplyPopup(DownloadSetupPanel, card: false);
@@ -1470,9 +1472,10 @@ public sealed partial class MainPage : Page
 
         // A/B 的操作反馈音由 MainWindow 的全局音效统一播放（所有页面共用），这里不再重复播放
 
-        // 添加方式选择遮罩 / 抽屉改名遮罩 / 电源菜单 / 文件传输浮层 打开：按键优先交给遮罩
+        // 添加方式选择遮罩 / 抽屉改名遮罩 / 卸载确认遮罩 / 电源菜单 / 文件传输浮层 打开：按键优先交给遮罩
         if (_choiceOpen) return HandleChoice(buttons);
         if (_renaming) return HandleRename(buttons);
+        if (_uninstallConfirmOpen) return HandleUninstallConfirm(buttons);
         if (_powerOpen) return HandlePower(buttons);
         if (_perfOpen) return HandlePerformance(buttons);
         if (_sysOptOpen) return HandleSystemOptimizer(buttons);
@@ -7678,17 +7681,19 @@ public sealed partial class MainPage : Page
             or WidgetKind.SystemOptimizer;
     }
 
-    public bool IsToggleSelected => !_moving && !_choiceOpen && !_renaming && !_powerOpen && !_perfOpen && !_sysOptOpen && !_dlOpen &&
+    public bool IsToggleSelected => !_moving && !_choiceOpen && !_renaming && !_uninstallConfirmOpen && !_powerOpen && !_perfOpen && !_sysOptOpen && !_dlOpen &&
         !_wallpaperOpen && !_fileTransferOpen && !_searchOpen &&
         IsToggleItem(_inDrawer ? FocusedDrawerItem() :
             (_selected >= 0 && _selected < _display.Count ? _display[_selected].item : null));
 
     /// <summary>当前焦点是否为可直接启动的应用/游戏磁贴（全屏模式下按 A 使用专属启动音效）。</summary>
-    public bool IsFullscreenAppSelected => !_moving && !_choiceOpen && !_renaming && !_powerOpen && !_perfOpen && !_sysOptOpen && !_dlOpen &&
+    public bool IsFullscreenAppSelected => !_moving && !_choiceOpen && !_renaming && !_uninstallConfirmOpen && !_powerOpen && !_perfOpen && !_sysOptOpen && !_dlOpen &&
         !_wallpaperOpen && !_fileTransferOpen && !_searchOpen && !_drawerEditing &&
         (!_inDrawer || _drawerExpanded) &&
-        (_inDrawer ? FocusedDrawerItem() :
-            (_selected >= 0 && _selected < _display.Count ? _display[_selected].item : null)) is { Kind: LaunchKind.App };
+        (IsViewingAllApps
+            ? FocusedDrawerAllApp() is not null
+            : (_inDrawer ? FocusedDrawerItem() :
+                (_selected >= 0 && _selected < _display.Count ? _display[_selected].item : null)) is { Kind: LaunchKind.App });
 
     /// <summary>性能面板是否展开：面板内的操作音效与主页磁贴开关保持一致（用 success 音而非 A 键确认音）</summary>
     public bool IsPerformancePanelOpen => _perfOpen;

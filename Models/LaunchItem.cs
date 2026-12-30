@@ -671,13 +671,13 @@ public class LaunchItem
     /// <summary>解码后的图片源缓存（key=路径+解码宽度；弱引用，磁贴移除后可被回收）</summary>
     private static readonly Dictionary<string, WeakReference<BitmapImage>> ImageCache =
         new(StringComparer.OrdinalIgnoreCase);
-    private const int ImageCacheLimit = 128;
+    private const int ImageCacheLimit = 256;
 
     /// <summary>清空解码缓存（图标文件被重新生成后调用，避免继续使用旧图）</summary>
     public static void ClearImageCache() => ImageCache.Clear();
 
     /// <summary>按路径复用 BitmapImage，并按磁贴显示尺寸限制解码宽，避免重建磁贴时反复解码大图</summary>
-    private static ImageSource? CachedImage(string path, int decodeWidth)
+    internal static ImageSource? CachedImage(string path, int decodeWidth)
     {
         var key = path + "#" + decodeWidth;
         if (ImageCache.TryGetValue(key, out var weak) && weak.TryGetTarget(out var cached)) return cached;

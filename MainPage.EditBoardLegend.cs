@@ -18,15 +18,24 @@ public sealed partial class MainPage
         if (_inDrawer)
         {
             var cards = _drawerOwner?.Drawers;
+            var totalCards = TotalDrawerCardCount;
             if (!_drawerExpanded)
             {
-                var onAddCard = cards is null || _drawerIndex >= cards.Count;
+                var onAddCard = cards is null || _drawerIndex >= totalCards;
                 if (onAddCard)
                 {
                     edit.Add(new("A", "新建"));
                     edit.Add(new("B", "关闭"));
                     home.Add(new("A", "新建"));
                     home.Add(new("B", _drawerEditing ? "完成" : "关闭"));
+                    return (edit, home);
+                }
+                if (IsAllAppsCardIndex(_drawerIndex))
+                {
+                    edit.Add(new("A", "展开"));
+                    edit.Add(new("B", "关闭"));
+                    home.Add(new("A", "展开"));
+                    home.Add(new("B", "关闭"));
                     return (edit, home);
                 }
                 edit.Add(new("A", _marked.Count > 0 ? "移入" : "展开"));
@@ -44,6 +53,28 @@ public sealed partial class MainPage
                     home.Add(new("X", "添加"));
                     home.Add(new("B", "关闭"));
                 }
+                return (edit, home);
+            }
+
+            if (IsViewingAllApps)
+            {
+                var hasFocusedApp = FocusedDrawerAllApp() is not null;
+                if (hasFocusedApp)
+                {
+                    edit.Add(new("A", "打开"));
+                    edit.Add(new("X", "加到主页"));
+                    edit.Add(new("Y", "卸载"));
+                    home.Add(new("A", "打开"));
+                    home.Add(new("X", "加到主页"));
+                    home.Add(new("Y", "卸载"));
+                }
+                if (_drawerAllAppsCategories.Count > 1)
+                {
+                    edit.Add(new("LB/RB", "分类"));
+                    home.Add(new("LB/RB", "分类"));
+                }
+                edit.Add(new("B", "返回"));
+                home.Add(new("B", "返回"));
                 return (edit, home);
             }
 

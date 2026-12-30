@@ -8,6 +8,7 @@ namespace GameLocker.Services;
 internal static class PinyinDictionary
 {
     private static Dictionary<string, string>? _map;
+    private static Dictionary<char, string>? _charPinyin;
     private static Dictionary<string, string[]>? _words;
     private static Dictionary<string, string[]>? _words3;
     private static Dictionary<string, string[]>? _abbr;
@@ -172,6 +173,69 @@ internal static class PinyinDictionary
                     if (paths.Count >= 48) return;
                 }
             }
+        }
+    }
+
+    /// <summary>查询单个汉字最常用的拼音（用于全部应用 A-B-C-D 拼音排序）；非汉字或未收录返回 null。</summary>
+    public static string? GetCharPinyin(char ch)
+    {
+        if (ch < 0x4E00 || ch > 0x9FFF) return null;
+        return LoadCharPinyin().TryGetValue(ch, out var py) ? py : null;
+    }
+
+    /// <summary>生成名称的 A-B-C-D 拼音排序键与首字母分组（'A'..'Z'，数字与符号归入 '#'）。</summary>
+    public static (char Group, string SortKey) BuildAlphabeticalSortKey(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return ('#', "");
+        var trimmed = name.Trim();
+        var sb = new System.Text.StringBuilder(trimmed.Length * 3);
+        char group = '#';
+        var groupSet = false;
+
+        foreach (var ch in trimmed)
+        {
+            if (char.IsWhiteSpace(ch)) continue;
+            if (ch is >= 'A' and <= 'Z' or >= 'a' and <= 'z')
+            {
+                var upper = char.ToUpperInvariant(ch);
+                if (!groupSet) { group = upper; groupSet = true; }
+                sb.Append(char.ToLowerInvariant(ch));
+            }
+            else if (GetCharPinyin(ch) is { Length: > 0 } py)
+            {
+                if (!groupSet) { group = char.ToUpperInvariant(py[0]); groupSet = true; }
+                sb.Append(py);
+            }
+            else
+            {
+                if (!groupSet) { group = '#'; groupSet = true; }
+                sb.Append(char.ToLowerInvariant(ch));
+            }
+        }
+        return (group, sb.ToString());
+    }
+
+    private static Dictionary<char, string> LoadCharPinyin()
+    {
+        if (_charPinyin is not null) return _charPinyin;
+        lock (Gate)
+        {
+            if (_charPinyin is not null) return _charPinyin;
+            var best = new Dictionary<char, (string Syllable, int Rank)>(8192);
+            foreach (var (syllable, chars) in Load())
+            {
+                for (var i = 0; i < chars.Length; i++)
+                {
+                    var c = chars[i];
+                    // 优先保留该字在常用度排序中更靠前的读音（如「长/重/便」优先取最常用读音）
+                    if (!best.TryGetValue(c, out var cur) || i < cur.Rank)
+                        best[c] = (syllable, i);
+                }
+            }
+            var map = new Dictionary<char, string>(best.Count);
+            foreach (var (c, info) in best) map[c] = info.Syllable;
+            _charPinyin = map;
+            return map;
         }
     }
 

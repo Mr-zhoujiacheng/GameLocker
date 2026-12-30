@@ -374,6 +374,15 @@ public static class TileStyle
         ? Color.FromArgb(0x52, 220, 238, 255)
         : TileBorderColorFor(SettingsAccent);
 
+    /// <summary>抽屉展开大卡内层磁贴的常态描边色：比主页略清晰，保证磁贴边界在卡面凹槽内一目了然。</summary>
+    public static Color DrawerIdleBorderColor(bool lightSurface) => SettingsService.Current.TileTheme switch
+    {
+        TileTheme.NeonCyber => lightSurface
+            ? Color.FromArgb(0x80, 64, 96, 132)
+            : Color.FromArgb(0x8C, 210, 232, 255),
+        _ => TileBorderColorFor(SettingsAccent)
+    };
+
     public static Color DrawerAccentFor(Color accent) => SettingsService.Current.TileTheme switch
     {
         TileTheme.MechaWorkshop => Mix(Color.FromArgb(255, 178, 52, 48), accent, 0.14),
@@ -466,6 +475,85 @@ public static class TileStyle
         return (background, LauncherAppearance.PreferDarkInk(SampleSurface(background), backdrop, DarkInkColor, Opacity));
     }
 
+    /// <summary>
+    /// 抽屉展开卡片内的磁贴表面解析：避免磁贴与抽屉卡面同色融为一体（包括深浅主题、玻璃透明与无颜色磁贴）。
+    /// </summary>
+    private static (Brush Background, bool DarkInk) DrawerTileLook(Color accent, bool noColor, bool drawerLightSurface)
+    {
+        var theme = SettingsService.Current.TileTheme;
+        if (noColor)
+        {
+            var bg = drawerLightSurface
+                ? TwoToneFill(
+                    theme == TileTheme.WarmPaper ? Color.FromArgb(0xFC, 255, 253, 249) : Color.FromArgb(0xFC, 255, 255, 255),
+                    theme == TileTheme.WarmPaper ? Color.FromArgb(0xF6, 246, 239, 228) : Color.FromArgb(0xF6, 239, 245, 253))
+                : TwoToneFill(
+                    Mix(Color.FromArgb(0xF4, 52, 62, 80), accent, 0.14),
+                    Mix(Color.FromArgb(0xF4, 34, 42, 56), accent, 0.10));
+            return (bg, drawerLightSurface);
+        }
+
+        var fill = DrawerElevatedTileFill(theme, accent, drawerLightSurface);
+        var wellBackdrop = drawerLightSurface
+            ? Color.FromArgb(255, 224, 219, 212)
+            : Color.FromArgb(255, 9, 11, 16);
+        return (fill, LauncherAppearance.PreferDarkInk(SampleSurface(fill), wellBackdrop, DarkInkColor, 1.0));
+    }
+
+    private static LinearGradientBrush DrawerElevatedTileFill(TileTheme theme, Color accent, bool drawerLightSurface)
+    {
+        var settings = SettingsService.Current;
+        var fill = ThemeTileFill(theme, accent, settings);
+
+        if (theme == TileTheme.NeonCyber)
+        {
+            var baseWell = Color.FromArgb(255, 28, 40, 58);
+            foreach (var stop in fill.GradientStops)
+            {
+                var solid = LauncherAppearance.CompositeLayer(stop.Color, baseWell);
+                var lifted = Mix(Mix(solid, accent, 0.16), Microsoft.UI.Colors.White, 0.12);
+                stop.Color = Color.FromArgb(0xF5, lifted.R, lifted.G, lifted.B);
+            }
+            return fill;
+        }
+
+        if (theme is TileTheme.WarmPaper or TileTheme.SilverMist)
+        {
+            foreach (var stop in fill.GradientStops)
+            {
+                var c = stop.Color;
+                var lifted = drawerLightSurface ? Mix(c, Microsoft.UI.Colors.White, 0.38) : c;
+                stop.Color = Color.FromArgb(0xFF, lifted.R, lifted.G, lifted.B);
+            }
+            return fill;
+        }
+
+        if (theme is TileTheme.MechaWorkshop or TileTheme.PopComic)
+        {
+            foreach (var stop in fill.GradientStops)
+                stop.Color = Color.FromArgb(0xFF, stop.Color.R, stop.Color.G, stop.Color.B);
+            return fill;
+        }
+
+        if (theme == TileTheme.RetroCrt)
+        {
+            return TwoToneFill(
+                Color.FromArgb(0xFF, 22, 62, 36),
+                Color.FromArgb(0xFF, 11, 36, 20));
+        }
+
+        // 其余深色主题（黑金/绯红暗刃/极光/星夜/像素/赛博）：去半透并相对深色凹槽提亮、适度带入磁贴强调色，
+        // 保持主题辨识度的同时让磁贴在展开卡片内层次分明。
+        foreach (var stop in fill.GradientStops)
+        {
+            var c = Color.FromArgb(0xFF, stop.Color.R, stop.Color.G, stop.Color.B);
+            var tinted = Mix(c, accent, 0.16);
+            var lifted = Mix(tinted, Microsoft.UI.Colors.White, 0.12);
+            stop.Color = Color.FromArgb(0xFF, lifted.R, lifted.G, lifted.B);
+        }
+        return fill;
+    }
+
     private static Color SampleSurface(Brush? background) => background switch
     {
         SolidColorBrush solid => solid.Color,
@@ -474,9 +562,9 @@ public static class TileStyle
         _ => Microsoft.UI.Colors.Transparent
     };
 
-    private static void ApplyTileAppearance(Border tile, bool darkInk, Color? accent = null)
+    private static void ApplyTileAppearance(Border tile, bool darkInk, Color? accent = null, bool inDrawer = false)
     {
-        tile.Opacity = Opacity;
+        tile.Opacity = inDrawer ? Math.Max(Opacity, 0.96) : Opacity;
         tile.RequestedTheme = darkInk ? ElementTheme.Light : ElementTheme.Dark;
         GameThemeVisuals.ApplyTile(tile, SettingsService.Current.TileTheme, accent);
     }
@@ -677,7 +765,7 @@ public static class TileStyle
     /// </summary>
     public static Border BuildStandardTile(
         LaunchItem item, LaunchItem? group, double width, double height, Windows.UI.Color accent, bool noColor,
-        bool forceSmall = false)
+        bool forceSmall = false, bool inDrawer = false, bool drawerLightSurface = false)
     {
         // 抽屉"统一磁贴大小"开启时传 forceSmall：忽略磁贴自身大小，一律按小磁贴渲染
         var small = forceSmall || item.Size == TileSize.Small;
@@ -755,13 +843,15 @@ public static class TileStyle
             };
             if (titleBar is not null) CoverTitleBars.Add(coverTile, titleBar);
             if (coverRunDot is not null) RunningAppDots.Add(coverTile, coverRunDot);
-            ApplyTileAppearance(coverTile, false);
+            ApplyTileAppearance(coverTile, false, inDrawer: inDrawer);
             return coverTile;
         }
 
-        var (background, darkInk) = TileLook(accent, noColor);
+        var (background, darkInk) = inDrawer
+            ? DrawerTileLook(accent, noColor, drawerLightSurface)
+            : TileLook(accent, noColor);
         var grid = new Grid();
-        if (!noColor && !UsesCustomMountedFace(SettingsService.Current.TileTheme))
+        if ((!noColor || inDrawer) && !UsesCustomMountedFace(SettingsService.Current.TileTheme))
             grid.Children.Add(CreateSubtleTopSheen(radius, darkInk));
 
         // 名称开关关闭 / 无颜色磁贴时不显示名称；小磁贴从图标下方居中显示标题
@@ -910,7 +1000,78 @@ public static class TileStyle
             RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5)
         };
         if (appRunDot is not null) RunningAppDots.Add(tile, appRunDot);
-        ApplyTileAppearance(tile, darkInk, IsFixedTile(item) ? null : accent);
+        ApplyTileAppearance(tile, darkInk, IsFixedTile(item) ? null : accent, inDrawer: inDrawer);
+        return tile;
+    }
+
+    /// <summary>
+    /// 构建抽屉「全部应用」卡片内单个 1×1 应用磁贴：复用抽屉高对比卡面与主题装饰框，
+    /// 并返回 Image 与占位 FontIcon 引用，便于后台提取图标完成后原地无缝替换。
+    /// </summary>
+    public static Border BuildDrawerAppTile(
+        DrawerAllAppEntry entry, double width, double height, Windows.UI.Color accent, bool drawerLightSurface,
+        out Image iconImage, out FontIcon fallbackGlyph)
+    {
+        var radius = Radius;
+        var (background, darkInk) = DrawerTileLook(accent, noColor: false, drawerLightSurface);
+        var grid = new Grid();
+        if (!UsesCustomMountedFace(SettingsService.Current.TileTheme))
+            grid.Children.Add(CreateSubtleTopSheen(radius, darkInk));
+
+        var hasIcon = !string.IsNullOrEmpty(entry.IconPath) && File.Exists(entry.IconPath);
+        iconImage = new Image
+        {
+            Source = hasIcon ? LaunchItem.CachedImage(entry.IconPath!, 96) : null,
+            Width = 34,
+            Height = 34,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = hasIcon ? Visibility.Visible : Visibility.Collapsed,
+            IsHitTestVisible = false
+        };
+        fallbackGlyph = new FontIcon
+        {
+            Glyph = entry.Glyph,
+            FontSize = 26,
+            Foreground = TileGlyphInk(darkInk, accent, noColor: false),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = hasIcon ? Visibility.Collapsed : Visibility.Visible,
+            IsHitTestVisible = false
+        };
+        var iconLayer = new Grid { Width = 34, Height = 34, IsHitTestVisible = false };
+        iconLayer.Children.Add(fallbackGlyph);
+        iconLayer.Children.Add(iconImage);
+        grid.Children.Add(WrapIconWithGlow(iconLayer, 34, accent, darkInk, noColor: false, VerticalAlignment.Top, new Thickness(0, 10, 0, 0)));
+
+        grid.Children.Add(new TextBlock
+        {
+            Text = entry.Name,
+            FontSize = 11,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = TileInk(darkInk),
+            Margin = new Thickness(6, 0, 6, 6),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            TextAlignment = Microsoft.UI.Xaml.TextAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxWidth = Math.Max(20, width - 12),
+            IsHitTestVisible = false
+        });
+
+        var tile = new Border
+        {
+            Width = width,
+            Height = height,
+            CornerRadius = new CornerRadius(radius),
+            Background = background,
+            BorderBrush = new SolidColorBrush(TileBorderColorFor(accent)),
+            BorderThickness = new Thickness(TileBorderThickness),
+            Child = grid,
+            RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5)
+        };
+        ApplyTileAppearance(tile, darkInk, accent, inDrawer: true);
         return tile;
     }
 
@@ -3347,9 +3508,12 @@ public static class TileStyle
     /// 内容由 FillSystemTile 按当前面板项写入。
     /// </summary>
     public static (Border Tile, SystemTileRefs Refs) BuildSystemTile(
-        LaunchItem item, double width, double height, Windows.UI.Color accent, bool noColor)
+        LaunchItem item, double width, double height, Windows.UI.Color accent, bool noColor,
+        bool inDrawer = false, bool drawerLightSurface = false)
     {
-        var (background, darkInk) = TileLook(accent, noColor);
+        var (background, darkInk) = inDrawer
+            ? DrawerTileLook(accent, noColor, drawerLightSurface)
+            : TileLook(accent, noColor);
         var ink = TileInk(darkInk);
         var refs = new SystemTileRefs
         {
@@ -3421,7 +3585,7 @@ public static class TileStyle
             BorderThickness = new Thickness(TileBorderThickness),
             Child = grid
         };
-        ApplyTileAppearance(tile, darkInk, accent);
+        ApplyTileAppearance(tile, darkInk, accent, inDrawer: inDrawer);
         refs.Tile = tile;
         return (tile, refs);
     }
@@ -3526,9 +3690,12 @@ public static class TileStyle
     /// 内容由 FillPerformanceTile 按当前查看项写入。
     /// </summary>
     public static (Border Tile, PerformanceTileRefs Refs) BuildPerformanceTile(
-        LaunchItem item, double width, double height, Windows.UI.Color accent, bool noColor)
+        LaunchItem item, double width, double height, Windows.UI.Color accent, bool noColor,
+        bool inDrawer = false, bool drawerLightSurface = false)
     {
-        var (background, darkInk) = TileLook(accent, noColor);
+        var (background, darkInk) = inDrawer
+            ? DrawerTileLook(accent, noColor, drawerLightSurface)
+            : TileLook(accent, noColor);
         var ink = TileInk(darkInk);
         var refs = new PerformanceTileRefs
         {
@@ -3721,7 +3888,7 @@ public static class TileStyle
             BorderThickness = new Thickness(TileBorderThickness),
             Child = grid
         };
-        ApplyTileAppearance(tile, darkInk, accent);
+        ApplyTileAppearance(tile, darkInk, accent, inDrawer: inDrawer);
         refs.Tile = tile;
         return (tile, refs);
     }

@@ -1018,12 +1018,14 @@ public static class TileStyle
         if (!UsesCustomMountedFace(SettingsService.Current.TileTheme))
             grid.Children.Add(CreateSubtleTopSheen(radius, darkInk));
 
+        var compactTile = width < 78;
+        var iconDim = compactTile ? Math.Round(width * 0.40) : 34.0;
         var hasIcon = !string.IsNullOrEmpty(entry.IconPath) && File.Exists(entry.IconPath);
         iconImage = new Image
         {
             Source = hasIcon ? LaunchItem.CachedImage(entry.IconPath!, 96) : null,
-            Width = 34,
-            Height = 34,
+            Width = iconDim,
+            Height = iconDim,
             Stretch = Stretch.Uniform,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
@@ -1033,30 +1035,31 @@ public static class TileStyle
         fallbackGlyph = new FontIcon
         {
             Glyph = entry.Glyph,
-            FontSize = 26,
+            FontSize = compactTile ? Math.Round(width * 0.31) : 26,
             Foreground = TileGlyphInk(darkInk, accent, noColor: false),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             Visibility = hasIcon ? Visibility.Collapsed : Visibility.Visible,
             IsHitTestVisible = false
         };
-        var iconLayer = new Grid { Width = 34, Height = 34, IsHitTestVisible = false };
+        var iconLayer = new Grid { Width = iconDim, Height = iconDim, IsHitTestVisible = false };
         iconLayer.Children.Add(fallbackGlyph);
         iconLayer.Children.Add(iconImage);
-        grid.Children.Add(WrapIconWithGlow(iconLayer, 34, accent, darkInk, noColor: false, VerticalAlignment.Top, new Thickness(0, 10, 0, 0)));
+        grid.Children.Add(WrapIconWithGlow(iconLayer, iconDim, accent, darkInk, noColor: false, VerticalAlignment.Top,
+            new Thickness(0, compactTile ? Math.Round(width * 0.11) : 10, 0, 0)));
 
         grid.Children.Add(new TextBlock
         {
             Text = entry.Name,
-            FontSize = 11,
+            FontSize = compactTile ? 10.5 : 11,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Foreground = TileInk(darkInk),
-            Margin = new Thickness(6, 0, 6, 6),
+            Margin = new Thickness(5, 0, 5, compactTile ? 5 : 6),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Bottom,
             TextAlignment = Microsoft.UI.Xaml.TextAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxWidth = Math.Max(20, width - 12),
+            MaxWidth = Math.Max(20, width - 10),
             IsHitTestVisible = false
         });
 

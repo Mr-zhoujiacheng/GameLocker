@@ -454,6 +454,7 @@ public partial class App : Application
             var arg = drawerPreviewIndex + 1 < argv.Length ? argv[drawerPreviewIndex + 1] : "0";
             var demo = string.Equals(arg, "demo", StringComparison.OrdinalIgnoreCase);
             var specialMode = string.Equals(arg, "allapps", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(arg, "allapps-cat", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(arg, "fan", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(arg, "uninstall", StringComparison.OrdinalIgnoreCase)
                 ? arg
@@ -468,7 +469,7 @@ public partial class App : Application
             }
             var frame = CreateLauncherPreviewFrame(preview);
             preview.Content = frame;
-            preview.AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(120, 60, 720, 920));
+            preview.AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(120, 60, 960, 980));
             frame.Navigate(typeof(MainPage));
             preview.Activate();
             if (frame.Content is MainPage mp)

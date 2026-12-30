@@ -423,9 +423,9 @@
                 <Canvas x:Name="DrawerFanCanvas" Height="240" HorizontalAlignment="Stretch"/>
             </Grid>
 
-            <!-- 阶段 2：卡牌展开大卡（抽牌动画后以修长竖向卡片居中呈现，深度匹配 10 套主题装饰框与字体） -->
+            <!-- 阶段 2：卡牌展开大卡（抽牌动画后以可容纳一排 4 个磁贴的舒展卡片居中呈现，深度匹配主题装饰框与字体） -->
             <Border x:Name="DrawerSheet" VerticalAlignment="Center" HorizontalAlignment="Center"
-                    Margin="22,24,22,24" CornerRadius="12" Visibility="Collapsed"
+                    Margin="12,18,12,18" CornerRadius="12" Visibility="Collapsed"
                     BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1.5">
                 <Border.Shadow>
                     <ThemeShadow/>
@@ -565,7 +565,7 @@
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
-                            <Grid Grid.Row="0" ColumnSpacing="4" Margin="0,0,0,5">
+                            <Grid Grid.Row="0" ColumnSpacing="6" Margin="0,0,0,5">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="*"/>
@@ -579,10 +579,11 @@
                                                HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Border>
                                 <ScrollViewer x:Name="DrawerAllAppsCategoryScroll" Grid.Column="1"
+                                              HorizontalContentAlignment="Left"
                                               HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Hidden"
                                               VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
                                     <StackPanel x:Name="DrawerAllAppsCategoryBar" Orientation="Horizontal" Spacing="2"
-                                                HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                HorizontalAlignment="Left" VerticalAlignment="Center"/>
                                 </ScrollViewer>
                                 <Border x:Name="DrawerAllAppsNextCatBtn" Grid.Column="2" Height="24" MinWidth="28"
                                         Padding="6,0" CornerRadius="5" BorderThickness="1" VerticalAlignment="Center"

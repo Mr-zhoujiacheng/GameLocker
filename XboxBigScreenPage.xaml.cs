@@ -78,6 +78,7 @@ public sealed partial class XboxBigScreenPage : Page
         public required Grid ArtHost { get; init; }
         public required Border InnerRim { get; init; }
         public Border? RunningBadge { get; init; }
+        public Border? TitleBand { get; init; }
         public Guid? GameId { get; init; }
         public Storyboard? HaloStoryboard { get; set; }
         public bool TransitionsAttached { get; set; }
@@ -337,8 +338,9 @@ public sealed partial class XboxBigScreenPage : Page
         };
         if (!_detailExpanded)
         {
-            TopRowTransform.TranslateY = GetCollapsedTopRowOffset();
+            TopRowTransform.TranslateY = IsXboxTheme ? 0 : GetCollapsedTopRowOffset();
             DetailStageTransform.TranslateY = GetCollapsedDetailOffset();
+        ApplyXboxTileRowDock();
         }
 
         ApplySwitchDockPlacement();
@@ -383,7 +385,7 @@ public sealed partial class XboxBigScreenPage : Page
         var wasExpanded = _detailExpanded;
         _detailExpanded = expanded;
         var targetDetailY = expanded ? 4.0 : GetCollapsedDetailOffset();
-        var targetTopRowY = expanded ? -260.0 : GetCollapsedTopRowOffset();
+        var targetTopRowY = expanded ? -260.0 : (IsXboxTheme ? 0.0 : GetCollapsedTopRowOffset());
         var targetTopRowOpacity = expanded ? 0.0 : 1.0;
         var targetScrimOpacity = expanded ? 0.0 : 1.0;
 
@@ -527,7 +529,9 @@ public sealed partial class XboxBigScreenPage : Page
             XboxNetworkIcon.Glyph = netGlyph;
             XboxNetworkIcon.Foreground = netFg;
             SwitchNetworkIcon.Glyph = netGlyph;
-            SwitchNetworkIcon.Foreground = netFg;
+            SwitchNetworkIcon.Foreground = IsSwitchTheme
+                ? new SolidColorBrush(Color.FromArgb(0xFF, 0x1A, 0x1C, 0x20))
+                : netFg;
         }
         catch
         {
@@ -536,7 +540,9 @@ public sealed partial class XboxBigScreenPage : Page
             XboxNetworkIcon.Glyph = "\uE783";
             XboxNetworkIcon.Foreground = MutedInkBrush;
             SwitchNetworkIcon.Glyph = "\uE783";
-            SwitchNetworkIcon.Foreground = MutedInkBrush;
+            SwitchNetworkIcon.Foreground = IsSwitchTheme
+                ? new SolidColorBrush(Color.FromArgb(0xFF, 0x1A, 0x1C, 0x20))
+                : MutedInkBrush;
         }
 
         try
@@ -579,7 +585,9 @@ public sealed partial class XboxBigScreenPage : Page
                 XboxBatteryText.Text = pctText;
 
                 SwitchBatteryFillBar.Width = Math.Max(clamped > 0 ? 2.5 : 0.0, clamped / 100.0 * 19.4);
-                SwitchBatteryFillBar.Background = fillBrush;
+                SwitchBatteryFillBar.Background = clamped <= 15
+                    ? fillBrush
+                    : new SolidColorBrush(Color.FromArgb(0xFF, 0x34, 0xC7, 0x59));
                 SwitchBatteryBoltIcon.Visibility = boltVis;
                 SwitchBatteryText.Text = pctText;
             }
@@ -688,9 +696,11 @@ public sealed partial class XboxBigScreenPage : Page
         XboxNavFavoritesBtn.Foreground = !isGames ? PureWhiteBrush : InactiveTabInk;
 
         // Switch 顶部扁平文字分类，当前项用青色
-        SwitchNavGamesLabel.Foreground = isGames ? new SolidColorBrush(Color.FromArgb(0xFF, 0x3A, 0xEB, 0xF7)) : InactiveTabInk;
+        var switchActive = new SolidColorBrush(Color.FromArgb(0xFF, 0x2F, 0x80, 0xED));
+        var switchIdle = new SolidColorBrush(Color.FromArgb(0xFF, 0x5C, 0x60, 0x68));
+        SwitchNavGamesLabel.Foreground = isGames ? switchActive : switchIdle;
         SwitchNavGamesLabel.FontWeight = isGames ? FontWeights.SemiBold : FontWeights.Normal;
-        SwitchNavFavoritesLabel.Foreground = !isGames ? new SolidColorBrush(Color.FromArgb(0xFF, 0x3A, 0xEB, 0xF7)) : InactiveTabInk;
+        SwitchNavFavoritesLabel.Foreground = !isGames ? switchActive : switchIdle;
         SwitchNavFavoritesLabel.FontWeight = !isGames ? FontWeights.SemiBold : FontWeights.Normal;
         if (SwitchNavGamesIndicator is not null)
             SwitchNavGamesIndicator.Opacity = isGames ? 1.0 : 0.0;
@@ -814,13 +824,59 @@ public sealed partial class XboxBigScreenPage : Page
         _stripSlots.Add(tailSlot);
         _stripButtons.Add(tailSlot.Button);
         GameStripPanel.Children.Add(tailSlot.Button);
+        AppendSwitchPlaceholderTiles();
 
         GameStripPanel.Height = TileSelectedSize + 10;
-        GameStripPanel.Width = _stripSlots.Count > 0
-            ? (_stripSlots.Count - 1) * (TileUnselectedSize + TileSpacing) + TileSelectedSize
+        var visualCount = GameStripPanel.Children.Count;
+        GameStripPanel.Width = visualCount > 0
+            ? (visualCount - 1) * (TileUnselectedSize + TileSpacing) + TileSelectedSize
             : 0;
 
         PrewarmStripHeroBitmaps();
+        RepositionSwitchPlaceholders();
+    }
+
+    private readonly List<Border> _switchPlaceholders = [];
+
+    private void AppendSwitchPlaceholderTiles()
+    {
+        _switchPlaceholders.Clear();
+        if (!IsSwitchTheme) return;
+        var need = Math.Max(0, 5 - _stripSlots.Count);
+        for (var i = 0; i < need; i++)
+        {
+            var card = new Border
+            {
+                Width = TileUnselectedSize,
+                Height = TileUnselectedSize,
+                CornerRadius = new CornerRadius(TileArtCornerRadius),
+                Background = new SolidColorBrush(Color.FromArgb(0xFF, 0xF8, 0xF8, 0xFA)),
+                IsHitTestVisible = false,
+                Opacity = 0.92
+            };
+            _switchPlaceholders.Add(card);
+            GameStripPanel.Children.Add(card);
+        }
+    }
+
+    private void RepositionSwitchPlaceholders()
+    {
+        if (_switchPlaceholders.Count == 0) return;
+        var pitch = TileUnselectedSize + TileSpacing;
+        var extra = TileSelectedSize - TileUnselectedSize;
+        var start = _stripSlots.Count;
+        for (var i = 0; i < _switchPlaceholders.Count; i++)
+        {
+            var index = start + i;
+            var x = index * pitch + (_selectedStripIndex < index ? extra : 0);
+            var y = GetStripTileRestY(selected: false) + (TileSelectedSize - TileUnselectedSize) * 0.0;
+            // 占位卡按未选中尺寸底边/居中对齐
+            y = (TileSelectedSize - TileUnselectedSize) * 0.5;
+            Canvas.SetLeft(_switchPlaceholders[i], x + 8);
+            Canvas.SetTop(_switchPlaceholders[i], y + 8);
+            _switchPlaceholders[i].Width = Math.Max(40, TileUnselectedSize - 16);
+            _switchPlaceholders[i].Height = Math.Max(40, TileUnselectedSize - 16);
+        }
     }
 
     private void PrewarmStripHeroBitmaps()
@@ -873,7 +929,7 @@ public sealed partial class XboxBigScreenPage : Page
         var artRadius = TileArtCornerRadius;
         var artHost = new Grid
         {
-            Margin = new Thickness(IsSwitchTheme ? 10 : 8),
+            Margin = new Thickness(IsSwitchTheme ? 8 : 7),
             CornerRadius = new CornerRadius(artRadius),
             Background = ThemeCardSurfaceBrush
         };
@@ -989,7 +1045,32 @@ public sealed partial class XboxBigScreenPage : Page
             });
         }
 
-        var slot = WrapPs5TileShell(artHost, innerRim, index, StripTileKind.Game, game.Id, runningBadge);
+        Border? titleBand = null;
+        if (IsXboxTheme)
+        {
+            titleBand = new Border
+            {
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Height = 40,
+                Background = new SolidColorBrush(Color.FromArgb(0xCC, 0x12, 0x14, 0x18)),
+                Visibility = Visibility.Collapsed,
+                IsHitTestVisible = false,
+                Child = new TextBlock
+                {
+                    Text = game.DisplayName,
+                    FontSize = 14,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = PureWhiteBrush,
+                    Margin = new Thickness(10, 0, 10, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    MaxLines = 1
+                }
+            };
+            artHost.Children.Add(titleBand);
+        }
+
+        var slot = WrapPs5TileShell(artHost, innerRim, index, StripTileKind.Game, game.Id, runningBadge, titleBand: titleBand);
         ToolTipService.SetToolTip(slot.Button, game.DisplayName);
 
         slot.Button.Click += (_, _) =>
@@ -1006,7 +1087,7 @@ public sealed partial class XboxBigScreenPage : Page
     private StripTileSlot CreateAddGameTile(int index)
     {
         var circular = false;
-        var inset = IsSwitchTheme ? 10.0 : 8.0;
+        var inset = IsSwitchTheme ? 8.0 : 7.0;
         var artRadius = TileArtCornerRadius;
         var artHost = new Grid
         {
@@ -1015,7 +1096,7 @@ public sealed partial class XboxBigScreenPage : Page
             Background = _bigScreenTheme switch
             {
                 BigScreenTheme.Xbox => new SolidColorBrush(Color.FromArgb(0xEA, 0x22, 0x26, 0x2B)),
-                BigScreenTheme.Switch => new SolidColorBrush(Color.FromArgb(0xFF, 0x47, 0x47, 0x47)),
+                BigScreenTheme.Switch => new SolidColorBrush(Color.FromArgb(0xFF, 0xF8, 0xF8, 0xFA)),
                 _ => (Brush)new LinearGradientBrush
                 {
                     StartPoint = new Windows.Foundation.Point(0, 0),
@@ -1049,7 +1130,7 @@ public sealed partial class XboxBigScreenPage : Page
                     {
                         Glyph = "\uE710",
                         FontSize = 16,
-                        Foreground = PureWhiteBrush,
+                        Foreground = IsSwitchTheme ? new SolidColorBrush(Color.FromArgb(0xFF, 0x3A, 0x3E, 0x46)) : PureWhiteBrush,
                         HorizontalAlignment = HorizontalAlignment.Center,
                         VerticalAlignment = VerticalAlignment.Center
                     }
@@ -1059,7 +1140,9 @@ public sealed partial class XboxBigScreenPage : Page
                     Text = "添加游戏",
                     FontSize = 13,
                     FontWeight = FontWeights.Medium,
-                    Foreground = new SolidColorBrush(Color.FromArgb(0xC8, 0xE6, 0xF0, 0xFF)),
+                    Foreground = IsSwitchTheme
+                        ? new SolidColorBrush(Color.FromArgb(0xFF, 0x3A, 0x3E, 0x46))
+                        : new SolidColorBrush(Color.FromArgb(0xC8, 0xE6, 0xF0, 0xFF)),
                     HorizontalAlignment = HorizontalAlignment.Center
                 }
             }
@@ -1093,7 +1176,7 @@ public sealed partial class XboxBigScreenPage : Page
         return slot;
     }
 
-    private StripTileSlot WrapPs5TileShell(Grid artHost, Border innerRim, int index, StripTileKind kind, Guid? gameId, Border? runningBadge, bool circular = false)
+    private StripTileSlot WrapPs5TileShell(Grid artHost, Border innerRim, int index, StripTileKind kind, Guid? gameId, Border? runningBadge, bool circular = false, Border? titleBand = null)
     {
         var circPad = circular ? 19.0 : 0.0;
         var haloR = circular ? (TileSelectedSize - circPad * 2) * 0.5 : TileHaloCornerRadius;
@@ -1130,11 +1213,11 @@ public sealed partial class XboxBigScreenPage : Page
                         : new Thickness(6, 10, 6, 1),
             CornerRadius = new CornerRadius(shadowR),
             Background = IsSwitchTheme
-                ? new SolidColorBrush(Color.FromArgb(0xFF, 0x1E, 0x20, 0x24))
+                ? new SolidColorBrush(Color.FromArgb(0x28, 0x1A, 0x1C, 0x20))
                 : IsXboxTheme
                     ? new SolidColorBrush(Color.FromArgb(0xF0, 0x0E, 0x11, 0x16))
                     : new SolidColorBrush(Color.FromArgb(0x60, 0x00, 0x00, 0x00)),
-            Opacity = IsSwitchTheme ? 0.55 : (IsXboxTheme ? 0.72 : 0.55),
+            Opacity = IsSwitchTheme ? 0.9 : (IsXboxTheme ? 0.72 : 0.55),
             IsHitTestVisible = false
         };
 
@@ -1166,6 +1249,7 @@ public sealed partial class XboxBigScreenPage : Page
             ArtHost = artHost,
             InnerRim = innerRim,
             RunningBadge = runningBadge,
+            TitleBand = titleBand,
             GameId = gameId
         };
 
@@ -1318,7 +1402,9 @@ public sealed partial class XboxBigScreenPage : Page
         var targetOpacity = selected ? 1.0 : (slot.IsPointerOver ? 1.0 : 0.90);
 
         Canvas.SetZIndex(slot.Button, selected ? 12 : 1);
-        slot.ShadowBackplate.Opacity = IsSwitchTheme ? (selected ? 0.96 : 0.72) : (selected ? 0.90 : 0.55);
+        slot.ShadowBackplate.Opacity = IsSwitchTheme ? (selected ? 0.55 : 0.28) : (selected ? 0.90 : 0.55);
+        if (slot.TitleBand is not null)
+            slot.TitleBand.Visibility = IsXboxTheme && selected ? Visibility.Visible : Visibility.Collapsed;
         UpdateStripSlotRing(slot, selected);
 
         var btn = slot.Button;
@@ -1348,6 +1434,8 @@ public sealed partial class XboxBigScreenPage : Page
         btn.Translation = new Vector3(targetX, targetY, 0f);
         btn.Scale = new Vector3(targetScale, targetScale, 1f);
         btn.Opacity = targetOpacity;
+        if (index == _stripSlots.Count - 1)
+            RepositionSwitchPlaceholders();
     }
 
     private void UpdateStripSlotRing(StripTileSlot slot, bool selected)
@@ -1545,6 +1633,7 @@ public sealed partial class XboxBigScreenPage : Page
         ApplyCachedRunningState();
         UpdateXboxAndSwitchHomeData(game);
         RebuildDetailActionButtonsList();
+        ApplySwitchLightChrome();
     }
 
     private void ApplyHeaderStatsTrophyMode(GameLibraryEntry game, GameAchievementSummary? summary)
@@ -1690,14 +1779,9 @@ public sealed partial class XboxBigScreenPage : Page
         if (IsXboxTheme && !_detailExpanded && _libraryDetailGame is null)
         {
             _detailActionButtons.Add(XboxBentoPlayBtn);
+            _detailActionButtons.Add(XboxHomeBrowseBtn);
             _detailActionButtons.Add(XboxBentoPlaytimeBtn);
-            _detailActionButtons.Add(XboxBentoAchievementBtn);
-            if (XboxBentoStopBtn.Visibility == Visibility.Visible) _detailActionButtons.Add(XboxBentoStopBtn);
-            _detailActionButtons.Add(XboxBentoFavoriteBtn);
-            _detailActionButtons.Add(XboxBentoDetailsBtn);
             _detailActionButtons.Add(XboxBentoSettingsBtn);
-            if (XboxBentoModBtn.Visibility == Visibility.Visible) _detailActionButtons.Add(XboxBentoModBtn);
-            if (XboxBentoCloudBtn.Visibility == Visibility.Visible) _detailActionButtons.Add(XboxBentoCloudBtn);
         }
         else if (IsSwitchTheme && !_detailExpanded && _libraryDetailGame is null)
         {
@@ -2425,16 +2509,12 @@ public sealed partial class XboxBigScreenPage : Page
 
             if (isSwitchDock)
             {
-                btn.BorderBrush = focused ? ThemeFocusRingBrush : new SolidColorBrush(Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF));
-                btn.BorderThickness = new Thickness(focused ? 3.4 : 1.0);
-                AnimateTileTransform(btn, focused ? 1.12 : 1.0, focused ? -4.0 : 0.0, 1.0, animate: true);
-                if (btn.Parent is StackPanel wrap && wrap.Children.Count > 1 && wrap.Children[1] is TextBlock lbl)
-                {
-                    lbl.Foreground = focused
-                        ? new SolidColorBrush(Color.FromArgb(0xFF, 0x1E, 0xE8, 0xDC))
-                        : new SolidColorBrush(Color.FromArgb(0xA8, 0xD0, 0xD8, 0xE0));
-                    lbl.FontWeight = focused ? FontWeights.SemiBold : FontWeights.Medium;
-                }
+                btn.BorderBrush = focused ? ThemeFocusRingBrush : ClearBrush;
+                btn.BorderThickness = new Thickness(focused ? 3.2 : 0.0);
+                AnimateTileTransform(btn, focused ? 1.06 : 1.0, 0.0, 1.0, animate: true);
+                if (focused && SwitchDockFocusLabel is not null
+                    && btn.Parent is StackPanel wrap && wrap.Children.Count > 1 && wrap.Children[1] is TextBlock lbl)
+                    SwitchDockFocusLabel.Text = lbl.Text;
             }
             else if (IsXboxTheme && !_detailExpanded && _libraryDetailGame is null)
             {
@@ -2510,8 +2590,8 @@ public sealed partial class XboxBigScreenPage : Page
             }
             else if (isActiveXboxTab)
             {
-                btn.Background = new SolidColorBrush(Color.FromArgb(0xE6, 0xF4, 0xF7, 0xF5));
-                btn.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0x10, 0x7C, 0x10));
+                btn.Background = new SolidColorBrush(Color.FromArgb(0x3A, 0xFF, 0xFF, 0xFF));
+                btn.Foreground = PureWhiteBrush;
             }
             else if (isActiveSwitchTab)
             {
@@ -2551,7 +2631,7 @@ public sealed partial class XboxBigScreenPage : Page
         else if (ReferenceEquals(btn, XboxBentoPlaytimeBtn) || ReferenceEquals(btn, XboxBentoAchievementBtn)
             || ReferenceEquals(btn, XboxBentoDetailsBtn) || ReferenceEquals(btn, SwitchDockDetailsBtn))
             OnXboxExpandDetailsClicked(btn, new RoutedEventArgs());
-        else if (ReferenceEquals(btn, SwitchDockAllGamesBtn))
+        else if (ReferenceEquals(btn, SwitchDockAllGamesBtn) || ReferenceEquals(btn, XboxHomeBrowseBtn))
             OpenAllGamesOverlay();
         else if (ReferenceEquals(btn, ModActionButton) || ReferenceEquals(btn, XboxBentoModBtn) || ReferenceEquals(btn, SwitchDockModBtn))
         { PlayUiSound(UiSoundKind.Confirm); OnModActionClicked(this, new RoutedEventArgs()); }

@@ -241,6 +241,7 @@ public sealed partial class XboxBigScreenPage
         _row3MediaCards.Add(new DetailShelfEntry(wallpaperBtn, wallpaperAction));
 
         UpdateDetailRowsFocusVisuals(scrollIntoView: false);
+        ApplySwitchLightChrome();
 
         _overviewWork = LoadOverviewAsyncData(
             game,
@@ -1521,7 +1522,7 @@ public sealed partial class XboxBigScreenPage
             Background = ThemeCardSurfaceBrush,
             CornerRadius = new CornerRadius(r)
         };
-        if (art is not null)
+        if (art is not null && !(_bigScreenTheme == BigScreenTheme.Switch && poster is null))
         {
             root.Children.Add(new Image
             {
@@ -1537,13 +1538,13 @@ public sealed partial class XboxBigScreenPage
             var topColor = _bigScreenTheme switch
             {
                 BigScreenTheme.Xbox => Color.FromArgb(0xFF, 0x1D, 0x24, 0x28),
-                BigScreenTheme.Switch => Color.FromArgb(0xFF, 0x2D, 0x31, 0x3B),
+                BigScreenTheme.Switch => Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF),
                 _ => Color.FromArgb(0xFF, 0x1A, 0x26, 0x3E)
             };
             var botColor = _bigScreenTheme switch
             {
                 BigScreenTheme.Xbox => Color.FromArgb(0xFF, 0x13, 0x16, 0x1A),
-                BigScreenTheme.Switch => Color.FromArgb(0xFF, 0x22, 0x25, 0x2D),
+                BigScreenTheme.Switch => Color.FromArgb(0xFF, 0xF4, 0xF5, 0xF7),
                 _ => Color.FromArgb(0xFF, 0x0C, 0x12, 0x20)
             };
             root.Children.Add(new Border
@@ -1562,21 +1563,25 @@ public sealed partial class XboxBigScreenPage
         }
 
         if (poster is not null) root.Children.Add(poster);
-        root.Children.Add(new Border
+        var skipScrim = _bigScreenTheme == BigScreenTheme.Switch && poster is null;
+        if (!skipScrim)
         {
-            IsHitTestVisible = false,
-            Background = new LinearGradientBrush
+            root.Children.Add(new Border
             {
-                StartPoint = new Windows.Foundation.Point(0, 0),
-                EndPoint = new Windows.Foundation.Point(0, 1),
-                GradientStops =
+                IsHitTestVisible = false,
+                Background = new LinearGradientBrush
                 {
-                    new GradientStop { Offset = 0.00, Color = Color.FromArgb(lighterScrim ? (byte)0x54 : (byte)0x78, 0x06, 0x0A, 0x14) },
-                    new GradientStop { Offset = 0.45, Color = Color.FromArgb(lighterScrim ? (byte)0x18 : (byte)0x56, 0x06, 0x0A, 0x14) },
-                    new GradientStop { Offset = 1.00, Color = Color.FromArgb(lighterScrim ? (byte)0xBA : (byte)0xDF, 0x06, 0x0A, 0x14) }
+                    StartPoint = new Windows.Foundation.Point(0, 0),
+                    EndPoint = new Windows.Foundation.Point(0, 1),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(lighterScrim ? (byte)0x54 : (byte)0x78, 0x06, 0x0A, 0x14) },
+                        new GradientStop { Offset = 0.45, Color = Color.FromArgb(lighterScrim ? (byte)0x18 : (byte)0x56, 0x06, 0x0A, 0x14) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(lighterScrim ? (byte)0xBA : (byte)0xDF, 0x06, 0x0A, 0x14) }
+                    }
                 }
-            }
-        });
+            });
+        }
         return root;
     }
 

@@ -84,7 +84,7 @@ public sealed partial class XboxBigScreenPage
     private StripTileSlot CreateAllGamesTile(int index, int totalCount)
     {
         var circular = false;
-        var inset = IsSwitchTheme ? 10.0 : 8.0;
+        var inset = IsSwitchTheme ? 8.0 : 7.0;
         var artRadius = TileArtCornerRadius;
         var artHost = new Grid
         {
@@ -93,7 +93,7 @@ public sealed partial class XboxBigScreenPage
             Background = _bigScreenTheme switch
             {
                 BigScreenTheme.Xbox => new SolidColorBrush(Color.FromArgb(0xEA, 0x22, 0x26, 0x2B)),
-                BigScreenTheme.Switch => new SolidColorBrush(Color.FromArgb(0xFF, 0x47, 0x47, 0x47)),
+                BigScreenTheme.Switch => new SolidColorBrush(Color.FromArgb(0xFF, 0xF8, 0xF8, 0xFA)),
                 _ => (Brush)new LinearGradientBrush
                 {
                     StartPoint = new Point(0, 0),
@@ -155,10 +155,10 @@ public sealed partial class XboxBigScreenPage
             },
             BigScreenTheme.Switch => new[]
             {
-                Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF),
-                Color.FromArgb(0xE8, 0xFF, 0xFF, 0xFF),
-                Color.FromArgb(0xE8, 0xFF, 0xFF, 0xFF),
-                Color.FromArgb(0xFF, 0x1C, 0xE8, 0xF5)
+                Color.FromArgb(0xFF, 0x2F, 0x80, 0xED),
+                Color.FromArgb(0xFF, 0x38, 0xC6, 0xF4),
+                Color.FromArgb(0xFF, 0x38, 0xC6, 0xF4),
+                Color.FromArgb(0xFF, 0x2F, 0x80, 0xED)
             },
             _ => new[]
             {
@@ -193,14 +193,16 @@ public sealed partial class XboxBigScreenPage
                     Text = "全部游戏",
                     FontSize = 13.5,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = PureWhiteBrush,
+                    Foreground = IsSwitchTheme ? new SolidColorBrush(Color.FromArgb(0xFF, 0x1E, 0x20, 0x24)) : PureWhiteBrush,
                     HorizontalAlignment = HorizontalAlignment.Center
                 },
                 new TextBlock
                 {
                     Text = $"共 {totalCount} 款",
                     FontSize = 11.5,
-                    Foreground = new SolidColorBrush(Color.FromArgb(0xB8, 0xC8, 0xE2, 0xFA)),
+                    Foreground = IsSwitchTheme
+                        ? new SolidColorBrush(Color.FromArgb(0xFF, 0x5C, 0x60, 0x68))
+                        : new SolidColorBrush(Color.FromArgb(0xB8, 0xC8, 0xE2, 0xFA)),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     Margin = new Thickness(0, -3, 0, 0)
                 }
@@ -1411,6 +1413,17 @@ public sealed partial class XboxBigScreenPage
     {
         StyleTopTab(AllGamesTabAllButton, AllGamesTabAllLabel, AllGamesTabAllIndicator, !_allGamesFilterFavorites);
         StyleTopTab(AllGamesTabFavButton, AllGamesTabFavLabel, AllGamesTabFavIndicator, _allGamesFilterFavorites);
+        if (IsSwitchTheme)
+        {
+            var active = new SolidColorBrush(Color.FromArgb(0xFF, 0x2F, 0x80, 0xED));
+            var idle = new SolidColorBrush(Color.FromArgb(0xFF, 0x5C, 0x60, 0x68));
+            AllGamesTabAllLabel.Foreground = !_allGamesFilterFavorites ? active : idle;
+            AllGamesTabFavLabel.Foreground = _allGamesFilterFavorites ? active : idle;
+            AllGamesSortButton.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0x1E, 0x20, 0x24));
+            AllGamesBackButton.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0x1E, 0x20, 0x24));
+            AllGamesSearchIconButton.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0x1E, 0x20, 0x24));
+            AllGamesAddIconButton.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0x1E, 0x20, 0x24));
+        }
     }
 
     private void UpdateAllGamesSortLabel()

@@ -321,9 +321,9 @@ public sealed partial class XboxBigScreenPage : Page
         return _bigScreenTheme switch
         {
             // Xbox：底部紧凑操作区与 Fluent 统计卡，把大片上半屏留给动态游戏背景与底齐磁贴行
-            BigScreenTheme.Xbox => Math.Clamp(Math.Round(stageH - 224.0), 230.0, 470.0),
-            // Switch：大号图标居中展示，底部清爽呈现操作按钮与统计卡（大标题由上方青色标条承担）
-            BigScreenTheme.Switch => Math.Clamp(Math.Round(stageH - 188.0), 260.0, 500.0),
+            BigScreenTheme.Xbox => Math.Clamp(Math.Round(stageH - 236.0), 220.0, 470.0),
+            // Switch：大号圆角图标居中展示，底部清爽呈现操作按钮与统计卡（大标题由上方白色标条承担）
+            BigScreenTheme.Switch => Math.Clamp(Math.Round(stageH - 196.0), 250.0, 500.0),
             // PS5：顶部留出大片壁纸呼吸空间，底部呈现完整标题+操作按钮 + 第一排半遮盖露头
             _ => Math.Clamp(Math.Round(stageH - 242.0), 190.0, 448.0)
         };
@@ -860,7 +860,7 @@ public sealed partial class XboxBigScreenPage : Page
         var artRadius = TileArtCornerRadius;
         var artHost = new Grid
         {
-            Margin = new Thickness(7),
+            Margin = new Thickness(IsSwitchTheme ? 8 : 7),
             CornerRadius = new CornerRadius(artRadius),
             Background = ThemeCardSurfaceBrush
         };
@@ -992,9 +992,9 @@ public sealed partial class XboxBigScreenPage : Page
 
     private StripTileSlot CreateAddGameTile(int index)
     {
-        var circular = IsSwitchTheme;
-        var inset = circular ? 26.0 : 7.0;
-        var artRadius = circular ? (TileSelectedSize - inset * 2) * 0.5 : TileArtCornerRadius;
+        var circular = false;
+        var inset = IsSwitchTheme ? 8.0 : 7.0;
+        var artRadius = TileArtCornerRadius;
         var artHost = new Grid
         {
             Margin = new Thickness(inset),
@@ -1117,7 +1117,7 @@ public sealed partial class XboxBigScreenPage : Page
                         : new Thickness(6, 10, 6, 1),
             CornerRadius = new CornerRadius(shadowR),
             Background = IsSwitchTheme
-                ? new SolidColorBrush(Color.FromArgb(0xFF, 0x2D, 0x2D, 0x2D))
+                ? new SolidColorBrush(Color.FromArgb(0xFF, 0x2A, 0x2D, 0x34))
                 : IsXboxTheme
                     ? new SolidColorBrush(Color.FromArgb(0xE8, 0x0C, 0x0F, 0x11))
                     : new SolidColorBrush(Color.FromArgb(0x60, 0x00, 0x00, 0x00)),
@@ -1952,7 +1952,7 @@ public sealed partial class XboxBigScreenPage : Page
                     return;
                 }
                 RestoreTrailerPosition(id);
-                BackdropVideoHost.Opacity = IsSwitchTheme ? 0.34 : 0.78;
+                BackdropVideoHost.Opacity = ThemeTrailerVideoOpacity;
                 MuteVideoButton.Visibility = Visibility.Visible;
                 MuteVideoIcon.Glyph = _videoMuted ? "\uE74F" : "\uE767";
                 XboxNavMuteBtn.Visibility = Visibility.Visible;

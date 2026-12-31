@@ -27,8 +27,8 @@ public sealed partial class XboxBigScreenPage
     }
 
     private const double AllGamesTargetCardWidth = 190.0;
-    private const double AllGamesCardGapX = 4.0;
-    private const double AllGamesCardGapY = 4.0;
+    private double AllGamesCardGapX => ThemeAllGamesCardGap;
+    private double AllGamesCardGapY => ThemeAllGamesCardGap;
     private const double AllGamesGridDesktopEdgeMargin = 48.0;
     private const double AllGamesGridCompactEdgeMargin = 28.0;
 
@@ -83,9 +83,9 @@ public sealed partial class XboxBigScreenPage
 
     private StripTileSlot CreateAllGamesTile(int index, int totalCount)
     {
-        var circular = IsSwitchTheme;
-        var inset = circular ? 26.0 : 7.0;
-        var artRadius = circular ? (TileSelectedSize - inset * 2) * 0.5 : TileArtCornerRadius;
+        var circular = false;
+        var inset = IsSwitchTheme ? 8.0 : 7.0;
+        var artRadius = TileArtCornerRadius;
         var artHost = new Grid
         {
             Margin = new Thickness(inset),

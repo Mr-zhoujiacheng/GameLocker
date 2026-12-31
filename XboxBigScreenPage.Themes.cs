@@ -239,11 +239,29 @@ public sealed partial class XboxBigScreenPage
             BigScreenTheme.Xbox => Math.Max(
                 8.0,
                 Math.Round(stageH - XboxHomeCardBlockHeight - (TileSelectedSize + 18.0) - 6.0)),
-            // Switch 2：浅色画布上标题 + 大方标靠上
-            BigScreenTheme.Switch => Math.Clamp(Math.Round(8.0 * ThemeUiScale), 4.0, 16.0),
+            // Switch 2：标题、大方标和白色胶囊坞作为一组，在顶栏与底栏之间垂直居中
+            BigScreenTheme.Switch => GetSwitchHomeCenteredOffset(),
             // PlayStation 5：紧凑贴顶横排
             _ => 0.0
         };
+    }
+
+    private double GetSwitchHomeCenteredOffset()
+    {
+        var stageH = MainStage?.ActualHeight > 100 ? MainStage.ActualHeight : 684.0;
+        var titleAndTiles = TopRowStage?.ActualHeight > TileSelectedSize
+            ? TopRowStage.ActualHeight
+            : 46.0 + TileSelectedSize + 24.0;
+        var gap = Math.Round(22.0 * ThemeUiScale);
+        var dockH = SwitchHomeStage?.ActualHeight > 40
+            ? SwitchHomeStage.ActualHeight
+            : Math.Round(112.0 * ThemeUiScale);
+        var groupH = titleAndTiles + gap + dockH;
+        var free = Math.Max(0.0, stageH - groupH);
+        // 整组居中，略向上收一点，让胶囊落在下三分之一，底部不再空出一大块
+        var offset = Math.Round(free * 0.46);
+        var maxOffset = Math.Max(12.0, stageH - groupH - 10.0);
+        return Math.Clamp(offset, 12.0, maxOffset);
     }
 
     private double GetStripTileRestY(bool selected) => _bigScreenTheme switch
@@ -453,25 +471,26 @@ public sealed partial class XboxBigScreenPage
         var rowBottom = (TopRowTransform?.TranslateY ?? GetCollapsedTopRowOffset())
             + (TopRowStage?.ActualHeight > 40 ? TopRowStage.ActualHeight : TileSelectedSize + 64.0);
         var stageH = MainStage?.ActualHeight > 100 ? MainStage.ActualHeight : 684.0;
-        // 白色胶囊坞紧贴大方标下方，标签落在胶囊正下方
-        var top = rowBottom + Math.Round(10.0 * ThemeUiScale);
-        var dockH = 108.0;
-        var maxTop = Math.Max(120.0, stageH - dockH - 8.0);
+        // 白色胶囊坞跟在大方标下方，整组位置由居中偏移决定
+        var gap = Math.Round(22.0 * ThemeUiScale);
+        var top = rowBottom + gap;
+        var dockH = SwitchHomeStage.ActualHeight > 40 ? SwitchHomeStage.ActualHeight : 112.0;
+        var maxTop = Math.Max(120.0, stageH - dockH - 10.0);
         SwitchHomeStage.VerticalAlignment = VerticalAlignment.Top;
         SwitchHomeStage.HorizontalAlignment = HorizontalAlignment.Center;
         SwitchHomeStage.Margin = new Thickness(48, Math.Min(top, maxTop), 48, 0);
 
-        if (TopRowStage is not null && TopRowStage.ActualHeight < TileSelectedSize)
+        DispatcherQueue.TryEnqueue(() =>
         {
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (!IsSwitchTheme || SwitchHomeStage is null || TopRowStage is null) return;
-                var settled = (TopRowTransform?.TranslateY ?? 0) + TopRowStage.ActualHeight
-                    + Math.Round(18.0 * ThemeUiScale);
-                var limit = Math.Max(120.0, (MainStage?.ActualHeight ?? 684.0) - 116.0);
-                SwitchHomeStage.Margin = new Thickness(48, Math.Min(settled, limit), 48, 0);
-            });
-        }
+            if (!IsSwitchTheme || SwitchHomeStage is null || TopRowStage is null || _detailExpanded) return;
+            if (TopRowTransform is not null)
+                TopRowTransform.TranslateY = GetSwitchHomeCenteredOffset();
+            var settledRow = (TopRowTransform?.TranslateY ?? 0) + TopRowStage.ActualHeight;
+            var settled = settledRow + Math.Round(22.0 * ThemeUiScale);
+            var measuredDock = SwitchHomeStage.ActualHeight > 40 ? SwitchHomeStage.ActualHeight : 112.0;
+            var limit = Math.Max(120.0, (MainStage?.ActualHeight ?? 684.0) - measuredDock - 10.0);
+            SwitchHomeStage.Margin = new Thickness(48, Math.Min(settled, limit), 48, 0);
+        });
     }
 
     private void ApplySwitchDetailScrim()

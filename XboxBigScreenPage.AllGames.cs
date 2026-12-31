@@ -247,10 +247,40 @@ public sealed partial class XboxBigScreenPage
         _lastBackdropPath = null;
         RebuildAllGamesBackdropWallIfNeeded();
 
-        AllGamesBackdropStage.Visibility = Visibility.Visible;
         BackdropImageA.Opacity = 0;
         BackdropImageB.Opacity = 0;
+        if (IsSwitchTheme)
+        {
+            // Switch 浅色画布上不再铺深色封面墙，避免预览文字变成深底深字
+            AllGamesBackdropStage.Opacity = 0;
+            AllGamesBackdropStage.Visibility = Visibility.Collapsed;
+            return;
+        }
+        AllGamesBackdropStage.Visibility = Visibility.Visible;
         AllGamesBackdropStage.Opacity = 1.0;
+        LayoutAllGamesBackdropWall();
+    }
+
+    private void LayoutAllGamesBackdropWall()
+    {
+        if (AllGamesBackdropWallHost is null) return;
+        // 封面墙必须落在顶栏磁贴行下方，避免倾斜卡片压住「全部游戏」磁贴和封面条
+        var stripClearance = Math.Max(TileSelectedSize + 78.0, (TopRowStage?.ActualHeight ?? 0) + 96.0);
+        AllGamesBackdropWallHost.VerticalAlignment = VerticalAlignment.Bottom;
+        AllGamesBackdropWallHost.Margin = new Thickness(0, stripClearance, -95, 28);
+        var stageH = AllGamesBackdropStage?.ActualHeight > 100
+            ? AllGamesBackdropStage.ActualHeight
+            : (MainStage?.ActualHeight > 100 ? MainStage.ActualHeight + 80 : 1080.0);
+        var available = Math.Max(220.0, stageH - stripClearance - 36.0);
+        var wallH = 3 * 186.0 + 2 * 16.0;
+        var scale = Math.Clamp(available / wallH, 0.62, 1.0);
+        AllGamesBackdropWallHost.RenderTransformOrigin = new Point(0.5, 1.0);
+        if (AllGamesBackdropWallHost.RenderTransform is CompositeTransform wallTransform)
+        {
+            wallTransform.Rotation = -11;
+            wallTransform.ScaleX = scale;
+            wallTransform.ScaleY = scale;
+        }
     }
 
     private void HideAllGamesBackdrop(bool animate)
@@ -390,7 +420,11 @@ public sealed partial class XboxBigScreenPage
         var favoriteCount = _filteredGames.Count(g => g.Favorite);
 
         AllGamesPreviewEyebrowIcon.Glyph = isFav ? "\uEB52" : "\uF0E2";
-        AllGamesPreviewEyebrowIcon.Foreground = isFav ? HeartPinkBrush : new SolidColorBrush(Color.FromArgb(0xFF, 0x8C, 0xD8, 0xFF));
+        AllGamesPreviewEyebrowIcon.Foreground = isFav
+            ? HeartPinkBrush
+            : IsSwitchTheme
+                ? new SolidColorBrush(Color.FromArgb(0xFF, 0x2E, 0x73, 0xB8))
+                : new SolidColorBrush(Color.FromArgb(0xFF, 0x8C, 0xD8, 0xFF));
         AllGamesPreviewEyebrowText.Text = isFav ? "收藏夹" : "游戏库";
         AllGamesPreviewTitle.Text = isFav ? "全部喜欢" : "全部游戏";
         AllGamesPreviewMetaLine.Text = hiddenCount > 0
@@ -518,6 +552,7 @@ public sealed partial class XboxBigScreenPage
                     FontSize = 13.5,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = PureWhiteBrush,
+                    Tag = "keep-light",
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
                 }
@@ -533,6 +568,8 @@ public sealed partial class XboxBigScreenPage
             moreBtn.Click += (_, _) => OpenAllGamesOverlay();
             AllGamesPreviewThumbsPanel.Children.Add(moreBtn);
         }
+
+        ApplySwitchLightChrome();
     }
 
     private void UpdateAllGamesPreviewActionVisuals()
@@ -602,6 +639,7 @@ public sealed partial class XboxBigScreenPage
 
         UpdateAllGamesFocusVisuals(scrollIntoView: true, animateCards: false);
         UpdateAllGamesBackdrop(immediate: true);
+        ApplySwitchLightChrome();
         if (playSound) PlayUiSound(UiSoundKind.Confirm);
         Focus(FocusState.Programmatic);
     }
@@ -827,6 +865,7 @@ public sealed partial class XboxBigScreenPage
 
         var titleOverlay = new Border
         {
+            Tag = "keep-light",
             VerticalAlignment = VerticalAlignment.Bottom,
             Padding = new Thickness(11, 26, 11, 10),
             Opacity = 0,
@@ -1026,12 +1065,19 @@ public sealed partial class XboxBigScreenPage
         var edgeMargin = viewportW < 960.0 ? AllGamesGridCompactEdgeMargin : AllGamesGridDesktopEdgeMargin;
         var headerMarginX = edgeMargin + 4.0;
 
+        var viewportH = AllGamesGridScroll.ActualHeight > 80
+            ? AllGamesGridScroll.ActualHeight
+            : (MainStage?.ActualHeight > 100 ? MainStage.ActualHeight : 720.0);
+        var bottomPad = viewportH < 640.0 ? 40.0 : 28.0;
         if (Math.Abs(AllGamesGridPanel.Margin.Left - edgeMargin) > 0.5
-            || Math.Abs(AllGamesGridPanel.Margin.Right - edgeMargin) > 0.5)
+            || Math.Abs(AllGamesGridPanel.Margin.Right - edgeMargin) > 0.5
+            || Math.Abs(AllGamesGridPanel.Margin.Bottom - bottomPad) > 0.5)
         {
-            AllGamesGridPanel.Margin = new Thickness(edgeMargin, 12, edgeMargin, 28);
+            AllGamesGridPanel.Margin = new Thickness(edgeMargin, 12, edgeMargin, bottomPad);
             AllGamesHeaderBar.Margin = new Thickness(headerMarginX, 18, headerMarginX, 10);
         }
+        if (AllGamesGridScroll.Margin.Bottom < 16.0)
+            AllGamesGridScroll.Margin = new Thickness(0, 0, 0, 18);
 
         var availableW = Math.Max(180.0, viewportW - edgeMargin * 2.0);
         var cols = Math.Max(2, (int)Math.Round((availableW + AllGamesCardGapX) / (AllGamesTargetCardWidth + AllGamesCardGapX)));
@@ -1172,8 +1218,8 @@ public sealed partial class XboxBigScreenPage
 
             if (cardTop < viewTop + 16)
                 AllGamesGridScroll.ChangeView(null, Math.Max(0, cardTop - 20), null, disableAnimation: false);
-            else if (cardBottom > viewTop + viewH - 20)
-                AllGamesGridScroll.ChangeView(null, Math.Max(0, cardBottom - viewH + 28), null, disableAnimation: false);
+            else if (cardBottom > viewTop + viewH - 28)
+                AllGamesGridScroll.ChangeView(null, Math.Max(0, cardBottom - viewH + 36), null, disableAnimation: false);
         }
         catch { }
     }
@@ -1424,6 +1470,13 @@ public sealed partial class XboxBigScreenPage
             AllGamesSearchIconButton.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0x1E, 0x20, 0x24));
             AllGamesAddIconButton.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0x1E, 0x20, 0x24));
         }
+        else
+        {
+            AllGamesSortButton.Foreground = PureWhiteBrush;
+            AllGamesBackButton.Foreground = PureWhiteBrush;
+            AllGamesSearchIconButton.Foreground = PureWhiteBrush;
+            AllGamesAddIconButton.Foreground = PureWhiteBrush;
+        }
     }
 
     private void UpdateAllGamesSortLabel()
@@ -1481,7 +1534,9 @@ public sealed partial class XboxBigScreenPage
         else
         {
             AllGamesSearchHost.Visibility = Visibility.Visible;
+            ApplySearchChrome();
             AllGamesSearchBox.Focus(FocusState.Programmatic);
+            ApplySearchChrome();
         }
     }
 

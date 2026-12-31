@@ -16,6 +16,7 @@ public sealed partial class XboxBigScreenPage
 
     private bool IsXboxTheme => _bigScreenTheme == BigScreenTheme.Xbox;
     private bool IsSwitchTheme => _bigScreenTheme == BigScreenTheme.Switch;
+    private readonly Dictionary<DependencyObject, Brush> _switchSavedInk = new();
     private bool UsesCustomHomeStage => IsXboxTheme || IsSwitchTheme;
 
     // ---- 主题驱动几何尺寸：PS5 顶部小圆角 | Xbox 英雄大磁贴 | Switch 巨型方标 ----
@@ -401,14 +402,20 @@ public sealed partial class XboxBigScreenPage
         SwitchHomeStage.Opacity = showSwitchHome ? 1.0 : 0.0;
         SwitchHomeStage.IsHitTestVisible = showSwitchHome;
 
-        // 防止「全部游戏预览」/「空库引导」与上方磁贴行重叠：动态留出顶部封面行高度，并同步封面行位置
-        if (AllGamesPreviewView is not null)
-            AllGamesPreviewView.Margin = new Thickness(52, TileSelectedSize + 24, 52, 24);
-        if (EmptyLibraryView is not null)
-            EmptyLibraryView.Margin = _stripSlots.Count > 0 ? new Thickness(0, TileSelectedSize + 18, 0, 0) : new Thickness(0);
+        // 防止「全部游戏预览」/「空库引导」与上方磁贴行重叠：按磁贴行真实底边留白，并同步封面行位置
         ApplyXboxTileRowDock();
         if (!_detailExpanded && TopRowTransform is not null)
             TopRowTransform.TranslateY = IsXboxTheme ? 0 : GetCollapsedTopRowOffset();
+        var rowBottom = (TopRowTransform?.TranslateY ?? 0)
+            + (TopRowStage?.ActualHeight > 40 ? TopRowStage.ActualHeight : TileSelectedSize + 48.0);
+        var stripClearance = Math.Max(TileSelectedSize + 64.0, rowBottom + 32.0);
+        if (AllGamesPreviewView is not null)
+            AllGamesPreviewView.Margin = new Thickness(52, stripClearance, 52, 24);
+        if (EmptyLibraryView is not null)
+            EmptyLibraryView.Margin = _stripSlots.Count > 0 ? new Thickness(0, stripClearance, 0, 0) : new Thickness(0);
+        if (SwitchSelectedTitleHost is not null && IsSwitchTheme
+            && (AllGamesPreviewView?.Visibility == Visibility.Visible || EmptyLibraryView?.Visibility == Visibility.Visible))
+            SwitchSelectedTitleHost.Visibility = Visibility.Collapsed;
 
         ApplySwitchDockPlacement();
 
@@ -444,7 +451,9 @@ public sealed partial class XboxBigScreenPage
     private void ApplyXboxTileRowDock()
     {
         if (TopRowStage is null) return;
-        if (IsXboxTheme && !_detailExpanded && _libraryDetailGame is null && !_allGamesOpen)
+        var previewOpen = AllGamesPreviewView?.Visibility == Visibility.Visible
+            || EmptyLibraryView?.Visibility == Visibility.Visible;
+        if (IsXboxTheme && !_detailExpanded && _libraryDetailGame is null && !_allGamesOpen && !previewOpen)
         {
             TopRowStage.VerticalAlignment = VerticalAlignment.Bottom;
             TopRowStage.Margin = new Thickness(0, 0, 0, XboxHomeCardBlockHeight + 4);
@@ -483,6 +492,16 @@ public sealed partial class XboxBigScreenPage
         DispatcherQueue.TryEnqueue(() =>
         {
             if (!IsSwitchTheme || SwitchHomeStage is null || TopRowStage is null || _detailExpanded) return;
+            // 预览/空库态必须保持磁贴贴顶，避免延迟回调把封面行重新居中后压住「全部游戏」文案
+            var previewOpen = AllGamesPreviewView?.Visibility == Visibility.Visible
+                || EmptyLibraryView?.Visibility == Visibility.Visible
+                || _allGamesOpen;
+            if (previewOpen)
+            {
+                if (TopRowTransform is not null)
+                    TopRowTransform.TranslateY = 0;
+                return;
+            }
             if (TopRowTransform is not null)
                 TopRowTransform.TranslateY = GetSwitchHomeCenteredOffset();
             var settledRow = (TopRowTransform?.TranslateY ?? 0) + TopRowStage.ActualHeight;
@@ -603,6 +622,14 @@ public sealed partial class XboxBigScreenPage
     {
         if (SwitchSelectedTitleText is null) return;
         if (!IsSwitchTheme)
+        {
+            SwitchSelectedTitleHost.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        // 选中「全部游戏」时预览区自己有标题，浮层标题会压在磁贴上
+        if (AllGamesPreviewView?.Visibility == Visibility.Visible
+            || EmptyLibraryView?.Visibility == Visibility.Visible)
         {
             SwitchSelectedTitleHost.Visibility = Visibility.Collapsed;
             return;
@@ -806,6 +833,7 @@ public sealed partial class XboxBigScreenPage
             ? new SolidColorBrush(Color.FromArgb(0xFF, 0x1E, 0x20, 0x24))
             : PureWhiteBrush;
         AllGamesSearchBox.Foreground = SearchBox.Foreground;
+        ApplySearchChrome();
 
         SearchBoxHost.CornerRadius = searchRadius;
         SearchBoxHost.Background = searchBg;
@@ -1131,12 +1159,13 @@ public sealed partial class XboxBigScreenPage
                 SetXboxDomeHintBadge(HintBBadge, HintBLetter, Color.FromArgb(0xFF, 0xF5, 0x54, 0x54), Color.FromArgb(0xFF, 0xB8, 0x1E, 0x1E), Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
                 SetXboxDomeHintBadge(HintXBadge, HintXLetter, Color.FromArgb(0xFF, 0x42, 0xA2, 0xF8), Color.FromArgb(0xFF, 0x16, 0x5C, 0xB8), Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
                 SetXboxDomeHintBadge(HintYBadge, HintYLetter, Color.FromArgb(0xFF, 0xFF, 0xD6, 0x42), Color.FromArgb(0xFF, 0xC8, 0x90, 0x08), Color.FromArgb(0xFF, 0x12, 0x14, 0x18));
-                HintMenuIcon.Glyph = "\uE700";
+                HintMenuIcon.Text = "\uE700";
                 HintMenuIcon.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xEE, 0xF5, 0xFF));
                 HintMenuBadge.Background = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
                 HintMenuBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x4A, 0xFF, 0xFF, 0xFF));
                 HintMenuBadge.BorderThickness = new Thickness(1.2);
                 ApplyHintLabelInk(darkInk: false);
+                RestoreDarkHintGlyphs();
                 break;
 
             case BigScreenTheme.Switch:
@@ -1149,12 +1178,14 @@ public sealed partial class XboxBigScreenPage
                 SetSolidHintBadge(HintBBadge, HintBLetter, nsBlack, nsWhite);
                 SetSolidHintBadge(HintXBadge, HintXLetter, nsBlack, nsWhite);
                 SetSolidHintBadge(HintYBadge, HintYLetter, nsBlack, nsWhite);
-                HintMenuIcon.Glyph = "\uE710";
+                HintMenuIcon.Text = "\uE710";
                 HintMenuIcon.Foreground = new SolidColorBrush(nsWhite);
+                HintMenuIcon.FontSize = 13;
                 HintMenuBadge.Background = new SolidColorBrush(nsBlack);
                 HintMenuBadge.BorderBrush = ClearBrush;
                 HintMenuBadge.BorderThickness = new Thickness(0);
                 ApplyHintLabelInk(darkInk: true);
+                ApplySwitchHintGlyphs();
                 break;
 
             default:
@@ -1177,14 +1208,163 @@ public sealed partial class XboxBigScreenPage
                 SetOutlinedHintBadge(HintBBadge, HintBLetter, Color.FromArgb(0x72, 0xFF, 0x75, 0x75), Color.FromArgb(0xFF, 0xFF, 0x82, 0x82));
                 SetOutlinedHintBadge(HintXBadge, HintXLetter, Color.FromArgb(0x72, 0x5C, 0xC0, 0xFF), Color.FromArgb(0xFF, 0x74, 0xCA, 0xFF));
                 SetOutlinedHintBadge(HintYBadge, HintYLetter, Color.FromArgb(0x72, 0xFF, 0xD2, 0x5E), Color.FromArgb(0xFF, 0xFF, 0xD8, 0x70));
-                HintMenuIcon.Glyph = "\uE700";
+                HintMenuIcon.Text = "\uE700";
                 HintMenuIcon.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xEE, 0xF5, 0xFF));
                 HintMenuBadge.Background = new SolidColorBrush(Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF));
                 HintMenuBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x4A, 0xFF, 0xFF, 0xFF));
                 HintMenuBadge.BorderThickness = new Thickness(1.2);
                 ApplyHintLabelInk(darkInk: false);
+                RestoreDarkHintGlyphs();
                 break;
         }
+    }
+
+    private void ApplySwitchHintGlyphs()
+    {
+        var ink = new SolidColorBrush(Color.FromArgb(0xFF, 0x1E, 0x20, 0x24));
+        var white = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
+        if (HintDpadH is not null) HintDpadH.Fill = ink;
+        if (HintDpadV is not null) HintDpadV.Fill = ink;
+        if (HintDpadBadge is not null)
+        {
+            HintDpadBadge.Background = new SolidColorBrush(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF));
+            HintDpadBadge.BorderBrush = ink;
+        }
+        if (HintShoulderBadge is not null)
+        {
+            HintShoulderBadge.Background = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
+            HintShoulderBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, 0x1E, 0x20, 0x24));
+        }
+        if (HintShoulderText is not null) HintShoulderText.Foreground = ink;
+        HintALetter.Foreground = white;
+        HintBLetter.Foreground = white;
+        HintXLetter.Foreground = white;
+        HintYLetter.Foreground = white;
+        HintMenuIcon.Text = "\uE710";
+        HintMenuIcon.FontSize = 13;
+        HintMenuIcon.Foreground = white;
+        if (AllGamesLbBadge is not null)
+        {
+            AllGamesLbBadge.Background = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
+            AllGamesLbBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, 0x1E, 0x20, 0x24));
+        }
+        if (AllGamesRbBadge is not null)
+        {
+            AllGamesRbBadge.Background = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
+            AllGamesRbBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, 0x1E, 0x20, 0x24));
+        }
+        if (AllGamesLbText is not null) AllGamesLbText.Foreground = ink;
+        if (AllGamesRbText is not null) AllGamesRbText.Foreground = ink;
+    }
+
+    private void RestoreDarkHintGlyphs()
+    {
+        var white = new SolidColorBrush(Color.FromArgb(0xF0, 0xFF, 0xFF, 0xFF));
+        if (HintDpadH is not null) HintDpadH.Fill = white;
+        if (HintDpadV is not null) HintDpadV.Fill = white;
+        if (HintDpadBadge is not null)
+        {
+            HintDpadBadge.Background = new SolidColorBrush(Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF));
+            HintDpadBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x4A, 0xFF, 0xFF, 0xFF));
+        }
+        if (HintShoulderBadge is not null)
+        {
+            HintShoulderBadge.Background = new SolidColorBrush(Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF));
+            HintShoulderBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF));
+        }
+        if (HintShoulderText is not null)
+            HintShoulderText.Foreground = new SolidColorBrush(Color.FromArgb(0xEB, 0xF4, 0xFF, 0xFF));
+        if (AllGamesLbText is not null)
+            AllGamesLbText.Foreground = new SolidColorBrush(Color.FromArgb(0xB8, 0xE4, 0xF2, 0xFF));
+        if (AllGamesRbText is not null)
+            AllGamesRbText.Foreground = new SolidColorBrush(Color.FromArgb(0xB8, 0xE4, 0xF2, 0xFF));
+        if (AllGamesLbBadge is not null)
+        {
+            AllGamesLbBadge.Background = new SolidColorBrush(Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF));
+            AllGamesLbBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF));
+        }
+        if (AllGamesRbBadge is not null)
+        {
+            AllGamesRbBadge.Background = new SolidColorBrush(Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF));
+            AllGamesRbBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF));
+        }
+        if (HintMenuIcon is not null)
+        {
+            HintMenuIcon.Text = "\uE700";
+            HintMenuIcon.FontSize = 11;
+            HintMenuIcon.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
+        }
+    }
+
+    private void ApplySearchChrome()
+    {
+        var light = IsSwitchTheme;
+        ApplySearchHostInk(SearchBoxHost, light);
+        ApplySearchHostInk(AllGamesSearchHost, light);
+        // 搜索框展开并获得焦点后，TextBox 模板会再套一层主题画刷，延后重刷一次以免浅色主题里留下深色输入底。
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            ApplySearchHostInk(SearchBoxHost, IsSwitchTheme);
+            ApplySearchHostInk(AllGamesSearchHost, IsSwitchTheme);
+        });
+    }
+
+    private static void ApplySearchHostInk(DependencyObject? host, bool light)
+    {
+        if (host is null) return;
+        if (host is FrameworkElement root)
+            root.RequestedTheme = light ? ElementTheme.Light : ElementTheme.Dark;
+
+        var ink = light
+            ? Color.FromArgb(0xFF, 0x1E, 0x20, 0x24)
+            : Color.FromArgb(0xFF, 0xF6, 0xF9, 0xFF);
+        var placeholder = light
+            ? Color.FromArgb(0xFF, 0x55, 0x5C, 0x68)
+            : Color.FromArgb(0xC8, 0xDC, 0xE6, 0xF5);
+        var iconInk = light
+            ? Color.FromArgb(0xFF, 0x1E, 0x20, 0x24)
+            : Color.FromArgb(0xC8, 0xDC, 0xE6, 0xF5);
+        PaintSearchNode(host, light, ink, placeholder, iconInk);
+    }
+
+    private static void PaintSearchNode(DependencyObject node, bool light, Color ink, Color placeholder, Color iconInk)
+    {
+        if (node is FrameworkElement element)
+            element.RequestedTheme = light ? ElementTheme.Light : ElementTheme.Dark;
+
+        if (node is FontIcon icon)
+            icon.Foreground = new SolidColorBrush(iconInk);
+        else if (node is TextBox box)
+        {
+            var inkBrush = new SolidColorBrush(ink);
+            var placeholderBrush = new SolidColorBrush(placeholder);
+            var clear = new SolidColorBrush(Color.FromArgb(0x00, 0x00, 0x00, 0x00));
+            box.RequestedTheme = light ? ElementTheme.Light : ElementTheme.Dark;
+            box.Foreground = inkBrush;
+            box.PlaceholderForeground = placeholderBrush;
+            box.Background = clear;
+            box.BorderThickness = new Thickness(0);
+            box.Resources["TextControlForeground"] = inkBrush;
+            box.Resources["TextControlForegroundPointerOver"] = inkBrush;
+            box.Resources["TextControlForegroundFocused"] = inkBrush;
+            box.Resources["TextControlPlaceholderForeground"] = placeholderBrush;
+            box.Resources["TextControlPlaceholderForegroundPointerOver"] = placeholderBrush;
+            box.Resources["TextControlPlaceholderForegroundFocused"] = placeholderBrush;
+            box.Resources["TextControlBackground"] = clear;
+            box.Resources["TextControlBackgroundPointerOver"] = clear;
+            box.Resources["TextControlBackgroundFocused"] = clear;
+            box.Resources["TextControlBorderBrush"] = clear;
+            box.Resources["TextControlBorderBrushPointerOver"] = clear;
+            box.Resources["TextControlBorderBrushFocused"] = clear;
+        }
+        else if (node is TextBlock tb && tb.Name is "PlaceholderText" or "PlaceholderTextContentPresenter")
+            tb.Foreground = new SolidColorBrush(placeholder);
+        else if (node is Border border && border.Name is "BorderElement" or "BackgroundElement")
+            border.Background = new SolidColorBrush(Color.FromArgb(0x00, 0x00, 0x00, 0x00));
+
+        var count = VisualTreeHelper.GetChildrenCount(node);
+        for (var i = 0; i < count; i++)
+            PaintSearchNode(VisualTreeHelper.GetChild(node, i), light, ink, placeholder, iconInk);
     }
 
     private void ApplyHintLabelInk(bool darkInk)
@@ -1262,6 +1442,13 @@ public sealed partial class XboxBigScreenPage
         XboxBrowseCoverB.Source = covers.Count > 1 ? TryLoadHomeBitmap(covers[1]) : null;
         XboxBrowseCoverC.Source = covers.Count > 2 ? TryLoadHomeBitmap(covers[2]) : null;
         XboxBrowseCountText.Text = $"{_allGames.Count} 款游戏";
+        var recordArt = _allGames
+            .Where(g => g.Id != game.Id)
+            .Select(g => g.HeroPath ?? g.CoverPath ?? g.SquareCoverPath)
+            .FirstOrDefault(p => !string.IsNullOrWhiteSpace(p))
+            ?? game.HeroPath ?? game.CoverPath ?? game.SquareCoverPath;
+        if (XboxRecordCardArt is not null)
+            XboxRecordCardArt.Source = TryLoadHomeBitmap(recordArt);
 
         var playtime = GameLibraryPlatformDataService.GetPlaytime(game);
         var (playNum, playUnit) = GameLibraryPlatformDataService.FormatPlaytimeParts(playtime.TotalSeconds);
@@ -1314,25 +1501,95 @@ public sealed partial class XboxBigScreenPage
                 FavoriteActionIcon.Foreground = light ? ink : PureWhiteBrush;
         }
 
-        if (!light) return;
+        if (EmptyLibraryView is not null)
+        {
+            EmptyLibraryView.Background = light
+                ? new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF))
+                : new SolidColorBrush(Color.FromArgb(0x99, 0x10, 0x17, 0x26));
+        }
+        if (AllGamesPreviewStatsCard is not null && light)
+        {
+            AllGamesPreviewStatsCard.Background = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
+            AllGamesPreviewStatsCard.BorderBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0xE0, 0xE3, 0xE8));
+        }
+        if (AllGamesEmptyView is not null)
+        {
+            AllGamesEmptyView.Background = light
+                ? new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF))
+                : new SolidColorBrush(Color.FromArgb(0x99, 0x10, 0x17, 0x26));
+            AllGamesEmptyView.BorderBrush = light
+                ? new SolidColorBrush(Color.FromArgb(0xFF, 0xE0, 0xE3, 0xE8))
+                : new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
+        }
+        if (AllGamesEmptyTitle is not null)
+            AllGamesEmptyTitle.Foreground = light ? ink : new SolidColorBrush(Color.FromArgb(0xFF, 0xF6, 0xF9, 0xFF));
+        if (AllGamesEmptySubtitle is not null)
+            AllGamesEmptySubtitle.Foreground = light ? muted : new SolidColorBrush(Color.FromArgb(0xB8, 0xD2, 0xE2, 0xF8));
+
+        if (!light)
+        {
+            RestoreSwitchLightInk();
+            return;
+        }
         RecolorSwitchLightTree(DetailStage, ink, muted);
         RecolorSwitchLightTree(AllGamesOverlay, ink, muted);
         RecolorSwitchLightTree(AllGamesPreviewView, ink, muted);
         RecolorSwitchLightTree(EmptyLibraryView, ink, muted);
+        RecolorSwitchLightTree(SearchBoxHost, ink, muted);
+        RecolorSwitchLightTree(AllGamesSearchHost, ink, muted);
+        ApplySwitchDetailButtonInk();
+        ApplySwitchHintGlyphs();
+    }
+
+    private void ApplySwitchDetailButtonInk()
+    {
+        var ink = new SolidColorBrush(Color.FromArgb(0xFF, 0x1A, 0x1C, 0x20));
+        foreach (var btn in new[] { StopGameButton, FavoriteActionButton, GameSettingsActionButton, ModActionButton, CloudSaveStatusButton, BackToAllGamesButton })
+        {
+            if (btn is null) continue;
+            btn.Foreground = ink;
+            RecolorSwitchLightTree(btn, ink, new SolidColorBrush(Color.FromArgb(0xFF, 0x55, 0x5C, 0x68)));
+        }
+        if (FavoriteActionIcon is not null && SelectedGame?.Favorite != true)
+            FavoriteActionIcon.Foreground = ink;
     }
 
     private void RecolorSwitchLightTree(DependencyObject? node, SolidColorBrush ink, SolidColorBrush muted)
     {
         if (node is null) return;
+        if (node is FrameworkElement tagged && tagged.Tag as string == "keep-light")
+            return;
         if (node is Button card && (_row2NewsCards.Any(c => ReferenceEquals(c.Button, card))
             || _row3MediaCards.Any(c => ReferenceEquals(c.Button, card))))
             return;
 
         if (node is TextBlock tb && tb.Foreground is SolidColorBrush brush && IsLightInk(brush.Color))
+        {
+            RememberSwitchInk(tb, tb.Foreground);
             tb.Foreground = brush.Color.A < 0xC0 ? muted : ink;
-        else if (node is FontIcon icon && icon.Foreground is SolidColorBrush iconBrush && IsLightInk(iconBrush.Color)
-                 && iconBrush.Color.R > 0xC0 && iconBrush.Color.G > 0xC0)
+        }
+        else if (node is FontIcon icon && (icon.Foreground is not SolidColorBrush iconBrush || IsLightInk(iconBrush.Color)))
+        {
+            RememberSwitchInk(icon, icon.Foreground);
             icon.Foreground = ink;
+        }
+        else if (node is TextBox box && (box.Foreground is not SolidColorBrush boxBrush || IsLightInk(boxBrush.Color)))
+        {
+            RememberSwitchInk(box, box.Foreground);
+            box.Foreground = ink;
+        }
+
+        if (node is Panel panel)
+        {
+            foreach (var child in panel.Children)
+                RecolorSwitchLightTree(child, ink, muted);
+        }
+        else if (node is Border border)
+            RecolorSwitchLightTree(border.Child, ink, muted);
+        else if (node is ContentControl content)
+            RecolorSwitchLightTree(content.Content as DependencyObject, ink, muted);
+        else if (node is UserControl user)
+            RecolorSwitchLightTree(user.Content as DependencyObject, ink, muted);
 
         var count = VisualTreeHelper.GetChildrenCount(node);
         for (var i = 0; i < count; i++)
@@ -1344,5 +1601,31 @@ public sealed partial class XboxBigScreenPage
         if (color.A < 0x40) return false;
         var lum = (0.2126 * color.R + 0.7152 * color.G + 0.0722 * color.B) / 255.0;
         return lum > 0.72;
+    }
+
+    private void RememberSwitchInk(DependencyObject node, Brush? original)
+    {
+        if (original is null || _switchSavedInk.ContainsKey(node)) return;
+        _switchSavedInk[node] = original;
+    }
+
+    private void RestoreSwitchLightInk()
+    {
+        foreach (var pair in _switchSavedInk)
+        {
+            switch (pair.Key)
+            {
+                case TextBlock tb:
+                    tb.Foreground = pair.Value;
+                    break;
+                case FontIcon icon:
+                    icon.Foreground = pair.Value;
+                    break;
+                case TextBox box:
+                    box.Foreground = pair.Value;
+                    break;
+            }
+        }
+        _switchSavedInk.Clear();
     }
 }

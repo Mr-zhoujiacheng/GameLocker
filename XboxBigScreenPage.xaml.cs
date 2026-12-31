@@ -314,6 +314,40 @@ public sealed partial class XboxBigScreenPage : Page
         SetDetailExpanded(false, animate: false);
         AttachHostActivity();
         DebugLog.Write($"[Xbox FSE] 大屏主页加载完成，游戏数={_allGames.Count}");
+        ApplyPreviewCaptureView();
+    }
+
+    private void ApplyPreviewCaptureView()
+    {
+        var view = Environment.GetEnvironmentVariable("GL_PREVIEW_VIEW");
+        if (string.IsNullOrWhiteSpace(view)) return;
+        var timer = DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(400);
+        timer.IsRepeating = true;
+        var attempts = 0;
+        timer.Tick += (_, _) =>
+        {
+            attempts++;
+            if (_stripSlots.Count == 0 || !_pageActive)
+            {
+                if (attempts > 50) timer.Stop();
+                return;
+            }
+            timer.Stop();
+            if (view is "allgames-tile" or "allgames")
+            {
+                var allIndex = _stripSlots.FindIndex(s => s.Kind == StripTileKind.AllGames);
+                if (allIndex >= 0) SelectStripIndex(allIndex, scrollIntoView: true);
+                if (view == "allgames") OpenAllGamesOverlay();
+            }
+            else if (view == "detail")
+            {
+                if (SelectedGame is not null && _row1Cards.Count == 0)
+                    RenderBottomDetailOverview(SelectedGame);
+                SetDetailExpanded(true, animate: false);
+            }
+        };
+        timer.Start();
     }
 
     private double GetCollapsedDetailOffset()
@@ -344,6 +378,8 @@ public sealed partial class XboxBigScreenPage : Page
         }
 
         ApplySwitchDockPlacement();
+        if (AllGamesPreviewView?.Visibility == Visibility.Visible || EmptyLibraryView?.Visibility == Visibility.Visible)
+            SyncCustomHomeStageVisibility();
         if (UsesCustomHomeStage && _stripSlots.Count > 0 && Math.Abs(_appliedStripTileSize - TileSelectedSize) > 0.5)
         {
             _appliedStripTileSize = TileSelectedSize;
@@ -2690,7 +2726,9 @@ public sealed partial class XboxBigScreenPage : Page
             PlayUiSound(UiSoundKind.Select);
             SearchBoxHost.Visibility = Visibility.Visible;
             SyncThemeTopBarVisibility();
+            ApplySearchChrome();
             SearchBox.Focus(FocusState.Programmatic);
+            ApplySearchChrome();
         }
     }
 

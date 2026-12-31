@@ -472,9 +472,11 @@ public sealed partial class XboxBigScreenPage
             Text = desc,
             FontSize = 13,
             LineHeight = 20,
-            Foreground = hasDesc
-                ? new SolidColorBrush(Color.FromArgb(0xE8, 0xEC, 0xF3, 0xFF))
-                : new SolidColorBrush(Color.FromArgb(0xA6, 0xC8, 0xD8, 0xEE)),
+            Foreground = IsSwitchTheme
+                ? new SolidColorBrush(Color.FromArgb(0xFF, 0x1A, 0x1C, 0x20))
+                : hasDesc
+                    ? new SolidColorBrush(Color.FromArgb(0xE8, 0xEC, 0xF3, 0xFF))
+                    : new SolidColorBrush(Color.FromArgb(0xA6, 0xC8, 0xD8, 0xEE)),
             TextWrapping = TextWrapping.Wrap,
             MaxLines = 3,
             TextTrimming = TextTrimming.CharacterEllipsis
@@ -493,8 +495,8 @@ public sealed partial class XboxBigScreenPage
                 EndPoint = new Windows.Foundation.Point(1, 0),
                 GradientStops =
                 {
-                    new GradientStop { Offset = 0.0, Color = Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) },
-                    new GradientStop { Offset = 0.75, Color = Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF) },
+                    new GradientStop { Offset = 0.0, Color = IsSwitchTheme ? Color.FromArgb(0xFF, 0xE0, 0xE3, 0xE8) : Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) },
+                    new GradientStop { Offset = 0.75, Color = IsSwitchTheme ? Color.FromArgb(0x88, 0xE0, 0xE3, 0xE8) : Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF) },
                     new GradientStop { Offset = 1.0, Color = Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF) }
                 }
             }
@@ -511,7 +513,9 @@ public sealed partial class XboxBigScreenPage
             Text = devOrSource,
             FontSize = 11.5,
             FontWeight = FontWeights.Medium,
-            Foreground = new SolidColorBrush(Color.FromArgb(0xB8, 0xCC, 0xDC, 0xF2)),
+            Foreground = IsSwitchTheme
+                ? new SolidColorBrush(Color.FromArgb(0xFF, 0x55, 0x5C, 0x68))
+                : new SolidColorBrush(Color.FromArgb(0xB8, 0xCC, 0xDC, 0xF2)),
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 1,
             VerticalAlignment = VerticalAlignment.Center
@@ -525,7 +529,9 @@ public sealed partial class XboxBigScreenPage
             Text = cachedSize,
             FontSize = 11.5,
             FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Color.FromArgb(0xD4, 0xDC, 0xEA, 0xFC)),
+            Foreground = IsSwitchTheme
+                ? new SolidColorBrush(Color.FromArgb(0xFF, 0x1A, 0x1C, 0x20))
+                : new SolidColorBrush(Color.FromArgb(0xD4, 0xDC, 0xEA, 0xFC)),
             VerticalAlignment = VerticalAlignment.Center
         };
         Grid.SetColumn(footerRightText, 1);
@@ -581,21 +587,34 @@ public sealed partial class XboxBigScreenPage
     private Grid CreateMemoryCanvas(ImageSource? backdropArt)
     {
         var canvas = CreateVisualCardCanvas(backdropArt, backdropArt is not null ? 0.22 : 0, cornerRadius: Math.Max(4, ThemeCardCornerRadius - 1));
-        canvas.Children.Add(new Border
+        if (IsSwitchTheme)
         {
-            IsHitTestVisible = false,
-            Background = new LinearGradientBrush
+            canvas.Children.Add(new Border
             {
-                StartPoint = new Windows.Foundation.Point(0, 0),
-                EndPoint = new Windows.Foundation.Point(1, 1),
-                GradientStops =
+                IsHitTestVisible = false,
+                CornerRadius = new CornerRadius(Math.Max(4, ThemeCardCornerRadius - 1)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0xE0, 0xE3, 0xE8)),
+                BorderThickness = new Thickness(1)
+            });
+        }
+        else
+        {
+            canvas.Children.Add(new Border
+            {
+                IsHitTestVisible = false,
+                Background = new LinearGradientBrush
                 {
-                    new GradientStop { Offset = 0.0, Color = Color.FromArgb(0xA8, 0x14, 0x19, 0x30) },
-                    new GradientStop { Offset = 0.55, Color = Color.FromArgb(0xB4, 0x0E, 0x14, 0x26) },
-                    new GradientStop { Offset = 1.0, Color = Color.FromArgb(0xCC, 0x08, 0x0C, 0x18) }
+                    StartPoint = new Windows.Foundation.Point(0, 0),
+                    EndPoint = new Windows.Foundation.Point(1, 1),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.0, Color = Color.FromArgb(0xA8, 0x14, 0x19, 0x30) },
+                        new GradientStop { Offset = 0.55, Color = Color.FromArgb(0xB4, 0x0E, 0x14, 0x26) },
+                        new GradientStop { Offset = 1.0, Color = Color.FromArgb(0xCC, 0x08, 0x0C, 0x18) }
+                    }
                 }
-            }
-        });
+            });
+        }
         // 右上暖琥珀星芒光晕 + 左下微蓝紫氛围光
         canvas.Children.Add(new Border
         {
@@ -687,30 +706,36 @@ public sealed partial class XboxBigScreenPage
         }
     };
 
-    private static StackPanel CreateCardActionHint(string text) => new()
+    private StackPanel CreateCardActionHint(string text)
     {
-        Orientation = Orientation.Horizontal,
-        Spacing = 4,
-        VerticalAlignment = VerticalAlignment.Center,
-        Children =
+        var hintInk = IsSwitchTheme
+            ? new SolidColorBrush(Color.FromArgb(0xFF, 0x55, 0x5C, 0x68))
+            : new SolidColorBrush(Color.FromArgb(0xA4, 0xD8, 0xE6, 0xF8));
+        return new StackPanel
         {
-            new TextBlock
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
             {
-                Text = text,
-                FontSize = 11.5,
-                FontWeight = FontWeights.Medium,
-                Foreground = new SolidColorBrush(Color.FromArgb(0xA4, 0xD8, 0xE6, 0xF8)),
-                VerticalAlignment = VerticalAlignment.Center
-            },
-            new FontIcon
-            {
-                Glyph = "\uE76C",
-                FontSize = 10,
-                Foreground = new SolidColorBrush(Color.FromArgb(0xA4, 0xD8, 0xE6, 0xF8)),
-                VerticalAlignment = VerticalAlignment.Center
+                new TextBlock
+                {
+                    Text = text,
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = hintInk,
+                    VerticalAlignment = VerticalAlignment.Center
+                },
+                new FontIcon
+                {
+                    Glyph = "\uE76C",
+                    FontSize = 10,
+                    Foreground = hintInk,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
             }
-        }
-    };
+        };
+    }
 
     private static Viewbox FitTrophyIcons(StackPanel icons) => new()
     {
@@ -739,7 +764,9 @@ public sealed partial class XboxBigScreenPage
             Text = "同步中…",
             FontSize = 14,
             FontWeight = FontWeights.SemiBold,
-            Foreground = GoldSoftBrush,
+            Foreground = IsSwitchTheme
+                ? new SolidColorBrush(Color.FromArgb(0xFF, 0x8A, 0x5A, 0x12))
+                : GoldSoftBrush,
             VerticalAlignment = VerticalAlignment.Center
         };
         Grid.SetColumn(syncText, 1);
@@ -771,7 +798,9 @@ public sealed partial class XboxBigScreenPage
         {
             Text = "正在读取平台奖杯进度与最新解锁成就…",
             FontSize = 12,
-            Foreground = new SolidColorBrush(Color.FromArgb(0xC8, 0xDC, 0xE6, 0xF6)),
+            Foreground = IsSwitchTheme
+                ? new SolidColorBrush(Color.FromArgb(0xFF, 0x55, 0x5C, 0x68))
+                : new SolidColorBrush(Color.FromArgb(0xC8, 0xDC, 0xE6, 0xF6)),
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 1
         });
@@ -1010,7 +1039,9 @@ public sealed partial class XboxBigScreenPage
             Text = summaryCaption,
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
-            Foreground = PureWhiteBrush,
+            Foreground = IsSwitchTheme
+                ? new SolidColorBrush(Color.FromArgb(0xFF, 0x1A, 0x1C, 0x20))
+                : PureWhiteBrush,
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 1,
             VerticalAlignment = VerticalAlignment.Center
@@ -1062,7 +1093,9 @@ public sealed partial class XboxBigScreenPage
                 Text = memory.MilestoneTitle,
                 FontSize = 11,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xE0, 0xC2))
+                Foreground = IsSwitchTheme
+                    ? new SolidColorBrush(Color.FromArgb(0xFF, 0x8A, 0x4B, 0x12))
+                    : new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xE0, 0xC2))
             }
         });
         header.Children.Add(leftHeader);
@@ -1142,7 +1175,9 @@ public sealed partial class XboxBigScreenPage
             Text = timelineText,
             FontSize = 11.5,
             FontWeight = FontWeights.Medium,
-            Foreground = new SolidColorBrush(Color.FromArgb(0xC6, 0xDC, 0xE6, 0xF8)),
+            Foreground = IsSwitchTheme
+                ? new SolidColorBrush(Color.FromArgb(0xFF, 0x55, 0x5C, 0x68))
+                : new SolidColorBrush(Color.FromArgb(0xC6, 0xDC, 0xE6, 0xF8)),
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 1,
             VerticalAlignment = VerticalAlignment.Center
@@ -1166,15 +1201,19 @@ public sealed partial class XboxBigScreenPage
         return root;
     }
 
-    private static Border CreateMemoryStatTile(string glyph, string label, string value, string unit, Brush accentBrush, bool compactValue = false)
+    private Border CreateMemoryStatTile(string glyph, string label, string value, string unit, Brush accentBrush, bool compactValue = false)
     {
+        var valueInk = IsSwitchTheme ? new SolidColorBrush(Color.FromArgb(0xFF, 0x1A, 0x1C, 0x20)) : PureWhiteBrush;
+        var unitInk = IsSwitchTheme
+            ? new SolidColorBrush(Color.FromArgb(0xFF, 0x55, 0x5C, 0x68))
+            : new SolidColorBrush(Color.FromArgb(0xBA, 0xD2, 0xE2, 0xF8));
         var valueRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
         valueRow.Children.Add(new TextBlock
         {
             Text = value,
             FontSize = compactValue ? 16 : 22,
             FontWeight = FontWeights.Bold,
-            Foreground = PureWhiteBrush,
+            Foreground = valueInk,
             LineHeight = compactValue ? 22 : 26
         });
         if (!string.IsNullOrEmpty(unit))
@@ -1184,7 +1223,7 @@ public sealed partial class XboxBigScreenPage
                 Text = unit,
                 FontSize = 11.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Color.FromArgb(0xBA, 0xD2, 0xE2, 0xF8)),
+                Foreground = unitInk,
                 VerticalAlignment = VerticalAlignment.Bottom,
                 Margin = new Thickness(0, 0, 0, 2)
             });
@@ -1194,8 +1233,12 @@ public sealed partial class XboxBigScreenPage
         {
             CornerRadius = new CornerRadius(14),
             Padding = new Thickness(12, 10, 12, 10),
-            Background = new SolidColorBrush(Color.FromArgb(0x5A, 0x0A, 0x10, 0x1E)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF)),
+            Background = IsSwitchTheme
+                ? new SolidColorBrush(Color.FromArgb(0xFF, 0xF4, 0xF6, 0xF8))
+                : new SolidColorBrush(Color.FromArgb(0x5A, 0x0A, 0x10, 0x1E)),
+            BorderBrush = IsSwitchTheme
+                ? new SolidColorBrush(Color.FromArgb(0xFF, 0xE0, 0xE3, 0xE8))
+                : new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF)),
             BorderThickness = new Thickness(1),
             Child = new StackPanel
             {
@@ -1215,7 +1258,9 @@ public sealed partial class XboxBigScreenPage
                                 Text = label,
                                 FontSize = 11,
                                 FontWeight = FontWeights.Medium,
-                                Foreground = new SolidColorBrush(Color.FromArgb(0xA8, 0xCC, 0xDC, 0xF4)),
+                                Foreground = IsSwitchTheme
+                                    ? new SolidColorBrush(Color.FromArgb(0xFF, 0x55, 0x5C, 0x68))
+                                    : new SolidColorBrush(Color.FromArgb(0xA8, 0xCC, 0xDC, 0xF4)),
                                 VerticalAlignment = VerticalAlignment.Center
                             }
                         }
@@ -1226,7 +1271,7 @@ public sealed partial class XboxBigScreenPage
         };
     }
 
-    private static StackPanel BuildMini7DayActivityStrip(IReadOnlyList<DailyPlayPoint> days)
+    private StackPanel BuildMini7DayActivityStrip(IReadOnlyList<DailyPlayPoint> days)
     {
         var maxSecs = Math.Max(60, days.Max(d => d.Seconds));
         var container = new StackPanel
@@ -1239,7 +1284,9 @@ public sealed partial class XboxBigScreenPage
         {
             Text = "近7日",
             FontSize = 10.5,
-            Foreground = new SolidColorBrush(Color.FromArgb(0x8A, 0xC6, 0xD6, 0xEC)),
+            Foreground = IsSwitchTheme
+                ? new SolidColorBrush(Color.FromArgb(0xFF, 0x55, 0x5C, 0x68))
+                : new SolidColorBrush(Color.FromArgb(0x8A, 0xC6, 0xD6, 0xEC)),
             VerticalAlignment = VerticalAlignment.Bottom,
             Margin = new Thickness(0, 0, 2, 1)
         });
@@ -1502,7 +1549,9 @@ public sealed partial class XboxBigScreenPage
             Text = message,
             FontSize = 13,
             FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Color.FromArgb(0xD4, 0xDC, 0xE6, 0xF6)),
+            Foreground = _bigScreenTheme == BigScreenTheme.Switch
+                ? new SolidColorBrush(Color.FromArgb(0xFF, 0x1A, 0x1C, 0x20))
+                : new SolidColorBrush(Color.FromArgb(0xD4, 0xDC, 0xE6, 0xF6)),
             TextWrapping = TextWrapping.Wrap,
             MaxLines = 2,
             VerticalAlignment = VerticalAlignment.Bottom
@@ -1522,7 +1571,8 @@ public sealed partial class XboxBigScreenPage
             Background = ThemeCardSurfaceBrush,
             CornerRadius = new CornerRadius(r)
         };
-        if (art is not null && !(_bigScreenTheme == BigScreenTheme.Switch && poster is null))
+        var imageCard = poster is not null || artOpacity >= 0.9;
+        if (art is not null && !(_bigScreenTheme == BigScreenTheme.Switch && !imageCard))
         {
             root.Children.Add(new Image
             {
@@ -1535,16 +1585,19 @@ public sealed partial class XboxBigScreenPage
         }
         else
         {
+            var newsLike = poster is not null;
             var topColor = _bigScreenTheme switch
             {
                 BigScreenTheme.Xbox => Color.FromArgb(0xFF, 0x1D, 0x24, 0x28),
+                BigScreenTheme.Switch when newsLike => Color.FromArgb(0xFF, 0x2A, 0x30, 0x38),
                 BigScreenTheme.Switch => Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF),
                 _ => Color.FromArgb(0xFF, 0x1A, 0x26, 0x3E)
             };
             var botColor = _bigScreenTheme switch
             {
                 BigScreenTheme.Xbox => Color.FromArgb(0xFF, 0x13, 0x16, 0x1A),
-                BigScreenTheme.Switch => Color.FromArgb(0xFF, 0xF4, 0xF5, 0xF7),
+                BigScreenTheme.Switch when newsLike => Color.FromArgb(0xFF, 0x1A, 0x1E, 0x24),
+                BigScreenTheme.Switch => Color.FromArgb(0xFF, 0xF7, 0xF8, 0xFA),
                 _ => Color.FromArgb(0xFF, 0x0C, 0x12, 0x20)
             };
             root.Children.Add(new Border
@@ -1563,7 +1616,17 @@ public sealed partial class XboxBigScreenPage
         }
 
         if (poster is not null) root.Children.Add(poster);
-        var skipScrim = _bigScreenTheme == BigScreenTheme.Switch && poster is null;
+        if (_bigScreenTheme == BigScreenTheme.Switch && !imageCard)
+        {
+            root.Children.Add(new Border
+            {
+                IsHitTestVisible = false,
+                CornerRadius = new CornerRadius(r),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0xE0, 0xE3, 0xE8)),
+                BorderThickness = new Thickness(1)
+            });
+        }
+        var skipScrim = _bigScreenTheme == BigScreenTheme.Switch && !imageCard;
         if (!skipScrim)
         {
             root.Children.Add(new Border
@@ -1585,8 +1648,9 @@ public sealed partial class XboxBigScreenPage
         return root;
     }
 
-    private static Border CreateCardCornerPill(string glyph, string text, Brush iconBrush) => new()
+    private Border CreateCardCornerPill(string glyph, string text, Brush iconBrush) => new()
     {
+        Tag = "keep-light",
         HorizontalAlignment = HorizontalAlignment.Left,
         CornerRadius = new CornerRadius(11),
         Padding = new Thickness(10, 4.5, 11, 4.5),
@@ -1600,8 +1664,8 @@ public sealed partial class XboxBigScreenPage
             VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                new FontIcon { Glyph = glyph, FontSize = 11.5, Foreground = iconBrush, VerticalAlignment = VerticalAlignment.Center },
-                new TextBlock { Text = text, FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = PureWhiteBrush, VerticalAlignment = VerticalAlignment.Center }
+                new FontIcon { Glyph = glyph, FontSize = 11.5, Foreground = iconBrush, VerticalAlignment = VerticalAlignment.Center, Tag = "keep-light" },
+                new TextBlock { Text = text, FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = PureWhiteBrush, VerticalAlignment = VerticalAlignment.Center, Tag = "keep-light" }
             }
         }
     };
@@ -2472,10 +2536,16 @@ public sealed partial class XboxBigScreenPage
         Child = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.Medium, Foreground = LauncherPageTheme.Ink }
     };
 
-    private static Border CreateTagPill(string text, bool tintedAccent = false, string? glyph = null)
+    private Border CreateTagPill(string text, bool tintedAccent = false, string? glyph = null)
     {
         var accentColor = AccentBrush.Color;
         try { accentColor = LauncherPageTheme.Accent.Color; } catch { }
+        var tagInk = IsSwitchTheme
+            ? new SolidColorBrush(Color.FromArgb(0xFF, 0x1A, 0x1C, 0x20))
+            : PureWhiteBrush;
+        var tagIcon = IsSwitchTheme
+            ? new SolidColorBrush(Color.FromArgb(0xFF, 0x2E, 0x73, 0xB8))
+            : new SolidColorBrush(Color.FromArgb(0xDC, 0xE8, 0xF2, 0xFF));
 
         UIElement child;
         if (!string.IsNullOrEmpty(glyph))
@@ -2487,26 +2557,30 @@ public sealed partial class XboxBigScreenPage
                 VerticalAlignment = VerticalAlignment.Center,
                 Children =
                 {
-                    new FontIcon { Glyph = glyph, FontSize = 10.5, Foreground = new SolidColorBrush(Color.FromArgb(0xDC, 0xE8, 0xF2, 0xFF)), VerticalAlignment = VerticalAlignment.Center },
-                    new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.Medium, Foreground = PureWhiteBrush, VerticalAlignment = VerticalAlignment.Center }
+                    new FontIcon { Glyph = glyph, FontSize = 10.5, Foreground = tagIcon, VerticalAlignment = VerticalAlignment.Center },
+                    new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.Medium, Foreground = tagInk, VerticalAlignment = VerticalAlignment.Center }
                 }
             };
         }
         else
         {
-            child = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.Medium, Foreground = PureWhiteBrush };
+            child = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.Medium, Foreground = tagInk };
         }
 
         return new Border
         {
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(9, 3, 9, 3),
-            Background = tintedAccent
-                ? new SolidColorBrush(Color.FromArgb(0x36, accentColor.R, accentColor.G, accentColor.B))
-                : new SolidColorBrush(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF)),
-            BorderBrush = tintedAccent
-                ? new SolidColorBrush(Color.FromArgb(0x58, accentColor.R, accentColor.G, accentColor.B))
-                : new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF)),
+            Background = IsSwitchTheme
+                ? new SolidColorBrush(Color.FromArgb(0xFF, 0xF4, 0xF6, 0xF8))
+                : tintedAccent
+                    ? new SolidColorBrush(Color.FromArgb(0x36, accentColor.R, accentColor.G, accentColor.B))
+                    : new SolidColorBrush(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF)),
+            BorderBrush = IsSwitchTheme
+                ? new SolidColorBrush(Color.FromArgb(0xFF, 0xE0, 0xE3, 0xE8))
+                : tintedAccent
+                    ? new SolidColorBrush(Color.FromArgb(0x58, accentColor.R, accentColor.G, accentColor.B))
+                    : new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF)),
             BorderThickness = new Thickness(0.8),
             Child = child
         };

@@ -26,7 +26,7 @@ public sealed partial class XboxBigScreenPage
         public bool IsPointerOver { get; set; }
     }
 
-    private const double AllGamesTargetCardWidth = 190.0;
+    private double AllGamesTargetCardWidth => ThemeAllGamesTargetCardWidth;
     private double AllGamesCardGapX => ThemeAllGamesCardGap;
     private double AllGamesCardGapY => ThemeAllGamesCardGap;
     private const double AllGamesGridDesktopEdgeMargin = 48.0;
@@ -43,7 +43,7 @@ public sealed partial class XboxBigScreenPage
     private int _allGamesColumns = 6;
     private int _allGamesAppliedColumns = -1;
     private int _allGamesAppliedCardCount = -1;
-    private double _allGamesCardSize = AllGamesTargetCardWidth;
+    private double _allGamesCardSize = 190.0;
     private readonly List<AllGamesCardSlot> _allGamesCards = [];
     private readonly List<Button> _allGamesHeaderButtons = [];
     private readonly List<Button> _allGamesPreviewButtons = [];
@@ -84,7 +84,7 @@ public sealed partial class XboxBigScreenPage
     private StripTileSlot CreateAllGamesTile(int index, int totalCount)
     {
         var circular = false;
-        var inset = IsSwitchTheme ? 8.0 : 7.0;
+        var inset = IsSwitchTheme ? 10.0 : 8.0;
         var artRadius = TileArtCornerRadius;
         var artHost = new Grid
         {
@@ -741,7 +741,7 @@ public sealed partial class XboxBigScreenPage
             Margin = new Thickness(1.5),
             CornerRadius = new CornerRadius(cardR + 3),
             BorderBrush = ClearBrush,
-            BorderThickness = new Thickness(IsXboxTheme || IsSwitchTheme ? 2.6 : 1.8),
+            BorderThickness = new Thickness(IsSwitchTheme ? 4.0 : (IsXboxTheme ? 3.2 : 1.8)),
             IsHitTestVisible = false
         };
 

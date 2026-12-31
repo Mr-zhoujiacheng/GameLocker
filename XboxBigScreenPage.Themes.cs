@@ -21,15 +21,15 @@ public sealed partial class XboxBigScreenPage
 
     private double TileUnselectedSize => _bigScreenTheme switch
     {
-        BigScreenTheme.Xbox => 128.0,
-        BigScreenTheme.Switch => 184.0,
+        BigScreenTheme.Xbox => 112.0,
+        BigScreenTheme.Switch => 176.0,
         _ => 100.0
     };
 
     private double TileSelectedSize => _bigScreenTheme switch
     {
-        BigScreenTheme.Xbox => 176.0,
-        BigScreenTheme.Switch => 198.0,
+        BigScreenTheme.Xbox => 150.0,
+        BigScreenTheme.Switch => 190.0,
         _ => 140.0
     };
 
@@ -37,7 +37,7 @@ public sealed partial class XboxBigScreenPage
 
     private double TileSpacing => _bigScreenTheme switch
     {
-        BigScreenTheme.Xbox => 12.0,
+        BigScreenTheme.Xbox => 10.0,
         BigScreenTheme.Switch => 14.0,
         _ => 4.0
     };
@@ -167,18 +167,18 @@ public sealed partial class XboxBigScreenPage
         _ => new(Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF))
     };
 
-    // Switch 基础黑主页采用纯正哑光炭灰底盘（零壁纸干扰），进入详情页后柔和透出背景；Xbox/PS 全出血展示动态壁纸
+    // Switch 主题柔和透出动态游戏壁纸与色温氛围，避免纯灰单调；Xbox/PS 全出血展示动态壁纸
     private double ThemeHeroBackdropOpacity => _bigScreenTheme switch
     {
         BigScreenTheme.Xbox => 0.96,
-        BigScreenTheme.Switch => (_detailExpanded || _libraryDetailGame is not null) ? 0.34 : 0.0,
+        BigScreenTheme.Switch => (_detailExpanded || _libraryDetailGame is not null) ? 0.56 : 0.46,
         _ => 0.94
     };
 
     private double ThemeCoverFallbackOpacity => _bigScreenTheme switch
     {
         BigScreenTheme.Xbox => 0.48,
-        BigScreenTheme.Switch => (_detailExpanded || _libraryDetailGame is not null) ? 0.22 : 0.0,
+        BigScreenTheme.Switch => (_detailExpanded || _libraryDetailGame is not null) ? 0.36 : 0.30,
         _ => 0.44
     };
 
@@ -186,13 +186,19 @@ public sealed partial class XboxBigScreenPage
 
     private double GetCollapsedTopRowOffset()
     {
+        // 当处于「全部游戏预览」或「空库/添加游戏引导」态时，封面行必须贴顶（Y=0），彻底杜绝与下方预览文案重叠
+        if (SelectedGame is null
+            || AllGamesPreviewView?.Visibility == Visibility.Visible
+            || EmptyLibraryView?.Visibility == Visibility.Visible)
+            return 0.0;
+
         var stageH = MainStage.ActualHeight > 100 ? MainStage.ActualHeight : 684.0;
         return _bigScreenTheme switch
         {
-            // Xbox Series X|S：上半屏大面积留空展示全出血动态壁纸，磁贴行沉在 Bento 卡片排正上方
-            BigScreenTheme.Xbox => Math.Clamp(Math.Round(stageH - 356.0), 32.0, Math.Max(32.0, Math.Round(stageH * 0.49))),
-            // Nintendo Switch：巨型游戏图标居中偏上占据绝对视觉焦点，下方留足空间给居中彩色圆盘系统栏
-            BigScreenTheme.Switch => Math.Clamp(Math.Round((stageH - 392.0) * 0.46), 24.0, 146.0),
+            // Xbox Series X|S：上半屏大面积留空展示全出血动态壁纸，磁贴行沉在精巧 68px Bento 卡片排正上方
+            BigScreenTheme.Xbox => Math.Clamp(Math.Round(stageH - 284.0), 32.0, Math.Max(32.0, Math.Round(stageH * 0.56))),
+            // Nintendo Switch：巨型游戏图标居中偏上占据视觉焦点，下方留足呼吸空间给居中圆盘系统栏
+            BigScreenTheme.Switch => Math.Clamp(Math.Round((stageH - 388.0) * 0.44), 22.0, 140.0),
             // PlayStation 5：紧凑贴顶横排
             _ => 0.0
         };
@@ -208,6 +214,17 @@ public sealed partial class XboxBigScreenPage
         _ => selected ? 0.0 : 2.0
     };
 
+    private void SyncThemeTopBarVisibility()
+    {
+        if (TopBar is null || XboxTopBar is null || SwitchTopBar is null) return;
+        var hideAll = _allGamesOpen;
+        TopBar.Visibility = !hideAll && !IsXboxTheme && !IsSwitchTheme ? Visibility.Visible : Visibility.Collapsed;
+        XboxTopBar.Visibility = !hideAll && IsXboxTheme ? Visibility.Visible : Visibility.Collapsed;
+        SwitchTopBar.Visibility = !hideAll && IsSwitchTheme ? Visibility.Visible : Visibility.Collapsed;
+        if (XboxCenterDock is not null)
+            XboxCenterDock.Visibility = SearchBoxHost?.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     // ---- 完整主题应用入口 ----
 
     private void ApplyBigScreenTheme(BigScreenTheme theme, bool rebuildContent = true)
@@ -215,10 +232,8 @@ public sealed partial class XboxBigScreenPage
         _bigScreenTheme = theme;
         if (!IsLoaded && RootGrid is null) return;
 
-        // 切换独立原生顶栏
-        TopBar.Visibility = !IsXboxTheme && !IsSwitchTheme ? Visibility.Visible : Visibility.Collapsed;
-        XboxTopBar.Visibility = IsXboxTheme ? Visibility.Visible : Visibility.Collapsed;
-        SwitchTopBar.Visibility = IsSwitchTheme ? Visibility.Visible : Visibility.Collapsed;
+        // 切换独立原生顶栏（严格互斥，且「全部游戏」覆层打开时统一隐藏，杜绝电池/时钟重叠）
+        SyncThemeTopBarVisibility();
 
         // 同步顶栏导航列表
         RebuildActiveTopBarButtons();
@@ -313,6 +328,14 @@ public sealed partial class XboxBigScreenPage
         SwitchHomeStage.Opacity = showSwitchHome ? 1.0 : 0.0;
         SwitchHomeStage.IsHitTestVisible = showSwitchHome;
 
+        // 防止「全部游戏预览」/「空库引导」与上方磁贴行重叠：动态留出顶部封面行高度，并同步封面行位置
+        if (AllGamesPreviewView is not null)
+            AllGamesPreviewView.Margin = new Thickness(52, TileSelectedSize + 24, 52, 24);
+        if (EmptyLibraryView is not null)
+            EmptyLibraryView.Margin = _stripSlots.Count > 0 ? new Thickness(0, TileSelectedSize + 18, 0, 0) : new Thickness(0);
+        if (!_detailExpanded && TopRowTransform is not null)
+            TopRowTransform.TranslateY = GetCollapsedTopRowOffset();
+
         // Xbox / Switch 主页态彻底隐藏 PS5 半截详情区与底部半遮盖暗纱，保持纯粹主机主页构图；
         // 进入详情展开态或从「全部游戏」点进详情页时再展示完整三排详情流。
         if (UsesCustomHomeStage && !_detailExpanded && _libraryDetailGame is null)
@@ -328,7 +351,7 @@ public sealed partial class XboxBigScreenPage
             PeekBottomScrim.Visibility = !UsesCustomHomeStage && !_detailExpanded ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        // Switch 主题在纯主页态彻底隐去壁纸，展开详情态柔和呈现背景图
+        // Switch 主题同步动态氛围壁纸透明度
         if (IsSwitchTheme && BackdropImageA is not null && BackdropImageB is not null)
         {
             var activeBg = _backdropUsingA ? BackdropImageA : BackdropImageB;
@@ -428,33 +451,20 @@ public sealed partial class XboxBigScreenPage
     private void UpdateSwitchTitleBanner()
     {
         if (SwitchSelectedTitleText is null) return;
-        if (!IsSwitchTheme)
+        if (!IsSwitchTheme || SelectedGame is null)
         {
             SwitchSelectedTitleHost.Visibility = Visibility.Collapsed;
             return;
         }
         SwitchSelectedTitleHost.Visibility = Visibility.Visible;
-        if (SelectedGame is { } game)
-        {
-            SwitchSelectedTitleText.Text = game.DisplayName;
-            var playtime = GameLibraryPlatformDataService.GetPlaytime(game);
-            var ptStr = playtime.TotalSeconds >= 60
-                ? $" · {GameLibraryPlatformDataService.FormatPlaytime(playtime.TotalSeconds)}"
-                : "";
-            SwitchSelectedSubText.Text = (string.IsNullOrWhiteSpace(game.Platform) ? "本地软件" : game.Platform) + ptStr;
-            SwitchSelectedSubBadge.Visibility = Visibility.Visible;
-        }
-        else if (SelectedStripSlot?.Kind == StripTileKind.AllGames)
-        {
-            SwitchSelectedTitleText.Text = "全部软件";
-            SwitchSelectedSubText.Text = $"{_filteredGames.Count} 款";
-            SwitchSelectedSubBadge.Visibility = Visibility.Visible;
-        }
-        else
-        {
-            SwitchSelectedTitleText.Text = "添加游戏";
-            SwitchSelectedSubBadge.Visibility = Visibility.Collapsed;
-        }
+        var game = SelectedGame;
+        SwitchSelectedTitleText.Text = game.DisplayName;
+        var playtime = GameLibraryPlatformDataService.GetPlaytime(game);
+        var ptStr = playtime.TotalSeconds >= 60
+            ? $" · {GameLibraryPlatformDataService.FormatPlaytime(playtime.TotalSeconds)}"
+            : "";
+        SwitchSelectedSubText.Text = (string.IsNullOrWhiteSpace(game.Platform) ? "本地软件" : game.Platform) + ptStr;
+        SwitchSelectedSubBadge.Visibility = Visibility.Visible;
 
         // 跟随当前选中软件图标水平定位标题（还原 Switch Home 标题始终悬浮在当前选中磁贴正上方的特色）
         if (SwitchTitleTransform is not null)
@@ -538,19 +548,51 @@ public sealed partial class XboxBigScreenPage
                 break;
 
             case BigScreenTheme.Switch:
-                // Nintendo Switch 基础黑纯正哑光炭灰底盘（#2D2D2D）：极简纯净、让巨型彩色游戏图标与底部圆盘成为绝对主角
-                RootGrid.Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x2D, 0x2D, 0x2D));
-                BackdropBaseBorder.Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x2D, 0x2D, 0x2D));
-                BackdropVerticalScrim.Background = new SolidColorBrush(Color.FromArgb(0xB8, 0x2D, 0x2D, 0x2D));
-                BackdropHorizontalScrim.Background = ClearBrush;
+                // Nintendo Switch 磨砂暗灰氛围背景：柔和透出当前游戏壁纸与光影层次，既有 Switch 干净质感又不单调
+                RootGrid.Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x20, 0x23, 0x2B));
+                BackdropBaseBorder.Background = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 1),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0xFF, 0x1E, 0x26, 0x33) },
+                        new GradientStop { Offset = 0.50, Color = Color.FromArgb(0xFF, 0x23, 0x25, 0x2E) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0xFF, 0x27, 0x22, 0x2A) }
+                    }
+                };
+                BackdropVerticalScrim.Background = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(0, 1),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0xAA, 0x1B, 0x1E, 0x26) },
+                        new GradientStop { Offset = 0.36, Color = Color.FromArgb(0x88, 0x20, 0x23, 0x2C) },
+                        new GradientStop { Offset = 0.72, Color = Color.FromArgb(0xC6, 0x1E, 0x21, 0x29) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0xF0, 0x1A, 0x1D, 0x24) }
+                    }
+                };
+                BackdropHorizontalScrim.Background = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0.45),
+                    EndPoint = new Point(1, 0.55),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x1E, 0x00, 0xD2, 0xF0) },
+                        new GradientStop { Offset = 0.24, Color = Color.FromArgb(0x00, 0x20, 0x23, 0x2B) },
+                        new GradientStop { Offset = 0.76, Color = Color.FromArgb(0x00, 0x20, 0x23, 0x2B) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0x1A, 0xFF, 0x45, 0x54) }
+                    }
+                };
                 PeekBottomScrim.Background = new LinearGradientBrush
                 {
                     StartPoint = new Point(0, 0),
                     EndPoint = new Point(0, 1),
                     GradientStops =
                     {
-                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x00, 0x2D, 0x2D, 0x2D) },
-                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0xF0, 0x2D, 0x2D, 0x2D) }
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x00, 0x1C, 0x1F, 0x26) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0xEE, 0x1A, 0x1D, 0x24) }
                     }
                 };
                 break;
@@ -969,7 +1011,7 @@ public sealed partial class XboxBigScreenPage
             case BigScreenTheme.Xbox:
                 // 原生 Xbox 主页底部无硬分割线，彩色立体 ABXY 按钮直接悬在底部暗纱上
                 BottomHintRule.Visibility = Visibility.Collapsed;
-                BottomHintRule.Margin = new Thickness(0);
+                BottomHintRule.Margin = new Thickness(0, 0, 0, 10);
                 HintShoulderText.Text = "LB / RB";
                 SetXboxDomeHintBadge(HintABadge, HintALetter, Color.FromArgb(0xFF, 0x36, 0xD8, 0x62), Color.FromArgb(0xFF, 0x0E, 0x7E, 0x28), Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
                 SetXboxDomeHintBadge(HintBBadge, HintBLetter, Color.FromArgb(0xFF, 0xF5, 0x54, 0x54), Color.FromArgb(0xFF, 0xB8, 0x1E, 0x1E), Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
@@ -983,13 +1025,13 @@ public sealed partial class XboxBigScreenPage
                 break;
 
             case BigScreenTheme.Switch:
-                // 原生 Nintendo Switch 标志性内缩细白线 + 黑白实心圆按键 +「+」选项键
+                // 原生 Nintendo Switch 标志性内缩细白线（保留 12px 下边距，绝不挨着下方按键文字）
                 BottomHintRule.Visibility = Visibility.Visible;
-                BottomHintRule.Margin = new Thickness(38, 0, 38, 0);
-                BottomHintRule.Background = new SolidColorBrush(Color.FromArgb(0x6E, 0xFF, 0xFF, 0xFF));
+                BottomHintRule.Margin = new Thickness(28, 0, 28, 12);
+                BottomHintRule.Background = new SolidColorBrush(Color.FromArgb(0x5A, 0xFF, 0xFF, 0xFF));
                 HintShoulderText.Text = "L / R";
                 var nsWhite = Color.FromArgb(0xFA, 0xF6, 0xF8, 0xFA);
-                var nsInk = Color.FromArgb(0xFF, 0x2D, 0x2D, 0x2D);
+                var nsInk = Color.FromArgb(0xFF, 0x22, 0x25, 0x2D);
                 SetSolidHintBadge(HintABadge, HintALetter, nsWhite, nsInk);
                 SetSolidHintBadge(HintBBadge, HintBLetter, nsWhite, nsInk);
                 SetSolidHintBadge(HintXBadge, HintXLetter, nsWhite, nsInk);
@@ -1003,7 +1045,7 @@ public sealed partial class XboxBigScreenPage
 
             default:
                 BottomHintRule.Visibility = Visibility.Visible;
-                BottomHintRule.Margin = new Thickness(0);
+                BottomHintRule.Margin = new Thickness(0, 0, 0, 10);
                 BottomHintRule.Background = new LinearGradientBrush
                 {
                     StartPoint = new Point(0, 0),

@@ -435,7 +435,10 @@ public sealed partial class XboxBigScreenPage : Page
         _gamepadConnected = connected;
         var brush = connected ? RunningGreenBrush : MutedInkBrush;
         if (GamepadStatusIcon is not null) GamepadStatusIcon.Foreground = brush;
-        if (XboxGamepadIcon is not null) XboxGamepadIcon.Foreground = brush;
+        if (XboxGamepadIcon is not null)
+            XboxGamepadIcon.Foreground = connected
+                ? new SolidColorBrush(Color.FromArgb(0xEE, 0xF4, 0xF8, 0xFA))
+                : MutedInkBrush;
     }
 
     internal void RefreshOnShow()
@@ -560,16 +563,12 @@ public sealed partial class XboxBigScreenPage : Page
                 BatteryStatusText.Text = pctText;
 
                 XboxBatteryFillBar.Width = Math.Max(clamped > 0 ? 2.2 : 0.0, clamped / 100.0 * 18.0);
-                XboxBatteryFillBar.Background = clamped <= 15
-                    ? new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0x5A, 0x5F))
-                    : new SolidColorBrush(Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF));
+                XboxBatteryFillBar.Background = fillBrush;
                 XboxBatteryBoltIcon.Visibility = boltVis;
                 XboxBatteryText.Text = pctText;
 
-                SwitchBatteryFillBar.Width = Math.Max(clamped > 0 ? 2.5 : 0.0, clamped / 100.0 * 20.8);
-                SwitchBatteryFillBar.Background = clamped <= 15
-                    ? new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0x45, 0x54))
-                    : new SolidColorBrush(Color.FromArgb(0xFA, 0xFF, 0xFF, 0xFF));
+                SwitchBatteryFillBar.Width = Math.Max(clamped > 0 ? 2.5 : 0.0, clamped / 100.0 * 19.4);
+                SwitchBatteryFillBar.Background = fillBrush;
                 SwitchBatteryBoltIcon.Visibility = boltVis;
                 SwitchBatteryText.Text = pctText;
             }
@@ -1953,9 +1952,7 @@ public sealed partial class XboxBigScreenPage : Page
                     return;
                 }
                 RestoreTrailerPosition(id);
-                BackdropVideoHost.Opacity = IsSwitchTheme
-                    ? ((_detailExpanded || _libraryDetailGame is not null) ? 0.34 : 0.0)
-                    : 0.78;
+                BackdropVideoHost.Opacity = IsSwitchTheme ? 0.34 : 0.78;
                 MuteVideoButton.Visibility = Visibility.Visible;
                 MuteVideoIcon.Glyph = _videoMuted ? "\uE74F" : "\uE767";
                 XboxNavMuteBtn.Visibility = Visibility.Visible;
@@ -2593,6 +2590,7 @@ public sealed partial class XboxBigScreenPage : Page
         {
             PlayUiSound(UiSoundKind.Select);
             SearchBoxHost.Visibility = Visibility.Visible;
+            SyncThemeTopBarVisibility();
             SearchBox.Focus(FocusState.Programmatic);
         }
     }
@@ -2601,6 +2599,7 @@ public sealed partial class XboxBigScreenPage : Page
     {
         SearchBox.Text = "";
         SearchBoxHost.Visibility = Visibility.Collapsed;
+        SyncThemeTopBarVisibility();
         RebuildVisibleListAndStrip(preserveSelection: true);
         Focus(FocusState.Programmatic);
     }

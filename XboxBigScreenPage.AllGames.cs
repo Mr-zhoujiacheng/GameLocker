@@ -583,7 +583,7 @@ public sealed partial class XboxBigScreenPage
         UpdateAllGamesSortLabel();
         RebuildAllGamesGrid(preserveSelection: initialFocusGameId.HasValue || preserveFilterState);
 
-        TopBar.Visibility = Visibility.Collapsed;
+        SyncThemeTopBarVisibility();
         MainStage.Visibility = Visibility.Collapsed;
         AllGamesOverlay.Visibility = Visibility.Visible;
         _allGamesOverlayStoryboard?.Stop();
@@ -615,7 +615,7 @@ public sealed partial class XboxBigScreenPage
         SyncCustomHomeStageVisibility();
         AllGamesOverlay.Opacity = 0;
         AllGamesOverlayTransform.TranslateY = 0;
-        TopBar.Visibility = Visibility.Visible;
+        SyncThemeTopBarVisibility();
         MainStage.Visibility = Visibility.Visible;
 
         if (playSound) PlayUiSound(UiSoundKind.Back);
@@ -1223,7 +1223,7 @@ public sealed partial class XboxBigScreenPage
         AllGamesOverlay.Visibility = Visibility.Collapsed;
         SyncCustomHomeStageVisibility();
         AllGamesOverlay.Opacity = 0;
-        TopBar.Visibility = Visibility.Visible;
+        SyncThemeTopBarVisibility();
         MainStage.Visibility = Visibility.Visible;
 
         BackToAllGamesButton.Visibility = Visibility.Visible;

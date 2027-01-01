@@ -331,17 +331,33 @@
                                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                             </Border>
                                             <StackPanel Spacing="5" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                                <Border Width="72" Height="38" CornerRadius="6" Background="#FF101513"
-                                                        BorderBrush="#4C24E060" BorderThickness="1" Padding="5,4">
-                                                    <Grid RowDefinitions="*,Auto" RowSpacing="3">
-                                                        <Border Width="28" Height="4" CornerRadius="2" Background="#48FFFFFF"
-                                                                HorizontalAlignment="Center" VerticalAlignment="Top"/>
-                                                        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="3" VerticalAlignment="Bottom">
-                                                            <Border Width="18" Height="14" CornerRadius="2" Background="#FF127A2C" BorderBrush="#FF24E060" BorderThickness="1"/>
-                                                            <Border Width="11" Height="10" CornerRadius="1.5" Background="#88262D29" VerticalAlignment="Bottom"/>
-                                                            <Border Width="11" Height="10" CornerRadius="1.5" Background="#66262D29" VerticalAlignment="Bottom"/>
-                                                            <Border Width="11" Height="10" CornerRadius="1.5" Background="#AA107C10" VerticalAlignment="Bottom"/>
+                                                <Border Width="72" Height="38" CornerRadius="6" Background="#FF0D1418"
+                                                        BorderBrush="#4C2ED852" BorderThickness="1" Padding="4,3.5">
+                                                    <Grid RowDefinitions="Auto,*,Auto" RowSpacing="2">
+                                                        <StackPanel Orientation="Horizontal" Spacing="2.5" HorizontalAlignment="Center">
+                                                            <Ellipse Width="2.5" Height="2.5" Fill="#AAFFFFFF"/>
+                                                            <Ellipse Width="2.5" Height="2.5" Fill="#AAFFFFFF"/>
+                                                            <Ellipse Width="2.5" Height="2.5" Fill="#AAFFFFFF"/>
+                                                            <Ellipse Width="2.5" Height="2.5" Fill="#FF2ED852"/>
                                                         </StackPanel>
+                                                        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="2.5" VerticalAlignment="Bottom">
+                                                            <Border Width="13" Height="13" CornerRadius="2" Background="#FF183622" BorderBrush="#FF2ED852" BorderThickness="1"/>
+                                                            <Border Width="9" Height="9" CornerRadius="1.5" Background="#8826342C" VerticalAlignment="Bottom"/>
+                                                            <Border Width="9" Height="9" CornerRadius="1.5" Background="#6626342C" VerticalAlignment="Bottom"/>
+                                                            <Border Width="9" Height="9" CornerRadius="1.5" Background="#6626342C" VerticalAlignment="Bottom"/>
+                                                        </StackPanel>
+                                                        <Grid Grid.Row="2" ColumnSpacing="2" Height="8">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*"/>
+                                                                <ColumnDefinition Width="*"/>
+                                                                <ColumnDefinition Width="*"/>
+                                                                <ColumnDefinition Width="*"/>
+                                                            </Grid.ColumnDefinitions>
+                                                            <Border Grid.Column="0" CornerRadius="1.5" Background="#FF147A2A"/>
+                                                            <Border Grid.Column="1" CornerRadius="1.5" Background="#FF1E3242"/>
+                                                            <Border Grid.Column="2" CornerRadius="1.5" Background="#FF183A4A"/>
+                                                            <Border Grid.Column="3" CornerRadius="1.5" Background="#FF1F2328"/>
+                                                        </Grid>
                                                     </Grid>
                                                 </Border>
                                                 <TextBlock Text="Xbox" FontSize="11.5" FontWeight="SemiBold"
@@ -361,21 +377,23 @@
                                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                             </Border>
                                             <StackPanel Spacing="5" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                                <Border Width="72" Height="38" CornerRadius="6" Background="#FF24262D"
-                                                        BorderBrush="#4C1CE8F5" BorderThickness="1" Padding="5,4">
+                                                <Border Width="72" Height="38" CornerRadius="6" Background="#FFECEEF1"
+                                                        BorderBrush="#541C90E8" BorderThickness="1" Padding="5,4">
                                                     <Grid RowDefinitions="*,Auto" RowSpacing="3">
                                                         <StackPanel Orientation="Horizontal" Spacing="3" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                                            <Border Width="14" Height="14" CornerRadius="2" Background="#FF363A46" BorderBrush="#FF1CE8F5" BorderThickness="1.2"/>
-                                                            <Border Width="11" Height="11" CornerRadius="2" Background="#AA363A46" VerticalAlignment="Center"/>
-                                                            <Border Width="11" Height="11" CornerRadius="5.5" Background="#AA424654" VerticalAlignment="Center"/>
+                                                            <Border Width="14" Height="14" CornerRadius="3.5" Background="#FFFFFFFF" BorderBrush="#FF1C9AE8" BorderThickness="1.3"/>
+                                                            <Border Width="13" Height="13" CornerRadius="3" Background="#FFFFFFFF" BorderBrush="#18000000" BorderThickness="0.6" VerticalAlignment="Center"/>
+                                                            <Border Width="13" Height="13" CornerRadius="3" Background="#FFFFFFFF" BorderBrush="#18000000" BorderThickness="0.6" VerticalAlignment="Center"/>
                                                         </StackPanel>
-                                                        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="3" HorizontalAlignment="Center">
-                                                            <Ellipse Width="5" Height="5" Fill="#FFFF3B4E"/>
-                                                            <Ellipse Width="5" Height="5" Fill="#FF3CE07A"/>
-                                                            <Ellipse Width="5" Height="5" Fill="#FFFF9F1C"/>
-                                                            <Ellipse Width="5" Height="5" Fill="#FF38BDF8"/>
-                                                            <Ellipse Width="5" Height="5" Fill="#FFE6ECF5"/>
-                                                        </StackPanel>
+                                                        <Border Grid.Row="1" CornerRadius="4.5" Padding="4,2" Background="#F6FFFFFF" HorizontalAlignment="Center">
+                                                            <StackPanel Orientation="Horizontal" Spacing="3" HorizontalAlignment="Center">
+                                                                <Ellipse Width="4.5" Height="4.5" Fill="#FFE60012"/>
+                                                                <Ellipse Width="4.5" Height="4.5" Fill="#FFF59E0B"/>
+                                                                <Ellipse Width="4.5" Height="4.5" Fill="#FF22B55A"/>
+                                                                <Ellipse Width="4.5" Height="4.5" Fill="#FFFF6B1A"/>
+                                                                <Ellipse Width="4.5" Height="4.5" Fill="#FF1C9AE8"/>
+                                                            </StackPanel>
+                                                        </Border>
                                                     </Grid>
                                                 </Border>
                                                 <TextBlock Text="Switch" FontSize="11.5" FontWeight="SemiBold"

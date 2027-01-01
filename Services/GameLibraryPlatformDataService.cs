@@ -115,6 +115,11 @@ internal static partial class GameLibraryPlatformDataService
     private static string[]? _cachedSteamAccounts;
     private static string? _cachedSteamAccountsRoot;
     private static long _cachedSteamAccountsAtMs;
+    private static string? _cachedSteamPath;
+    private static long _cachedSteamPathAtMs;
+    private static bool _hasCachedSteamPath;
+    private static string[]? _cachedEpicPlaytimeFiles;
+    private static long _cachedEpicPlaytimeFilesAtMs;
     private const long PlaytimeFileVerifyTtlMs = 30_000;
 
     /// <summary>后台线程预热 Steam/Epic 游玩时长缓存，避免在 UI 线程首次解析 localconfig.vdf 造成卡顿。</summary>
@@ -126,6 +131,28 @@ internal static partial class GameLibraryPlatformDataService
                 _ = TryReadPlatformPlaytime(game);
         }
         catch { }
+    }
+
+    internal static void WarmupLibraryPlaytime(IReadOnlyList<GameLibraryEntry> games)
+    {
+        var warmedSteam = false;
+        var warmedEpic = false;
+        for (var i = 0; i < games.Count; i++)
+        {
+            var g = games[i];
+            if (!g.IsPlatformGame) continue;
+            if (!warmedSteam && string.Equals(g.Platform, "Steam", StringComparison.OrdinalIgnoreCase))
+            {
+                warmedSteam = true;
+                WarmupPlaytime(g);
+            }
+            else if (!warmedEpic && string.Equals(g.Platform, "Epic", StringComparison.OrdinalIgnoreCase))
+            {
+                warmedEpic = true;
+                WarmupPlaytime(g);
+            }
+            if (warmedSteam && warmedEpic) break;
+        }
     }
 
     internal static GamePlaytimeInfo GetPlaytime(GameLibraryEntry game)
@@ -591,28 +618,54 @@ internal static partial class GameLibraryPlatformDataService
         return null;
     }
 
+    private static string[] GetCachedEpicPlaytimeFiles()
+    {
+        var now = Environment.TickCount64;
+        lock (PlaytimeCacheLock)
+        {
+            if (_cachedEpicPlaytimeFiles is not null && now - _cachedEpicPlaytimeFilesAtMs < PlaytimeFileVerifyTtlMs)
+                return _cachedEpicPlaytimeFiles;
+        }
+
+        var files = new List<string>();
+        try
+        {
+            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var cacheRoot = Path.Combine(local, "com.epicgames.eglv2", "cache");
+            if (Directory.Exists(cacheRoot))
+            {
+                foreach (var envDir in Directory.EnumerateDirectories(cacheRoot))
+                {
+                    var accountRoot = Path.Combine(envDir, "account");
+                    if (!Directory.Exists(accountRoot)) continue;
+                    foreach (var accountDir in Directory.EnumerateDirectories(accountRoot))
+                        files.Add(Path.Combine(accountDir, "playtime-cache.json"));
+                }
+            }
+        }
+        catch { }
+
+        var result = files.ToArray();
+        lock (PlaytimeCacheLock)
+        {
+            _cachedEpicPlaytimeFiles = result;
+            _cachedEpicPlaytimeFilesAtMs = now;
+        }
+        return result;
+    }
+
     private static (int TotalMinutes, int TwoWeeksMinutes)? TryReadEpicPlaytime(GameLibraryEntry game)
     {
         var (_, _, artifactId) = GameLibraryScraper.ParseEpicPlatformId(game.PlatformId);
         if (string.IsNullOrWhiteSpace(artifactId)) return null;
 
-        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var cacheRoot = Path.Combine(local, "com.epicgames.eglv2", "cache");
-        if (!Directory.Exists(cacheRoot)) return null;
-
         try
         {
-            foreach (var envDir in Directory.EnumerateDirectories(cacheRoot))
+            foreach (var path in GetCachedEpicPlaytimeFiles())
             {
-                var accountRoot = Path.Combine(envDir, "account");
-                if (!Directory.Exists(accountRoot)) continue;
-                foreach (var accountDir in Directory.EnumerateDirectories(accountRoot))
-                {
-                    var path = Path.Combine(accountDir, "playtime-cache.json");
-                    var map = GetOrParseEpicPlaytimeMap(path);
-                    if (map is not null && map.TryGetValue(artifactId, out var minutes))
-                        return (minutes, 0);
-                }
+                var map = GetOrParseEpicPlaytimeMap(path);
+                if (map is not null && map.TryGetValue(artifactId, out var minutes))
+                    return (minutes, 0);
             }
         }
         catch { }
@@ -823,9 +876,30 @@ internal static partial class GameLibraryPlatformDataService
 
     private static string? FindSteamPath()
     {
-        var path = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string
-            ?? Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath", null) as string;
-        return !string.IsNullOrWhiteSpace(path) && Directory.Exists(path) ? path : null;
+        var now = Environment.TickCount64;
+        lock (PlaytimeCacheLock)
+        {
+            if (_hasCachedSteamPath && now - _cachedSteamPathAtMs < PlaytimeFileVerifyTtlMs)
+                return _cachedSteamPath;
+        }
+
+        string? resolved = null;
+        try
+        {
+            var path = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string
+                ?? Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath", null) as string;
+            if (!string.IsNullOrWhiteSpace(path) && Directory.Exists(path))
+                resolved = path;
+        }
+        catch { }
+
+        lock (PlaytimeCacheLock)
+        {
+            _cachedSteamPath = resolved;
+            _cachedSteamPathAtMs = now;
+            _hasCachedSteamPath = true;
+        }
+        return resolved;
     }
 
     private static IReadOnlyList<string> EnumerateSteamAccountIds(string steamRoot)

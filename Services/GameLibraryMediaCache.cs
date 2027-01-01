@@ -12,7 +12,7 @@ namespace GameLocker.Services;
 /// </summary>
 internal static class GameLibraryMediaCache
 {
-    private const int MaxBitmapEntries = 96;
+    private const int MaxBitmapEntries = 160;
     private const int MaxHeroSurfaceEntries = 16;
 
     internal sealed class ScrapeStateEntry
@@ -31,8 +31,8 @@ internal static class GameLibraryMediaCache
 
     private static readonly object BitmapLock = new();
     private static readonly Dictionary<string, (BitmapImage Image, long Ticks)> BitmapCache = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly Dictionary<string, (BitmapImage Image, long VerifiedTicks)> FastPathBitmapCache = new(StringComparer.OrdinalIgnoreCase);
-    private const long FastPathVerifyTtlMs = 5000;
+    private static readonly Dictionary<string, (BitmapImage Image, string CacheKey, long VerifiedTicks)> FastPathBitmapCache = new(StringComparer.OrdinalIgnoreCase);
+    private const long FastPathVerifyTtlMs = 30_000;
 
     private static readonly object HeroLock = new();
     private static readonly Dictionary<string, (LoadedImageSurface Surface, long Ticks)> HeroSurfaceCache = new(StringComparer.OrdinalIgnoreCase);
@@ -55,6 +55,8 @@ internal static class GameLibraryMediaCache
             if (FastPathBitmapCache.TryGetValue(fastKey, out var fastHit)
                 && now - fastHit.VerifiedTicks < FastPathVerifyTtlMs)
             {
+                if (BitmapCache.ContainsKey(fastHit.CacheKey))
+                    BitmapCache[fastHit.CacheKey] = (fastHit.Image, now);
                 return fastHit.Image;
             }
         }
@@ -68,7 +70,7 @@ internal static class GameLibraryMediaCache
                 if (BitmapCache.TryGetValue(key, out var hit))
                 {
                     BitmapCache[key] = (hit.Image, now);
-                    FastPathBitmapCache[fastKey] = (hit.Image, now);
+                    FastPathBitmapCache[fastKey] = (hit.Image, key, now);
                     return hit.Image;
                 }
             }
@@ -82,11 +84,13 @@ internal static class GameLibraryMediaCache
                 {
                     var oldestKey = BitmapCache.OrderBy(kv => kv.Value.Ticks).First().Key;
                     BitmapCache.Remove(oldestKey);
+                    foreach (var fastEntry in FastPathBitmapCache.Where(kv => string.Equals(kv.Value.CacheKey, oldestKey, StringComparison.OrdinalIgnoreCase)).ToArray())
+                        FastPathBitmapCache.Remove(fastEntry.Key);
                 }
                 BitmapCache[key] = (bmp, now);
                 if (FastPathBitmapCache.Count >= MaxBitmapEntries * 2)
                     FastPathBitmapCache.Clear();
-                FastPathBitmapCache[fastKey] = (bmp, now);
+                FastPathBitmapCache[fastKey] = (bmp, key, now);
             }
             return bmp;
         }

@@ -83,9 +83,9 @@ public sealed partial class XboxBigScreenPage
 
     private StripTileSlot CreateAllGamesTile(int index, int totalCount)
     {
-        var circular = IsSwitchTheme;
-        var inset = circular ? 26.0 : 7.0;
-        var artRadius = circular ? (TileSelectedSize - inset * 2) * 0.5 : TileArtCornerRadius;
+        var circular = false;
+        var inset = 7.0;
+        var artRadius = TileArtCornerRadius;
         var artHost = new Grid
         {
             Margin = new Thickness(inset),
@@ -93,7 +93,7 @@ public sealed partial class XboxBigScreenPage
             Background = _bigScreenTheme switch
             {
                 BigScreenTheme.Xbox => new SolidColorBrush(Color.FromArgb(0xEA, 0x22, 0x26, 0x2B)),
-                BigScreenTheme.Switch => new SolidColorBrush(Color.FromArgb(0xFF, 0x47, 0x47, 0x47)),
+                BigScreenTheme.Switch => SwitchLightTileSurfaceBrush,
                 _ => (Brush)new LinearGradientBrush
                 {
                     StartPoint = new Point(0, 0),
@@ -110,8 +110,8 @@ public sealed partial class XboxBigScreenPage
 
         var glowColor = _bigScreenTheme switch
         {
-            BigScreenTheme.Xbox => Color.FromArgb(0x3E, 0x24, 0xE0, 0x60),
-            BigScreenTheme.Switch => Color.FromArgb(0x34, 0x1C, 0xE8, 0xF5),
+            BigScreenTheme.Xbox => Color.FromArgb(0x3E, 0x2E, 0xD8, 0x52),
+            BigScreenTheme.Switch => Color.FromArgb(0x1E, 0x1C, 0x90, 0xE8),
             _ => Color.FromArgb(0x36, 0x60, 0xC8, 0xFF)
         };
         artHost.Children.Add(new Border
@@ -148,17 +148,17 @@ public sealed partial class XboxBigScreenPage
         {
             BigScreenTheme.Xbox => new[]
             {
-                Color.FromArgb(0xFF, 0x24, 0xE0, 0x60),
+                Color.FromArgb(0xFF, 0x2E, 0xD8, 0x52),
                 Color.FromArgb(0xD8, 0xE8, 0xFA, 0xEE),
                 Color.FromArgb(0xD8, 0xE8, 0xFA, 0xEE),
                 Color.FromArgb(0xFF, 0x18, 0xB8, 0x4E)
             },
             BigScreenTheme.Switch => new[]
             {
-                Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF),
-                Color.FromArgb(0xE8, 0xFF, 0xFF, 0xFF),
-                Color.FromArgb(0xE8, 0xFF, 0xFF, 0xFF),
-                Color.FromArgb(0xFF, 0x1C, 0xE8, 0xF5)
+                Color.FromArgb(0xFF, 0x1A, 0x90, 0xE8),
+                Color.FromArgb(0xFF, 0x48, 0x54, 0x66),
+                Color.FromArgb(0xFF, 0x48, 0x54, 0x66),
+                Color.FromArgb(0xFF, 0x20, 0xC8, 0xEC)
             },
             _ => new[]
             {
@@ -190,17 +190,17 @@ public sealed partial class XboxBigScreenPage
                 gridEmblem,
                 new TextBlock
                 {
-                    Text = "全部游戏",
+                    Text = IsSwitchTheme ? "全部软件" : "全部游戏",
                     FontSize = 13.5,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = PureWhiteBrush,
+                    Foreground = IsSwitchTheme ? SwitchLightInkBrush : PureWhiteBrush,
                     HorizontalAlignment = HorizontalAlignment.Center
                 },
                 new TextBlock
                 {
                     Text = $"共 {totalCount} 款",
                     FontSize = 11.5,
-                    Foreground = new SolidColorBrush(Color.FromArgb(0xB8, 0xC8, 0xE2, 0xFA)),
+                    Foreground = IsSwitchTheme ? SwitchLightMutedInkBrush : new SolidColorBrush(Color.FromArgb(0xB8, 0xC8, 0xE2, 0xFA)),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     Margin = new Thickness(0, -3, 0, 0)
                 }
@@ -212,17 +212,19 @@ public sealed partial class XboxBigScreenPage
             CornerRadius = new CornerRadius(artRadius),
             BorderThickness = new Thickness(0.8),
             IsHitTestVisible = false,
-            BorderBrush = new LinearGradientBrush
-            {
-                StartPoint = new Point(0, 0),
-                EndPoint = new Point(0, 1),
-                GradientStops =
+            BorderBrush = IsSwitchTheme
+                ? SwitchLightSubtleBorder
+                : (Brush)new LinearGradientBrush
                 {
-                    new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x4C, 0xFF, 0xFF, 0xFF) },
-                    new GradientStop { Offset = 0.40, Color = Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF) },
-                    new GradientStop { Offset = 1.00, Color = Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF) }
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(0, 1),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x4C, 0xFF, 0xFF, 0xFF) },
+                        new GradientStop { Offset = 0.40, Color = Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF) }
+                    }
                 }
-            }
         };
         artHost.Children.Add(innerRim);
 
@@ -388,7 +390,7 @@ public sealed partial class XboxBigScreenPage
         var favoriteCount = _filteredGames.Count(g => g.Favorite);
 
         AllGamesPreviewEyebrowIcon.Glyph = isFav ? "\uEB52" : "\uF0E2";
-        AllGamesPreviewEyebrowIcon.Foreground = isFav ? HeartPinkBrush : new SolidColorBrush(Color.FromArgb(0xFF, 0x8C, 0xD8, 0xFF));
+        AllGamesPreviewEyebrowIcon.Foreground = isFav ? HeartPinkBrush : ThemeAllGamesEyebrowIconBrush;
         AllGamesPreviewEyebrowText.Text = isFav ? "收藏夹" : "游戏库";
         AllGamesPreviewTitle.Text = isFav ? "全部喜欢" : "全部游戏";
         AllGamesPreviewMetaLine.Text = hiddenCount > 0
@@ -864,7 +866,7 @@ public sealed partial class XboxBigScreenPage
 
         artHost.Children.Add(new Border
         {
-            CornerRadius = new CornerRadius(16),
+            CornerRadius = new CornerRadius(cardR),
             BorderThickness = new Thickness(0.8),
             IsHitTestVisible = false,
             BorderBrush = new LinearGradientBrush

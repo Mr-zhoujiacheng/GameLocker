@@ -16,7 +16,7 @@ public sealed partial class XboxBigScreenPage
     private DispatcherQueueTimer? _foregroundRetryTimer;
     private int _foregroundRetryCount;
     private (Guid Game, TimeSpan Position)? _resumePoint;
-    private bool CanPlayTrailer => _useVideoBackground && _pageActive && IsLoaded && !_allGamesOpen && !HasOpenDialog;
+    private bool CanPlayTrailer => _useVideoBackground && _pageActive && IsLoaded && !_allGamesOpen && !HasOpenDialog && !IsSwitchLightSurfaceActive;
 
     private void AttachHostActivity()
     {
@@ -114,6 +114,7 @@ public sealed partial class XboxBigScreenPage
         _allGamesOverlayStoryboard = null;
         StopAllTileAnimations();
         CancelOverviewLoads();
+        CancelXboxBentoStatsLoad();
         DisposeBackdropPlayer();
     }
 
@@ -142,6 +143,7 @@ public sealed partial class XboxBigScreenPage
             _allGamesBackdropTimer?.Stop();
             PauseAmbientVideo();
             StopAllTileAnimations();
+            CancelXboxBentoStatsLoad();
             if (_overviewWork is { IsCompleted: false } || _newsImageLoads > 0) CancelOverviewLoads();
             HideToast();
         }

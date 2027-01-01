@@ -147,6 +147,7 @@ public sealed partial class XboxBigScreenPage
         if (!_pageActive) { _pendingDetailGame = game; return; }
         _detailRebuildTimer?.Stop();
         _pendingDetailGame = null;
+        _renderedDetailGameId = game.Id;
         App.Main?.ScheduleBigScreenLibraryPrewarm(game.Id, assumedRunning: false, delayMs: 260);
         DetailShelfStage.Opacity = 1;
         DetailShelfStage.IsHitTestVisible = true;
@@ -1381,7 +1382,7 @@ public sealed partial class XboxBigScreenPage
 
     private Grid BuildNewsPosterCard(GameNewsItem news, Image poster)
     {
-        var root = CreateVisualCardCanvas(null, 0, cornerRadius: 15, poster: poster);
+        var root = CreateVisualCardCanvas(null, 0, cornerRadius: Math.Max(3, ThemeShelfCornerRadius - 1), poster: poster);
         var overlay = new Grid { Padding = new Thickness(15, 13, 15, 14) };
         overlay.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         overlay.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -1425,7 +1426,7 @@ public sealed partial class XboxBigScreenPage
 
     private Grid BuildHeroGalleryCard(ImageSource? img, string badgeText, string caption)
     {
-        var root = CreateVisualCardCanvas(img, 0.94, lighterScrim: true, cornerRadius: 15);
+        var root = CreateVisualCardCanvas(img, 0.94, lighterScrim: true, cornerRadius: Math.Max(3, ThemeShelfCornerRadius - 1));
         var overlay = new Grid { Padding = new Thickness(14, 12, 14, 12) };
         overlay.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         overlay.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -1455,7 +1456,7 @@ public sealed partial class XboxBigScreenPage
     private Grid BuildScreenshotPhotoCard(GameScreenshotItem shot)
     {
         var bmp = GameLibraryMediaCache.GetOrCreateBitmap(shot.ThumbnailPath, decodePixelWidth: 640);
-        var root = CreateVisualCardCanvas(bmp, 0.96, lighterScrim: true, cornerRadius: 15);
+        var root = CreateVisualCardCanvas(bmp, 0.96, lighterScrim: true, cornerRadius: Math.Max(3, ThemeShelfCornerRadius - 1));
 
         var overlay = new Grid { Padding = new Thickness(14, 12, 14, 12) };
         overlay.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -1488,7 +1489,7 @@ public sealed partial class XboxBigScreenPage
 
     private Grid BuildInfoPlaceholderVisual(string glyph, string badge, string message)
     {
-        var root = CreateVisualCardCanvas(null, 0, cornerRadius: 15);
+        var root = CreateVisualCardCanvas(null, 0, cornerRadius: Math.Max(3, ThemeShelfCornerRadius - 1));
         var overlay = new Grid { Padding = new Thickness(15, 13, 15, 14) };
         overlay.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         overlay.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });

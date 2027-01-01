@@ -79,7 +79,27 @@ public static partial class LosslessScalingService
     private static bool _frameGenState;
 
     /// <summary>仅小黄鸭 LSFG 的插帧状态（磁贴按引擎区分显示）</summary>
-    public static bool IsLsfgScaling => IsRunning && (IsOverlayVisible || _frameGenState);
+    public static bool IsLsfgScaling
+    {
+        get
+        {
+            if (!IsRunning)
+            {
+                _frameGenState = false;
+                _scalingWindow = IntPtr.Zero;
+                return false;
+            }
+            if (IsOverlayVisible) return true;
+            if (_frameGenState && _scalingWindow != IntPtr.Zero && !IsWindow(_scalingWindow))
+            {
+                // 上一次被缩放的游戏窗口已关闭，小黄鸭会自动退出缩放状态，避免新开游戏时误判为仍在插帧
+                _frameGenState = false;
+                _scalingWindow = IntPtr.Zero;
+                return false;
+            }
+            return _frameGenState;
+        }
+    }
 
     /// <summary>
     /// 覆盖层当前是否可见。注意：只有目标游戏处于前台时它才存在，
@@ -287,7 +307,12 @@ public static partial class LosslessScalingService
         {
             try
             {
-                Process.Start(new ProcessStartInfo { FileName = exe, UseShellExecute = true });
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = exe,
+                    WorkingDirectory = Path.GetDirectoryName(exe) ?? "",
+                    UseShellExecute = true
+                });
                 return true;
             }
             catch (Exception ex) { Debug.WriteLine($"[Lossless] 启动失败: {ex.Message}"); }
@@ -313,11 +338,26 @@ public static partial class LosslessScalingService
     /// <summary>
     /// 开关插帧（须在 UI 线程调用）：先记下目标游戏窗口 → 未运行时启动小黄鸭并尽快最小化 →
     /// 收起启动器、把游戏切回前台 → 等小黄鸭的输出层（插帧画面）恢复后判定当前状态 →
-    /// 发送 Ctrl+Alt+S 朝相反方向切换。没找到游戏窗口时只打开小黄鸭，不发热键。
+    /// 发送小黄鸭热键朝相反方向切换。没找到游戏窗口时只打开小黄鸭，不发热键。
     /// </summary>
     private static IntPtr _scalingWindow;
 
-    public static async Task<ScaleResult> ActivateAsync(LaunchItem item, Func<IntPtr, bool>? acceptsTarget = null)
+    public static Task<ScaleResult> ActivateAsync(LaunchItem item, Func<IntPtr, bool>? acceptsTarget = null) =>
+        ActivateCoreAsync(item, resolveTarget: null, acceptsTarget: acceptsTarget, forceEnableOnly: false);
+
+    /// <summary>
+    /// 画面卡片「自动小黄鸭」专用入口：由调用方直接解析当前游戏的真实窗口（不依赖可能已暂停的主页前台轮询），
+    /// 仅在存在有效游戏窗口时拉起小黄鸭，并且严格只保证开启插帧（已开启时直接返回，不会误关）。
+    /// </summary>
+    internal static Task<ScaleResult> EnsureFrameGenOnAsync(
+        LaunchItem item, Func<IntPtr> resolveTarget, Func<IntPtr, bool>? acceptsTarget = null) =>
+        ActivateCoreAsync(item, resolveTarget: resolveTarget, acceptsTarget: acceptsTarget, forceEnableOnly: true);
+
+    private static async Task<ScaleResult> ActivateCoreAsync(
+        LaunchItem item,
+        Func<IntPtr>? resolveTarget,
+        Func<IntPtr, bool>? acceptsTarget,
+        bool forceEnableOnly)
     {
         if (Interlocked.Exchange(ref _activating, 1) == 1)
             return IsLsfgScaling ? ScaleResult.FrameGenOn : ScaleResult.FrameGenOff;
@@ -327,7 +367,7 @@ public static partial class LosslessScalingService
 
             // 刚切换完的一瞬间再按 A：GPU 计数还停留在旧值上，此时切换方向会算错，
             // 把刚生效的开关又切回去（表现为"慢一拍"）。冷却期内直接按上次结果回报。
-            if (Environment.TickCount64 - _lastToggleAt < ToggleCooldownMs)
+            if (!forceEnableOnly && Environment.TickCount64 - _lastToggleAt < ToggleCooldownMs)
             {
                 var current = _frameGenState;
                 DebugLog.Write($"小黄鸭: 距上次切换 {Environment.TickCount64 - _lastToggleAt}ms，忽略本次按键（状态={(current ? "开" : "关")}）");
@@ -336,10 +376,48 @@ public static partial class LosslessScalingService
 
             // 必须在启动小黄鸭之前确定目标游戏窗口：小黄鸭一启动就会抢占前台，
             // 前台记录随之变成小黄鸭自己，之后再取会把热键发给小黄鸭（表现为"只打开了小黄鸭"）。
-            var app = ForegroundWatcherService.Current;
-            var target = FindTargetGameWindow(app, out var targetName);
-            if (acceptsTarget is not null && (!acceptsTarget(target)
-                || (IsLsfgScaling && _scalingWindow != target))) return ScaleResult.NoGame;
+            ForegroundWatcherService.ForegroundApp? app;
+            IntPtr target;
+            string targetName;
+            if (resolveTarget is not null)
+            {
+                target = resolveTarget();
+                app = target != IntPtr.Zero && IsWindow(target) ? DescribeWindowApp(target) : null;
+                targetName = app is not null ? $"{app.ProcessName} hwnd={target}" : $"(未匹配 hwnd={target})";
+                if (target == IntPtr.Zero || !IsWindow(target))
+                {
+                    DebugLog.Write($"小黄鸭: 自动开启前未找到有效游戏窗口（{targetName}），跳过启动");
+                    return ScaleResult.NoGame;
+                }
+            }
+            else
+            {
+                app = ForegroundWatcherService.Current;
+                target = FindTargetGameWindow(app, out targetName);
+                // 若主页前台轮询已暂停或尚未追上，回退到 WinEvent 实时记录的插帧候选窗口
+                if (target == IntPtr.Zero)
+                {
+                    ForegroundWatcherService.RefreshFrameGenTarget();
+                    var candidate = ForegroundWatcherService.FrameGenTargetWindow;
+                    if (candidate != IntPtr.Zero && IsWindow(candidate))
+                    {
+                        var candidateApp = DescribeWindowApp(candidate);
+                        if (candidateApp is not null
+                            && !string.Equals(candidateApp.ProcessName, "LosslessScaling", StringComparison.OrdinalIgnoreCase)
+                            && TrainerService.IsGameLikeProcess(candidate, candidateApp.ProcessName))
+                        {
+                            app = candidateApp;
+                            target = candidate;
+                            targetName = $"{candidateApp.ProcessName} hwnd={candidate}";
+                        }
+                    }
+                }
+            }
+
+            if (acceptsTarget is not null && !acceptsTarget(target))
+                return ScaleResult.NoGame;
+            if (!forceEnableOnly && acceptsTarget is not null && IsLsfgScaling && _scalingWindow != target)
+                return ScaleResult.NoGame;
 
             // 若刚同步过 Settings.xml 且小黄鸭正处于后台空闲，先温和关闭使其启动时重读最新参数
             if (_pendingXmlReload && IsRunning && !IsLsfgScaling)
@@ -358,25 +436,71 @@ public static partial class LosslessScalingService
             if (!running)
             {
                 var launchedAt = Environment.TickCount64; // 从发起启动开始计时（含冷启动全过程）
+                var startsMinimized = StartsMinimizedInSettings();
                 if (!Launch(item)) return ScaleResult.LaunchFailed;
 
                 // 小黄鸭启动时窗口会闪一下：先把启动器收起、游戏切回前台，
                 // 让它的窗口尽量被游戏盖住；随后一旦出现窗口就立刻最小化（无感）。
                 if (hasGame)
                 {
-                    App.Main?.HideToTray();
-                    BringToForeground(target);
+                    if (App.Main?.IsShown == true) App.Main.HideToTray();
+                    if (!IsWindowOrOwnedForeground(target)) BringToForeground(target);
                 }
                 if (!await WaitRunningAsync(12000)) return ScaleResult.LaunchFailed;
-                await MinimizeAsapAsync(10000);
 
-                // 等主窗口出现后再留一点时间给小黄鸭初始化热键监听
-                var windowReady = await WaitWindowReadyAsync(8000);
-                if (windowReady) await Task.Delay(1200);
-                var elapsed = Environment.TickCount64 - launchedAt;
-                if (elapsed < 3500) await Task.Delay((int)(3500 - elapsed));
+                bool windowReady;
+                if (startsMinimized)
+                {
+                    // 已开启"启动时最小化/最小化到托盘"时不会出现可见主窗口，避免空等 18 秒
+                    await MinimizeAsapAsync(2200);
+                    windowReady = false;
+                    var elapsedMin = Environment.TickCount64 - launchedAt;
+                    if (elapsedMin < 3200) await Task.Delay((int)(3200 - elapsedMin));
+                }
+                else
+                {
+                    await MinimizeAsapAsync(6000);
+                    // 等主窗口出现后再留一点时间给小黄鸭初始化热键监听
+                    windowReady = await WaitWindowReadyAsync(4000);
+                    if (windowReady) await Task.Delay(1200);
+                    var elapsed = Environment.TickCount64 - launchedAt;
+                    if (elapsed < 3500) await Task.Delay((int)(3500 - elapsed));
+                }
+
+                // Steam 间接拉起或提权重启时可能短暂更换 PID，确认新实例已就绪
+                if (!IsRunning && await WaitRunningAsync(5000))
+                {
+                    await MinimizeAsapAsync(2500);
+                    await Task.Delay(1500);
+                }
+                if (!IsRunning) return ScaleResult.LaunchFailed;
+
                 _frameGenState = false; // 刚启动的小黄鸭尚未开启插帧
-                DebugLog.Write($"小黄鸭: 启动就绪 窗口={windowReady} 用时={Environment.TickCount64 - launchedAt}ms 最小化失败={MinimizeBlocked} 目标={targetName}");
+                _scalingWindow = IntPtr.Zero;
+                DebugLog.Write($"小黄鸭: 启动就绪 窗口={windowReady} 托盘启动={startsMinimized} 用时={Environment.TickCount64 - launchedAt}ms 最小化失败={MinimizeBlocked} 目标={targetName}");
+            }
+
+            // 冷启动耗时数秒，期间游戏可能从启动画/加载窗切换到正式渲染主窗口：重新解析一次最新窗口
+            if (resolveTarget is not null)
+            {
+                var refreshed = resolveTarget();
+                if (refreshed != IntPtr.Zero && IsWindow(refreshed))
+                {
+                    if (refreshed != target)
+                    {
+                        var refreshedApp = DescribeWindowApp(refreshed);
+                        target = refreshed;
+                        targetName = refreshedApp is not null
+                            ? $"{refreshedApp.ProcessName} hwnd={refreshed}"
+                            : $"hwnd={refreshed}";
+                        DebugLog.Write($"小黄鸭: 游戏窗口已切换，更新目标={targetName}");
+                    }
+                    hasGame = true;
+                }
+                else if (!IsWindow(target))
+                {
+                    hasGame = false;
+                }
             }
 
             // 没有可缩放的游戏窗口：热键发了也没用（小黄鸭只会缩放前台窗口），只打开并最小化
@@ -388,32 +512,52 @@ public static partial class LosslessScalingService
             }
 
             // 收起启动器与小黄鸭主窗口，再把游戏切回前台（小黄鸭缩放的是当前前台窗口）
-            App.Main?.HideToTray();
+            if (App.Main?.IsShown == true) App.Main.HideToTray();
             MinimizeBlocked = !MinimizeWindows();
-            await Task.Delay(150);
-            BringToForeground(target);
-            await Task.Delay(450);
+            if (!IsWindowOrOwnedForeground(target))
+            {
+                await Task.Delay(120);
+                BringToForeground(target);
+                await Task.Delay(400);
+            }
 
             // 前台必须真的是游戏：否则热键会让小黄鸭去缩放别的窗口（例如它自己）
-            if (GetForegroundWindow() != target)
+            if (!IsWindowOrOwnedForeground(target))
             {
                 BringToForeground(target);
-                await Task.Delay(300);
+                await Task.Delay(350);
             }
-            if (GetForegroundWindow() != target)
+            if (!IsWindowOrOwnedForeground(target))
             {
-                DebugLog.Write($"小黄鸭: 切回游戏窗口失败（目标={targetName}），未发送热键");
+                var fg = GetForegroundWindow();
+                var fgApp = fg != IntPtr.Zero ? DescribeWindowApp(fg) : null;
+                DebugLog.Write($"小黄鸭: 切回游戏窗口失败（目标={targetName} 当前前台={fgApp?.ProcessName ?? "无"} hwnd={fg} 最小化失败={MinimizeBlocked}），未发送热键");
                 return ScaleResult.FocusFailed;
             }
 
-            // 覆盖层只为"被缩放的那个窗口"创建，且在前台切换时可能销毁也可能保留，
-            // 单靠它判断开关并不可靠；切回游戏后若实测已在插帧（小黄鸭恢复了输出）再纠偏为开。
-            var pids = RunningProcessIds();
-            if (await WaitScalingStableAsync(pids, true, 1600, 2, "切回游戏后确认插帧已恢复"))
-                _frameGenState = true;
-            var desired = !_frameGenState;
-            DebugLog.Write($"小黄鸭: 切换前状态={(_frameGenState ? "开" : "关")} GPU={GpuValue(pids):0.#}% 覆盖层={(IsOverlayVisible ? "在" : "无")} 目标={targetName}");
-            var ok = await ToggleAsync(target, desired, targetName, pids, acceptsTarget);
+            // 覆盖层只为"被缩放的那个窗口"创建，切回游戏后实测若已在插帧（含小黄鸭自带 AutoScale 已生效）则纠偏为开。
+            if (running || IsAnyOverlayVisible())
+            {
+                var probeMs = running ? 1600 : 800;
+                if (await WaitScalingStableAsync(true, probeMs, 2, "切回游戏后确认插帧状态"))
+                    _frameGenState = true;
+                else if (forceEnableOnly)
+                    _frameGenState = false;
+            }
+
+            if (forceEnableOnly && _frameGenState)
+            {
+                _scalingWindow = target;
+                DebugLog.Write($"小黄鸭: 自动开启检测到目标已在插帧，保持开启（目标={targetName}）");
+                return ScaleResult.FrameGenOn;
+            }
+
+            var desired = forceEnableOnly || !_frameGenState;
+            var hotkey = ReadScaleHotkey();
+            var pidsNow = RunningProcessIds();
+            DebugLog.Write($"小黄鸭: 切换前状态={(_frameGenState ? "开" : "关")} 期望={(desired ? "开" : "关")} 热键={hotkey.Label}(xml={hotkey.FromSettings}) " +
+                           $"GPU={GpuValue(pidsNow):0.#}% 覆盖层={(IsAnyOverlayVisible() ? "在" : "无")} 目标={targetName}");
+            var ok = await ToggleAsync(target, desired, targetName, hotkey, resolveTarget, acceptsTarget);
             if (ok) _scalingWindow = desired ? target : IntPtr.Zero;
             return ok
                 ? desired ? ScaleResult.FrameGenOn : ScaleResult.FrameGenOff
@@ -432,26 +576,37 @@ public static partial class LosslessScalingService
     /// 所以发完必须按"连续采样"确认，不能刚发完就判失败；确认成功才记冷却，
     /// 确认状态完全没变才补发一次（避免把已经生效的切换又切回去）。
     /// </summary>
-    private static async Task<bool> ToggleAsync(IntPtr target, bool desired, string targetName, List<int> pids,
+    private static async Task<bool> ToggleAsync(
+        IntPtr target,
+        bool desired,
+        string targetName,
+        ScaleHotkey hotkey,
+        Func<IntPtr>? resolveTarget,
         Func<IntPtr, bool>? acceptsTarget)
     {
         for (var attempt = 1; attempt <= 2; attempt++)
         {
-            if (GetForegroundWindow() != target)
+            if (resolveTarget is not null && (!IsWindow(target) || !IsWindowOrOwnedForeground(target)))
+            {
+                var refreshed = resolveTarget();
+                if (refreshed != IntPtr.Zero && IsWindow(refreshed)) target = refreshed;
+            }
+            if (!IsWindowOrOwnedForeground(target))
             {
                 BringToForeground(target);
                 await Task.Delay(450);
             }
-            if (acceptsTarget is not null && (GetForegroundWindow() != target || !acceptsTarget(target))) return false;
-            var injected = await KeySendService.SendAsync(ScaleHotkeyKey, ScaleHotkeyMods);
+            if (acceptsTarget is not null && (!IsWindowOrOwnedForeground(target) || !acceptsTarget(target))) return false;
+            var injected = await KeySendService.SendAsync(hotkey.Key, hotkey.Mods);
             // 小黄鸭处理热键 + GPU 计数器刷新都要时间（约 1s 一次采样），先留出沉降时间，
             // 否则刚发完读到的还是切换前的旧值，会把"已生效"误判成"没生效"。
             await Task.Delay(600);
-            var ok = await WaitScalingStableAsync(pids, desired, 4000, desired ? 2 : 3,
+            var ok = await WaitScalingStableAsync(desired, 4000, desired ? 2 : 3,
                 $"插帧热键 第{attempt}次({(desired ? "开" : "关")})");
-            DebugLog.Write($"小黄鸭: 插帧热键 第{attempt}次 injected={injected} " +
+            var pids = RunningProcessIds();
+            DebugLog.Write($"小黄鸭: 插帧热键({hotkey.Label}) 第{attempt}次 injected={injected} " +
                            $"期望={(desired ? "开" : "关")} 实际={(IsScalingNow(pids) ? "开" : "关")} " +
-                           $"GPU={GpuValue(pids):0.#}% 目标={targetName}");
+                           $"GPU={GpuValue(pids):0.#}% 覆盖层={(IsAnyOverlayVisible() ? "在" : "无")} 目标={targetName}");
             if (ok)
             {
                 _lastToggleAt = Environment.TickCount64;
@@ -460,8 +615,18 @@ public static partial class LosslessScalingService
             }
             if (attempt < 2) await Task.Delay(500);
         }
+        if (IsLosslessElevatedWithoutUs())
+            DebugLog.Write("小黄鸭: 检测到小黄鸭以管理员权限运行而 GameLocker 为普通权限，热键注入可能被 Windows UIPI 拦截");
         return false;
     }
+
+    /// <summary>
+    /// 综合判定当前是否处于缩放/插帧状态：
+    /// 只要小黄鸭输出覆盖层窗口（LosslessScalingBlk）可见，即明确已开启（避免高配显卡或静态菜单下 GPU 占用 &lt; 5% 时
+    /// 被误判为未开启而二次补发热键把它关掉）；覆盖层不可见时再结合 GPU 占用判断。
+    /// </summary>
+    internal static bool EvaluateScalingState(bool hasOverlay, double gpuUsage, double threshold = GpuBusyThreshold) =>
+        hasOverlay || gpuUsage >= threshold;
 
     /// <summary>
     /// 等待插帧状态"稳定"达到期望：必须连续 needed 次采样都一致才算成功。
@@ -469,38 +634,44 @@ public static partial class LosslessScalingService
     /// 连续采样能避免把残留值当成真实状态、从而多发一次热键把插帧又打开。
     /// </summary>
     private static async Task<bool> WaitScalingStableAsync(
-        List<int> pids, bool desired, int timeoutMs, int needed, string reason)
+        bool desired, int timeoutMs, int needed, string reason)
     {
         var hits = 0;
         var waited = 0;
         var lastGpu = -1.0;
+        var lastOverlay = false;
         while (waited < timeoutMs)
         {
+            var pids = RunningProcessIds();
             var gpu = GpuValue(pids);
-            var on = gpu >= 0 ? gpu >= GpuBusyThreshold : pids.Any(HasOverlay);
+            var overlay = HasAnyOverlay(pids);
+            var on = EvaluateScalingState(overlay, gpu);
             if (on == desired)
             {
                 if (++hits >= needed) return true;
             }
             else hits = 0;
             lastGpu = gpu;
+            lastOverlay = overlay;
             await Task.Delay(400);
             waited += 400;
         }
-        var final = IsScalingNow(pids);
+        var finalPids = RunningProcessIds();
+        var final = IsScalingNow(finalPids);
         if (final == desired) return true;
         DebugLog.Write($"小黄鸭: {reason} 超时 期望={(desired ? "开" : "关")} 实际={(final ? "开" : "关")} " +
-                       $"GPU={lastGpu:0.#}% 覆盖层={(pids.Any(HasOverlay) ? "在" : "无")}");
+                       $"GPU={lastGpu:0.#}% 覆盖层={(lastOverlay || HasAnyOverlay(finalPids) ? "在" : "无")}");
         return false;
     }
 
-    /// <summary>当前是否在插帧：GPU 读数可用时以 GPU 为准，读不到再看覆盖层窗口</summary>
-    private static bool IsScalingNow(List<int> pids)
-    {
-        var gpu = GpuValue(pids);
-        if (gpu >= 0) return gpu >= GpuBusyThreshold;
-        return pids.Any(HasOverlay);
-    }
+    /// <summary>当前是否在插帧：可见输出覆盖层（LosslessScalingBlk）或 GPU 占用达到阈值均视为开启</summary>
+    private static bool IsScalingNow(List<int> pids) =>
+        EvaluateScalingState(HasAnyOverlay(pids), GpuValue(pids));
+
+    private static bool IsAnyOverlayVisible() => HasAnyOverlay(RunningProcessIds());
+
+    private static bool HasAnyOverlay(List<int> pids) =>
+        ActiveOutputPid() != 0 || pids.Any(HasOverlay);
 
     /// <summary>小黄鸭进程的 GPU 占用（多进程时取最大；都读不到返回 -1）</summary>
     private static double GpuValue(List<int> pids)
@@ -783,28 +954,124 @@ public static partial class LosslessScalingService
         return hwnd;
     }
 
-    /// <summary>把指定窗口切回前台（最小化则先还原；SetForegroundWindow 被前台锁定拒绝时附加线程兜底）</summary>
+    /// <summary>按窗口句柄提取所属进程与标题信息，用于自动模式下的 Profile 匹配与日志记录。</summary>
+    private static ForegroundWatcherService.ForegroundApp? DescribeWindowApp(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return null;
+        GetWindowThreadProcessId(hwnd, out var pid);
+        if (pid == 0) return null;
+        try
+        {
+            using var p = Process.GetProcessById((int)pid);
+            string? exe = null;
+            try { exe = p.MainModule?.FileName; } catch { }
+            var title = WindowTitleOf(hwnd);
+            return new ForegroundWatcherService.ForegroundApp((int)pid, p.ProcessName, exe, title);
+        }
+        catch { return null; }
+    }
+
+    private static string WindowTitleOf(IntPtr hwnd)
+    {
+        var sb = new StringBuilder(256);
+        return GetWindowTextW(hwnd, sb, sb.Capacity) > 0 ? sb.ToString() : "";
+    }
+
+    /// <summary>判断目标窗口（或其所属顶层/弹窗）当前是否已处于前台。</summary>
+    private static bool IsWindowOrOwnedForeground(IntPtr target)
+    {
+        if (target == IntPtr.Zero || !IsWindow(target)) return false;
+        var fg = GetForegroundWindow();
+        if (fg == IntPtr.Zero) return false;
+        if (fg == target) return true;
+        if (GetAncestor(fg, GA_ROOT) == target || GetAncestor(fg, GA_ROOTOWNER) == target) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// 检测是否存在权限不匹配：小黄鸭以管理员身份运行而 GameLocker 为普通权限。
+    /// 此场景下 Windows UIPI 会同时拦截 ShowWindow 最小化与 SendInput 热键注入。
+    /// </summary>
+    internal static bool IsLosslessElevatedWithoutUs()
+    {
+        if (IsProcessElevated(Environment.ProcessId) == true) return false;
+        foreach (var pid in RunningProcessIds())
+        {
+            var elevated = IsProcessElevated(pid);
+            if (elevated == true) return true;
+        }
+        return false;
+    }
+
+    private static bool? IsProcessElevated(int pid)
+    {
+        if (pid <= 4) return null;
+        var proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (proc == IntPtr.Zero)
+        {
+            // 普通权限对提权进程调用 OpenProcess 可能返回 ERROR_ACCESS_DENIED (5)
+            return Marshal.GetLastWin32Error() == ERROR_ACCESS_DENIED ? true : null;
+        }
+        try
+        {
+            if (!OpenProcessToken(proc, TOKEN_QUERY, out var token))
+                return Marshal.GetLastWin32Error() == ERROR_ACCESS_DENIED ? true : null;
+            try
+            {
+                uint elevation = 0;
+                if (!GetTokenInformation(token, TokenElevationInfoClass, out elevation, sizeof(uint), out _))
+                    return null;
+                return elevation != 0;
+            }
+            finally { CloseHandle(token); }
+        }
+        finally { CloseHandle(proc); }
+    }
+
+    /// <summary>把指定窗口切回前台（不改动游戏 TOPMOST 层级，避免破坏小黄鸭覆盖层）。</summary>
     private static bool BringToForeground(IntPtr target)
     {
         if (target == IntPtr.Zero || !IsWindow(target)) return false;
         if (IsIconic(target)) ShowWindow(target, SW_RESTORE);
+        if (IsWindowOrOwnedForeground(target)) return true;
+
+        AllowSetForegroundWindow(ASFW_ANY);
         BringWindowToTop(target);
-        if (SetForegroundWindow(target) && GetForegroundWindow() == target) return true;
+        if (SetForegroundWindow(target) && IsWindowOrOwnedForeground(target)) return true;
 
-        // 前台锁定：临时把本线程附加到当前前台线程，再设置前台窗口
-        var foreground = GetForegroundWindow();
-        var foregroundThread = foreground != IntPtr.Zero ? GetWindowThreadProcessId(foreground, out _) : 0;
-        var currentThread = GetCurrentThreadId();
-        var attached = foregroundThread != 0 && foregroundThread != currentThread
-            && AttachThreadInput(currentThread, foregroundThread, true);
-        try { SetForegroundWindow(target); }
-        finally { if (attached) AttachThreadInput(currentThread, foregroundThread, false); }
-
-        if (GetForegroundWindow() == target) return true;
-        // 最后兜底：SwitchToThisWindow（相当于 Alt+Tab 切换）
-        try { SwitchToThisWindow(target, true); }
+        // 优先非阻塞 SwitchToThisWindow（相当于 Alt+Tab 切回）
+        try
+        {
+            SwitchToThisWindow(target, true);
+            SetForegroundWindow(target);
+        }
         catch { }
-        return GetForegroundWindow() == target;
+        if (IsWindowOrOwnedForeground(target)) return true;
+
+        // 前台锁定：临时把本线程附加到当前前台线程（跳过无响应窗口防止卡死），再设置前台窗口
+        var foreground = GetForegroundWindow();
+        if (foreground != IntPtr.Zero && !IsHungAppWindow(foreground))
+        {
+            var foregroundThread = GetWindowThreadProcessId(foreground, out _);
+            var currentThread = GetCurrentThreadId();
+            var attached = foregroundThread != 0 && foregroundThread != currentThread
+                && AttachThreadInput(currentThread, foregroundThread, true);
+            try
+            {
+                BringWindowToTop(target);
+                SetForegroundWindow(target);
+            }
+            finally
+            {
+                if (attached) AttachThreadInput(currentThread, foregroundThread, false);
+            }
+        }
+
+        if (IsWindowOrOwnedForeground(target)) return true;
+        // 兜底：若存在提权助手，借其跨 UIPI 协助恢复前台
+        if (ElevatedFocusAssist.TryAssistForeground(target, timeoutMs: 80))
+            SetForegroundWindow(target);
+        return IsWindowOrOwnedForeground(target);
     }
 
     /// <summary>枚举该进程的可见顶层窗口：取标题最长的一个（通常就是游戏主窗口）</summary>
@@ -924,6 +1191,13 @@ public static partial class LosslessScalingService
 
     private const int SW_RESTORE = 9;
     private const int SW_MINIMIZE = 6;
+    private const uint GA_ROOT = 2;
+    private const uint GA_ROOTOWNER = 3;
+    private const uint ASFW_ANY = 0xFFFFFFFF;
+    private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+    private const uint TOKEN_QUERY = 0x0008;
+    private const int TokenElevationInfoClass = 20;
+    private const int ERROR_ACCESS_DENIED = 5;
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
@@ -952,6 +1226,9 @@ public static partial class LosslessScalingService
     private static extern int GetWindowTextLengthW(IntPtr hWnd);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowTextW(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassNameW(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
     [DllImport("user32.dll")]
@@ -968,6 +1245,28 @@ public static partial class LosslessScalingService
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(uint dwProcessId);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsHungAppWindow(IntPtr hWnd);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool GetTokenInformation(IntPtr tokenHandle, int tokenInformationClass,
+        out uint tokenInformation, uint tokenInformationLength, out uint returnLength);
 
     // ---- GPU 占用采样（PDH：\GPU Engine(*)\Utilization Percentage）----
     private const uint PdhFmtDouble = 0x0000_0200;

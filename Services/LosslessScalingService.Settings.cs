@@ -358,4 +358,217 @@ public static partial class LosslessScalingService
         "VSYNCQUARTER" or "QUARTER" => "VsyncQuarter",
         _ => "Default"
     };
+
+    /// <summary>小黄鸭在 Settings.xml 中配置的缩放/插帧热键。</summary>
+    internal readonly record struct ScaleHotkey(int Key, int Mods, bool FromSettings)
+    {
+        internal string Label => KeySendService.Describe(Key, Mods);
+    }
+
+    internal static ScaleHotkey DefaultScaleHotkey =>
+        new(ScaleHotkeyKey, ScaleHotkeyMods, FromSettings: false);
+
+    /// <summary>
+    /// 从 %LOCALAPPDATA%\Lossless Scaling\Settings.xml 读取用户实际配置的缩放热键
+    /// （&lt;Hotkey&gt; 与 &lt;HotkeyModifierKeys&gt;）；未配置或解析失败时回退默认 Ctrl+Alt+S。
+    /// </summary>
+    internal static ScaleHotkey ReadScaleHotkey()
+    {
+        try
+        {
+            if (!File.Exists(SettingsPath)) return DefaultScaleHotkey;
+            return ParseScaleHotkey(XDocument.Load(SettingsPath));
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write($"小黄鸭: 读取 Settings.xml 热键失败，回退默认热键：{ex.Message}");
+            return DefaultScaleHotkey;
+        }
+    }
+
+    internal static ScaleHotkey ParseScaleHotkey(XDocument? doc)
+    {
+        var root = doc?.Root;
+        if (root is null) return DefaultScaleHotkey;
+        var keyEl = FindRootElement(root, "Hotkey", "ScaleHotkey");
+        var modsEl = FindRootElement(root, "HotkeyModifierKeys", "HotkeyModifiers");
+        return ParseScaleHotkey(keyEl?.Value, modsEl?.Value, modsPresent: modsEl is not null);
+    }
+
+    internal static ScaleHotkey ParseScaleHotkey(string? keyRaw, string? modsRaw, bool modsPresent = true)
+    {
+        if (!TryParseSettingsKey(keyRaw, out var vk))
+            return DefaultScaleHotkey;
+
+        if (!modsPresent)
+        {
+            // Hotkey 有值但缺少 HotkeyModifierKeys 节点时按无修饰键处理（兼容单键热键）
+            return new ScaleHotkey(vk, 0, FromSettings: true);
+        }
+
+        if (!TryParseSettingsModifiers(modsRaw, out var mods))
+            return DefaultScaleHotkey;
+
+        return new ScaleHotkey(vk, mods, FromSettings: true);
+    }
+
+    /// <summary>读取 Settings.xml 判断小黄鸭是否开启了"启动时最小化 / 最小化到托盘"（此时冷启动不会出现可见主窗口）。</summary>
+    internal static bool StartsMinimizedInSettings()
+    {
+        try
+        {
+            if (!File.Exists(SettingsPath)) return false;
+            return ParseStartsMinimized(XDocument.Load(SettingsPath));
+        }
+        catch { return false; }
+    }
+
+    internal static bool ParseStartsMinimized(XDocument? doc)
+    {
+        var root = doc?.Root;
+        if (root is null) return false;
+        return ReadBool(root, false, "StartMinimized", "StartInTray", "MinimizeToTray");
+    }
+
+    /// <summary>检查当前生效配置在 Settings.xml 中是否显式把 FrameGeneration 设为了 Off。</summary>
+    internal static bool IsFrameGenDisabledInSettings(string? profileTitle)
+    {
+        try
+        {
+            if (!File.Exists(SettingsPath)) return false;
+            var (p, status) = ReadProfileParams(profileTitle);
+            return status.Ok && status.FileExists
+                && string.Equals(p.FrameGeneration, "Off", StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
+    private static XElement? FindRootElement(XElement root, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            var el = root.Elements().FirstOrDefault(e => string.Equals(e.Name.LocalName, name, StringComparison.OrdinalIgnoreCase));
+            if (el is not null) return el;
+        }
+        return null;
+    }
+
+    private static bool TryParseSettingsKey(string? raw, out int vk)
+    {
+        vk = 0;
+        var text = (raw ?? "").Trim();
+        if (text.Length == 0 || string.Equals(text, "None", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var upper = text.ToUpperInvariant();
+        if (upper.Length == 1)
+        {
+            var ch = upper[0];
+            if (ch is (>= 'A' and <= 'Z') or (>= '0' and <= '9'))
+            {
+                vk = ch;
+                return true;
+            }
+        }
+
+        if (upper.Length == 2 && upper[0] == 'D' && upper[1] is >= '0' and <= '9')
+        {
+            vk = upper[1];
+            return true;
+        }
+
+        if (upper.StartsWith('F') && upper.Length is 2 or 3
+            && int.TryParse(upper[1..], out var fn) && fn is >= 1 and <= 24)
+        {
+            vk = 0x70 + fn - 1;
+            return true;
+        }
+
+        if (upper.StartsWith("NUMPAD", StringComparison.Ordinal) && upper.Length == 7
+            && upper[6] is >= '0' and <= '9')
+        {
+            vk = 0x60 + (upper[6] - '0');
+            return true;
+        }
+
+        vk = upper switch
+        {
+            "SPACE" => 0x20,
+            "TAB" => 0x09,
+            "RETURN" or "ENTER" => 0x0D,
+            "BACK" or "BACKSPACE" => 0x08,
+            "ESCAPE" or "ESC" => 0x1B,
+            "INSERT" or "INS" => 0x2D,
+            "DELETE" or "DEL" => 0x2E,
+            "HOME" => 0x24,
+            "END" => 0x23,
+            "PAGEUP" or "PRIOR" => 0x21,
+            "PAGEDOWN" or "NEXT" => 0x22,
+            "UP" => 0x26,
+            "DOWN" => 0x28,
+            "LEFT" => 0x25,
+            "RIGHT" => 0x27,
+            "PAUSE" => 0x13,
+            "SCROLL" or "SCROLLLOCK" => 0x91,
+            "PRINTSCREEN" or "SNAPSHOT" => 0x2C,
+            "MULTIPLY" => 0x6A,
+            "ADD" => 0x6B,
+            "SUBTRACT" => 0x6D,
+            "DECIMAL" => 0x6E,
+            "DIVIDE" => 0x6F,
+            "OEM3" or "OEMTILDE" => 0xC0,
+            "OEMMINUS" => 0xBD,
+            "OEMPLUS" => 0xBB,
+            "OEM4" or "OEMOPENBRACKETS" => 0xDB,
+            "OEM5" or "OEMPIPE" => 0xDC,
+            "OEM6" or "OEMCLOSEBRACKETS" => 0xDD,
+            "OEM1" or "OEMSEMICOLON" => 0xBA,
+            "OEM7" or "OEMQUOTES" => 0xDE,
+            "OEMCOMMA" => 0xBC,
+            "OEMPERIOD" => 0xBE,
+            "OEM2" or "OEMQUESTION" => 0xBF,
+            _ => 0
+        };
+        if (vk != 0) return true;
+
+        if (int.TryParse(upper, out var numeric) && numeric is > 0 and < 0xFF)
+        {
+            vk = numeric;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool TryParseSettingsModifiers(string? raw, out int mods)
+    {
+        mods = 0;
+        var text = (raw ?? "").Trim();
+        if (text.Length == 0) return true;
+
+        var tokens = text.Split([' ', ',', '+', '|', '\t'], StringSplitOptions.RemoveEmptyEntries);
+        foreach (var token in tokens)
+        {
+            switch (token.ToUpperInvariant())
+            {
+                case "NONE":
+                    break;
+                case "CONTROL" or "CTRL" or "LCONTROLKEY" or "RCONTROLKEY" or "LEFTCTRL" or "RIGHTCTRL":
+                    mods |= KeySendService.ModCtrl;
+                    break;
+                case "ALT" or "MENU" or "LMENU" or "RMENU" or "LEFTALT" or "RIGHTALT":
+                    mods |= KeySendService.ModAlt;
+                    break;
+                case "SHIFT" or "LSHIFTKEY" or "RSHIFTKEY" or "LEFTSHIFT" or "RIGHTSHIFT":
+                    mods |= KeySendService.ModShift;
+                    break;
+                case "WINDOWS" or "WIN" or "LWIN" or "RWIN":
+                    mods |= KeySendService.ModWin;
+                    break;
+                default:
+                    mods = 0;
+                    return false;
+            }
+        }
+        return true;
+    }
 }

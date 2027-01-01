@@ -265,7 +265,15 @@ internal static class GameLibrarySessions
                 && (LaunchService.MatchesLibraryGame(_active, _gameWindow) || LaunchService.IsLibraryGameRunning(_active))
                 && _configured.Any(game => game.Id == _active.Id)) return;
             var matching = Match(window);
-            if (_active?.Id == matching?.Id && _active?.Profile == matching?.Profile) return;
+            if (_active?.Id == matching?.Id && _active?.Profile == matching?.Profile)
+            {
+                if (matching is not null && matching.Profile.DisplayProfile is { AutoLossless: true }
+                    && GameDisplaySession.NeedsAutoLosslessRetry(matching.Id))
+                {
+                    GameDisplaySession.RetryAutoLosslessIfNeeded(matching, window);
+                }
+                return;
+            }
             await ReleaseAsync();
             if (matching is null) return;
             if (!LaunchService.MatchesLibraryGame(matching, window)) return;

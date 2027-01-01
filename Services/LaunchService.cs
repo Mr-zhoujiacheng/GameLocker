@@ -505,6 +505,15 @@ public static class LaunchService
         return active;
     }
 
+    /// <summary>查找指定游戏库条目当前正在运行的可见主窗口（优先返回处于前台的匹配窗口）。</summary>
+    internal static nint FindRunningLibraryGameWindow(GameLibraryEntry game)
+    {
+        var fg = Foreground;
+        if (fg != 0 && MatchesLibraryGame(game, fg))
+            return fg;
+        return AppWindows.Enumerate().FirstOrDefault(window => MatchesLibraryGame(game, window.Handle)).Handle;
+    }
+
     internal static HashSet<int> FindRunningLibraryGamePids(GameLibraryEntry game, bool includeLaunchers = false) =>
         FindRunningLibraryGamePids(game, null, includeLaunchers);
 

@@ -2998,7 +2998,10 @@ public sealed partial class MainPage : Page
                 Report("已关闭小黄鸭插帧" + minSuffix, minKind, UiSoundKind.Select);
                 break;
             case LosslessScalingService.ScaleResult.ToggleFailed:
-                Report("未能切换小黄鸭插帧：请在小黄鸭里按 Ctrl+Alt+S 确认热键", ToastKind.Warning);
+                if (LosslessScalingService.IsLosslessElevatedWithoutUs())
+                    Report("小黄鸭以管理员运行，普通权限无法触发热键（请关闭小黄鸭管理员启动或以管理员运行本软件）", ToastKind.Warning);
+                else
+                    Report($"未能切换小黄鸭插帧：请在小黄鸭里按 {LosslessScalingService.ReadScaleHotkey().Label} 确认热键", ToastKind.Warning);
                 break;
         }
     }

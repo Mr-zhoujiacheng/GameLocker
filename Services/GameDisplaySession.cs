@@ -18,6 +18,9 @@ internal static class GameDisplaySession
     private static readonly Dictionary<Guid, int> LosslessActiveGames = [];
     private static readonly HashSet<Guid> LosslessTriggeredGames = [];
     private static readonly HashSet<Guid> LosslessPendingGames = [];
+    private static readonly Dictionary<Guid, (int Count, long LastTick)> LosslessAttempts = [];
+    private const int MaxAutoLosslessAttempts = 2;
+    private const long AutoLosslessRetryIntervalMs = 6000;
     private static bool _hdrTurnedOnByUs;
     private static nint _lastHdrHwnd;
     private static bool _busy;
@@ -166,6 +169,7 @@ internal static class GameDisplaySession
                     {
                         LosslessActiveGames.Remove(id);
                         LosslessTriggeredGames.Remove(id);
+                        LosslessAttempts.Remove(id);
                         continue;
                     }
                     if (missed < 1)
@@ -175,6 +179,7 @@ internal static class GameDisplaySession
                     }
                     LosslessActiveGames.Remove(id);
                     LosslessTriggeredGames.Remove(id);
+                    LosslessAttempts.Remove(id);
                 }
             }
 
@@ -203,6 +208,12 @@ internal static class GameDisplaySession
             {
                 if (dp is not { AutoHdr: true } && HdrActiveGames.Remove(game.Id) && HdrActiveGames.Count == 0 && _hdrTurnedOnByUs)
                     shouldDisable = true;
+                if (dp is not { AutoLossless: true })
+                {
+                    LosslessActiveGames.Remove(game.Id);
+                    LosslessTriggeredGames.Remove(game.Id);
+                    LosslessAttempts.Remove(game.Id);
+                }
             }
             if (shouldDisable) await DisableHdrIfOwnedAsync();
             return;
@@ -227,8 +238,13 @@ internal static class GameDisplaySession
 
         if (dp is { AutoLossless: true })
         {
-            lock (Gate) LosslessActiveGames[game.Id] = 0;
-            TriggerAutoLosslessIfNeeded(game, hwnd);
+            var targetHwnd = hwnd != 0 ? hwnd : await Task.Run(() => LaunchService.FindRunningLibraryGameWindow(game));
+            lock (Gate)
+            {
+                LosslessActiveGames[game.Id] = 0;
+                LosslessAttempts.Remove(game.Id);
+            }
+            TriggerAutoLosslessIfNeeded(game, targetHwnd, fromManualToggle: true);
         }
         else
         {
@@ -236,6 +252,7 @@ internal static class GameDisplaySession
             {
                 LosslessActiveGames.Remove(game.Id);
                 LosslessTriggeredGames.Remove(game.Id);
+                LosslessAttempts.Remove(game.Id);
             }
         }
 
@@ -291,16 +308,53 @@ internal static class GameDisplaySession
             HdrActiveGames.Clear();
             LosslessActiveGames.Clear();
             LosslessTriggeredGames.Clear();
+            LosslessAttempts.Clear();
         }
         await DisableHdrIfOwnedAsync();
     }
 
-    private static void TriggerAutoLosslessIfNeeded(GameLibraryEntry game, nint expectedHwnd)
+    /// <summary>
+    /// 当前台仍停留在同一款游戏且首次自动触发因启动过渡（如启动画/焦点切换）未命中时，
+    /// 允许在冷却间隔后补试一次，避免整局游戏都不再触发。
+    /// </summary>
+    internal static bool NeedsAutoLosslessRetry(Guid gameId)
     {
         lock (Gate)
         {
-            if (LosslessTriggeredGames.Contains(game.Id) || !LosslessPendingGames.Add(game.Id))
+            if (!LosslessActiveGames.ContainsKey(gameId)
+                || LosslessTriggeredGames.Contains(gameId)
+                || LosslessPendingGames.Contains(gameId))
+                return false;
+            if (!LosslessAttempts.TryGetValue(gameId, out var attempt))
+                return true;
+            return attempt.Count < MaxAutoLosslessAttempts
+                && Environment.TickCount64 - attempt.LastTick >= AutoLosslessRetryIntervalMs;
+        }
+    }
+
+    internal static void RetryAutoLosslessIfNeeded(GameLibraryEntry game, nint hwnd) =>
+        TriggerAutoLosslessIfNeeded(game, hwnd, fromManualToggle: false);
+
+    private static void TriggerAutoLosslessIfNeeded(GameLibraryEntry game, nint expectedHwnd, bool fromManualToggle = false)
+    {
+        int attemptNumber;
+        lock (Gate)
+        {
+            if (LosslessTriggeredGames.Contains(game.Id) || LosslessPendingGames.Contains(game.Id))
                 return;
+            var now = Environment.TickCount64;
+            if (!fromManualToggle && LosslessAttempts.TryGetValue(game.Id, out var prev))
+            {
+                if (prev.Count >= MaxAutoLosslessAttempts || now - prev.LastTick < AutoLosslessRetryIntervalMs)
+                    return;
+                attemptNumber = prev.Count + 1;
+            }
+            else
+            {
+                attemptNumber = 1;
+            }
+            LosslessAttempts[game.Id] = (attemptNumber, now);
+            LosslessPendingGames.Add(game.Id);
         }
 
         if (App.Main?.DispatcherQueue is not { } dispatcher)
@@ -322,23 +376,34 @@ internal static class GameDisplaySession
 
                 if (!LosslessScalingService.IsInstalled(item))
                 {
-                    ShowToast($"未检测到小黄鸭，请在「设置」中指定路径（{game.DisplayName}）", warning: true);
-                    return;
-                }
-                if (LosslessScalingService.IsLsfgScaling)
-                {
                     lock (Gate) LosslessTriggeredGames.Add(game.Id);
-                    DebugLog.Write($"[画面/小黄鸭] {game.DisplayName} 启动时小黄鸭已在插帧，跳过重复触发");
+                    ShowToast($"未检测到小黄鸭，请在「参数」中指定路径（{game.DisplayName}）", warning: true);
                     return;
                 }
 
-                // 给游戏窗口一点稳定时间再发送小黄鸭热键
-                await Task.Delay(500);
-                var result = await LosslessScalingService.ActivateAsync(
-                    item,
-                    expectedHwnd != 0 ? target => target == expectedHwnd : null);
+                // 刚进游戏时留足窗口与图形交换链初始化时间；在画面卡片里手动拨开时快速响应
+                await Task.Delay(fromManualToggle ? 250 : 1200);
 
-                DebugLog.Write($"[画面/小黄鸭] 自动开启结果 ({game.DisplayName}): {result}");
+                IntPtr ResolveGameTarget()
+                {
+                    var fg = LaunchService.Foreground;
+                    if (fg != 0 && LaunchService.MatchesLibraryGame(game, fg))
+                        return fg;
+                    if (expectedHwnd != 0 && LaunchService.MatchesLibraryGame(game, expectedHwnd))
+                        return expectedHwnd;
+                    return LaunchService.FindRunningLibraryGameWindow(game);
+                }
+
+                var result = await LosslessScalingService.EnsureFrameGenOnAsync(
+                    item,
+                    ResolveGameTarget,
+                    target => target != IntPtr.Zero && LaunchService.MatchesLibraryGame(game, target));
+
+                DebugLog.Write($"[画面/小黄鸭] 自动开启结果 ({game.DisplayName} 第{attemptNumber}次): {result}");
+                var isFinalAttempt = fromManualToggle || attemptNumber >= MaxAutoLosslessAttempts;
+                var elevatedMismatch = LosslessScalingService.IsLosslessElevatedWithoutUs()
+                    || LosslessScalingService.MinimizeBlocked;
+
                 if (result is LosslessScalingService.ScaleResult.FrameGenOn or LosslessScalingService.ScaleResult.HostRunning)
                 {
                     lock (Gate) LosslessTriggeredGames.Add(game.Id);
@@ -346,11 +411,42 @@ internal static class GameDisplaySession
                 }
                 else if (result == LosslessScalingService.ScaleResult.NotInstalled)
                 {
-                    ShowToast("未检测到小黄鸭，请点击「设置」指定安装路径", warning: true);
+                    lock (Gate) LosslessTriggeredGames.Add(game.Id);
+                    ShowToast("未检测到小黄鸭，请点击「参数」指定安装路径", warning: true);
                 }
-                else if (result is LosslessScalingService.ScaleResult.LaunchFailed or LosslessScalingService.ScaleResult.ToggleFailed)
+                else if (result == LosslessScalingService.ScaleResult.LaunchFailed)
                 {
-                    ShowToast($"自动开启小黄鸭插帧未成功：{result}", warning: true);
+                    ShowToast("小黄鸭启动失败，请在「参数」中检查程序路径", warning: true);
+                }
+                else if (result == LosslessScalingService.ScaleResult.FocusFailed)
+                {
+                    if (elevatedMismatch)
+                    {
+                        lock (Gate) LosslessTriggeredGames.Add(game.Id);
+                        ShowToast("小黄鸭以管理员身份运行，普通权限无法自动切回游戏开启插帧（请关闭小黄鸭的管理员启动）", warning: true);
+                    }
+                    else if (isFinalAttempt)
+                    {
+                        ShowToast($"未能切回游戏窗口开启小黄鸭插帧（{game.DisplayName}）", warning: true);
+                    }
+                }
+                else if (result == LosslessScalingService.ScaleResult.ToggleFailed)
+                {
+                    if (elevatedMismatch)
+                    {
+                        lock (Gate) LosslessTriggeredGames.Add(game.Id);
+                        ShowToast("小黄鸭以管理员身份运行，普通权限无法自动触发热键（请关闭小黄鸭的管理员启动，或以管理员运行 GameLocker）", warning: true);
+                    }
+                    else if (LosslessScalingService.IsFrameGenDisabledInSettings(item.LosslessProfile))
+                    {
+                        lock (Gate) LosslessTriggeredGames.Add(game.Id);
+                        ShowToast("小黄鸭当前配置的帧生成为「关闭」，请在「参数」中开启 LSFG 后重试", warning: true);
+                    }
+                    else if (isFinalAttempt)
+                    {
+                        var hotkeyLabel = LosslessScalingService.ReadScaleHotkey().Label;
+                        ShowToast($"未能自动开启小黄鸭插帧：请确认游戏为无边框窗口化，且热键 {hotkeyLabel} 未被占用", warning: true);
+                    }
                 }
             }
             catch (Exception ex)
@@ -359,7 +455,12 @@ internal static class GameDisplaySession
             }
             finally
             {
-                lock (Gate) LosslessPendingGames.Remove(game.Id);
+                lock (Gate)
+                {
+                    LosslessPendingGames.Remove(game.Id);
+                    if (LosslessAttempts.TryGetValue(game.Id, out var cur))
+                        LosslessAttempts[game.Id] = (cur.Count, Environment.TickCount64);
+                }
             }
         });
     }

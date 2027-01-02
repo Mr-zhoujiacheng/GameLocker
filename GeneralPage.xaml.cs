@@ -414,7 +414,16 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
         _selectedBigScreenTheme = theme;
         RefreshBigScreenThemeOptionVisuals();
         SettingsService.Update(s => s.BigScreenTheme = theme);
-        if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
+        if (SettingsService.Current.UiSoundEnabled)
+        {
+            var profile = theme switch
+            {
+                BigScreenTheme.Xbox => UiSoundProfile.Xbox,
+                BigScreenTheme.Switch => UiSoundProfile.Switch,
+                _ => UiSoundProfile.PlayStation
+            };
+            UiSound.Play(UiSoundKind.Confirm, profile);
+        }
     }
 
     private void OnBigScreenThemeClick(object sender, RoutedEventArgs e)

@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Include="../../Services/FanCardStyle.cs" Link="FanCardStyle.cs" />
     <Compile Include="../../Services/UiSound.cs" Link="UiSound.cs" />
+    <Compile Include="../../Services/SwitchThemeClock.cs" Link="SwitchThemeClock.cs" />
     <EmbeddedResource Include="../../Resources/UiSoundConfirm.wav" LogicalName="GameLocker.Resources.UiSoundConfirm.wav" />
     <EmbeddedResource Include="../../Resources/UiSoundSelect.wav" LogicalName="GameLocker.Resources.UiSoundSelect.wav" />
     <EmbeddedResource Include="../../Resources/UiSoundBack.wav" LogicalName="GameLocker.Resources.UiSoundBack.wav" />

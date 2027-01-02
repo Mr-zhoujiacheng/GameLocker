@@ -19,6 +19,15 @@ internal enum UiSoundKind
     LaunchGame
 }
 
+/// <summary>界面操作音效风格（默认 / 全屏主机主题：PlayStation、Xbox、Switch）</summary>
+internal enum UiSoundProfile
+{
+    Default = 0,
+    PlayStation = 1,
+    Xbox = 2,
+    Switch = 3
+}
+
 /// <summary>
 /// 低延迟界面音效引擎：
 /// - 优先使用 Windows 原生 WASAPI Shared-Mode 事件驱动混音流（约 10ms 周期，多音轨无阻塞混音，无 winmm 垫层与 Reset 卡顿）；
@@ -40,8 +49,10 @@ internal static class UiSound
     private const int IdleStopMilliseconds = 3000;
 
     private static readonly object LifecycleGate = new();
+    private static readonly object SampleGate = new();
     private static readonly object VoiceGate = new();
-    private static readonly Dictionary<UiSoundKind, short[]> Samples = [];
+    private static readonly Dictionary<(UiSoundProfile Profile, UiSoundKind Kind), short[]> Samples = [];
+    private static readonly HashSet<UiSoundProfile> LoadedProfiles = [];
     private static readonly Voice[] Voices = new Voice[MaxVoices];
 
     private static Thread? _audioThread;
@@ -67,19 +78,19 @@ internal static class UiSound
         public int Position;
     }
 
-    /// <summary>异步预热全部音效样本并启动低延迟音频线程，消除首次按键冷启动延迟。</summary>
-    public static void WarmUp()
+    /// <summary>异步预热指定风格的全部音效样本并启动低延迟音频线程，消除首次按键冷启动延迟。</summary>
+    public static void WarmUp(UiSoundProfile profile = UiSoundProfile.Default)
     {
         if (_muted) return;
-        EnsureStarted();
+        EnsureStarted(profile);
     }
 
-    private static void EnsureStarted()
+    private static void EnsureStarted(UiSoundProfile profile = UiSoundProfile.Default)
     {
+        EnsureProfileSamplesLoaded(profile);
         lock (LifecycleGate)
         {
             if (_closing) return;
-            EnsureSamplesLoaded();
             HookDeviceChangeEvent();
             if (_audioThread is { IsAlive: true }) return;
 
@@ -98,11 +109,23 @@ internal static class UiSound
         }
     }
 
-    private static void EnsureSamplesLoaded()
+    private static void EnsureProfileSamplesLoaded(UiSoundProfile profile)
     {
-        if (Samples.Count > 0) return;
-        foreach (var kind in Enum.GetValues<UiSoundKind>())
-            Samples[kind] = LoadSamples(kind);
+        lock (SampleGate)
+        {
+            if (LoadedProfiles.Contains(profile)) return;
+            foreach (var kind in Enum.GetValues<UiSoundKind>())
+                Samples[(profile, kind)] = LoadSamples(kind, profile);
+            LoadedProfiles.Add(profile);
+        }
+    }
+
+    private static short[]? TryGetCachedSample(UiSoundProfile profile, UiSoundKind kind)
+    {
+        lock (SampleGate)
+        {
+            return Samples.TryGetValue((profile, kind), out var data) ? data : null;
+        }
     }
 
     private static void HookDeviceChangeEvent()
@@ -124,39 +147,46 @@ internal static class UiSound
     private static long _playVersion;
     public static long PlayVersion => Interlocked.Read(ref _playVersion);
 
-    public static IDisposable BeginFeedback(UiSoundKind? fallback, bool immediate = false, bool alreadyPlayed = false)
-        => new Feedback(fallback, immediate, alreadyPlayed);
+    public static IDisposable BeginFeedback(
+        UiSoundKind? fallback,
+        bool immediate = false,
+        bool alreadyPlayed = false,
+        UiSoundProfile profile = UiSoundProfile.Default)
+        => new Feedback(fallback, immediate, alreadyPlayed, profile);
 
     private sealed class Feedback : IDisposable
     {
         private readonly Feedback? _previous = _feedback;
         private UiSoundKind? _kind;
+        private UiSoundProfile _profile;
         private bool _explicit;
         private bool _played;
 
-        public Feedback(UiSoundKind? fallback, bool immediate, bool alreadyPlayed)
+        public Feedback(UiSoundKind? fallback, bool immediate, bool alreadyPlayed, UiSoundProfile profile)
         {
             _kind = fallback;
+            _profile = profile;
             _played = alreadyPlayed;
             if (immediate && !alreadyPlayed && fallback is { } kind && SettingsService.Current.UiSoundEnabled)
             {
-                Play(kind);
+                Play(kind, profile);
                 _played = true;
             }
             _feedback = this;
         }
 
-        public void Set(UiSoundKind kind)
+        public void Set(UiSoundKind kind, UiSoundProfile profile)
         {
             if (_explicit && _kind == UiSoundKind.Error) return;
             if (_explicit && _kind == UiSoundKind.LaunchGame && kind != UiSoundKind.Error) return;
             _explicit = true;
             _kind = kind;
+            _profile = profile;
             if ((!_played || kind is UiSoundKind.Error or UiSoundKind.LaunchGame)
                 && SettingsService.Current.UiSoundEnabled)
             {
                 _feedback = _previous;
-                try { Play(kind); }
+                try { Play(kind, profile); }
                 finally { _feedback = this; }
                 _played = true;
             }
@@ -165,22 +195,23 @@ internal static class UiSound
         public void Dispose()
         {
             _feedback = _previous;
-            if (!_played && _kind is { } kind && SettingsService.Current.UiSoundEnabled) Play(kind);
+            if (!_played && _kind is { } kind && SettingsService.Current.UiSoundEnabled) Play(kind, _profile);
         }
     }
 
     /// <summary>请求立即播放一次音效（非阻塞，极低延迟）。</summary>
-    public static void Play(UiSoundKind kind)
+    public static void Play(UiSoundKind kind, UiSoundProfile profile = UiSoundProfile.Default)
     {
         if (_feedback is { } feedback)
         {
-            feedback.Set(kind);
+            feedback.Set(kind, profile);
             return;
         }
         if (_muted || _closing) return;
         Interlocked.Increment(ref _playVersion);
-        EnsureStarted();
-        if (!Samples.TryGetValue(kind, out var data) || data.Length == 0) return;
+        EnsureStarted(profile);
+        var data = TryGetCachedSample(profile, kind);
+        if (data is null || data.Length == 0) return;
 
         lock (VoiceGate)
         {
@@ -621,9 +652,11 @@ internal static class UiSound
 
     // ==================== 音效样本加载与合成 ====================
 
-    internal static short[] LoadSamples(UiSoundKind kind)
+    internal static short[] LoadSamples(UiSoundKind kind) => LoadSamples(kind, UiSoundProfile.Default);
+
+    internal static short[] LoadSamples(UiSoundKind kind, UiSoundProfile profile)
     {
-        var rawBytes = CreatePcm(kind);
+        var rawBytes = CreatePcm(kind, profile);
         var count = rawBytes.Length / 2;
         var result = new short[count];
         for (var i = 0; i < count; i++)
@@ -634,14 +667,53 @@ internal static class UiSound
         return result;
     }
 
-    internal static byte[] CreatePcm(UiSoundKind kind) => kind switch
+    internal static byte[] CreatePcm(UiSoundKind kind, UiSoundProfile profile = UiSoundProfile.Default) => profile switch
     {
-        UiSoundKind.Move => SynthesizeMove(),
-        UiSoundKind.LaunchGame => SynthesizeLaunchGame(),
-        UiSoundKind.Confirm => LoadPcmResource("UiSoundConfirm.wav"),
-        UiSoundKind.Select => LoadPcmResource("UiSoundSelect.wav"),
-        UiSoundKind.Back => LoadPcmResource("UiSoundBack.wav"),
-        _ => LoadPcmResource("UiSoundError.wav")
+        UiSoundProfile.PlayStation => CreatePlayStationPcm(kind),
+        UiSoundProfile.Xbox => CreateXboxPcm(kind),
+        UiSoundProfile.Switch => CreateSwitchPcm(kind),
+        _ => kind switch
+        {
+            UiSoundKind.Move => SynthesizeMove(),
+            UiSoundKind.LaunchGame => SynthesizeLaunchGame(),
+            UiSoundKind.Confirm => LoadPcmResource("UiSoundConfirm.wav"),
+            UiSoundKind.Select => LoadPcmResource("UiSoundSelect.wav"),
+            UiSoundKind.Back => LoadPcmResource("UiSoundBack.wav"),
+            _ => LoadPcmResource("UiSoundError.wav")
+        }
+    };
+
+    private static byte[] CreatePlayStationPcm(UiSoundKind kind) => kind switch
+    {
+        UiSoundKind.Move => SynthesizePsMove(),
+        UiSoundKind.Confirm => SynthesizePsConfirm(),
+        UiSoundKind.Select => SynthesizePsSelect(),
+        UiSoundKind.Back => SynthesizePsBack(),
+        UiSoundKind.Error => SynthesizePsError(),
+        UiSoundKind.LaunchGame => SynthesizePsLaunchGame(),
+        _ => SynthesizePsConfirm()
+    };
+
+    private static byte[] CreateXboxPcm(UiSoundKind kind) => kind switch
+    {
+        UiSoundKind.Move => SynthesizeXboxMove(),
+        UiSoundKind.Confirm => SynthesizeXboxConfirm(),
+        UiSoundKind.Select => SynthesizeXboxSelect(),
+        UiSoundKind.Back => SynthesizeXboxBack(),
+        UiSoundKind.Error => SynthesizeXboxError(),
+        UiSoundKind.LaunchGame => SynthesizeXboxLaunchGame(),
+        _ => SynthesizeXboxConfirm()
+    };
+
+    private static byte[] CreateSwitchPcm(UiSoundKind kind) => kind switch
+    {
+        UiSoundKind.Move => SynthesizeSwitchMove(),
+        UiSoundKind.Confirm => SynthesizeSwitchConfirm(),
+        UiSoundKind.Select => SynthesizeSwitchSelect(),
+        UiSoundKind.Back => SynthesizeSwitchBack(),
+        UiSoundKind.Error => SynthesizeSwitchError(),
+        UiSoundKind.LaunchGame => SynthesizeSwitchLaunchGame(),
+        _ => SynthesizeSwitchConfirm()
     };
 
     /// <summary>极短清脆的焦点移动“嗒”音（26ms），连按方向键利落不拖尾。</summary>
@@ -846,6 +918,530 @@ internal static class UiSound
         var bytes = new byte[count * 2];
         for (var i = 0; i < count; i++)
             WriteSample(bytes, i, mix[i] * scale);
+        return bytes;
+    }
+
+    // ==================== PlayStation (PS5 空灵玻璃琴键与星云微光) ====================
+
+    /// <summary>PS5 风格焦点移动（36ms）：轻柔空灵的玻璃水滴轻触音。</summary>
+    private static byte[] SynthesizePsMove()
+    {
+        const int durationMs = 36;
+        var count = SampleRate * durationMs / 1000;
+        var buf = new double[count];
+        var phase = 0.0;
+        for (var i = 0; i < count; i++)
+        {
+            var t = i / (double)SampleRate;
+            var freq = 820.0 + 170.0 * (1.0 - Math.Exp(-t / 0.009));
+            phase += 2 * Math.PI * freq / SampleRate;
+            var body = Math.Sin(phase) * RaisedCosineAttack(t, 0.0018) * Math.Exp(-t / 0.0072) * 0.72;
+            var glass = FmCrystal(t, 0.0, 1640.0, 0.0012, 0.0068, 0.28, 1.5, 0.45, 0.004);
+            buf[i] = body + glass;
+        }
+        return MasterAndEncode(buf, targetPeak: 11200.0, fadeOutSeconds: 0.006);
+    }
+
+    /// <summary>PS5 风格确认（180ms）：通透上行五度玻璃和声与轻盈空气泛音。</summary>
+    private static byte[] SynthesizePsConfirm()
+    {
+        const int durationMs = 180;
+        var count = SampleRate * durationMs / 1000;
+        var buf = new double[count];
+        for (var i = 0; i < count; i++)
+        {
+            var t = i / (double)SampleRate;
+            var n1 = FmCrystal(t, 0.000, 783.99, 0.0025, 0.052, 0.56, 2.0, 0.75, 0.018); // G5
+            var n2 = FmCrystal(t, 0.022, 1174.66, 0.0030, 0.068, 0.48, 2.0, 0.55, 0.022); // D6
+            var shimmer = Math.Sin(2 * Math.PI * 1567.98 * t) * RaisedCosineAttack(t, 0.010) * Math.Exp(-t / 0.055) * 0.16; // G6
+            var tap = Math.Sin(2 * Math.PI * 392.0 * t) * RaisedCosineAttack(t, 0.0015) * Math.Exp(-t / 0.016) * 0.22;
+            buf[i] = n1 + n2 + shimmer + tap;
+        }
+        return MasterAndEncode(ApplyCompactHallReverb(buf, wetMix: 0.14), targetPeak: 14200.0, fadeOutSeconds: 0.036);
+    }
+
+    /// <summary>PS5 风格切换/选中（115ms）：清亮玻璃双泛音轻敲。</summary>
+    private static byte[] SynthesizePsSelect()
+    {
+        const int durationMs = 115;
+        var count = SampleRate * durationMs / 1000;
+        var buf = new double[count];
+        for (var i = 0; i < count; i++)
+        {
+            var t = i / (double)SampleRate;
+            var a = FmCrystal(t, 0.000, 880.00, 0.0018, 0.032, 0.52, 2.0, 0.60, 0.014);  // A5
+            var e = FmCrystal(t, 0.012, 1318.51, 0.0022, 0.042, 0.42, 2.0, 0.45, 0.016); // E6
+            buf[i] = a + e;
+        }
+        return MasterAndEncode(buf, targetPeak: 12800.0, fadeOutSeconds: 0.024);
+    }
+
+    /// <summary>PS5 风格返回（155ms）：柔和下行玻璃叹息音（D6 → A5）。</summary>
+    private static byte[] SynthesizePsBack()
+    {
+        const int durationMs = 155;
+        var count = SampleRate * durationMs / 1000;
+        var buf = new double[count];
+        for (var i = 0; i < count; i++)
+        {
+            var t = i / (double)SampleRate;
+            var hi = FmCrystal(t, 0.000, 1174.66, 0.0020, 0.036, 0.40, 1.5, 0.40, 0.012); // D6
+            var lo = FmCrystal(t, 0.028, 783.99, 0.0035, 0.055, 0.46, 1.5, 0.30, 0.016);  // G5
+            var sub = Math.Sin(2 * Math.PI * 392.0 * Math.Max(0, t - 0.025))
+                      * RaisedCosineAttack(Math.Max(0, t - 0.025), 0.004) * Math.Exp(-Math.Max(0, t - 0.025) / 0.042) * 0.18;
+            buf[i] = hi + lo + sub;
+        }
+        return MasterAndEncode(ApplyCompactHallReverb(buf, wetMix: 0.12), targetPeak: 12600.0, fadeOutSeconds: 0.032);
+    }
+
+    /// <summary>PS5 风格错误提示（195ms）：克制柔和的低频玻璃双轻叩。</summary>
+    private static byte[] SynthesizePsError()
+    {
+        const int durationMs = 195;
+        var count = SampleRate * durationMs / 1000;
+        var buf = new double[count];
+        for (var i = 0; i < count; i++)
+        {
+            var t = i / (double)SampleRate;
+            var p1 = FmCrystal(t, 0.000, 277.18, 0.0025, 0.036, 0.50, 1.414, 0.45, 0.014);
+            var p2 = FmCrystal(t, 0.068, 220.00, 0.0025, 0.052, 0.56, 1.414, 0.40, 0.018);
+            buf[i] = p1 + p2;
+        }
+        return MasterAndEncode(buf, targetPeak: 13200.0, fadeOutSeconds: 0.032);
+    }
+
+    /// <summary>PS5 风格开始游戏（1.25s）：空灵星云上推 + 丝绒低频绽放 + Aadd9 玻璃水晶长和弦。</summary>
+    private static byte[] SynthesizePsLaunchGame() => SynthesizeLaunchGame();
+
+    // ==================== Xbox (Xbox Series X|S 温润磨砂气泡与深沉低音共鸣) ====================
+
+    /// <summary>Xbox 风格焦点移动（34ms）：温润圆滑的气泡上扬轻弹（330Hz → 520Hz）。</summary>
+    private static byte[] SynthesizeXboxMove()
+    {
+        const int durationMs = 34;
+        var count = SampleRate * durationMs / 1000;
+        var buf = new double[count];
+        var phase = 0.0;
+        for (var i = 0; i < count; i++)
+        {
+            var t = i / (double)SampleRate;
+            var p = t / (durationMs / 1000.0);
+            var freq = 330.0 + 190.0 * Math.Sin(p * Math.PI * 0.5);
+            phase += 2 * Math.PI * freq / SampleRate;
+            var v = (Math.Sin(phase) + 0.09 * Math.Sin(phase * 2))
+                    * RaisedCosineAttack(t, 0.0032) * Math.Exp(-t / 0.0085);
+            buf[i] = v;
+        }
+        return MasterAndEncode(buf, targetPeak: 11800.0, fadeOutSeconds: 0.007);
+    }
+
+    /// <summary>Xbox 风格确认（195ms）：圆润低频气泡触点 + 温暖饱满的电钢/马林巴五度和声（C5 + G5）。</summary>
+    private static byte[] SynthesizeXboxConfirm()
+    {
+        const int durationMs = 195;
+        var count = SampleRate * durationMs / 1000;
+        var buf = new double[count];
+        var popPhase = 0.0;
+        for (var i = 0; i < count; i++)
+        {
+            var t = i / (double)SampleRate;
+            var popHz = 190.0 + 220.0 * Math.Exp(-t / 0.012);
+            popPhase += 2 * Math.PI * popHz / SampleRate;
+            var pop = Math.Sin(popPhase) * RaisedCosineAttack(t, 0.002) * Math.Exp(-t / 0.024) * 0.42;
+
+            var c5 = WarmTone(t, 0.008, 523.25, 0.005, 0.068, 0.52);
+            var g5 = WarmTone(t, 0.032, 783.99, 0.006, 0.078, 0.40);
+            var c4 = WarmTone(t, 0.008, 261.63, 0.006, 0.062, 0.24);
+            buf[i] = pop + c5 + g5 + c4;
+        }
+        return MasterAndEncode(ApplyCompactHallReverb(buf, wetMix: 0.14), targetPeak: 14600.0, fadeOutSeconds: 0.040);
+    }
+
+    /// <summary>Xbox 风格切换/选中（105ms）：干脆温润的气泡脉冲上滑。</summary>
+    private static byte[] SynthesizeXboxSelect()
+    {
+        const int durationMs = 105;
+        var count = SampleRate * durationMs / 1000;
+        var buf = new double[count];
+        var phase = 0.0;
+        for (var i = 0; i < count; i++)
+        {
+            var t = i / (double)SampleRate;
+            var freq = 440.0 + 210.0 * (1.0 - Math.Exp(-t / 0.018));
+            phase += 2 * Math.PI * freq / SampleRate;
+            var bubble = (Math.Sin(phase) + 0.10 * Math.Sin(phase * 2))
+                         * RaisedCosineAttack(t, 0.003) * Math.Exp(-t / 0.026) * 0.68;
+            var chime = WarmTone(t, 0.016, 659.25, 0.004, 0.034, 0.34);
+            buf[i] = bubble + chime;
+        }
+        return MasterAndEncode(buf, targetPeak: 13200.0, fadeOutSeconds: 0.022);
+    }
+
+    /// <summary>Xbox 风格返回（155ms）：温润下行气泡回落（520Hz → 290Hz）。</summary>
+    private static byte[] SynthesizeXboxBack()
+    {
+        const int durationMs = 155;
+        var count = SampleRate * durationMs / 1000;
+        var buf = new double[count];
+        var phase = 0.0;
+        for (var i = 0; i < count; i++)
+        {
+            var t = i / (double)SampleRate;
+            var freq = 285.0 + 245.0 * Math.Exp(-t / 0.032);
+            phase += 2 * Math.PI * freq / SampleRate;
+            var glide = (Math.Sin(phase) + 0.08 * Math.Sin(phase * 2))
+                        * RaisedCosineAttack(t, 0.0035) * Math.Exp(-t / 0.044) * 0.72;
+            var low = WarmTone(t, 0.022, 261.63, 0.006, 0.048, 0.28);
+            buf[i] = glide + low;
+        }
+        return MasterAndEncode(ApplyCompactHallReverb(buf, wetMix: 0.10), targetPeak: 13000.0, fadeOutSeconds: 0.034);
+    }
+
+    /// <summary>Xbox 风格错误提示（205ms）：厚实柔和的双重低频阻尼轻震。</summary>
+    private static byte[] SynthesizeXboxError()
+    {
+        const int durationMs = 205;
+        var count = SampleRate * durationMs / 1000;
+        var buf = new double[count];
+        for (var i = 0; i < count; i++)
+        {
+            var t = i / (double)SampleRate;
+            var thud1 = WarmTone(t, 0.000, 178.0, 0.003, 0.038, 0.62);
+            var thud2 = WarmTone(t, 0.075, 142.0, 0.003, 0.056, 0.70);
+            buf[i] = thud1 + thud2;
+        }
+        return MasterAndEncode(buf, targetPeak: 13800.0, fadeOutSeconds: 0.036);
+    }
+
+    /// <summary>
+    /// Xbox 风格开始游戏（1.30s）：
+    /// 参考 Xbox Series X|S 标志性深沉低频下潜 + 温暖未来感 D 大调铜管/合成铺底和弦 + 柔和空灵泛音。
+    /// </summary>
+    private static byte[] SynthesizeXboxLaunchGame()
+    {
+        const int durationMs = 1300;
+        const double bloomAt = 0.110;
+        var count = SampleRate * durationMs / 1000;
+        var dry = new double[count];
+        uint rng = 0x3C8E91A5;
+        double svfLow = 0, svfBand = 0;
+        double subPhase = 0;
+
+        for (var i = 0; i < count; i++)
+        {
+            var t = i / (double)SampleRate;
+
+            // 1) 轻柔低频气流汇聚（0 -> 420ms）
+            double air = 0;
+            if (t < 0.420)
+            {
+                rng = rng * 1664525u + 1013904223u;
+                var noise = ((rng >> 8) / 16777215.0) * 2.0 - 1.0;
+                var cutoff = t < bloomAt
+                    ? 200.0 + 1150.0 * (t / bloomAt)
+                    : 1350.0 * Math.Exp(-(t - bloomAt) / 0.14);
+                var f = Math.Clamp(2.0 * Math.Sin(Math.PI * cutoff / SampleRate), 0.0, 0.80);
+                svfLow += f * svfBand;
+                svfBand += f * (noise - svfLow - 0.55 * svfBand);
+                var env = t < bloomAt ? RaisedCosineAttack(t, bloomAt) : Math.Exp(-(t - bloomAt) / 0.11);
+                air = svfBand * env * 0.20;
+            }
+
+            // 2) 瞬间温润气泡点火（t=0）
+            var ignite = WarmTone(t, 0.0, 293.66, 0.003, 0.075, 0.34) + WarmTone(t, 0.0, 440.00, 0.003, 0.075, 0.24);
+
+            // 3) 110ms 深沉 Xbox 丝绒低音下潜 + 温暖 D 大调宽广和弦
+            double bloom = 0;
+            if (t >= bloomAt)
+            {
+                var dt = t - bloomAt;
+                var subHz = 48.99 + 64.0 * Math.Exp(-dt / 0.068);
+                subPhase += 2 * Math.PI * subHz / SampleRate;
+                var sub = Math.Sin(subPhase) * RaisedCosineAttack(dt, 0.008) * Math.Exp(-dt / 0.340) * 0.54;
+
+                var padEnv = RaisedCosineAttack(dt, 0.045) * Math.Exp(-dt / 0.520);
+                var pad = (
+                    Math.Sin(2 * Math.PI * 146.83 * dt) * 0.24 + // D3
+                    Math.Sin(2 * Math.PI * 220.00 * dt) * 0.22 + // A3
+                    Math.Sin(2 * Math.PI * 293.66 * dt) * 0.20 + // D4
+                    Math.Sin(2 * Math.PI * 369.99 * dt) * 0.15 + // F#4
+                    Math.Sin(2 * Math.PI * 440.00 * dt) * 0.13 + // A4
+                    Math.Sin(2 * Math.PI * 587.33 * dt) * 0.08   // D5
+                ) * padEnv;
+
+                var bell =
+                    WarmTone(t, bloomAt + 0.000, 587.33, 0.014, 0.42, 0.16) +
+                    WarmTone(t, bloomAt + 0.055, 880.00, 0.018, 0.46, 0.12) +
+                    FmCrystal(t, bloomAt + 0.085, 739.99, 0.022, 0.44, 0.10, 2.0, 0.42, 0.05);
+
+                bloom = sub + pad + bell;
+            }
+
+            dry[i] = air + ignite + bloom;
+        }
+
+        return MasterAndEncode(ApplyCompactHallReverb(dry, wetMix: 0.24), targetPeak: 17500.0, fadeOutSeconds: 0.240);
+    }
+
+    // ==================== Switch (Nintendo Switch / Switch 2 干脆机械咔哒与明亮木琴弹跳) ====================
+
+    /// <summary>Switch 风格焦点移动（25ms）：标志性干脆清脆的短木块/按键“嗒”音。</summary>
+    private static byte[] SynthesizeSwitchMove()
+    {
+        const int durationMs = 25;
+        var count = SampleRate * durationMs / 1000;
+        var buf = new double[count];
+        uint rng = 0x7A21D4F3;
+        double bpLow = 0, bpBand = 0;
+        var phase = 0.0;
+        for (var i = 0; i < count; i++)
+        {
+            var t = i / (double)SampleRate;
+            var freq = 1140.0 + 240.0 * (1.0 - Math.Exp(-t / 0.0045));
+            phase += 2 * Math.PI * freq / SampleRate;
+            var wood = (Math.Sin(phase) + 0.22 * Math.Sin(phase * 2.02))
+                       * RaisedCosineAttack(t, 0.0007) * Math.Exp(-t / 0.0042) * 0.72;
+            var click = StepBandpassClick(ref rng, ref bpLow, ref bpBand, 2600.0, t, 0.0, 0.0022, 0.45);
+            buf[i] = wood + click;
+        }
+        return MasterAndEncode(buf, targetPeak: 12000.0, fadeOutSeconds: 0.0045);
+    }
+
+    /// <summary>Switch 风格确认（140ms）：标志性 Joy-Con 清脆双段“咔哒”卡扣声 + 明快高音木琴点睛。</summary>
+    private static byte[] SynthesizeSwitchConfirm()
+    {
+        const int durationMs = 140;
+        var count = SampleRate * durationMs / 1000;
+        var buf = new double[count];
+        uint rng = 0x19F4C28B;
+        double bpLow1 = 0, bpBand1 = 0, bpLow2 = 0, bpBand2 = 0;
+        for (var i = 0; i < count; i++)
+        {
+            var t = i / (double)SampleRate;
+            // Joy-Con 式双段机械卡扣：前轻“咔”(0ms) + 后脆“哒”(28ms)
+            var snap1 = StepBandpassClick(ref rng, ref bpLow1, ref bpBand1, 2100.0, t, 0.000, 0.0035, 0.55)
+                        + WoodPop(t, 0.000, 920.0, 0.011, 0.42);
+            var snap2 = StepBandpassClick(ref rng, ref bpLow2, ref bpBand2, 3100.0, t, 0.028, 0.0045, 0.65)
+                        + WoodPop(t, 0.028, 1318.51, 0.026, 0.58)
+                        + WoodPop(t, 0.032, 1567.98, 0.036, 0.34);
+            buf[i] = snap1 + snap2;
+        }
+        return MasterAndEncode(buf, targetPeak: 14800.0, fadeOutSeconds: 0.026);
+    }
+
+    /// <summary>Switch 风格切换/选中（96ms）：轻快弹跳的明朗上行双音（E6 → B6）。</summary>
+    private static byte[] SynthesizeSwitchSelect()
+    {
+        const int durationMs = 96;
+        var count = SampleRate * durationMs / 1000;
+        var buf = new double[count];
+        uint rng = 0x45D9F3B1;
+        double bpLow = 0, bpBand = 0;
+        for (var i = 0; i < count; i++)
+        {
+            var t = i / (double)SampleRate;
+            var click = StepBandpassClick(ref rng, ref bpLow, ref bpBand, 2800.0, t, 0.0, 0.0025, 0.32);
+            var n1 = WoodPop(t, 0.000, 1046.50, 0.018, 0.52); // C6
+            var n2 = WoodPop(t, 0.022, 1567.98, 0.028, 0.48); // G6
+            buf[i] = click + n1 + n2;
+        }
+        return MasterAndEncode(buf, targetPeak: 13600.0, fadeOutSeconds: 0.020);
+    }
+
+    /// <summary>Switch 风格返回（112ms）：干净利落的下行木琴轻弹（940Hz → 540Hz）。</summary>
+    private static byte[] SynthesizeSwitchBack()
+    {
+        const int durationMs = 112;
+        var count = SampleRate * durationMs / 1000;
+        var buf = new double[count];
+        uint rng = 0x62A7C91D;
+        double bpLow = 0, bpBand = 0;
+        for (var i = 0; i < count; i++)
+        {
+            var t = i / (double)SampleRate;
+            var click = StepBandpassClick(ref rng, ref bpLow, ref bpBand, 1900.0, t, 0.0, 0.0028, 0.28);
+            var n1 = WoodPop(t, 0.000, 932.33, 0.018, 0.46); // Bb5
+            var n2 = WoodPop(t, 0.022, 587.33, 0.032, 0.52); // D5
+            buf[i] = click + n1 + n2;
+        }
+        return MasterAndEncode(buf, targetPeak: 13200.0, fadeOutSeconds: 0.024);
+    }
+
+    /// <summary>Switch 风格错误提示（185ms）：任天堂标志性俏皮阻尼双“嘟-嘟”木琴音。</summary>
+    private static byte[] SynthesizeSwitchError()
+    {
+        const int durationMs = 185;
+        var count = SampleRate * durationMs / 1000;
+        var buf = new double[count];
+        for (var i = 0; i < count; i++)
+        {
+            var t = i / (double)SampleRate;
+            var b1 = WoodPop(t, 0.000, 349.23, 0.026, 0.58); // F4
+            var b2 = WoodPop(t, 0.068, 277.18, 0.038, 0.64); // C#4
+            buf[i] = b1 + b2;
+        }
+        return MasterAndEncode(buf, targetPeak: 13600.0, fadeOutSeconds: 0.030);
+    }
+
+    /// <summary>
+    /// Switch 风格开始游戏（1.12s）：
+    /// 标志性 Joy-Con 干脆双段卡扣点火 + 明朗轻快的 C 大调木琴/钟琴上行分解和弦 + 清澈短室混响。
+    /// </summary>
+    private static byte[] SynthesizeSwitchLaunchGame()
+    {
+        const int durationMs = 1120;
+        var count = SampleRate * durationMs / 1000;
+        var dry = new double[count];
+        uint rng = 0x91B2C3D4;
+        double bpLow1 = 0, bpBand1 = 0, bpLow2 = 0, bpBand2 = 0;
+
+        for (var i = 0; i < count; i++)
+        {
+            var t = i / (double)SampleRate;
+
+            // 1) 标志性 Joy-Con 卡扣双重触发（0ms + 68ms）
+            var snap1 = StepBandpassClick(ref rng, ref bpLow1, ref bpBand1, 2200.0, t, 0.000, 0.0040, 0.58)
+                        + WoodPop(t, 0.000, 783.99, 0.016, 0.36);
+            var snap2 = StepBandpassClick(ref rng, ref bpLow2, ref bpBand2, 3200.0, t, 0.068, 0.0048, 0.68)
+                        + WoodPop(t, 0.068, 1046.50, 0.028, 0.48);
+
+            // 2) 明亮愉悦的任天堂式上行大三和弦琶音（C5 - E5 - G5 - C6 - E6）
+            var arp =
+                WoodPop(t, 0.072, 523.25, 0.160, 0.32) +                                      // C5
+                WoodPop(t, 0.112, 659.25, 0.180, 0.30) +                                      // E5
+                WoodPop(t, 0.152, 783.99, 0.210, 0.32) +                                      // G5
+                FmCrystal(t, 0.192, 1046.50, 0.002, 0.360, 0.38, 2.0, 0.72, 0.032) +          // C6
+                FmCrystal(t, 0.228, 1318.51, 0.003, 0.380, 0.28, 2.0, 0.55, 0.030) +          // E6
+                FmCrystal(t, 0.264, 1567.98, 0.004, 0.340, 0.18, 2.0, 0.40, 0.026);           // G6
+
+            // 3) 轻盈饱满的温暖根音支撑
+            var bass = WarmTone(t, 0.072, 261.63, 0.008, 0.260, 0.28)
+                       + WarmTone(t, 0.192, 523.25, 0.010, 0.340, 0.22);
+
+            dry[i] = snap1 + snap2 + arp + bass;
+        }
+
+        return MasterAndEncode(ApplyCompactHallReverb(dry, wetMix: 0.16), targetPeak: 17000.0, fadeOutSeconds: 0.210);
+    }
+
+    // ==================== 通用 DSP 合成原语与母带工具 ====================
+
+    private static double WarmTone(double t, double onset, double hz, double attack, double decay, double gain)
+    {
+        var dt = t - onset;
+        if (dt < 0) return 0;
+        var w = 2 * Math.PI * hz * dt;
+        var harmonic2 = 0.14 * Math.Exp(-dt / Math.Max(0.008, decay * 0.45));
+        var harmonic3 = 0.04 * Math.Exp(-dt / Math.Max(0.006, decay * 0.25));
+        var wave = Math.Sin(w) + harmonic2 * Math.Sin(w * 2) + harmonic3 * Math.Sin(w * 3);
+        return wave * RaisedCosineAttack(dt, attack) * Math.Exp(-dt / decay) * gain;
+    }
+
+    private static double WoodPop(double t, double onset, double hz, double decay, double gain)
+    {
+        var dt = t - onset;
+        if (dt < 0) return 0;
+        var w = 2 * Math.PI * hz * dt;
+        var transient = Math.Sin(w * 2.756) * Math.Exp(-dt / 0.0042) * 0.26;
+        var body = Math.Sin(w) + 0.16 * Math.Sin(w * 2.0) * Math.Exp(-dt / Math.Max(0.006, decay * 0.5));
+        return (body + transient) * RaisedCosineAttack(dt, 0.0009) * Math.Exp(-dt / decay) * gain;
+    }
+
+    private static double StepBandpassClick(
+        ref uint rng, ref double low, ref double band, double centerHz,
+        double t, double onset, double decay, double gain)
+    {
+        var dt = t - onset;
+        if (dt < 0 || dt > decay * 6.0) return 0;
+        rng = rng * 1664525u + 1013904223u;
+        var noise = ((rng >> 8) / 16777215.0) * 2.0 - 1.0;
+        var f = Math.Clamp(2.0 * Math.Sin(Math.PI * centerHz / SampleRate), 0.0, 0.85);
+        low += f * band;
+        var high = noise - low - 0.55 * band;
+        band += f * high;
+        return band * RaisedCosineAttack(dt, 0.0004) * Math.Exp(-dt / decay) * gain;
+    }
+
+    private static double[] ApplyCompactHallReverb(double[] dry, double wetMix)
+    {
+        var count = dry.Length;
+        int[] erDelays = [620, 1087, 1621];
+        double[] erGains = [0.16, 0.11, 0.07];
+        int[] combDelays = [1327, 1693, 2089];
+        const double combFeedback = 0.50;
+        const double combDamp = 0.36;
+        var combBufs = new[] { new double[combDelays[0]], new double[combDelays[1]], new double[combDelays[2]] };
+        var combIdx = new int[3];
+        var combLp = new double[3];
+
+        const int apDelay = 283;
+        const double apGain = 0.48;
+        var apBuf = new double[apDelay];
+        var apIdx = 0;
+
+        var mix = new double[count];
+        var dryMix = 1.0 - wetMix;
+        for (var i = 0; i < count; i++)
+        {
+            var x = dry[i];
+            var wet = 0.0;
+            for (var e = 0; e < erDelays.Length; e++)
+            {
+                var src = i - erDelays[e];
+                if (src >= 0) wet += dry[src] * erGains[e];
+            }
+            var combSum = 0.0;
+            for (var c = 0; c < combBufs.Length; c++)
+            {
+                var buf = combBufs[c];
+                var idx = combIdx[c];
+                var delayed = buf[idx];
+                combLp[c] += combDamp * (delayed - combLp[c]);
+                buf[idx] = x + combLp[c] * combFeedback;
+                combIdx[c] = (idx + 1) % buf.Length;
+                combSum += delayed;
+            }
+            wet += combSum * 0.30;
+
+            var apDelayed = apBuf[apIdx];
+            var apOut = -apGain * wet + apDelayed;
+            apBuf[apIdx] = wet + apGain * apOut;
+            apIdx = (apIdx + 1) % apDelay;
+
+            mix[i] = x * dryMix + apOut * wetMix;
+        }
+        return mix;
+    }
+
+    private static byte[] MasterAndEncode(double[] signal, double targetPeak, double fadeOutSeconds)
+    {
+        var count = signal.Length;
+        var duration = count / (double)SampleRate;
+        double prevX = 0, prevY = 0, peak = 0;
+        var processed = new double[count];
+        for (var i = 0; i < count; i++)
+        {
+            var hp = signal[i] - prevX + 0.996 * prevY;
+            prevX = signal[i];
+            prevY = hp;
+
+            var v = Math.Tanh(hp * 1.12);
+            var t = i / (double)SampleRate;
+            var tail = duration - t;
+            if (tail < fadeOutSeconds)
+            {
+                var p = Math.Clamp(tail / fadeOutSeconds, 0.0, 1.0);
+                v *= 0.5 - 0.5 * Math.Cos(Math.PI * p);
+            }
+            processed[i] = v;
+            var abs = Math.Abs(v);
+            if (abs > peak) peak = abs;
+        }
+
+        var scale = peak > 1e-6 ? targetPeak / peak : 0.0;
+        var bytes = new byte[count * 2];
+        for (var i = 0; i < count; i++)
+            WriteSample(bytes, i, processed[i] * scale);
         return bytes;
     }
 

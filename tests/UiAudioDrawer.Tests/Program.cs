@@ -53,6 +53,35 @@ internal static class Program
         Check(launchTail < 30, $"LaunchGame fades cleanly to silence at tail ({launchTail})");
         Check(launch.Length > confirm.Length, $"LaunchGame ({launch.Length}) is distinct & fuller than Confirm ({confirm.Length})");
 
+        // 2B) Theme-specific console sound packs (PlayStation, Xbox, Switch)
+        foreach (var profile in new[] { UiSoundProfile.PlayStation, UiSoundProfile.Xbox, UiSoundProfile.Switch })
+        {
+            foreach (var kind in Enum.GetValues<UiSoundKind>())
+            {
+                var samples = UiSound.LoadSamples(kind, profile);
+                Check(samples.Length > 500, $"{profile}/{kind} has valid sample count ({samples.Length})");
+                var peak = samples.Max(s => Math.Abs((int)s));
+                Check(peak is > 500 and < 32700, $"{profile}/{kind} has healthy non-clipping peak ({peak})");
+                var tail = Math.Abs((int)samples[^1]);
+                Check(tail < 80, $"{profile}/{kind} fades cleanly at tail ({tail})");
+            }
+        }
+        var psConfirm = UiSound.LoadSamples(UiSoundKind.Confirm, UiSoundProfile.PlayStation);
+        var xboxConfirm = UiSound.LoadSamples(UiSoundKind.Confirm, UiSoundProfile.Xbox);
+        var switchConfirm = UiSound.LoadSamples(UiSoundKind.Confirm, UiSoundProfile.Switch);
+        Check(!psConfirm.SequenceEqual(xboxConfirm), "PlayStation and Xbox Confirm waveforms are distinct");
+        Check(!psConfirm.SequenceEqual(switchConfirm), "PlayStation and Switch Confirm waveforms are distinct");
+        Check(!xboxConfirm.SequenceEqual(switchConfirm), "Xbox and Switch Confirm waveforms are distinct");
+
+        // 2C) Switch day (white, 06:00-17:59) vs night (black, 18:00-05:59) clock boundaries
+        Check(!SwitchThemeClock.IsDaytime(new DateTime(2027, 1, 1, 0, 0, 0)), "00:00 is nighttime (black)");
+        Check(!SwitchThemeClock.IsDaytime(new DateTime(2027, 1, 1, 5, 59, 59)), "05:59 is nighttime (black)");
+        Check(SwitchThemeClock.IsDaytime(new DateTime(2027, 1, 1, 6, 0, 0)), "06:00 is daytime (white)");
+        Check(SwitchThemeClock.IsDaytime(new DateTime(2027, 1, 1, 12, 30, 0)), "12:30 is daytime (white)");
+        Check(SwitchThemeClock.IsDaytime(new DateTime(2027, 1, 1, 17, 59, 59)), "17:59 is daytime (white)");
+        Check(!SwitchThemeClock.IsDaytime(new DateTime(2027, 1, 1, 18, 0, 0)), "18:00 is nighttime (black)");
+        Check(!SwitchThemeClock.IsDaytime(new DateTime(2027, 1, 1, 23, 59, 59)), "23:59 is nighttime (black)");
+
         // 3) Live WASAPI engine warm-up & clean close (never calls Play so test stays silent)
         UiSound.Muted = false;
         UiSound.WarmUp();

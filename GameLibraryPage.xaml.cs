@@ -4253,8 +4253,18 @@ public sealed partial class GameLibraryPage : Page
         }
         _launching = true;
         if (SettingsService.Current.UiSoundEnabled)
-            UiSound.Play(main.IsFullscreen || SettingsService.Current.XboxBigScreenMode
-                ? UiSoundKind.LaunchGame : UiSoundKind.Confirm);
+        {
+            var isBigScreen = main.IsFullscreen || SettingsService.Current.XboxBigScreenMode;
+            var profile = isBigScreen
+                ? SettingsService.Current.BigScreenTheme switch
+                {
+                    BigScreenTheme.Xbox => UiSoundProfile.Xbox,
+                    BigScreenTheme.Switch => UiSoundProfile.Switch,
+                    _ => UiSoundProfile.PlayStation
+                }
+                : UiSoundProfile.Default;
+            UiSound.Play(isBigScreen ? UiSoundKind.LaunchGame : UiSoundKind.Confirm, profile);
+        }
         SetStatus(null);
         if (_game?.Id == game.Id) ApplyHeroRunningState(game, running: _heroGameRunning);
         var hide = SettingsService.Current.HideAfterLaunch && !SettingsService.Current.StartMenuMode;

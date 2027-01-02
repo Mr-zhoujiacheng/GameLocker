@@ -143,7 +143,7 @@ public static class ConfigService
         return changed;
     }
 
-    /// <summary>小黄鸭组件已移除 OptiScaler / FGHost 引擎选项，统一迁移回 LSFG。</summary>
+    /// <summary>小黄鸭组件保留 LSFG 与内置 FRAYXEL 引擎，已废弃的旧引擎值（如 OPTISCALER / FGHOST）迁移回 LSFG。</summary>
     private static bool MigrateLegacyFrameGenEngines(List<LaunchItem> items)
     {
         var changed = false;
@@ -151,10 +151,10 @@ public static class ConfigService
         {
             if (item.Kind != LaunchKind.Widget || item.WidgetKind != WidgetKind.LosslessScaling)
                 continue;
-            var engine = item.FrameGenEngine?.Trim();
-            if (string.Equals(engine, LosslessScalingService.EngineLsfg, StringComparison.OrdinalIgnoreCase))
+            var normalized = LosslessScalingService.NormalizeFrameGenEngine(item.FrameGenEngine);
+            if (string.Equals(item.FrameGenEngine, normalized, StringComparison.Ordinal))
                 continue;
-            item.FrameGenEngine = LosslessScalingService.EngineLsfg;
+            item.FrameGenEngine = normalized;
             changed = true;
         }
         return changed;

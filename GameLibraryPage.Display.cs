@@ -589,14 +589,19 @@ public sealed partial class GameLibraryPage
             : Color.FromArgb(0xFF, 0x94, 0xA3, 0xB8);
         Border? losslessBadgeBorder = null;
         TextBlock? losslessBadgeText = null;
+        var losslessUsesFrayxel = LosslessScalingService.UsesFrayxel(losslessWidget);
+        var losslessReadyLabel = losslessUsesFrayxel ? "内置就绪" : "已安装";
+        var losslessMissingLabel = losslessUsesFrayxel ? "运行时缺失" : "未检测到";
         var losslessCard = BuildDisplayToggleCard(
             iconElement: CreateLosslessDuckIcon(22),
             iconColor: duckColor,
             iconRadius: iconRadius,
-            title: "小黄鸭插帧",
-            badgeText: _displayLosslessInstalledCache.HasValue ? (losslessInstalled ? "已安装" : "未检测到") : "检测中",
+            title: losslessUsesFrayxel ? "小黄鸭插帧 · Frayxel" : "小黄鸭插帧",
+            badgeText: _displayLosslessInstalledCache.HasValue ? (losslessInstalled ? losslessReadyLabel : losslessMissingLabel) : "检测中",
             badgeColor: losslessBadgeColor,
-            subtitle: "进游戏自动启动小黄鸭并开启帧生成",
+            subtitle: losslessUsesFrayxel
+                ? "进游戏自动启动内置 Frayxel 开源光流插帧"
+                : "进游戏自动启动小黄鸭并开启帧生成",
             rightControls: losslessToggle,
             badgeRadius: badgeRadius,
             light: light,
@@ -623,7 +628,7 @@ public sealed partial class GameLibraryPage
                     return;
                 var c = installed ? Color.FromArgb(0xFF, 0x22, 0xC5, 0x5E) : Color.FromArgb(0xFF, 0x94, 0xA3, 0xB8);
                 var fg = LauncherPageTheme.ReadableColor(c);
-                losslessBadgeText.Text = installed ? "已安装" : "未检测到";
+                losslessBadgeText.Text = installed ? losslessReadyLabel : losslessMissingLabel;
                 losslessBadgeText.Foreground = new SolidColorBrush(fg);
                 losslessBadgeBorder.Background = new SolidColorBrush(Color.FromArgb(light ? (byte)0x1E : (byte)0x24, c.R, c.G, c.B));
                 losslessBadgeBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, fg.R, fg.G, fg.B));

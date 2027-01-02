@@ -488,6 +488,8 @@ public sealed partial class AddItemPage
             LayoutOptionGrid(LosslessFgGrid, contentWidth >= 620 ? 2 : 1);
             LayoutOptionGrid(LosslessRenderGrid, contentWidth >= 720 ? 2 : 1);
             LayoutOptionGrid(LosslessFlagsGrid, contentWidth >= 560 ? 2 : 1);
+            LayoutOptionGrid(FrayxelParamsGrid, contentWidth >= 620 ? 2 : 1);
+            LayoutOptionGrid(FrayxelFlagsGrid, contentWidth >= 560 ? 2 : 1);
         }
         if (BackupRow.Visibility == Visibility.Visible && _backupSettingsSplit != splitSections)
         {

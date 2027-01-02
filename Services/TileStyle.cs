@@ -3159,9 +3159,10 @@ public static class TileStyle
     /// <summary>把安装/运行状态、插帧状态与操作摘要写入磁贴引用</summary>
     public static void FillLosslessState(LosslessTileRefs refs, LaunchItem item)
     {
+        var isFrayxel = LosslessScalingService.UsesFrayxel(item);
         var installed = LosslessScalingService.IsInstalled(item);
-        var running = installed && LosslessScalingService.IsRunning;
-        var scaling = running && LosslessScalingService.IsLsfgScaling;
+        var running = installed && (isFrayxel ? LosslessScalingService.IsFrayxelRunning : LosslessScalingService.IsRunning);
+        var scaling = running && (isFrayxel ? LosslessScalingService.IsFrayxelScaling : LosslessScalingService.IsLsfgScaling);
 
         if (refs.ShowsOptiScalerIcon && refs.Icon is not null && refs.DuckFactory is not null)
         {
@@ -3171,21 +3172,21 @@ public static class TileStyle
         if (refs.Title is not null) refs.Title.Text = EngineTitle(item);
 
         refs.Dot.Fill = SignalInk(refs.Tile,
-            !installed ? Windows.UI.Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)   // 灰白：未安装
+            !installed ? Windows.UI.Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)   // 灰白：未安装/缺失
             : scaling ? Windows.UI.Color.FromArgb(0xFF, 0x66, 0xE0, 0x8A)     // 绿：插帧中
-            : running ? Windows.UI.Color.FromArgb(0xFF, 0x4C, 0xC2, 0xFF)     // 蓝：运行中未插帧
-            : Windows.UI.Color.FromArgb(0xFF, 0xF5, 0xC5, 0x42));             // 黄：已安装未运行
-        refs.Status.Text = !installed ? "未安装"
-            : scaling ? "插帧中"
-            : running ? "运行中"
-            : "未运行";
+            : running ? Windows.UI.Color.FromArgb(0xFF, 0x4C, 0xC2, 0xFF)     // 蓝：运行中/等待游戏
+            : isFrayxel ? Windows.UI.Color.FromArgb(0xFF, 0x38, 0xBD, 0xF8)   // 天蓝：Frayxel 内置就绪
+            : Windows.UI.Color.FromArgb(0xFF, 0xF5, 0xC5, 0x42));             // 黄：小黄鸭已安装未运行
+        refs.Status.Text = isFrayxel
+            ? (!installed ? "运行时缺失" : scaling ? "Frayxel 插帧中" : running ? "Frayxel 暂停" : "Frayxel 就绪")
+            : (!installed ? "未安装" : scaling ? "插帧中" : running ? "运行中" : "未运行");
 
         if (refs.Summary.Visibility == Visibility.Collapsed) return;
         if (refs.SummaryKeycap is not null) refs.SummaryKeycap.Visibility = installed ? Visibility.Visible : Visibility.Collapsed;
         if (refs.EditKeycap is not null) refs.EditKeycap.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
         refs.Summary.Text = !installed
-            ? "编辑 · 指定程序"
-            : scaling ? "关闭插帧"
+            ? (isFrayxel ? "内置运行时缺失" : "编辑 · 指定程序")
+            : (isFrayxel ? running : scaling) ? "关闭插帧"
             : "开启插帧";
     }
 

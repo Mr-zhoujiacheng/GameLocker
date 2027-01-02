@@ -5,10 +5,17 @@ namespace GameLocker
         internal static MainWindowStub? Main => null;
     }
 
+    internal sealed class DispatcherStub
+    {
+        internal bool TryEnqueue(Action a) { a(); return true; }
+    }
+
     internal sealed class MainWindowStub
     {
         internal bool IsShown => false;
+        internal DispatcherStub DispatcherQueue { get; } = new();
         internal void HideToTray() { }
+        internal void ShowFromTray() { }
     }
 }
 
@@ -16,8 +23,16 @@ namespace GameLocker.Models
 {
     public sealed class LaunchItem
     {
+        public string FrameGenEngine { get; set; } = "LSFG";
         public string? LosslessPath { get; set; }
         public string? LosslessProfile { get; set; }
+        public string FrayxelQuality { get; set; } = "balanced";
+        public string FrayxelMode { get; set; } = "fixed";
+        public int FrayxelMultiplier { get; set; } = 2;
+        public int FrayxelTargetFps { get; set; } = 120;
+        public bool FrayxelHdr { get; set; }
+        public bool FrayxelAllowTearing { get; set; } = true;
+        public bool FrayxelCaptureCursor { get; set; } = true;
     }
 }
 

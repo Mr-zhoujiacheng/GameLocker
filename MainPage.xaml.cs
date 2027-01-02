@@ -2966,8 +2966,9 @@ public sealed partial class MainPage : Page
         RefreshLosslessTiles();
         var result = await activation;
         RefreshLosslessTiles();
+        var isFrayxel = LosslessScalingService.UsesFrayxel(item);
         // 小黄鸭以管理员身份运行时，普通权限的启动器无法收起它的窗口，提示里说明一下
-        var minSuffix = LosslessScalingService.MinimizeBlocked ? "（小黄鸭以管理员运行，窗口无法最小化）" : "";
+        var minSuffix = !isFrayxel && LosslessScalingService.MinimizeBlocked ? "（小黄鸭以管理员运行，窗口无法最小化）" : "";
         var minKind = minSuffix.Length > 0 ? ToastKind.Warning : ToastKind.Success;
         // 游戏里按 A 时启动器已收进托盘，页面内的提示根本看不见，改用独立悬浮提示。
         void Report(string text, ToastKind kind = ToastKind.Success, UiSoundKind? sound = null)
@@ -2980,25 +2981,52 @@ public sealed partial class MainPage : Page
         switch (result)
         {
             case LosslessScalingService.ScaleResult.NotInstalled:
-                Report("未检测到小黄鸭：请先安装，或按 R3 指定程序", ToastKind.Warning);
+                Report(isFrayxel
+                    ? (string.IsNullOrWhiteSpace(LosslessScalingService.FrayxelFailureReason)
+                        ? "内置 Frayxel 运行时缺失，请检查软件完整性"
+                        : LosslessScalingService.FrayxelFailureReason)
+                    : "未检测到小黄鸭：请先安装，或按 R3 指定程序", ToastKind.Warning);
                 break;
             case LosslessScalingService.ScaleResult.LaunchFailed:
-                Report("小黄鸭启动失败", ToastKind.Warning);
+                Report(isFrayxel
+                    ? (string.IsNullOrWhiteSpace(LosslessScalingService.FrayxelFailureReason)
+                        ? "Frayxel 启动失败"
+                        : $"Frayxel 启动失败：{LosslessScalingService.FrayxelFailureReason}")
+                    : "小黄鸭启动失败", ToastKind.Warning);
                 break;
             case LosslessScalingService.ScaleResult.NoGame:
-                Report("未检测到游戏：小黄鸭已打开并最小化，进入游戏后再按 A 开启插帧", ToastKind.Warning);
+                Report(isFrayxel
+                    ? "未检测到可插帧的游戏窗口：请进入游戏后再按 A 开启 Frayxel"
+                    : "未检测到游戏：小黄鸭已打开并最小化，进入游戏后再按 A 开启插帧", ToastKind.Warning);
                 break;
             case LosslessScalingService.ScaleResult.FocusFailed:
                 Report("切不回游戏窗口：请进入游戏后再按 A", ToastKind.Warning);
                 break;
+            case LosslessScalingService.ScaleResult.BusyWithOtherEngine:
+                Report(isFrayxel
+                    ? "小黄鸭（LSFG）正在插帧中，请先关闭后再开启 Frayxel"
+                    : "内置 Frayxel 正在插帧中，请先关闭后再开启小黄鸭", ToastKind.Warning);
+                break;
             case LosslessScalingService.ScaleResult.FrameGenOn:
-                Report("已开启小黄鸭插帧" + minSuffix, minKind, UiSoundKind.Select);
+                if (isFrayxel)
+                {
+                    var hdrTag = LosslessScalingService.CurrentFrayxelStatus?.HdrActive == true ? " · HDR" : "";
+                    Report($"已开启 Frayxel 插帧{hdrTag}", ToastKind.Success, UiSoundKind.Select);
+                }
+                else
+                {
+                    Report("已开启小黄鸭插帧" + minSuffix, minKind, UiSoundKind.Select);
+                }
                 break;
             case LosslessScalingService.ScaleResult.FrameGenOff:
-                Report("已关闭小黄鸭插帧" + minSuffix, minKind, UiSoundKind.Select);
+                Report(isFrayxel ? "已关闭 Frayxel 插帧" : "已关闭小黄鸭插帧" + minSuffix, minKind, UiSoundKind.Select);
                 break;
             case LosslessScalingService.ScaleResult.ToggleFailed:
-                if (LosslessScalingService.IsLosslessElevatedWithoutUs())
+                if (isFrayxel)
+                    Report(string.IsNullOrWhiteSpace(LosslessScalingService.FrayxelFailureReason)
+                        ? "未能切换 Frayxel 插帧"
+                        : $"未能切换 Frayxel 插帧：{LosslessScalingService.FrayxelFailureReason}", ToastKind.Warning);
+                else if (LosslessScalingService.IsLosslessElevatedWithoutUs())
                     Report("小黄鸭以管理员运行，普通权限无法触发热键（请关闭小黄鸭管理员启动或以管理员运行本软件）", ToastKind.Warning);
                 else
                     Report($"未能切换小黄鸭插帧：请在小黄鸭里按 {LosslessScalingService.ReadScaleHotkey().Label} 确认热键", ToastKind.Warning);
@@ -3029,6 +3057,11 @@ public sealed partial class MainPage : Page
     /// <summary>启动/唤醒小黄鸭（小黄鸭小组件 Y 键语义）：启动后最小化，已运行则直接最小化</summary>
     private async void LaunchLossless(LaunchItem item)
     {
+        if (LosslessScalingService.UsesFrayxel(item))
+        {
+            ShowToast("当前使用内置 Frayxel 引擎，进入游戏后按 A 即可一键开关插帧", ToastKind.Success);
+            return;
+        }
         if (!LosslessScalingService.IsInstalled(item))
         {
             ShowToast("未检测到小黄鸭：请先安装，或按 R3 指定", ToastKind.Warning);

@@ -9,6 +9,14 @@ namespace GameLocker;
 public sealed partial class AddItemPage
 {
     private bool _losslessSyncingUi;
+    private FrayxelSdkRelease? _pendingFrayxelRelease;
+    private bool _frayxelSdkBusy;
+
+    private string SelectedLosslessEngine() =>
+        LosslessScalingService.NormalizeFrameGenEngine(ComboTag(LosslessEngineCombo, LosslessScalingService.EngineLsfg));
+
+    private bool IsFrayxelEngineSelected() =>
+        string.Equals(SelectedLosslessEngine(), LosslessScalingService.EngineFrayxel, StringComparison.OrdinalIgnoreCase);
 
     private void LoadLosslessSettings(LaunchItem item)
     {
@@ -20,8 +28,11 @@ public sealed partial class AddItemPage
         _losslessSyncingUi = true;
         try
         {
+            SelectComboByTag(LosslessEngineCombo, LosslessScalingService.NormalizeFrameGenEngine(item.FrameGenEngine));
             ReloadLosslessProfiles(item.LosslessProfile);
             LoadLosslessParamsFromXml(CurrentLosslessProfile());
+            ApplyFrayxelParamsToUi(item);
+            UpdateLosslessEnginePanels();
         }
         finally
         {
@@ -29,11 +40,34 @@ public sealed partial class AddItemPage
         }
     }
 
+    private void ApplyFrayxelParamsToUi(LaunchItem item)
+    {
+        var prev = _losslessSyncingUi;
+        _losslessSyncingUi = true;
+        try
+        {
+            SelectComboByTag(FrayxelQualityCombo, FrayxelProfile.NormalizeQuality(item.FrayxelQuality));
+            SelectComboByTag(FrayxelModeCombo, FrayxelProfile.NormalizeMode(item.FrayxelMode));
+            FrayxelMultSlider.Value = Math.Clamp(item.FrayxelMultiplier, 2, 6);
+            FrayxelTargetSlider.Value = Math.Clamp(item.FrayxelTargetFps, 30, 240);
+            FrayxelHdrSwitch.IsOn = item.FrayxelHdr;
+            FrayxelTearingSwitch.IsOn = item.FrayxelAllowTearing;
+            FrayxelCursorSwitch.IsOn = item.FrayxelCaptureCursor;
+            UpdateFrayxelSliderLabels();
+            UpdateFrayxelConditionalPanels();
+        }
+        finally
+        {
+            _losslessSyncingUi = prev;
+        }
+    }
+
     private void LoadLosslessParamsFromXml(string? profileTitle)
     {
         var (p, status) = LosslessScalingService.ReadProfileParams(profileTitle);
         ApplyLosslessParamsToUi(p);
-        LosslessSyncStatusText.Text = status.Message;
+        if (!IsFrayxelEngineSelected())
+            LosslessSyncStatusText.Text = status.Message;
     }
 
     private void ApplyLosslessParamsToUi(LosslessScalingService.ProfileParams p)
@@ -102,12 +136,29 @@ public sealed partial class AddItemPage
     {
         it.Size = SelectedSize();
         it.TileColor = SelectedColor();
-        it.FrameGenEngine = LosslessScalingService.EngineLsfg;
+        it.FrameGenEngine = SelectedLosslessEngine();
         it.LosslessPath = string.IsNullOrWhiteSpace(_pendingLosslessPath) ? null : _pendingLosslessPath.Trim();
         var profile = CurrentLosslessProfile();
         it.LosslessProfile = string.IsNullOrWhiteSpace(profile) ? null : profile;
         it.LosslessOptimize = false;
+
+        it.FrayxelQuality = FrayxelProfile.NormalizeQuality(ComboTag(FrayxelQualityCombo, "balanced"));
+        it.FrayxelMode = FrayxelProfile.NormalizeMode(ComboTag(FrayxelModeCombo, "fixed"));
+        it.FrayxelMultiplier = Math.Clamp((int)Math.Round(FrayxelMultSlider.Value), 2, 6);
+        it.FrayxelTargetFps = Math.Clamp((int)Math.Round(FrayxelTargetSlider.Value), 30, 240);
+        it.FrayxelHdr = FrayxelHdrSwitch.IsOn;
+        it.FrayxelAllowTearing = FrayxelTearingSwitch.IsOn;
+        it.FrayxelCaptureCursor = FrayxelCursorSwitch.IsOn;
+
         LosslessScalingService.InvalidateCache();
+
+        if (string.Equals(it.FrameGenEngine, LosslessScalingService.EngineFrayxel, StringComparison.OrdinalIgnoreCase))
+        {
+            LosslessSyncStatusText.Text = LosslessScalingService.IsFrayxelInstalled
+                ? "已保存 Frayxel 配置 · 下次开启插帧生效"
+                : "缺少内置 Frayxel 运行时文件（FrayxelHost.exe / frayxel_gpu.dll）";
+            return;
+        }
 
         var sync = LosslessScalingService.WriteProfileParams(it.LosslessProfile, ReadLosslessParamsFromUi());
         LosslessSyncStatusText.Text = sync.Message;
@@ -124,6 +175,146 @@ public sealed partial class AddItemPage
         _ => "10"
     };
 
+    private void UpdateLosslessEnginePanels()
+    {
+        if (LosslessLsfgSection is null || LosslessFrayxelSection is null) return;
+        var isFrayxel = IsFrayxelEngineSelected();
+        LosslessLsfgSection.Visibility = isFrayxel ? Visibility.Collapsed : Visibility.Visible;
+        LosslessFrayxelSection.Visibility = isFrayxel ? Visibility.Visible : Visibility.Collapsed;
+        if (LosslessOpenAppButton is not null)
+            LosslessOpenAppButton.Visibility = isFrayxel ? Visibility.Collapsed : Visibility.Visible;
+
+        if (LosslessHeroTitleText is not null)
+            LosslessHeroTitleText.Text = isFrayxel ? "Frayxel（内置开源光流引擎）" : "小黄鸭（Lossless Scaling）";
+        if (LosslessEngineHintText is not null)
+            LosslessEngineHintText.Text = isFrayxel
+                ? "内置 MIT 开源 Frayxel SDK v0.9.1，支持 2×–6×、自适应目标帧率与 scRGB HDR；无需 Steam 小黄鸭，不注入游戏进程。"
+                : "使用 Steam 小黄鸭进行帧生成与缩放，保存时参数同步到本体 Settings.xml。";
+        if (LosslessSyncStatusText is not null)
+        {
+            if (isFrayxel)
+            {
+                LosslessSyncStatusText.Text = LosslessScalingService.IsFrayxelInstalled
+                    ? "内置 Frayxel 运行时已就绪（D3D11 + WGC + HDR）"
+                    : "未检测到内置 Frayxel 运行时（Resources\\Frayxel）";
+            }
+            else
+            {
+                var (_, status) = LosslessScalingService.ReadProfileParams(CurrentLosslessProfile());
+                LosslessSyncStatusText.Text = status.Message;
+            }
+        }
+        UpdateFrayxelConditionalPanels();
+        RefreshFrayxelSdkStatus();
+    }
+
+    private void RefreshFrayxelSdkStatus(string? overrideStatus = null)
+    {
+        if (FrayxelSdkVersionText is null || FrayxelSdkUpdateStatusText is null) return;
+        var info = LosslessScalingService.FrayxelSdkUpdates.GetCurrentSdkInfo();
+        if (info is null)
+        {
+            FrayxelSdkVersionText.Text = "Frayxel SDK：运行时缺失";
+            FrayxelSdkUpdateStatusText.Text = overrideStatus ?? "未检测到内置 Resources\\Frayxel\\frayxel_gpu.dll";
+            if (FrayxelSdkRestoreButton is not null) FrayxelSdkRestoreButton.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        FrayxelSdkVersionText.Text = info.IsUserUpdated
+            ? $"Frayxel SDK：v{info.Version}（已在线更新 · 内置 v{info.BuiltInVersion}）"
+            : $"Frayxel SDK：v{info.Version}（内置）";
+        if (overrideStatus is not null)
+            FrayxelSdkUpdateStatusText.Text = overrideStatus;
+        else if (_pendingFrayxelRelease is { } pending && pending.Version > info.Version)
+            FrayxelSdkUpdateStatusText.Text = $"发现新版 v{pending.Version}（{pending.Size / 1024.0 / 1024.0:0.00} MB），点击右侧按钮下载并校验激活";
+        else
+            FrayxelSdkUpdateStatusText.Text = "支持从上游 GitHub 在线校验 SHA-256 与 ABI V2 后安全更新";
+
+        if (FrayxelSdkRestoreButton is not null)
+        {
+            var prevVis = FrayxelSdkRestoreButton.Visibility;
+            FrayxelSdkRestoreButton.Visibility = info.IsUserUpdated ? Visibility.Visible : Visibility.Collapsed;
+            if (prevVis != FrayxelSdkRestoreButton.Visibility) RebuildFormControls();
+        }
+        if (FrayxelSdkUpdateButtonText is not null && !_frayxelSdkBusy)
+        {
+            FrayxelSdkUpdateButtonText.Text = _pendingFrayxelRelease is { } rel && rel.Version > info.Version
+                ? $"更新到 v{rel.Version}"
+                : "检查更新";
+        }
+    }
+
+    private async void OnFrayxelSdkUpdateClick(object sender, RoutedEventArgs e)
+    {
+        if (_frayxelSdkBusy) return;
+        _frayxelSdkBusy = true;
+        if (FrayxelSdkUpdateButton is not null) FrayxelSdkUpdateButton.IsEnabled = false;
+        if (FrayxelSdkRestoreButton is not null) FrayxelSdkRestoreButton.IsEnabled = false;
+        try
+        {
+            var current = LosslessScalingService.FrayxelSdkUpdates.GetCurrentSdkInfo();
+            if (_pendingFrayxelRelease is { } pending && (current is null || pending.Version > current.Version))
+            {
+                if (FrayxelSdkUpdateButtonText is not null) FrayxelSdkUpdateButtonText.Text = "正在更新…";
+                RefreshFrayxelSdkStatus($"正在下载 Frayxel SDK v{pending.Version}…");
+                var installed = await LosslessScalingService.FrayxelSdkUpdates.InstallAsync(
+                    pending,
+                    (done, total) => DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (FrayxelSdkUpdateStatusText is null) return;
+                        FrayxelSdkUpdateStatusText.Text = total is > 0
+                            ? $"正在下载 v{pending.Version}… {done * 100 / total}%（校验 SHA-256 与 ABI 中）"
+                            : $"正在下载 v{pending.Version}… {done / 1024.0:0} KB";
+                    }));
+                _pendingFrayxelRelease = null;
+                RefreshFrayxelSdkStatus($"已更新并激活 v{installed.Version}（下次开启 Frayxel 插帧立即生效）");
+                if (LosslessSyncStatusText is not null && IsFrayxelEngineSelected())
+                    LosslessSyncStatusText.Text = $"内置 Frayxel 已就绪（当前 SDK v{installed.Version}）";
+                FloatingToastService.Show($"Frayxel SDK 已更新至 v{installed.Version}");
+                return;
+            }
+
+            if (FrayxelSdkUpdateButtonText is not null) FrayxelSdkUpdateButtonText.Text = "检查中…";
+            RefreshFrayxelSdkStatus("正在查询 GitHub 上游仓库最新版本…");
+            var latest = await LosslessScalingService.FrayxelSdkUpdates.CheckLatestAsync();
+            var curVer = current?.Version ?? new Version(0, 0, 0);
+            if (latest.Version > curVer)
+            {
+                _pendingFrayxelRelease = latest;
+                RefreshFrayxelSdkStatus($"发现新版 v{latest.Version}（{latest.Size / 1024.0 / 1024.0:0.00} MB），再次点击即可下载校验并启用");
+                FloatingToastService.Show($"发现 Frayxel SDK 新版本 v{latest.Version}");
+            }
+            else
+            {
+                _pendingFrayxelRelease = null;
+                RefreshFrayxelSdkStatus($"当前已是最新正式版（上游最新：v{latest.Version}）");
+            }
+        }
+        catch (Exception ex)
+        {
+            RefreshFrayxelSdkStatus($"更新失败：{ex.Message}");
+            FloatingToastService.Show($"Frayxel SDK 检查/更新失败：{ex.Message}", warning: true);
+        }
+        finally
+        {
+            _frayxelSdkBusy = false;
+            if (FrayxelSdkUpdateButton is not null) FrayxelSdkUpdateButton.IsEnabled = true;
+            if (FrayxelSdkRestoreButton is not null) FrayxelSdkRestoreButton.IsEnabled = true;
+            RefreshFrayxelSdkStatus(FrayxelSdkUpdateStatusText?.Text);
+        }
+    }
+
+    private void OnFrayxelSdkRestoreClick(object sender, RoutedEventArgs e)
+    {
+        if (_frayxelSdkBusy) return;
+        _pendingFrayxelRelease = null;
+        var info = LosslessScalingService.FrayxelSdkUpdates.RestoreBuiltIn();
+        RefreshFrayxelSdkStatus(info is not null
+            ? $"已恢复内置版本 v{info.Version}（下次开启插帧生效）"
+            : "已清除在线更新缓存");
+        FloatingToastService.Show("已恢复使用内置 Frayxel SDK");
+    }
+
     private void UpdateLosslessSliderLabels()
     {
         if (LosslessFgMultValue is not null && LosslessFgMultSlider is not null)
@@ -134,6 +325,22 @@ public sealed partial class AddItemPage
             LosslessFlowScaleValue.Text = $"{(int)Math.Round(LosslessFlowScaleSlider.Value)}%";
         if (LosslessSharpnessValue is not null && LosslessSharpnessSlider is not null)
             LosslessSharpnessValue.Text = $"{(int)Math.Round(LosslessSharpnessSlider.Value)}";
+    }
+
+    private void UpdateFrayxelSliderLabels()
+    {
+        if (FrayxelMultValue is not null && FrayxelMultSlider is not null)
+            FrayxelMultValue.Text = $"×{(int)Math.Round(FrayxelMultSlider.Value)}";
+        if (FrayxelTargetValue is not null && FrayxelTargetSlider is not null)
+            FrayxelTargetValue.Text = $"{(int)Math.Round(FrayxelTargetSlider.Value)} FPS";
+    }
+
+    private void UpdateFrayxelConditionalPanels()
+    {
+        if (FrayxelModeCombo is null || FrayxelMultPanel is null || FrayxelTargetPanel is null) return;
+        var isAdaptive = string.Equals(ComboTag(FrayxelModeCombo, "fixed"), "adaptive", StringComparison.OrdinalIgnoreCase);
+        FrayxelMultPanel.Visibility = isAdaptive ? Visibility.Collapsed : Visibility.Visible;
+        FrayxelTargetPanel.Visibility = isAdaptive ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateLosslessConditionalPanels()
@@ -156,6 +363,43 @@ public sealed partial class AddItemPage
         LosslessScalingModeCombo.IsEnabled = !scaleOff;
         LosslessSharpnessSlider.IsEnabled = !scaleOff;
         LosslessSharpnessPanel.Opacity = scaleOff ? 0.55 : 1.0;
+    }
+
+    private void OnLosslessEngineChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_losslessSyncingUi || !IsLoaded) return;
+        UpdateLosslessEnginePanels();
+        LayoutWidgetSettings(ActualWidth);
+        RebuildFormControls();
+        UpdateAppearancePreview();
+        MarkDirty();
+    }
+
+    private void OnFrayxelOptionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_losslessSyncingUi || !IsLoaded) return;
+        UpdateFrayxelConditionalPanels();
+        RebuildFormControls();
+        if (LosslessSyncStatusText is not null)
+            LosslessSyncStatusText.Text = "Frayxel 参数已修改 · 点击保存生效";
+        MarkDirty();
+    }
+
+    private void OnFrayxelSliderChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        UpdateFrayxelSliderLabels();
+        if (_losslessSyncingUi || !IsLoaded) return;
+        if (LosslessSyncStatusText is not null)
+            LosslessSyncStatusText.Text = "Frayxel 参数已修改 · 点击保存生效";
+        MarkDirty();
+    }
+
+    private void OnFrayxelParamToggled(object sender, RoutedEventArgs e)
+    {
+        if (_losslessSyncingUi || !IsLoaded) return;
+        if (LosslessSyncStatusText is not null)
+            LosslessSyncStatusText.Text = "Frayxel 参数已修改 · 点击保存生效";
+        MarkDirty();
     }
 
     private void OnLosslessProfileSelectionChanged(object sender, SelectionChangedEventArgs e)

@@ -102,8 +102,10 @@ public sealed partial class GameLibraryPage
             WidgetKind = WidgetKind.LosslessScaling,
             Name = "小黄鸭"
         };
+        var currentEngine = LosslessScalingService.NormalizeFrameGenEngine(widget.FrameGenEngine);
         var currentPath = widget.LosslessPath ?? "";
         var currentProfile = widget.LosslessProfile ?? "";
+        var currentFrayxel = LosslessScalingService.BuildFrayxelProfile(widget);
         var (currentParams, syncStatus) = LosslessScalingService.ReadProfileParams(currentProfile);
         var profiles = LosslessScalingService.ReadProfiles();
         var duckColor = Color.FromArgb(0xFF, 0xFB, 0xBF, 0x24);
@@ -144,7 +146,9 @@ public sealed partial class GameLibraryPage
 
         var statusText = new TextBlock
         {
-            Text = syncStatus.Message,
+            Text = string.Equals(currentEngine, LosslessScalingService.EngineFrayxel, StringComparison.OrdinalIgnoreCase)
+                ? (LosslessScalingService.IsFrayxelInstalled ? "内置 Frayxel 运行时已就绪（D3D11 + WGC + HDR）" : "缺少内置 Frayxel 运行时文件")
+                : syncStatus.Message,
             FontSize = 11,
             Foreground = LauncherPageTheme.MutedInk,
             TextTrimming = TextTrimming.CharacterEllipsis
@@ -205,6 +209,339 @@ public sealed partial class GameLibraryPage
         Grid.SetColumn(openAppBtn, 2);
         topRow.Children.Add(openAppBtn);
         host.Children.Add(topRow);
+
+        // =====================================================================
+        // 1.5) 帧生成引擎选择（小黄鸭 LSFG / 内置 Frayxel）
+        // =====================================================================
+        var lsfgHost = new StackPanel { Spacing = 10 };
+        var frayxelHost = new StackPanel { Spacing = 10 };
+
+        void ApplyEngineVisibility()
+        {
+            var isFx = string.Equals(currentEngine, LosslessScalingService.EngineFrayxel, StringComparison.OrdinalIgnoreCase);
+            lsfgHost.Visibility = isFx ? Visibility.Collapsed : Visibility.Visible;
+            frayxelHost.Visibility = isFx ? Visibility.Visible : Visibility.Collapsed;
+            openAppBtn.Visibility = isFx ? Visibility.Collapsed : Visibility.Visible;
+            statusText.Text = isFx
+                ? (LosslessScalingService.IsFrayxelInstalled ? "内置 Frayxel 运行时已就绪（D3D11 + WGC + HDR）" : "缺少内置 Frayxel 运行时文件")
+                : syncStatus.Message;
+        }
+
+        void SaveFrayxelProfile(FrayxelProfile next)
+        {
+            currentFrayxel = next.Normalized();
+            var snap = currentFrayxel;
+            statusText.Text = "已保存 Frayxel 参数 · 下次开启插帧生效";
+            _ = Task.Run(() =>
+            {
+                ConfigService.UpdateLosslessWidget(it =>
+                {
+                    it.FrameGenEngine = LosslessScalingService.EngineFrayxel;
+                    it.FrayxelQuality = snap.Quality;
+                    it.FrayxelMode = snap.Mode;
+                    it.FrayxelMultiplier = snap.Multiplier;
+                    it.FrayxelTargetFps = snap.TargetFps;
+                    it.FrayxelHdr = snap.Hdr;
+                    it.FrayxelAllowTearing = snap.AllowTearing;
+                    it.FrayxelCaptureCursor = snap.CaptureCursor;
+                });
+            });
+        }
+
+        var engineStack = new StackPanel { Spacing = 8 };
+        engineStack.Children.Add(BuildLosslessSubCardTitle("帧生成引擎", "\uE950"));
+        var engineRow = BuildLosslessCombo("当前引擎",
+        [
+            (LosslessScalingService.EngineLsfg, "小黄鸭（Lossless Scaling · LSFG）"),
+            (LosslessScalingService.EngineFrayxel, "Frayxel（内置开源光流 · 2×–6× / HDR）")
+        ], currentEngine, tag =>
+        {
+            if (suppressControlEvents) return;
+            currentEngine = LosslessScalingService.NormalizeFrameGenEngine(tag);
+            _displayLosslessInstalledCache = null;
+            ApplyEngineVisibility();
+            InvalidateDisplayNavRows();
+            var engineSnap = currentEngine;
+            _ = Task.Run(() =>
+            {
+                ConfigService.UpdateLosslessWidget(it => it.FrameGenEngine = engineSnap);
+            });
+        }, out _);
+        engineStack.Children.Add(engineRow);
+        host.Children.Add(CreateDetailCard(engineStack));
+        host.Children.Add(lsfgHost);
+        host.Children.Add(frayxelHost);
+
+        // ---- Frayxel SDK 内核版本与在线检查更新 ----
+        var fxSdkStack = new StackPanel { Spacing = 8 };
+        fxSdkStack.Children.Add(BuildLosslessSubCardTitle("Frayxel SDK 内核", "\uE896"));
+
+        var fxSdkVerText = new TextBlock
+        {
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Ink,
+            TextWrapping = TextWrapping.Wrap
+        };
+        var fxSdkHintText = new TextBlock
+        {
+            FontSize = 11.2,
+            Foreground = LauncherPageTheme.MutedInk,
+            TextWrapping = TextWrapping.Wrap
+        };
+        FrayxelSdkRelease? pendingFxRelease = null;
+        var fxSdkBusy = false;
+
+        var fxSdkUpdateBtnText = new TextBlock
+        {
+            Text = "检查更新",
+            FontSize = 12.5,
+            Foreground = LauncherPageTheme.Ink
+        };
+        var fxSdkUpdateBtn = new Button
+        {
+            Tag = GameThemeVisuals.PanelOptionTag,
+            Height = 36,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            CornerRadius = btnRadius,
+            Background = LauncherPageTheme.Surface,
+            BorderBrush = LauncherPageTheme.Border,
+            BorderThickness = new Thickness(1),
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE896", FontSize = 12.5, Foreground = LauncherPageTheme.Ink },
+                    fxSdkUpdateBtnText
+                }
+            }
+        };
+        AutomationProperties.SetName(fxSdkUpdateBtn, "检查或更新 Frayxel SDK");
+
+        var fxSdkRestoreBtn = new Button
+        {
+            Tag = GameThemeVisuals.PanelOptionTag,
+            Height = 36,
+            Padding = new Thickness(12, 0, 12, 0),
+            CornerRadius = btnRadius,
+            Background = LauncherPageTheme.Surface,
+            BorderBrush = LauncherPageTheme.Border,
+            BorderThickness = new Thickness(1),
+            Visibility = Visibility.Collapsed,
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE777", FontSize = 12, Foreground = LauncherPageTheme.Ink },
+                    new TextBlock { Text = "恢复内置", FontSize = 12, Foreground = LauncherPageTheme.Ink }
+                }
+            }
+        };
+        AutomationProperties.SetName(fxSdkRestoreBtn, "恢复内置 Frayxel SDK");
+
+        void RefreshFxSdkCard(string? hintOverride = null)
+        {
+            var info = LosslessScalingService.FrayxelSdkUpdates.GetCurrentSdkInfo();
+            if (info is null)
+            {
+                fxSdkVerText.Text = "当前版本：运行时缺失";
+                fxSdkHintText.Text = hintOverride ?? "未检测到内置 Resources\\Frayxel\\frayxel_gpu.dll";
+                fxSdkRestoreBtn.Visibility = Visibility.Collapsed;
+                return;
+            }
+            fxSdkVerText.Text = info.IsUserUpdated
+                ? $"当前版本：v{info.Version}（已在线更新 · 内置 v{info.BuiltInVersion}）"
+                : $"当前版本：v{info.Version}（内置）";
+            fxSdkHintText.Text = hintOverride
+                ?? (pendingFxRelease is { } rel && rel.Version > info.Version
+                    ? $"发现新版 v{rel.Version}（{rel.Size / 1024.0 / 1024.0:0.00} MB），点击更新自动校验 SHA-256 与 ABI"
+                    : "支持从上游 GitHub 在线校验 SHA-256 与 ABI V2 后安全更新");
+            var prevRestoreVis = fxSdkRestoreBtn.Visibility;
+            fxSdkRestoreBtn.Visibility = info.IsUserUpdated ? Visibility.Visible : Visibility.Collapsed;
+            if (prevRestoreVis != fxSdkRestoreBtn.Visibility) InvalidateDisplayNavRows();
+            if (!fxSdkBusy)
+            {
+                fxSdkUpdateBtnText.Text = pendingFxRelease is { } r && r.Version > info.Version
+                    ? $"更新到 v{r.Version}"
+                    : "检查更新";
+            }
+        }
+
+        fxSdkUpdateBtn.Click += async (_, _) =>
+        {
+            if (fxSdkBusy) return;
+            fxSdkBusy = true;
+            fxSdkUpdateBtn.IsEnabled = false;
+            fxSdkRestoreBtn.IsEnabled = false;
+            try
+            {
+                var current = LosslessScalingService.FrayxelSdkUpdates.GetCurrentSdkInfo();
+                if (pendingFxRelease is { } rel && (current is null || rel.Version > current.Version))
+                {
+                    fxSdkUpdateBtnText.Text = "正在更新…";
+                    RefreshFxSdkCard($"正在下载 Frayxel SDK v{rel.Version}…");
+                    var installed = await LosslessScalingService.FrayxelSdkUpdates.InstallAsync(
+                        rel,
+                        (done, total) => DispatcherQueue.TryEnqueue(() =>
+                        {
+                            if (!_displayLosslessSettingsOpen || _game?.Id != game.Id) return;
+                            fxSdkHintText.Text = total is > 0
+                                ? $"正在下载 v{rel.Version}… {done * 100 / total}%"
+                                : $"正在下载 v{rel.Version}… {done / 1024.0:0} KB";
+                        }));
+                    pendingFxRelease = null;
+                    if (_displayLosslessSettingsOpen && _game?.Id == game.Id)
+                    {
+                        RefreshFxSdkCard($"已更新至 v{installed.Version}（下次开启 Frayxel 立即生效）");
+                        statusText.Text = $"Frayxel SDK 已更新至 v{installed.Version}";
+                        SetStatus(statusText.Text);
+                    }
+                    return;
+                }
+
+                fxSdkUpdateBtnText.Text = "检查中…";
+                RefreshFxSdkCard("正在查询 GitHub 上游最新版本…");
+                var latest = await LosslessScalingService.FrayxelSdkUpdates.CheckLatestAsync();
+                if (!_displayLosslessSettingsOpen || _game?.Id != game.Id) return;
+                var curVer = current?.Version ?? new Version(0, 0, 0);
+                if (latest.Version > curVer)
+                {
+                    pendingFxRelease = latest;
+                    RefreshFxSdkCard($"发现新版 v{latest.Version}（{latest.Size / 1024.0 / 1024.0:0.00} MB），再次点击即可下载校验并启用");
+                    SetStatus($"发现 Frayxel SDK v{latest.Version}");
+                }
+                else
+                {
+                    pendingFxRelease = null;
+                    RefreshFxSdkCard($"当前已是最新正式版（上游最新：v{latest.Version}）");
+                }
+            }
+            catch (Exception ex)
+            {
+                if (_displayLosslessSettingsOpen && _game?.Id == game.Id)
+                {
+                    RefreshFxSdkCard($"检查/更新失败：{ex.Message}");
+                    SetStatus($"Frayxel SDK 更新失败：{ex.Message}");
+                }
+            }
+            finally
+            {
+                fxSdkBusy = false;
+                if (_displayLosslessSettingsOpen && _game?.Id == game.Id)
+                {
+                    fxSdkUpdateBtn.IsEnabled = true;
+                    fxSdkRestoreBtn.IsEnabled = true;
+                    RefreshFxSdkCard(fxSdkHintText.Text);
+                }
+            }
+        };
+
+        fxSdkRestoreBtn.Click += (_, _) =>
+        {
+            if (fxSdkBusy) return;
+            pendingFxRelease = null;
+            var info = LosslessScalingService.FrayxelSdkUpdates.RestoreBuiltIn();
+            RefreshFxSdkCard(info is not null ? $"已恢复内置版本 v{info.Version}" : "已清除在线更新缓存");
+            SetStatus("已恢复使用内置 Frayxel SDK");
+        };
+
+        var fxSdkBtnRow = new Grid { ColumnSpacing = 8 };
+        fxSdkBtnRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        fxSdkBtnRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        fxSdkBtnRow.Children.Add(fxSdkUpdateBtn);
+        Grid.SetColumn(fxSdkRestoreBtn, 1);
+        fxSdkBtnRow.Children.Add(fxSdkRestoreBtn);
+
+        fxSdkStack.Children.Add(fxSdkVerText);
+        fxSdkStack.Children.Add(fxSdkHintText);
+        fxSdkStack.Children.Add(fxSdkBtnRow);
+        RefreshFxSdkCard();
+        frayxelHost.Children.Add(CreateDetailCard(fxSdkStack));
+
+        // ---- Frayxel 专属参数卡片 ----
+        var fxFgStack = new StackPanel { Spacing = 10 };
+        fxFgStack.Children.Add(BuildLosslessSubCardTitle("Frayxel 帧生成参数", "\uE945"));
+
+        var fxIsAdaptive = string.Equals(currentFrayxel.Mode, "adaptive", StringComparison.OrdinalIgnoreCase);
+        Border fxMultTile = null!;
+        Border fxTargetTile = null!;
+
+        var fxQualityRow = BuildLosslessCombo("合成档位",
+        [
+            ("standard", "标准（画质优先）"),
+            ("balanced", "平衡（推荐 · 降显存带宽）"),
+            ("performance", "性能（半分辨率 · 掌机推荐）")
+        ], currentFrayxel.Quality, tag =>
+        {
+            if (suppressControlEvents) return;
+            SaveFrayxelProfile(currentFrayxel with { Quality = tag });
+        }, out _);
+
+        var fxModeRow = BuildLosslessCombo("生成模式",
+        [
+            ("fixed", "固定倍率（2×～6×）"),
+            ("adaptive", "自适应目标帧率（Adaptive）")
+        ], currentFrayxel.Mode, tag =>
+        {
+            if (suppressControlEvents) return;
+            var nextAdaptive = string.Equals(tag, "adaptive", StringComparison.OrdinalIgnoreCase);
+            fxMultTile.Visibility = nextAdaptive ? Visibility.Collapsed : Visibility.Visible;
+            fxTargetTile.Visibility = nextAdaptive ? Visibility.Visible : Visibility.Collapsed;
+            SaveFrayxelProfile(currentFrayxel with { Mode = tag });
+            InvalidateDisplayNavRows();
+        }, out _);
+        fxFgStack.Children.Add(BuildTwoColGrid(fxQualityRow, fxModeRow));
+
+        fxMultTile = BuildLosslessSliderTile("帧率倍率", 2, 6, 1, currentFrayxel.Multiplier, v => $"×{v}", true, tileRadius, v =>
+        {
+            if (suppressControlEvents) return;
+            SaveFrayxelProfile(currentFrayxel with { Multiplier = v });
+        }, out _, out _);
+        fxMultTile.Visibility = fxIsAdaptive ? Visibility.Collapsed : Visibility.Visible;
+
+        fxTargetTile = BuildLosslessSliderTile("目标帧率", 30, 240, 5, currentFrayxel.TargetFps, v => $"{v} FPS", true, tileRadius, v =>
+        {
+            if (suppressControlEvents) return;
+            SaveFrayxelProfile(currentFrayxel with { TargetFps = v });
+        }, out _, out _);
+        fxTargetTile.Visibility = fxIsAdaptive ? Visibility.Visible : Visibility.Collapsed;
+
+        var fxRateHost = new Grid();
+        fxRateHost.Children.Add(fxMultTile);
+        fxRateHost.Children.Add(fxTargetTile);
+        fxFgStack.Children.Add(fxRateHost);
+        frayxelHost.Children.Add(CreateDetailCard(fxFgStack));
+
+        var fxFlagsStack = new StackPanel { Spacing = 10 };
+        fxFlagsStack.Children.Add(BuildLosslessSubCardTitle("显示与 HDR 选项", "\uE7F4"));
+        var fxHdrTile = BuildLosslessSwitchTile("HDR 支持（scRGB）", "系统开启 HDR 时自动启用 FP16 scRGB 链路",
+            currentFrayxel.Hdr, true, tileRadius, on =>
+            {
+                if (suppressControlEvents) return;
+                SaveFrayxelProfile(currentFrayxel with { Hdr = on });
+            }, out _);
+        var fxTearingTile = BuildLosslessSwitchTile("VRR / 允许撕裂", "降低输出延迟，兼容可变刷新率",
+            currentFrayxel.AllowTearing, true, tileRadius, on =>
+            {
+                if (suppressControlEvents) return;
+                SaveFrayxelProfile(currentFrayxel with { AllowTearing = on });
+            }, out _);
+        fxFlagsStack.Children.Add(BuildTwoColGrid(fxHdrTile, fxTearingTile));
+
+        var fxCursorTile = BuildLosslessSwitchTile("捕获鼠标光标", "在覆盖层显示系统指针，避免游戏内菜单看不到鼠标",
+            currentFrayxel.CaptureCursor, true, tileRadius, on =>
+            {
+                if (suppressControlEvents) return;
+                SaveFrayxelProfile(currentFrayxel with { CaptureCursor = on });
+            }, out _);
+        fxFlagsStack.Children.Add(fxCursorTile);
+        frayxelHost.Children.Add(CreateDetailCard(fxFlagsStack));
+        ApplyEngineVisibility();
 
         void CommitParams(LosslessScalingService.ProfileParams next, bool debounce, bool allowWhenClosed = false)
         {
@@ -465,7 +802,7 @@ public sealed partial class GameLibraryPage
             });
         }, out _);
         pathStack.Children.Add(profileComboRow);
-        host.Children.Add(CreateDetailCard(pathStack));
+        lsfgHost.Children.Add(CreateDetailCard(pathStack));
 
         // =====================================================================
         // 3) 帧生成（LSFG）
@@ -537,7 +874,7 @@ public sealed partial class GameLibraryPage
             }, out var perfToggle);
         fgStack.Children.Add(perfSwitchTile);
 
-        host.Children.Add(CreateDetailCard(fgStack));
+        lsfgHost.Children.Add(CreateDetailCard(fgStack));
 
         // =====================================================================
         // 4) 画面缩放（Scaling）
@@ -584,7 +921,7 @@ public sealed partial class GameLibraryPage
         }, out var sharpSlider, out var sharpValText);
         scaleStack.Children.Add(sharpTile);
 
-        host.Children.Add(CreateDetailCard(scaleStack));
+        lsfgHost.Children.Add(CreateDetailCard(scaleStack));
 
         // =====================================================================
         // 5) 捕获与同步（Capture & Sync）
@@ -684,7 +1021,7 @@ public sealed partial class GameLibraryPage
             }, out var multiDispToggle);
         flagsStack.Children.Add(multiDispTile);
 
-        host.Children.Add(CreateDetailCard(flagsStack));
+        lsfgHost.Children.Add(CreateDetailCard(flagsStack));
 
         void ApplyDependentStates()
         {
@@ -777,7 +1114,10 @@ public sealed partial class GameLibraryPage
         AutomationProperties.SetName(doneBtn, "完成并返回画面卡片");
         doneBtn.Click += (_, _) =>
         {
-            CommitParams(currentParams, debounce: false, allowWhenClosed: true);
+            if (string.Equals(currentEngine, LosslessScalingService.EngineFrayxel, StringComparison.OrdinalIgnoreCase))
+                SaveFrayxelProfile(currentFrayxel);
+            else
+                CommitParams(currentParams, debounce: false, allowWhenClosed: true);
             CloseDisplayLosslessSettings(deferRebuild: true);
         };
         host.Children.Add(doneBtn);

@@ -80,6 +80,8 @@
     <!-- 与固定 OptiScaler ABI 匹配的可选中文件（许可和源信息随包） -->
     <None Update="Resources\OptiScalerZhCN\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="Resources\OptiScalerLive\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- 内置开源 Frayxel（FXFG）帧生成原生宿主与 D3D11 SDK（MIT 许可随包分发） -->
+    <Content Include="Resources\Frayxel\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- 屏幕键盘的中文拼音字典（音节 → 常用字，按频次排序） -->
     <EmbeddedResource Include="Resources\pinyin.tsv" />
     <!-- 屏幕键盘的双字词表（拼音 → 词语，按词频排序），用于提高两字词联想准确度 -->

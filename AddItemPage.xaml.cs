@@ -538,31 +538,47 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             list.Add(FtSendFolderButton);
             list.Add(FtRecvFolderButton);
         }
-        // 小黄鸭：打开本体 / 程序路径 / 同步配置 / 参数项
+        // 小黄鸭：引擎选择 + 对应引擎的参数项
         if (LosslessRow.Visibility == vis)
         {
-            list.Add(LosslessOpenAppButton);
-            list.Add(LosslessBrowseButton);
-            list.Add(LosslessClearButton);
-            list.Add(LosslessProfileCombo);
-            list.Add(LosslessFgAlgoCombo);
-            list.Add(LosslessFgModeCombo);
-            if (LosslessFgMultPanel.Visibility == vis) list.Add(LosslessFgMultSlider);
-            if (LosslessFgTargetPanel.Visibility == vis) list.Add(LosslessFgTargetSlider);
-            list.Add(LosslessFlowScaleSlider);
-            list.Add(LosslessFgPerfSwitch);
-            list.Add(LosslessScalingTypeCombo);
-            list.Add(LosslessScalingModeCombo);
-            list.Add(LosslessSharpnessSlider);
-            list.Add(LosslessCaptureApiCombo);
-            list.Add(LosslessSyncModeCombo);
-            list.Add(LosslessQueueTargetCombo);
-            list.Add(LosslessMaxLatencyCombo);
-            list.Add(LosslessHdrSwitch);
-            list.Add(LosslessGsyncSwitch);
-            list.Add(LosslessDrawFpsSwitch);
-            list.Add(LosslessClipCursorSwitch);
-            list.Add(LosslessMultiDisplaySwitch);
+            if (LosslessOpenAppButton.Visibility == vis) list.Add(LosslessOpenAppButton);
+            list.Add(LosslessEngineCombo);
+            if (LosslessFrayxelSection.Visibility == vis)
+            {
+                if (FrayxelSdkRestoreButton.Visibility == vis) list.Add(FrayxelSdkRestoreButton);
+                list.Add(FrayxelSdkUpdateButton);
+                list.Add(FrayxelQualityCombo);
+                list.Add(FrayxelModeCombo);
+                if (FrayxelMultPanel.Visibility == vis) list.Add(FrayxelMultSlider);
+                if (FrayxelTargetPanel.Visibility == vis) list.Add(FrayxelTargetSlider);
+                list.Add(FrayxelHdrSwitch);
+                list.Add(FrayxelTearingSwitch);
+                list.Add(FrayxelCursorSwitch);
+            }
+            else
+            {
+                list.Add(LosslessBrowseButton);
+                list.Add(LosslessClearButton);
+                list.Add(LosslessProfileCombo);
+                list.Add(LosslessFgAlgoCombo);
+                list.Add(LosslessFgModeCombo);
+                if (LosslessFgMultPanel.Visibility == vis) list.Add(LosslessFgMultSlider);
+                if (LosslessFgTargetPanel.Visibility == vis) list.Add(LosslessFgTargetSlider);
+                list.Add(LosslessFlowScaleSlider);
+                list.Add(LosslessFgPerfSwitch);
+                list.Add(LosslessScalingTypeCombo);
+                list.Add(LosslessScalingModeCombo);
+                list.Add(LosslessSharpnessSlider);
+                list.Add(LosslessCaptureApiCombo);
+                list.Add(LosslessSyncModeCombo);
+                list.Add(LosslessQueueTargetCombo);
+                list.Add(LosslessMaxLatencyCombo);
+                list.Add(LosslessHdrSwitch);
+                list.Add(LosslessGsyncSwitch);
+                list.Add(LosslessDrawFpsSwitch);
+                list.Add(LosslessClipCursorSwitch);
+                list.Add(LosslessMultiDisplaySwitch);
+            }
         }
         // 小猫咪：订阅链接 / 代理模式 / 本地代理端口 / 内核版本与更新 / 节点下拉
         if (ProxyRow.Visibility == vis)
@@ -2332,6 +2348,12 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
                 break;
             case Button btn when ReferenceEquals(btn, LosslessOpenAppButton):
                 OnLosslessNewProfileClick(btn, new RoutedEventArgs());
+                break;
+            case Button btn when ReferenceEquals(btn, FrayxelSdkUpdateButton):
+                OnFrayxelSdkUpdateClick(btn, new RoutedEventArgs());
+                break;
+            case Button btn when ReferenceEquals(btn, FrayxelSdkRestoreButton):
+                OnFrayxelSdkRestoreClick(btn, new RoutedEventArgs());
                 break;
             // 小猫咪：检查并更新内核版本
             case Button btn when ReferenceEquals(btn, ProxyCoreUpdateButton):

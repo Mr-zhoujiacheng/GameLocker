@@ -124,8 +124,9 @@ public static partial class LosslessScalingService
     /// </summary>
     public static bool MinimizeBlocked { get; private set; }
 
-    /// <summary>是否已安装：手动路径存在，或 Steam 库中检测到 LosslessScaling.exe</summary>
-    public static bool IsInstalled(LaunchItem item) => DetectExe(item) is not null;
+    /// <summary>是否已安装：Frayxel 引擎检查内置运行时，小黄鸭引擎检查手动路径或 Steam 库</summary>
+    public static bool IsInstalled(LaunchItem item) =>
+        UsesFrayxel(item) ? IsFrayxelInstalled : DetectExe(item) is not null;
 
     /// <summary>小黄鸭进程是否正在运行</summary>
     public static bool IsRunning
@@ -360,9 +361,18 @@ public static partial class LosslessScalingService
         bool forceEnableOnly)
     {
         if (Interlocked.Exchange(ref _activating, 1) == 1)
-            return IsLsfgScaling ? ScaleResult.FrameGenOn : ScaleResult.FrameGenOff;
+        {
+            var busy = UsesFrayxel(item) ? IsFrayxelScaling : IsLsfgScaling;
+            return busy ? ScaleResult.FrameGenOn : ScaleResult.FrameGenOff;
+        }
         try
         {
+            if (UsesFrayxel(item))
+                return await ActivateFrayxelAsync(item, resolveTarget, acceptsTarget, forceEnableOnly);
+
+            if (IsFrayxelRunning)
+                return ScaleResult.BusyWithOtherEngine;
+
             if (!IsInstalled(item)) return ScaleResult.NotInstalled;
 
             // 刚切换完的一瞬间再按 A：GPU 计数还停留在旧值上，此时切换方向会算错，

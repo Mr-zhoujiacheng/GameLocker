@@ -1078,8 +1078,9 @@ public static class MonitorService
             targetPid = 0;
         }
         var duckPid = needsFrames ? LosslessScalingService.ActiveOutputPid() : 0;
-        var outputPid = opti?.HostPid ?? (duckPid > 0 ? duckPid : needsFrames ? targetPid : 0);
-        s.FrameGenerationDetected = opti?.Confirmed ?? duckPid > 0;
+        var frayxelPid = needsFrames ? LosslessScalingService.ActiveFrayxelOutputPid() : 0;
+        var outputPid = opti?.HostPid ?? (frayxelPid > 0 ? frayxelPid : duckPid > 0 ? duckPid : needsFrames ? targetPid : 0);
+        s.FrameGenerationDetected = opti?.Confirmed ?? (frayxelPid > 0 || duckPid > 0);
         var frameTargetChanged = _frameTargetPid != targetPid;
         _frameTargetPid = targetPid;
         var local = _etw;

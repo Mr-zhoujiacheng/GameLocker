@@ -443,8 +443,29 @@ public class LaunchItem
     /// <summary>手动指定的 LosslessScaling.exe 路径（仅 WidgetKind.LosslessScaling 使用；空=按 Steam 库自动检测）</summary>
     public string? LosslessPath { get; set; }
 
-    /// <summary>插帧引擎：LSFG（默认）或 OPTISCALER。</summary>
+    /// <summary>插帧引擎：LSFG（默认，小黄鸭）或 FRAYXEL（内置开源双向光流引擎）。</summary>
     public string FrameGenEngine { get; set; } = "LSFG";
+
+    /// <summary>Frayxel 合成档位：standard / balanced（默认）/ performance。</summary>
+    public string FrayxelQuality { get; set; } = "balanced";
+
+    /// <summary>Frayxel 插帧模式：fixed（默认，固定倍率）或 adaptive（自适应目标帧率）。</summary>
+    public string FrayxelMode { get; set; } = "fixed";
+
+    /// <summary>Frayxel 固定倍率（2..6，默认 2）。</summary>
+    public int FrayxelMultiplier { get; set; } = 2;
+
+    /// <summary>Frayxel 自适应目标帧率（30..240，默认 120）。</summary>
+    public int FrayxelTargetFps { get; set; } = 120;
+
+    /// <summary>Frayxel HDR 支持（scRGB 线性光，开启时若显示器启用 HDR 则自动启用 HDR 链路）。</summary>
+    public bool FrayxelHdr { get; set; }
+
+    /// <summary>Frayxel VRR / 允许撕裂（DXGI_PRESENT_ALLOW_TEARING，降低输出延迟）。</summary>
+    public bool FrayxelAllowTearing { get; set; } = true;
+
+    /// <summary>Frayxel WGC 捕获鼠标光标（建议开启，避免游戏内指针被覆盖层遮挡）。</summary>
+    public bool FrayxelCaptureCursor { get; set; } = true;
 
     public string OptiCaptureFrameGeneration { get; set; } = "xefg";
     public string OptiCaptureUpscaler { get; set; } = "ffx";
@@ -570,6 +591,13 @@ public class LaunchItem
         FileTransferRecvFolder = FileTransferRecvFolder,
         LosslessPath = LosslessPath,
         FrameGenEngine = FrameGenEngine,
+        FrayxelQuality = FrayxelQuality,
+        FrayxelMode = FrayxelMode,
+        FrayxelMultiplier = FrayxelMultiplier,
+        FrayxelTargetFps = FrayxelTargetFps,
+        FrayxelHdr = FrayxelHdr,
+        FrayxelAllowTearing = FrayxelAllowTearing,
+        FrayxelCaptureCursor = FrayxelCaptureCursor,
         OptiCaptureFrameGeneration = OptiCaptureFrameGeneration,
         OptiCaptureUpscaler = OptiCaptureUpscaler,
         OptiCaptureVSync = OptiCaptureVSync,

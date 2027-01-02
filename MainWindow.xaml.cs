@@ -2236,12 +2236,13 @@ public sealed partial class MainWindow : Window
 
             var proxy = RunExitStepAsync("停止代理", ProxyService.ShutdownAsync);
             var capture = RunExitStepAsync("停止捕获助手", LosslessScalingService.StopOptiScalerForExitAsync);
+            var frayxel = RunExitStepAsync("停止 Frayxel 插帧宿主", LosslessScalingService.StopFrayxelForExitAsync);
             await RunExitStepAsync("恢复仓库组件", GameLibrarySessions.ShutdownAsync);
             var backRestore = RunExitStepAsync("恢复掌机背键", HandheldBackTakeoverService.ShutdownAsync);
             var monitor = RunExitStepAsync("停止监控", MonitorService.ShutdownAsync);
             await RunExitStepAsync("停止供电监听", app.StopBackgroundWorkAsync);
             await RunExitStepAsync("恢复下载模式", () => Task.Run(DownloadModeService.Exit));
-            await Task.WhenAll(proxy, capture, monitor, clawRestore, backRestore,
+            await Task.WhenAll(proxy, capture, frayxel, monitor, clawRestore, backRestore,
                 RunExitStepAsync("关闭功耗助手", CpuPowerService.ShutdownAsync),
                 RunExitStepAsync("恢复游戏 CPU 核心设置", () => Task.Run(GameCpuService.Shutdown)),
                 RunExitStepAsync("恢复冻结进程", () => Task.Run(ForegroundWatcherService.ResumeFrozenOnExit)));

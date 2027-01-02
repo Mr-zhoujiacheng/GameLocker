@@ -11,7 +11,10 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../../Services/KeySendService.cs" Link="KeySendService.cs" />
+    <Compile Include="../../Services/FrayxelHostService.cs" Link="FrayxelHostService.cs" />
+    <Compile Include="../../Services/FrayxelSdkUpdateService.cs" Link="FrayxelSdkUpdateService.cs" />
     <Compile Include="../../Services/LosslessScalingService.cs" Link="LosslessScalingService.cs" />
+    <Compile Include="../../Services/LosslessScalingService.Frayxel.cs" Link="LosslessScalingService.Frayxel.cs" />
     <Compile Include="../../Services/LosslessScalingService.Settings.cs" Link="LosslessScalingService.Settings.cs" />
   </ItemGroup>
 </Project>

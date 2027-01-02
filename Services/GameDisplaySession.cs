@@ -374,10 +374,14 @@ internal static class GameDisplaySession
                     Name = "小黄鸭"
                 };
 
+                var isFrayxel = LosslessScalingService.UsesFrayxel(item);
+                var engineName = isFrayxel ? "Frayxel" : "小黄鸭";
                 if (!LosslessScalingService.IsInstalled(item))
                 {
                     lock (Gate) LosslessTriggeredGames.Add(game.Id);
-                    ShowToast($"未检测到小黄鸭，请在「参数」中指定路径（{game.DisplayName}）", warning: true);
+                    ShowToast(isFrayxel
+                        ? $"内置 Frayxel 运行时缺失，请检查软件完整性（{game.DisplayName}）"
+                        : $"未检测到小黄鸭，请在「参数」中指定路径（{game.DisplayName}）", warning: true);
                     return;
                 }
 
@@ -407,7 +411,7 @@ internal static class GameDisplaySession
                 if (result is LosslessScalingService.ScaleResult.FrameGenOn or LosslessScalingService.ScaleResult.HostRunning)
                 {
                     lock (Gate) LosslessTriggeredGames.Add(game.Id);
-                    ShowToast($"已自动开启小黄鸭插帧（{game.DisplayName}）");
+                    ShowToast($"已自动开启 {engineName} 插帧（{game.DisplayName}）");
                 }
                 else if (result == LosslessScalingService.ScaleResult.NotInstalled)
                 {

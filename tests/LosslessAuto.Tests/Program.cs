@@ -140,6 +140,99 @@ static void Check(bool ok, string description)
         "GameLibrarySessions supports bounded AutoLossless retry when foreground stays on the game");
     Check(launchSrc.Contains("internal static nint FindRunningLibraryGameWindow(GameLibraryEntry game)", StringComparison.Ordinal),
         "LaunchService exposes FindRunningLibraryGameWindow");
+
+    // 5. Frayxel built-in engine normalization, profile clamping, bundled runtime, and wiring checks
+    Check(LosslessScalingService.NormalizeFrameGenEngine("frayxel") == LosslessScalingService.EngineFrayxel,
+        "NormalizeFrameGenEngine accepts FRAYXEL case-insensitively");
+    Check(LosslessScalingService.NormalizeFrameGenEngine("LSFG") == LosslessScalingService.EngineLsfg,
+        "NormalizeFrameGenEngine preserves LSFG");
+    Check(LosslessScalingService.NormalizeFrameGenEngine("OPTISCALER") == LosslessScalingService.EngineLsfg,
+        "NormalizeFrameGenEngine migrates legacy OPTISCALER to LSFG");
+    Check(LosslessScalingService.NormalizeFrameGenEngine(null) == LosslessScalingService.EngineLsfg,
+        "NormalizeFrameGenEngine defaults null to LSFG");
+
+    var fxItem = new GameLocker.Models.LaunchItem
+    {
+        FrameGenEngine = "FRAYXEL",
+        FrayxelQuality = "STANDARD",
+        FrayxelMode = "ADAPTIVE",
+        FrayxelMultiplier = 99,
+        FrayxelTargetFps = 10,
+        FrayxelHdr = true,
+        FrayxelAllowTearing = false,
+        FrayxelCaptureCursor = true
+    };
+    Check(LosslessScalingService.UsesFrayxel(fxItem), "UsesFrayxel returns true for FRAYXEL engine");
+    var prof = LosslessScalingService.BuildFrayxelProfile(fxItem);
+    Check(prof.Quality == "standard" && prof.Mode == "adaptive" && prof.Multiplier == 6 && prof.TargetFps == 30 && prof.Hdr && !prof.AllowTearing && prof.CaptureCursor,
+        "BuildFrayxelProfile normalizes quality/mode and clamps multiplier(2..6) and targetFps(30..240)");
+
+    var bundledDir = Path.Combine(repoRoot, "Resources", "Frayxel");
+    Check(FrayxelHostService.IsRuntimePresent(bundledDir),
+        "Resources/Frayxel contains bundled FrayxelHost.exe and frayxel_gpu.dll");
+    Check(File.Exists(Path.Combine(bundledDir, "LICENSE-Frayxel.txt")),
+        "Resources/Frayxel includes MIT LICENSE notice");
+
+    var monitorSrc = File.ReadAllText(Path.Combine(repoRoot, "Services", "MonitorService.cs"));
+    var mainWinSrc = File.ReadAllText(Path.Combine(repoRoot, "MainWindow.xaml.cs"));
+    var configSrc = File.ReadAllText(Path.Combine(repoRoot, "Services", "ConfigService.cs"));
+    Check(monitorSrc.Contains("ActiveFrayxelOutputPid", StringComparison.Ordinal),
+        "MonitorService tracks FrayxelHost output PID for dual FPS reporting");
+    Check(mainWinSrc.Contains("StopFrayxelForExitAsync", StringComparison.Ordinal),
+        "MainWindow cleans up FrayxelHost on app exit");
+    Check(configSrc.Contains("NormalizeFrameGenEngine", StringComparison.Ordinal),
+        "ConfigService preserves LSFG and FRAYXEL engines during migration");
+
+    // 6. FrayxelSdkUpdateService parsing, ABI gate, and SHA-256 verification
+    using (var listDoc = System.Text.Json.JsonDocument.Parse("""
+        [
+          {"name":"Frayxel-SDK-0.8.1-D3D11-win64.zip","size":1800000,"download_url":"https://example.com/0.8.1.zip"},
+          {"name":"Frayxel-SDK-0.9.2-D3D12-win64.zip","size":1900000,"download_url":"https://example.com/d3d12.zip"},
+          {"name":"Frayxel-SDK-0.9.2-win64.zip","size":5200000,"download_url":"https://example.com/all.zip"},
+          {"name":"Frayxel-SDK-0.9.1-D3D11-win64.zip","size":1890000,"download_url":"https://example.com/0.9.1.zip"},
+          {"name":"Frayxel-SDK-0.9.2-D3D11-win64.zip","size":1950000,"download_url":"https://example.com/0.9.2.zip"}
+        ]
+        """))
+    {
+        var parsed = FrayxelSdkUpdateService.ParseLatestRelease(listDoc.RootElement);
+        Check(parsed.Version == new Version(0, 9, 2) && parsed.FileName == "Frayxel-SDK-0.9.2-D3D11-win64.zip",
+            "ParseLatestRelease picks highest D3D11-win64 SDK zip and ignores D3D12/all-in-one packages");
+    }
+
+    var tmpStage = Path.Combine(Path.GetTempPath(), "frayxel-upd-test-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        var dllDir = Path.Combine(tmpStage, "bin", "x64");
+        Directory.CreateDirectory(dllDir);
+        var fakeDll = Path.Combine(dllDir, "frayxel_gpu.dll");
+        File.WriteAllBytes(fakeDll, [1, 2, 3, 4, 5, 6, 7, 8]);
+        var goodHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData([1, 2, 3, 4, 5, 6, 7, 8])).ToLowerInvariant();
+
+        // Reject incompatible ABI V3
+        File.WriteAllText(Path.Combine(tmpStage, "manifest.json"),
+            "{\"version\":\"1.0.0\",\"abi\":196608,\"sha256\":{\"bin/x64/frayxel_gpu.dll\":\"" + goodHash + "\"}}");
+        var abiRejected = false;
+        try { FrayxelSdkUpdateService.ValidateExtractedSdk(tmpStage); } catch (InvalidOperationException) { abiRejected = true; }
+        Check(abiRejected, "ValidateExtractedSdk rejects incompatible ABI (e.g. V3)");
+
+        // Reject bad SHA-256
+        File.WriteAllText(Path.Combine(tmpStage, "manifest.json"),
+            """{"version":"0.9.2","abi":131072,"sha256":{"bin/x64/frayxel_gpu.dll":"0000000000000000000000000000000000000000000000000000000000000000"}}""");
+        var hashRejected = false;
+        try { FrayxelSdkUpdateService.ValidateExtractedSdk(tmpStage); } catch (InvalidDataException) { hashRejected = true; }
+        Check(hashRejected, "ValidateExtractedSdk rejects mismatched SHA-256 hash");
+
+        // Accept valid ABI V2 + matching SHA-256
+        File.WriteAllText(Path.Combine(tmpStage, "manifest.json"),
+            "{\"version\":\"0.9.2\",\"abi\":131072,\"sha256\":{\"bin/x64/frayxel_gpu.dll\":\"" + goodHash + "\"}}");
+        var validated = FrayxelSdkUpdateService.ValidateExtractedSdk(tmpStage, new Version(0, 9, 2));
+        Check(validated.Version == new Version(0, 9, 2) && validated.DllPath == fakeDll,
+            "ValidateExtractedSdk accepts valid ABI V2 manifest and matching SHA-256");
+    }
+    finally
+    {
+        try { Directory.Delete(tmpStage, recursive: true); } catch { }
+    }
 }
 
 Console.WriteLine("ALL LOSSLESS AUTO TESTS PASSED.");

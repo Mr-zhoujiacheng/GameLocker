@@ -28,9 +28,12 @@ public sealed partial class GamepadHintBar : UserControl
     private bool _flatHomeKeycaps;
     private TileTheme? _panelTheme;
     private TileTheme? _typographyTheme;
+    private BigScreenTheme? _bigScreenTheme;
     private FontFamily? _renderedHintFont;
     private bool _cyberPopupStyle;
-    private FontFamily HintFont => GameThemeVisuals.HintFont(_typographyTheme ?? SettingsService.Current.TileTheme);
+    private FontFamily HintFont => _bigScreenTheme is not null
+        ? new FontFamily("Segoe UI Variable Text")
+        : GameThemeVisuals.HintFont(_typographyTheme ?? SettingsService.Current.TileTheme);
     private double? PanelKeycapRadius => _panelTheme switch
     {
         TileTheme.PixelArcade or TileTheme.RetroCrt => 0,
@@ -218,6 +221,7 @@ public sealed partial class GamepadHintBar : UserControl
 
     internal void ApplyPanelStyle(TileTheme theme, bool popup = false)
     {
+        if (_bigScreenTheme is not null) return;
         var cyberPopup = popup && theme == TileTheme.Cyberpunk;
         if (_panelTheme == theme && _cyberPopupStyle == cyberPopup)
         {
@@ -227,6 +231,14 @@ public sealed partial class GamepadHintBar : UserControl
         _panelTheme = theme;
         _typographyTheme = theme;
         _cyberPopupStyle = cyberPopup;
+        SetHints(_currentHints);
+    }
+
+    internal void ApplyBigScreenTheme(BigScreenTheme theme)
+    {
+        _bigScreenTheme = theme;
+        _panelTheme = null;
+        _cyberPopupStyle = false;
         SetHints(_currentHints);
     }
 
@@ -384,6 +396,9 @@ public sealed partial class GamepadHintBar : UserControl
     /// <summary>弹窗内的胶囊徽章：放大的按键图标 + 下方说明，整个区域（含内边距）都是点按热区</summary>
     private FrameworkElement BuildCapsuleChip(string key, string label)
     {
+        if (_bigScreenTheme is { } bsTheme)
+            return BuildBigScreenCapsuleChip(bsTheme, key, label);
+
         var stack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         stack.Children.Add(BuildBadge(key, 1.7, false, KeycapStyle,
             UseLauncherTheme || UsesPanelKeycaps ? LauncherPageTheme.Keycap : null,
@@ -405,6 +420,176 @@ public sealed partial class GamepadHintBar : UserControl
         };
         chip.Tapped += (_, _) => HintTapped?.Invoke(key);
         return chip;
+    }
+
+    /// <summary>全屏大屏主题弹窗专属底部操作胶囊（与 PS5 / Xbox / Switch 2 昼夜底栏按键风格完全一致）</summary>
+    private FrameworkElement BuildBigScreenCapsuleChip(BigScreenTheme theme, string key, string label)
+    {
+        var isSwitch = theme == BigScreenTheme.Switch;
+        var isSwitchLight = isSwitch && SwitchThemeClock.IsDaytimeNow();
+        var isXbox = theme == BigScreenTheme.Xbox;
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 7,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+
+        row.Children.Add(BuildBigScreenKeyBadge(theme, key, isSwitchLight));
+        if (label.Length > 0)
+        {
+            row.Children.Add(new TextBlock
+            {
+                Text = label,
+                FontSize = 12.5,
+                FontWeight = key is "A" or "X" ? FontWeights.SemiBold : FontWeights.Medium,
+                FontFamily = HintFont,
+                Foreground = new SolidColorBrush(isSwitchLight
+                    ? Color.FromArgb(0xFF, 0x1E, 0x22, 0x2A)
+                    : Color.FromArgb(0xEE, 0xF2, 0xF7, 0xFF)),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+        }
+
+        var chip = new Border
+        {
+            CornerRadius = new CornerRadius(isXbox ? 7 : 15),
+            Background = new SolidColorBrush(isSwitchLight
+                ? Color.FromArgb(0xFF, 0xE6, 0xEB, 0xF2)
+                : isSwitch
+                    ? Color.FromArgb(0xFF, 0x2E, 0x32, 0x3E)
+                    : isXbox
+                        ? Color.FromArgb(0xFF, 0x23, 0x29, 0x30)
+                        : Color.FromArgb(0x52, 0x1D, 0x2B, 0x48)),
+            BorderBrush = new SolidColorBrush(isSwitchLight
+                ? Color.FromArgb(0x18, 0x00, 0x00, 0x00)
+                : isSwitch
+                    ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)
+                    : isXbox
+                        ? Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF)
+                        : Color.FromArgb(0x2E, 0x80, 0xD0, 0xFF)),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(11, 5.5, 13, 5.5),
+            Margin = new Thickness(0, 2, 0, 4),
+            Child = row
+        };
+        chip.Tapped += (_, _) => HintTapped?.Invoke(key);
+        return chip;
+    }
+
+    private FrameworkElement BuildBigScreenKeyBadge(BigScreenTheme theme, string key, bool isSwitchLight)
+    {
+        var upper = key.Trim().ToUpperInvariant();
+        var isSwitch = theme == BigScreenTheme.Switch;
+        var isXbox = theme == BigScreenTheme.Xbox;
+        const double d = 22.0;
+
+        Border badge;
+        Color glyphColor;
+
+        if (isSwitch)
+        {
+            badge = new Border
+            {
+                Width = d, Height = d, CornerRadius = new CornerRadius(d / 2),
+                Background = new SolidColorBrush(isSwitchLight
+                    ? Color.FromArgb(0xFF, 0x1D, 0x20, 0x26)
+                    : Color.FromArgb(0xFA, 0xF6, 0xF8, 0xFA)),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            glyphColor = isSwitchLight ? White : Color.FromArgb(0xFF, 0x22, 0x25, 0x2D);
+        }
+        else if (isXbox)
+        {
+            var (top, bot, fg) = upper switch
+            {
+                "A" => (Color.FromArgb(0xFF, 0x36, 0xD8, 0x62), Color.FromArgb(0xFF, 0x0E, 0x7E, 0x28), White),
+                "B" => (Color.FromArgb(0xFF, 0xF5, 0x54, 0x54), Color.FromArgb(0xFF, 0xB8, 0x1E, 0x1E), White),
+                "X" => (Color.FromArgb(0xFF, 0x42, 0xA2, 0xF8), Color.FromArgb(0xFF, 0x16, 0x5C, 0xB8), White),
+                "Y" => (Color.FromArgb(0xFF, 0xFF, 0xD6, 0x42), Color.FromArgb(0xFF, 0xC8, 0x90, 0x08), Color.FromArgb(0xFF, 0x12, 0x14, 0x18)),
+                _ => (Color.FromArgb(0xFF, 0x3A, 0x42, 0x4A), Color.FromArgb(0xFF, 0x24, 0x2A, 0x30), White)
+            };
+            badge = new Border
+            {
+                Width = d, Height = d, CornerRadius = new CornerRadius(d / 2),
+                Background = new RadialGradientBrush
+                {
+                    Center = new Windows.Foundation.Point(0.36, 0.28),
+                    GradientOrigin = new Windows.Foundation.Point(0.36, 0.28),
+                    RadiusX = 0.78, RadiusY = 0.78,
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0, Color = top },
+                        new GradientStop { Offset = 1, Color = bot }
+                    }
+                },
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(0.8),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            glyphColor = fg;
+        }
+        else
+        {
+            // PlayStation 5：A 实心纯白，B/X/Y 精致描边圆环，其余柔透白环
+            if (upper == "A")
+            {
+                badge = new Border
+                {
+                    Width = d, Height = d, CornerRadius = new CornerRadius(d / 2),
+                    Background = new SolidColorBrush(Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF)),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                glyphColor = Color.FromArgb(0xFF, 0x0A, 0x10, 0x1C);
+            }
+            else
+            {
+                var (borderCol, fgCol) = upper switch
+                {
+                    "B" => (Color.FromArgb(0x88, 0xFF, 0x75, 0x75), Color.FromArgb(0xFF, 0xFF, 0x86, 0x86)),
+                    "X" => (Color.FromArgb(0x88, 0x5C, 0xC0, 0xFF), Color.FromArgb(0xFF, 0x78, 0xCE, 0xFF)),
+                    "Y" => (Color.FromArgb(0x88, 0xFF, 0xD2, 0x5E), Color.FromArgb(0xFF, 0xFF, 0xDC, 0x78)),
+                    _ => (Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF), Color.FromArgb(0xF0, 0xFF, 0xFF, 0xFF))
+                };
+                badge = new Border
+                {
+                    Width = d, Height = d, CornerRadius = new CornerRadius(d / 2),
+                    Background = new SolidColorBrush(Color.FromArgb(0x36, 0x10, 0x18, 0x2A)),
+                    BorderBrush = new SolidColorBrush(borderCol),
+                    BorderThickness = new Thickness(1.3),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                glyphColor = fgCol;
+            }
+        }
+
+        if (upper == "DPAD")
+        {
+            var cross = new Grid();
+            cross.Children.Add(new Rectangle { Width = 10, Height = 2.1, RadiusX = 1, RadiusY = 1, Fill = new SolidColorBrush(glyphColor), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+            cross.Children.Add(new Rectangle { Width = 2.1, Height = 10, RadiusX = 1, RadiusY = 1, Fill = new SolidColorBrush(glyphColor), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+            badge.Child = cross;
+        }
+        else if (upper is "UD" or "LR")
+        {
+            badge.Child = BuildDoubleArrow(vertical: upper == "UD", size: 12.5, strokeColor: glyphColor);
+        }
+        else
+        {
+            badge.Child = new TextBlock
+            {
+                Text = upper,
+                FontSize = upper.Length > 1 ? 8.5 : 11.5,
+                FontWeight = FontWeights.Bold,
+                FontFamily = HintFont,
+                Foreground = new SolidColorBrush(glyphColor),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, -0.5, 0, 0)
+            };
+        }
+        return badge;
     }
 
     private TextBlock BuildTouchLabel(string label, double fontSize)
@@ -631,7 +816,7 @@ public sealed partial class GamepadHintBar : UserControl
     private static FrameworkElement ArrowCircle(bool vertical, double scale, bool highlight) =>
         Fill(BadgeCircle(scale, highlight), BuildDoubleArrow(vertical, 18 * scale * 0.62));
 
-    private static FrameworkElement BuildDoubleArrow(bool vertical, double size)
+    private static FrameworkElement BuildDoubleArrow(bool vertical, double size, Color? strokeColor = null)
     {
         var geometry = new PathGeometry();
         if (vertical)
@@ -651,7 +836,7 @@ public sealed partial class GamepadHintBar : UserControl
         var path = new Microsoft.UI.Xaml.Shapes.Path
         {
             Data = geometry,
-            Stroke = new SolidColorBrush(White),
+            Stroke = new SolidColorBrush(strokeColor ?? White),
             StrokeThickness = 1.9,
             StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round,

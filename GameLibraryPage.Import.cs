@@ -33,10 +33,9 @@ public sealed partial class GameLibraryPage
         using var lifetime = new CancellationTokenSource();
         var token = lifetime.Token;
         var loading = false;
-        var theme = SettingsService.Current.TileTheme;
-        var cardRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 10));
-        var btnRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8));
-        var pillRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 6));
+        var cardRadius = new CornerRadius(DlgRadius(10));
+        var btnRadius = new CornerRadius(DlgRadius(8));
+        var pillRadius = new CornerRadius(DlgRadius(6));
 
         var choices = new List<(GameLibraryEntry Game, CheckBox Check)>();
         var candidates = new StackPanel { Spacing = 6 };
@@ -45,7 +44,7 @@ public sealed partial class GameLibraryPage
             Text = "0 款",
             FontSize = 10.5,
             FontWeight = FontWeights.SemiBold,
-            Foreground = LauncherPageTheme.Accent
+            Foreground = DlgAccent
         };
         var candidatesHeader = new Grid { ColumnSpacing = 8 };
         candidatesHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -57,16 +56,16 @@ public sealed partial class GameLibraryPage
             VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                new Border { Width = 3, Height = 13, CornerRadius = new CornerRadius(1.5), Background = LauncherPageTheme.Accent, VerticalAlignment = VerticalAlignment.Center },
-                new TextBlock { Text = "待添加游戏", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = LauncherPageTheme.Ink, VerticalAlignment = VerticalAlignment.Center }
+                new Border { Width = 3, Height = 13, CornerRadius = new CornerRadius(1.5), Background = DlgAccent, VerticalAlignment = VerticalAlignment.Center },
+                new TextBlock { Text = "待添加游戏", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = DlgInk, VerticalAlignment = VerticalAlignment.Center }
             }
         });
         var candidateCountPill = new Border
         {
             CornerRadius = pillRadius,
             Padding = new Thickness(7, 2, 7, 2),
-            Background = LauncherPageTheme.AccentTint,
-            BorderBrush = LauncherPageTheme.AccentBorder,
+            Background = DlgAccentTint,
+            BorderBrush = DlgAccentBorder,
             BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center,
             Child = candidateCountText
@@ -83,7 +82,7 @@ public sealed partial class GameLibraryPage
         var status = new TextBlock
         {
             FontSize = 11.5,
-            Foreground = LauncherPageTheme.Ink,
+            Foreground = DlgInk,
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -93,8 +92,8 @@ public sealed partial class GameLibraryPage
             Visibility = Visibility.Collapsed,
             CornerRadius = btnRadius,
             Padding = new Thickness(10, 7, 10, 7),
-            Background = LauncherPageTheme.AccentTint,
-            BorderBrush = LauncherPageTheme.AccentBorder,
+            Background = DlgAccentTint,
+            BorderBrush = DlgAccentBorder,
             BorderThickness = new Thickness(1),
             Child = new Grid
             {
@@ -106,7 +105,7 @@ public sealed partial class GameLibraryPage
                 },
                 Children =
                 {
-                    new FontIcon { Glyph = "\uE946", FontSize = 12.5, Foreground = LauncherPageTheme.Accent, VerticalAlignment = VerticalAlignment.Center },
+                    new FontIcon { Glyph = "\uE946", FontSize = 12.5, Foreground = DlgAccent, VerticalAlignment = VerticalAlignment.Center },
                 }
             }
         };
@@ -127,15 +126,15 @@ public sealed partial class GameLibraryPage
                 Spacing = 6,
                 Children =
                 {
-                    new FontIcon { Glyph = "\uE8DA", FontSize = 12.5, Foreground = LauncherPageTheme.Accent, VerticalAlignment = VerticalAlignment.Center },
-                    new TextBlock { Text = "浏览文件", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = LauncherPageTheme.Ink, VerticalAlignment = VerticalAlignment.Center }
+                    new FontIcon { Glyph = "\uE8DA", FontSize = 12.5, Foreground = DlgAccent, VerticalAlignment = VerticalAlignment.Center },
+                    new TextBlock { Text = "浏览文件", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = DlgInk, VerticalAlignment = VerticalAlignment.Center }
                 }
             },
             Padding = new Thickness(12, 7, 12, 7),
             VerticalAlignment = VerticalAlignment.Center,
-            Background = LauncherPageTheme.Card,
-            Foreground = LauncherPageTheme.Ink,
-            BorderBrush = LauncherPageTheme.AccentBorder,
+            Background = DlgCard,
+            Foreground = DlgInk,
+            BorderBrush = DlgAccentBorder,
             BorderThickness = new Thickness(1),
             CornerRadius = btnRadius
         };
@@ -146,12 +145,12 @@ public sealed partial class GameLibraryPage
         {
             formatPills.Children.Add(new Border
             {
-                CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 5)),
+                CornerRadius = new CornerRadius(DlgRadius(5)),
                 Padding = new Thickness(6, 1.5, 6, 1.5),
-                Background = LauncherPageTheme.Card,
-                BorderBrush = LauncherPageTheme.Border,
+                Background = DlgCard,
+                BorderBrush = DlgBorder,
                 BorderThickness = new Thickness(1),
-                Child = new TextBlock { Text = ext, FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = LauncherPageTheme.MutedInk }
+                Child = new TextBlock { Text = ext, FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = DlgMutedInk }
             });
         }
 
@@ -164,11 +163,11 @@ public sealed partial class GameLibraryPage
             Width = 38,
             Height = 38,
             CornerRadius = btnRadius,
-            Background = LauncherPageTheme.Card,
-            BorderBrush = LauncherPageTheme.AccentBorder,
+            Background = DlgCard,
+            BorderBrush = DlgAccentBorder,
             BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new FontIcon { Glyph = "\uE898", FontSize = 16, Foreground = LauncherPageTheme.Accent, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+            Child = new FontIcon { Glyph = "\uE898", FontSize = 16, Foreground = DlgAccent, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
         });
         var dropInfo = new StackPanel
         {
@@ -176,7 +175,7 @@ public sealed partial class GameLibraryPage
             VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                new TextBlock { Text = "拖入游戏程序或快捷方式", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = LauncherPageTheme.Ink, TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = "拖入游戏程序或快捷方式", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = DlgInk, TextWrapping = TextWrapping.Wrap },
                 formatPills
             }
         };
@@ -190,8 +189,8 @@ public sealed partial class GameLibraryPage
             AllowDrop = true,
             CornerRadius = cardRadius,
             Padding = new Thickness(12, 11, 12, 11),
-            Background = LauncherPageTheme.AccentTint,
-            BorderBrush = LauncherPageTheme.AccentBorder,
+            Background = DlgAccentTint,
+            BorderBrush = DlgAccentBorder,
             BorderThickness = new Thickness(1),
             Child = dropGrid
         };
@@ -241,7 +240,7 @@ public sealed partial class GameLibraryPage
                     Text = game.DisplayName,
                     FontSize = 12.5,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = LauncherPageTheme.Ink,
+                    Foreground = DlgInk,
                     TextTrimming = TextTrimming.CharacterEllipsis
                 });
                 if (!string.IsNullOrWhiteSpace(game.Target))
@@ -250,7 +249,7 @@ public sealed partial class GameLibraryPage
                     {
                         Text = game.Platform is not null ? game.Platform : Path.GetFileName(game.Target),
                         FontSize = 10.5,
-                        Foreground = LauncherPageTheme.MutedInk,
+                        Foreground = DlgMutedInk,
                         TextTrimming = TextTrimming.CharacterEllipsis
                     });
                 }
@@ -258,10 +257,10 @@ public sealed partial class GameLibraryPage
 
                 var tag = new Border
                 {
-                    CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 5)),
+                    CornerRadius = new CornerRadius(DlgRadius(5)),
                     Padding = new Thickness(6, 1.5, 6, 1.5),
-                    Background = game.Platform is not null ? LauncherPageTheme.AccentTint : LauncherPageTheme.Card,
-                    BorderBrush = game.Platform is not null ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border,
+                    Background = game.Platform is not null ? DlgAccentTint : DlgCard,
+                    BorderBrush = game.Platform is not null ? DlgAccentBorder : DlgBorder,
                     BorderThickness = new Thickness(1),
                     VerticalAlignment = VerticalAlignment.Center,
                     Child = new TextBlock
@@ -269,7 +268,7 @@ public sealed partial class GameLibraryPage
                         Text = game.Platform is null ? "本地" : ShortPlatformLabel(game.Platform),
                         FontSize = 10,
                         FontWeight = FontWeights.SemiBold,
-                        Foreground = game.Platform is not null ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk
+                        Foreground = game.Platform is not null ? DlgAccent : DlgMutedInk
                     }
                 };
                 Grid.SetColumn(tag, 1);
@@ -292,8 +291,8 @@ public sealed partial class GameLibraryPage
                 {
                     CornerRadius = btnRadius,
                     Padding = new Thickness(10, 6, 10, 6),
-                    Background = LauncherPageTheme.Surface,
-                    BorderBrush = LauncherPageTheme.Border,
+                    Background = DlgSurface,
+                    BorderBrush = DlgBorder,
                     BorderThickness = new Thickness(1),
                     Child = check
                 });
@@ -408,14 +407,14 @@ public sealed partial class GameLibraryPage
         finally { lifetime.Cancel(); }
     }
 
-    private static Button CreatePlatformTile(string platform, (string Label, string Icon, uint Background) design)
+    private Button CreatePlatformTile(string platform, (string Label, string Icon, uint Background) design)
     {
-        var theme = SettingsService.Current.TileTheme;
         var color = Windows.UI.Color.FromArgb(255, (byte)(design.Background >> 16), (byte)(design.Background >> 8), (byte)design.Background);
+        var tileRadius = new CornerRadius(DlgRadius(8));
         var icon = new Border
         {
             Width = 34, Height = 34,
-            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8)),
+            CornerRadius = tileRadius,
             Background = new SolidColorBrush(color),
             BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(46, 255, 255, 255)),
             BorderThickness = new Thickness(1),
@@ -429,11 +428,11 @@ public sealed partial class GameLibraryPage
         {
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center,
             Padding = new Thickness(4, 7, 4, 6), MinHeight = 64,
-            Background = LauncherPageTheme.Card,
-            Foreground = LauncherPageTheme.Ink,
-            BorderBrush = LauncherPageTheme.Border,
+            Background = DlgCard,
+            Foreground = DlgInk,
+            BorderBrush = DlgBorder,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8)),
+            CornerRadius = tileRadius,
             Content = new StackPanel
             {
                 Spacing = 4,
@@ -445,7 +444,7 @@ public sealed partial class GameLibraryPage
                     {
                         Text = design.Label, FontSize = 11, FontWeight = FontWeights.Medium,
                         TextAlignment = TextAlignment.Center,
-                        Foreground = LauncherPageTheme.Ink,
+                        Foreground = DlgInk,
                         TextTrimming = TextTrimming.CharacterEllipsis
                     }
                 }
@@ -537,8 +536,8 @@ public sealed partial class GameLibraryPage
             var entries = await GameLibraryScraper.SearchAsync(query.Text.Trim(), timeout.Token);
             if (entries.Count == 0) { SetStatus("未找到匹配的游戏。可以换一个游戏名，或从本地选择封面。"); return; }
 
-            var thumbRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 6));
-            var pillRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 5));
+            var thumbRadius = new CornerRadius(DlgRadius(6));
+            var pillRadius = new CornerRadius(DlgRadius(5));
             var list = new ListView
             {
                 SelectionMode = ListViewSelectionMode.Single,
@@ -551,12 +550,12 @@ public sealed partial class GameLibraryPage
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-                var thumbBox = new Grid { Width = 88, Height = 42, Background = LauncherPageTheme.Card };
+                var thumbBox = new Grid { Width = 88, Height = 42, Background = DlgCard };
                 thumbBox.Children.Add(new FontIcon
                 {
                     Glyph = "\uE7FC",
                     FontSize = 15,
-                    Foreground = LauncherPageTheme.MutedInk,
+                    Foreground = DlgMutedInk,
                     Opacity = 0.65,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
@@ -566,7 +565,7 @@ public sealed partial class GameLibraryPage
                 row.Children.Add(new Border
                 {
                     CornerRadius = thumbRadius,
-                    BorderBrush = LauncherPageTheme.Border,
+                    BorderBrush = DlgBorder,
                     BorderThickness = new Thickness(1),
                     VerticalAlignment = VerticalAlignment.Center,
                     Child = thumbBox
@@ -577,15 +576,15 @@ public sealed partial class GameLibraryPage
                 {
                     CornerRadius = pillRadius,
                     Padding = new Thickness(6, 1.5, 6, 1.5),
-                    Background = entry.Source == "Steam" ? LauncherPageTheme.AccentTint : LauncherPageTheme.Card,
-                    BorderBrush = entry.Source == "Steam" ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border,
+                    Background = entry.Source == "Steam" ? DlgAccentTint : DlgCard,
+                    BorderBrush = entry.Source == "Steam" ? DlgAccentBorder : DlgBorder,
                     BorderThickness = new Thickness(1),
                     Child = new TextBlock
                     {
                         Text = entry.Source,
                         FontSize = 10,
                         FontWeight = FontWeights.SemiBold,
-                        Foreground = entry.Source == "Steam" ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk
+                        Foreground = entry.Source == "Steam" ? DlgAccent : DlgMutedInk
                     }
                 });
                 if (!string.IsNullOrWhiteSpace(entry.Year))
@@ -594,10 +593,10 @@ public sealed partial class GameLibraryPage
                     {
                         CornerRadius = pillRadius,
                         Padding = new Thickness(6, 1.5, 6, 1.5),
-                        Background = LauncherPageTheme.Card,
-                        BorderBrush = LauncherPageTheme.Border,
+                        Background = DlgCard,
+                        BorderBrush = DlgBorder,
                         BorderThickness = new Thickness(1),
-                        Child = new TextBlock { Text = entry.Year, FontSize = 10, Foreground = LauncherPageTheme.MutedInk }
+                        Child = new TextBlock { Text = entry.Year, FontSize = 10, Foreground = DlgMutedInk }
                     });
                 }
 
@@ -607,7 +606,7 @@ public sealed partial class GameLibraryPage
                     Text = entry.Name,
                     FontSize = 13,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = LauncherPageTheme.Ink,
+                    Foreground = DlgInk,
                     TextWrapping = TextWrapping.Wrap,
                     MaxLines = 2,
                     TextTrimming = TextTrimming.CharacterEllipsis
@@ -622,9 +621,9 @@ public sealed partial class GameLibraryPage
             var pickerHost = new Border
             {
                 MinWidth = DialogContentWidth,
-                CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 10)),
-                Background = LauncherPageTheme.Surface,
-                BorderBrush = LauncherPageTheme.Border,
+                CornerRadius = new CornerRadius(DlgRadius(10)),
+                Background = DlgSurface,
+                BorderBrush = DlgBorder,
                 BorderThickness = new Thickness(1),
                 Child = list
             };
@@ -669,17 +668,17 @@ public sealed partial class GameLibraryPage
     {
         string? pickedPath = null;
         const string hint = "请选择 1:1 正方形图片，圆角会自动添加。恢复默认会优先使用商店方形封面，其次使用游戏图标。";
-        var message = new TextBlock { Text = hint, TextWrapping = TextWrapping.Wrap, Foreground = LauncherPageTheme.Ink };
+        var message = new TextBlock { Text = hint, TextWrapping = TextWrapping.Wrap, Foreground = DlgInk };
         var preview = new Grid
         {
-            Width = 164, Height = 164, CornerRadius = new CornerRadius(24),
-            Background = LauncherPageTheme.Surface, HorizontalAlignment = HorizontalAlignment.Center
+            Width = 164, Height = 164, CornerRadius = new CornerRadius(DlgRadius(16)),
+            Background = DlgSurface, HorizontalAlignment = HorizontalAlignment.Center
         };
         void ShowPreview(string? path)
         {
             preview.Children.Clear();
             SquareGameCover.AddTo(preview, path);
-            preview.Children.Insert(0, new FontIcon { Glyph = "\uE7FC", FontSize = 36, Foreground = LauncherPageTheme.Ink });
+            preview.Children.Insert(0, new FontIcon { Glyph = "\uE7FC", FontSize = 36, Foreground = DlgMutedInk });
         }
         ShowPreview(game.SquareCoverPath);
         var buttons = new Grid { ColumnSpacing = 10 };

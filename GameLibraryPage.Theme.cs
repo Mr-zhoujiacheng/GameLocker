@@ -26,6 +26,25 @@ public sealed partial class GameLibraryPage
     private bool _dialogHasPrimaryAction;
     private bool _dialogIsPureConfirm;
 
+    /// <summary>当页面作为全屏模式纯弹窗宿主（LibraryDialogHost）使用时，返回当前全屏主机主题色板；常规卡包模式返回 null。</summary>
+    private BigScreenDialogPalette? ActiveBigScreenDialogPalette =>
+        IsDialogHostOnly ? BigScreenDialogTheme.Current : null;
+
+    private Brush DlgInk => ActiveBigScreenDialogPalette?.Ink ?? LauncherPageTheme.Ink;
+    private Brush DlgMutedInk => ActiveBigScreenDialogPalette?.MutedInk ?? LauncherPageTheme.MutedInk;
+    private Brush DlgAccent => ActiveBigScreenDialogPalette?.Accent ?? LauncherPageTheme.Accent;
+    private Brush DlgAccentTint => ActiveBigScreenDialogPalette?.AccentTint ?? LauncherPageTheme.AccentTint;
+    private Brush DlgAccentBorder => ActiveBigScreenDialogPalette?.AccentBorder ?? LauncherPageTheme.AccentBorder;
+    private Brush DlgSurface => ActiveBigScreenDialogPalette?.Surface ?? LauncherPageTheme.Surface;
+    private Brush DlgCard => (Brush?)ActiveBigScreenDialogPalette?.Card ?? LauncherPageTheme.Card;
+    private Brush DlgBorder => ActiveBigScreenDialogPalette?.Border ?? LauncherPageTheme.Border;
+    private Brush DlgSuccess => ActiveBigScreenDialogPalette?.Success ?? LauncherPageTheme.Success;
+    private Brush DlgWarning => ActiveBigScreenDialogPalette?.Warning ?? LauncherPageTheme.Warning;
+    private Brush DlgDanger => ActiveBigScreenDialogPalette?.Danger ?? LauncherPageTheme.Danger;
+    private double DlgRadius(double baseRadius) =>
+        ActiveBigScreenDialogPalette?.ScaleRadius(baseRadius)
+        ?? GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, baseRadius);
+
     /// <summary>
     /// 将软件当前主题完整应用到游戏卡包：顶栏与搜索条、正方形游戏卡片、主页与详情底部提示条、
     /// 扇形导航卡片、视频底部羽化以及详情内容区。整窗外框由 <see cref="GameThemeVisuals"/> 统一挂载。
@@ -461,67 +480,123 @@ public sealed partial class GameLibraryPage
     private void ApplyThemeToDialog(ContentDialog dialog)
     {
         (_dialogHasPrimaryAction, _dialogIsPureConfirm, _dialogPrimaryEnabledCallbackToken) =
-            ApplyDialogVisuals(dialog, key => HandleDialogHintTapped(dialog, key));
+            ApplyDialogVisuals(dialog, key => HandleDialogHintTapped(dialog, key), ActiveBigScreenDialogPalette);
         dialog.PreviewKeyDown += OnDialogPreviewKeyDown;
         dialog.Opened += OnThemedDialogOpened;
     }
 
     // 卡包和设置页复用同一套主题与底部键帽，输入状态由各自的页面维护。
     private static (bool HasPrimary, bool PureConfirm, long CallbackToken) ApplyDialogVisuals(
-        ContentDialog dialog, Action<string> onHintTapped)
+        ContentDialog dialog, Action<string> onHintTapped, BigScreenDialogPalette? bigScreen = null)
     {
         var settings = SettingsService.Current;
         var theme = settings.TileTheme;
-        var light = LauncherAppearance.UsesLightPages(theme);
-        LauncherPageTheme.ApplyContentDialogChrome(dialog, settings);
+        var light = bigScreen?.IsLight ?? LauncherAppearance.UsesLightPages(theme);
+
+        if (bigScreen is not null)
+        {
+            var radius = new CornerRadius(bigScreen.DialogCornerRadius);
+            var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            dialog.RequestedTheme = bigScreen.ElementTheme;
+            dialog.Background = bigScreen.DialogBackground;
+            dialog.Foreground = bigScreen.Ink;
+            dialog.BorderBrush = bigScreen.DialogBorder;
+            dialog.BorderThickness = new Thickness(1);
+            dialog.CornerRadius = radius;
+            dialog.Resources["ContentDialogBackground"] = bigScreen.DialogBackground;
+            dialog.Resources["ContentDialogTopOverlay"] = clear;
+            dialog.Resources["ContentDialogBorderBrush"] = bigScreen.DialogBorder;
+            dialog.Resources["ContentDialogSeparatorBorderBrush"] = clear;
+            dialog.Resources["ContentDialogSeparatorThickness"] = new Thickness(0);
+            dialog.Resources["ContentDialogForeground"] = bigScreen.Ink;
+            dialog.Resources["OverlayCornerRadius"] = radius;
+            dialog.Resources["ControlCornerRadius"] = new CornerRadius(bigScreen.ControlCornerRadius);
+            dialog.Resources["ContentDialogSmokeFill"] = bigScreen.SmokeFill;
+        }
+        else
+        {
+            LauncherPageTheme.ApplyContentDialogChrome(dialog, settings);
+        }
+
         dialog.Resources["ContentDialogPadding"] = new Thickness(20, 18, 20, 0);
 
         var viewportWidth = dialog.XamlRoot?.Size.Width > 0 ? dialog.XamlRoot.Size.Width : 480.0;
-        var minDialogWidth = Math.Clamp(viewportWidth - 40, 300, 380);
-        var maxDialogWidth = Math.Clamp(viewportWidth - 28, 320, 500);
+        var minDialogWidth = bigScreen is not null
+            ? Math.Clamp(viewportWidth - 80, 360, 480)
+            : Math.Clamp(viewportWidth - 40, 300, 380);
+        var maxDialogWidth = bigScreen is not null
+            ? Math.Clamp(viewportWidth - 64, 420, 600)
+            : Math.Clamp(viewportWidth - 28, 320, 500);
         dialog.Resources["ContentDialogMinWidth"] = minDialogWidth;
         dialog.Resources["ContentDialogMaxWidth"] = maxDialogWidth;
 
         // 统一弹窗内输入框、复选框、列表项的主题态资源，避免 WinUI 默认原生灰白/刺眼底色割裂
-        var palette = LauncherAppearance.HomeHints(settings);
-        var inputBg = LauncherPageTheme.Surface;
-        var inputFocusBg = light
-            ? new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF))
-            : new SolidColorBrush(LauncherAppearance.CompositeLayer(Color.FromArgb(0xE8, palette.Bottom.R, palette.Bottom.G, palette.Bottom.B), Color.FromArgb(0xFF, 0x10, 0x14, 0x1E)));
-        var inputHoverBg = light
-            ? new SolidColorBrush(Color.FromArgb(0xF2, 0xFF, 0xFF, 0xFF))
-            : new SolidColorBrush(LauncherAppearance.CompositeLayer(Color.FromArgb(0xD6, palette.Top.R, palette.Top.G, palette.Top.B), Color.FromArgb(0xFF, 0x14, 0x1A, 0x26)));
+        Brush inputBg, inputHoverBg, inputFocusBg, borderBrush, accentBorderBrush, accentBrush, accentTintBrush, inkBrush, mutedInkBrush, onAccentBrush, surfaceBrush;
+        if (bigScreen is not null)
+        {
+            inputBg = bigScreen.InputBg;
+            inputHoverBg = bigScreen.InputHoverBg;
+            inputFocusBg = bigScreen.InputFocusBg;
+            borderBrush = bigScreen.Border;
+            accentBorderBrush = bigScreen.AccentBorder;
+            accentBrush = bigScreen.Accent;
+            accentTintBrush = bigScreen.AccentTint;
+            inkBrush = bigScreen.Ink;
+            mutedInkBrush = bigScreen.MutedInk;
+            onAccentBrush = bigScreen.OnAccent;
+            surfaceBrush = bigScreen.Surface;
+        }
+        else
+        {
+            var palette = LauncherAppearance.HomeHints(settings);
+            inputBg = LauncherPageTheme.Surface;
+            inputFocusBg = light
+                ? new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF))
+                : new SolidColorBrush(LauncherAppearance.CompositeLayer(Color.FromArgb(0xE8, palette.Bottom.R, palette.Bottom.G, palette.Bottom.B), Color.FromArgb(0xFF, 0x10, 0x14, 0x1E)));
+            inputHoverBg = light
+                ? new SolidColorBrush(Color.FromArgb(0xF2, 0xFF, 0xFF, 0xFF))
+                : new SolidColorBrush(LauncherAppearance.CompositeLayer(Color.FromArgb(0xD6, palette.Top.R, palette.Top.G, palette.Top.B), Color.FromArgb(0xFF, 0x14, 0x1A, 0x26)));
+            borderBrush = LauncherPageTheme.Border;
+            accentBorderBrush = LauncherPageTheme.AccentBorder;
+            accentBrush = LauncherPageTheme.Accent;
+            accentTintBrush = LauncherPageTheme.AccentTint;
+            inkBrush = LauncherPageTheme.Ink;
+            mutedInkBrush = LauncherPageTheme.MutedInk;
+            onAccentBrush = LauncherPageTheme.OnAccent;
+            surfaceBrush = LauncherPageTheme.Surface;
+        }
+
         dialog.Resources["TextControlBackground"] = inputBg;
         dialog.Resources["TextControlBackgroundPointerOver"] = inputHoverBg;
         dialog.Resources["TextControlBackgroundFocused"] = inputFocusBg;
-        dialog.Resources["TextControlBorderBrush"] = LauncherPageTheme.Border;
-        dialog.Resources["TextControlBorderBrushPointerOver"] = LauncherPageTheme.AccentBorder;
-        dialog.Resources["TextControlBorderBrushFocused"] = LauncherPageTheme.Accent;
-        dialog.Resources["TextControlForeground"] = LauncherPageTheme.Ink;
-        dialog.Resources["TextControlForegroundPointerOver"] = LauncherPageTheme.Ink;
-        dialog.Resources["TextControlForegroundFocused"] = LauncherPageTheme.Ink;
-        dialog.Resources["TextControlPlaceholderForeground"] = LauncherPageTheme.MutedInk;
-        dialog.Resources["TextControlPlaceholderForegroundPointerOver"] = LauncherPageTheme.MutedInk;
-        dialog.Resources["TextControlPlaceholderForegroundFocused"] = LauncherPageTheme.MutedInk;
-        dialog.Resources["TextControlHeaderForeground"] = LauncherPageTheme.MutedInk;
+        dialog.Resources["TextControlBorderBrush"] = borderBrush;
+        dialog.Resources["TextControlBorderBrushPointerOver"] = accentBorderBrush;
+        dialog.Resources["TextControlBorderBrushFocused"] = accentBrush;
+        dialog.Resources["TextControlForeground"] = inkBrush;
+        dialog.Resources["TextControlForegroundPointerOver"] = inkBrush;
+        dialog.Resources["TextControlForegroundFocused"] = inkBrush;
+        dialog.Resources["TextControlPlaceholderForeground"] = mutedInkBrush;
+        dialog.Resources["TextControlPlaceholderForegroundPointerOver"] = mutedInkBrush;
+        dialog.Resources["TextControlPlaceholderForegroundFocused"] = mutedInkBrush;
+        dialog.Resources["TextControlHeaderForeground"] = mutedInkBrush;
 
-        dialog.Resources["CheckBoxCheckBackgroundFillChecked"] = LauncherPageTheme.Accent;
-        dialog.Resources["CheckBoxCheckBackgroundFillCheckedPointerOver"] = LauncherPageTheme.Accent;
-        dialog.Resources["CheckBoxCheckBackgroundFillCheckedPressed"] = LauncherPageTheme.Accent;
-        dialog.Resources["CheckBoxCheckGlyphForegroundChecked"] = LauncherPageTheme.OnAccent;
-        dialog.Resources["CheckBoxCheckGlyphForegroundCheckedPointerOver"] = LauncherPageTheme.OnAccent;
-        dialog.Resources["CheckBoxCheckBackgroundStrokeChecked"] = LauncherPageTheme.Accent;
-        dialog.Resources["CheckBoxCheckBackgroundStrokeUnchecked"] = LauncherPageTheme.Border;
+        dialog.Resources["CheckBoxCheckBackgroundFillChecked"] = accentBrush;
+        dialog.Resources["CheckBoxCheckBackgroundFillCheckedPointerOver"] = accentBrush;
+        dialog.Resources["CheckBoxCheckBackgroundFillCheckedPressed"] = accentBrush;
+        dialog.Resources["CheckBoxCheckGlyphForegroundChecked"] = onAccentBrush;
+        dialog.Resources["CheckBoxCheckGlyphForegroundCheckedPointerOver"] = onAccentBrush;
+        dialog.Resources["CheckBoxCheckBackgroundStrokeChecked"] = accentBrush;
+        dialog.Resources["CheckBoxCheckBackgroundStrokeUnchecked"] = borderBrush;
 
-        dialog.Resources["ListViewItemBackgroundPointerOver"] = LauncherPageTheme.Surface;
-        dialog.Resources["ListViewItemBackgroundSelected"] = LauncherPageTheme.AccentTint;
-        dialog.Resources["ListViewItemBackgroundSelectedPointerOver"] = LauncherPageTheme.AccentTint;
-        dialog.Resources["ListViewItemBackgroundSelectedPressed"] = LauncherPageTheme.AccentTint;
-        dialog.Resources["ListViewItemSelectionIndicatorBrush"] = LauncherPageTheme.Accent;
+        dialog.Resources["ListViewItemBackgroundPointerOver"] = surfaceBrush;
+        dialog.Resources["ListViewItemBackgroundSelected"] = accentTintBrush;
+        dialog.Resources["ListViewItemBackgroundSelectedPointerOver"] = accentTintBrush;
+        dialog.Resources["ListViewItemBackgroundSelectedPressed"] = accentTintBrush;
+        dialog.Resources["ListViewItemSelectionIndicatorBrush"] = accentBrush;
 
         if (dialog.Title is string titleText && !string.IsNullOrWhiteSpace(titleText))
-            dialog.Title = CreateDialogHeader(titleText);
-        else if (dialog.Title is UIElement titleElement)
+            dialog.Title = CreateDialogHeaderStatic(titleText, bigScreen: bigScreen);
+        else if (dialog.Title is UIElement titleElement && bigScreen is null)
             GameThemeVisuals.ApplyTypography(titleElement, theme);
 
         var primaryText = dialog.PrimaryButtonText?.Trim() ?? "";
@@ -574,10 +649,12 @@ public sealed partial class GameLibraryPage
                     Hints = BuildHintSpec(),
                     TouchMode = true,
                     CapsuleChips = true,
-                    UseLauncherTheme = true,
+                    UseLauncherTheme = bigScreen is null,
                     HorizontalAlignment = HorizontalAlignment.Center,
-                    Margin = new Thickness(0, 8, 0, theme == TileTheme.PixelArcade ? 6 : 2)
+                    Margin = new Thickness(0, 8, 0, bigScreen is not null ? 6 : (theme == TileTheme.PixelArcade ? 6 : 2))
                 };
+                if (bigScreen is not null)
+                    hintBar.ApplyBigScreenTheme(bigScreen.Theme);
                 hintBar.HintTapped += onHintTapped;
 
                 if (hasPrimary && !pureConfirm)
@@ -591,8 +668,8 @@ public sealed partial class GameLibraryPage
                 footerHost.Children.Add(new Border
                 {
                     Height = 1,
-                    Background = LauncherPageTheme.Border,
-                    Opacity = 0.32,
+                    Background = borderBrush,
+                    Opacity = bigScreen is not null ? 0.5 : 0.32,
                     Margin = new Thickness(-2, 0, -2, 2)
                 });
                 footerHost.Children.Add(hintBar);
@@ -614,8 +691,11 @@ public sealed partial class GameLibraryPage
                 contentElement = wrapper;
             }
 
-            GameThemeVisuals.ApplyTypography(contentElement, theme);
-            GameThemeVisuals.ApplyPanelDetailsTo(contentElement, theme, popup: true);
+            if (bigScreen is null)
+            {
+                GameThemeVisuals.ApplyTypography(contentElement, theme);
+                GameThemeVisuals.ApplyPanelDetailsTo(contentElement, theme, popup: true);
+            }
         }
 
         return (hasPrimary, pureConfirm, callbackToken);
@@ -697,19 +777,21 @@ public sealed partial class GameLibraryPage
         return null;
     }
 
-    private static Border? ApplyDialogFrame(ContentDialog sender)
+    private static Border? ApplyDialogFrame(ContentDialog sender, BigScreenDialogPalette? bigScreen = null)
     {
         try
         {
             var settings = SettingsService.Current;
             var theme = settings.TileTheme;
-            var opaqueBg = LauncherPageTheme.CreateOpaquePopupBrush(settings);
+            var opaqueBg = bigScreen?.DialogBackground ?? LauncherPageTheme.CreateOpaquePopupBrush(settings);
 
             var bgElement = FindDialogBackgroundElement(sender);
             if (bgElement is null) return null;
 
             bgElement.Background = opaqueBg;
             bgElement.BorderThickness = new Thickness(0);
+            if (bigScreen is not null)
+                bgElement.CornerRadius = new CornerRadius(bigScreen.DialogCornerRadius);
 
             // 兜底隐藏 CommandSpace 与底边距清零，确保贴底胶囊紧贴弹窗下边缘
             if (FindNamedDescendant<FrameworkElement>(bgElement, "CommandSpace") is { } commandSpace)
@@ -735,7 +817,7 @@ public sealed partial class GameLibraryPage
 
             if (bgElement.Child is Grid dialogSpace)
             {
-                var frame = GameThemeVisuals.CreateDialogFrame(theme);
+                var frame = bigScreen?.CreateDialogFrame() ?? GameThemeVisuals.CreateDialogFrame(theme);
                 var existing = dialogSpace.Children.OfType<Grid>().FirstOrDefault(g => g.Name == DialogChromeName);
                 if (existing is not null) dialogSpace.Children.Remove(existing);
                 if (frame is not null)
@@ -764,14 +846,23 @@ public sealed partial class GameLibraryPage
         sender.Opened -= OnThemedDialogOpened;
         try
         {
-            _dialogBackgroundHost = ApplyDialogFrame(sender);
+            var bigScreen = ActiveBigScreenDialogPalette;
+            _dialogBackgroundHost = ApplyDialogFrame(sender, bigScreen);
             if (_dialogBackgroundHost is null) return;
             if (_dialogBackgroundHost.Child is Grid dialogSpace)
             {
                 _dialogGlow?.Hide();
-                _dialogGlow = SelectionGlow.Attach(dialogSpace, SelectionGlow.GlowProfile.Compact,
-                    themeBrush: LauncherPageTheme.Accent, adjustTargetBorder: false);
-                _dialogGlow?.SetPageStyle(SettingsService.Current.TileTheme);
+                if (bigScreen is not null)
+                {
+                    _dialogGlow = SelectionGlow.Attach(dialogSpace, SelectionGlow.GlowProfile.Compact,
+                        color: bigScreen.FocusColor, themeBrush: bigScreen.FocusBrush, adjustTargetBorder: false);
+                }
+                else
+                {
+                    _dialogGlow = SelectionGlow.Attach(dialogSpace, SelectionGlow.GlowProfile.Compact,
+                        themeBrush: LauncherPageTheme.Accent, adjustTargetBorder: false);
+                    _dialogGlow?.SetPageStyle(SettingsService.Current.TileTheme);
+                }
             }
 
             // 弹窗打开后自动把手柄选中光标落到优先控件或首个可用内容控件
@@ -865,14 +956,16 @@ public sealed partial class GameLibraryPage
                 SelectionGlow.ScrollIntoView(sv, target, topMargin: 12, bottomMargin: 16);
         }
 
+        var bigScreen = ActiveBigScreenDialogPalette;
         if (target is not ListView)
         {
-            target.BorderBrush = LauncherPageTheme.Accent;
+            target.BorderBrush = bigScreen?.FocusBrush ?? LauncherPageTheme.Accent;
             if (target is HyperlinkButton)
                 target.CornerRadius = new CornerRadius(6);
         }
 
-        _dialogGlow?.SetPageStyle(SettingsService.Current.TileTheme);
+        if (bigScreen is null)
+            _dialogGlow?.SetPageStyle(SettingsService.Current.TileTheme);
         _dialogGlow?.Show(target);
         if (target is ButtonBase)
             AnimateFocusScale(target, focused: true);
@@ -1176,56 +1269,65 @@ public sealed partial class GameLibraryPage
 
     private enum DialogTone { Accent, Warning, Danger, Neutral }
 
-    private double DialogContentWidth => GetDialogContentWidth(XamlRoot);
+    private double DialogContentWidth => GetDialogContentWidth(XamlRoot, IsDialogHostOnly);
 
-    private static double GetDialogContentWidth(XamlRoot? root) =>
-        Math.Clamp((root?.Size.Width ?? 440.0) - 84.0, 272.0, 416.0);
+    private static double GetDialogContentWidth(XamlRoot? root, bool bigScreen = false) =>
+        Math.Clamp((root?.Size.Width ?? 440.0) - 84.0, 272.0, bigScreen ? 520.0 : 416.0);
 
     private double DialogMaxScrollHeight(double reserve = 176.0) =>
-        Math.Clamp((XamlRoot?.Size.Height ?? 680.0) - reserve, 160.0, 456.0);
+        Math.Clamp((XamlRoot?.Size.Height ?? 680.0) - reserve, 160.0, IsDialogHostOnly ? 540.0 : 456.0);
 
-    private static (Brush IconFg, Brush BadgeBg, Brush BadgeBorder, Brush CalloutBg, Brush CalloutBorder) ResolveDialogToneBrushes(DialogTone tone)
+    private static (Brush IconFg, Brush BadgeBg, Brush BadgeBorder, Brush CalloutBg, Brush CalloutBorder) ResolveDialogToneBrushes(
+        DialogTone tone, BigScreenDialogPalette? bigScreen = null)
     {
-        var light = LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+        var light = bigScreen?.IsLight ?? LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
         return tone switch
         {
             DialogTone.Warning => (
-                LauncherPageTheme.Warning,
+                bigScreen?.Warning ?? LauncherPageTheme.Warning,
                 new SolidColorBrush(Color.FromArgb(light ? (byte)0x26 : (byte)0x32, 0xF5, 0x9E, 0x0B)),
                 new SolidColorBrush(Color.FromArgb(0xAA, 0xF5, 0x9E, 0x0B)),
                 new SolidColorBrush(Color.FromArgb(light ? (byte)0x18 : (byte)0x22, 0xF5, 0x9E, 0x0B)),
                 new SolidColorBrush(Color.FromArgb(0x7A, 0xF5, 0x9E, 0x0B))
             ),
             DialogTone.Danger => (
-                LauncherPageTheme.Danger,
+                bigScreen?.Danger ?? LauncherPageTheme.Danger,
                 new SolidColorBrush(Color.FromArgb(light ? (byte)0x22 : (byte)0x32, 0xEF, 0x44, 0x44)),
                 new SolidColorBrush(Color.FromArgb(0xB8, 0xEF, 0x44, 0x44)),
                 new SolidColorBrush(Color.FromArgb(light ? (byte)0x16 : (byte)0x22, 0xEF, 0x44, 0x44)),
                 new SolidColorBrush(Color.FromArgb(0x7A, 0xEF, 0x44, 0x44))
             ),
             DialogTone.Neutral => (
-                LauncherPageTheme.MutedInk,
-                LauncherPageTheme.Surface,
-                LauncherPageTheme.Border,
-                LauncherPageTheme.Surface,
-                LauncherPageTheme.Border
+                bigScreen?.MutedInk ?? LauncherPageTheme.MutedInk,
+                bigScreen?.Surface ?? LauncherPageTheme.Surface,
+                bigScreen?.Border ?? LauncherPageTheme.Border,
+                bigScreen?.Surface ?? LauncherPageTheme.Surface,
+                bigScreen?.Border ?? LauncherPageTheme.Border
             ),
             _ => (
-                LauncherPageTheme.Accent,
-                LauncherPageTheme.AccentTint,
-                LauncherPageTheme.AccentBorder,
-                LauncherPageTheme.AccentTint,
-                LauncherPageTheme.AccentBorder
+                bigScreen?.Accent ?? LauncherPageTheme.Accent,
+                bigScreen?.AccentTint ?? LauncherPageTheme.AccentTint,
+                bigScreen?.AccentBorder ?? LauncherPageTheme.AccentBorder,
+                bigScreen?.AccentTint ?? LauncherPageTheme.AccentTint,
+                bigScreen?.AccentBorder ?? LauncherPageTheme.AccentBorder
             )
         };
     }
 
-    private static UIElement CreateDialogHeader(string title, string? subtitle = null, string? glyph = null, DialogTone tone = DialogTone.Accent)
+    private UIElement CreateDialogHeader(string title, string? subtitle = null, string? glyph = null, DialogTone tone = DialogTone.Accent) =>
+        CreateDialogHeaderStatic(title, subtitle, glyph, tone, ActiveBigScreenDialogPalette);
+
+    private static UIElement CreateDialogHeaderStatic(
+        string title, string? subtitle = null, string? glyph = null, DialogTone tone = DialogTone.Accent,
+        BigScreenDialogPalette? bigScreen = null)
     {
         var theme = SettingsService.Current.TileTheme;
-        var headingFont = GameThemeVisuals.HeadingFont(theme);
-        var (iconFg, badgeBg, badgeBorder, _, _) = ResolveDialogToneBrushes(tone);
-        var badgeRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 9));
+        var headingFont = bigScreen?.HeadingFont ?? GameThemeVisuals.HeadingFont(theme);
+        var (iconFg, badgeBg, badgeBorder, _, _) = ResolveDialogToneBrushes(tone, bigScreen);
+        var badgeRadius = new CornerRadius(bigScreen?.BadgeCornerRadius ?? GameThemeVisuals.PanelCornerRadius(theme, 9));
+        var ink = bigScreen?.Ink ?? LauncherPageTheme.Ink;
+        var mutedInk = bigScreen?.MutedInk ?? LauncherPageTheme.MutedInk;
+        var border = bigScreen?.Border ?? LauncherPageTheme.Border;
 
         var root = new StackPanel { Spacing = 10 };
         var headerRow = new Grid { ColumnSpacing = 11 };
@@ -1274,7 +1376,7 @@ public sealed partial class GameLibraryPage
             FontSize = 16.5,
             FontWeight = FontWeights.SemiBold,
             FontFamily = headingFont,
-            Foreground = LauncherPageTheme.Ink,
+            Foreground = ink,
             TextWrapping = TextWrapping.Wrap,
             MaxLines = 2,
             TextTrimming = TextTrimming.CharacterEllipsis
@@ -1285,7 +1387,7 @@ public sealed partial class GameLibraryPage
             {
                 Text = subtitle,
                 FontSize = 11.5,
-                Foreground = LauncherPageTheme.MutedInk,
+                Foreground = mutedInk,
                 TextWrapping = TextWrapping.Wrap,
                 MaxLines = 2,
                 TextTrimming = TextTrimming.CharacterEllipsis
@@ -1298,16 +1400,16 @@ public sealed partial class GameLibraryPage
         root.Children.Add(new Border
         {
             Height = 1,
-            Background = LauncherPageTheme.Border,
-            Opacity = 0.28
+            Background = border,
+            Opacity = bigScreen is not null ? 0.55 : 0.28
         });
         return root;
     }
 
-    private static Border CreateDialogSectionCard(string? title, string? subtitle, string? glyph, UIElement content, Thickness? padding = null)
+    private Border CreateDialogSectionCard(string? title, string? subtitle, string? glyph, UIElement content, Thickness? padding = null)
     {
-        var theme = SettingsService.Current.TileTheme;
-        var cardRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 10));
+        var bigScreen = ActiveBigScreenDialogPalette;
+        var cardRadius = new CornerRadius(DlgRadius(10));
         var inner = new StackPanel { Spacing = 9 };
 
         if (!string.IsNullOrWhiteSpace(title))
@@ -1322,7 +1424,7 @@ public sealed partial class GameLibraryPage
                 {
                     Glyph = glyph,
                     FontSize = 13,
-                    Foreground = LauncherPageTheme.Accent,
+                    Foreground = DlgAccent,
                     VerticalAlignment = VerticalAlignment.Center
                 });
             }
@@ -1333,7 +1435,7 @@ public sealed partial class GameLibraryPage
                     Width = 3,
                     Height = 13,
                     CornerRadius = new CornerRadius(1.5),
-                    Background = LauncherPageTheme.Accent,
+                    Background = DlgAccent,
                     VerticalAlignment = VerticalAlignment.Center
                 });
             }
@@ -1344,7 +1446,7 @@ public sealed partial class GameLibraryPage
                 Text = title,
                 FontSize = 12.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = LauncherPageTheme.Ink
+                Foreground = DlgInk
             });
             if (!string.IsNullOrWhiteSpace(subtitle))
             {
@@ -1352,7 +1454,7 @@ public sealed partial class GameLibraryPage
                 {
                     Text = subtitle,
                     FontSize = 11,
-                    Foreground = LauncherPageTheme.MutedInk,
+                    Foreground = DlgMutedInk,
                     TextWrapping = TextWrapping.Wrap
                 });
             }
@@ -1367,14 +1469,14 @@ public sealed partial class GameLibraryPage
         {
             CornerRadius = cardRadius,
             Padding = padding ?? new Thickness(12, 11, 12, 11),
-            Background = LauncherPageTheme.Surface,
-            BorderBrush = LauncherPageTheme.Border,
+            Background = DlgSurface,
+            BorderBrush = DlgBorder,
             BorderThickness = new Thickness(1),
             Child = inner
         };
     }
 
-    private static StackPanel CreateDialogLabeledField(string label, Control input, string? hint = null)
+    private StackPanel CreateDialogLabeledField(string label, Control input, string? hint = null)
     {
         var stack = new StackPanel { Spacing = 5 };
         var top = new Grid { ColumnSpacing = 8 };
@@ -1386,7 +1488,7 @@ public sealed partial class GameLibraryPage
             Text = label,
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
-            Foreground = LauncherPageTheme.Ink,
+            Foreground = DlgInk,
             VerticalAlignment = VerticalAlignment.Center
         });
         if (!string.IsNullOrWhiteSpace(hint))
@@ -1395,7 +1497,7 @@ public sealed partial class GameLibraryPage
             {
                 Text = hint,
                 FontSize = 10.5,
-                Foreground = LauncherPageTheme.MutedInk,
+                Foreground = DlgMutedInk,
                 VerticalAlignment = VerticalAlignment.Center
             };
             Grid.SetColumn(hintText, 1);
@@ -1406,10 +1508,9 @@ public sealed partial class GameLibraryPage
         return stack;
     }
 
-    private static TextBox CreateDialogTextBox(string text, string placeholder, bool multiline = false, double minHeight = 0)
+    private TextBox CreateDialogTextBox(string text, string placeholder, bool multiline = false, double minHeight = 0)
     {
-        var theme = SettingsService.Current.TileTheme;
-        var radius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8));
+        var radius = new CornerRadius(DlgRadius(8));
         var box = new TextBox
         {
             Text = text,
@@ -1427,10 +1528,10 @@ public sealed partial class GameLibraryPage
 
     private Button CreateDialogActionTile(string title, string? subtitle, string glyph, Func<Task> action, bool danger = false)
     {
-        var theme = SettingsService.Current.TileTheme;
-        var cardRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 9));
-        var badgeRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 7));
-        var (iconFg, badgeBg, badgeBorder, _, _) = ResolveDialogToneBrushes(danger ? DialogTone.Danger : DialogTone.Accent);
+        var bigScreen = ActiveBigScreenDialogPalette;
+        var cardRadius = new CornerRadius(DlgRadius(9));
+        var badgeRadius = new CornerRadius(DlgRadius(7));
+        var (iconFg, badgeBg, badgeBorder, _, _) = ResolveDialogToneBrushes(danger ? DialogTone.Danger : DialogTone.Accent, bigScreen);
 
         var row = new Grid { ColumnSpacing = 10 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -1462,7 +1563,7 @@ public sealed partial class GameLibraryPage
             Text = title,
             FontSize = 12.5,
             FontWeight = FontWeights.SemiBold,
-            Foreground = danger ? LauncherPageTheme.Danger : LauncherPageTheme.Ink,
+            Foreground = danger ? DlgDanger : DlgInk,
             TextTrimming = TextTrimming.CharacterEllipsis
         });
         if (!string.IsNullOrWhiteSpace(subtitle))
@@ -1471,7 +1572,7 @@ public sealed partial class GameLibraryPage
             {
                 Text = subtitle,
                 FontSize = 10.5,
-                Foreground = LauncherPageTheme.MutedInk,
+                Foreground = DlgMutedInk,
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
         }
@@ -1486,8 +1587,8 @@ public sealed partial class GameLibraryPage
             MinHeight = string.IsNullOrWhiteSpace(subtitle) ? 42 : 50,
             Padding = new Thickness(10, 7, 10, 7),
             CornerRadius = cardRadius,
-            Background = LauncherPageTheme.Surface,
-            BorderBrush = danger ? badgeBorder : LauncherPageTheme.Border,
+            Background = DlgSurface,
+            BorderBrush = danger ? badgeBorder : DlgBorder,
             BorderThickness = new Thickness(1)
         };
         AutomationProperties.SetName(button, title);
@@ -1495,16 +1596,31 @@ public sealed partial class GameLibraryPage
         return button;
     }
 
-    private static Border CreateDialogCalloutCard(
+    private Border CreateDialogCalloutCard(
         string message,
         string? glyph = null,
         DialogTone tone = DialogTone.Neutral,
         string? badgeText = null,
-        string? detailText = null)
+        string? detailText = null) =>
+        CreateDialogCalloutCardStatic(message, glyph, tone, badgeText, detailText, ActiveBigScreenDialogPalette);
+
+    private static Border CreateDialogCalloutCardStatic(
+        string message,
+        string? glyph = null,
+        DialogTone tone = DialogTone.Neutral,
+        string? badgeText = null,
+        string? detailText = null,
+        BigScreenDialogPalette? bigScreen = null)
     {
         var theme = SettingsService.Current.TileTheme;
-        var cardRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 10));
-        var (iconFg, badgeBg, badgeBorder, calloutBg, calloutBorder) = ResolveDialogToneBrushes(tone);
+        var cardRadius = new CornerRadius(bigScreen?.ScaleRadius(10) ?? GameThemeVisuals.PanelCornerRadius(theme, 10));
+        var pillRadius = new CornerRadius(bigScreen?.ScaleRadius(6) ?? GameThemeVisuals.PanelCornerRadius(theme, 6));
+        var detailRadius = new CornerRadius(bigScreen?.ScaleRadius(7) ?? GameThemeVisuals.PanelCornerRadius(theme, 7));
+        var (iconFg, badgeBg, badgeBorder, calloutBg, calloutBorder) = ResolveDialogToneBrushes(tone, bigScreen);
+        var ink = bigScreen?.Ink ?? LauncherPageTheme.Ink;
+        var mutedInk = bigScreen?.MutedInk ?? LauncherPageTheme.MutedInk;
+        Brush cardBg = (Brush?)bigScreen?.Card ?? LauncherPageTheme.Card;
+        var border = bigScreen?.Border ?? LauncherPageTheme.Border;
 
         var bodyStack = new StackPanel { Spacing = 7 };
 
@@ -1513,7 +1629,7 @@ public sealed partial class GameLibraryPage
             var pill = new Border
             {
                 HorizontalAlignment = HorizontalAlignment.Left,
-                CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 6)),
+                CornerRadius = pillRadius,
                 Padding = new Thickness(7, 2, 7, 2),
                 Background = badgeBg,
                 BorderBrush = badgeBorder,
@@ -1547,7 +1663,7 @@ public sealed partial class GameLibraryPage
                 Text = message,
                 FontSize = 13,
                 LineHeight = 20,
-                Foreground = LauncherPageTheme.Ink,
+                Foreground = ink,
                 TextWrapping = TextWrapping.Wrap
             };
             Grid.SetColumn(textBlock, 1);
@@ -1560,7 +1676,7 @@ public sealed partial class GameLibraryPage
                 Text = message,
                 FontSize = 13,
                 LineHeight = 20,
-                Foreground = LauncherPageTheme.Ink,
+                Foreground = ink,
                 TextWrapping = TextWrapping.Wrap
             });
         }
@@ -1570,17 +1686,17 @@ public sealed partial class GameLibraryPage
         {
             bodyStack.Children.Add(new Border
             {
-                CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 7)),
+                CornerRadius = detailRadius,
                 Padding = new Thickness(10, 7, 10, 7),
-                Background = LauncherPageTheme.Card,
-                BorderBrush = LauncherPageTheme.Border,
+                Background = cardBg,
+                BorderBrush = border,
                 BorderThickness = new Thickness(1),
                 Child = new TextBlock
                 {
                     Text = detailText,
                     FontSize = 11.5,
                     LineHeight = 18,
-                    Foreground = LauncherPageTheme.MutedInk,
+                    Foreground = mutedInk,
                     TextWrapping = TextWrapping.Wrap
                 }
             });
@@ -1609,7 +1725,7 @@ public sealed partial class GameLibraryPage
         string closeText = "取消")
     {
         return ShowDialogAsync(CreateConfirmDialog(XamlRoot, title, message, primary, subtitle, glyph, tone,
-            detailNote, badgeText, closeText));
+            detailNote, badgeText, closeText, ActiveBigScreenDialogPalette));
     }
 
     internal static ContentDialog CreateWarningDialog(XamlRoot root, string title, string subtitle,
@@ -1624,18 +1740,19 @@ public sealed partial class GameLibraryPage
     }
 
     private static ContentDialog CreateConfirmDialog(XamlRoot? root, string title, string message, string primary,
-        string? subtitle, string? glyph, DialogTone tone, string? detailNote, string? badgeText, string closeText)
+        string? subtitle, string? glyph, DialogTone tone, string? detailNote, string? badgeText, string closeText,
+        BigScreenDialogPalette? bigScreen = null)
     {
-        var content = new StackPanel { Spacing = 10, MinWidth = Math.Min(340, GetDialogContentWidth(root)) };
-        content.Children.Add(CreateDialogCalloutCard(message, glyph: null, tone: tone, badgeText: badgeText, detailText: detailNote));
+        var content = new StackPanel { Spacing = 10, MinWidth = Math.Min(340, GetDialogContentWidth(root, bigScreen is not null)) };
+        content.Children.Add(CreateDialogCalloutCardStatic(message, glyph: null, tone: tone, badgeText: badgeText, detailText: detailNote, bigScreen: bigScreen));
         return new ContentDialog
         {
-            Title = CreateDialogHeader(title, subtitle, glyph ?? (tone switch
+            Title = CreateDialogHeaderStatic(title, subtitle, glyph ?? (tone switch
             {
                 DialogTone.Danger => "\uE74D",
                 DialogTone.Warning => "\uE7BA",
                 _ => "\uE946"
-            }), tone),
+            }), tone, bigScreen),
             Content = content,
             PrimaryButtonText = primary,
             CloseButtonText = closeText

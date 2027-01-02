@@ -337,12 +337,8 @@ public sealed partial class XboxBigScreenPage
     {
         var root = CreateVisualCardCanvas(heroBmp ?? coverBmp, 0.34, cornerRadius: Math.Max(4, ThemeCardCornerRadius - 1));
 
-        // 左上柔光主题环境晕染 + 顶部玻璃高光边
+        // 左上柔光主题环境晕染 + 顶部玻璃高光边（严格使用当前全屏主机主题色，不受桌面主题干扰）
         var accentColor = ThemeAccentColor;
-        if (_bigScreenTheme == BigScreenTheme.PlayStation)
-        {
-            try { accentColor = LauncherPageTheme.Accent.Color; } catch { }
-        }
         root.Children.Add(new Border
         {
             IsHitTestVisible = false,
@@ -1563,6 +1559,12 @@ public sealed partial class XboxBigScreenPage
         }
 
         if (poster is not null) root.Children.Add(poster);
+        var scrim = _bigScreenTheme switch
+        {
+            BigScreenTheme.Xbox => (R: (byte)0x0A, G: (byte)0x0D, B: (byte)0x10),
+            BigScreenTheme.Switch => (R: (byte)0x1A, G: (byte)0x1D, B: (byte)0x25),
+            _ => (R: (byte)0x06, G: (byte)0x0A, B: (byte)0x14)
+        };
         root.Children.Add(new Border
         {
             IsHitTestVisible = false,
@@ -1572,21 +1574,26 @@ public sealed partial class XboxBigScreenPage
                 EndPoint = new Windows.Foundation.Point(0, 1),
                 GradientStops =
                 {
-                    new GradientStop { Offset = 0.00, Color = Color.FromArgb(lighterScrim ? (byte)0x54 : (byte)0x78, 0x06, 0x0A, 0x14) },
-                    new GradientStop { Offset = 0.45, Color = Color.FromArgb(lighterScrim ? (byte)0x18 : (byte)0x56, 0x06, 0x0A, 0x14) },
-                    new GradientStop { Offset = 1.00, Color = Color.FromArgb(lighterScrim ? (byte)0xBA : (byte)0xDF, 0x06, 0x0A, 0x14) }
+                    new GradientStop { Offset = 0.00, Color = Color.FromArgb(lighterScrim ? (byte)0x54 : (byte)0x78, scrim.R, scrim.G, scrim.B) },
+                    new GradientStop { Offset = 0.45, Color = Color.FromArgb(lighterScrim ? (byte)0x18 : (byte)0x56, scrim.R, scrim.G, scrim.B) },
+                    new GradientStop { Offset = 1.00, Color = Color.FromArgb(lighterScrim ? (byte)0xBA : (byte)0xDF, scrim.R, scrim.G, scrim.B) }
                 }
             }
         });
         return root;
     }
 
-    private static Border CreateCardCornerPill(string glyph, string text, Brush iconBrush) => new()
+    private Border CreateCardCornerPill(string glyph, string text, Brush iconBrush) => new()
     {
         HorizontalAlignment = HorizontalAlignment.Left,
-        CornerRadius = new CornerRadius(11),
+        CornerRadius = new CornerRadius(IsXboxTheme ? 6 : 11),
         Padding = new Thickness(10, 4.5, 11, 4.5),
-        Background = new SolidColorBrush(Color.FromArgb(0xA6, 0x09, 0x0F, 0x1D)),
+        Background = new SolidColorBrush(_bigScreenTheme switch
+        {
+            BigScreenTheme.Xbox => Color.FromArgb(0xB4, 0x12, 0x16, 0x1A),
+            BigScreenTheme.Switch => Color.FromArgb(0xB0, 0x24, 0x28, 0x33),
+            _ => Color.FromArgb(0xA6, 0x09, 0x0F, 0x1D)
+        }),
         BorderBrush = new SolidColorBrush(Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF)),
         BorderThickness = new Thickness(0.9),
         Child = new StackPanel
@@ -1895,9 +1902,12 @@ public sealed partial class XboxBigScreenPage
         }
         var bmp = GameLibraryMediaCache.GetOrCreateBitmap(path, decodePixelWidth: 1280);
         if (bmp is null) return;
+        var dlg = BigScreenDialogTheme.For(_bigScreenTheme);
         var img = new Border
         {
-            CornerRadius = new CornerRadius(12),
+            CornerRadius = new CornerRadius(dlg.CardCornerRadius),
+            BorderBrush = dlg.Border,
+            BorderThickness = new Thickness(1),
             Child = new Image { Source = bmp, Stretch = Stretch.Uniform, MaxHeight = 460 }
         };
         _ = LibraryDialogHost.ShowHostedInfoDialogAsync(title, subtitle, "\uEB9F", img, HostWindow ?? App.Main);
@@ -1907,6 +1917,7 @@ public sealed partial class XboxBigScreenPage
     {
         if (token.IsCancellationRequested || HasOpenDialog) return;
         using var preview = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var dlg = BigScreenDialogTheme.For(_bigScreenTheme);
         var stack = new StackPanel { Spacing = 12 };
         if (loading is not null)
         {
@@ -1921,10 +1932,11 @@ public sealed partial class XboxBigScreenPage
         {
             Text = bodyText,
             FontSize = 13.5,
-            Foreground = LauncherPageTheme.Ink,
+            LineHeight = 21,
+            Foreground = dlg.Ink,
             TextWrapping = TextWrapping.Wrap
         };
-        var hint = new TextBlock { Text = "正在翻译正文…", FontSize = 12, Foreground = LauncherPageTheme.Accent };
+        var hint = new TextBlock { Text = "正在翻译正文…", FontSize = 12, Foreground = dlg.Accent };
         stack.Children.Add(hint);
         stack.Children.Add(body);
         if (news.Url is { } url)
@@ -1933,11 +1945,11 @@ public sealed partial class XboxBigScreenPage
             {
                 Content = "在浏览器打开原文",
                 HorizontalAlignment = HorizontalAlignment.Left,
-                CornerRadius = new CornerRadius(8),
+                CornerRadius = new CornerRadius(dlg.ControlCornerRadius),
                 Padding = new Thickness(14, 7, 14, 7),
-                Background = LauncherPageTheme.Surface,
-                Foreground = LauncherPageTheme.Ink,
-                BorderBrush = LauncherPageTheme.Border,
+                Background = dlg.Surface,
+                Foreground = dlg.Ink,
+                BorderBrush = dlg.Border,
                 BorderThickness = new Thickness(1)
             };
             openUrlBtn.Click += (_, _) =>
@@ -1981,6 +1993,7 @@ public sealed partial class XboxBigScreenPage
             return;
         }
 
+        var dlg = BigScreenDialogTheme.For(_bigScreenTheme);
         var stack = new StackPanel { Spacing = 10 };
 
         // 顶部成就进度总览横幅
@@ -1994,14 +2007,14 @@ public sealed partial class XboxBigScreenPage
         {
             Text = $"{summary.PlatformName} 成就总进度",
             FontSize = 12,
-            Foreground = LauncherPageTheme.MutedInk
+            Foreground = dlg.MutedInk
         });
         leftMeta.Children.Add(new TextBlock
         {
             Text = $"已解锁 {summary.UnlockedCount} / {summary.TotalCount} 项奖杯",
             FontSize = 14.5,
             FontWeight = FontWeights.SemiBold,
-            Foreground = LauncherPageTheme.Ink
+            Foreground = dlg.Ink
         });
         bannerHeader.Children.Add(leftMeta);
 
@@ -2010,7 +2023,7 @@ public sealed partial class XboxBigScreenPage
             Text = $"{summary.ProgressPercent:0.#}%",
             FontSize = 24,
             FontWeight = FontWeights.Bold,
-            Foreground = GoldBrush,
+            Foreground = dlg.Gold,
             VerticalAlignment = VerticalAlignment.Center
         };
         Grid.SetColumn(pctText, 1);
@@ -2020,14 +2033,15 @@ public sealed partial class XboxBigScreenPage
 
         stack.Children.Add(new Border
         {
-            CornerRadius = new CornerRadius(12),
+            CornerRadius = new CornerRadius(dlg.CardCornerRadius),
             Padding = new Thickness(14, 12, 14, 12),
-            Background = LauncherPageTheme.Surface,
-            BorderBrush = LauncherPageTheme.Border,
+            Background = dlg.Surface,
+            BorderBrush = dlg.Border,
             BorderThickness = new Thickness(1),
             Child = bannerContent
         });
 
+        var goldColor = dlg.Gold.Color;
         foreach (var item in summary.Items
             .OrderByDescending(x => x.Unlocked)
             .ThenByDescending(x => x.UnlockedAt ?? DateTimeOffset.MinValue)
@@ -2042,19 +2056,19 @@ public sealed partial class XboxBigScreenPage
             {
                 Width = 42,
                 Height = 42,
-                CornerRadius = new CornerRadius(10),
-                Background = LauncherPageTheme.Card
+                CornerRadius = new CornerRadius(dlg.BadgeCornerRadius),
+                Background = dlg.Card
             };
             if (item.IconUri is not null)
                 iconBox.Children.Add(new Image { Source = new BitmapImage(item.IconUri), Stretch = Stretch.UniformToFill, Opacity = item.Unlocked ? 1 : 0.38 });
             else
-                iconBox.Children.Add(new FontIcon { Glyph = item.Unlocked ? "\uE735" : "\uE72E", FontSize = 16, Foreground = item.Unlocked ? GoldBrush : LauncherPageTheme.MutedInk });
+                iconBox.Children.Add(new FontIcon { Glyph = item.Unlocked ? "\uE735" : "\uE72E", FontSize = 16, Foreground = item.Unlocked ? dlg.Gold : dlg.MutedInk });
             if (item.Unlocked)
             {
                 iconBox.Children.Add(new Border
                 {
-                    CornerRadius = new CornerRadius(10),
-                    BorderBrush = new SolidColorBrush(Color.FromArgb(0xB8, 0xFF, 0xD1, 0x66)),
+                    CornerRadius = new CornerRadius(dlg.BadgeCornerRadius),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(0xB8, goldColor.R, goldColor.G, goldColor.B)),
                     BorderThickness = new Thickness(1.3),
                     IsHitTestVisible = false
                 });
@@ -2067,7 +2081,7 @@ public sealed partial class XboxBigScreenPage
                 Text = item.Name,
                 FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = item.Unlocked ? LauncherPageTheme.Ink : LauncherPageTheme.MutedInk,
+                Foreground = item.Unlocked ? dlg.Ink : dlg.MutedInk,
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
             if (!string.IsNullOrWhiteSpace(item.Description))
@@ -2076,7 +2090,7 @@ public sealed partial class XboxBigScreenPage
                 {
                     Text = item.Description,
                     FontSize = 11.5,
-                    Foreground = LauncherPageTheme.MutedInk,
+                    Foreground = dlg.MutedInk,
                     TextWrapping = TextWrapping.Wrap,
                     MaxLines = 2
                 });
@@ -2086,12 +2100,12 @@ public sealed partial class XboxBigScreenPage
 
             var statusBadge = new Border
             {
-                CornerRadius = new CornerRadius(7),
+                CornerRadius = new CornerRadius(dlg.PillCornerRadius),
                 Padding = new Thickness(7, 2.5, 7, 2.5),
                 VerticalAlignment = VerticalAlignment.Center,
                 Background = item.Unlocked
-                    ? new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xD1, 0x66))
-                    : LauncherPageTheme.Card,
+                    ? new SolidColorBrush(Color.FromArgb(dlg.IsLight ? (byte)0x1E : (byte)0x24, goldColor.R, goldColor.G, goldColor.B))
+                    : dlg.Card,
                 Child = new TextBlock
                 {
                     Text = item.Unlocked
@@ -2099,7 +2113,7 @@ public sealed partial class XboxBigScreenPage
                         : "未解锁",
                     FontSize = 10.5,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = item.Unlocked ? GoldBrush : LauncherPageTheme.MutedInk
+                    Foreground = item.Unlocked ? dlg.Gold : dlg.MutedInk
                 }
             };
             Grid.SetColumn(statusBadge, 2);
@@ -2107,11 +2121,11 @@ public sealed partial class XboxBigScreenPage
 
             stack.Children.Add(new Border
             {
-                CornerRadius = new CornerRadius(12),
-                Background = LauncherPageTheme.Surface,
+                CornerRadius = new CornerRadius(dlg.CardCornerRadius),
+                Background = dlg.Surface,
                 BorderBrush = item.Unlocked
-                    ? new SolidColorBrush(Color.FromArgb(0x46, 0xFF, 0xD1, 0x66))
-                    : LauncherPageTheme.Border,
+                    ? new SolidColorBrush(Color.FromArgb(0x52, goldColor.R, goldColor.G, goldColor.B))
+                    : dlg.Border,
                 BorderThickness = new Thickness(1),
                 Child = row
             });
@@ -2128,6 +2142,8 @@ public sealed partial class XboxBigScreenPage
     private void ShowGameMemoryDialog(GameLibraryEntry game, ImageSource? coverBmp, GameMemorySummary? memoryOverride = null)
     {
         var memory = memoryOverride ?? GameLibraryPlatformDataService.BuildGameMemories(game);
+        var dlg = BigScreenDialogTheme.For(_bigScreenTheme);
+        var warmColor = dlg.WarmAccent.Color;
         var stack = new StackPanel { Spacing = 12 };
 
         // 1. 顶部回忆摘要横幅
@@ -2139,34 +2155,34 @@ public sealed partial class XboxBigScreenPage
         {
             Width = 68,
             Height = 92,
-            CornerRadius = new CornerRadius(12),
-            Background = LauncherPageTheme.Card
+            CornerRadius = new CornerRadius(dlg.ControlCornerRadius),
+            Background = dlg.Card
         };
         if (coverBmp is not null)
             thumb.Children.Add(new Image { Source = coverBmp, Stretch = Stretch.UniformToFill });
         else
-            thumb.Children.Add(new FontIcon { Glyph = "\uE81C", FontSize = 24, Foreground = MemoryAccentBrush });
+            thumb.Children.Add(new FontIcon { Glyph = "\uE81C", FontSize = 24, Foreground = dlg.WarmAccent });
         heroGrid.Children.Add(thumb);
 
         var heroText = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         var badgeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         badgeRow.Children.Add(new Border
         {
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(dlg.PillCornerRadius),
             Padding = new Thickness(9, 2.5, 9, 2.5),
-            Background = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0x9E, 0x68)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x52, 0xFF, 0xB8, 0x82)),
+            Background = new SolidColorBrush(Color.FromArgb(dlg.IsLight ? (byte)0x1E : (byte)0x28, warmColor.R, warmColor.G, warmColor.B)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x62, warmColor.R, warmColor.G, warmColor.B)),
             BorderThickness = new Thickness(0.9),
             Child = new TextBlock
             {
                 Text = memory.MilestoneTitle,
                 FontSize = 11.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = MemoryAccentBrush
+                Foreground = dlg.WarmAccent
             }
         });
         if (memory.CompanionDays > 0)
-            badgeRow.Children.Add(CreateDialogTagPill($"已相伴 {memory.CompanionDays} 天"));
+            badgeRow.Children.Add(CreateDialogTagPill(dlg, $"已相伴 {memory.CompanionDays} 天"));
         heroText.Children.Add(badgeRow);
 
         var storyText = memory.PlayCount > 0 || memory.TotalPlaytimeSeconds >= 60
@@ -2177,7 +2193,7 @@ public sealed partial class XboxBigScreenPage
             Text = storyText,
             FontSize = 13,
             LineHeight = 19,
-            Foreground = LauncherPageTheme.Ink,
+            Foreground = dlg.Ink,
             TextWrapping = TextWrapping.Wrap
         });
         Grid.SetColumn(heroText, 1);
@@ -2185,10 +2201,10 @@ public sealed partial class XboxBigScreenPage
 
         stack.Children.Add(new Border
         {
-            CornerRadius = new CornerRadius(14),
+            CornerRadius = new CornerRadius(dlg.CardCornerRadius),
             Padding = new Thickness(14, 12, 14, 12),
-            Background = LauncherPageTheme.Surface,
-            BorderBrush = LauncherPageTheme.Border,
+            Background = dlg.Surface,
+            BorderBrush = dlg.Border,
             BorderThickness = new Thickness(1),
             Child = heroGrid
         });
@@ -2201,20 +2217,22 @@ public sealed partial class XboxBigScreenPage
         metricsGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         var m1 = CreateDialogMetricCard(
+            dlg,
             "\uE823",
             "累计游玩时长",
             memory.TotalPlaytimeSeconds > 0 ? GameLibraryPlatformDataService.FormatPlaytime(memory.TotalPlaytimeSeconds) : "尚未游玩",
             memory.ActiveDays > 0 ? $"累计活跃 {memory.ActiveDays} 天" : "启动后自动计时",
-            new SolidColorBrush(Color.FromArgb(0xFF, 0x60, 0xC8, 0xFF)));
+            dlg.Accent);
         Grid.SetRow(m1, 0); Grid.SetColumn(m1, 0);
         metricsGrid.Children.Add(m1);
 
         var m2 = CreateDialogMetricCard(
+            dlg,
             "\uE768",
             "游玩次数",
             $"{memory.PlayCount} 次",
             memory.PlayCountEstimated ? "含更新前的历史推算" : (memory.PlayCount > 0 ? "每次启程都会为你记下" : "等待首次启动"),
-            MemoryAccentBrush);
+            dlg.WarmAccent);
         Grid.SetRow(m2, 0); Grid.SetColumn(m2, 1);
         metricsGrid.Children.Add(m2);
 
@@ -2225,16 +2243,17 @@ public sealed partial class XboxBigScreenPage
         var longestSub = memory.AverageSessionSeconds >= 60 && memory.LongestSessionSeconds >= 60
             ? $"场均约 {GameLibraryPlatformDataService.FormatPlaytime(memory.AverageSessionSeconds)}"
             : "单次连续游玩记录";
-        var m3 = CreateDialogMetricCard("\uE916", longestLabel, longestVal, longestSub, MemoryLilacBrush);
+        var m3 = CreateDialogMetricCard(dlg, "\uE916", longestLabel, longestVal, longestSub, dlg.LilacAccent);
         Grid.SetRow(m3, 1); Grid.SetColumn(m3, 0);
         metricsGrid.Children.Add(m3);
 
         var m4 = CreateDialogMetricCard(
+            dlg,
             "\uE787",
             "近 14 天游玩",
             memory.RecentTwoWeeksSeconds >= 60 ? GameLibraryPlatformDataService.FormatPlaytime(memory.RecentTwoWeeksSeconds) : "暂无记录",
             memory.LastPlayedAt is { } last ? $"最近游玩 · {FormatRelativeTime(last)}" : "尚未游玩",
-            GoldBrush);
+            dlg.Gold);
         Grid.SetRow(m4, 1); Grid.SetColumn(m4, 1);
         metricsGrid.Children.Add(m4);
 
@@ -2247,7 +2266,7 @@ public sealed partial class XboxBigScreenPage
             Text = "近 7 天游玩足迹",
             FontSize = 12.5,
             FontWeight = FontWeights.SemiBold,
-            Foreground = LauncherPageTheme.Ink
+            Foreground = dlg.Ink
         });
 
         var barsGrid = new Grid { ColumnSpacing = 8 };
@@ -2273,11 +2292,11 @@ public sealed partial class XboxBigScreenPage
                         EndPoint = new Windows.Foundation.Point(0, 0),
                         GradientStops =
                         {
-                            new GradientStop { Offset = 0.0, Color = Color.FromArgb(0xFF, 0xF0, 0x8A, 0x52) },
-                            new GradientStop { Offset = 1.0, Color = Color.FromArgb(0xFF, 0xFF, 0xDA, 0x8E) }
+                            new GradientStop { Offset = 0.0, Color = dlg.Accent.Color },
+                            new GradientStop { Offset = 1.0, Color = warmColor }
                         }
                     }
-                    : LauncherPageTheme.Card
+                    : dlg.Card
             });
             col.Children.Add(barHost);
             col.Children.Add(new TextBlock
@@ -2285,14 +2304,14 @@ public sealed partial class XboxBigScreenPage
                 Text = day.IsToday ? "今天" : $"{day.Date.Month}/{day.Date.Day}",
                 FontSize = 10.5,
                 FontWeight = day.IsToday ? FontWeights.SemiBold : FontWeights.Normal,
-                Foreground = day.IsToday ? LauncherPageTheme.Ink : LauncherPageTheme.MutedInk,
+                Foreground = day.IsToday ? dlg.Ink : dlg.MutedInk,
                 HorizontalAlignment = HorizontalAlignment.Center
             });
             col.Children.Add(new TextBlock
             {
                 Text = day.Seconds >= 60 ? GameLibraryPlatformDataService.FormatPlaytime(day.Seconds) : "-",
                 FontSize = 10,
-                Foreground = day.Seconds > 0 ? MemoryAccentBrush : LauncherPageTheme.MutedInk,
+                Foreground = day.Seconds > 0 ? dlg.WarmAccent : dlg.MutedInk,
                 HorizontalAlignment = HorizontalAlignment.Center
             });
             Grid.SetColumn(col, i);
@@ -2301,10 +2320,10 @@ public sealed partial class XboxBigScreenPage
         chartCard.Children.Add(barsGrid);
         stack.Children.Add(new Border
         {
-            CornerRadius = new CornerRadius(12),
+            CornerRadius = new CornerRadius(dlg.CardCornerRadius),
             Padding = new Thickness(14, 12, 14, 12),
-            Background = LauncherPageTheme.Surface,
-            BorderBrush = LauncherPageTheme.Border,
+            Background = dlg.Surface,
+            BorderBrush = dlg.Border,
             BorderThickness = new Thickness(1),
             Child = chartCard
         });
@@ -2321,7 +2340,7 @@ public sealed partial class XboxBigScreenPage
             {
                 Text = string.Join("   ·   ", footItems),
                 FontSize = 11.5,
-                Foreground = LauncherPageTheme.MutedInk,
+                Foreground = dlg.MutedInk,
                 TextWrapping = TextWrapping.Wrap
             });
         }
@@ -2329,12 +2348,12 @@ public sealed partial class XboxBigScreenPage
         _ = LibraryDialogHost.ShowHostedInfoDialogAsync(game.DisplayName, "游戏回忆", "\uE81C", stack, HostWindow ?? App.Main);
     }
 
-    private static Border CreateDialogMetricCard(string glyph, string label, string value, string sub, Brush accentBrush) => new()
+    private static Border CreateDialogMetricCard(BigScreenDialogPalette dlg, string glyph, string label, string value, string sub, Brush accentBrush) => new()
     {
-        CornerRadius = new CornerRadius(12),
+        CornerRadius = new CornerRadius(dlg.CardCornerRadius),
         Padding = new Thickness(12, 10, 12, 10),
-        Background = LauncherPageTheme.Surface,
-        BorderBrush = LauncherPageTheme.Border,
+        Background = dlg.Surface,
+        BorderBrush = dlg.Border,
         BorderThickness = new Thickness(1),
         Child = new StackPanel
         {
@@ -2349,7 +2368,7 @@ public sealed partial class XboxBigScreenPage
                     Children =
                     {
                         new FontIcon { Glyph = glyph, FontSize = 11.5, Foreground = accentBrush, VerticalAlignment = VerticalAlignment.Center },
-                        new TextBlock { Text = label, FontSize = 11.5, Foreground = LauncherPageTheme.MutedInk, VerticalAlignment = VerticalAlignment.Center }
+                        new TextBlock { Text = label, FontSize = 11.5, Foreground = dlg.MutedInk, VerticalAlignment = VerticalAlignment.Center }
                     }
                 },
                 new TextBlock
@@ -2357,13 +2376,13 @@ public sealed partial class XboxBigScreenPage
                     Text = value,
                     FontSize = 18,
                     FontWeight = FontWeights.Bold,
-                    Foreground = LauncherPageTheme.Ink
+                    Foreground = dlg.Ink
                 },
                 new TextBlock
                 {
                     Text = sub,
                     FontSize = 11,
-                    Foreground = LauncherPageTheme.MutedInk,
+                    Foreground = dlg.MutedInk,
                     TextTrimming = TextTrimming.CharacterEllipsis
                 }
             }
@@ -2372,6 +2391,7 @@ public sealed partial class XboxBigScreenPage
 
     private void ShowGameAboutDialog(GameLibraryEntry game, ImageSource? coverBmp)
     {
+        var dlg = BigScreenDialogTheme.For(_bigScreenTheme);
         var stack = new StackPanel { Spacing = 14 };
         var topRow = new Grid { ColumnSpacing = 14 };
         topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -2383,9 +2403,9 @@ public sealed partial class XboxBigScreenPage
             {
                 Width = 88,
                 Height = 124,
-                CornerRadius = new CornerRadius(12),
-                Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x15, 0x1D, 0x30)),
-                BorderBrush = LauncherPageTheme.Border,
+                CornerRadius = new CornerRadius(dlg.ControlCornerRadius),
+                Background = dlg.Card,
+                BorderBrush = dlg.Border,
                 BorderThickness = new Thickness(1)
             };
             if (GameLibraryScraper.IsLandscapeImageFile(game.CoverPath))
@@ -2402,10 +2422,10 @@ public sealed partial class XboxBigScreenPage
 
         var metaStack = new StackPanel { Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
         var pills = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        pills.Children.Add(CreateDialogTagPill(game.IsPlatformGame ? game.Platform! : "本地游戏"));
-        if (!string.IsNullOrWhiteSpace(game.Metadata?.Genre)) pills.Children.Add(CreateDialogTagPill(game.Metadata.Genre));
-        if (!string.IsNullOrWhiteSpace(game.Metadata?.Year)) pills.Children.Add(CreateDialogTagPill(game.Metadata.Year));
-        if (!string.IsNullOrWhiteSpace(game.Metadata?.ControllerSupport)) pills.Children.Add(CreateDialogTagPill(game.Metadata.ControllerSupport));
+        pills.Children.Add(CreateDialogTagPill(dlg, game.IsPlatformGame ? game.Platform! : "本地游戏", accent: true));
+        if (!string.IsNullOrWhiteSpace(game.Metadata?.Genre)) pills.Children.Add(CreateDialogTagPill(dlg, game.Metadata.Genre));
+        if (!string.IsNullOrWhiteSpace(game.Metadata?.Year)) pills.Children.Add(CreateDialogTagPill(dlg, game.Metadata.Year));
+        if (!string.IsNullOrWhiteSpace(game.Metadata?.ControllerSupport)) pills.Children.Add(CreateDialogTagPill(dlg, game.Metadata.ControllerSupport));
         metaStack.Children.Add(pills);
 
         if (!string.IsNullOrWhiteSpace(game.Metadata?.Developer))
@@ -2414,7 +2434,7 @@ public sealed partial class XboxBigScreenPage
             {
                 Text = $"开发商：{game.Metadata.Developer}",
                 FontSize = 12.5,
-                Foreground = LauncherPageTheme.Ink
+                Foreground = dlg.Ink
             });
         }
 
@@ -2430,7 +2450,7 @@ public sealed partial class XboxBigScreenPage
             {
                 Text = string.Join("  ·  ", extraMeta),
                 FontSize = 12,
-                Foreground = LauncherPageTheme.MutedInk
+                Foreground = dlg.MutedInk
             });
         }
 
@@ -2438,10 +2458,10 @@ public sealed partial class XboxBigScreenPage
         topRow.Children.Add(metaStack);
         stack.Children.Add(new Border
         {
-            CornerRadius = new CornerRadius(14),
+            CornerRadius = new CornerRadius(dlg.CardCornerRadius),
             Padding = new Thickness(14, 12, 14, 12),
-            Background = LauncherPageTheme.Surface,
-            BorderBrush = LauncherPageTheme.Border,
+            Background = dlg.Surface,
+            BorderBrush = dlg.Border,
             BorderThickness = new Thickness(1),
             Child = topRow
         });
@@ -2451,27 +2471,26 @@ public sealed partial class XboxBigScreenPage
             Text = !string.IsNullOrWhiteSpace(game.Description) ? game.Description.Trim() : "暂无游戏简介，点击齿轮设置可在线匹配官方资料与介绍。",
             FontSize = 13.5,
             LineHeight = 22,
-            Foreground = LauncherPageTheme.Ink,
+            Foreground = dlg.Ink,
             TextWrapping = TextWrapping.Wrap
         });
 
         _ = LibraryDialogHost.ShowHostedInfoDialogAsync(game.DisplayName, "游戏与详情", "\uE946", stack, HostWindow ?? App.Main);
     }
 
-    private static Border CreateDialogTagPill(string text) => new()
+    private static Border CreateDialogTagPill(BigScreenDialogPalette dlg, string text, bool accent = false) => new()
     {
-        CornerRadius = new CornerRadius(7),
+        CornerRadius = new CornerRadius(dlg.PillCornerRadius),
         Padding = new Thickness(8, 2.5, 8, 2.5),
-        Background = LauncherPageTheme.Card,
-        BorderBrush = LauncherPageTheme.Border,
+        Background = accent ? dlg.AccentTint : dlg.Card,
+        BorderBrush = accent ? dlg.AccentBorder : dlg.Border,
         BorderThickness = new Thickness(0.8),
-        Child = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.Medium, Foreground = LauncherPageTheme.Ink }
+        Child = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.Medium, Foreground = accent ? dlg.Accent : dlg.Ink }
     };
 
-    private static Border CreateTagPill(string text, bool tintedAccent = false, string? glyph = null)
+    private Border CreateTagPill(string text, bool tintedAccent = false, string? glyph = null)
     {
-        var accentColor = AccentBrush.Color;
-        try { accentColor = LauncherPageTheme.Accent.Color; } catch { }
+        var accentColor = ThemeAccentColor;
 
         UIElement child;
         if (!string.IsNullOrEmpty(glyph))
@@ -2495,7 +2514,7 @@ public sealed partial class XboxBigScreenPage
 
         return new Border
         {
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(IsXboxTheme ? 5 : 8),
             Padding = new Thickness(9, 3, 9, 3),
             Background = tintedAccent
                 ? new SolidColorBrush(Color.FromArgb(0x36, accentColor.R, accentColor.G, accentColor.B))

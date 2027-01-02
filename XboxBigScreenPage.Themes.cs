@@ -361,6 +361,8 @@ public sealed partial class XboxBigScreenPage
         ApplyDetailChromeTheme();
         ApplyAllGamesThemeChrome();
         ApplyBottomHintBarTheme();
+        ApplyToastTheme();
+        LibraryDialogHost?.ApplyThemeForDialogHost();
 
         ResetCustomHomeActionFocusVisuals(animate: false);
         CancelXboxBentoStatsLoad();
@@ -578,19 +580,10 @@ public sealed partial class XboxBigScreenPage
             }
         }
 
-        if (StatusToastRow is not null)
-        {
-            StatusToastRow.Background = light
-                ? new SolidColorBrush(Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF))
-                : darkSwitch
-                    ? new SolidColorBrush(Color.FromArgb(0xF2, 0x2A, 0x2E, 0x38))
-                    : new SolidColorBrush(Color.FromArgb(0xCC, 0x0E, 0x16, 0x26));
-            StatusToastRow.BorderBrush = light ? SwitchLightSubtleBorder : new SolidColorBrush(Color.FromArgb(0x34, 0xFF, 0xFF, 0xFF));
-            StatusToastText.Foreground = light ? SwitchLightInkBrush : PureWhiteBrush;
-        }
-
+        ApplyToastTheme();
         ApplyBottomHintBarTheme();
         ApplyCustomDetailThemeVisuals();
+        LibraryDialogHost?.ApplyThemeForDialogHost();
     }
 
     private void RebuildXboxBrowseCollage()
@@ -1405,14 +1398,13 @@ public sealed partial class XboxBigScreenPage
     private void ApplyAllGamesThemeChrome()
     {
         var lightSwitch = IsSwitchLightSurfaceActive;
-        var darkSwitch = IsSwitchDarkSurfaceActive;
 
         // 1) AllGamesOverlay 顶部控件几何与圆角
         var iconRadius = IsXboxTheme ? new CornerRadius(6) : new CornerRadius(20);
         AllGamesBackButton.CornerRadius = iconRadius;
+        AllGamesSortButton.CornerRadius = iconRadius;
         AllGamesSearchIconButton.CornerRadius = iconRadius;
         AllGamesAddIconButton.CornerRadius = iconRadius;
-        AllGamesSortButton.CornerRadius = IsXboxTheme ? new CornerRadius(6) : new CornerRadius(19);
         AllGamesCountBadge.CornerRadius = IsXboxTheme ? new CornerRadius(4) : new CornerRadius(11);
 
         var tabRadius = IsXboxTheme ? new CornerRadius(6) : (IsSwitchTheme ? new CornerRadius(15) : new CornerRadius(19));
@@ -1423,8 +1415,6 @@ public sealed partial class XboxBigScreenPage
 
         if (AllGamesTopRule is not null)
             AllGamesTopRule.Visibility = IsXboxTheme || IsSwitchTheme ? Visibility.Visible : Visibility.Collapsed;
-        if (AllGamesThemeEmblem is not null)
-            AllGamesThemeEmblem.Visibility = IsXboxTheme || IsSwitchTheme ? Visibility.Visible : Visibility.Collapsed;
 
         // 2) Switch / Xbox / PS 各自完整的色彩与表面系统
         switch (_bigScreenTheme)
@@ -1443,25 +1433,19 @@ public sealed partial class XboxBigScreenPage
                         new GradientStop { Offset = 1.00, Color = Color.FromArgb(0xFA, 0x09, 0x0C, 0x0E) }
                     }
                 };
-                AllGamesThemeEmblem.CornerRadius = new CornerRadius(6);
-                AllGamesThemeEmblem.Background = new SolidColorBrush(Color.FromArgb(0x28, 0x2E, 0xD8, 0x52));
-                AllGamesThemeEmblem.BorderBrush = new SolidColorBrush(Color.FromArgb(0x64, 0x2E, 0xD8, 0x52));
-                AllGamesThemeEmblemIcon.Foreground = XboxEyebrowIconBrush;
-                AllGamesOverlayTitle.Foreground = PureWhiteBrush;
                 AllGamesCountBadge.Background = new SolidColorBrush(Color.FromArgb(0x28, 0x2E, 0xD8, 0x52));
                 AllGamesCountBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x4E, 0x2E, 0xD8, 0x52));
                 AllGamesCountText.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xB8, 0xFA, 0xC8));
                 AllGamesHeaderDivider1.Background = new SolidColorBrush(Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
                 AllGamesHeaderDivider2.Background = new SolidColorBrush(Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
-                AllGamesTopRule.Background = new SolidColorBrush(Color.FromArgb(0x26, 0x2E, 0xD8, 0x52));
+                if (AllGamesTopRule is not null)
+                    AllGamesTopRule.Background = new SolidColorBrush(Color.FromArgb(0x26, 0x2E, 0xD8, 0x52));
                 AllGamesTabSegmentedHost.Background = ClearBrush;
                 AllGamesTabSegmentedHost.BorderBrush = ClearBrush;
                 AllGamesTabSegmentedHost.BorderThickness = new Thickness(0);
                 AllGamesTabSegmentedHost.Padding = new Thickness(0);
                 AllGamesTabAllButton.Height = 36;
                 AllGamesTabFavButton.Height = 36;
-                AllGamesTabAllButton.FontSize = 15.5;
-                AllGamesTabFavButton.FontSize = 15.5;
 
                 AllGamesLbBadge.Background = new SolidColorBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF));
                 AllGamesLbBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF));
@@ -1470,10 +1454,7 @@ public sealed partial class XboxBigScreenPage
                 AllGamesLbText.Foreground = new SolidColorBrush(Color.FromArgb(0xD8, 0xE6, 0xF4, 0xEA));
                 AllGamesRbText.Foreground = AllGamesLbText.Foreground;
 
-                AllGamesSortButton.Background = new SolidColorBrush(Color.FromArgb(0xE0, 0x1A, 0x1F, 0x24));
-                AllGamesSortButton.Foreground = PureWhiteBrush;
                 AllGamesSortIcon.Foreground = XboxEyebrowIconBrush;
-                AllGamesSortLabel.Foreground = PureWhiteBrush;
                 AllGamesBackIcon.Foreground = PureWhiteBrush;
                 AllGamesSearchIcon.Foreground = PureWhiteBrush;
                 AllGamesAddIcon.Foreground = PureWhiteBrush;
@@ -1485,14 +1466,17 @@ public sealed partial class XboxBigScreenPage
                 AllGamesFocusPlatformBadge.Background = new SolidColorBrush(Color.FromArgb(0x26, 0x2E, 0xD8, 0x52));
                 AllGamesFocusPlatformBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x4E, 0x2E, 0xD8, 0x52));
                 AllGamesFocusPlatformText.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xB8, 0xFA, 0xC8));
-                AllGamesFocusMeta.Foreground = new SolidColorBrush(Color.FromArgb(0xC2, 0xC8, 0xDC, 0xCE));
+                var xbFocusMetaFg = new SolidColorBrush(Color.FromArgb(0xC2, 0xC8, 0xDC, 0xCE));
+                AllGamesFocusPlaytimeIcon.Foreground = XboxEyebrowIconBrush;
+                AllGamesFocusPlaytimeText.Foreground = xbFocusMetaFg;
+                AllGamesFocusLastIcon.Foreground = XboxEyebrowIconBrush;
+                AllGamesFocusLastText.Foreground = xbFocusMetaFg;
 
                 AllGamesEmptyView.CornerRadius = new CornerRadius(10);
                 AllGamesEmptyView.Background = new SolidColorBrush(Color.FromArgb(0xE2, 0x15, 0x19, 0x1D));
                 AllGamesEmptyView.BorderBrush = XboxCardIdleBorderBrush;
                 AllGamesEmptyIcon.Foreground = XboxEyebrowIconBrush;
                 AllGamesEmptyTitle.Foreground = PureWhiteBrush;
-                AllGamesEmptySubtitle.Foreground = new SolidColorBrush(Color.FromArgb(0xB8, 0xC8, 0xDC, 0xD0));
 
                 // ---- Xbox 全部游戏预览页（主页最右磁贴） ----
                 AllGamesBackdropWallHost.Visibility = Visibility.Visible;
@@ -1536,37 +1520,23 @@ public sealed partial class XboxBigScreenPage
                     }
                 };
 
-                AllGamesPreviewEyebrowBadge.CornerRadius = new CornerRadius(5);
+                AllGamesPreviewEyebrowBadge.CornerRadius = new CornerRadius(8);
                 AllGamesPreviewEyebrowBadge.Background = new SolidColorBrush(Color.FromArgb(0x2C, 0x2E, 0xD8, 0x52));
                 AllGamesPreviewEyebrowBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x5A, 0x2E, 0xD8, 0x52));
                 AllGamesPreviewEyebrowIcon.Foreground = XboxEyebrowIconBrush;
-                AllGamesPreviewEyebrowText.Foreground = PureWhiteBrush;
-                AllGamesPreviewMetaDot.Fill = XboxAccentBrush;
-                AllGamesPreviewMetaLine.Foreground = new SolidColorBrush(Color.FromArgb(0xC8, 0xCC, 0xE2, 0xD2));
                 AllGamesPreviewTitle.Foreground = PureWhiteBrush;
-                AllGamesPreviewSubtitle.Foreground = new SolidColorBrush(Color.FromArgb(0xBE, 0xC6, 0xD8, 0xCE));
 
                 AllGamesPreviewStatsCard.CornerRadius = new CornerRadius(8);
                 AllGamesPreviewStatsCard.Background = new SolidColorBrush(Color.FromArgb(0xE4, 0x16, 0x1B, 0x1F));
                 AllGamesPreviewStatsCard.BorderBrush = XboxCardIdleBorderBrush;
-                var xbLabelFg = new SolidColorBrush(Color.FromArgb(0xA4, 0xBE, 0xD4, 0xC6));
-                var xbUnitFg = new SolidColorBrush(Color.FromArgb(0xB8, 0xC8, 0xDC, 0xD0));
-                AllGamesStat1Label.Foreground = xbLabelFg;
-                AllGamesStat2Label.Foreground = xbLabelFg;
-                AllGamesStat3Label.Foreground = xbLabelFg;
+                AllGamesStat1Icon.Foreground = XboxEyebrowIconBrush;
+                AllGamesStat2Icon.Foreground = XboxEyebrowIconBrush;
+                AllGamesStat3Icon.Foreground = HeartPinkBrush;
                 AllGamesStat1Value.Foreground = PureWhiteBrush;
                 AllGamesStat2Value.Foreground = XboxEyebrowIconBrush;
                 AllGamesStat3Value.Foreground = PureWhiteBrush;
-                AllGamesStat1Unit.Foreground = xbUnitFg;
-                AllGamesStat2Unit.Foreground = xbUnitFg;
-                AllGamesStat3Unit.Foreground = xbUnitFg;
                 AllGamesPreviewStatDivider1.Background = new SolidColorBrush(Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF));
                 AllGamesPreviewStatDivider2.Background = AllGamesPreviewStatDivider1.Background;
-                AllGamesPreviewThumbsCaption.Foreground = xbLabelFg;
-                AllGamesPreviewThumbsBadge.CornerRadius = new CornerRadius(4);
-                AllGamesPreviewThumbsBadge.Background = new SolidColorBrush(Color.FromArgb(0x24, 0x2E, 0xD8, 0x52));
-                AllGamesPreviewThumbsBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x46, 0x2E, 0xD8, 0x52));
-                AllGamesPreviewThumbsCount.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xC6, 0xFA, 0xD4));
 
                 AllGamesPreviewAddButton.Foreground = PureWhiteBrush;
                 if (EmptyLibraryAddBtn is not null)
@@ -1611,17 +1581,13 @@ public sealed partial class XboxBigScreenPage
                         }
                     };
 
-                AllGamesThemeEmblem.CornerRadius = new CornerRadius(15);
-                AllGamesThemeEmblem.Background = lightSwitch ? SwitchLightEmblemBg : SwitchDarkEmblemBg;
-                AllGamesThemeEmblem.BorderBrush = subtleBorder;
-                AllGamesThemeEmblemIcon.Foreground = accent;
-                AllGamesOverlayTitle.Foreground = ink;
                 AllGamesCountBadge.Background = lightSwitch ? SwitchLightSubBadgeBg : SwitchDarkSubBadgeBg;
                 AllGamesCountBadge.BorderBrush = subtleBorder;
                 AllGamesCountText.Foreground = muted;
                 AllGamesHeaderDivider1.Background = subtleBorder;
                 AllGamesHeaderDivider2.Background = subtleBorder;
-                AllGamesTopRule.Background = subtleBorder;
+                if (AllGamesTopRule is not null)
+                    AllGamesTopRule.Background = subtleBorder;
 
                 AllGamesTabSegmentedHost.CornerRadius = new CornerRadius(19);
                 AllGamesTabSegmentedHost.Padding = new Thickness(3.5);
@@ -1630,8 +1596,6 @@ public sealed partial class XboxBigScreenPage
                 AllGamesTabSegmentedHost.BorderThickness = new Thickness(1);
                 AllGamesTabAllButton.Height = 32;
                 AllGamesTabFavButton.Height = 32;
-                AllGamesTabAllButton.FontSize = 13.5;
-                AllGamesTabFavButton.FontSize = 13.5;
 
                 AllGamesLbBadge.Background = lightSwitch ? LightHintDpadBg : DarkHintDpadBg;
                 AllGamesLbBadge.BorderBrush = lightSwitch ? LightHintDpadBorder : DarkHintDpadBorder;
@@ -1640,10 +1604,7 @@ public sealed partial class XboxBigScreenPage
                 AllGamesLbText.Foreground = ink;
                 AllGamesRbText.Foreground = ink;
 
-                AllGamesSortButton.Background = cardBg;
-                AllGamesSortButton.Foreground = ink;
                 AllGamesSortIcon.Foreground = accent;
-                AllGamesSortLabel.Foreground = ink;
                 AllGamesBackIcon.Foreground = ink;
                 AllGamesSearchIcon.Foreground = ink;
                 AllGamesAddIcon.Foreground = ink;
@@ -1655,14 +1616,16 @@ public sealed partial class XboxBigScreenPage
                 AllGamesFocusPlatformBadge.Background = lightSwitch ? SwitchLightSubBadgeBg : SwitchDarkSubBadgeBg;
                 AllGamesFocusPlatformBadge.BorderBrush = subtleBorder;
                 AllGamesFocusPlatformText.Foreground = muted;
-                AllGamesFocusMeta.Foreground = muted;
+                AllGamesFocusPlaytimeIcon.Foreground = accent;
+                AllGamesFocusPlaytimeText.Foreground = muted;
+                AllGamesFocusLastIcon.Foreground = accent;
+                AllGamesFocusLastText.Foreground = muted;
 
                 AllGamesEmptyView.CornerRadius = new CornerRadius(18);
                 AllGamesEmptyView.Background = cardBg;
                 AllGamesEmptyView.BorderBrush = subtleBorder;
                 AllGamesEmptyIcon.Foreground = accent;
                 AllGamesEmptyTitle.Foreground = ink;
-                AllGamesEmptySubtitle.Foreground = muted;
 
                 // ---- Switch 全部软件预览页（主页最右磁贴，无缝保持 Switch 白/黑画布） ----
                 AllGamesBackdropWallHost.Visibility = Visibility.Collapsed;
@@ -1670,7 +1633,7 @@ public sealed partial class XboxBigScreenPage
                 AllGamesBackdropGlow.Background = ClearBrush;
                 AllGamesBackdropLeftScrim.Background = ClearBrush;
 
-                AllGamesPreviewEyebrowBadge.CornerRadius = new CornerRadius(10);
+                AllGamesPreviewEyebrowBadge.CornerRadius = new CornerRadius(12);
                 AllGamesPreviewEyebrowBadge.Background = lightSwitch
                     ? new SolidColorBrush(Color.FromArgb(0x18, 0x1A, 0x90, 0xE8))
                     : new SolidColorBrush(Color.FromArgb(0x28, 0x32, 0xD6, 0xF5));
@@ -1678,31 +1641,19 @@ public sealed partial class XboxBigScreenPage
                     ? new SolidColorBrush(Color.FromArgb(0x3C, 0x1A, 0x90, 0xE8))
                     : new SolidColorBrush(Color.FromArgb(0x52, 0x32, 0xD6, 0xF5));
                 AllGamesPreviewEyebrowIcon.Foreground = accent;
-                AllGamesPreviewEyebrowText.Foreground = accent;
-                AllGamesPreviewMetaDot.Fill = muted;
-                AllGamesPreviewMetaLine.Foreground = muted;
                 AllGamesPreviewTitle.Foreground = ink;
-                AllGamesPreviewSubtitle.Foreground = muted;
 
                 AllGamesPreviewStatsCard.CornerRadius = new CornerRadius(16);
                 AllGamesPreviewStatsCard.Background = cardBg;
                 AllGamesPreviewStatsCard.BorderBrush = subtleBorder;
-                AllGamesStat1Label.Foreground = muted;
-                AllGamesStat2Label.Foreground = muted;
-                AllGamesStat3Label.Foreground = muted;
+                AllGamesStat1Icon.Foreground = accent;
+                AllGamesStat2Icon.Foreground = accent;
+                AllGamesStat3Icon.Foreground = SwitchFavIndicatorBrush;
                 AllGamesStat1Value.Foreground = ink;
                 AllGamesStat2Value.Foreground = accent;
                 AllGamesStat3Value.Foreground = ink;
-                AllGamesStat1Unit.Foreground = muted;
-                AllGamesStat2Unit.Foreground = muted;
-                AllGamesStat3Unit.Foreground = muted;
                 AllGamesPreviewStatDivider1.Background = subtleBorder;
                 AllGamesPreviewStatDivider2.Background = subtleBorder;
-                AllGamesPreviewThumbsCaption.Foreground = muted;
-                AllGamesPreviewThumbsBadge.CornerRadius = new CornerRadius(9);
-                AllGamesPreviewThumbsBadge.Background = lightSwitch ? SwitchLightSubBadgeBg : SwitchDarkSubBadgeBg;
-                AllGamesPreviewThumbsBadge.BorderBrush = subtleBorder;
-                AllGamesPreviewThumbsCount.Foreground = ink;
 
                 AllGamesPreviewAddButton.Background = cardBg;
                 AllGamesPreviewAddButton.Foreground = ink;
@@ -1729,7 +1680,6 @@ public sealed partial class XboxBigScreenPage
                         new GradientStop { Offset = 1.00, Color = Color.FromArgb(0xF2, 0x05, 0x08, 0x10) }
                     }
                 };
-                AllGamesOverlayTitle.Foreground = PureWhiteBrush;
                 AllGamesCountBadge.Background = new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
                 AllGamesCountBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
                 AllGamesCountText.Foreground = new SolidColorBrush(Color.FromArgb(0xDC, 0xF0, 0xFA, 0xFF));
@@ -1741,8 +1691,6 @@ public sealed partial class XboxBigScreenPage
                 AllGamesTabSegmentedHost.Padding = new Thickness(0);
                 AllGamesTabAllButton.Height = 38;
                 AllGamesTabFavButton.Height = 38;
-                AllGamesTabAllButton.FontSize = 17;
-                AllGamesTabFavButton.FontSize = 17;
 
                 AllGamesLbBadge.Background = new SolidColorBrush(Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF));
                 AllGamesLbBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x34, 0xFF, 0xFF, 0xFF));
@@ -1751,10 +1699,7 @@ public sealed partial class XboxBigScreenPage
                 AllGamesLbText.Foreground = new SolidColorBrush(Color.FromArgb(0xB8, 0xE4, 0xF2, 0xFF));
                 AllGamesRbText.Foreground = AllGamesLbText.Foreground;
 
-                AllGamesSortButton.Background = new SolidColorBrush(Color.FromArgb(0x34, 0x19, 0x23, 0x38));
-                AllGamesSortButton.Foreground = PureWhiteBrush;
                 AllGamesSortIcon.Foreground = PureWhiteBrush;
-                AllGamesSortLabel.Foreground = PureWhiteBrush;
                 AllGamesBackIcon.Foreground = PureWhiteBrush;
                 AllGamesSearchIcon.Foreground = PureWhiteBrush;
                 AllGamesAddIcon.Foreground = PureWhiteBrush;
@@ -1765,7 +1710,6 @@ public sealed partial class XboxBigScreenPage
                 AllGamesEmptyView.BorderBrush = new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
                 AllGamesEmptyIcon.Foreground = PsEyebrowIconBrush;
                 AllGamesEmptyTitle.Foreground = PureWhiteBrush;
-                AllGamesEmptySubtitle.Foreground = new SolidColorBrush(Color.FromArgb(0xB8, 0xD2, 0xE2, 0xF8));
 
                 AllGamesBackdropWallHost.Visibility = Visibility.Visible;
                 AllGamesBackdropWallHost.Opacity = 0.82;
@@ -1809,15 +1753,11 @@ public sealed partial class XboxBigScreenPage
                     }
                 };
 
-                AllGamesPreviewEyebrowBadge.CornerRadius = new CornerRadius(10);
+                AllGamesPreviewEyebrowBadge.CornerRadius = new CornerRadius(12);
                 AllGamesPreviewEyebrowBadge.Background = new SolidColorBrush(Color.FromArgb(0x26, 0x38, 0xBD, 0xF8));
                 AllGamesPreviewEyebrowBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x44, 0x60, 0xC8, 0xFF));
                 AllGamesPreviewEyebrowIcon.Foreground = PsEyebrowIconBrush;
-                AllGamesPreviewEyebrowText.Foreground = PureWhiteBrush;
-                AllGamesPreviewMetaDot.Fill = new SolidColorBrush(Color.FromArgb(0x66, 0xB8, 0xD8, 0xFA));
-                AllGamesPreviewMetaLine.Foreground = new SolidColorBrush(Color.FromArgb(0xB8, 0xD4, 0xF0, 0xFF));
                 AllGamesPreviewTitle.Foreground = PureWhiteBrush;
-                AllGamesPreviewSubtitle.Foreground = new SolidColorBrush(Color.FromArgb(0xB4, 0xCF, 0xE6, 0xFF));
 
                 AllGamesPreviewStatsCard.CornerRadius = new CornerRadius(16);
                 AllGamesPreviewStatsCard.Background = new LinearGradientBrush
@@ -1831,24 +1771,14 @@ public sealed partial class XboxBigScreenPage
                     }
                 };
                 AllGamesPreviewStatsCard.BorderBrush = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
-                var psLabelFg = new SolidColorBrush(Color.FromArgb(0x98, 0xBE, 0xD9, 0xF5));
-                var psUnitFg = new SolidColorBrush(Color.FromArgb(0xA8, 0xCA, 0xE5, 0xFA));
-                AllGamesStat1Label.Foreground = psLabelFg;
-                AllGamesStat2Label.Foreground = psLabelFg;
-                AllGamesStat3Label.Foreground = psLabelFg;
+                AllGamesStat1Icon.Foreground = PsEyebrowIconBrush;
+                AllGamesStat2Icon.Foreground = PsEyebrowIconBrush;
+                AllGamesStat3Icon.Foreground = HeartPinkBrush;
                 AllGamesStat1Value.Foreground = PureWhiteBrush;
                 AllGamesStat2Value.Foreground = PsEyebrowIconBrush;
                 AllGamesStat3Value.Foreground = PureWhiteBrush;
-                AllGamesStat1Unit.Foreground = psUnitFg;
-                AllGamesStat2Unit.Foreground = psUnitFg;
-                AllGamesStat3Unit.Foreground = psUnitFg;
                 AllGamesPreviewStatDivider1.Background = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
                 AllGamesPreviewStatDivider2.Background = AllGamesPreviewStatDivider1.Background;
-                AllGamesPreviewThumbsCaption.Foreground = psLabelFg;
-                AllGamesPreviewThumbsBadge.CornerRadius = new CornerRadius(8);
-                AllGamesPreviewThumbsBadge.Background = new SolidColorBrush(Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF));
-                AllGamesPreviewThumbsBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
-                AllGamesPreviewThumbsCount.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xDC, 0xEE, 0xFF));
 
                 AllGamesPreviewAddButton.Foreground = PureWhiteBrush;
                 if (EmptyLibraryAddBtn is not null)
@@ -1862,6 +1792,44 @@ public sealed partial class XboxBigScreenPage
         }
 
         UpdateAllGamesHeaderTabVisuals();
+    }
+
+    private void ApplyToastTheme()
+    {
+        if (StatusToastRow is null || StatusToastText is null) return;
+        switch (_bigScreenTheme)
+        {
+            case BigScreenTheme.Xbox:
+                StatusToastRow.CornerRadius = new CornerRadius(8);
+                StatusToastRow.Background = new SolidColorBrush(Color.FromArgb(0xEC, 0x14, 0x1A, 0x1E));
+                StatusToastRow.BorderBrush = new SolidColorBrush(Color.FromArgb(0x52, 0x2E, 0xD8, 0x52));
+                StatusToastText.Foreground = PureWhiteBrush;
+                break;
+
+            case BigScreenTheme.Switch:
+                if (IsSwitchLightSurfaceActive)
+                {
+                    StatusToastRow.CornerRadius = new CornerRadius(15);
+                    StatusToastRow.Background = new SolidColorBrush(Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF));
+                    StatusToastRow.BorderBrush = new SolidColorBrush(Color.FromArgb(0x26, 0x1A, 0x90, 0xE8));
+                    StatusToastText.Foreground = SwitchLightInkBrush;
+                }
+                else
+                {
+                    StatusToastRow.CornerRadius = new CornerRadius(15);
+                    StatusToastRow.Background = new SolidColorBrush(Color.FromArgb(0xF2, 0x28, 0x2C, 0x36));
+                    StatusToastRow.BorderBrush = new SolidColorBrush(Color.FromArgb(0x42, 0x32, 0xD6, 0xF5));
+                    StatusToastText.Foreground = PureWhiteBrush;
+                }
+                break;
+
+            default:
+                StatusToastRow.CornerRadius = new CornerRadius(15);
+                StatusToastRow.Background = new SolidColorBrush(Color.FromArgb(0xDC, 0x0C, 0x15, 0x28));
+                StatusToastRow.BorderBrush = new SolidColorBrush(Color.FromArgb(0x44, 0x60, 0xC8, 0xFF));
+                StatusToastText.Foreground = PureWhiteBrush;
+                break;
+        }
     }
 
     private void ApplyBottomHintBarTheme()

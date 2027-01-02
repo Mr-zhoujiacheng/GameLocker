@@ -1,7 +1,12 @@
+using GameLocker.Models;
+using GameLocker.Services;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using Windows.Foundation;
+using Windows.UI;
 
 namespace GameLocker.Controls;
 
@@ -18,6 +23,7 @@ public sealed partial class XboxStartupView : UserControl
     public XboxStartupView(string? statusText = null)
     {
         InitializeComponent();
+        ApplyBigScreenTheme(SettingsService.Current.BigScreenTheme);
         if (!string.IsNullOrWhiteSpace(statusText))
             StatusLabel.Text = statusText;
 
@@ -48,6 +54,80 @@ public sealed partial class XboxStartupView : UserControl
         if (string.IsNullOrWhiteSpace(statusText)) return;
         StatusLabel.Text = statusText;
     }
+
+    private void ApplyBigScreenTheme(BigScreenTheme theme)
+    {
+        switch (theme)
+        {
+            case BigScreenTheme.Xbox:
+                RequestedTheme = ElementTheme.Dark;
+                BackdropRoot.Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x0A, 0x0D, 0x0F));
+                AuroraLeft.Background = CreateRadial(0.34, 0.34, 0.54, 0.76, Color.FromArgb(0x52, 0x10, 0x7C, 0x10), Color.FromArgb(0x20, 0x0E, 0x3A, 0x1C), Color.FromArgb(0x00, 0x0A, 0x0D, 0x0F));
+                AuroraRight.Background = CreateRadial(0.68, 0.56, 0.50, 0.72, Color.FromArgb(0x46, 0x2E, 0xD8, 0x52), Color.FromArgb(0x18, 0x12, 0x4A, 0x24), Color.FromArgb(0x00, 0x0A, 0x0D, 0x0F));
+                CenterGlow.Background = CreateRadial(0.50, 0.44, 0.34, 0.44, Color.FromArgb(0x42, 0x2E, 0xD8, 0x52), Color.FromArgb(0x16, 0x10, 0x7C, 0x10), Color.FromArgb(0x00, 0x0A, 0x0D, 0x0F));
+                OuterPulseRing.Stroke = new SolidColorBrush(Color.FromArgb(0x34, 0x2E, 0xD8, 0x52));
+                InnerPulseRing.Stroke = new SolidColorBrush(Color.FromArgb(0x56, 0x52, 0xF0, 0x78));
+                LogoGlow.Fill = CreateRadial(0.5, 0.5, 0.5, 0.5, Color.FromArgb(0x46, 0x2E, 0xD8, 0x52), Color.FromArgb(0x14, 0x10, 0x7C, 0x10), Color.FromArgb(0x00, 0x0A, 0x0D, 0x0F));
+                BrandTitle.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xF6, 0xFA, 0xFC));
+                StatusLabel.Foreground = new SolidColorBrush(Color.FromArgb(0xB4, 0xBE, 0xDC, 0xC8));
+                Track.Background = new SolidColorBrush(Color.FromArgb(0x26, 0xC8, 0xF5, 0xD6));
+                GlintBar.Background = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0), EndPoint = new Point(1, 0),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x00, 0x2E, 0xD8, 0x52) },
+                        new GradientStop { Offset = 0.35, Color = Color.FromArgb(0xFF, 0x18, 0xB8, 0x4E) },
+                        new GradientStop { Offset = 0.68, Color = Color.FromArgb(0xFF, 0x5E, 0xF5, 0x8A) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0x00, 0x5E, 0xF5, 0x8A) }
+                    }
+                };
+                break;
+
+            case BigScreenTheme.Switch:
+                var day = SwitchThemeClock.IsDaytimeNow();
+                var baseBg = day ? Color.FromArgb(0xFF, 0xF1, 0xF3, 0xF6) : Color.FromArgb(0xFF, 0x1B, 0x1D, 0x24);
+                var fadeZero = Color.FromArgb(0x00, baseBg.R, baseBg.G, baseBg.B);
+                RequestedTheme = day ? ElementTheme.Light : ElementTheme.Dark;
+                BackdropRoot.Background = new SolidColorBrush(baseBg);
+                AuroraLeft.Background = CreateRadial(0.28, 0.34, 0.48, 0.68, Color.FromArgb(day ? (byte)0x28 : (byte)0x38, 0x00, 0xB8, 0xE6), Color.FromArgb(day ? (byte)0x0E : (byte)0x14, 0x1A, 0x90, 0xE8), fadeZero);
+                AuroraRight.Background = CreateRadial(0.72, 0.56, 0.48, 0.68, Color.FromArgb(day ? (byte)0x24 : (byte)0x32, 0xFF, 0x3B, 0x4E), Color.FromArgb(day ? (byte)0x0C : (byte)0x12, 0xE6, 0x00, 0x12), fadeZero);
+                CenterGlow.Background = CreateRadial(0.50, 0.44, 0.32, 0.42, Color.FromArgb(day ? (byte)0x22 : (byte)0x32, 0x1A, 0x90, 0xE8), Color.FromArgb(0x0E, 0x00, 0xB8, 0xE6), fadeZero);
+                OuterPulseRing.Stroke = new SolidColorBrush(Color.FromArgb(day ? (byte)0x36 : (byte)0x42, 0x1A, 0x90, 0xE8));
+                InnerPulseRing.Stroke = new SolidColorBrush(Color.FromArgb(day ? (byte)0x46 : (byte)0x52, 0xFF, 0x3B, 0x4E));
+                LogoGlow.Fill = CreateRadial(0.5, 0.5, 0.5, 0.5, Color.FromArgb(day ? (byte)0x24 : (byte)0x34, 0x1A, 0x90, 0xE8), Color.FromArgb(0x0E, 0x00, 0xB8, 0xE6), fadeZero);
+                BrandTitle.Foreground = new SolidColorBrush(day ? Color.FromArgb(0xFF, 0x1E, 0x22, 0x2A) : Color.FromArgb(0xFF, 0xF5, 0xF7, 0xFA));
+                StatusLabel.Foreground = new SolidColorBrush(day ? Color.FromArgb(0xFF, 0x5A, 0x64, 0x74) : Color.FromArgb(0xFF, 0xA6, 0xB0, 0xC2));
+                Track.Background = new SolidColorBrush(day ? Color.FromArgb(0x1C, 0x00, 0x00, 0x00) : Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+                GlintBar.Background = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0), EndPoint = new Point(1, 0),
+                    GradientStops =
+                    {
+                        new GradientStop { Offset = 0.00, Color = Color.FromArgb(0x00, 0x00, 0xB8, 0xE6) },
+                        new GradientStop { Offset = 0.30, Color = Color.FromArgb(0xFF, 0x00, 0xB8, 0xE6) },
+                        new GradientStop { Offset = 0.55, Color = Color.FromArgb(0xFF, 0x1A, 0x90, 0xE8) },
+                        new GradientStop { Offset = 0.80, Color = Color.FromArgb(0xFF, 0xFF, 0x3B, 0x4E) },
+                        new GradientStop { Offset = 1.00, Color = Color.FromArgb(0x00, 0xFF, 0x3B, 0x4E) }
+                    }
+                };
+                break;
+        }
+    }
+
+    private static RadialGradientBrush CreateRadial(double cx, double cy, double rx, double ry, Color c0, Color c1, Color c2) => new()
+    {
+        Center = new Point(cx, cy),
+        GradientOrigin = new Point(cx, cy),
+        RadiusX = rx,
+        RadiusY = ry,
+        GradientStops =
+        {
+            new GradientStop { Offset = 0.00, Color = c0 },
+            new GradientStop { Offset = 0.55, Color = c1 },
+            new GradientStop { Offset = 1.00, Color = c2 }
+        }
+    };
 
     private void BuildEntranceStoryboard()
     {

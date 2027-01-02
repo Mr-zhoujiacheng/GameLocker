@@ -766,7 +766,10 @@ public sealed partial class GameLibraryPage : Page
     internal void ApplyThemeForDialogHost()
     {
         if (IsDialogHostOnly)
-            ApplyThemeVisuals(SettingsService.Current.TileTheme);
+        {
+            RequestedTheme = BigScreenDialogTheme.Current.ElementTheme;
+            return;
+        }
     }
 
     internal void HandleHostedDialogGamepad(GamepadButtons buttons)
@@ -808,7 +811,7 @@ public sealed partial class GameLibraryPage : Page
         _externalHostWindow = hostWindow;
         _externalStatus = onStatus;
         _externalLibraryChanged = onLibraryChanged;
-        ApplyThemeVisuals(SettingsService.Current.TileTheme);
+        ApplyThemeForDialogHost();
         try
         {
             _games = GameLibraryStore.Load();
@@ -832,7 +835,7 @@ public sealed partial class GameLibraryPage : Page
         _externalHostWindow = hostWindow;
         _externalStatus = onStatus;
         _externalLibraryChanged = onLibraryChanged;
-        ApplyThemeVisuals(SettingsService.Current.TileTheme);
+        ApplyThemeForDialogHost();
         try
         {
             _games = GameLibraryStore.Load();
@@ -856,7 +859,7 @@ public sealed partial class GameLibraryPage : Page
     {
         if (_dialog is not null || XamlRoot is null) return;
         _externalHostWindow = hostWindow;
-        ApplyThemeVisuals(SettingsService.Current.TileTheme);
+        ApplyThemeForDialogHost();
         try
         {
             var dialog = new ContentDialog
@@ -3368,26 +3371,26 @@ public sealed partial class GameLibraryPage : Page
         });
     }
 
-    private static Border CreateQuickInfoChip(string glyph, string text, bool highlight = false) =>
+    private Border CreateQuickInfoChip(string glyph, string text, bool highlight = false) =>
         CreateQuickInfoChip(glyph, text, out _, highlight);
 
-    private static Border CreateQuickInfoChip(string glyph, string text, out TextBlock textBlock, bool highlight = false)
+    private Border CreateQuickInfoChip(string glyph, string text, out TextBlock textBlock, bool highlight = false)
     {
         textBlock = new TextBlock
         {
             Text = text,
             FontSize = 11,
             FontWeight = highlight ? FontWeights.SemiBold : FontWeights.Normal,
-            Foreground = highlight ? LauncherPageTheme.Accent : LauncherPageTheme.Ink,
+            Foreground = highlight ? DlgAccent : DlgInk,
             VerticalAlignment = VerticalAlignment.Center
         };
         return new Border
         {
             Margin = new Thickness(0, 0, 6, 4),
             Padding = new Thickness(8, 3, 9, 3),
-            CornerRadius = new CornerRadius(6),
-            Background = highlight ? LauncherPageTheme.AccentTint : LauncherPageTheme.Surface,
-            BorderBrush = highlight ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border,
+            CornerRadius = new CornerRadius(DlgRadius(6)),
+            Background = highlight ? DlgAccentTint : DlgSurface,
+            BorderBrush = highlight ? DlgAccentBorder : DlgBorder,
             BorderThickness = new Thickness(1),
             Child = new StackPanel
             {
@@ -3399,7 +3402,7 @@ public sealed partial class GameLibraryPage : Page
                     {
                         Glyph = glyph,
                         FontSize = 11,
-                        Foreground = highlight ? LauncherPageTheme.Accent : LauncherPageTheme.MutedInk,
+                        Foreground = highlight ? DlgAccent : DlgMutedInk,
                         VerticalAlignment = VerticalAlignment.Center
                     },
                     textBlock
@@ -3755,9 +3758,8 @@ public sealed partial class GameLibraryPage : Page
     {
         if (_dialog is not null || XamlRoot is null) return;
 
-        var theme = SettingsService.Current.TileTheme;
-        var cardRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 10));
-        var pillRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 6));
+        var cardRadius = new CornerRadius(DlgRadius(10));
+        var pillRadius = new CornerRadius(DlgRadius(6));
         Func<Task>? nextAction = null;
         var stack = new StackPanel { Spacing = 10, MinWidth = DialogContentWidth };
 
@@ -3776,7 +3778,7 @@ public sealed partial class GameLibraryPage : Page
                 {
                     Glyph = "\uE71B",
                     FontSize = 12,
-                    Foreground = game.IsAvailable ? LauncherPageTheme.Accent : LauncherPageTheme.Warning,
+                    Foreground = game.IsAvailable ? DlgAccent : DlgWarning,
                     VerticalAlignment = VerticalAlignment.Center
                 },
                 new TextBlock
@@ -3784,7 +3786,7 @@ public sealed partial class GameLibraryPage : Page
                     Text = "启动入口",
                     FontSize = 12,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = LauncherPageTheme.Ink,
+                    Foreground = DlgInk,
                     VerticalAlignment = VerticalAlignment.Center
                 }
             }
@@ -3793,15 +3795,15 @@ public sealed partial class GameLibraryPage : Page
         {
             CornerRadius = pillRadius,
             Padding = new Thickness(8, 2, 8, 2),
-            Background = LauncherPageTheme.Card,
+            Background = DlgCard,
             BorderThickness = new Thickness(1),
-            BorderBrush = game.IsAvailable ? LauncherPageTheme.Success : LauncherPageTheme.Warning,
+            BorderBrush = game.IsAvailable ? DlgSuccess : DlgWarning,
             Child = new TextBlock
             {
                 Text = game.IsAvailable ? "入口有效" : game.UnavailableLabel,
                 FontSize = 10.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = game.IsAvailable ? LauncherPageTheme.Success : LauncherPageTheme.Warning
+                Foreground = game.IsAvailable ? DlgSuccess : DlgWarning
             }
         };
         Grid.SetColumn(availBadge, 1);
@@ -3815,10 +3817,10 @@ public sealed partial class GameLibraryPage : Page
                 targetTop,
                 new Border
                 {
-                    CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 7)),
+                    CornerRadius = new CornerRadius(DlgRadius(7)),
                     Padding = new Thickness(9, 6, 9, 6),
-                    Background = LauncherPageTheme.Card,
-                    BorderBrush = LauncherPageTheme.Border,
+                    Background = DlgCard,
+                    BorderBrush = DlgBorder,
                     BorderThickness = new Thickness(1),
                     Child = new TextBlock
                     {
@@ -3826,7 +3828,7 @@ public sealed partial class GameLibraryPage : Page
                         FontSize = 11.5,
                         TextWrapping = TextWrapping.Wrap,
                         IsTextSelectionEnabled = true,
-                        Foreground = LauncherPageTheme.MutedInk
+                        Foreground = DlgMutedInk
                     }
                 }
             }
@@ -3837,7 +3839,7 @@ public sealed partial class GameLibraryPage : Page
                 Text = "找不到游戏程序。请检查游戏目录或磁盘，移动游戏后可用「重新选择入口」指定新位置，已有记录会保留。",
                 TextWrapping = TextWrapping.Wrap,
                 FontSize = 11.5,
-                Foreground = LauncherPageTheme.Warning
+                Foreground = DlgWarning
             });
         var hasLauncher = LaunchService.HasLauncherEntry(game);
         var canBypassLauncher = LaunchService.CanBypassLauncher(game, out var realGameExe);
@@ -3864,8 +3866,8 @@ public sealed partial class GameLibraryPage : Page
         {
             CornerRadius = cardRadius,
             Padding = new Thickness(12, 10, 12, 10),
-            Background = LauncherPageTheme.Surface,
-            BorderBrush = LauncherPageTheme.Border,
+            Background = DlgSurface,
+            BorderBrush = DlgBorder,
             BorderThickness = new Thickness(1),
             Child = targetCardBody
         });
@@ -3914,7 +3916,7 @@ public sealed partial class GameLibraryPage : Page
         }
         stack.Children.Add(actionsGrid);
 
-        stack.Children.Add(new Border { Height = 1, Background = LauncherPageTheme.Border, Opacity = 0.28, Margin = new Thickness(0, 2, 0, 2) });
+        stack.Children.Add(new Border { Height = 1, Background = DlgBorder, Opacity = 0.35, Margin = new Thickness(0, 2, 0, 2) });
         stack.Children.Add(DialogAction("从仓库移除", "仅移除记录，保留本地游戏与存档", "\uE74D",
             () => RemoveAsync(_games.Find(g => g.Id == game.Id) ?? game), danger: true));
 
@@ -4820,16 +4822,16 @@ public sealed partial class GameLibraryPage : Page
         return button;
     }
 
-    private static Button CreateActionButton(string label) =>
+    private Button CreateActionButton(string label) =>
         new()
         {
             Content = label,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             MinHeight = 36,
-            CornerRadius = new CornerRadius(8),
-            Background = LauncherPageTheme.Surface,
-            Foreground = LauncherPageTheme.Ink,
-            BorderBrush = LauncherPageTheme.Border,
+            CornerRadius = new CornerRadius(DlgRadius(8)),
+            Background = DlgSurface,
+            Foreground = DlgInk,
+            BorderBrush = DlgBorder,
             BorderThickness = new Thickness(1)
         };
 

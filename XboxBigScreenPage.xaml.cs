@@ -365,40 +365,11 @@ public sealed partial class XboxBigScreenPage : Page
             UiSound.Play(kind, ActiveSoundProfile);
     }
 
-    private Brush GetThemeAccentBrush()
-    {
-        if (_bigScreenTheme != BigScreenTheme.PlayStation) return ThemeAccentBrush;
-        try { return LauncherPageTheme.Accent; }
-        catch { return AccentBrush; }
-    }
+    private Brush GetThemeAccentBrush() => ThemeAccentBrush;
 
-    private Brush GetThemeIdleBorderBrush()
-    {
-        if (_bigScreenTheme != BigScreenTheme.PlayStation) return ThemeCardIdleBorderBrush;
-        try
-        {
-            var accent = LauncherPageTheme.Accent.Color;
-            return new SolidColorBrush(Color.FromArgb(0x6E, accent.R, accent.G, accent.B));
-        }
-        catch
-        {
-            return new SolidColorBrush(Color.FromArgb(0x55, 0x60, 0xC8, 0xFF));
-        }
-    }
+    private Brush GetThemeIdleBorderBrush() => ThemeCardIdleBorderBrush;
 
-    private Brush GetThemeSoftBorderBrush()
-    {
-        if (_bigScreenTheme != BigScreenTheme.PlayStation) return ThemeSoftFocusRingBrush;
-        try
-        {
-            var border = LauncherPageTheme.AccentBorder.Color;
-            return new SolidColorBrush(Color.FromArgb(0xB8, border.R, border.G, border.B));
-        }
-        catch
-        {
-            return new SolidColorBrush(Color.FromArgb(0x88, 0x60, 0xC8, 0xFF));
-        }
-    }
+    private Brush GetThemeSoftBorderBrush() => ThemeSoftFocusRingBrush;
 
     private void OnPageLoaded(object sender, RoutedEventArgs e)
     {
@@ -3489,11 +3460,14 @@ public sealed partial class XboxBigScreenPage : Page
 
     internal void ShowToast(string message, bool isWarning = false)
     {
+        ApplyToastTheme();
         StatusToastText.Text = message;
         StatusToastIcon.Glyph = isWarning ? "\uE7BA" : "\uE946";
         StatusToastIcon.Foreground = isWarning
-            ? new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xB3, 0x47))
-            : AccentBrush;
+            ? new SolidColorBrush(IsSwitchLightSurfaceActive
+                ? Color.FromArgb(0xFF, 0xD9, 0x77, 0x06)
+                : Color.FromArgb(0xFF, 0xFF, 0xB3, 0x47))
+            : ThemeAccentBrush;
         HintKeysRow.Visibility = Visibility.Collapsed;
         StatusToastRow.Visibility = Visibility.Visible;
         BottomHintBarHost.Visibility = Visibility.Visible;

@@ -269,24 +269,24 @@ internal static class AuroraPrismVisuals
         var microStar = (Path)host.Children[3];
 
         var r = Math.Clamp(radius, 4, 12);
-        outerGlow.Width = width + 8;
-        outerGlow.Height = height + 8;
-        outerGlow.CornerRadius = new CornerRadius(r + 3);
-        Canvas.SetLeft(outerGlow, -4);
-        Canvas.SetTop(outerGlow, -4);
+        outerGlow.Width = width + 7;
+        outerGlow.Height = height + 7;
+        outerGlow.CornerRadius = new CornerRadius(r + 3.5);
+        Canvas.SetLeft(outerGlow, -3.5);
+        Canvas.SetTop(outerGlow, -3.5);
 
-        prismBorder.Width = width + 2;
-        prismBorder.Height = height + 2;
-        prismBorder.CornerRadius = new CornerRadius(r + 1);
-        Canvas.SetLeft(prismBorder, -1);
-        Canvas.SetTop(prismBorder, -1);
+        prismBorder.Width = width;
+        prismBorder.Height = height;
+        prismBorder.CornerRadius = new CornerRadius(r);
+        Canvas.SetLeft(prismBorder, 0);
+        Canvas.SetTop(prismBorder, 0);
 
-        // 右上角主星芒 + 左下角伴星芒
-        Canvas.SetLeft(star, width - 7);
-        Canvas.SetTop(star, -7);
+        // 右上角主星芒 + 左下角伴星芒收贴角沿，避免顶/底边缘被滚动视口裁切
+        Canvas.SetLeft(star, Math.Max(0, width - 13));
+        Canvas.SetTop(star, -1);
 
-        Canvas.SetLeft(microStar, -3);
-        Canvas.SetTop(microStar, height - 5);
+        Canvas.SetLeft(microStar, 1);
+        Canvas.SetTop(microStar, Math.Max(0, height - 9));
     }
 
     internal static PathGeometry BuildFourPointStar(double cx, double cy, double outerR, double innerR)

@@ -48,6 +48,7 @@ public static class SettingsService
             if (original is null)
             {
                 var defaults = new AppSettings { DockSummonComboMigrated = true, PowerProfilesMigrated = true };
+                SwitchThemeClock.Mode = defaults.SwitchColorMode;
                 TryWriteOnLoad(defaults, original);
                 return defaults;
             }
@@ -101,6 +102,7 @@ public static class SettingsService
                 changed = true;
             }
             DebugLog.Enabled = loaded.DiagnosticLog;
+            SwitchThemeClock.Mode = loaded.SwitchColorMode;
             // 条高按图标推导，旧配置里的 DockHeight 不再使用。
             var beforeIcon = loaded.DockIconSize;
             loaded.NormalizeDockGeometry();
@@ -189,6 +191,7 @@ public static class SettingsService
         {
             Current = settings;
             DebugLog.Enabled = settings.DiagnosticLog;
+            SwitchThemeClock.Mode = settings.SwitchColorMode;
             if (_useInMemorySettings) return;
 
             string? original;
@@ -226,6 +229,7 @@ public static class SettingsService
         lock (Gate)
         {
             mutate(Current);
+            SwitchThemeClock.Mode = Current.SwitchColorMode;
             // 底栏条高必须容得下放大后的图标（含倒影），在这里兜底，任何入口改尺寸都不会存下坏组合
             Current.NormalizeDockGeometry();
             Save(Current);

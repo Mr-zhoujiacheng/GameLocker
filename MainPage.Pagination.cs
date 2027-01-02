@@ -40,13 +40,15 @@ public sealed partial class MainPage
     private LaunchItem? SelectedHomeTile() =>
         _selected >= 0 && _selected < _display.Count ? _display[_selected].item : null;
 
-    // 动态上下留白：仅使用排满当前行数后的余量（最多 6px），绝不扣减行数容量，同时尽量避免首行磁贴 1.028× 微抬被顶缘裁切。
+    // 保底上下留白（由 HomeHeaderRow / 底栏留白让出，不扣减行数容量）：
+    // 确保首行与末行磁贴在 1.028× 选中微抬叠加外层柔光时也不会被 TileScroll 顶/底视口边缘裁切。
+    private const double MinTileVerticalInset = 8;
     private double _tileTopInset;
 
     private bool TryMeasureHomeGrid(out double width, out HomeTileGrid grid)
     {
         width = TileAvailWidth();
-        var height = TileArea.ActualHeight - TileScroll.Padding.Top - TileScroll.Padding.Bottom;
+        var height = TileArea.ActualHeight - TileScroll.Padding.Top - TileScroll.Padding.Bottom - MinTileVerticalInset * 2;
         grid = default;
         if (width <= 0 || height <= 0) return false;
         grid = HomeTileGrid.Measure(width, height, Unit, Gap);
@@ -119,7 +121,7 @@ public sealed partial class MainPage
         var pitch = (Unit + grid.Gap) * grid.Scale;
         var availH = TileArea.ActualHeight - TileScroll.Padding.Top - TileScroll.Padding.Bottom;
         var gridHeight = grid.Rows * pitch - grid.Gap * grid.Scale;
-        _tileTopInset = Math.Clamp((availH - gridHeight) / 2, 0, 6);
+        _tileTopInset = Math.Clamp((availH - gridHeight) / 2, MinTileVerticalInset, 14);
         var usedWidth = 0.0;
         foreach (var (tile, column, _) in _placedTiles)
             if (!ReferenceEquals(tile, _addTile)) usedWidth = Math.Max(usedWidth, column * pitch + tile.Width);

@@ -200,6 +200,9 @@ public class AppSettings
     /// <summary>全屏模式主机主题样式（默认 PlayStation，可选 Xbox / Switch）</summary>
     public BigScreenTheme BigScreenTheme { get; set; } = BigScreenTheme.PlayStation;
 
+    /// <summary>Switch 全屏主题昼夜模式（Auto=白夜自动切换，Day=白天，Night=夜间）</summary>
+    public Services.SwitchColorMode SwitchColorMode { get; set; } = Services.SwitchColorMode.Auto;
+
     /// <summary>运行时是否存在活跃的全屏大屏会话（含单次从托盘进入全屏模式）；退出时清除。</summary>
     [JsonIgnore]
     public static bool IsBigScreenSessionActive { get; set; }

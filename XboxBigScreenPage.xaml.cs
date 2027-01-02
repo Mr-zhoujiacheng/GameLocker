@@ -550,7 +550,10 @@ public sealed partial class XboxBigScreenPage : Page
     internal void RefreshOnShow()
     {
         if (!IsLoaded || !_pageActive) return;
-        ApplyBigScreenTheme(SettingsService.Current.BigScreenTheme, rebuildContent: _bigScreenTheme != SettingsService.Current.BigScreenTheme);
+        var wantTheme = SettingsService.Current.BigScreenTheme;
+        var themeChanged = _bigScreenTheme != wantTheme
+            || (wantTheme == BigScreenTheme.Switch && _switchDaytime != SwitchThemeClock.IsDaytimeNow());
+        ApplyBigScreenTheme(wantTheme, rebuildContent: themeChanged);
         ApplyBackgroundMode(XboxBackgroundPreference.Load());
         BottomHintBarHost.Visibility = SettingsService.Current.TabletMode ? Visibility.Collapsed : Visibility.Visible;
         LibraryDialogHost.ApplyThemeForDialogHost();
@@ -2431,7 +2434,7 @@ public sealed partial class XboxBigScreenPage : Page
                 {
                     PlayUiSound(UiSoundKind.Move);
                     _focusZone = FocusZone.TopBar;
-                    _topBarFocusIndex = IsXboxTheme
+                    _topBarFocusIndex = IsXboxTheme || IsSwitchTheme
                         ? (_topTab == TopTab.Games ? 1 : 2)
                         : (_topTab == TopTab.Games ? 0 : 1);
                     UpdateFocusVisuals();
@@ -2917,7 +2920,9 @@ public sealed partial class XboxBigScreenPage : Page
 
     private void ActivateTopBarButton(Button btn)
     {
-        if (btn == GamesTabButton || btn == FavoritesTabButton
+        if (btn == SwitchDayNightButton)
+            OnSwitchDayNightClicked(btn, new RoutedEventArgs());
+        else if (btn == GamesTabButton || btn == FavoritesTabButton
             || btn == XboxNavGamesBtn || btn == XboxNavFavoritesBtn
             || btn == SwitchNavGamesBtn || btn == SwitchNavFavoritesBtn)
             OnTopTabClicked(btn, new RoutedEventArgs());

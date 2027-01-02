@@ -150,18 +150,18 @@ internal static class PopComicVisuals
         var main = (Border)host.Children[1];
         var badge = (Border)host.Children[2];
 
-        shadow.Width = width + 4;
-        shadow.Height = height + 4;
-        Canvas.SetLeft(shadow, 1);
-        Canvas.SetTop(shadow, 1);
+        shadow.Width = width;
+        shadow.Height = height;
+        Canvas.SetLeft(shadow, 2);
+        Canvas.SetTop(shadow, 2);
 
-        main.Width = width + 4;
-        main.Height = height + 4;
-        Canvas.SetLeft(main, -2);
-        Canvas.SetTop(main, -2);
+        main.Width = width;
+        main.Height = height;
+        Canvas.SetLeft(main, 0);
+        Canvas.SetTop(main, 0);
 
-        Canvas.SetLeft(badge, width - 6);
-        Canvas.SetTop(badge, -6);
+        Canvas.SetLeft(badge, Math.Max(0, width - 11));
+        Canvas.SetTop(badge, 1);
     }
 
     private static GeometryGroup BuildHalftoneDots(int cols, int rows, double step, double radius)

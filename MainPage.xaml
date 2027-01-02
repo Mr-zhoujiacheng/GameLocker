@@ -110,9 +110,9 @@
           AllowDrop="True" DragOver="OnDragOver" DragLeave="OnDragLeave" Drop="OnDrop">
 
         <Grid.RowDefinitions>
-            <RowDefinition x:Name="HomeHeaderRow" Height="68"/>
+            <RowDefinition x:Name="HomeHeaderRow" Height="60"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="26"/>
+            <RowDefinition Height="18"/>
         </Grid.RowDefinitions>
 
         <Rectangle x:Name="ThemeWash" Grid.RowSpan="3" IsHitTestVisible="False"/>
@@ -281,7 +281,7 @@
         </Grid>
 
         <!-- The overlay spans both rows so the sitting mascot's legs can dangle over the tile edge. -->
-        <Grid x:Name="MascotSpacer" Grid.Row="0" Height="68" IsHitTestVisible="False"/>
+        <Grid x:Name="MascotSpacer" Grid.Row="0" Height="60" IsHitTestVisible="False"/>
         <Grid x:Name="MascotTrack" Grid.Row="0" Grid.RowSpan="2">
             <Grid x:Name="MascotLayer" Width="104" Height="104"
                   HorizontalAlignment="Left" VerticalAlignment="Top"
@@ -298,7 +298,7 @@
         <Grid x:Name="HomeHintShell" Grid.Row="0" HorizontalAlignment="Right"
               Margin="12,0,12,0" IsHitTestVisible="False">
             <Border x:Name="HomeHintPlate" VerticalAlignment="Bottom" HorizontalAlignment="Right"
-                    Margin="0,0,0,10" Padding="10,6" CornerRadius="12" MinHeight="36"
+                    Margin="0,0,0,2" Padding="10,6" CornerRadius="12" MinHeight="36"
                     Loaded="OnHomeHintLoaded" SizeChanged="OnHomeHintSizeChanged"
                     BorderThickness="1">
                 <StackPanel x:Name="HomeHintContent" Orientation="Horizontal" VerticalAlignment="Center" Spacing="8">

@@ -160,9 +160,9 @@ internal static class RetroCrtVisuals
         var leftCaret = (Rectangle)host.Children[1];
 
         var arm = Math.Clamp(Math.Min(width, height) * 0.24, 7, 16);
-        brackets.Data = BuildCornerBrackets(width + 4, height + 4, arm, inset: 0);
-        Canvas.SetLeft(brackets, -2);
-        Canvas.SetTop(brackets, -2);
+        brackets.Data = BuildCornerBrackets(width, height, arm, inset: 1);
+        Canvas.SetLeft(brackets, 0);
+        Canvas.SetTop(brackets, 0);
 
         leftCaret.Height = Math.Max(8, Math.Min(height - 10, 22));
         Canvas.SetLeft(leftCaret, 2);

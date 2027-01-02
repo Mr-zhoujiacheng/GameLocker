@@ -416,7 +416,51 @@ public sealed partial class XboxBigScreenPage
         if (day == _switchDaytime) return;
         _switchDaytime = day;
         if (IsSwitchTheme && IsLoaded)
+        {
             ApplyBigScreenTheme(BigScreenTheme.Switch, rebuildContent: true);
+            App.Main?.NotifyBigScreenThemeChanged();
+        }
+    }
+
+    private void SyncSwitchDayNightToggleVisual()
+    {
+        if (SwitchModeSunIcon is null || SwitchModeMoonIcon is null || SwitchModeAutoIcon is null) return;
+        var mode = SettingsService.Current.SwitchColorMode;
+        SwitchModeSunIcon.Visibility = mode == SwitchColorMode.Day ? Visibility.Visible : Visibility.Collapsed;
+        SwitchModeMoonIcon.Visibility = mode == SwitchColorMode.Night ? Visibility.Visible : Visibility.Collapsed;
+        SwitchModeAutoIcon.Visibility = mode == SwitchColorMode.Auto ? Visibility.Visible : Visibility.Collapsed;
+        if (SwitchDayNightButton is not null)
+        {
+            var tip = mode switch
+            {
+                SwitchColorMode.Day => "白天主题（点击切换为夜间主题）",
+                SwitchColorMode.Night => "夜间主题（点击切换为白夜自动）",
+                _ => "白夜自动切换（点击切换为白天主题）"
+            };
+            ToolTipService.SetToolTip(SwitchDayNightButton, tip);
+        }
+    }
+
+    private void OnSwitchDayNightClicked(object sender, RoutedEventArgs e)
+    {
+        var next = SwitchThemeClock.NextMode(SettingsService.Current.SwitchColorMode);
+        SwitchThemeClock.Mode = next;
+        SettingsService.Update(s => s.SwitchColorMode = next);
+        PlayUiSound(UiSoundKind.Select);
+
+        SyncSwitchDayNightToggleVisual();
+        ApplyBigScreenTheme(BigScreenTheme.Switch, rebuildContent: true);
+        App.Main?.NotifyBigScreenThemeChanged();
+
+        var tip = next switch
+        {
+            SwitchColorMode.Day => "已切换为白天主题",
+            SwitchColorMode.Night => "已切换为夜间主题",
+            _ => SwitchThemeClock.IsDaytimeNow()
+                ? "已切换为白夜自动（当前：白天）"
+                : "已切换为白夜自动（当前：夜间）"
+        };
+        ShowToast(tip);
     }
 
     private void ApplyBigScreenTheme(BigScreenTheme theme, bool rebuildContent = true)
@@ -428,6 +472,7 @@ public sealed partial class XboxBigScreenPage
 
         // 切换独立原生顶栏（严格互斥，且「全部游戏」覆层打开时统一隐藏，杜绝电池/时钟重叠）
         SyncThemeTopBarVisibility();
+        SyncSwitchDayNightToggleVisual();
 
         // 同步顶栏导航列表
         RebuildActiveTopBarButtons();
@@ -721,7 +766,7 @@ public sealed partial class XboxBigScreenPage
                 break;
             case BigScreenTheme.Switch:
                 _topBarButtons.AddRange([
-                    SwitchNavGamesBtn, SwitchNavFavoritesBtn
+                    SwitchDayNightButton, SwitchNavGamesBtn, SwitchNavFavoritesBtn
                 ]);
                 break;
             default:

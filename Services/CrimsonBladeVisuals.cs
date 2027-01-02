@@ -263,34 +263,32 @@ internal static class CrimsonBladeVisuals
         var cornerBlades = (Path)host.Children[2];
 
         var r = TileStyle.IsSquareRadius ? 0.0 : 6.0;
-        outerGlow.Width = width + 8;
-        outerGlow.Height = height + 8;
-        outerGlow.CornerRadius = new CornerRadius(r > 0 ? r + 3 : 0);
-        Canvas.SetLeft(outerGlow, -4);
-        Canvas.SetTop(outerGlow, -4);
+        outerGlow.Width = width + 7;
+        outerGlow.Height = height + 7;
+        outerGlow.CornerRadius = new CornerRadius(r > 0 ? r + 3.5 : 0);
+        Canvas.SetLeft(outerGlow, -3.5);
+        Canvas.SetTop(outerGlow, -3.5);
 
-        rimBorder.Width = width + 2;
-        rimBorder.Height = height + 2;
-        rimBorder.CornerRadius = new CornerRadius(r > 0 ? r + 1 : 0);
-        Canvas.SetLeft(rimBorder, -1);
-        Canvas.SetTop(rimBorder, -1);
+        rimBorder.Width = width;
+        rimBorder.Height = height;
+        rimBorder.CornerRadius = new CornerRadius(r);
+        Canvas.SetLeft(rimBorder, 0);
+        Canvas.SetTop(rimBorder, 0);
 
-        var w = width + 4;
-        var h = height + 4;
-        var arm = Math.Clamp(Math.Min(w, h) * 0.16, 7, 15);
-        var inset = r > 0 ? 2.5 : 1.0;
+        var arm = Math.Clamp(Math.Min(width, height) * 0.16, 7, 15);
+        var inset = r > 0 ? 1.5 : 1.0;
         cornerBlades.Data = new PathGeometry
         {
             Figures =
             {
                 Trace(new(inset, inset + arm), new(inset, inset), new(inset + arm, inset)),
-                Trace(new(w - inset - arm, inset), new(w - inset, inset), new(w - inset, inset + arm)),
-                Trace(new(w - inset, h - inset - arm), new(w - inset, h - inset), new(w - inset - arm, h - inset)),
-                Trace(new(inset + arm, h - inset), new(inset, h - inset), new(inset, h - inset - arm))
+                Trace(new(width - inset - arm, inset), new(width - inset, inset), new(width - inset, inset + arm)),
+                Trace(new(width - inset, height - inset - arm), new(width - inset, height - inset), new(width - inset - arm, height - inset)),
+                Trace(new(inset + arm, height - inset), new(inset, height - inset), new(inset, height - inset - arm))
             }
         };
-        Canvas.SetLeft(cornerBlades, -2);
-        Canvas.SetTop(cornerBlades, -2);
+        Canvas.SetLeft(cornerBlades, 0);
+        Canvas.SetTop(cornerBlades, 0);
     }
 
     private sealed class BladeTileFace : Grid

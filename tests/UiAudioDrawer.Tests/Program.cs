@@ -73,7 +73,7 @@ internal static class Program
         Check(!psConfirm.SequenceEqual(switchConfirm), "PlayStation and Switch Confirm waveforms are distinct");
         Check(!xboxConfirm.SequenceEqual(switchConfirm), "Xbox and Switch Confirm waveforms are distinct");
 
-        // 2C) Switch day (white, 06:00-17:59) vs night (black, 18:00-05:59) clock boundaries
+        // 2C) Switch day (white, 06:00-17:59) vs night (black, 18:00-05:59) clock boundaries & manual modes
         Check(!SwitchThemeClock.IsDaytime(new DateTime(2027, 1, 1, 0, 0, 0)), "00:00 is nighttime (black)");
         Check(!SwitchThemeClock.IsDaytime(new DateTime(2027, 1, 1, 5, 59, 59)), "05:59 is nighttime (black)");
         Check(SwitchThemeClock.IsDaytime(new DateTime(2027, 1, 1, 6, 0, 0)), "06:00 is daytime (white)");
@@ -81,6 +81,13 @@ internal static class Program
         Check(SwitchThemeClock.IsDaytime(new DateTime(2027, 1, 1, 17, 59, 59)), "17:59 is daytime (white)");
         Check(!SwitchThemeClock.IsDaytime(new DateTime(2027, 1, 1, 18, 0, 0)), "18:00 is nighttime (black)");
         Check(!SwitchThemeClock.IsDaytime(new DateTime(2027, 1, 1, 23, 59, 59)), "23:59 is nighttime (black)");
+        Check(SwitchThemeClock.IsDaytime(new DateTime(2027, 1, 1, 23, 0, 0), SwitchColorMode.Day), "Day mode overrides midnight to daytime");
+        Check(!SwitchThemeClock.IsDaytime(new DateTime(2027, 1, 1, 12, 0, 0), SwitchColorMode.Night), "Night mode overrides noon to nighttime");
+        Check(SwitchThemeClock.IsDaytime(new DateTime(2027, 1, 1, 12, 0, 0), SwitchColorMode.Auto), "Auto mode follows daytime at noon");
+        Check(!SwitchThemeClock.IsDaytime(new DateTime(2027, 1, 1, 22, 0, 0), SwitchColorMode.Auto), "Auto mode follows nighttime at 22:00");
+        Check(SwitchThemeClock.NextMode(SwitchColorMode.Auto) == SwitchColorMode.Day, "Cycle: Auto -> Day");
+        Check(SwitchThemeClock.NextMode(SwitchColorMode.Day) == SwitchColorMode.Night, "Cycle: Day -> Night");
+        Check(SwitchThemeClock.NextMode(SwitchColorMode.Night) == SwitchColorMode.Auto, "Cycle: Night -> Auto");
 
         // 3) Live WASAPI engine warm-up & clean close (never calls Play so test stays silent)
         UiSound.Muted = false;

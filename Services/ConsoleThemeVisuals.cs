@@ -437,22 +437,23 @@ internal static class ConsoleThemeVisuals
         var sheen = (Border)host.Children[2];
 
         var r = Math.Clamp(radius > 0 ? radius : 12, 4, 22);
-        halo.Width = width + 8;
-        halo.Height = height + 8;
-        halo.CornerRadius = new CornerRadius(r + 4);
-        Canvas.SetLeft(halo, -4);
-        Canvas.SetTop(halo, -4);
+        halo.Width = width + 7;
+        halo.Height = height + 7;
+        halo.CornerRadius = new CornerRadius(r + 3.5);
+        Canvas.SetLeft(halo, -3.5);
+        Canvas.SetTop(halo, -3.5);
 
-        ring.Width = width + 2;
-        ring.Height = height + 2;
-        ring.CornerRadius = new CornerRadius(r + 1);
-        Canvas.SetLeft(ring, -1);
-        Canvas.SetTop(ring, -1);
+        // 主亮环与顶部玻璃高光条严格贴齐控件自身边界内侧，避免贴近滚动视口边缘时被裁切
+        ring.Width = width;
+        ring.Height = height;
+        ring.CornerRadius = new CornerRadius(r);
+        Canvas.SetLeft(ring, 0);
+        Canvas.SetTop(ring, 0);
 
         var sheenW = Math.Clamp(width * 0.42, 24, 96);
         sheen.Width = sheenW;
         Canvas.SetLeft(sheen, (width - sheenW) * 0.5);
-        Canvas.SetTop(sheen, -1);
+        Canvas.SetTop(sheen, 0);
     }
 
     /// <summary>Xbox Guide 焦点框：外层翡翠微晕 + 2.5px 利落 Xbox 绿硬朗选框 + 左侧标志性竖向翡翠绿指示条。</summary>
@@ -493,15 +494,15 @@ internal static class ConsoleThemeVisuals
         var r = Math.Clamp(radius > 0 ? Math.Min(radius, 8) : 6, 3, 10);
         halo.Width = width + 7;
         halo.Height = height + 7;
-        halo.CornerRadius = new CornerRadius(r + 3);
+        halo.CornerRadius = new CornerRadius(r + 3.5);
         Canvas.SetLeft(halo, -3.5);
         Canvas.SetTop(halo, -3.5);
 
-        ring.Width = width + 2;
-        ring.Height = height + 2;
-        ring.CornerRadius = new CornerRadius(r + 1);
-        Canvas.SetLeft(ring, -1);
-        Canvas.SetTop(ring, -1);
+        ring.Width = width;
+        ring.Height = height;
+        ring.CornerRadius = new CornerRadius(r);
+        Canvas.SetLeft(ring, 0);
+        Canvas.SetTop(ring, 0);
 
         // 仅在较高卡片/按钮上展示左侧 Xbox Guide 绿条，避免小图标按钮显得拥挤
         if (height >= 36 && width >= 64)
@@ -509,7 +510,7 @@ internal static class ConsoleThemeVisuals
             var pillH = Math.Clamp(height * 0.44, 14, 34);
             guidePill.Height = pillH;
             guidePill.Visibility = Visibility.Visible;
-            Canvas.SetLeft(guidePill, 2.5);
+            Canvas.SetLeft(guidePill, 3.5);
             Canvas.SetTop(guidePill, (height - pillH) * 0.5);
         }
         else
@@ -567,23 +568,25 @@ internal static class ConsoleThemeVisuals
         var keyline = (Border)host.Children[2];
 
         var r = Math.Clamp(radius > 0 ? radius : 12, 4, 24);
-        halo.Width = width + 10;
-        halo.Height = height + 10;
-        halo.CornerRadius = new CornerRadius(r + 5);
-        Canvas.SetLeft(halo, -5);
-        Canvas.SetTop(halo, -5);
+        halo.Width = width + 7;
+        halo.Height = height + 7;
+        halo.CornerRadius = new CornerRadius(r + 3.5);
+        Canvas.SetLeft(halo, -3.5);
+        Canvas.SetTop(halo, -3.5);
 
-        ring.Width = width + 4;
-        ring.Height = height + 4;
-        ring.CornerRadius = new CornerRadius(r + 2);
-        Canvas.SetLeft(ring, -2);
-        Canvas.SetTop(ring, -2);
+        // 标志性 Switch 2 天青粗框贴齐控件自身边界内侧，内侧细线收进主框内沿，贴着视口边缘也绝不被平切
+        ring.Width = width;
+        ring.Height = height;
+        ring.CornerRadius = new CornerRadius(r);
+        Canvas.SetLeft(ring, 0);
+        Canvas.SetTop(ring, 0);
 
-        keyline.Width = width;
-        keyline.Height = height;
-        keyline.CornerRadius = new CornerRadius(r);
-        Canvas.SetLeft(keyline, 0);
-        Canvas.SetTop(keyline, 0);
+        const double inset = 3.0;
+        keyline.Width = Math.Max(0, width - inset * 2);
+        keyline.Height = Math.Max(0, height - inset * 2);
+        keyline.CornerRadius = new CornerRadius(Math.Max(0, r - inset));
+        Canvas.SetLeft(keyline, inset);
+        Canvas.SetTop(keyline, inset);
     }
 
     // ==================== 3. 主页磁贴专属主机硬件质感封装 ====================

@@ -13,9 +13,9 @@
 [![Platform](https://img.shields.io/badge/平台-Windows%2010%2F11%20x64-0ea5e9?style=flat-square)](#安装与快速上手)
 [![License](https://img.shields.io/github/license/Mr-zhoujiacheng/GameLocker?label=协议&color=f59e0b&style=flat-square)](LICENSE)
 
-[**立即下载最新版（v4.1.3）**](https://github.com/Mr-zhoujiacheng/GameLocker/releases/latest) ·
+[**立即下载最新版（v4.1.4）**](https://github.com/Mr-zhoujiacheng/GameLocker/releases/latest) ·
 [**体验测试版**](https://github.com/Mr-zhoujiacheng/GameLocker/releases/tag/beta-latest) ·
-[**更新日志**](docs/release-notes-v4.1.3.md) ·
+[**更新日志**](docs/release-notes-v4.1.4.md) ·
 [**提交建议 / Bug**](https://github.com/Mr-zhoujiacheng/GameLocker/issues) ·
 [**爱发电支持**](https://afdian.com/a/MRZhou)
 
@@ -43,7 +43,7 @@ Windows 掌机性能越来越强，但日常体验却总是被琐碎打断：
 
 | 模块 | 核心体验 |
 | :--- | :--- |
-| **主机磁贴主页 & 大屏模式** | 自由排布磁贴与副页、底部抽屉收纳、**12 套整窗主题**、高清可换装像素看板娘，支持 **Xbox / PS5 风格全屏主页** |
+| **主机磁贴主页 & 大屏模式** | 自由排布磁贴与副页、底部抽屉收纳（含全部应用 & 运行中切换）、**12 套整窗主题**、高清可换装像素看板娘，支持 **PS5 / Xbox / Switch 2 三大主机全屏主题与软件联动换肤** |
 | **游戏库 & 自由装配卡包** | 自动扫描 **8 大平台** + 本地游戏拖入；8 张功能卡片自由增删排序（详情新闻、本地/云端存档、帧率记录、修改器、OptiScaler、画面/小黄鸭、手柄映射、MOD 管理） |
 | **系统优化 & 睡眠强接管** | **融合内存环一键清理**、21 项可逆 Windows 游戏/隐私/禁更新开关，内置**掌机睡眠/休眠四档强接管策略**，根治现代待机偷跑掉电 |
 | **悬浮性能监控 & 功耗调优** | 横竖双版 + 6 款主题、长按自由定位；三厂商（AMD/Intel/NVIDIA）硬件采样、插电/电池双方案、CPU 功耗与核心管理 |
@@ -58,7 +58,7 @@ Windows 掌机性能越来越强，但日常体验却总是被琐碎打断：
 - **磁贴自由布局**：高频游戏、应用与小组件放主页，低频工具收进底部抽屉；支持多副页切换、尺寸调节、成组归类与拖入直加。
 - **12 套沉浸式整窗主题**：内置霓虹赛博、机甲工坊、赛博朋克、黑金臻选、像素街机、复古 CRT、绯红暗刃、极光翡翠、波普漫画、夜航深蓝、暖纸手帐、银雾极简，主页、设置、浮层、游戏库与手柄提示条一键全局换肤。
 - **坐姿像素看板娘**：常驻磁贴上方互动陪伴，带自然过渡的打盹、戴耳机与摇晃动画；**长按看板娘 2 秒**进入换装衣柜，支持多套服装及自动识别 **ROG / MSI / OneXPlayer / GPD / Legion / AYANEO** 掌机的专属「品牌战衣」。
-- **多形态停靠 & Xbox 大屏模式**：支持左/右侧边栏滑出、居中悬浮大窗，或开启 **Xbox 全屏体验大屏模式**，开机即直达主机界面。
+- **多形态停靠 & 三大主机全屏大屏模式（v4.1.4 重磅升级）**：支持左/右侧边栏滑出、居中悬浮大窗，或开启全屏体验大屏模式——内置 **PlayStation 5 / Xbox Series X|S / Nintendo Switch 2** 三套原生全屏主机主题（含专属主机音效、Switch 顶栏红蓝双 Joy-Con 昼夜三态切换与独立主机风游戏详情页），启用后同步自动联动对应的全屏专属软件主题（退出全屏自动恢复原桌面主题）。
 
 ### 2. 系统优化小组件 & 掌机睡眠/休眠强接管（v4.1.3 重磅升级）
 - **掌机睡眠/休眠四档强接管（关闭 / 睡眠 / 休眠 / 睡眠后休眠）**：

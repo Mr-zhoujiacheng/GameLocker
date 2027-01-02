@@ -3,6 +3,7 @@
 #include <d3d11.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -118,8 +119,6 @@ public:
 
         _prepare = reinterpret_cast<FxRtPrepare11Fn>(GetProcAddress(_dll, "fxPrepareD3D11"));
         _submitPhases = reinterpret_cast<FxRtSubmitPhases11Fn>(GetProcAddress(_dll, "fxSubmitPhasesD3D11"));
-        _submitFlow = reinterpret_cast<FxRtSubmitFlow11Fn>(GetProcAddress(_dll, "fxSubmitFlowD3D11"));
-        _submitCompose = reinterpret_cast<FxRtSubmitCompose11Fn>(GetProcAddress(_dll, "fxSubmitComposeD3D11"));
 
         _caps = FxRtCaps11{};
         _caps.structSize = sizeof(_caps);
@@ -130,17 +129,13 @@ public:
 
         if (!(_caps.flags & FXRT_CAP_PREPARE)) _prepare = nullptr;
         if (!(_caps.flags & FXRT_CAP_PHASES)) _submitPhases = nullptr;
-        if (!(_caps.flags & FXRT_CAP_CACHED_FLOW)) {
-            _submitFlow = nullptr;
-            _submitCompose = nullptr;
-        }
 
         _hdrActive = wantHdrScrgb && ((_caps.flags & FXRT_CAP_SCRGB) != 0);
-        _activeHalfFlow = (_quality == QualityPreset::Performance);
-        if (!CreateStream(_activeHalfFlow, outError)) {
+        _activePerfMode = (_quality == QualityPreset::Performance);
+        if (!CreateStream(_activePerfMode, outError)) {
             if (_hdrActive) {
                 _hdrActive = false;
-                if (!CreateStream(_activeHalfFlow, outError)) return false;
+                if (!CreateStream(_activePerfMode, outError)) return false;
             } else {
                 return false;
             }
@@ -150,7 +145,7 @@ public:
             if (_hdrActive) {
                 _hdrActive = false;
                 DestroyStream();
-                if (!CreateStream(_activeHalfFlow, outError) || !VerifyFormats(outError)) return false;
+                if (!CreateStream(_activePerfMode, outError) || !VerifyFormats(outError)) return false;
             } else {
                 return false;
             }
@@ -171,18 +166,16 @@ public:
         _caps = {};
         _prepare = nullptr;
         _submitPhases = nullptr;
-        _submitFlow = nullptr;
-        _submitCompose = nullptr;
         _hdrActive = false;
-        _activeHalfFlow = false;
+        _activePerfMode = false;
+        _activeVariantLabel = "unknown";
         _width = 0;
         _height = 0;
     }
 
     bool IsHdrActive() const { return _hdrActive; }
-    bool IsHalfFlowActive() const { return _activeHalfFlow; }
-    bool SupportsCachedFlow() const { return _submitFlow != nullptr && _submitCompose != nullptr; }
     bool SupportsPhases() const { return _submitPhases != nullptr; }
+    const std::string& ActiveVariantLabel() const { return _activeVariantLabel; }
     DXGI_FORMAT InputFormat() const { return _inputFormat; }
     DXGI_FORMAT OutputFormat() const { return _outputFormat; }
     std::string VersionString() const {
@@ -190,25 +183,32 @@ public:
         return std::to_string(_versionMajor) + "." + std::to_string(_versionMinor) + "." + std::to_string(_versionPatch);
     }
 
-    bool EnsureSize(uint32_t width, uint32_t height, std::wstring& outError) {
+    bool EnsureSize(uint32_t width, uint32_t height, uint32_t requiredOutputs, std::wstring& outError) {
         if (width < 32 || height < 32) return false;
+        requiredOutputs = std::clamp<uint32_t>(requiredOutputs, 1u, static_cast<uint32_t>(FX_MAX_OUTPUTS));
 
-        // Above 1080p (>2.1M px, e.g. 1440p / 2560x1600 handhelds / 4K), Balanced automatically
-        // uses half-resolution flow (keeping crisp full-res output) so GPU load stays light.
+        // Per upstream native/realtime_d3d11.cpp, compact UNORM8 luma only activates on:
+        //   1) FXRT_BALANCED (full-res flow, 8 candidates)
+        //   2) FXRT_PERFORMANCE + FXRT_HALF_FLOW (half-res flow, 4 candidates, ~2x faster on handheld iGPUs)
+        // Above 1080p (>2.2M px, e.g. 2560x1600 handhelds), Balanced automatically switches to
+        // FXRT_PERFORMANCE + FXRT_HALF_FLOW so compact UNORM8 luma stays active while cutting flow cost in half.
         const uint64_t pixels = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
-        const bool desiredHalf = (_quality == QualityPreset::Performance) ||
-                                 (_quality == QualityPreset::Balanced && pixels > 2100000ull);
-        if (desiredHalf != _activeHalfFlow) {
-            if (CreateStream(desiredHalf, outError) && VerifyFormats(outError)) {
-                _activeHalfFlow = desiredHalf;
+        const bool desiredPerf = (_quality == QualityPreset::Performance) ||
+                                 (_quality == QualityPreset::Balanced && pixels > 2200000ull);
+        if (desiredPerf != _activePerfMode) {
+            if (CreateStream(desiredPerf, outError) && VerifyFormats(outError)) {
+                _activePerfMode = desiredPerf;
             }
         }
 
-        if (width == _width && height == _height && _outputSrv[0] != nullptr) return true;
+        if (width == _width && height == _height && _outputCount >= requiredOutputs && _outputSrv[0] != nullptr) {
+            return true;
+        }
 
         ReleaseOutputs();
         _width = width;
         _height = height;
+        _outputCount = requiredOutputs;
 
         D3D11_TEXTURE2D_DESC desc{};
         desc.Width = width;
@@ -220,9 +220,7 @@ public:
         desc.Usage = D3D11_USAGE_DEFAULT;
         desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 
-        // Cached-flow only needs 1 output slot; batch fallback uses up to FX_MAX_OUTPUTS
-        const uint32_t slotCount = SupportsCachedFlow() ? 1u : static_cast<uint32_t>(FX_MAX_OUTPUTS);
-        for (uint32_t i = 0; i < slotCount; ++i) {
+        for (uint32_t i = 0; i < _outputCount; ++i) {
             HRESULT hr = _device->CreateTexture2D(&desc, nullptr, &_outputTex[i]);
             if (FAILED(hr)) {
                 outError = L"Failed to create Frayxel output texture.";
@@ -253,63 +251,32 @@ public:
         if (_stream && _api.reset) {
             _api.reset(_stream);
         }
-        _cachedFrameId = 0;
-        _hasCachedPair = false;
     }
 
-    int32_t SubmitFlow(ID3D11ShaderResourceView* currentSrv, uint64_t frameId, uint64_t timestampNs, bool resetBefore) {
-        if (!_stream || !_submitFlow) return FXRT_UNSUPPORTED;
-
+    // Update history only (zero outputs, zero optical flow dispatch) — used during overload bypass.
+    int32_t SubmitHistoryOnly(ID3D11ShaderResourceView* currentSrv, uint64_t frameId, bool resetBefore) {
+        if (!_stream) return FXRT_FAILED;
         FxRtInput11 in{};
         in.structSize = sizeof(in);
         in.flags = resetBefore ? FXRT_RESET_BEFORE : 0u;
+        in.multiplier = 2;
+        in.outputMask = 0;
         in.frameId = frameId;
-        in.timestampNs = timestampNs;
+        in.timestampNs = 0; // Explicit reset only; avoids spurious WGC timestamp warmups
         in.current = currentSrv;
 
         FxRtResult11 res{};
         res.structSize = sizeof(res);
-        const int32_t rc = _submitFlow(_stream, &in, &res);
-        if (rc == FXRT_OK) {
-            _cachedFrameId = frameId;
-            _hasCachedPair = true;
-        } else {
-            _hasCachedPair = false;
-        }
-        if (_collectTiming) PollTimings();
-        return rc;
+        return _api.submit(_stream, &in, &res);
     }
 
-    int32_t ComposeSingle(uint64_t frameId, float phase, ID3D11ShaderResourceView** outSrv) {
-        if (outSrv) *outSrv = nullptr;
-        if (!_stream || !_submitCompose || !_hasCachedPair || frameId != _cachedFrameId) return FXRT_NOT_READY;
-        if (phase <= 0.001f || phase >= 0.999f) return FXRT_INVALID;
-
-        FxRtInput11 in{};
-        in.structSize = sizeof(in);
-        in.frameId = frameId;
-        in.outputs[0] = _outputUav[0].Get();
-
-        FxRtPhases phases{};
-        phases.count = 1;
-        phases.times[0] = phase;
-
-        FxRtResult11 res{};
-        res.structSize = sizeof(res);
-        const int32_t rc = _submitCompose(_stream, &in, &phases, &res);
-        if (_collectTiming) PollTimings();
-        if (rc == FXRT_OK && (res.validMask & 1u) != 0) {
-            if (outSrv) *outSrv = _outputSrv[0].Get();
-            return FXRT_OK;
-        }
-        return rc;
-    }
-
-    int32_t SubmitFixedBatch(ID3D11ShaderResourceView* currentSrv, uint64_t frameId, uint64_t timestampNs,
+    // Single-call batch fixed-multiplier submission (paired symmetric fusion per upstream cache090 benchmark).
+    int32_t SubmitFixedBatch(ID3D11ShaderResourceView* currentSrv, uint64_t frameId,
                              uint32_t multiplier, bool resetBefore, uint32_t& outValidMask) {
         outValidMask = 0;
         if (!_stream) return FXRT_FAILED;
         const uint32_t count = (multiplier >= 2 && multiplier <= FX_MAX_FLOW_MULTIPLIER) ? (multiplier - 1) : 1;
+        if (count > _outputCount) return FXRT_INVALID;
 
         FxRtInput11 in{};
         in.structSize = sizeof(in);
@@ -317,7 +284,7 @@ public:
         in.multiplier = count + 1;
         in.outputMask = (1u << count) - 1u;
         in.frameId = frameId;
-        in.timestampNs = timestampNs;
+        in.timestampNs = 0;
         in.current = currentSrv;
         for (uint32_t i = 0; i < count; ++i) {
             in.outputs[i] = _outputUav[i].Get();
@@ -331,8 +298,50 @@ public:
         return rc;
     }
 
+    // Single-call arbitrary-phase submission (adaptive mode; uses paired symmetric fusion when applicable).
+    int32_t SubmitPhasesBatch(ID3D11ShaderResourceView* currentSrv, uint64_t frameId,
+                              const std::vector<float>& phaseTimes, bool resetBefore, uint32_t& outValidMask) {
+        outValidMask = 0;
+        if (!_stream) return FXRT_FAILED;
+        if (phaseTimes.empty()) {
+            return SubmitHistoryOnly(currentSrv, frameId, resetBefore);
+        }
+        if (!_submitPhases) {
+            const uint32_t mult = std::clamp<uint32_t>(static_cast<uint32_t>(phaseTimes.size()) + 1u, 2u, FX_MAX_FLOW_MULTIPLIER);
+            return SubmitFixedBatch(currentSrv, frameId, mult, resetBefore, outValidMask);
+        }
+
+        const uint32_t count = std::min<uint32_t>(static_cast<uint32_t>(phaseTimes.size()), _outputCount);
+        FxRtInput11 in{};
+        in.structSize = sizeof(in);
+        in.flags = resetBefore ? FXRT_RESET_BEFORE : 0u;
+        in.multiplier = 0;
+        in.outputMask = 0;
+        in.frameId = frameId;
+        in.timestampNs = 0;
+        in.current = currentSrv;
+
+        FxRtPhases phases{};
+        phases.count = count;
+        for (uint32_t i = 0; i < count; ++i) {
+            phases.times[i] = phaseTimes[i];
+            in.outputs[i] = _outputUav[i].Get();
+        }
+
+        FxRtResult11 res{};
+        res.structSize = sizeof(res);
+        const int32_t rc = _submitPhases(_stream, &in, &phases, &res);
+        if (_collectTiming) PollTimings();
+        if (rc == FXRT_OK) outValidMask = res.validMask;
+        return rc;
+    }
+
+    ID3D11Texture2D* OutputTex(uint32_t slot) const {
+        return slot < _outputCount ? _outputTex[slot].Get() : nullptr;
+    }
+
     ID3D11ShaderResourceView* OutputSrv(uint32_t slot) const {
-        return slot < FX_MAX_OUTPUTS ? _outputSrv[slot].Get() : nullptr;
+        return slot < _outputCount ? _outputSrv[slot].Get() : nullptr;
     }
 
     const FrayxelStats& Stats() const { return _stats; }
@@ -349,27 +358,28 @@ public:
     }
 
 private:
-    bool CreateStream(bool useHalfFlow, std::wstring& outError) {
+    bool CreateStream(bool usePerfHalfFlow, std::wstring& outError) {
         DestroyStream();
         FxRtConfig11 cfg{};
         cfg.structSize = sizeof(cfg);
         cfg.algorithm = FXRT_FLOW;
         cfg.lumaMode = 0;
 
-        if (_quality == QualityPreset::Performance) {
+        if (usePerfHalfFlow) {
             cfg.shaderVariant = FXRT_PERFORMANCE;
             cfg.options |= FXRT_HALF_FLOW;
+            _activeVariantLabel = "performance+half_flow+compact_luma";
         } else if (_quality == QualityPreset::Balanced) {
-            if (useHalfFlow) {
-                cfg.shaderVariant = FXRT_STANDARD;
-                cfg.options |= FXRT_HALF_FLOW;
+            if ((_caps.flags & FXRT_CAP_BALANCED) != 0 && !_hdrActive) {
+                cfg.shaderVariant = FXRT_BALANCED;
+                _activeVariantLabel = "balanced+compact_luma";
             } else {
-                cfg.shaderVariant = ((_caps.flags & FXRT_CAP_BALANCED) != 0 && !_hdrActive)
-                                        ? FXRT_BALANCED
-                                        : FXRT_STANDARD;
+                cfg.shaderVariant = FXRT_STANDARD;
+                _activeVariantLabel = "standard(balanced_fallback)";
             }
         } else {
             cfg.shaderVariant = FXRT_STANDARD;
+            _activeVariantLabel = "standard";
         }
 
         if (_hdrActive) {
@@ -382,6 +392,7 @@ private:
         int32_t rc = _api.create(_device.Get(), &cfg, &_stream);
         if (rc != FXRT_OK && cfg.shaderVariant == FXRT_BALANCED) {
             cfg.shaderVariant = FXRT_STANDARD;
+            _activeVariantLabel = "standard(create_fallback)";
             rc = _api.create(_device.Get(), &cfg, &_stream);
         }
         if (rc != FXRT_OK || !_stream) {
@@ -423,8 +434,6 @@ private:
             _api.destroy(_stream);
         }
         _stream = nullptr;
-        _hasCachedPair = false;
-        _cachedFrameId = 0;
     }
 
     void ReleaseOutputs() {
@@ -433,6 +442,7 @@ private:
             _outputUav[i].Reset();
             _outputTex[i].Reset();
         }
+        _outputCount = 0;
     }
 
     void PollTimings() {
@@ -454,25 +464,23 @@ private:
     FxRtStream11* _stream = nullptr;
     FxRtPrepare11Fn _prepare = nullptr;
     FxRtSubmitPhases11Fn _submitPhases = nullptr;
-    FxRtSubmitFlow11Fn _submitFlow = nullptr;
-    FxRtSubmitCompose11Fn _submitCompose = nullptr;
 
     QualityPreset _quality = QualityPreset::Balanced;
     bool _collectTiming = false;
     bool _hdrActive = false;
-    bool _activeHalfFlow = false;
+    bool _activePerfMode = false;
+    std::string _activeVariantLabel = "unknown";
     DXGI_FORMAT _inputFormat = DXGI_FORMAT_B8G8R8A8_UNORM;
     DXGI_FORMAT _outputFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
     uint32_t _width = 0;
     uint32_t _height = 0;
+    uint32_t _outputCount = 0;
     uint32_t _versionMajor = 0, _versionMinor = 0, _versionPatch = 0;
 
     ComPtr<ID3D11Texture2D> _outputTex[FX_MAX_OUTPUTS];
     ComPtr<ID3D11UnorderedAccessView> _outputUav[FX_MAX_OUTPUTS];
     ComPtr<ID3D11ShaderResourceView> _outputSrv[FX_MAX_OUTPUTS];
 
-    uint64_t _cachedFrameId = 0;
-    bool _hasCachedPair = false;
     FrayxelStats _stats{};
 };
 

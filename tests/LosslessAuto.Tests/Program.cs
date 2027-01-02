@@ -239,6 +239,57 @@ static void Check(bool ok, string description)
     {
         try { Directory.Delete(tmpStage, recursive: true); } catch { }
     }
+
+    // 7. Lossless Scaling Settings.xml SyncModeEnum corruption repair & safe write
+    {
+        var corruptedDoc = XDocument.Parse("""
+            <Settings>
+              <GameProfiles>
+                <Profile>
+                  <Title>Default</Title>
+                  <Path />
+                  <FrameGeneration>LSFG31</FrameGeneration>
+                  <LSFG3Mode1>FIXED</LSFG3Mode1>
+                  <SyncMode>Default</SyncMode>
+                </Profile>
+                <Profile>
+                  <Title>GameA</Title>
+                  <Path>game.exe</Path>
+                  <SyncMode>OFF</SyncMode>
+                </Profile>
+              </GameProfiles>
+            </Settings>
+            """);
+        Check(LosslessScalingService.RepairSettingsDocument(corruptedDoc),
+            "RepairSettingsDocument detects and removes invalid <SyncMode>Default</SyncMode>");
+        var profs = corruptedDoc.Root!.Element("GameProfiles")!.Elements("Profile").ToList();
+        Check(profs[0].Element("SyncMode") is null,
+            "RepairSettingsDocument removes corrupted mixed-case Default SyncMode node");
+        Check(profs[1].Element("SyncMode")?.Value == "OFF",
+            "RepairSettingsDocument preserves valid <SyncMode>OFF</SyncMode>");
+        Check(!LosslessScalingService.RepairSettingsDocument(corruptedDoc),
+            "RepairSettingsDocument is idempotent once clean");
+
+        // Writing default params must NEVER re-introduce <SyncMode>Default</SyncMode> and preserves LSFG31 when unchanged
+        LosslessScalingService.ApplyProfileParamsToDocument(corruptedDoc, "Default",
+            new LosslessScalingService.ProfileParams(FrameGeneration: "LSFG3", SyncMode: "Default"));
+        Check(profs[0].Element("SyncMode") is null,
+            "ApplyProfileParamsToDocument omits <SyncMode> when Default is selected");
+        Check(profs[0].Element("FrameGeneration")?.Value == "LSFG31",
+            "ApplyProfileParamsToDocument preserves existing LSFG31 spelling when logical value is unchanged");
+
+        // Explicitly selecting Off writes uppercase OFF to match LSFG3Mode1=FIXED style
+        LosslessScalingService.ApplyProfileParamsToDocument(corruptedDoc, "Default",
+            new LosslessScalingService.ProfileParams(FrameGeneration: "LSFG3", SyncMode: "Off"));
+        Check(profs[0].Element("SyncMode")?.Value == "OFF",
+            "ApplyProfileParamsToDocument writes OFF matching uppercase profile style");
+
+        // Switching back to Default removes <SyncMode> cleanly
+        LosslessScalingService.ApplyProfileParamsToDocument(corruptedDoc, "Default",
+            new LosslessScalingService.ProfileParams(FrameGeneration: "LSFG3", SyncMode: "Default"));
+        Check(profs[0].Element("SyncMode") is null,
+            "Switching SyncMode back to Default removes <SyncMode> cleanly");
+    }
 }
 
 Console.WriteLine("ALL LOSSLESS AUTO TESTS PASSED.");

@@ -60,8 +60,29 @@ struct HostOptions {
 struct CapturedFrameSlot {
     wgc::Direct3D11CaptureFrame frame{nullptr};
     int64_t arriveQpc = 0;
-    uint64_t wgcTimestampNs = 0;
+    uint32_t replacedCount = 0;
 };
+
+// Elevate WDDM GPU scheduling priority class so a 99%-load 3D game does not starve
+// optical flow + overlay presentation on integrated / handheld GPUs.
+std::string ElevateGpuProcessPriority() {
+    SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+
+    using D3dkmtSetPriorityFn = LONG(NTAPI*)(HANDLE, int);
+    HMODULE gdi32 = GetModuleHandleW(L"gdi32.dll");
+    if (!gdi32) gdi32 = LoadLibraryW(L"gdi32.dll");
+    if (!gdi32) return "cpu-only(no-gdi32)";
+
+    auto fn = reinterpret_cast<D3dkmtSetPriorityFn>(
+        GetProcAddress(gdi32, "D3DKMTSetProcessSchedulingPriorityClass"));
+    if (!fn) return "cpu-only(no-d3dkmt)";
+
+    // D3DKMT_SCHEDULINGPRIORITYCLASS_REALTIME = 5, HIGH = 4
+    if (fn(GetCurrentProcess(), 5) >= 0) return "realtime";
+    if (fn(GetCurrentProcess(), 4) >= 0) return "high";
+    return "normal(denied)";
+}
 
 std::wstring DefaultSidecarPath(const wchar_t* fileName) {
     wchar_t exe[32768]{};
@@ -258,7 +279,6 @@ void WriteStatusFileSync(const std::wstring& path, const StatusSnapshot& st) {
        << "  \"error\": \"" << EscapeJson(st.error) << "\"\n"
        << "}\n";
 
-    // No MOVEFILE_WRITE_THROUGH: avoids stalling disk flush during gameplay
     const std::wstring tmpPath = path + L".tmp";
     {
         std::ofstream f(tmpPath, std::ios::out | std::ios::trunc | std::ios::binary);
@@ -269,7 +289,6 @@ void WriteStatusFileSync(const std::wstring& path, const StatusSnapshot& st) {
     MoveFileExW(tmpPath.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
 }
 
-// Asynchronous background status publisher so the render loop NEVER blocks on disk I/O.
 class AsyncStatusWriter {
 public:
     AsyncStatusWriter(std::wstring path) : _path(std::move(path)) {
@@ -282,7 +301,6 @@ public:
         {
             std::lock_guard<std::mutex> lock(_mtx);
             _snapshot = initial;
-            _dirty = true;
         }
         _running.store(true);
         _thread = std::thread([this]() {
@@ -293,7 +311,6 @@ public:
                 {
                     std::lock_guard<std::mutex> lock(_mtx);
                     copy = _snapshot;
-                    _dirty = false;
                 }
                 WriteStatusFileSync(_path, copy);
             }
@@ -304,7 +321,6 @@ public:
         {
             std::lock_guard<std::mutex> lock(_mtx);
             _snapshot = st;
-            _dirty = true;
         }
         if (immediate && _wakeEvent) SetEvent(_wakeEvent);
     }
@@ -327,7 +343,6 @@ private:
     std::wstring _path;
     std::mutex _mtx;
     StatusSnapshot _snapshot{};
-    bool _dirty = false;
     std::atomic<bool> _running{false};
     HANDLE _wakeEvent = nullptr;
     std::thread _thread;
@@ -358,6 +373,63 @@ private:
     std::deque<double> _stamps;
 };
 
+// Adaptive phase accumulator: distributes target output timestamps evenly across variable source intervals.
+class AdaptivePhasePlanner {
+public:
+    void Reset() { _nextOffsetMs = 0.0; }
+
+    void Plan(double dtMs, double targetFps, uint32_t maxOutputs,
+              std::vector<float>& outPhases, bool& outPresentReal) {
+        outPhases.clear();
+        outPresentReal = true;
+        const uint32_t cap = std::min<uint32_t>(maxOutputs, FX_MAX_OUTPUTS);
+        if (cap == 0 || dtMs < 1.0 || dtMs > 150.0 || targetFps <= 0.0) {
+            Reset();
+            return;
+        }
+        const double period = 1000.0 / targetFps;
+        if (dtMs <= period * 1.02) {
+            _nextOffsetMs = period;
+            return;
+        }
+        if (_nextOffsetMs <= 0.0 || _nextOffsetMs > period * 1.5) {
+            _nextOffsetMs = period;
+        }
+        const double edge = std::min(dtMs * 0.02, period * 0.15);
+        while (_nextOffsetMs <= edge) {
+            _nextOffsetMs += period;
+        }
+        outPresentReal = false;
+        float prevT = 0.0f;
+        while (_nextOffsetMs < dtMs - edge) {
+            if (outPhases.size() >= cap) {
+                outPhases.clear();
+                for (uint32_t i = 0; i < cap; ++i) {
+                    outPhases.push_back(static_cast<float>(i + 1) / static_cast<float>(cap + 1));
+                }
+                _nextOffsetMs = period;
+                outPresentReal = true;
+                return;
+            }
+            const float t = static_cast<float>(_nextOffsetMs / dtMs);
+            if (t > prevT + 0.0005f && t < 0.9995f) {
+                outPhases.push_back(t);
+                prevT = t;
+            }
+            _nextOffsetMs += period;
+        }
+        if (_nextOffsetMs <= dtMs + edge) {
+            outPresentReal = true;
+            _nextOffsetMs += period;
+        }
+        _nextOffsetMs = std::max(0.0, _nextOffsetMs - dtMs);
+        if (outPhases.empty()) outPresentReal = true;
+    }
+
+private:
+    double _nextOffsetMs = 0.0;
+};
+
 int64_t NowQpc() {
     LARGE_INTEGER li{};
     QueryPerformanceCounter(&li);
@@ -373,32 +445,65 @@ double QpcFreq() {
     return freq;
 }
 
-// Wait until targetQpc, waking early if frameEvent or stopEvent signals.
-void WaitUntilOrWake(int64_t targetQpc, HANDLE frameEvent, HANDLE stopEvent) {
-    const double invFreqMs = 1000.0 / QpcFreq();
+HANDLE CreateHighResTimer() {
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+    constexpr DWORD CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 0x00000002;
+#endif
+    HANDLE h = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    if (!h) {
+        h = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
+    }
+    return h;
+}
+
+// Sub-millisecond wait until targetQpc; wakes immediately when a newer WGC frame or stop event arrives.
+bool WaitUntilOrWake(int64_t targetQpc, HANDLE timer, HANDLE frameEvent, HANDLE stopEvent) {
+    const double freq = QpcFreq();
+    const double invFreqUs = 1000000.0 / freq;
+    constexpr double kSpinMarginUs = 450.0;
+
     for (;;) {
         const int64_t now = NowQpc();
-        if (now >= targetQpc || g_stopRequested.load()) return;
+        if (now >= targetQpc || g_stopRequested.load()) return false;
 
-        const double remainMs = static_cast<double>(targetQpc - now) * invFreqMs;
-        if (remainMs <= 1.0) {
-            if (WaitForSingleObject(frameEvent, 0) == WAIT_OBJECT_0) return;
-            if (stopEvent && WaitForSingleObject(stopEvent, 0) == WAIT_OBJECT_0) {
-                g_stopRequested.store(true);
-                return;
-            }
+        if (WaitForSingleObject(frameEvent, 0) == WAIT_OBJECT_0) return true;
+        if (stopEvent && WaitForSingleObject(stopEvent, 0) == WAIT_OBJECT_0) {
+            g_stopRequested.store(true);
+            return false;
+        }
+
+        const double remainUs = static_cast<double>(targetQpc - now) * invFreqUs;
+        if (remainUs <= kSpinMarginUs) {
             YieldProcessor();
             continue;
         }
 
-        const DWORD waitMs = static_cast<DWORD>(std::max(1.0, remainMs - 1.0));
+        if (timer) {
+            const int64_t sleep100ns = static_cast<int64_t>((remainUs - kSpinMarginUs) * 10.0);
+            if (sleep100ns > 0) {
+                LARGE_INTEGER due{};
+                due.QuadPart = -sleep100ns;
+                SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE);
+                HANDLE handles[3] = {frameEvent, timer, stopEvent};
+                const DWORD count = stopEvent ? 3u : 2u;
+                const DWORD wr = WaitForMultipleObjects(count, handles, FALSE, 50);
+                if (wr == WAIT_OBJECT_0) return true;
+                if (stopEvent && wr == WAIT_OBJECT_0 + 2) {
+                    g_stopRequested.store(true);
+                    return false;
+                }
+                continue;
+            }
+        }
+
+        const DWORD waitMs = static_cast<DWORD>(std::max(1.0, (remainUs - kSpinMarginUs) / 1000.0));
         HANDLE handles[2] = {frameEvent, stopEvent};
         const DWORD count = stopEvent ? 2u : 1u;
         const DWORD wr = WaitForMultipleObjects(count, handles, FALSE, waitMs);
-        if (wr == WAIT_OBJECT_0) return;
+        if (wr == WAIT_OBJECT_0) return true;
         if (stopEvent && wr == WAIT_OBJECT_0 + 1) {
             g_stopRequested.store(true);
-            return;
+            return false;
         }
     }
 }
@@ -506,9 +611,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         stopEvent = CreateEventW(nullptr, TRUE, FALSE, opts.stopEventName.c_str());
     }
     HANDLE frameEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    HANDLE highResTimer = CreateHighResTimer();
 
     timeBeginPeriod(1);
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    const std::string gpuPrio = ElevateGpuProcessPriority();
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
 
     AsyncStatusWriter statusWriter(opts.statusPath);
@@ -535,22 +641,24 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
             mt->SetMultithreadProtected(TRUE);
         }
 
-        // Prioritize Frayxel GPU commands & cap frame latency so a busy 3D game doesn't starve pacing
         ComPtr<IDXGIDevice1> dxgiDevice1;
+        std::string adapterName = "unknown";
         if (SUCCEEDED(device.As(&dxgiDevice1))) {
-            dxgiDevice1->SetMaximumFrameLatency(1);
+            dxgiDevice1->SetMaximumFrameLatency(3);
             dxgiDevice1->SetGPUThreadPriority(5);
+            ComPtr<IDXGIAdapter> adapter;
+            if (SUCCEEDED(dxgiDevice1->GetAdapter(&adapter))) {
+                DXGI_ADAPTER_DESC ad{};
+                if (SUCCEEDED(adapter->GetDesc(&ad))) {
+                    adapterName = WideToUtf8(ad.Description);
+                }
+            }
         }
 
         const HMONITOR hmon = MonitorFromWindow(opts.targetHwnd, MONITOR_DEFAULTTONEAREST);
         const bool monitorHdr = frayxel_host::OverlayPresenter::IsMonitorHdrEnabled(hmon, factory.Get());
+        const double monitorHz = frayxel_host::OverlayPresenter::GetMonitorRefreshHz(hmon);
         const bool requestScrgb = opts.wantHdr && monitorHdr;
-        g_log.Log(std::string("Init: wantHdr=") + (opts.wantHdr ? "1" : "0") +
-                  " monitorHdr=" + (monitorHdr ? "1" : "0") +
-                  " quality=" + QualityName(opts.quality) +
-                  " mode=" + (opts.adaptive ? "adaptive" : "fixed") +
-                  " mult=" + std::to_string(opts.multiplier) +
-                  " targetFps=" + std::to_string(opts.targetFps));
 
         frayxel_host::FrayxelEngine engine;
         std::wstring errW;
@@ -559,9 +667,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         }
         status.hdrActive = engine.IsHdrActive();
         status.sdkVersion = engine.VersionString();
-        g_log.Log("Frayxel SDK loaded v" + status.sdkVersion +
-                  " hdrActive=" + (status.hdrActive ? "1" : "0") +
-                  " cachedFlow=" + (engine.SupportsCachedFlow() ? "1" : "0"));
 
         RECT targetRect{};
         if (!GetTargetCaptureScreenRect(opts.targetHwnd, targetRect)) {
@@ -598,11 +703,27 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
             : wgdx::DirectXPixelFormat::B8G8R8A8UIntNormalized;
 
         auto lastSize = item.Size();
-        // 3 buffers prevent WGC producer starvation when pacing waits on the render thread
         auto framePool = wgc::Direct3D11CaptureFramePool::CreateFreeThreaded(winrtDevice, pixelFormat, 3, lastSize);
         auto session = framePool.CreateCaptureSession(item);
         try { session.IsCursorCaptureEnabled(opts.captureCursor); } catch (...) {}
         try { session.IsBorderRequired(false); } catch (...) {}
+        bool minIntervalZero = false;
+        try {
+            session.MinUpdateInterval(winrt::Windows::Foundation::TimeSpan{0});
+            minIntervalZero = true;
+        } catch (...) {}
+
+        g_log.Log("Init: gpu=\"" + adapterName + "\" gpuPrio=" + gpuPrio +
+                  " monitorHz=" + std::to_string(static_cast<int>(monitorHz)) +
+                  " hdr=" + (status.hdrActive ? "1" : "0") +
+                  " tearing=" + (presenter.IsTearingActive() ? "1" : "0") +
+                  " wgcMinInterval0=" + (minIntervalZero ? "1" : "0") +
+                  " sdk=v" + status.sdkVersion +
+                  " quality=" + QualityName(opts.quality) +
+                  " variant=" + engine.ActiveVariantLabel() +
+                  " mode=" + (opts.adaptive ? "adaptive" : "fixed") +
+                  " mult=" + std::to_string(opts.multiplier) +
+                  " targetFps=" + std::to_string(opts.targetFps));
 
         std::mutex slotMutex;
         CapturedFrameSlot pendingSlot{};
@@ -617,13 +738,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
             auto frame = sender.TryGetNextFrame();
             if (!frame) return;
             const int64_t qpc = NowQpc();
-            const uint64_t tsNs = static_cast<uint64_t>(std::max<int64_t>(0, frame.SystemRelativeTime().count())) * 100ull;
             {
                 std::lock_guard<std::mutex> lock(slotMutex);
-                if (pendingSlot.frame) pendingSlot.frame.Close();
+                if (pendingSlot.frame) {
+                    pendingSlot.frame.Close();
+                    ++pendingSlot.replacedCount;
+                }
                 pendingSlot.frame = std::move(frame);
                 pendingSlot.arriveQpc = qpc;
-                pendingSlot.wgcTimestampNs = tsNs;
             }
             SetEvent(frameEvent);
         });
@@ -638,16 +760,25 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         bool wasPaused = false;
         int64_t lastRealArriveQpc = 0;
         double smoothedIntervalSec = 1.0 / 60.0;
-        double nextAdaptiveTargetSec = 0.0;
+        AdaptivePhasePlanner adaptivePlanner;
         RollingFps srcFps, outFps;
         uint64_t lastStatusPublishMs = 0;
+        uint64_t lastZOrderCheckMs = 0;
         bool hasPresentedGenerated = false;
+        uint32_t overloadCooldown = 0;
+        std::string loggedVariant = engine.ActiveVariantLabel();
 
         status.state = "warmup";
         status.active = true;
         statusWriter.Start(status);
 
         const double qpcFreq = QpcFreq();
+        const uint32_t maxOutputsNeeded = opts.adaptive
+            ? static_cast<uint32_t>(FX_MAX_OUTPUTS)
+            : std::clamp<uint32_t>(opts.multiplier - 1u, 1u, static_cast<uint32_t>(FX_MAX_OUTPUTS));
+
+        std::vector<float> adaptivePhases;
+        adaptivePhases.reserve(FX_MAX_OUTPUTS);
 
         while (!g_stopRequested.load() && !itemClosed.load()) {
             presenter.PumpMessages();
@@ -668,11 +799,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
                 if (!wasPaused) {
                     presenter.UpdateBounds(targetRect, false);
                     engine.Reset();
+                    adaptivePlanner.Reset();
                     srcFps.Clear();
                     outFps.Clear();
                     needReset = true;
                     lastRealArriveQpc = 0;
-                    nextAdaptiveTargetSec = 0.0;
+                    overloadCooldown = 0;
                     wasPaused = true;
                     status.paused = true;
                     status.state = "paused";
@@ -693,12 +825,19 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
             if (wasPaused) {
                 wasPaused = false;
                 needReset = true;
+                adaptivePlanner.Reset();
                 status.paused = false;
                 status.state = "warmup";
                 statusWriter.Publish(status, true);
             }
             targetRect = clientRect;
             presenter.UpdateBounds(targetRect, true);
+
+            const uint64_t tickMs = GetTickCount64();
+            if (tickMs - lastZOrderCheckMs >= 150) {
+                presenter.EnsureAbove(opts.targetHwnd);
+                lastZOrderCheckMs = tickMs;
+            }
 
             CapturedFrameSlot slot{};
             {
@@ -708,7 +847,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
             }
             if (!slot.frame) {
                 HANDLE waitHandles[2] = {frameEvent, stopEvent};
-                WaitForMultipleObjects(stopEvent ? 2u : 1u, waitHandles, FALSE, 25);
+                WaitForMultipleObjects(stopEvent ? 2u : 1u, waitHandles, FALSE, 20);
                 const uint64_t nowMs = GetTickCount64();
                 if (nowMs - lastStatusPublishMs >= 400) {
                     const double nowSec = static_cast<double>(NowQpc()) / qpcFreq;
@@ -747,23 +886,30 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
             status.width = texW;
             status.height = texH;
 
-            if (!engine.EnsureSize(texW, texH, errW)) {
+            if (!engine.EnsureSize(texW, texH, maxOutputsNeeded, errW)) {
                 g_log.LogW(L"EnsureSize failed: " + errW);
                 continue;
             }
+            if (engine.ActiveVariantLabel() != loggedVariant) {
+                loggedVariant = engine.ActiveVariantLabel();
+                g_log.Log("Resolution " + std::to_string(texW) + "x" + std::to_string(texH) +
+                          " -> active variant=" + loggedVariant);
+            }
 
+            const int64_t processStartQpc = NowQpc();
             const int64_t arriveQpc = slot.arriveQpc;
             const double arriveSec = static_cast<double>(arriveQpc) / qpcFreq;
             srcFps.Record(arriveSec);
 
+            double rawDtSec = smoothedIntervalSec;
             if (lastRealArriveQpc > 0) {
-                const double dt = static_cast<double>(arriveQpc - lastRealArriveQpc) / qpcFreq;
-                if (dt >= 0.003 && dt <= 0.12) {
-                    // Reject single-frame spike outliers to keep pacing smooth
-                    const double clampedDt = std::clamp(dt, smoothedIntervalSec * 0.5, smoothedIntervalSec * 1.8);
-                    smoothedIntervalSec = smoothedIntervalSec * 0.82 + clampedDt * 0.18;
-                } else if (dt > 0.25) {
+                rawDtSec = static_cast<double>(arriveQpc - lastRealArriveQpc) / qpcFreq;
+                if (rawDtSec >= 0.002 && rawDtSec <= 0.15) {
+                    const double clampedDt = std::clamp(rawDtSec, smoothedIntervalSec * 0.5, smoothedIntervalSec * 1.8);
+                    smoothedIntervalSec = smoothedIntervalSec * 0.80 + clampedDt * 0.20;
+                } else if (rawDtSec > 0.20) {
                     needReset = true;
+                    adaptivePlanner.Reset();
                 }
             }
             lastRealArriveQpc = arriveQpc;
@@ -772,8 +918,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
             const bool doReset = needReset;
             needReset = false;
 
-            auto presentAndTrack = [&](ID3D11ShaderResourceView* srv) -> bool {
-                const HRESULT phr = presenter.PresentTexture(srv);
+            auto presentAndTrack = [&](ID3D11Texture2D* tex, ID3D11ShaderResourceView* srv) -> bool {
+                const HRESULT phr = presenter.PresentTexture(tex, srv);
                 if (phr == DXGI_ERROR_DEVICE_REMOVED || phr == DXGI_ERROR_DEVICE_RESET) {
                     return false;
                 }
@@ -786,112 +932,102 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
                 return pendingSlot.frame != nullptr;
             };
 
-            if (engine.SupportsCachedFlow()) {
-                const int32_t frc = engine.SubmitFlow(currentOrigSrv.Get(), frameId, slot.wgcTimestampNs, doReset);
-                if (frc == FXRT_DEVICE_LOST) {
-                    throw std::runtime_error("D3D11 device lost during Frayxel flow.");
+            // Overload guard: if frames are already piling up in the WGC mailbox or we just stalled,
+            // update history without running optical flow and present the newest real frame immediately.
+            const double captureAgeSec = std::max(0.0, static_cast<double>(processStartQpc - arriveQpc) / qpcFreq);
+            const bool behindSchedule = (slot.replacedCount >= 2) ||
+                                        (captureAgeSec > smoothedIntervalSec * 1.25 && hasNewerRealFrame());
+            if (behindSchedule) {
+                overloadCooldown = 2;
+            }
+
+            if (overloadCooldown > 0) {
+                --overloadCooldown;
+                const int32_t rc = engine.SubmitHistoryOnly(currentOrigSrv.Get(), frameId, doReset);
+                if (rc == FXRT_DEVICE_LOST) {
+                    throw std::runtime_error("D3D11 device lost during Frayxel history update.");
                 }
-                if (frc != FXRT_OK) {
-                    if (!presentAndTrack(currentOrigSrv.Get())) {
-                        throw std::runtime_error("SwapChain device lost.");
-                    }
-                } else {
-                    std::vector<float> phases;
-                    std::vector<int64_t> presentTimesQpc;
-
-                    if (!opts.adaptive) {
-                        const uint32_t M = opts.multiplier;
-                        const double stepSec = smoothedIntervalSec / static_cast<double>(M);
-                        for (uint32_t i = 1; i < M; ++i) {
-                            phases.push_back(static_cast<float>(i) / static_cast<float>(M));
-                            const double offsetSec = static_cast<double>(i - 1) * stepSec;
-                            presentTimesQpc.push_back(arriveQpc + static_cast<int64_t>(offsetSec * qpcFreq));
-                        }
-                    } else {
-                        const double dtTarget = 1.0 / static_cast<double>(opts.targetFps);
-                        if (smoothedIntervalSec > dtTarget * 1.08) {
-                            if (nextAdaptiveTargetSec < arriveSec - dtTarget || nextAdaptiveTargetSec > arriveSec + smoothedIntervalSec) {
-                                nextAdaptiveTargetSec = arriveSec;
-                            }
-                            const double endSec = arriveSec + smoothedIntervalSec - dtTarget * 0.45;
-                            while (nextAdaptiveTargetSec < endSec && phases.size() < FX_MAX_OUTPUTS) {
-                                const double rel = (nextAdaptiveTargetSec - arriveSec) / smoothedIntervalSec;
-                                const float ph = std::clamp(static_cast<float>(0.10 + rel * 0.80), 0.05f, 0.95f);
-                                if (phases.empty() || ph > phases.back() + 0.01f) {
-                                    phases.push_back(ph);
-                                    presentTimesQpc.push_back(static_cast<int64_t>(nextAdaptiveTargetSec * qpcFreq));
-                                }
-                                nextAdaptiveTargetSec += dtTarget;
-                            }
-                        }
-                    }
-
-                    bool nextFrameReady = false;
-                    for (size_t idx = 0; idx < phases.size(); ++idx) {
-                        if (idx > 0) {
-                            WaitUntilOrWake(presentTimesQpc[idx], frameEvent, stopEvent);
-                            if (g_stopRequested.load()) break;
-                        }
-                        if (hasNewerRealFrame()) {
-                            nextFrameReady = true;
-                            break;
-                        }
-
-                        ID3D11ShaderResourceView* genSrv = nullptr;
-                        if (engine.ComposeSingle(frameId, phases[idx], &genSrv) == FXRT_OK && genSrv) {
-                            if (!presentAndTrack(genSrv)) {
-                                throw std::runtime_error("SwapChain device lost.");
-                            }
-                            hasPresentedGenerated = true;
-                        }
-                    }
-
-                    // Present real frame B last unless a newer frame C already arrived
-                    if (!g_stopRequested.load()) {
-                        if (!nextFrameReady && !phases.empty() && !hasNewerRealFrame()) {
-                            const double tailOffsetSec = opts.adaptive
-                                ? std::max(0.0, nextAdaptiveTargetSec - arriveSec)
-                                : smoothedIntervalSec * (static_cast<double>(opts.multiplier - 1) / static_cast<double>(opts.multiplier));
-                            const int64_t realPresentQpc = arriveQpc + static_cast<int64_t>(tailOffsetSec * qpcFreq);
-                            WaitUntilOrWake(realPresentQpc, frameEvent, stopEvent);
-                            if (opts.adaptive) {
-                                nextAdaptiveTargetSec = (static_cast<double>(NowQpc()) / qpcFreq) +
-                                                        (1.0 / static_cast<double>(opts.targetFps));
-                            }
-                        }
-                        if (!presentAndTrack(currentOrigSrv.Get())) {
-                            throw std::runtime_error("SwapChain device lost.");
-                        }
-                    }
+                if (!presentAndTrack(currentOrigTex.Get(), currentOrigSrv.Get())) {
+                    throw std::runtime_error("SwapChain device lost.");
                 }
-            } else {
+            } else if (!opts.adaptive) {
                 uint32_t validMask = 0;
-                const uint32_t M = opts.adaptive
-                    ? std::clamp<uint32_t>(static_cast<uint32_t>(std::lround(smoothedIntervalSec * opts.targetFps)), 2u, 6u)
-                    : opts.multiplier;
-                const int32_t rc = engine.SubmitFixedBatch(currentOrigSrv.Get(), frameId, slot.wgcTimestampNs,
-                                                           M, doReset, validMask);
+                const uint32_t M = opts.multiplier;
+                const int32_t rc = engine.SubmitFixedBatch(currentOrigSrv.Get(), frameId, M, doReset, validMask);
+                if (rc == FXRT_DEVICE_LOST) {
+                    throw std::runtime_error("D3D11 device lost during Frayxel fixed batch.");
+                }
                 if (rc == FXRT_OK && validMask != 0) {
-                    const double stepSec = smoothedIntervalSec / static_cast<double>(M);
+                    // Use slightly compressed pacing (0.85) so real frame B lands cleanly
+                    // before frame C arrives, minimizing input latency and avoiding queue buildup.
+                    const double pacedSpanSec = std::clamp(smoothedIntervalSec, 0.004, 0.060) * 0.85;
+                    const double stepSec = pacedSpanSec / static_cast<double>(M);
+
                     for (uint32_t i = 0; i < M - 1; ++i) {
                         if (!(validMask & (1u << i))) continue;
-                        if (i > 0) {
-                            WaitUntilOrWake(arriveQpc + static_cast<int64_t>(static_cast<double>(i) * stepSec * qpcFreq),
-                                            frameEvent, stopEvent);
-                        }
-                        if (hasNewerRealFrame()) break;
-                        if (!presentAndTrack(engine.OutputSrv(i))) {
+                        if (!presentAndTrack(engine.OutputTex(i), engine.OutputSrv(i))) {
                             throw std::runtime_error("SwapChain device lost.");
                         }
                         hasPresentedGenerated = true;
-                    }
-                    if (!hasNewerRealFrame()) {
-                        WaitUntilOrWake(arriveQpc + static_cast<int64_t>(static_cast<double>(M - 1) * stepSec * qpcFreq),
-                                        frameEvent, stopEvent);
+                        if (g_stopRequested.load() || hasNewerRealFrame()) break;
+
+                        const int64_t dueQpc = arriveQpc + static_cast<int64_t>(stepSec * static_cast<double>(i + 1) * qpcFreq);
+                        if (WaitUntilOrWake(dueQpc, highResTimer, frameEvent, stopEvent)) {
+                            break;
+                        }
                     }
                 }
-                if (!presentAndTrack(currentOrigSrv.Get())) {
-                    throw std::runtime_error("SwapChain device lost.");
+                if (!g_stopRequested.load()) {
+                    if (!presentAndTrack(currentOrigTex.Get(), currentOrigSrv.Get())) {
+                        throw std::runtime_error("SwapChain device lost.");
+                    }
+                }
+            } else {
+                bool presentReal = true;
+                if (doReset) {
+                    adaptivePhases.clear();
+                    adaptivePlanner.Reset();
+                } else {
+                    const double dtMs = std::clamp(rawDtSec * 1000.0, 1.0, 150.0);
+                    adaptivePlanner.Plan(dtMs, static_cast<double>(opts.targetFps), maxOutputsNeeded,
+                                         adaptivePhases, presentReal);
+                }
+
+                uint32_t validMask = 0;
+                const int32_t rc = engine.SubmitPhasesBatch(currentOrigSrv.Get(), frameId,
+                                                            adaptivePhases, doReset, validMask);
+                if (rc == FXRT_DEVICE_LOST) {
+                    throw std::runtime_error("D3D11 device lost during Frayxel adaptive batch.");
+                }
+                bool presentedAnyGen = false;
+                if (rc == FXRT_OK && validMask != 0 && !adaptivePhases.empty()) {
+                    const double spanSec = std::clamp(rawDtSec, 0.004, 0.060) * 0.85;
+                    const double firstFrac = static_cast<double>(adaptivePhases[0]);
+                    for (uint32_t i = 0; i < static_cast<uint32_t>(adaptivePhases.size()); ++i) {
+                        if (!(validMask & (1u << i))) continue;
+                        if (!presentAndTrack(engine.OutputTex(i), engine.OutputSrv(i))) {
+                            throw std::runtime_error("SwapChain device lost.");
+                        }
+                        presentedAnyGen = true;
+                        hasPresentedGenerated = true;
+                        if (g_stopRequested.load() || hasNewerRealFrame()) break;
+
+                        if (presentReal || (i + 1 < adaptivePhases.size())) {
+                            const double nextFrac = (i + 1 < adaptivePhases.size())
+                                ? static_cast<double>(adaptivePhases[i + 1])
+                                : 1.0;
+                            const double relOffset = std::max(0.0, nextFrac - firstFrac);
+                            const int64_t dueQpc = arriveQpc + static_cast<int64_t>(spanSec * relOffset * qpcFreq);
+                            if (WaitUntilOrWake(dueQpc, highResTimer, frameEvent, stopEvent)) {
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (!g_stopRequested.load() && (presentReal || !presentedAnyGen)) {
+                    if (!presentAndTrack(currentOrigTex.Get(), currentOrigSrv.Get())) {
+                        throw std::runtime_error("SwapChain device lost.");
+                    }
                 }
             }
 
@@ -938,6 +1074,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     }
 
     timeEndPeriod(1);
+    if (highResTimer) CloseHandle(highResTimer);
     if (frameEvent) CloseHandle(frameEvent);
     if (stopEvent) CloseHandle(stopEvent);
     if (parentHandle) CloseHandle(parentHandle);

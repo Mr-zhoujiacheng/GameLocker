@@ -5,6 +5,7 @@
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 #include <windows.h>
+#include <algorithm>
 #include <cstdint>
 #include <string>
 
@@ -33,6 +34,19 @@ public:
             }
         }
         return false;
+    }
+
+    static double GetMonitorRefreshHz(HMONITOR monitor) {
+        if (!monitor) return 60.0;
+        MONITORINFOEXW mi{};
+        mi.cbSize = sizeof(mi);
+        if (!GetMonitorInfoW(monitor, &mi)) return 60.0;
+        DEVMODEW dm{};
+        dm.dmSize = sizeof(dm);
+        if (EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1) {
+            return static_cast<double>(dm.dmDisplayFrequency);
+        }
+        return 60.0;
     }
 
     bool Initialize(HINSTANCE hInstance, ID3D11Device* device, ID3D11DeviceContext* context,
@@ -64,11 +78,8 @@ public:
     }
 
     void Shutdown() {
-        if (_frameLatencyWaitable) {
-            CloseHandle(_frameLatencyWaitable);
-            _frameLatencyWaitable = nullptr;
-        }
         _rtv.Reset();
+        _backBuffer.Reset();
         _swapChain.Reset();
         _sampler.Reset();
         _ps.Reset();
@@ -87,6 +98,7 @@ public:
     HWND Hwnd() const { return _hwnd; }
     bool IsVisible() const { return _visible; }
     bool IsHdrScrgb() const { return _hdrScrgb; }
+    bool IsTearingActive() const { return _allowTearing; }
 
     void UpdateBounds(const RECT& rect, bool visible) {
         if (!_hwnd) return;
@@ -117,40 +129,69 @@ public:
         }
     }
 
-    HRESULT PresentTexture(ID3D11ShaderResourceView* srv) {
-        if (!_swapChain || !_rtv || !srv || !_visible) return S_OK;
+    // Periodically verify our overlay hasn't slipped behind a borderless fullscreen game.
+    void EnsureAbove(HWND targetHwnd) {
+        if (!_hwnd || !_visible || !targetHwnd) return;
+        if (!IsWindowVisible(_hwnd)) {
+            SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            return;
+        }
+        HWND cur = GetWindow(_hwnd, GW_HWNDPREV);
+        while (cur) {
+            if (cur == targetHwnd) {
+                SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                return;
+            }
+            cur = GetWindow(cur, GW_HWNDPREV);
+        }
+    }
 
-        // Wait briefly for swapchain queue slot so frames never pile up in bursts
-        if (_frameLatencyWaitable) {
-            WaitForSingleObject(_frameLatencyWaitable, 16);
+    HRESULT PresentTexture(ID3D11Texture2D* srcTex, ID3D11ShaderResourceView* srcSrv) {
+        if (!_swapChain || !_backBuffer || !_rtv || !srcSrv || !_visible) return S_OK;
+
+        // Fast path: direct GPU CopyResource when dimensions and DXGI format match the backbuffer
+        // (zero shader/sampler/rasterizer overhead — all SDR generated frames and ALL HDR frames).
+        bool copiedDirect = false;
+        if (srcTex) {
+            D3D11_TEXTURE2D_DESC sd{};
+            srcTex->GetDesc(&sd);
+            if (sd.Width == _width && sd.Height == _height && sd.Format == _swapFormat && sd.SampleDesc.Count == 1) {
+                _context->CopyResource(_backBuffer.Get(), srcTex);
+                copiedDirect = true;
+            }
         }
 
-        D3D11_VIEWPORT vp{};
-        vp.Width = static_cast<float>(_width);
-        vp.Height = static_cast<float>(_height);
-        vp.MinDepth = 0.0f;
-        vp.MaxDepth = 1.0f;
+        if (!copiedDirect) {
+            D3D11_VIEWPORT vp{};
+            vp.Width = static_cast<float>(_width);
+            vp.Height = static_cast<float>(_height);
+            vp.MinDepth = 0.0f;
+            vp.MaxDepth = 1.0f;
 
-        ID3D11RenderTargetView* rtvs[] = {_rtv.Get()};
-        _context->OMSetRenderTargets(1, rtvs, nullptr);
-        _context->RSSetViewports(1, &vp);
-        _context->IASetInputLayout(nullptr);
-        _context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        _context->VSSetShader(_vs.Get(), nullptr, 0);
-        _context->PSSetShader(_ps.Get(), nullptr, 0);
+            ID3D11RenderTargetView* rtvs[] = {_rtv.Get()};
+            _context->OMSetRenderTargets(1, rtvs, nullptr);
+            _context->RSSetViewports(1, &vp);
+            _context->IASetInputLayout(nullptr);
+            _context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            _context->VSSetShader(_vs.Get(), nullptr, 0);
+            _context->PSSetShader(_ps.Get(), nullptr, 0);
 
-        ID3D11ShaderResourceView* srvs[] = {srv};
-        ID3D11SamplerState* samplers[] = {_sampler.Get()};
-        _context->PSSetShaderResources(0, 1, srvs);
-        _context->PSSetSamplers(0, 1, samplers);
+            ID3D11ShaderResourceView* srvs[] = {srcSrv};
+            ID3D11SamplerState* samplers[] = {_sampler.Get()};
+            _context->PSSetShaderResources(0, 1, srvs);
+            _context->PSSetSamplers(0, 1, samplers);
 
-        _context->Draw(3, 0);
+            _context->Draw(3, 0);
 
-        ID3D11ShaderResourceView* nullSrv[] = {nullptr};
-        _context->PSSetShaderResources(0, 1, nullSrv);
+            ID3D11ShaderResourceView* nullSrv[] = {nullptr};
+            _context->PSSetShaderResources(0, 1, nullSrv);
+        }
 
-        // Always use syncInterval=0 because our own high-precision pacer schedules presents;
-        // try ALLOW_TEARING when supported and transparently fall back to (0, 0) if DWM declines.
+        // syncInterval = 0 because our high-resolution pacer schedules each frame.
+        // Never block on a latency-1 waitable handle between generated & real frames:
+        // that previously stalled every 2nd Present for a full DWM VSync (16ms).
         HRESULT hr = _allowTearing
             ? _swapChain->Present(0u, DXGI_PRESENT_ALLOW_TEARING)
             : _swapChain->Present(0u, 0u);
@@ -158,7 +199,6 @@ public:
             _allowTearing = false;
             hr = _swapChain->Present(0u, 0u);
         }
-        _context->Flush();
         return hr;
     }
 
@@ -194,8 +234,11 @@ private:
 
         const int w = std::max<int>(16, r.right - r.left);
         const int h = std::max<int>(16, r.bottom - r.top);
-        // WS_EX_LAYERED + WS_EX_TRANSPARENT guarantees true cross-process click-through to the game
-        const DWORD exStyle = WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+        // WS_EX_NOREDIRECTIONBITMAP eliminates GDI redirection bitmap copy;
+        // WS_EX_LAYERED (LWA_ALPHA=255) + WS_EX_TRANSPARENT gives true cross-process click-through
+        // while staying DirectFlip-eligible on Windows 10/11.
+        const DWORD exStyle = WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED |
+                              WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP;
         _hwnd = CreateWindowExW(exStyle, WindowClassName, L"GameLocker Frayxel Overlay",
                                 WS_POPUP, r.left, r.top, w, h,
                                 nullptr, nullptr, _hInstance, nullptr);
@@ -204,6 +247,7 @@ private:
             return false;
         }
         SetLayeredWindowAttributes(_hwnd, 0, 255, LWA_ALPHA);
+        SetWindowDisplayAffinity(_hwnd, WDA_EXCLUDEFROMCAPTURE);
         _rect = r;
         _visible = false;
         return true;
@@ -264,9 +308,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
         _width = width;
         _height = height;
         _swapFormat = _hdrScrgb ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
-
-        _swapFlags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT |
-                     (_allowTearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0u);
+        _swapFlags = _allowTearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0u;
 
         DXGI_SWAP_CHAIN_DESC1 desc{};
         desc.Width = width;
@@ -283,10 +325,9 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
         ComPtr<IDXGISwapChain1> sc1;
         HRESULT hr = factory->CreateSwapChainForHwnd(_device.Get(), _hwnd, &desc, nullptr, nullptr, &sc1);
         if (FAILED(hr) && _allowTearing) {
-            // Retry without ALLOW_TEARING if driver rejects tearing on layered HWND
             _allowTearing = false;
-            _swapFlags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
-            desc.Flags = _swapFlags;
+            _swapFlags = 0u;
+            desc.Flags = 0u;
             hr = factory->CreateSwapChainForHwnd(_device.Get(), _hwnd, &desc, nullptr, nullptr, &sc1);
         }
         if (FAILED(hr)) {
@@ -300,9 +341,6 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
             return false;
         }
 
-        _swapChain->SetMaximumFrameLatency(1);
-        _frameLatencyWaitable = _swapChain->GetFrameLatencyWaitableObject();
-
         const DXGI_COLOR_SPACE_TYPE cs = _hdrScrgb
             ? DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709
             : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
@@ -312,29 +350,30 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
             _swapChain->SetColorSpace1(cs);
         }
 
-        return CreateBackBufferRtv(outError);
+        return CreateBackBufferViews(outError);
     }
 
     bool ResizeSwapChain(uint32_t width, uint32_t height) {
         if (!_swapChain || width < 16 || height < 16) return false;
         _context->OMSetRenderTargets(0, nullptr, nullptr);
         _rtv.Reset();
+        _backBuffer.Reset();
         const HRESULT hr = _swapChain->ResizeBuffers(0, width, height, _swapFormat, _swapFlags);
         if (FAILED(hr)) return false;
         _width = width;
         _height = height;
         std::wstring ignored;
-        return CreateBackBufferRtv(ignored);
+        return CreateBackBufferViews(ignored);
     }
 
-    bool CreateBackBufferRtv(std::wstring& outError) {
+    bool CreateBackBufferViews(std::wstring& outError) {
         _rtv.Reset();
-        ComPtr<ID3D11Texture2D> backBuffer;
-        if (FAILED(_swapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer)))) {
+        _backBuffer.Reset();
+        if (FAILED(_swapChain->GetBuffer(0, IID_PPV_ARGS(&_backBuffer)))) {
             outError = L"SwapChain GetBuffer failed.";
             return false;
         }
-        if (FAILED(_device->CreateRenderTargetView(backBuffer.Get(), nullptr, &_rtv))) {
+        if (FAILED(_device->CreateRenderTargetView(_backBuffer.Get(), nullptr, &_rtv))) {
             outError = L"CreateRenderTargetView failed.";
             return false;
         }
@@ -351,11 +390,11 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
     DXGI_FORMAT _swapFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
     uint32_t _width = 0;
     uint32_t _height = 0;
-    HANDLE _frameLatencyWaitable = nullptr;
 
     ComPtr<ID3D11Device> _device;
     ComPtr<ID3D11DeviceContext> _context;
     ComPtr<IDXGISwapChain3> _swapChain;
+    ComPtr<ID3D11Texture2D> _backBuffer;
     ComPtr<ID3D11RenderTargetView> _rtv;
     ComPtr<ID3D11VertexShader> _vs;
     ComPtr<ID3D11PixelShader> _ps;

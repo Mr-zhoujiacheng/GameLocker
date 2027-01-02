@@ -147,49 +147,7 @@ public static partial class LosslessScalingService
                 doc = new XDocument(new XElement("Settings", new XElement("GameProfiles")));
             }
 
-            var root = doc.Root ?? new XElement("Settings");
-            if (doc.Root is null) doc.Add(root);
-            var gameProfiles = root.Element("GameProfiles");
-            if (gameProfiles is null)
-            {
-                gameProfiles = new XElement("GameProfiles");
-                root.Add(gameProfiles);
-            }
-
-            var profiles = gameProfiles.Elements("Profile").ToList();
-            var target = ResolveTargetProfile(profiles, profileTitle);
-            if (target is null)
-            {
-                var newTitle = string.IsNullOrWhiteSpace(profileTitle) ? "默认" : profileTitle.Trim();
-                target = new XElement("Profile", new XElement("Title", newTitle), new XElement("Path", ""));
-                gameProfiles.Add(target);
-            }
-
-            var actualTitle = ((string?)target.Element("Title"))?.Trim();
-            if (string.IsNullOrEmpty(actualTitle)) actualTitle = "默认";
-
-            WriteExistingOrDefault(target, p.FrameGeneration, "FrameGeneration");
-            WriteModePreservingCase(target, p.LsfgMode, "LSFG3Mode1", "LSFG4Mode1", "LSFG4Mode", "LSFG3Mode", "LSFGMode");
-            WriteExistingOrDefault(target, Math.Clamp(p.LsfgMultiplier, 2, 20).ToString(), "LSFG3Multiplier", "LSFG4Multiplier", "LSFGMultiplier");
-            WriteExistingOrDefault(target, Math.Clamp(p.LsfgTarget, 30, 360).ToString(), "LSFG3Target", "LSFG4Target", "LSFGTarget");
-            WriteExistingOrDefault(target, Math.Clamp(p.FlowScale, 25, 100).ToString(), "LSFGResolutionScale", "LSFGFlowScale", "FlowScale");
-            WriteExistingOrDefault(target, p.PerformanceMode ? "true" : "false", "LSFGPerformance", "PerformanceMode");
-
-            WriteExistingOrDefault(target, p.ScalingType, "ScalingType");
-            WriteExistingOrDefault(target, p.ScalingMode, "ScalingMode");
-            WriteExistingOrDefault(target, Math.Clamp(p.Sharpness, 0, 10).ToString(), "Sharpness");
-
-            WriteExistingOrDefault(target, p.CaptureApi, "CaptureApi");
-            WriteExistingOrDefault(target, p.SyncMode, "SyncMode");
-            WriteExistingOrDefault(target, Math.Clamp(p.QueueTarget, 0, 2).ToString(), "QueueTarget");
-            WriteExistingOrDefault(target, Math.Clamp(p.MaxFrameLatency, 1, 10).ToString(), "MaxFrameLatency");
-
-            WriteExistingOrDefault(target, p.HdrSupport ? "true" : "false", "HdrSupport", "HDRSupport");
-            WriteExistingOrDefault(target, p.GsyncSupport ? "true" : "false", "GsyncSupport", "GSyncSupport");
-            WriteExistingOrDefault(target, p.DrawFps ? "true" : "false", "DrawFps", "DrawFPS");
-            WriteExistingOrDefault(target, p.ClipCursor ? "true" : "false", "ClipCursor");
-            WriteExistingOrDefault(target, p.MultiDisplayMode ? "true" : "false", "MultiDisplayMode");
-
+            var actualTitle = ApplyProfileParamsToDocument(doc, profileTitle, p);
             SaveSettings(doc);
             _pendingXmlReload = IsRunning;
 
@@ -206,6 +164,55 @@ public static partial class LosslessScalingService
             DebugLog.Write($"小黄鸭: 写回 Settings.xml 失败：{ex.Message}");
             return new SettingsSyncResult(false, File.Exists(SettingsPath), profileTitle ?? "默认", $"写回 Settings.xml 失败：{ex.Message}");
         }
+    }
+
+    internal static string ApplyProfileParamsToDocument(XDocument doc, string? profileTitle, ProfileParams p)
+    {
+        var root = doc.Root ?? new XElement("Settings");
+        if (doc.Root is null) doc.Add(root);
+        var gameProfiles = root.Element("GameProfiles");
+        if (gameProfiles is null)
+        {
+            gameProfiles = new XElement("GameProfiles");
+            root.Add(gameProfiles);
+        }
+
+        var profiles = gameProfiles.Elements("Profile").ToList();
+        var target = ResolveTargetProfile(profiles, profileTitle);
+        if (target is null)
+        {
+            var newTitle = string.IsNullOrWhiteSpace(profileTitle) ? "默认" : profileTitle.Trim();
+            target = new XElement("Profile", new XElement("Title", newTitle), new XElement("Path", ""));
+            gameProfiles.Add(target);
+        }
+
+        var actualTitle = ((string?)target.Element("Title"))?.Trim();
+        if (string.IsNullOrEmpty(actualTitle)) actualTitle = "默认";
+
+        WriteEnumIfChanged(target, p.FrameGeneration, NormalizeFgAlgo, "FrameGeneration");
+        WriteModePreservingCase(target, p.LsfgMode, "LSFG3Mode1", "LSFG4Mode1", "LSFG4Mode", "LSFG3Mode", "LSFGMode");
+        WriteExistingOrDefault(target, Math.Clamp(p.LsfgMultiplier, 2, 20).ToString(), "LSFG3Multiplier", "LSFG4Multiplier", "LSFGMultiplier");
+        WriteExistingOrDefault(target, Math.Clamp(p.LsfgTarget, 30, 360).ToString(), "LSFG3Target", "LSFG4Target", "LSFGTarget");
+        WriteExistingOrDefault(target, Math.Clamp(p.FlowScale, 25, 100).ToString(), "LSFGResolutionScale", "LSFGFlowScale", "FlowScale");
+        WriteExistingOrDefault(target, p.PerformanceMode ? "true" : "false", "LSFGPerformance", "PerformanceMode");
+
+        WriteEnumIfChanged(target, p.ScalingType, NormalizeScalingType, "ScalingType");
+        WriteEnumIfChanged(target, p.ScalingMode, NormalizeScalingMode, "ScalingMode");
+        WriteExistingOrDefault(target, Math.Clamp(p.Sharpness, 0, 10).ToString(), "Sharpness");
+
+        WriteEnumIfChanged(target, p.CaptureApi, NormalizeCaptureApi, "CaptureApi");
+        WriteSyncModeSafe(target, p.SyncMode);
+        WriteExistingOrDefault(target, Math.Clamp(p.QueueTarget, 0, 2).ToString(), "QueueTarget");
+        WriteExistingOrDefault(target, Math.Clamp(p.MaxFrameLatency, 1, 10).ToString(), "MaxFrameLatency");
+
+        WriteExistingOrDefault(target, p.HdrSupport ? "true" : "false", "HdrSupport", "HDRSupport");
+        WriteExistingOrDefault(target, p.GsyncSupport ? "true" : "false", "GsyncSupport", "GSyncSupport");
+        WriteExistingOrDefault(target, p.DrawFps ? "true" : "false", "DrawFps", "DrawFPS");
+        WriteExistingOrDefault(target, p.ClipCursor ? "true" : "false", "ClipCursor");
+        WriteExistingOrDefault(target, p.MultiDisplayMode ? "true" : "false", "MultiDisplayMode");
+
+        RepairSettingsDocument(doc);
+        return actualTitle;
     }
 
     private static bool TryCloseIdleProcess()
@@ -289,6 +296,150 @@ public static partial class LosslessScalingService
         profile.Add(new XElement(candidateNames[0], value));
     }
 
+    /// <summary>
+    /// 仅当逻辑值相对原 XML 发生真实变化时才覆写枚举节点，避免把小黄鸭原生的大小写或版本枚举名（如 LSFG31）改坏。
+    /// </summary>
+    private static void WriteEnumIfChanged(
+        XElement profile,
+        string normalizedValue,
+        Func<string?, string> normalizer,
+        params string[] candidateNames)
+    {
+        foreach (var name in candidateNames)
+        {
+            var el = profile.Elements().FirstOrDefault(e => string.Equals(e.Name.LocalName, name, StringComparison.OrdinalIgnoreCase));
+            if (el is not null)
+            {
+                if (string.Equals(normalizer(el.Value), normalizedValue, StringComparison.OrdinalIgnoreCase))
+                    return;
+                el.Value = normalizedValue;
+                return;
+            }
+        }
+        profile.Add(new XElement(candidateNames[0], normalizedValue));
+    }
+
+    /// <summary>
+    /// 安全写入 &lt;SyncMode&gt;：Lossless Scaling 的 SyncModeEnum 严格区分大小写且不包含混合大小写的 "Default"。
+    /// 当用户选择默认时移除无效节点（让 XmlSerializer 回退自身默认值）或保留小黄鸭原生写法；
+    /// 仅当用户显式切换同步模式时才写入对应值，并沿用同配置已有的大小写风格。
+    /// </summary>
+    private static void WriteSyncModeSafe(XElement profile, string syncMode)
+    {
+        var normalized = NormalizeSyncMode(syncMode);
+        var existingEl = profile.Elements()
+            .FirstOrDefault(e => string.Equals(e.Name.LocalName, "SyncMode", StringComparison.OrdinalIgnoreCase));
+
+        if (string.Equals(normalized, "Default", StringComparison.OrdinalIgnoreCase))
+        {
+            if (existingEl is null) return;
+            var raw = existingEl.Value.Trim();
+            if (IsCorruptedSyncModeValue(raw)
+                || !string.Equals(NormalizeSyncMode(raw), "Default", StringComparison.OrdinalIgnoreCase))
+            {
+                existingEl.Remove();
+            }
+            return;
+        }
+
+        if (existingEl is not null)
+        {
+            var raw = existingEl.Value.Trim();
+            if (!IsCorruptedSyncModeValue(raw)
+                && string.Equals(NormalizeSyncMode(raw), normalized, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+        }
+
+        var written = FormatSyncModeForXml(profile, existingEl?.Value, normalized);
+        if (existingEl is not null) existingEl.Value = written;
+        else profile.Add(new XElement("SyncMode", written));
+    }
+
+    private static string FormatSyncModeForXml(XElement profile, string? existingRaw, string normalized)
+    {
+        var existing = (existingRaw ?? "").Trim();
+        var useUpper = existing.Length > 0 && existing == existing.ToUpperInvariant();
+        if (!useUpper)
+        {
+            var modeEl = profile.Elements()
+                .FirstOrDefault(e => string.Equals(e.Name.LocalName, "LSFG3Mode1", StringComparison.OrdinalIgnoreCase)
+                                  || string.Equals(e.Name.LocalName, "LSFG4Mode1", StringComparison.OrdinalIgnoreCase));
+            var modeVal = modeEl?.Value.Trim() ?? "";
+            useUpper = modeVal.Length > 0 && modeVal == modeVal.ToUpperInvariant();
+        }
+
+        if (useUpper)
+        {
+            return normalized switch
+            {
+                "Off" => "OFF",
+                "Vsync" => "VSYNC",
+                "VsyncHalf" => "VSYNC_HALF",
+                "VsyncThird" => "VSYNC_THIRD",
+                "VsyncQuarter" => "VSYNC_QUARTER",
+                _ => "OFF"
+            };
+        }
+        return normalized;
+    }
+
+    private static bool IsCorruptedSyncModeValue(string? raw)
+    {
+        var text = (raw ?? "").Trim();
+        // Lossless Scaling SyncModeEnum 确认拒绝 "Default"（精确大小写）以及空白值
+        return text.Length == 0 || string.Equals(text, "Default", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 扫描并修复 Settings.xml 中会导致 Lossless Scaling XmlSerializer 启动报错的损坏 SyncMode 节点
+    /// （例如旧版本写入的 &lt;SyncMode&gt;Default&lt;/SyncMode&gt;）。返回是否进行了修复。
+    /// </summary>
+    internal static bool RepairSettingsDocument(XDocument? doc)
+    {
+        var profiles = doc?.Root?.Element("GameProfiles")?.Elements("Profile");
+        if (profiles is null) return false;
+        var changed = false;
+        foreach (var profile in profiles)
+        {
+            var syncNodes = profile.Elements()
+                .Where(e => string.Equals(e.Name.LocalName, "SyncMode", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            foreach (var node in syncNodes)
+            {
+                if (IsCorruptedSyncModeValue(node.Value))
+                {
+                    node.Remove();
+                    changed = true;
+                }
+            }
+        }
+        return changed;
+    }
+
+    /// <summary>
+    /// 启动小黄鸭前自动检查并修复 %LOCALAPPDATA%\Lossless Scaling\Settings.xml 中的损坏 SyncMode 节点，
+    /// 避免小黄鸭弹出 "The settings file is corrupted: 'Default' is not a valid value for SyncModeEnum."。
+    /// </summary>
+    internal static bool RepairSettingsXmlIfNeeded()
+    {
+        try
+        {
+            if (!File.Exists(SettingsPath)) return false;
+            var doc = XDocument.Load(SettingsPath);
+            if (!RepairSettingsDocument(doc)) return false;
+            SaveSettings(doc);
+            DebugLog.Write("小黄鸭: 已自动修复 Settings.xml 中无效的 <SyncMode>Default</SyncMode> 节点");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write($"小黄鸭: 检查/修复 Settings.xml 失败：{ex.Message}");
+            return false;
+        }
+    }
+
     private static void WriteModePreservingCase(XElement profile, string mode, params string[] candidateNames)
     {
         var normalized = string.Equals(mode, "Adaptive", StringComparison.OrdinalIgnoreCase) ? "Adaptive" : "Fixed";
@@ -353,9 +504,9 @@ public static partial class LosslessScalingService
     {
         "OFF" or "ALLOWTEARING" => "Off",
         "VSYNC" => "Vsync",
-        "VSYNCHALF" or "HALF" => "VsyncHalf",
-        "VSYNCTHIRD" or "THIRD" => "VsyncThird",
-        "VSYNCQUARTER" or "QUARTER" => "VsyncQuarter",
+        "VSYNCHALF" or "VSYNC_HALF" or "HALF" => "VsyncHalf",
+        "VSYNCTHIRD" or "VSYNC_THIRD" or "THIRD" => "VsyncThird",
+        "VSYNCQUARTER" or "VSYNC_QUARTER" or "QUARTER" => "VsyncQuarter",
         _ => "Default"
     };
 

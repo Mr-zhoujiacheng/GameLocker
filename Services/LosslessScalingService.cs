@@ -244,6 +244,9 @@ public static partial class LosslessScalingService
                 changed = true;
             }
 
+            if (RepairSettingsDocument(doc))
+                changed = true;
+
             if (changed)
             {
                 SaveSettings(doc);
@@ -303,6 +306,7 @@ public static partial class LosslessScalingService
     /// <summary>启动/唤醒小黄鸭：手动指定或检测到的 exe 直接启动，否则交给 Steam 协议拉起</summary>
     public static bool Launch(LaunchItem item)
     {
+        RepairSettingsXmlIfNeeded();
         var exe = DetectExe(item);
         if (exe is not null)
         {

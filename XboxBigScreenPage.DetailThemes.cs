@@ -1085,7 +1085,7 @@ public sealed partial class XboxBigScreenPage
             empty.Children.Add(new TextBlock { Text = "按 A 立即重新检索该游戏的最新资讯。", FontSize = 12.5, Foreground = XboxDetailGreenText });
             return RegisterCustomDetailCard(empty, () =>
             {
-                GameLibraryNewsService.Invalidate(game);
+                GameLibraryNewsService.Invalidate(game.Id);
                 _customDetailNewsLoaded = false;
                 RenderCustomDetailForGame(game, forceReload: true);
             }, 8, XboxDetailCardBg, XboxDetailIdleBorder);
@@ -1350,7 +1350,7 @@ public sealed partial class XboxBigScreenPage
             empty.Children.Add(new TextBlock { Text = "按 A 重新获取该软件的最新消息。", FontSize = 12.5, Foreground = SwitchTitleAccentBrush });
             return RegisterCustomDetailCard(empty, () =>
             {
-                GameLibraryNewsService.Invalidate(game);
+                GameLibraryNewsService.Invalidate(game.Id);
                 _customDetailNewsLoaded = false;
                 RenderCustomDetailForGame(game, forceReload: true);
             }, 14, innerBg, border);

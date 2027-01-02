@@ -964,7 +964,7 @@ public sealed partial class MainPage : Page
             WallpaperOverlay, FileTransferOverlay, SystemOptimizerOverlay, SearchOverlay })
             LauncherPageTheme.ApplyPopup(overlay);
         LauncherPageTheme.ApplyPopup(DownloadSetupPanel, card: false);
-        GameThemeVisuals.ApplyTypography(DownloadRunningPanel, SettingsService.Current.TileTheme);
+        GameThemeVisuals.ApplyTypography(DownloadRunningPanel, SettingsService.Current.EffectiveTileTheme);
     }
 
     private void ResumePageWork(bool refreshSelection = true)
@@ -1113,7 +1113,7 @@ public sealed partial class MainPage : Page
     {
         var settings = SettingsService.Current;
         HomeHintPlate.Margin = new Thickness(0, 0, 0,
-            settings.TileTheme == TileTheme.MechaWorkshop ? 8 : HomeHintBottom);
+            settings.EffectiveTileTheme == TileTheme.MechaWorkshop ? 8 : HomeHintBottom);
         UpdateMechaHomeLayout();
         RefreshHomeHints(force: true);
         UpdateMascotDuck();
@@ -1122,7 +1122,7 @@ public sealed partial class MainPage : Page
     private void FitHomeHintToViewport(double availableWidth, double tileOffset, double rightInset)
     {
         // 机甲主题保留猫娘的位置，磁贴稀少且空间不足时把提示放回视口右侧。
-        var mascotSpace = SettingsService.Current.TileTheme == TileTheme.MechaWorkshop
+        var mascotSpace = SettingsService.Current.EffectiveTileTheme == TileTheme.MechaWorkshop
             ? tileOffset + MascotLayer.Width : 0;
         if (mascotSpace > 0 && availableWidth - rightInset - mascotSpace < Unit) rightInset = 0;
         var padding = TileScroll.Padding;
@@ -1722,7 +1722,7 @@ public sealed partial class MainPage : Page
             tile.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
             if (item.Kind == LaunchKind.App)
                 _appRunDotTargets.Add((tile, item));
-            if (SettingsService.Current.TileTheme == TileTheme.Cyberpunk && !item.HasCover &&
+            if (SettingsService.Current.EffectiveTileTheme == TileTheme.Cyberpunk && !item.HasCover &&
                 !(item.Kind == LaunchKind.Widget && item.WidgetKind is WidgetKind.Photos or WidgetKind.Wallpaper))
                 GameThemeVisuals.StyleCyberHomeTile(tile, TileStyle.AccentFor(item), w, h);
             // 磁贴里的按钮只做点击：不参与系统焦点，避免多画出第二个焦点框
@@ -2257,7 +2257,7 @@ public sealed partial class MainPage : Page
     {
         var size = Unit * scale;
         var radius = TileStyle.Radius;
-        var light = LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+        var light = LauncherAppearance.UsesLightPages(SettingsService.Current.EffectiveTileTheme);
         var host = new Grid();
         host.Children.Add(new Microsoft.UI.Xaml.Shapes.Rectangle
         {
@@ -7010,7 +7010,7 @@ public sealed partial class MainPage : Page
             if (selected)
             {
                 // 保持磁贴内边距，清晰的描边由光晕层盖在磁贴外侧。
-                if (SettingsService.Current.TileTheme == TileTheme.PixelArcade)
+                if (SettingsService.Current.EffectiveTileTheme == TileTheme.PixelArcade)
                     MechaConsole.SetTileOutline(t, TileStyle.HomeIdleBorderColor, 1);
                 else
                     MechaConsole.SetTileOutline(t, TileStyle.HomeFocusColor, 2);
@@ -7117,13 +7117,13 @@ public sealed partial class MainPage : Page
 
         var radius = tile.CornerRadius.TopLeft;
         var focus = TileStyle.HomeFocusColor;
-        var mecha = SettingsService.Current.TileTheme == TileTheme.MechaWorkshop;
+        var mecha = SettingsService.Current.EffectiveTileTheme == TileTheme.MechaWorkshop;
         var armored = mecha && MechaConsole.HasFace(tile);
-        var cyber = SettingsService.Current.TileTheme == TileTheme.Cyberpunk;
-        var arcade = SettingsService.Current.TileTheme == TileTheme.PixelArcade;
-        var crimson = SettingsService.Current.TileTheme == TileTheme.CrimsonObsidian && CrimsonBladeVisuals.HasFace(tile);
-        var aurora = SettingsService.Current.TileTheme == TileTheme.AuroraEmerald && AuroraPrismVisuals.HasFace(tile);
-        var quiet = cyber || SettingsService.Current.TileTheme is TileTheme.BlackGold or TileTheme.NightVoyage;
+        var cyber = SettingsService.Current.EffectiveTileTheme == TileTheme.Cyberpunk;
+        var arcade = SettingsService.Current.EffectiveTileTheme == TileTheme.PixelArcade;
+        var crimson = SettingsService.Current.EffectiveTileTheme == TileTheme.CrimsonObsidian && CrimsonBladeVisuals.HasFace(tile);
+        var aurora = SettingsService.Current.EffectiveTileTheme == TileTheme.AuroraEmerald && AuroraPrismVisuals.HasFace(tile);
+        var quiet = cyber || SettingsService.Current.EffectiveTileTheme is TileTheme.BlackGold or TileTheme.NightVoyage;
         var slot = cyber ? GameThemeVisuals.HomeSlot(tile) : null;
         for (var i = 0; i < SelectionRings.Length; i++)
         {

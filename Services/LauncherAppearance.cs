@@ -19,10 +19,41 @@ internal static class LauncherAppearance
     internal const string RetroCrtBackground = "#040B06";
     internal const string CrimsonObsidianBackground = "#0B0B10";
     internal const string AuroraEmeraldBackground = "#061114";
+    internal const string BigScreenPlayStationBackground = "#070D1A";
+    internal const string BigScreenXboxBackground = "#0C1013";
+    internal const string BigScreenSwitchLightBackground = "#EEF1F5";
+    internal const string BigScreenSwitchDarkBackground = "#1A1D24";
     internal const byte GlassSurfaceAlpha = 0x72;
     internal const byte GlassCardAlpha = 0xA6;
     internal const float GlassTintOpacity = 0.22f;
     internal const float GlassLuminosityOpacity = 0.72f;
+
+    internal static string BigScreenThemeDisplayName(BigScreenTheme theme) => theme switch
+    {
+        BigScreenTheme.Xbox => "Xbox Series X|S",
+        BigScreenTheme.Switch => "Nintendo Switch 2",
+        _ => "PlayStation 5"
+    };
+
+    internal static string ThemeDisplayName(TileTheme theme) => theme switch
+    {
+        TileTheme.NeonCyber => "液态玻璃",
+        TileTheme.MechaWorkshop => "机甲装备",
+        TileTheme.WarmPaper => "暖白纸面",
+        TileTheme.NightVoyage => "深黑夜航",
+        TileTheme.SilverMist => "雾银柔光",
+        TileTheme.BlackGold => "黑金臻选",
+        TileTheme.PixelArcade => "像素街机",
+        TileTheme.Cyberpunk => "赛博朋克",
+        TileTheme.PopComic => "漫绘波普",
+        TileTheme.RetroCrt => "荧光终端",
+        TileTheme.CrimsonObsidian => "绯红暗刃",
+        TileTheme.AuroraEmerald => "极光秘境",
+        TileTheme.BigScreenPlayStation => BigScreenThemeDisplayName(BigScreenTheme.PlayStation),
+        TileTheme.BigScreenXbox => BigScreenThemeDisplayName(BigScreenTheme.Xbox),
+        TileTheme.BigScreenSwitch => BigScreenThemeDisplayName(BigScreenTheme.Switch),
+        _ => "默认主题"
+    };
 
     internal static string ThemeBackground(TileTheme theme) => theme switch
     {
@@ -37,6 +68,11 @@ internal static class LauncherAppearance
         TileTheme.RetroCrt => RetroCrtBackground,
         TileTheme.CrimsonObsidian => CrimsonObsidianBackground,
         TileTheme.AuroraEmerald => AuroraEmeraldBackground,
+        TileTheme.BigScreenPlayStation => BigScreenPlayStationBackground,
+        TileTheme.BigScreenXbox => BigScreenXboxBackground,
+        TileTheme.BigScreenSwitch => SwitchThemeClock.IsDaytimeNow()
+            ? BigScreenSwitchLightBackground
+            : BigScreenSwitchDarkBackground,
         _ => LiquidGlassBackground
     };
 
@@ -76,15 +112,18 @@ internal static class LauncherAppearance
     }
 
     internal static Color BackgroundColor(AppSettings settings) =>
-        TileStyle.ParseTileColor(settings.BackgroundColor) ??
-        TileStyle.ParseTileColor(ThemeBackground(settings.TileTheme))!.Value;
+        settings.IsBigScreenThemeOverrideActive
+            ? TileStyle.ParseTileColor(ThemeBackground(settings.EffectiveTileTheme))!.Value
+            : TileStyle.ParseTileColor(settings.BackgroundColor) ??
+              TileStyle.ParseTileColor(ThemeBackground(settings.EffectiveTileTheme))!.Value;
 
     internal static bool IsGameTheme(TileTheme theme) =>
         theme is TileTheme.PixelArcade or TileTheme.Cyberpunk or TileTheme.MechaWorkshop
             or TileTheme.PopComic or TileTheme.RetroCrt;
 
     internal static bool UsesLightPages(TileTheme theme) =>
-        theme is TileTheme.WarmPaper or TileTheme.SilverMist or TileTheme.PopComic;
+        theme is TileTheme.WarmPaper or TileTheme.SilverMist or TileTheme.PopComic
+        || (theme == TileTheme.BigScreenSwitch && SwitchThemeClock.IsDaytimeNow());
 
     internal static Color TintGameSurface(Color surface, Color backdrop, TileTheme theme)
     {
@@ -154,10 +193,12 @@ internal static class LauncherAppearance
 
     internal static HintPalette HomeHints(AppSettings settings)
     {
-        if (UsesSharedPanelMaterial(settings.TileTheme)) return PanelMaterial(settings.TileTheme, settings);
+        var theme = settings.EffectiveTileTheme;
+        if (UsesSharedPanelMaterial(theme)) return PanelMaterial(theme, settings);
         var backdrop = BackgroundColor(settings);
-        var gameTheme = IsGameTheme(settings.TileTheme);
-        return settings.TileTheme switch
+        var gameTheme = IsGameTheme(theme);
+        var bigScreenTheme = AppSettings.IsBigScreenTileTheme(theme);
+        return theme switch
         {
             TileTheme.MechaWorkshop => Palette(0xF2252C3B, 0xF5131720, 0xD4D95248, 0xFFF5F7FA, 0xFF333D50, 0xFFFFBE55, 0xFFFF7A45, 3),
             TileTheme.WarmPaper => Palette(0xFAFFFDF8, 0xF5F4ECE0, 0xC4C8B69E, 0xFF2B211A, 0xFF6B5340, 0xFFB8532A, 0xFFC25412, 9),
@@ -176,6 +217,11 @@ internal static class LauncherAppearance
                 RetroCrtVisuals.Ink, FromArgb(0xFF0E2B18), RetroCrtVisuals.Phosphor, RetroCrtVisuals.AlertAmber, 0),
             TileTheme.CrimsonObsidian => Palette(0xF41C1823, 0xF70D0C12, 0xCCA83B4E, 0xFFFAF6F8, 0xFF2A212E, 0xFFFF3B5C, 0xFFFF9457, 4),
             TileTheme.AuroraEmerald => Palette(0xF2112830, 0xF607141A, 0xCC2C7E76, 0xFFF0FBF8, 0xFF16363E, 0xFF2EE8A5, 0xFFFFD066, 10),
+            TileTheme.BigScreenPlayStation => Palette(0xF2142442, 0xF6091122, 0x8C58B6F0, 0xFFF5F9FF, 0xFF1C2F4F, 0xFF60C8FF, 0xFFFFD066, 12),
+            TileTheme.BigScreenXbox => Palette(0xF41A2228, 0xF8101418, 0x8A3A6A49, 0xFFF6FAF7, 0xFF1E2922, 0xFF2ED852, 0xFFFFB946, 8),
+            TileTheme.BigScreenSwitch => SwitchThemeClock.IsDaytimeNow()
+                ? Palette(0xFCFFFFFF, 0xF6EFF3F8, 0xB8C2D2E2, 0xFF1E222A, 0xFF2A303C, 0xFF009AE0, 0xFFFF5247, 12)
+                : Palette(0xF42A2F3C, 0xF81E222C, 0x864C5970, 0xFFF5F8FC, 0xFF333A48, 0xFF32D6F5, 0xFFFF5A52, 12),
             _ => Palette(0xEE2B3340, 0xEF181D26, 0x8A76879E, 0xFFF6FAFF, 0xFF394454, 0xFF9BE2FF, 0xFFFFD17A, 8)
         };
 
@@ -187,9 +233,13 @@ internal static class LauncherAppearance
         {
             var surface = FromArgb(value);
             var alpha = settings.GlassEffect ? (byte)Math.Max(0xB4, surface.A - 0x15) : (byte)255;
+            if (bigScreenTheme)
+            {
+                return Color.FromArgb(alpha, surface.R, surface.G, surface.B);
+            }
             if (gameTheme)
             {
-                return TintGameSurface(Color.FromArgb(alpha, surface.R, surface.G, surface.B), backdrop, settings.TileTheme);
+                return TintGameSurface(Color.FromArgb(alpha, surface.R, surface.G, surface.B), backdrop, theme);
             }
             var blended = Blend(backdrop, surface, 0.10);
             return Color.FromArgb(alpha, blended.R, blended.G, blended.B);
@@ -201,10 +251,17 @@ internal static class LauncherAppearance
 
     internal static Color GlassTint(AppSettings settings)
     {
-        if (settings.TileTheme == TileTheme.NeonCyber)
+        var theme = settings.EffectiveTileTheme;
+        if (theme == TileTheme.BigScreenPlayStation)
+            return FromArgb(0xFF0A1428);
+        if (theme == TileTheme.BigScreenXbox)
+            return FromArgb(0xFF101519);
+        if (theme == TileTheme.BigScreenSwitch)
+            return SwitchThemeClock.IsDaytimeNow() ? FromArgb(0xFFF2F5F9) : FromArgb(0xFF1D212A);
+        if (theme == TileTheme.NeonCyber)
             return Blend(BackgroundColor(settings), FromArgb(0xFF1E293B), 0.34);
 
-        var neutral = UsesLightPages(settings.TileTheme) ? FromArgb(0xFFFAF8F5) : FromArgb(0xFF111622);
+        var neutral = UsesLightPages(theme) ? FromArgb(0xFFFAF8F5) : FromArgb(0xFF111622);
         return Blend(BackgroundColor(settings), neutral, 0.36);
     }
 

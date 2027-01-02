@@ -18,7 +18,7 @@ public static class TileStyle
     public const double Unit = 84;
 
     /// <summary>按用户设置使用直角或圆角。</summary>
-    public static double Radius => IsSquareRadius ? 0 : SettingsService.Current.TileTheme switch
+    public static double Radius => IsSquareRadius ? 0 : SettingsService.Current.EffectiveTileTheme switch
     {
         TileTheme.MechaWorkshop => 5,
         TileTheme.WarmPaper => 8,
@@ -31,13 +31,16 @@ public static class TileStyle
         TileTheme.RetroCrt => 0,
         TileTheme.CrimsonObsidian => 6,
         TileTheme.AuroraEmerald => 9,
+        TileTheme.BigScreenPlayStation => 10,
+        TileTheme.BigScreenXbox => 6,
+        TileTheme.BigScreenSwitch => 10,
         _ => 6
     };
 
     /// <summary>是否为液态玻璃主题。</summary>
-    public static bool IsLiquidGlassTheme => SettingsService.Current.TileTheme == TileTheme.NeonCyber;
+    public static bool IsLiquidGlassTheme => SettingsService.Current.EffectiveTileTheme == TileTheme.NeonCyber;
 
-    private static bool IsPaperTheme => SettingsService.Current.TileTheme == TileTheme.WarmPaper;
+    private static bool IsPaperTheme => SettingsService.Current.EffectiveTileTheme == TileTheme.WarmPaper;
 
     private static readonly Color NeutralDarkInk = Color.FromArgb(255, 22, 32, 46);
     internal static readonly Color BlackGoldGlyph = Color.FromArgb(255, 245, 211, 138);
@@ -133,7 +136,7 @@ public static class TileStyle
     public static Brush TileFill(Color accent)
     {
         var settings = SettingsService.Current;
-        return FillFor(settings.TileTheme, accent, settings);
+        return FillFor(settings.EffectiveTileTheme, accent, settings);
     }
 
     /// <summary>未提供窗口设置时，用该主题的推荐窗口颜色生成预览。</summary>
@@ -194,6 +197,24 @@ public static class TileStyle
             return AngledFill(Mix(Mix(Color.FromArgb(0xE0, 24, 62, 70), backdrop, 0.14), accent, 0.16),
                 Mix(Color.FromArgb(0xE8, 14, 38, 46), backdrop, 0.14),
                 Mix(Color.FromArgb(0xF0, 7, 20, 26), backdrop, 0.14));
+        }
+        if (theme == TileTheme.BigScreenPlayStation)
+            return AngledFill(Mix(Color.FromArgb(0xE6, 26, 48, 86), accent, 0.18),
+                Mix(Color.FromArgb(0xEC, 16, 30, 56), accent, 0.12),
+                Color.FromArgb(0xF2, 9, 17, 34));
+        if (theme == TileTheme.BigScreenXbox)
+            return AngledFill(Mix(Color.FromArgb(0xEC, 30, 40, 46), accent, 0.14),
+                Mix(Color.FromArgb(0xF0, 20, 27, 31), accent, 0.10),
+                Color.FromArgb(0xF5, 13, 18, 21));
+        if (theme == TileTheme.BigScreenSwitch)
+        {
+            return SwitchThemeClock.IsDaytimeNow()
+                ? AngledFill(Mix(Color.FromArgb(0xFA, 255, 255, 255), accent, 0.12),
+                    Mix(Color.FromArgb(0xF4, 244, 248, 252), accent, 0.08),
+                    Color.FromArgb(0xEE, 232, 238, 246))
+                : AngledFill(Mix(Color.FromArgb(0xEC, 48, 55, 70), accent, 0.16),
+                    Mix(Color.FromArgb(0xF0, 36, 41, 53), accent, 0.10),
+                    Color.FromArgb(0xF5, 26, 30, 40));
         }
         if (LauncherAppearance.IsGameTheme(theme))
             return GameTileFill(theme, accent, settings);
@@ -284,7 +305,8 @@ public static class TileStyle
     private static (Color Top, Color Bottom) HomeWashColors()
     {
         var settings = SettingsService.Current;
-        (Color Top, Color Bottom) colors = settings.TileTheme switch
+        var theme = settings.EffectiveTileTheme;
+        (Color Top, Color Bottom) colors = theme switch
         {
             TileTheme.NightVoyage => (Color.FromArgb(0xC8, 12, 24, 42), Color.FromArgb(0xE6, 5, 10, 20)),
             TileTheme.MechaWorkshop => (Color.FromArgb(0x36, 130, 152, 184), Color.FromArgb(0x3E, 18, 22, 32)),
@@ -297,24 +319,29 @@ public static class TileStyle
             TileTheme.RetroCrt => (Color.FromArgb(0xC8, 8, 26, 14), Color.FromArgb(0xE8, 3, 9, 5)),
             TileTheme.CrimsonObsidian => (Color.FromArgb(0x36, 184, 36, 68), Color.FromArgb(0x6E, 10, 10, 15)),
             TileTheme.AuroraEmerald => (Color.FromArgb(0x42, 26, 128, 118), Color.FromArgb(0x76, 6, 17, 20)),
+            TileTheme.BigScreenPlayStation => (Color.FromArgb(0x48, 24, 58, 116), Color.FromArgb(0x78, 6, 10, 20)),
+            TileTheme.BigScreenXbox => (Color.FromArgb(0x30, 28, 92, 52), Color.FromArgb(0x6E, 10, 14, 17)),
+            TileTheme.BigScreenSwitch => SwitchThemeClock.IsDaytimeNow()
+                ? (Color.FromArgb(0x32, 255, 255, 255), Color.FromArgb(0x1E, 214, 226, 240))
+                : (Color.FromArgb(0x34, 46, 54, 72), Color.FromArgb(0x68, 20, 23, 30)),
             _ => (Microsoft.UI.Colors.Transparent, Microsoft.UI.Colors.Transparent)
         };
-        if (settings.TileTheme == TileTheme.NightVoyage)
+        if (theme == TileTheme.NightVoyage)
         {
             var tint = LauncherAppearance.BackgroundColor(settings);
             return (Mix(colors.Top, tint, 0.10), Mix(colors.Bottom, tint, 0.10));
         }
-        if (!LauncherAppearance.IsGameTheme(settings.TileTheme)) return colors;
+        if (!LauncherAppearance.IsGameTheme(theme)) return colors;
 
         var backdrop = LauncherAppearance.BackgroundColor(settings);
-        return (LauncherAppearance.TintGameSurface(colors.Top, backdrop, settings.TileTheme),
-            LauncherAppearance.TintGameSurface(colors.Bottom, backdrop, settings.TileTheme));
+        return (LauncherAppearance.TintGameSurface(colors.Top, backdrop, theme),
+            LauncherAppearance.TintGameSurface(colors.Bottom, backdrop, theme));
     }
 
     public static Brush? HomeWash()
     {
         var settings = SettingsService.Current;
-        if (settings.GlassEffect || settings.TileTheme == TileTheme.MechaWorkshop) return null;
+        if (settings.GlassEffect || settings.EffectiveTileTheme == TileTheme.MechaWorkshop) return null;
         var (top, bottom) = HomeWashColors();
         return top.A == 0 ? null : TwoToneFill(top, bottom);
     }
@@ -329,12 +356,12 @@ public static class TileStyle
             return LauncherAppearance.CompositeLayer(midpoint, LauncherAppearance.GlassTint(settings));
         }
         var (top, bottom) = HomeWashColors();
-        var rgb = settings.TileTheme == TileTheme.MechaWorkshop ? Mix(top, bottom, 0.5) : top;
+        var rgb = settings.EffectiveTileTheme == TileTheme.MechaWorkshop ? Mix(top, bottom, 0.5) : top;
         var middle = Color.FromArgb((byte)((top.A + bottom.A) / 2), rgb.R, rgb.G, rgb.B);
         return LauncherAppearance.CompositeLayer(middle, LauncherAppearance.BackgroundColor(settings));
     }
 
-    internal static Color HomeFocusColor => SettingsService.Current.TileTheme switch
+    internal static Color HomeFocusColor => SettingsService.Current.EffectiveTileTheme switch
     {
         TileTheme.MechaWorkshop => MechaConsole.Focus,
         TileTheme.NeonCyber => LauncherAppearance.GlassHighlight,
@@ -348,12 +375,17 @@ public static class TileStyle
         TileTheme.RetroCrt => RetroCrtVisuals.Phosphor,
         TileTheme.CrimsonObsidian => LauncherAppearance.CrimsonBlade,
         TileTheme.AuroraEmerald => LauncherAppearance.AuroraJade,
+        TileTheme.BigScreenPlayStation => Color.FromArgb(255, 96, 200, 255),
+        TileTheme.BigScreenXbox => Color.FromArgb(255, 46, 216, 82),
+        TileTheme.BigScreenSwitch => SwitchThemeClock.IsDaytimeNow()
+            ? Color.FromArgb(255, 0, 154, 224)
+            : Color.FromArgb(255, 50, 214, 245),
         _ => Color.FromArgb(255, 155, 226, 255)
     };
 
     internal static readonly Color HomeFocusKeyline = Color.FromArgb(255, 20, 24, 34);
 
-    public static Color EditMarkColor(byte alpha = 255) => SettingsService.Current.TileTheme switch
+    public static Color EditMarkColor(byte alpha = 255) => SettingsService.Current.EffectiveTileTheme switch
     {
         TileTheme.NeonCyber => Color.FromArgb(alpha, 155, 226, 255),
         TileTheme.WarmPaper => Color.FromArgb(alpha, 184, 83, 42),
@@ -363,6 +395,9 @@ public static class TileStyle
         TileTheme.RetroCrt => Color.FromArgb(alpha, 57, 255, 122),
         TileTheme.CrimsonObsidian => Color.FromArgb(alpha, 255, 59, 92),
         TileTheme.AuroraEmerald => Color.FromArgb(alpha, 46, 232, 165),
+        TileTheme.BigScreenPlayStation => Color.FromArgb(alpha, 96, 200, 255),
+        TileTheme.BigScreenXbox => Color.FromArgb(alpha, 46, 216, 82),
+        TileTheme.BigScreenSwitch => Color.FromArgb(alpha, 50, 214, 245),
         _ => Color.FromArgb(alpha, 76, 194, 255)
     };
 
@@ -375,7 +410,7 @@ public static class TileStyle
         : TileBorderColorFor(SettingsAccent);
 
     /// <summary>抽屉展开大卡内层磁贴的常态描边色：比主页略清晰，保证磁贴边界在卡面凹槽内一目了然。</summary>
-    public static Color DrawerIdleBorderColor(bool lightSurface) => SettingsService.Current.TileTheme switch
+    public static Color DrawerIdleBorderColor(bool lightSurface) => SettingsService.Current.EffectiveTileTheme switch
     {
         TileTheme.NeonCyber => lightSurface
             ? Color.FromArgb(0x80, 64, 96, 132)
@@ -383,7 +418,7 @@ public static class TileStyle
         _ => TileBorderColorFor(SettingsAccent)
     };
 
-    public static Color DrawerAccentFor(Color accent) => SettingsService.Current.TileTheme switch
+    public static Color DrawerAccentFor(Color accent) => SettingsService.Current.EffectiveTileTheme switch
     {
         TileTheme.MechaWorkshop => Mix(Color.FromArgb(255, 178, 52, 48), accent, 0.14),
         TileTheme.NeonCyber => Mix(Color.FromArgb(255, 72, 98, 128), accent, 0.24),
@@ -397,6 +432,9 @@ public static class TileStyle
         TileTheme.RetroCrt => Color.FromArgb(255, 14, 52, 28),
         TileTheme.CrimsonObsidian => Mix(Color.FromArgb(255, 154, 34, 58), accent, 0.16),
         TileTheme.AuroraEmerald => Mix(Color.FromArgb(255, 20, 108, 98), accent, 0.18),
+        TileTheme.BigScreenPlayStation => Mix(Color.FromArgb(255, 38, 112, 184), accent, 0.18),
+        TileTheme.BigScreenXbox => Mix(Color.FromArgb(255, 22, 124, 52), accent, 0.16),
+        TileTheme.BigScreenSwitch => Mix(Color.FromArgb(255, 16, 146, 204), accent, 0.20),
         _ => Mix(Color.FromArgb(255, 34, 46, 62), accent, 0.22)
     };
 
@@ -404,7 +442,7 @@ public static class TileStyle
         ? new SolidColorBrush(Color.FromArgb(0x1E, 224, 240, 255))
         : TileFill(SettingsAccent);
 
-    private static Color TileBorderColorFor(Color? accent) => TileBorderColorFor(SettingsService.Current.TileTheme, accent);
+    private static Color TileBorderColorFor(Color? accent) => TileBorderColorFor(SettingsService.Current.EffectiveTileTheme, accent);
 
     public static Color TileBorderColorFor(TileTheme theme, Color? accent) => theme switch
     {
@@ -420,10 +458,15 @@ public static class TileStyle
         TileTheme.RetroCrt => RetroCrtVisuals.Wire,
         TileTheme.CrimsonObsidian => Color.FromArgb(0xCC, 186, 56, 80),
         TileTheme.AuroraEmerald => Color.FromArgb(0xCC, 46, 146, 134),
+        TileTheme.BigScreenPlayStation => Color.FromArgb(0xA4, 96, 200, 255),
+        TileTheme.BigScreenXbox => Color.FromArgb(0xA8, 46, 216, 82),
+        TileTheme.BigScreenSwitch => SwitchThemeClock.IsDaytimeNow()
+            ? Color.FromArgb(0xB8, 176, 194, 214)
+            : Color.FromArgb(0xA0, 50, 214, 245),
         _ => Color.FromArgb(0xC0, 56, 70, 90)
     };
 
-    public static double TileBorderThickness => TileBorderThicknessFor(SettingsService.Current.TileTheme);
+    public static double TileBorderThickness => TileBorderThicknessFor(SettingsService.Current.EffectiveTileTheme);
 
     public static double TileBorderThicknessFor(TileTheme theme) => theme == TileTheme.NeonCyber ? 1.5 : 1;
 
@@ -435,7 +478,7 @@ public static class TileStyle
 
     private static SolidColorBrush TileInk(bool darkInk, byte alpha = 255)
     {
-        var ink = darkInk ? DarkInkColor : SettingsService.Current.TileTheme == TileTheme.BlackGold
+        var ink = darkInk ? DarkInkColor : SettingsService.Current.EffectiveTileTheme == TileTheme.BlackGold
             ? Color.FromArgb(255, 250, 241, 224) : Microsoft.UI.Colors.White;
         return new SolidColorBrush(Color.FromArgb(alpha, ink.R, ink.G, ink.B));
     }
@@ -447,7 +490,7 @@ public static class TileStyle
         TileGlyphInk(darkInk, accent, noColor);
 
     private static SolidColorBrush TileGlyphInk(bool darkInk, Color accent, bool noColor) =>
-        SettingsService.Current.TileTheme switch
+        SettingsService.Current.EffectiveTileTheme switch
         {
             TileTheme.SilverMist => new SolidColorBrush(SilverGlyphColor(noColor ? Color.FromArgb(255, 37, 99, 235) : accent, darkInk)),
             TileTheme.BlackGold when !darkInk => new SolidColorBrush(BlackGoldGlyph),
@@ -456,6 +499,9 @@ public static class TileStyle
             TileTheme.Cyberpunk when !darkInk => new SolidColorBrush(CyberInventorySlot.Glyph),
             TileTheme.PopComic when darkInk => new SolidColorBrush(PopComicVisuals.Ink),
             TileTheme.RetroCrt => new SolidColorBrush(RetroCrtVisuals.Phosphor),
+            TileTheme.BigScreenPlayStation when !darkInk => new SolidColorBrush(Color.FromArgb(255, 136, 214, 255)),
+            TileTheme.BigScreenXbox when !darkInk => new SolidColorBrush(Color.FromArgb(255, 76, 228, 108)),
+            TileTheme.BigScreenSwitch => new SolidColorBrush(darkInk ? Color.FromArgb(255, 0, 146, 216) : Color.FromArgb(255, 84, 222, 248)),
             _ => TileInk(darkInk)
         };
 
@@ -480,7 +526,7 @@ public static class TileStyle
     /// </summary>
     private static (Brush Background, bool DarkInk) DrawerTileLook(Color accent, bool noColor, bool drawerLightSurface)
     {
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         if (noColor)
         {
             var bg = drawerLightSurface
@@ -566,7 +612,7 @@ public static class TileStyle
     {
         tile.Opacity = inDrawer ? Math.Max(Opacity, 0.96) : Opacity;
         tile.RequestedTheme = darkInk ? ElementTheme.Light : ElementTheme.Dark;
-        GameThemeVisuals.ApplyTile(tile, SettingsService.Current.TileTheme, accent);
+        GameThemeVisuals.ApplyTile(tile, SettingsService.Current.EffectiveTileTheme, accent);
     }
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Border, Border> CoverTitleBars = new();
@@ -776,7 +822,7 @@ public static class TileStyle
         if (item.HasCover)
         {
             var coverGrid = new Grid();
-            if (!UsesCustomMountedFace(SettingsService.Current.TileTheme))
+            if (!UsesCustomMountedFace(SettingsService.Current.EffectiveTileTheme))
                 coverGrid.Children.Add(CreateSubtleTopSheen(radius, darkInk: false));
 
             Border? titleBar = null;
@@ -851,7 +897,7 @@ public static class TileStyle
             ? DrawerTileLook(accent, noColor, drawerLightSurface)
             : TileLook(accent, noColor);
         var grid = new Grid();
-        if ((!noColor || inDrawer) && !UsesCustomMountedFace(SettingsService.Current.TileTheme))
+        if ((!noColor || inDrawer) && !UsesCustomMountedFace(SettingsService.Current.EffectiveTileTheme))
             grid.Children.Add(CreateSubtleTopSheen(radius, darkInk));
 
         // 名称开关关闭 / 无颜色磁贴时不显示名称；小磁贴从图标下方居中显示标题
@@ -1015,7 +1061,7 @@ public static class TileStyle
         var radius = Radius;
         var (background, darkInk) = DrawerTileLook(accent, noColor: false, drawerLightSurface);
         var grid = new Grid();
-        if (!UsesCustomMountedFace(SettingsService.Current.TileTheme))
+        if (!UsesCustomMountedFace(SettingsService.Current.EffectiveTileTheme))
             grid.Children.Add(CreateSubtleTopSheen(radius, darkInk));
 
         var compactTile = width < 78;
@@ -2505,7 +2551,7 @@ public static class TileStyle
     /// <summary>构建磁贴内联精巧半透描边微键帽（跟磁贴文字色协调融合，尺寸克制与正文字号齐平，无冒号）。</summary>
     private static Border BuildTileKeycap(string key, double side, Brush? inkBrush = null)
     {
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var flat = theme is TileTheme.PixelArcade or TileTheme.RetroCrt or TileTheme.Cyberpunk;
         var radius = new CornerRadius(flat ? 0 : Math.Max(2.5, side * 0.27));
         var isWide = key.Length > 1;

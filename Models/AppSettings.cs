@@ -36,7 +36,12 @@ public enum TileTheme
     PopComic = 12,
     RetroCrt = 13,
     CrimsonObsidian = 14,
-    AuroraEmerald = 15
+    AuroraEmerald = 15,
+
+    /// <summary>全屏模式专属软件主题（不出现在桌面外观选择器中，启用全屏模式时临时覆盖桌面外观主题）</summary>
+    BigScreenPlayStation = 100,
+    BigScreenXbox = 101,
+    BigScreenSwitch = 102
 }
 
 /// <summary>迁移已移除的主题，保留同一配置文件的其他设置。</summary>
@@ -53,17 +58,22 @@ public sealed class TileThemeCompatConverter : JsonConverter<TileTheme>
             if (name is "TacticalTerminal" or "AdventureJournal") return TileTheme.Cyberpunk;
             if (name == "EmeraldZen") return TileTheme.PopComic;
             if (name == "SakuraFrost") return TileTheme.RetroCrt;
-            if (Enum.TryParse(name, out TileTheme value) && Enum.IsDefined(value)) return value;
+            if (Enum.TryParse(name, out TileTheme value) && Enum.IsDefined(value) && !AppSettings.IsBigScreenTileTheme(value))
+                return value;
         }
         if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var id) &&
-            Enum.IsDefined((TileTheme)id)) return (TileTheme)id;
+            Enum.IsDefined((TileTheme)id) && !AppSettings.IsBigScreenTileTheme((TileTheme)id))
+            return (TileTheme)id;
 
         reader.Skip();
         return TileTheme.MechaWorkshop;
     }
 
-    public override void Write(Utf8JsonWriter writer, TileTheme value, JsonSerializerOptions options) =>
-        writer.WriteStringValue(value.ToString());
+    public override void Write(Utf8JsonWriter writer, TileTheme value, JsonSerializerOptions options)
+    {
+        var persisted = AppSettings.IsBigScreenTileTheme(value) ? TileTheme.MechaWorkshop : value;
+        writer.WriteStringValue(persisted.ToString());
+    }
 }
 
 /// <summary>磁贴圆角样式（与主题独立设置）</summary>
@@ -189,6 +199,57 @@ public class AppSettings
 
     /// <summary>全屏模式主机主题样式（默认 PlayStation，可选 Xbox / Switch）</summary>
     public BigScreenTheme BigScreenTheme { get; set; } = BigScreenTheme.PlayStation;
+
+    /// <summary>运行时是否存在活跃的全屏大屏会话（含单次从托盘进入全屏模式）；退出时清除。</summary>
+    [JsonIgnore]
+    public static bool IsBigScreenSessionActive { get; set; }
+
+    /// <summary>判断是否为全屏模式专属的内部软件主题。</summary>
+    public static bool IsBigScreenTileTheme(TileTheme theme) =>
+        theme is TileTheme.BigScreenPlayStation or TileTheme.BigScreenXbox or TileTheme.BigScreenSwitch;
+
+    /// <summary>将全屏模式主题映射为对应的内部软件主题。</summary>
+    public static TileTheme ToBigScreenTileTheme(BigScreenTheme theme) => theme switch
+    {
+        BigScreenTheme.Xbox => TileTheme.BigScreenXbox,
+        BigScreenTheme.Switch => TileTheme.BigScreenSwitch,
+        _ => TileTheme.BigScreenPlayStation
+    };
+
+    /// <summary>将内部全屏软件主题还原为对应的全屏模式主机主题。</summary>
+    public static bool TryGetBigScreenTheme(TileTheme theme, out BigScreenTheme bigScreenTheme)
+    {
+        switch (theme)
+        {
+            case TileTheme.BigScreenPlayStation:
+                bigScreenTheme = BigScreenTheme.PlayStation;
+                return true;
+            case TileTheme.BigScreenXbox:
+                bigScreenTheme = BigScreenTheme.Xbox;
+                return true;
+            case TileTheme.BigScreenSwitch:
+                bigScreenTheme = BigScreenTheme.Switch;
+                return true;
+            default:
+                bigScreenTheme = default;
+                return false;
+        }
+    }
+
+    /// <summary>仅用于主题色卡预览等临时实例：跳过全局全屏主题覆盖。</summary>
+    [JsonIgnore]
+    public bool IgnoreBigScreenThemeOverride { get; init; }
+
+    /// <summary>当前是否处于「全屏主题覆盖桌面外观主题」状态。</summary>
+    [JsonIgnore]
+    public bool IsBigScreenThemeOverrideActive =>
+        !IgnoreBigScreenThemeOverride && (XboxBigScreenMode || IsBigScreenSessionActive);
+
+    /// <summary>当前实际生效的软件主题：启用全屏模式时临时切换为对应的全屏专属软件主题，退出后恢复原桌面 TileTheme。</summary>
+    [JsonIgnore]
+    public TileTheme EffectiveTileTheme => IsBigScreenThemeOverrideActive
+        ? ToBigScreenTileTheme(BigScreenTheme)
+        : (IsBigScreenTileTheme(TileTheme) ? TileTheme.MechaWorkshop : TileTheme);
 
     /// <summary>开启 Xbox 大屏幕模式前「设置→系统」的启用状态（关闭大屏幕模式后按此值恢复）</summary>
     public bool? XboxBigScreenSavedSystemEnabled { get; set; }

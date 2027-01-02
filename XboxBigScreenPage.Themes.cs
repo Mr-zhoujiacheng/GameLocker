@@ -117,11 +117,15 @@ public sealed partial class XboxBigScreenPage
     private SolidColorBrush SwitchBorderBrush => _switchDaytime ? SwitchLightSubtleBorder : SwitchDarkSubtleBorder;
     private SolidColorBrush SwitchTitleAccentBrush => _switchDaytime ? SwitchLightTitleBrush : SwitchDarkTitleBrush;
 
-    // ---- 主题驱动几何尺寸：PS5 顶部圆角 | Xbox 2024+ 7 封面精准对齐下方 Bento | Switch 2 浅色圆角大方卡 ----
+    // ---- 主题驱动几何尺寸：PS5 顶部圆角 | Xbox 2024+ 7 封面像素级对齐下方 Bento | Switch 2 浅色圆角大方卡 ----
 
-    private double _xboxTileSelectedSize = 207.0;
-    private double _xboxTileUnselectedSize = 148.0;
-    private double _xboxTileSpacing = 16.8;
+    private const double XboxTileArtInset = 7.0;
+    private const double XboxStripCanvasPad = 8.0;
+    private double _xboxTileSelectedSize = 216.0;
+    private double _xboxTileUnselectedSize = 158.0;
+    private double _xboxTileSpacing = 14.0;
+    private double _xboxArtGap = 14.0;
+    private double _xboxStripVisualWidth = 1184.0;
 
     private bool UpdateXboxStripMetrics(double? widthOverride = null, double? heightOverride = null)
     {
@@ -132,42 +136,52 @@ public sealed partial class XboxBigScreenPage
             ? h
             : (MainStage?.ActualHeight > 200 ? MainStage.ActualHeight : 684.0);
 
-        // 对齐下方 XboxHomeStage（Margin 48..stageW-48），扣除磁贴外围 6px 焦点环留白后按钮排总宽 = stageW - 84
-        var stripSpan = Math.Max(680.0, stageW - 84.0);
-        var maxSelected = Math.Clamp(Math.Round(stageH * 0.34), 176.0, 280.0);
+        // 严格对齐下方 XboxHomeStage（Margin="48,0,48,14"，总宽 = stageW - 96），
+        // 直接按封面本体（artHost）宽度与 14px 视觉间距求解，确保无论选中哪一张封面，首卡左沿=48px、末卡右沿=stageW-48px。
+        var visualSpan = Math.Max(640.0, stageW - 96.0);
         const int slots = XboxMaxStripGames; // 7
         const int gaps = slots - 1;          // 6
 
-        var gap = Math.Clamp(Math.Round(stripSpan * 0.013), 10.0, 24.0);
-        var unselected = Math.Floor((stripSpan - gaps * gap) / (gaps + 1.42));
-        var selected = stripSpan - gaps * gap - gaps * unselected;
+        var artGap = 14.0;
+        var artTotal = visualSpan - gaps * artGap;
+        var artUnselected = artTotal / (gaps + 1.36);
+        var artSelected = artTotal - gaps * artUnselected;
 
-        if (selected > maxSelected)
+        var maxArtSelected = Math.Clamp(Math.Round(stageH * 0.34) - XboxTileArtInset * 2.0, 162.0, 266.0);
+        if (artSelected > maxArtSelected)
         {
-            selected = maxSelected;
-            var maxUnselected = Math.Floor(selected * 0.82);
-            unselected = Math.Clamp(Math.Floor((stripSpan - selected - gaps * gap) / gaps), 108.0, maxUnselected);
-            gap = Math.Max(8.0, (stripSpan - selected - gaps * unselected) / gaps);
+            artSelected = maxArtSelected;
+            var maxArtUnselected = Math.Floor(artSelected * 0.80);
+            artUnselected = Math.Clamp((visualSpan - artSelected - gaps * 14.0) / gaps, 96.0, maxArtUnselected);
+            artGap = Math.Max(10.0, (visualSpan - artSelected - gaps * artUnselected) / gaps);
         }
-        else if (unselected < 96.0)
+        else if (artUnselected < 84.0)
         {
-            unselected = 96.0;
-            selected = Math.Max(130.0, Math.Floor(unselected * 1.38));
-            gap = Math.Max(6.0, (stripSpan - selected - gaps * unselected) / gaps);
+            artUnselected = 84.0;
+            artSelected = Math.Max(118.0, artUnselected * 1.34);
+            artGap = Math.Max(6.0, (visualSpan - artSelected - gaps * artUnselected) / gaps);
         }
 
-        var changed = Math.Abs(_xboxTileSelectedSize - selected) > 0.5
-            || Math.Abs(_xboxTileUnselectedSize - unselected) > 0.5
-            || Math.Abs(_xboxTileSpacing - gap) > 0.5;
+        var selected = artSelected + XboxTileArtInset * 2.0;
+        var scale = artUnselected / artSelected;
+        var unselected = selected * scale;
+
+        var changed = Math.Abs(_xboxTileSelectedSize - selected) > 0.25
+            || Math.Abs(_xboxTileUnselectedSize - unselected) > 0.25
+            || Math.Abs(_xboxArtGap - artGap) > 0.25
+            || Math.Abs(_xboxStripVisualWidth - visualSpan) > 0.25;
 
         _xboxTileSelectedSize = selected;
         _xboxTileUnselectedSize = unselected;
-        _xboxTileSpacing = gap;
+        _xboxTileSpacing = artGap;
+        _xboxArtGap = artGap;
+        _xboxStripVisualWidth = visualSpan;
         return changed;
     }
 
     private void RelayoutXboxStripTiles()
     {
+        GameStripPanel.Margin = new Thickness(48.0 - XboxStripCanvasPad, 10, 48.0 - XboxStripCanvasPad, 14);
         for (var i = 0; i < _stripSlots.Count; i++)
         {
             var btn = _stripSlots[i].Button;
@@ -176,9 +190,7 @@ public sealed partial class XboxBigScreenPage
             ApplyStripTileState(_stripSlots[i], i, selected: i == _selectedStripIndex, animate: false);
         }
         GameStripPanel.Height = TileSelectedSize + 12;
-        GameStripPanel.Width = _stripSlots.Count > 0
-            ? (_stripSlots.Count - 1) * (TileUnselectedSize + TileSpacing) + TileSelectedSize
-            : 0;
+        GameStripPanel.Width = _stripSlots.Count > 0 ? _xboxStripVisualWidth + XboxStripCanvasPad * 2.0 : 0;
         UpdateThemeStageMargins();
     }
 
@@ -1078,7 +1090,7 @@ public sealed partial class XboxBigScreenPage
         var ptStr = playtime.TotalSeconds >= 60
             ? $" · {GameLibraryPlatformDataService.FormatPlaytime(playtime.TotalSeconds)}"
             : "";
-        var subText = (string.IsNullOrWhiteSpace(game.Platform) ? "本地软件" : game.Platform) + ptStr;
+        var subText = (string.IsNullOrWhiteSpace(game.Platform) ? "本地游戏" : game.Platform) + ptStr;
         if (SwitchSelectedSubText.Text != subText)
             SwitchSelectedSubText.Text = subText;
         if (SwitchSelectedSubBadge.Visibility != Visibility.Visible)

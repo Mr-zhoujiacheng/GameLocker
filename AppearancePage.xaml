@@ -284,7 +284,7 @@
                             <Grid>
                                 <TextBlock Text="窗口背景颜色" FontSize="13.5" FontWeight="SemiBold"
                                            Foreground="{StaticResource LauncherPageInk}" VerticalAlignment="Center"/>
-                                <TextBlock Text="12 款主题底色" FontSize="11" Foreground="{StaticResource LauncherPageMutedInk}"
+                                <TextBlock x:Name="ColorsCardHint" Text="12 款主题底色" FontSize="11" Foreground="{StaticResource LauncherPageMutedInk}"
                                            HorizontalAlignment="Right" VerticalAlignment="Center"/>
                             </Grid>
                             <Grid x:Name="ColorGrid" Grid.Row="1" ColumnSpacing="7" RowSpacing="7">
@@ -431,7 +431,7 @@
                                                        Foreground="{StaticResource LauncherPageAccent}"/>
                                         </Border>
                                     </StackPanel>
-                                    <TextBlock Text="点击展开全部主题；切换时同步应用推荐窗口色" FontSize="11.5"
+                                    <TextBlock x:Name="ThemeCardSubtitle" Text="点击展开全部主题；切换时同步应用推荐窗口色" FontSize="11.5"
                                                Foreground="{StaticResource LauncherPageMutedInk}" TextTrimming="CharacterEllipsis"/>
                                 </StackPanel>
                                 <FontIcon x:Name="ThemeChevron" Grid.Column="2" Glyph="&#xE70D;"

@@ -256,7 +256,7 @@ public sealed partial class GameLibrarySettingsPage
             }
         }
 
-        var light = LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+        var light = LauncherAppearance.UsesLightPages(SettingsService.Current.EffectiveTileTheme);
         var idleDotColor = light
             ? Color.FromArgb(0x40, 0x1A, 0x24, 0x36)
             : Color.FromArgb(0x46, 0xFF, 0xFF, 0xFF);

@@ -58,7 +58,8 @@ public sealed class OnboardingWindow : Window
         {
             TileTheme = _profile.Theme,
             BackgroundColor = LauncherAppearance.ThemeBackground(_profile.Theme),
-            GlassEffect = _profile.GlassEffect
+            GlassEffect = _profile.GlassEffect,
+            IgnoreBigScreenThemeOverride = true
         };
         ApplyThemePreview(preview);
 

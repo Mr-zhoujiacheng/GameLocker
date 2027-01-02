@@ -312,7 +312,7 @@ public sealed partial class WidgetPage : Page
         };
         Loaded += (_, _) =>
         {
-            ApplyThemeVisuals(SettingsService.Current.TileTheme);
+            ApplyThemeVisuals(SettingsService.Current.EffectiveTileTheme);
             LayoutCards();
             AnimateTitle();
             if (_visibleEntries.Count > 0 && FormScroll.ViewportWidth > 0)
@@ -651,7 +651,7 @@ public sealed partial class WidgetPage : Page
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        ApplyThemeVisuals(SettingsService.Current.TileTheme);
+        ApplyThemeVisuals(SettingsService.Current.EffectiveTileTheme);
         RebuildAllPreviews();
         RefreshAddedStates();
 
@@ -942,7 +942,7 @@ public sealed partial class WidgetPage : Page
             return;
         }
 
-        var light = LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+        var light = LauncherAppearance.UsesLightPages(SettingsService.Current.EffectiveTileTheme);
         var accent = LauncherPageTheme.Accent.Color;
         refs.CoverBox.Background = new LinearGradientBrush
         {
@@ -1222,7 +1222,7 @@ public sealed partial class WidgetPage : Page
     private void RefreshAddedStates()
     {
         var items = ConfigService.Load();
-        var light = LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+        var light = LauncherAppearance.UsesLightPages(SettingsService.Current.EffectiveTileTheme);
         var badgeBg = new SolidColorBrush(light
             ? Color.FromArgb(0xEC, 0xFF, 0xFF, 0xFF)
             : Color.FromArgb(0xD6, 0x10, 0x16, 0x1C));

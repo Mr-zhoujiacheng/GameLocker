@@ -2511,7 +2511,7 @@ public sealed partial class MainWindow : Window
         if (_hwnd == IntPtr.Zero) return;
         var s = SettingsService.Current;
         var round = !_fullscreen && !_inGameLibrary && !SettingsService.Current.XboxBigScreenMode
-            && !GameThemeVisuals.UsesSquareWindowCorners(s.TileTheme)
+            && !GameThemeVisuals.UsesSquareWindowCorners(s.EffectiveTileTheme)
             && (s.StartMenuMode || EffectiveSidebarSide == DockSide.Center);
         var pref = round ? DWMWCP_ROUND : DWMWCP_DONOTROUND;
         if (pref != _appliedCornerPref)

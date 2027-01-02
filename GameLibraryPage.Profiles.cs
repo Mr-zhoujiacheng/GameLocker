@@ -210,7 +210,7 @@ public sealed partial class GameLibraryPage
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             MinHeight = 46,
             Padding = new Thickness(12, 6, 12, 6),
-            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 10)),
+            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.EffectiveTileTheme, 10)),
             Background = LauncherPageTheme.Accent,
             Foreground = LauncherPageTheme.OnAccent,
             BorderBrush = LauncherPageTheme.Accent,
@@ -342,7 +342,7 @@ public sealed partial class GameLibraryPage
         {
             Width = 30,
             Height = 30,
-            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 8)),
+            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.EffectiveTileTheme, 8)),
             Background = LauncherPageTheme.AccentTint,
             BorderBrush = LauncherPageTheme.AccentBorder,
             BorderThickness = new Thickness(1),
@@ -678,7 +678,7 @@ public sealed partial class GameLibraryPage
         var infoStack = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
 
         var successColor = LauncherPageTheme.Success.Color;
-        var lightTheme = LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+        var lightTheme = LauncherAppearance.UsesLightPages(SettingsService.Current.EffectiveTileTheme);
         var localBadgeBg = new SolidColorBrush(Color.FromArgb(lightTheme ? (byte)0x20 : (byte)0x24, successColor.R, successColor.G, successColor.B));
         var localBadgeBorder = new SolidColorBrush(Color.FromArgb(lightTheme ? (byte)0x7A : (byte)0x70, successColor.R, successColor.G, successColor.B));
 
@@ -687,7 +687,7 @@ public sealed partial class GameLibraryPage
         badgeRow.Children.Add(new Border
         {
             Padding = new Thickness(6, 1.5, 6, 1.5),
-            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 5)),
+            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.EffectiveTileTheme, 5)),
             Background = record.IsCloud
                 ? LauncherPageTheme.AccentTint
                 : localBadgeBg,
@@ -787,7 +787,7 @@ public sealed partial class GameLibraryPage
             },
             MinHeight = 34,
             Padding = new Thickness(10, 5, 10, 5),
-            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 8)),
+            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.EffectiveTileTheme, 8)),
             Background = LauncherPageTheme.AccentTint,
             BorderBrush = LauncherPageTheme.AccentBorder,
             BorderThickness = new Thickness(1),
@@ -808,7 +808,7 @@ public sealed partial class GameLibraryPage
             },
             MinHeight = 34,
             Padding = new Thickness(10, 5, 10, 5),
-            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 8)),
+            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.EffectiveTileTheme, 8)),
             Background = LauncherPageTheme.Surface,
             BorderBrush = LauncherPageTheme.Border,
             BorderThickness = new Thickness(1),
@@ -831,7 +831,7 @@ public sealed partial class GameLibraryPage
 
         grid.Padding = new Thickness(14, 11, 14, 11);
 
-        var saveCardRadius = GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 10);
+        var saveCardRadius = GameThemeVisuals.PanelCornerRadius(SettingsService.Current.EffectiveTileTheme, 10);
         var tintOverlay = new Border
         {
             CornerRadius = new CornerRadius(Math.Max(0, saveCardRadius - 1)),

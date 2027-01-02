@@ -146,7 +146,7 @@ public sealed partial class GameLibraryPage
                     (byte)Math.Clamp(c0.B * (1 - t) + c1.B * t, 0, 255));
                 if (raw.A < 255)
                 {
-                    var baseColor = settings.GlassEffect || settings.TileTheme == TileTheme.NeonCyber
+                    var baseColor = settings.GlassEffect || settings.EffectiveTileTheme == TileTheme.NeonCyber
                         ? LauncherAppearance.GlassTint(settings)
                         : LauncherAppearance.BackgroundColor(settings);
                     return LauncherAppearance.CompositeLayer(raw, baseColor);
@@ -230,14 +230,14 @@ public sealed partial class GameLibraryPage
             SpotlightCoverFallbackHost.Visibility = Visibility.Collapsed;
             UpdateSpotlightCloudSaveIndicator(null);
             StopSpotlightVideo();
-            if (hadHero) ApplyThemeVisuals(SettingsService.Current.TileTheme);
+            if (hadHero) ApplyThemeVisuals(SettingsService.Current.EffectiveTileTheme);
             return;
         }
 
         _spotlightGame = game;
         HomeHeroStage.Height = 228;
         HomeSpotlightContent.Visibility = Visibility.Visible;
-        if (!hadHero) ApplyThemeVisuals(SettingsService.Current.TileTheme);
+        if (!hadHero) ApplyThemeVisuals(SettingsService.Current.EffectiveTileTheme);
 
         var latestPlayedId = FindLastPlayedGame()?.Id;
         if (game.LastLaunched is { } launched)
@@ -258,7 +258,7 @@ public sealed partial class GameLibraryPage
         UpdateSpotlightCloudSaveIndicator(game);
 
         var heroPath = game.HeroPath;
-        var backdropKey = heroPath ?? $"__none__:{SettingsService.Current.TileTheme}";
+        var backdropKey = heroPath ?? $"__none__:{SettingsService.Current.EffectiveTileTheme}";
         if (!string.Equals(_spotlightBackdropKey, backdropKey, StringComparison.OrdinalIgnoreCase))
         {
             _spotlightBackdropKey = backdropKey;

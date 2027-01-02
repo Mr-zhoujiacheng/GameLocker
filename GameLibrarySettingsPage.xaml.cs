@@ -259,7 +259,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
     private void ApplyCardAssemblyTheme()
     {
         var settings = SettingsService.Current;
-        var theme = settings.TileTheme;
+        var theme = settings.EffectiveTileTheme;
         var palette = LauncherAppearance.HomeHints(settings);
         var light = LauncherAppearance.UsesLightPages(theme);
         var accent = LauncherPageTheme.Accent.Color;
@@ -932,7 +932,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
     {
         var settings = SettingsService.Current;
         var palette = LauncherAppearance.HomeHints(settings);
-        var light = LauncherAppearance.UsesLightPages(settings.TileTheme);
+        var light = LauncherAppearance.UsesLightPages(settings.EffectiveTileTheme);
         var mix = inPack ? 0.26 : 0.19;
 
         Color Blend(Color baseColor, double m) => Color.FromArgb(
@@ -1866,7 +1866,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
             _dragInsertIndex = insertIdx;
 
             PackPocketShape.Stroke = isOver ? LauncherPageTheme.Accent : _themedPocketRestStroke;
-            PackPocketShape.StrokeThickness = isOver ? 1.8 : (SettingsService.Current.TileTheme == TileTheme.PopComic ? 2.0 : 1.25);
+            PackPocketShape.StrokeThickness = isOver ? 1.8 : (SettingsService.Current.EffectiveTileTheme == TileTheme.PopComic ? 2.0 : 1.25);
             UpdatePackStageGlow(LauncherPageTheme.Accent.Color, isOver ? (byte)0x46 : (byte)0x28);
 
             if (_dragGhostHint is not null)
@@ -1994,7 +1994,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         if (PoolEmptyTitle is not null) PoolEmptyTitle.Text = "卡片已全部装入";
         if (PoolEmptyDropZone is not null)
         {
-            var light = LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+            var light = LauncherAppearance.UsesLightPages(SettingsService.Current.EffectiveTileTheme);
             PoolEmptyDropZone.Background = new SolidColorBrush(light
                 ? Color.FromArgb(0x12, 0x10, 0x18, 0x28)
                 : Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
@@ -2038,7 +2038,7 @@ public sealed partial class GameLibrarySettingsPage : Page, ISettingsGamepad
         if (PackPocketShape is not null)
         {
             PackPocketShape.Stroke = _themedPocketRestStroke;
-            PackPocketShape.StrokeThickness = SettingsService.Current.TileTheme == TileTheme.PopComic ? 2.0 : 1.25;
+            PackPocketShape.StrokeThickness = SettingsService.Current.EffectiveTileTheme == TileTheme.PopComic ? 2.0 : 1.25;
         }
         UpdatePackStageGlow(LauncherPageTheme.Accent.Color, 0x28);
         ResetPoolEmptyVisual();

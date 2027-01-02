@@ -116,6 +116,48 @@ void Check(string name, bool condition, string? detail = null)
     Check("三项核心功能均未选时 HasAnyStorageTarget 为 false", !empty.HasAnyStorageTarget);
 }
 
+// 7. 全屏模式主题覆盖桌面外观主题并在退出时恢复，且内部全屏主题不污染持久化配置
+{
+    AppSettings.IsBigScreenSessionActive = false;
+    var s = new AppSettings
+    {
+        TileTheme = TileTheme.WarmPaper,
+        XboxBigScreenMode = false,
+        BigScreenTheme = BigScreenTheme.PlayStation
+    };
+    Check("未启用全屏模式时使用原桌面主题", !s.IsBigScreenThemeOverrideActive && s.EffectiveTileTheme == TileTheme.WarmPaper);
+
+    s.XboxBigScreenMode = true;
+    Check("启用全屏模式且主题为 PS5 时覆盖为 BigScreenPlayStation",
+        s.IsBigScreenThemeOverrideActive && s.EffectiveTileTheme == TileTheme.BigScreenPlayStation && s.TileTheme == TileTheme.WarmPaper);
+
+    s.BigScreenTheme = BigScreenTheme.Xbox;
+    Check("切换全屏主题为 Xbox 时同步覆盖为 BigScreenXbox",
+        s.EffectiveTileTheme == TileTheme.BigScreenXbox && s.TileTheme == TileTheme.WarmPaper);
+
+    s.BigScreenTheme = BigScreenTheme.Switch;
+    Check("切换全屏主题为 Switch 时同步覆盖为 BigScreenSwitch",
+        s.EffectiveTileTheme == TileTheme.BigScreenSwitch && s.TileTheme == TileTheme.WarmPaper);
+
+    s.XboxBigScreenMode = false;
+    Check("关闭全屏模式后立即恢复原桌面外观主题",
+        !s.IsBigScreenThemeOverrideActive && s.EffectiveTileTheme == TileTheme.WarmPaper);
+
+    AppSettings.IsBigScreenSessionActive = true;
+    Check("运行时全屏会话激活时临时覆盖桌面主题",
+        s.IsBigScreenThemeOverrideActive && s.EffectiveTileTheme == TileTheme.BigScreenSwitch);
+    var preview = new AppSettings { TileTheme = TileTheme.BlackGold, IgnoreBigScreenThemeOverride = true };
+    Check("色卡预览实例不受全屏会话覆盖影响",
+        !preview.IsBigScreenThemeOverrideActive && preview.EffectiveTileTheme == TileTheme.BlackGold);
+    AppSettings.IsBigScreenSessionActive = false;
+
+    var jsonOptions = new System.Text.Json.JsonSerializerOptions { Converters = { new TileThemeCompatConverter() } };
+    var loadedFromInternal = System.Text.Json.JsonSerializer.Deserialize<TileTheme>("\"BigScreenXbox\"", jsonOptions);
+    Check("TileThemeCompatConverter 阻止内部全屏主题读作桌面主题", !AppSettings.IsBigScreenTileTheme(loadedFromInternal));
+    var writtenInternal = System.Text.Json.JsonSerializer.Serialize(TileTheme.BigScreenPlayStation, jsonOptions);
+    Check("TileThemeCompatConverter 阻止内部全屏主题写入桌面配置", !writtenInternal.Contains("BigScreen"));
+}
+
 if (failures > 0)
 {
     Console.WriteLine($"FAILED ({failures})");

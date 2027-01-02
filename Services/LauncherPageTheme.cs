@@ -28,17 +28,20 @@ internal static class LauncherPageTheme
     internal static LinearGradientBrush Card => Brush<LinearGradientBrush>("LauncherPageCard");
     internal static LinearGradientBrush WorkSurface => Brush<LinearGradientBrush>("LauncherPageWorkSurface");
     internal static SolidColorBrush Header => Brush<SolidColorBrush>("LauncherGalleryHeader");
-    internal static bool UsesWindowSurface(AppSettings settings) => settings.GlassEffect || settings.TileTheme == TileTheme.NeonCyber;
+    internal static bool UsesWindowSurface(AppSettings settings) =>
+        settings.GlassEffect || settings.EffectiveTileTheme == TileTheme.NeonCyber;
 
     private static readonly SolidColorBrush IdleCardEdgeBrush = new(Microsoft.UI.Colors.Transparent);
 
-    internal static Brush? MaterialCardEdge => SettingsService.Current.TileTheme switch
+    internal static Brush? MaterialCardEdge => SettingsService.Current.EffectiveTileTheme switch
     {
         TileTheme.NeonCyber or TileTheme.NightVoyage or TileTheme.PixelArcade
             or TileTheme.MechaWorkshop or TileTheme.Cyberpunk
             or TileTheme.BlackGold or TileTheme.WarmPaper or TileTheme.SilverMist
             or TileTheme.PopComic or TileTheme.RetroCrt
-            or TileTheme.CrimsonObsidian or TileTheme.AuroraEmerald => IdleCardEdgeBrush,
+            or TileTheme.CrimsonObsidian or TileTheme.AuroraEmerald
+            or TileTheme.BigScreenPlayStation or TileTheme.BigScreenXbox
+            or TileTheme.BigScreenSwitch => IdleCardEdgeBrush,
         _ => null
     };
 
@@ -51,24 +54,25 @@ internal static class LauncherPageTheme
     }
 
     private static ElementTheme PageElementTheme(AppSettings settings) =>
-        LauncherAppearance.UsesLightPages(settings.TileTheme) ? ElementTheme.Light : ElementTheme.Dark;
+        LauncherAppearance.UsesLightPages(settings.EffectiveTileTheme) ? ElementTheme.Light : ElementTheme.Dark;
 
     private static void UpdateBrushes(AppSettings settings, bool glass)
     {
+        var theme = settings.EffectiveTileTheme;
         var palette = LauncherAppearance.HomeHints(settings);
-        var cyber = settings.TileTheme == TileTheme.Cyberpunk;
-        var glassSkin = settings.TileTheme == TileTheme.NeonCyber;
-        var voyage = settings.TileTheme == TileTheme.NightVoyage;
-        var arcade = settings.TileTheme == TileTheme.PixelArcade;
-        var light = LauncherAppearance.UsesLightPages(settings.TileTheme);
+        var cyber = theme == TileTheme.Cyberpunk;
+        var glassSkin = theme == TileTheme.NeonCyber;
+        var voyage = theme == TileTheme.NightVoyage;
+        var arcade = theme == TileTheme.PixelArcade;
+        var light = LauncherAppearance.UsesLightPages(theme);
         var backdrop = LauncherAppearance.BackgroundColor(settings);
         // Lift dark window colors enough for the short rail to read against the tile.
         CyberRail.Color = LauncherAppearance.CompositeLayer(WithAlpha(Microsoft.UI.Colors.White, 0x40), backdrop);
         var shade = light ? palette.Ink : Microsoft.UI.Colors.Black;
         var pageTop = LauncherAppearance.CompositeLayer(WithAlpha(palette.Top, 0x42), palette.Bottom);
         var pageBottom = LauncherAppearance.CompositeLayer(WithAlpha(shade, 0x28), palette.Bottom);
-        var mecha = settings.TileTheme == TileTheme.MechaWorkshop;
-        var gold = settings.TileTheme == TileTheme.BlackGold;
+        var mecha = theme == TileTheme.MechaWorkshop;
+        var gold = theme == TileTheme.BlackGold;
         if (glassSkin)
         {
             pageTop = palette.Top;
@@ -81,53 +85,68 @@ internal static class LauncherPageTheme
         }
         else if (arcade)
         {
-            pageTop = LauncherAppearance.TintGameSurface(Color.FromArgb(255, 34, 22, 77), backdrop, settings.TileTheme);
-            pageBottom = LauncherAppearance.TintGameSurface(Color.FromArgb(255, 16, 10, 41), backdrop, settings.TileTheme);
+            pageTop = LauncherAppearance.TintGameSurface(Color.FromArgb(255, 34, 22, 77), backdrop, theme);
+            pageBottom = LauncherAppearance.TintGameSurface(Color.FromArgb(255, 16, 10, 41), backdrop, theme);
         }
         else if (mecha)
         {
-            pageTop = LauncherAppearance.TintGameSurface(Color.FromArgb(255, 32, 39, 54), backdrop, settings.TileTheme);
-            pageBottom = LauncherAppearance.TintGameSurface(Color.FromArgb(255, 16, 20, 28), backdrop, settings.TileTheme);
+            pageTop = LauncherAppearance.TintGameSurface(Color.FromArgb(255, 32, 39, 54), backdrop, theme);
+            pageBottom = LauncherAppearance.TintGameSurface(Color.FromArgb(255, 16, 20, 28), backdrop, theme);
         }
         else if (cyber)
         {
-            pageTop = LauncherAppearance.TintGameSurface(Color.FromArgb(255, 12, 29, 48), backdrop, settings.TileTheme);
-            pageBottom = LauncherAppearance.TintGameSurface(Color.FromArgb(255, 6, 11, 22), backdrop, settings.TileTheme);
+            pageTop = LauncherAppearance.TintGameSurface(Color.FromArgb(255, 12, 29, 48), backdrop, theme);
+            pageBottom = LauncherAppearance.TintGameSurface(Color.FromArgb(255, 6, 11, 22), backdrop, theme);
         }
         else if (gold)
         {
             pageTop = Color.FromArgb(255, 23, 21, 27);
             pageBottom = Color.FromArgb(255, 10, 10, 14);
         }
-        else if (settings.TileTheme == TileTheme.WarmPaper)
+        else if (theme == TileTheme.WarmPaper)
         {
             pageTop = Color.FromArgb(255, 248, 242, 232);
             pageBottom = Color.FromArgb(255, 235, 225, 209);
         }
-        else if (settings.TileTheme == TileTheme.SilverMist)
+        else if (theme == TileTheme.SilverMist)
         {
             pageTop = Color.FromArgb(255, 236, 243, 252);
             pageBottom = Color.FromArgb(255, 219, 231, 246);
         }
-        else if (settings.TileTheme == TileTheme.PopComic)
+        else if (theme == TileTheme.PopComic)
         {
             pageTop = PopComicVisuals.Paper;
             pageBottom = Color.FromArgb(255, 244, 234, 206);
         }
-        else if (settings.TileTheme == TileTheme.RetroCrt)
+        else if (theme == TileTheme.RetroCrt)
         {
             pageTop = RetroCrtVisuals.ScreenTop;
             pageBottom = RetroCrtVisuals.ScreenBlack;
         }
-        else if (settings.TileTheme == TileTheme.CrimsonObsidian)
+        else if (theme == TileTheme.CrimsonObsidian)
         {
             pageTop = Color.FromArgb(255, 22, 17, 27);
             pageBottom = Color.FromArgb(255, 10, 10, 15);
         }
-        else if (settings.TileTheme == TileTheme.AuroraEmerald)
+        else if (theme == TileTheme.AuroraEmerald)
         {
             pageTop = Color.FromArgb(255, 13, 33, 39);
             pageBottom = Color.FromArgb(255, 6, 17, 20);
+        }
+        else if (theme == TileTheme.BigScreenPlayStation)
+        {
+            pageTop = Color.FromArgb(255, 16, 30, 56);
+            pageBottom = Color.FromArgb(255, 6, 10, 20);
+        }
+        else if (theme == TileTheme.BigScreenXbox)
+        {
+            pageTop = Color.FromArgb(255, 22, 28, 33);
+            pageBottom = Color.FromArgb(255, 11, 14, 17);
+        }
+        else if (theme == TileTheme.BigScreenSwitch)
+        {
+            pageTop = light ? Color.FromArgb(255, 244, 247, 250) : Color.FromArgb(255, 34, 39, 50);
+            pageBottom = light ? Color.FromArgb(255, 230, 236, 243) : Color.FromArgb(255, 22, 25, 33);
         }
         var pageAlpha = glass ? LauncherAppearance.GlassSurfaceAlpha : (byte)0xFF;
         var top = WithAlpha(pageTop, pageAlpha);
@@ -138,30 +157,35 @@ internal static class LauncherPageTheme
         var sharedSurface = UsesWindowSurface(settings) || mecha;
         SetGradient("LauncherPageBackground", sharedSurface ? Microsoft.UI.Colors.Transparent : top,
             sharedSurface ? Microsoft.UI.Colors.Transparent : bottom);
-        Header.Color = UsesWindowSurface(settings) ? Microsoft.UI.Colors.Transparent : settings.TileTheme switch
+        Header.Color = UsesWindowSurface(settings) ? Microsoft.UI.Colors.Transparent : theme switch
         {
-            TileTheme.MechaWorkshop or TileTheme.NightVoyage or TileTheme.PopComic => pageTop,
+            TileTheme.MechaWorkshop or TileTheme.NightVoyage or TileTheme.PopComic
+                or TileTheme.BigScreenPlayStation or TileTheme.BigScreenXbox or TileTheme.BigScreenSwitch => pageTop,
             TileTheme.BlackGold or TileTheme.Cyberpunk or TileTheme.PixelArcade or TileTheme.RetroCrt
                 or TileTheme.CrimsonObsidian or TileTheme.AuroraEmerald => WithAlpha(palette.Bottom, 255),
             _ => Microsoft.UI.Colors.Transparent
         };
         ApplyCardFill(settings, palette);
 
-        var comic = settings.TileTheme == TileTheme.PopComic;
-        var crt = settings.TileTheme == TileTheme.RetroCrt;
-        var crimson = settings.TileTheme == TileTheme.CrimsonObsidian;
-        var aurora = settings.TileTheme == TileTheme.AuroraEmerald;
+        var comic = theme == TileTheme.PopComic;
+        var crt = theme == TileTheme.RetroCrt;
+        var crimson = theme == TileTheme.CrimsonObsidian;
+        var aurora = theme == TileTheme.AuroraEmerald;
+        var bigScreen = AppSettings.IsBigScreenTileTheme(theme);
         Ink.Color = palette.Ink;
         Brush<SolidColorBrush>("LauncherCategoryIcon").Color = cyber ? CyberInventorySlot.Glyph
             : arcade ? PixelArcadeVisuals.Mint
             : crt ? RetroCrtVisuals.Phosphor
             : comic ? PopComicVisuals.Ink
-            : crimson || aurora || gold || light ? palette.Accent : palette.Ink;
+            : bigScreen || crimson || aurora || gold || light ? palette.Accent : palette.Ink;
         MutedInk.Color = cyber ? CyberInventorySlot.MutedInk
             : crt ? RetroCrtVisuals.MutedInk
             : comic ? PopComicVisuals.MutedInk
             : crimson ? Color.FromArgb(255, 184, 171, 180)
             : aurora ? Color.FromArgb(255, 158, 200, 192)
+            : theme == TileTheme.BigScreenPlayStation ? Color.FromArgb(255, 174, 202, 232)
+            : theme == TileTheme.BigScreenXbox ? Color.FromArgb(255, 174, 194, 182)
+            : theme == TileTheme.BigScreenSwitch ? (light ? Color.FromArgb(255, 92, 102, 118) : Color.FromArgb(255, 166, 176, 194))
             : WithAlpha(palette.Ink, light ? (byte)0xB8 : (byte)0xC8);
         Accent.Color = palette.Accent;
         AccentTint.Color = comic ? WithAlpha(PopComicVisuals.PopYellow, 0xD8)
@@ -173,11 +197,13 @@ internal static class LauncherPageTheme
         Keycap.Color = WithAlpha(palette.Keycap, 0xF2);
         Surface.Color = cyber || gold || crt || crimson || aurora ? WithAlpha(palette.Accent, 0x16)
             : comic ? Color.FromArgb(0xFF, 255, 246, 214)
+            : theme == TileTheme.BigScreenPlayStation ? Color.FromArgb(0x28, 0x60, 0xC8, 0xFF)
+            : theme == TileTheme.BigScreenXbox ? Color.FromArgb(0x22, 0x2E, 0xD8, 0x52)
             : light ? WithAlpha(palette.Ink, 0x0E)
             : WithAlpha(palette.Ink, 0x16);
         Brush<SolidColorBrush>("LauncherGalleryStatus").Color = mecha ? palette.Bottom : Surface.Color;
         Border.Color = arcade ? WithAlpha(palette.Edge, 0xAA) : palette.Edge;
-        IdleCardEdgeBrush.Color = settings.TileTheme switch
+        IdleCardEdgeBrush.Color = theme switch
         {
             TileTheme.PopComic => PopComicVisuals.Ink,
             TileTheme.RetroCrt => RetroCrtVisuals.Wire,
@@ -191,6 +217,9 @@ internal static class LauncherPageTheme
             TileTheme.NeonCyber => WithAlpha(palette.Edge, 0x8E),
             TileTheme.NightVoyage => WithAlpha(palette.Edge, 0x94),
             TileTheme.PixelArcade => WithAlpha(palette.Edge, 0x9E),
+            TileTheme.BigScreenPlayStation => Color.FromArgb(0x66, 0x72, 0xC8, 0xFF),
+            TileTheme.BigScreenXbox => Color.FromArgb(0x68, 0x3A, 0x8A, 0x52),
+            TileTheme.BigScreenSwitch => light ? Color.FromArgb(0x30, 0x1E, 0x26, 0x36) : Color.FromArgb(0x46, 0xFF, 0xFF, 0xFF),
             _ => WithAlpha(palette.Edge, 0x76)
         };
         OnAccent.Color =
@@ -216,35 +245,37 @@ internal static class LauncherPageTheme
 
     internal static Color ReadableColor(Color color)
     {
-        if (!LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme)) return color;
+        if (!LauncherAppearance.UsesLightPages(SettingsService.Current.EffectiveTileTheme)) return color;
         var dark = Color.FromArgb(0x9A, Ink.Color.R, Ink.Color.G, Ink.Color.B);
         return LauncherAppearance.CompositeLayer(dark, color);
     }
 
     internal static SolidColorBrush ReadableStatus(SolidColorBrush brush)
     {
-        if (!LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme)) return brush;
+        if (!LauncherAppearance.UsesLightPages(SettingsService.Current.EffectiveTileTheme)) return brush;
         return new SolidColorBrush(ReadableColor(brush.Color));
     }
 
     internal static void ApplyPopup(Grid overlay, bool card = true)
     {
         var settings = SettingsService.Current;
+        var theme = settings.EffectiveTileTheme;
         overlay.RequestedTheme = PageElementTheme(settings);
         if (!card || overlay.Children.OfType<Microsoft.UI.Xaml.Controls.Border>().LastOrDefault() is not { } panel)
         {
-            GameThemeVisuals.ApplyTypography(overlay, settings.TileTheme);
+            GameThemeVisuals.ApplyTypography(overlay, theme);
             return;
         }
-        panel.CornerRadius = new CornerRadius(PopupRadius(settings.TileTheme));
-        GameThemeVisuals.ApplyPopupFrame(panel, settings.TileTheme);
+        panel.CornerRadius = new CornerRadius(PopupRadius(theme));
+        GameThemeVisuals.ApplyPopupFrame(panel, theme);
     }
 
     internal static void ApplyContentDialogChrome(ContentDialog dialog, AppSettings settings)
     {
-        var theme = settings.TileTheme;
+        var theme = settings.EffectiveTileTheme;
         var background = CreateOpaquePopupBrush(settings);
-        var border = theme is TileTheme.Cyberpunk or TileTheme.BlackGold or TileTheme.CrimsonObsidian or TileTheme.AuroraEmerald
+        var border = theme is TileTheme.Cyberpunk or TileTheme.BlackGold or TileTheme.CrimsonObsidian
+            or TileTheme.AuroraEmerald or TileTheme.BigScreenPlayStation or TileTheme.BigScreenXbox
             ? AccentBorder : Border;
         var radius = new CornerRadius(PopupRadius(theme));
         var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
@@ -268,19 +299,20 @@ internal static class LauncherPageTheme
 
     internal static LinearGradientBrush CreateOpaquePopupBrush(AppSettings settings)
     {
+        var theme = settings.EffectiveTileTheme;
         var palette = LauncherAppearance.HomeHints(settings);
-        var backdrop = settings.GlassEffect || settings.TileTheme == TileTheme.NeonCyber
+        var backdrop = settings.GlassEffect || theme == TileTheme.NeonCyber
             ? LauncherAppearance.GlassTint(settings)
             : LauncherAppearance.BackgroundColor(settings);
         var top = LauncherAppearance.CompositeLayer(palette.Top, backdrop);
         var bottom = LauncherAppearance.CompositeLayer(palette.Bottom, backdrop);
-        if (LauncherAppearance.UsesLightPages(settings.TileTheme))
+        if (LauncherAppearance.UsesLightPages(theme))
             bottom = LauncherAppearance.CompositeLayer(WithAlpha(top, 0x82), bottom);
 
         return new LinearGradientBrush
         {
             StartPoint = new Point(0, 0),
-            EndPoint = settings.TileTheme == TileTheme.NeonCyber ? new Point(0.65, 1) : new Point(0, 1),
+            EndPoint = theme == TileTheme.NeonCyber ? new Point(0.65, 1) : new Point(0, 1),
             GradientStops =
             {
                 new GradientStop { Offset = 0, Color = WithAlpha(top, 255) },
@@ -293,7 +325,8 @@ internal static class LauncherPageTheme
         ref AlwaysActiveAcrylicBackdrop? acrylic)
     {
         var settings = SettingsService.Current;
-        var square = GameThemeVisuals.UsesSquareWindowCorners(settings.TileTheme);
+        var theme = settings.EffectiveTileTheme;
+        var square = GameThemeVisuals.UsesSquareWindowCorners(theme);
         ApplyWindowFrameEdges(window, round: !square);
         var glass = ApplyWindowGlass(window, settings, ref acrylic);
         UpdateBrushes(settings, glass);
@@ -302,7 +335,7 @@ internal static class LauncherPageTheme
         {
             var radius = square ? 0.0 : 8.0;
             panel.CornerRadius = new CornerRadius(radius);
-            GameThemeVisuals.ApplyPopupFrame(panel, settings.TileTheme, cornerRadiusOverride: radius);
+            GameThemeVisuals.ApplyPopupFrame(panel, theme, cornerRadiusOverride: radius);
         }
     }
 
@@ -331,7 +364,7 @@ internal static class LauncherPageTheme
         if (glass)
         {
             acrylic ??= new AlwaysActiveAcrylicBackdrop();
-            acrylic.SetLauncherTint(LauncherAppearance.GlassTint(settings), LauncherAppearance.UsesLightPages(settings.TileTheme));
+            acrylic.SetLauncherTint(LauncherAppearance.GlassTint(settings), LauncherAppearance.UsesLightPages(settings.EffectiveTileTheme));
         }
         window.SystemBackdrop = glass ? acrylic : null;
         return glass;
@@ -350,8 +383,9 @@ internal static class LauncherPageTheme
         TileTheme.MechaWorkshop => 2,
         TileTheme.NightVoyage => 3,
         TileTheme.PopComic or TileTheme.CrimsonObsidian => 4,
-        TileTheme.NeonCyber or TileTheme.AuroraEmerald => 10,
+        TileTheme.NeonCyber or TileTheme.AuroraEmerald or TileTheme.BigScreenXbox => 10,
         TileTheme.WarmPaper or TileTheme.SilverMist or TileTheme.BlackGold => 11,
+        TileTheme.BigScreenPlayStation or TileTheme.BigScreenSwitch => 16,
         _ => 16
     };
 
@@ -367,10 +401,11 @@ internal static class LauncherPageTheme
 
     private static void ApplyCardFill(AppSettings settings, LauncherAppearance.HintPalette palette)
     {
-        var theme = settings.TileTheme;
+        var theme = settings.EffectiveTileTheme;
         var card = Card;
         card.MappingMode = theme is TileTheme.MechaWorkshop or TileTheme.Cyberpunk or TileTheme.BlackGold
             or TileTheme.PixelArcade or TileTheme.RetroCrt or TileTheme.CrimsonObsidian or TileTheme.AuroraEmerald
+            or TileTheme.BigScreenPlayStation or TileTheme.BigScreenXbox
             ? BrushMappingMode.Absolute : BrushMappingMode.RelativeToBoundingBox;
         card.EndPoint = theme switch
         {
@@ -382,6 +417,8 @@ internal static class LauncherPageTheme
             TileTheme.RetroCrt => new Point(0, 76),
             TileTheme.CrimsonObsidian => new Point(0, 76),
             TileTheme.AuroraEmerald => new Point(0, 82),
+            TileTheme.BigScreenPlayStation => new Point(0, 82),
+            TileTheme.BigScreenXbox => new Point(0, 78),
             _ => new Point(0, 1)
         };
         var stops = card.GradientStops;
@@ -492,6 +529,42 @@ internal static class LauncherPageTheme
                 SetStop(3, fjordTop, 0.28);
                 SetStop(4, fjordBottom, 0.88);
                 SetStop(5, fjordBottom, 1);
+                break;
+            case TileTheme.BigScreenPlayStation:
+                // PlayStation 5：顶部柔和冰蓝高光沿 + 午夜蓝宝石玻璃面板
+                var psRim = WithAlpha(LauncherAppearance.CompositeLayer(WithAlpha(palette.Accent, 0x72), palette.Top), palette.Top.A);
+                var psTop = Color.FromArgb(palette.Top.A, 20, 37, 68);
+                var psBottom = Color.FromArgb(palette.Bottom.A, 11, 20, 38);
+                SetStop(0, psRim, 0);
+                SetStop(1, psRim, 0.018);
+                SetStop(2, psTop, 0.034);
+                SetStop(3, psTop, 0.30);
+                SetStop(4, psBottom, 0.88);
+                SetStop(5, psBottom, 1);
+                break;
+            case TileTheme.BigScreenXbox:
+                // Xbox Series X|S：顶部利落翡翠绿微边 + Fluent 哑光炭黑面板
+                var xboxRim = WithAlpha(LauncherAppearance.CompositeLayer(WithAlpha(palette.Accent, 0x82), palette.Top), palette.Top.A);
+                var xboxTop = Color.FromArgb(palette.Top.A, 27, 35, 41);
+                var xboxBottom = Color.FromArgb(palette.Bottom.A, 17, 22, 26);
+                SetStop(0, xboxRim, 0);
+                SetStop(1, xboxRim, 0.020);
+                SetStop(2, xboxTop, 0.034);
+                SetStop(3, xboxTop, 0.26);
+                SetStop(4, xboxBottom, 0.88);
+                SetStop(5, xboxBottom, 1);
+                break;
+            case TileTheme.BigScreenSwitch:
+                // Nintendo Switch 2：日间纯净瓷白卡片 / 夜间高级深岩灰卡片
+                var switchDay = SwitchThemeClock.IsDaytimeNow();
+                var swTop = switchDay ? Color.FromArgb(palette.Top.A, 255, 255, 255) : Color.FromArgb(palette.Top.A, 44, 50, 64);
+                var swBottom = switchDay ? Color.FromArgb(palette.Bottom.A, 246, 249, 252) : Color.FromArgb(palette.Bottom.A, 32, 36, 47);
+                SetStop(0, swTop, 0);
+                SetStop(1, swTop, 0.12);
+                SetStop(2, swTop, 0.38);
+                SetStop(3, swBottom, 0.88);
+                SetStop(4, swBottom, 0.96);
+                SetStop(5, swBottom, 1);
                 break;
             default:
                 SetStop(0, palette.Top, 0);

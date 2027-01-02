@@ -33,14 +33,15 @@ public sealed partial class GamepadHintBar : UserControl
     private bool _cyberPopupStyle;
     private FontFamily HintFont => _bigScreenTheme is not null
         ? new FontFamily("Segoe UI Variable Text")
-        : GameThemeVisuals.HintFont(_typographyTheme ?? SettingsService.Current.TileTheme);
+        : GameThemeVisuals.HintFont(_typographyTheme ?? SettingsService.Current.EffectiveTileTheme);
     private double? PanelKeycapRadius => _panelTheme switch
     {
         TileTheme.PixelArcade or TileTheme.RetroCrt => 0,
         TileTheme.PopComic => 3,
         TileTheme.CrimsonObsidian => 2,
-        TileTheme.NeonCyber or TileTheme.AuroraEmerald => 4,
+        TileTheme.NeonCyber or TileTheme.AuroraEmerald or TileTheme.BigScreenXbox => 4,
         TileTheme.NightVoyage or TileTheme.MechaWorkshop => 1,
+        TileTheme.BigScreenPlayStation or TileTheme.BigScreenSwitch => 9,
         _ => null
     };
     private bool UsesPanelKeycaps => _cyberPopupStyle || PanelKeycapRadius is not null;
@@ -398,6 +399,8 @@ public sealed partial class GamepadHintBar : UserControl
     {
         if (_bigScreenTheme is { } bsTheme)
             return BuildBigScreenCapsuleChip(bsTheme, key, label);
+        if (_panelTheme is { } panelTheme && AppSettings.TryGetBigScreenTheme(panelTheme, out var derivedBs))
+            return BuildBigScreenCapsuleChip(derivedBs, key, label);
 
         var stack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         stack.Children.Add(BuildBadge(key, 1.7, false, KeycapStyle,

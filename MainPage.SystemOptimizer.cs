@@ -368,7 +368,7 @@ public sealed partial class MainPage
         _sysOptSleepSummaryText = null;
         SysOptSwitchSections.Children.Clear();
 
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var cardRadius = GameThemeVisuals.PanelCornerRadius(theme, 14);
         var badgeRadius = GameThemeVisuals.PanelCornerRadius(theme, 7);
         var tagRadius = GameThemeVisuals.PanelCornerRadius(theme, 5);

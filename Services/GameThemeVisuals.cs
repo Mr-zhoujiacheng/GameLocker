@@ -63,6 +63,7 @@ internal static class GameThemeVisuals
         TileTheme.RetroCrt => RetroCrtVisuals.MonoFont,
         TileTheme.CrimsonObsidian => MechaTitleFont,
         TileTheme.AuroraEmerald => GlassTitleFont,
+        TileTheme.BigScreenPlayStation or TileTheme.BigScreenXbox or TileTheme.BigScreenSwitch => GlassTitleFont,
         _ => ReadingFont
     };
 
@@ -72,6 +73,7 @@ internal static class GameThemeVisuals
         TileTheme.MechaWorkshop => 2,
         TileTheme.NightVoyage => 3,
         TileTheme.PopComic or TileTheme.CrimsonObsidian => 4,
+        TileTheme.BigScreenXbox => Math.Min(defaultRadius, 7),
         TileTheme.NeonCyber => Math.Min(defaultRadius, TileStyle.Radius),
         TileTheme.AuroraEmerald => Math.Min(defaultRadius, 10),
         _ => defaultRadius
@@ -115,8 +117,142 @@ internal static class GameThemeVisuals
             TileTheme.RetroCrt => RetroCrtVisuals.CreateFrame(new Thickness(0), compact: compact),
             TileTheme.CrimsonObsidian => CrimsonBladeVisuals.CreateFrame(new Thickness(0), compact: compact),
             TileTheme.AuroraEmerald => AuroraPrismVisuals.CreateFrame(new Thickness(0), compact: compact, cornerRadius: radius),
+            TileTheme.BigScreenPlayStation => PlayStationWindowFrame(radius, compact),
+            TileTheme.BigScreenXbox => XboxWindowFrame(radius, compact),
+            TileTheme.BigScreenSwitch => SwitchWindowFrame(radius, compact),
             _ => CyberWindowFrame()
         };
+    }
+
+    private static Grid PlayStationWindowFrame(double radius, bool compact)
+    {
+        var chrome = Overlay();
+        chrome.Children.Add(new Border
+        {
+            Margin = new Thickness(0),
+            CornerRadius = new CornerRadius(radius),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(1, 1),
+                GradientStops =
+                {
+                    new GradientStop { Color = ColorOf(0x8880D4FF), Offset = 0 },
+                    new GradientStop { Color = ColorOf(0x3E467CB4), Offset = 0.50 },
+                    new GradientStop { Color = ColorOf(0x6E60C8FF), Offset = 1 }
+                }
+            }
+        });
+        // PS5 标志性顶部蓝光呼吸灯条
+        chrome.Children.Add(new Border
+        {
+            Width = compact ? 132 : 188,
+            Height = 2,
+            Margin = new Thickness(0, 1, 0, 0),
+            CornerRadius = new CornerRadius(1),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Top,
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(1, 0),
+                GradientStops =
+                {
+                    new GradientStop { Color = ColorOf(0x0060C8FF), Offset = 0 },
+                    new GradientStop { Color = ColorOf(0xC860C8FF), Offset = 0.30 },
+                    new GradientStop { Color = ColorOf(0xFFE0F6FF), Offset = 0.50 },
+                    new GradientStop { Color = ColorOf(0xC860C8FF), Offset = 0.70 },
+                    new GradientStop { Color = ColorOf(0x0060C8FF), Offset = 1 }
+                }
+            }
+        });
+        return chrome;
+    }
+
+    private static Grid XboxWindowFrame(double radius, bool compact)
+    {
+        var chrome = Overlay();
+        chrome.Children.Add(new Border
+        {
+            Margin = new Thickness(0),
+            CornerRadius = new CornerRadius(radius),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(0, 1),
+                GradientStops =
+                {
+                    new GradientStop { Color = ColorOf(0x842ED852), Offset = 0 },
+                    new GradientStop { Color = ColorOf(0x463B4C42), Offset = 0.32 },
+                    new GradientStop { Color = ColorOf(0x3828322C), Offset = 1 }
+                }
+            }
+        });
+        // Xbox Guide 顶部翡翠绿徽章灯条
+        chrome.Children.Add(new Border
+        {
+            Width = compact ? 76 : 112,
+            Height = 2.5,
+            Margin = new Thickness(0, 1, 0, 0),
+            CornerRadius = new CornerRadius(1.25),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Top,
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(1, 0),
+                GradientStops =
+                {
+                    new GradientStop { Color = ColorOf(0x002ED852), Offset = 0 },
+                    new GradientStop { Color = ColorOf(0xE02ED852), Offset = 0.20 },
+                    new GradientStop { Color = ColorOf(0xFF5CF27E), Offset = 0.50 },
+                    new GradientStop { Color = ColorOf(0xE02ED852), Offset = 0.80 },
+                    new GradientStop { Color = ColorOf(0x002ED852), Offset = 1 }
+                }
+            }
+        });
+        return chrome;
+    }
+
+    private static Grid SwitchWindowFrame(double radius, bool compact)
+    {
+        var day = SwitchThemeClock.IsDaytimeNow();
+        var chrome = Overlay();
+        chrome.Children.Add(new Border
+        {
+            Margin = new Thickness(0),
+            CornerRadius = new CornerRadius(radius),
+            BorderThickness = new Thickness(1),
+            BorderBrush = Paint(day ? 0x3A1E2838u : 0x48FFFFFFu)
+        });
+        // Nintendo Switch 2 双侧 Joy-Con 霓虹青 / 霓虹红极简顶条
+        var bar = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            Margin = new Thickness(0, 2, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Top
+        };
+        var segWidth = compact ? 34.0 : 46.0;
+        bar.Children.Add(new Border
+        {
+            Width = segWidth,
+            Height = 2.5,
+            CornerRadius = new CornerRadius(1.25),
+            Background = Paint(day ? 0xE600A8E8u : 0xF032D6F5u)
+        });
+        bar.Children.Add(new Border
+        {
+            Width = segWidth,
+            Height = 2.5,
+            CornerRadius = new CornerRadius(1.25),
+            Background = Paint(day ? 0xE6FF4B4Bu : 0xF0FF5A52u)
+        });
+        chrome.Children.Add(bar);
+        return chrome;
     }
 
     private static Grid GoldWindowFrame(double radius, bool compact)
@@ -188,7 +324,7 @@ internal static class GameThemeVisuals
     {
         var skin = new FrameSkin
         {
-            Theme = SettingsService.Current.TileTheme,
+            Theme = SettingsService.Current.EffectiveTileTheme,
             DefaultBackground = owner.Background
         };
         owner.Navigated += (_, args) =>
@@ -225,15 +361,16 @@ internal static class GameThemeVisuals
 
     internal static void ApplyFrame(Frame frame, AppSettings settings)
     {
+        var theme = settings.EffectiveTileTheme;
         var state = GetOrCreateFrameSkin(frame);
-        if (state.Theme != settings.TileTheme)
+        if (state.Theme != theme)
         {
             state.CachedPages.RemoveAll(reference => !reference.TryGetTarget(out _));
             foreach (var reference in state.CachedPages)
                 if (reference.TryGetTarget(out var cached) && !ReferenceEquals(cached, frame.Content))
-                    ApplyPage(cached, settings.TileTheme, state.WindowCornerRadius);
+                    ApplyPage(cached, theme, state.WindowCornerRadius);
         }
-        state.Theme = settings.TileTheme;
+        state.Theme = theme;
         frame.Background = !settings.GlassEffect && state.Theme == TileTheme.MechaWorkshop
             ? LauncherPageTheme.WorkSurface : state.DefaultBackground;
         if (frame.Content is Page current)
@@ -260,9 +397,10 @@ internal static class GameThemeVisuals
         var hasDetails = HasPanelDetails(theme);
         var isLibrary = page is GameLibraryPage;
         var chromeRadius = isLibrary || UsesSquareWindowCorners(theme) ? 0 : windowCornerRadius;
-        var chromeKey = ((int)theme << 8) | (int)Math.Round(chromeRadius);
+        var lightBit = LauncherAppearance.UsesLightPages(theme) ? 1 : 0;
+        var chromeKey = ((int)theme << 9) | (lightBit << 8) | (int)Math.Round(chromeRadius);
         var current = root.Children.OfType<Grid>().FirstOrDefault(grid => grid.Name == ChromeName);
-        var hadPanelDetails = current?.Tag is int oldKey && HasPanelDetails((TileTheme)(oldKey >> 8));
+        var hadPanelDetails = current?.Tag is int oldKey && HasPanelDetails((TileTheme)(oldKey >> 9));
         var chromeUnchanged = current is not null && current.Tag is int value && value == chromeKey;
         if (current is not null && !chromeUnchanged)
             root.Children.Remove(current);
@@ -333,7 +471,8 @@ internal static class GameThemeVisuals
     private static bool HasPanelDetails(TileTheme theme) =>
         theme is TileTheme.Cyberpunk or TileTheme.MechaWorkshop or TileTheme.PixelArcade
             or TileTheme.PopComic or TileTheme.RetroCrt
-            or TileTheme.CrimsonObsidian or TileTheme.AuroraEmerald ||
+            or TileTheme.CrimsonObsidian or TileTheme.AuroraEmerald
+            or TileTheme.BigScreenPlayStation or TileTheme.BigScreenXbox or TileTheme.BigScreenSwitch ||
         LauncherAppearance.UsesSharedPanelMaterial(theme);
 
     internal static void ApplyTile(Border tile, TileTheme theme, Color? railColor = null)
@@ -794,9 +933,10 @@ internal static class GameThemeVisuals
     internal static void ApplyPopupFrame(Border panel, TileTheme theme, double? cornerRadiusOverride = null)
     {
         var radius = cornerRadiusOverride ?? LauncherPageTheme.PopupRadius(theme);
+        var isLight = LauncherAppearance.UsesLightPages(theme);
         if (panel.Child is ThemedPopupHost host)
         {
-            if (host.Theme == theme && Math.Abs(host.CornerRadiusValue - radius) < 0.01) return;
+            if (host.Theme == theme && host.IsLight == isLight && Math.Abs(host.CornerRadiusValue - radius) < 0.01) return;
             if (host.Content is { } content)
             {
                 ApplyPanelDetails(content, default, popup: true);
@@ -808,7 +948,7 @@ internal static class GameThemeVisuals
         if (body is not null) ApplyPanelDetails(body, theme, popup: true);
         panel.BorderThickness = new Thickness(0);
         panel.Child = null;
-        panel.Child = new ThemedPopupHost(body, panel.Padding, theme, radius);
+        panel.Child = new ThemedPopupHost(body, panel.Padding, theme, radius, isLight);
     }
 
     private sealed class ThemedPopupHost : Grid
@@ -816,12 +956,14 @@ internal static class GameThemeVisuals
         internal UIElement? Content { get; }
         internal TileTheme Theme { get; }
         internal double CornerRadiusValue { get; }
+        internal bool IsLight { get; }
 
-        internal ThemedPopupHost(UIElement? content, Thickness padding, TileTheme theme, double radius)
+        internal ThemedPopupHost(UIElement? content, Thickness padding, TileTheme theme, double radius, bool isLight)
         {
             Content = content;
             Theme = theme;
             CornerRadiusValue = radius;
+            IsLight = isLight;
             var frame = CreateWindowChrome(theme, compact: true, cornerRadius: radius);
             frame.Margin = new Thickness(-padding.Left, -padding.Top, -padding.Right, -padding.Bottom);
             if (theme == TileTheme.PixelArcade && padding.Bottom < 10)
@@ -847,8 +989,10 @@ internal static class GameThemeVisuals
             TileTheme.MechaWorkshop => 2,
             TileTheme.NightVoyage => 3,
             TileTheme.PopComic or TileTheme.CrimsonObsidian => 4,
+            TileTheme.BigScreenXbox => 7,
             TileTheme.NeonCyber => TileStyle.Radius,
             TileTheme.AuroraEmerald => 10,
+            TileTheme.BigScreenPlayStation or TileTheme.BigScreenSwitch => 12,
             _ => null
         };
         switch (element)

@@ -57,7 +57,7 @@ internal static class GamepadMapVisuals
 
     internal static Border CreateDarkDiagramStageBorder(UIElement child)
     {
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var radius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 12));
         return new Border
         {
@@ -140,7 +140,7 @@ internal static class GamepadMapVisuals
 
     internal static Border CreateSingleGamepadChip(GamepadButtons button, string text)
     {
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var light = LauncherAppearance.UsesLightPages(theme);
         var radius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 6));
 
@@ -196,7 +196,7 @@ internal static class GamepadMapVisuals
 
     internal static Border BuildTargetOutputBadge(GamepadMapping mapping)
     {
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var radius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 6));
         var isMouse = mapping.TargetKind == MappingTargetKind.Mouse;
         var glyph = mapping.TargetKind == MappingTargetKind.Pad ? "\uE7FC" : isMouse ? "\uE962" : "\uE765";
@@ -240,7 +240,7 @@ internal static class GamepadMapVisuals
 
     internal static Border BuildUnboundOutputBadge()
     {
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var radius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 6));
         return new Border
         {

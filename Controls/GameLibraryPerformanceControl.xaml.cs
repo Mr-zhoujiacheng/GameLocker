@@ -48,7 +48,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
     private static readonly SolidColorBrush FrameIconActiveBg = new(Color.FromArgb(0x2E, 0x4C, 0xC9, 0xF0));
     private static readonly SolidColorBrush FramePillActiveBg = new(Color.FromArgb(0x26, 0x4C, 0xC9, 0xF0));
 
-    private static bool IsLightTheme => LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+    private static bool IsLightTheme => LauncherAppearance.UsesLightPages(SettingsService.Current.EffectiveTileTheme);
 
     private SolidColorBrush TrackInactiveBrush =>
         Resources.TryGetValue("PerfTrackInactiveBrush", out var b) && b is SolidColorBrush sb

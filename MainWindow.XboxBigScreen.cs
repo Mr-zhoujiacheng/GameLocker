@@ -133,10 +133,15 @@ public sealed partial class MainWindow
         _xboxEnterSeq++;
         _xboxEntering = false;
         _xboxHomeWindow = null;
+        AppSettings.IsBigScreenSessionActive = false;
         StopXboxFseForegroundGuard();
         SyncXboxHomeGamepadRouting();
-        if (!_exiting && !XboxFullScreenStartupService.IsSystemFseActive())
-            SuspendDesktopShellOverlaysForFse(false);
+        if (!_exiting)
+        {
+            ApplyBackground();
+            if (!XboxFullScreenStartupService.IsSystemFseActive())
+                SuspendDesktopShellOverlaysForFse(false);
+        }
     }
 
     private void CloseXboxHomeWindow()
@@ -145,11 +150,22 @@ public sealed partial class MainWindow
         _xboxEntering = false;
         var win = _xboxHomeWindow;
         _xboxHomeWindow = null;
+        AppSettings.IsBigScreenSessionActive = false;
         if (win is { IsClosed: false })
         {
             try { win.Close(); } catch { }
         }
         SyncXboxHomeGamepadRouting();
+    }
+
+    /// <summary>全屏主题切换后同步刷新主窗口（设置页/卡包/主页）与大屏窗口主题。</summary>
+    internal void NotifyBigScreenThemeChanged()
+    {
+        if (_exiting) return;
+        if (SettingsService.Current.IsBigScreenThemeOverrideActive)
+            ApplyBackground();
+        if (_xboxHomeWindow is { IsClosed: false } home)
+            home.RefreshTheme();
     }
 
     /// <summary>
@@ -338,6 +354,7 @@ public sealed partial class MainWindow
             CloseXboxHomeWindow();
             SuspendDesktopShellOverlaysForFse(false);
             if (_fullscreen) _fullscreen = false;
+            ApplyBackground();
             ApplySidebarLayout();
             SyncGameLibraryGamepad();
             SyncEdgeGesture();
@@ -366,6 +383,8 @@ public sealed partial class MainWindow
         }
 
         SettingsService.Update(s => s.XboxBigScreenMode = true);
+        AppSettings.IsBigScreenSessionActive = true;
+        ApplyBackground();
         await SyncSystemFeatureForXboxBigScreenAsync(true);
         EnterXboxBigScreenMode(requestSystemFse: false, startupStatus: "正在加载游戏库…");
         if (!result.PackageRegistered)
@@ -399,15 +418,17 @@ public sealed partial class MainWindow
         }
 
         var home = _xboxHomeWindow!;
+        AppSettings.IsBigScreenSessionActive = true;
         home.ActivateForeground();
 
         // 若已在进入过渡流程中（例如 TryEnterGamingHome 触发了系统 FSE 状态回调），复用当前过渡窗口不重复启动。
         if (_xboxEntering && !isFreshWindow)
             return;
 
-        // 确保主软件窗口恢复为标准侧边栏形态（右侧停靠主页 / 左侧停靠卡包），保持原生样式不变
+        // 确保主软件窗口恢复为标准侧边栏形态（右侧停靠主页 / 左侧停靠卡包），并同步应用对应的全屏软件主题
         if (_fullscreen) _fullscreen = false;
         if (_inGameLibrary) SetGameLibraryActive(false);
+        ApplyBackground();
         ApplySidebarLayout();
         SyncGameLibraryGamepad();
         SyncEdgeGesture();
@@ -497,6 +518,7 @@ public sealed partial class MainWindow
 
         CloseXboxHomeWindow();
         SuspendDesktopShellOverlaysForFse(false);
+        ApplyBackground();
         ApplySidebarLayout();
         SyncEdgeGesture();
 

@@ -31,13 +31,13 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
         foreach (var card in _cards) card.UseSystemFocusVisuals = false;
 
         RefreshStatusBadges();
-        ApplyCategoryTheme(SettingsService.Current.TileTheme);
+        ApplyCategoryTheme(SettingsService.Current.EffectiveTileTheme);
 
         CategoryScroll.SizeChanged += (_, _) => LayoutCategories();
         Loaded += (_, _) =>
         {
             RefreshStatusBadges();
-            ApplyCategoryTheme(SettingsService.Current.TileTheme);
+            ApplyCategoryTheme(SettingsService.Current.EffectiveTileTheme);
             LayoutCategories();
             UpdateCursor();
         };
@@ -57,22 +57,7 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
                 _ => "左侧停靠"
             };
 
-        AppearanceStatusText.Text = s.TileTheme switch
-        {
-            TileTheme.NeonCyber => "液态玻璃",
-            TileTheme.MechaWorkshop => "机甲装备",
-            TileTheme.WarmPaper => "暖白纸面",
-            TileTheme.NightVoyage => "深黑夜航",
-            TileTheme.SilverMist => "雾银柔光",
-            TileTheme.BlackGold => "黑金臻选",
-            TileTheme.PixelArcade => "像素街机",
-            TileTheme.Cyberpunk => "赛博朋克",
-            TileTheme.PopComic => "漫绘波普",
-            TileTheme.RetroCrt => "荧光终端",
-            TileTheme.CrimsonObsidian => "绯红暗刃",
-            TileTheme.AuroraEmerald => "极光秘境",
-            _ => "默认主题"
-        };
+        AppearanceStatusText.Text = LauncherAppearance.ThemeDisplayName(s.EffectiveTileTheme);
 
         ApplyStatusPill(SystemStatusPill, SystemStatusText, s.SystemEnabled, s.SystemEnabled ? "已开启" : "未启用");
 
@@ -135,16 +120,19 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
         }
     }
 
-    /// <summary>按当前主题同步顶栏材质、底线与卡片焦点（与全部设置子页 SettingsHeader 保持一致，全部 12 套主题统一布局）。</summary>
+    /// <summary>按当前主题同步顶栏材质、底线与卡片焦点（与全部设置子页 SettingsHeader 保持一致）。</summary>
     internal void ApplyCategoryTheme(TileTheme theme)
     {
         var showRule = theme is TileTheme.MechaWorkshop or TileTheme.BlackGold
             or TileTheme.Cyberpunk or TileTheme.RetroCrt or TileTheme.PopComic
-            or TileTheme.CrimsonObsidian or TileTheme.AuroraEmerald;
+            or TileTheme.CrimsonObsidian or TileTheme.AuroraEmerald
+            or TileTheme.BigScreenPlayStation or TileTheme.BigScreenXbox;
         MechaHeaderRule.Visibility = showRule ? Visibility.Visible : Visibility.Collapsed;
-        MechaHeaderRule.Opacity = theme is TileTheme.BlackGold or TileTheme.AuroraEmerald ? 0.55
+        MechaHeaderRule.Opacity = theme is TileTheme.BlackGold or TileTheme.AuroraEmerald
+            or TileTheme.BigScreenPlayStation or TileTheme.BigScreenXbox ? 0.55
             : theme == TileTheme.PopComic ? 0.85 : 0.75;
         HeaderBar.Background = theme is TileTheme.MechaWorkshop or TileTheme.PixelArcade or TileTheme.PopComic or TileTheme.RetroCrt
+            or TileTheme.BigScreenPlayStation or TileTheme.BigScreenXbox or TileTheme.BigScreenSwitch
             || LauncherAppearance.UsesSharedPanelMaterial(theme)
             ? LauncherPageTheme.Header
             : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
@@ -159,7 +147,7 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
         base.OnNavigatedTo(e);
         _ready = true;
         _openingCategory = false;
-        ApplyCategoryTheme(SettingsService.Current.TileTheme);
+        ApplyCategoryTheme(SettingsService.Current.EffectiveTileTheme);
         UpdateCursor();
     }
 

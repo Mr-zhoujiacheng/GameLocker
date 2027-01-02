@@ -43,7 +43,7 @@ public sealed partial class GameLibraryPage
     private Brush DlgDanger => ActiveBigScreenDialogPalette?.Danger ?? LauncherPageTheme.Danger;
     private double DlgRadius(double baseRadius) =>
         ActiveBigScreenDialogPalette?.ScaleRadius(baseRadius)
-        ?? GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, baseRadius);
+        ?? GameThemeVisuals.PanelCornerRadius(SettingsService.Current.EffectiveTileTheme, baseRadius);
 
     /// <summary>
     /// 将软件当前主题完整应用到游戏卡包：顶栏与搜索条、正方形游戏卡片、主页与详情底部提示条、
@@ -306,7 +306,7 @@ public sealed partial class GameLibraryPage
     {
         if (AllTab is null || FavoritesTab is null) return;
         var lightNoHero = lightNoHeroOverride
-            ?? (LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme) && _spotlightGame is null);
+            ?? (LauncherAppearance.UsesLightPages(SettingsService.Current.EffectiveTileTheme) && _spotlightGame is null);
         var selected = _favoritesOnly ? FavoritesTab : AllTab;
         var other = _favoritesOnly ? AllTab : FavoritesTab;
 
@@ -490,7 +490,7 @@ public sealed partial class GameLibraryPage
         ContentDialog dialog, Action<string> onHintTapped, BigScreenDialogPalette? bigScreen = null)
     {
         var settings = SettingsService.Current;
-        var theme = settings.TileTheme;
+        var theme = settings.EffectiveTileTheme;
         var light = bigScreen?.IsLight ?? LauncherAppearance.UsesLightPages(theme);
 
         if (bigScreen is not null)
@@ -782,7 +782,7 @@ public sealed partial class GameLibraryPage
         try
         {
             var settings = SettingsService.Current;
-            var theme = settings.TileTheme;
+            var theme = settings.EffectiveTileTheme;
             var opaqueBg = bigScreen?.DialogBackground ?? LauncherPageTheme.CreateOpaquePopupBrush(settings);
 
             var bgElement = FindDialogBackgroundElement(sender);
@@ -861,7 +861,7 @@ public sealed partial class GameLibraryPage
                 {
                     _dialogGlow = SelectionGlow.Attach(dialogSpace, SelectionGlow.GlowProfile.Compact,
                         themeBrush: LauncherPageTheme.Accent, adjustTargetBorder: false);
-                    _dialogGlow?.SetPageStyle(SettingsService.Current.TileTheme);
+                    _dialogGlow?.SetPageStyle(SettingsService.Current.EffectiveTileTheme);
                 }
             }
 
@@ -965,7 +965,7 @@ public sealed partial class GameLibraryPage
         }
 
         if (bigScreen is null)
-            _dialogGlow?.SetPageStyle(SettingsService.Current.TileTheme);
+            _dialogGlow?.SetPageStyle(SettingsService.Current.EffectiveTileTheme);
         _dialogGlow?.Show(target);
         if (target is ButtonBase)
             AnimateFocusScale(target, focused: true);
@@ -1280,7 +1280,7 @@ public sealed partial class GameLibraryPage
     private static (Brush IconFg, Brush BadgeBg, Brush BadgeBorder, Brush CalloutBg, Brush CalloutBorder) ResolveDialogToneBrushes(
         DialogTone tone, BigScreenDialogPalette? bigScreen = null)
     {
-        var light = bigScreen?.IsLight ?? LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+        var light = bigScreen?.IsLight ?? LauncherAppearance.UsesLightPages(SettingsService.Current.EffectiveTileTheme);
         return tone switch
         {
             DialogTone.Warning => (
@@ -1321,7 +1321,7 @@ public sealed partial class GameLibraryPage
         string title, string? subtitle = null, string? glyph = null, DialogTone tone = DialogTone.Accent,
         BigScreenDialogPalette? bigScreen = null)
     {
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var headingFont = bigScreen?.HeadingFont ?? GameThemeVisuals.HeadingFont(theme);
         var (iconFg, badgeBg, badgeBorder, _, _) = ResolveDialogToneBrushes(tone, bigScreen);
         var badgeRadius = new CornerRadius(bigScreen?.BadgeCornerRadius ?? GameThemeVisuals.PanelCornerRadius(theme, 9));
@@ -1612,7 +1612,7 @@ public sealed partial class GameLibraryPage
         string? detailText = null,
         BigScreenDialogPalette? bigScreen = null)
     {
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var cardRadius = new CornerRadius(bigScreen?.ScaleRadius(10) ?? GameThemeVisuals.PanelCornerRadius(theme, 10));
         var pillRadius = new CornerRadius(bigScreen?.ScaleRadius(6) ?? GameThemeVisuals.PanelCornerRadius(theme, 6));
         var detailRadius = new CornerRadius(bigScreen?.ScaleRadius(7) ?? GameThemeVisuals.PanelCornerRadius(theme, 7));

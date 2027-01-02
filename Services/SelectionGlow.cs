@@ -257,7 +257,9 @@ internal sealed class SelectionGlow
         var crimson = theme == Models.TileTheme.CrimsonObsidian;
         var aurora = theme == Models.TileTheme.AuroraEmerald;
         var compact = theme is Models.TileTheme.BlackGold or Models.TileTheme.NightVoyage
-            or Models.TileTheme.NeonCyber or Models.TileTheme.WarmPaper or Models.TileTheme.SilverMist;
+            or Models.TileTheme.NeonCyber or Models.TileTheme.WarmPaper or Models.TileTheme.SilverMist
+            or Models.TileTheme.BigScreenPlayStation or Models.TileTheme.BigScreenXbox
+            or Models.TileTheme.BigScreenSwitch;
         if (_mechaStyle == mecha && _cyberStyle == cyber && _arcadeStyle == arcade
             && _comicStyle == comic && _crtStyle == crt
             && _crimsonStyle == crimson && _auroraStyle == aurora && _compactStyle == compact) return;

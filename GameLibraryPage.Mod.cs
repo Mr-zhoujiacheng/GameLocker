@@ -317,7 +317,7 @@ public sealed partial class GameLibraryPage
         section.IsBuilt = true;
         section.CachedNavRows = null;
         section.View.Content = body;
-        var currentTheme = SettingsService.Current.TileTheme;
+        var currentTheme = SettingsService.Current.EffectiveTileTheme;
         GameThemeVisuals.ApplyPanelDetailsTo(body, currentTheme);
         GameThemeVisuals.ApplyTypography(body, currentTheme);
         if (keepScroll > 0)
@@ -372,7 +372,7 @@ public sealed partial class GameLibraryPage
 
     private Border CreateModStatusBanner()
     {
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var statusText = new TextBlock
         {
             FontSize = 11.5,
@@ -429,7 +429,7 @@ public sealed partial class GameLibraryPage
 
     private static CornerRadius GetModBadgeRadius()
     {
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         return theme switch
         {
             TileTheme.Cyberpunk or TileTheme.PixelArcade or TileTheme.RetroCrt => new CornerRadius(0),
@@ -441,7 +441,7 @@ public sealed partial class GameLibraryPage
 
     private static Border CreateModTagBadge(string text, Color accent, double maxTextWidth = double.PositiveInfinity, string? toolTip = null)
     {
-        var light = LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+        var light = LauncherAppearance.UsesLightPages(SettingsService.Current.EffectiveTileTheme);
         var fg = LauncherPageTheme.ReadableColor(accent);
         var tb = new TextBlock
         {
@@ -654,7 +654,7 @@ public sealed partial class GameLibraryPage
 
     private static Border CreateModThumbnail(string? url, double width, double height)
     {
-        var radius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 7));
+        var radius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.EffectiveTileTheme, 7));
         var container = new Grid { Width = width, Height = height };
         container.Children.Add(new FontIcon
         {
@@ -705,7 +705,7 @@ public sealed partial class GameLibraryPage
 
     private static Border CreateModStatTile(string label, string value, Brush valueBrush)
     {
-        var radius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 7));
+        var radius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.EffectiveTileTheme, 7));
         return new Border
         {
             Padding = new Thickness(9, 7, 9, 7),
@@ -786,7 +786,7 @@ public sealed partial class GameLibraryPage
 
     private Control BuildModManageCard(StackPanel host, GameLibraryEntry game, GameModConfig config)
     {
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var actionRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8));
         var deployDir = GameLibraryModService.ResolveDeployDirectory(game, config);
         var conflicts = GameLibraryModService.DetectConflicts(game.Id, config);
@@ -1167,7 +1167,7 @@ public sealed partial class GameLibraryPage
         int totalCount,
         ModConflictInfo? conflict)
     {
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var smallBtnRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 7));
         var root = new StackPanel { Spacing = 9 };
 
@@ -1436,7 +1436,7 @@ public sealed partial class GameLibraryPage
         _modBrowseTranslationBindings.Clear();
         _modTranslateStateLabel = null;
 
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var controlRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8));
 
         // 1. 顶部精简导航条：返回 + 游戏标题 + 切换游戏 / 网页版图标按钮
@@ -2268,7 +2268,7 @@ public sealed partial class GameLibraryPage
     {
         var isDownloaded = installedRecords.Count > 0;
         var hasNewerVersion = isDownloaded && GameLibraryModService.HasNewerNexusVersion(installedRecords, mod.Version);
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var r = GameThemeVisuals.PanelCornerRadius(theme, 12);
         var cardRadius = new CornerRadius(r);
         var topRadius = new CornerRadius(r, r, 0, 0);
@@ -2757,7 +2757,7 @@ public sealed partial class GameLibraryPage
         CancelModTranslations();
         var mod = _selectedNexusMod!;
 
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var r = GameThemeVisuals.PanelCornerRadius(theme, 12);
         var controlRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8));
 
@@ -3579,7 +3579,7 @@ public sealed partial class GameLibraryPage
         left.Children.Add(metaRow);
         top.Children.Add(left);
 
-        var actionRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 8));
+        var actionRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.EffectiveTileTheme, 8));
         if (isAlreadyDownloaded)
         {
             // 非交互式翡翠绿状态胶囊：物理不可点击，且避免 Button.IsEnabled=false 在 WinUI3 下被系统灰化失色
@@ -3692,7 +3692,7 @@ public sealed partial class GameLibraryPage
 
     private Control BuildModSettingsPage(StackPanel host, GameLibraryEntry game, GameModConfig config)
     {
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var controlRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8));
 
         var headerRow = new Grid { ColumnSpacing = 8 };

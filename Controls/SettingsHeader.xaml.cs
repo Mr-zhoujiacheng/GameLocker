@@ -67,11 +67,14 @@ public sealed partial class SettingsHeader : UserControl
     {
         var showRule = theme is TileTheme.MechaWorkshop or TileTheme.BlackGold
             or TileTheme.Cyberpunk or TileTheme.RetroCrt or TileTheme.PopComic
-            or TileTheme.CrimsonObsidian or TileTheme.AuroraEmerald;
+            or TileTheme.CrimsonObsidian or TileTheme.AuroraEmerald
+            or TileTheme.BigScreenPlayStation or TileTheme.BigScreenXbox;
         MechaHeaderRule.Visibility = showRule ? Visibility.Visible : Visibility.Collapsed;
-        MechaHeaderRule.Opacity = theme is TileTheme.BlackGold or TileTheme.AuroraEmerald ? 0.55
+        MechaHeaderRule.Opacity = theme is TileTheme.BlackGold or TileTheme.AuroraEmerald
+            or TileTheme.BigScreenPlayStation or TileTheme.BigScreenXbox ? 0.55
             : theme == TileTheme.PopComic ? 0.85 : 0.75;
         if (theme is TileTheme.MechaWorkshop or TileTheme.PixelArcade or TileTheme.PopComic or TileTheme.RetroCrt
+            or TileTheme.BigScreenPlayStation or TileTheme.BigScreenXbox or TileTheme.BigScreenSwitch
             || LauncherAppearance.UsesSharedPanelMaterial(theme))
         {
             Background = LauncherPageTheme.Header;

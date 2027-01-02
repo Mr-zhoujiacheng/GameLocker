@@ -107,7 +107,7 @@ public sealed partial class GameLibraryPage
     {
         FocusRing.Attach(DetailPages);
         _detailGlow = SelectionGlow.Attach(GameView, SelectionGlow.GlowProfile.Full, themeBrush: LauncherPageTheme.Accent, adjustTargetBorder: false);
-        _detailGlow?.SetPageStyle(SettingsService.Current.TileTheme);
+        _detailGlow?.SetPageStyle(SettingsService.Current.EffectiveTileTheme);
         PreviousDetailCard.IsTabStop = false;
         NextDetailCard.IsTabStop = false;
         SyncDetailSections();
@@ -449,7 +449,7 @@ public sealed partial class GameLibraryPage
         // 必须在释放 section.View.Content 前将复用性能控件从原父 Panel 摘除，
         // 否则 WinUI 卸载子树后 control.Parent 变空但原生集合仍持有引用，二次 Add 会抛 COMException(0x800F1000)。
         DetachCachedPerformanceControl();
-        _detailGlow?.SetPageStyle(SettingsService.Current.TileTheme);
+        _detailGlow?.SetPageStyle(SettingsService.Current.EffectiveTileTheme);
         _detailGlow?.Hide();
 
         foreach (var section in _detailSectionPool.Values)
@@ -509,7 +509,7 @@ public sealed partial class GameLibraryPage
         section.IsBuilt = true;
         section.CachedNavRows = null;
         section.View.Content = body;
-        var currentTheme = SettingsService.Current.TileTheme;
+        var currentTheme = SettingsService.Current.EffectiveTileTheme;
         GameThemeVisuals.ApplyPanelDetailsTo(body, currentTheme);
         GameThemeVisuals.ApplyTypography(body, currentTheme);
         section.View.ChangeView(null, 0, null, disableAnimation: true);
@@ -560,7 +560,7 @@ public sealed partial class GameLibraryPage
     private static Grid CreateSubViewHeaderBar(string title, string glyph, Action onBack,
         out Button backButton, FrameworkElement? rightAction = null, string? subtitle = null)
     {
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var controlRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8));
         var iconRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 6));
 
@@ -687,7 +687,7 @@ public sealed partial class GameLibraryPage
         section.IsBuilt = true;
         section.CachedNavRows = null;
         section.View.Content = body;
-        var currentTheme = SettingsService.Current.TileTheme;
+        var currentTheme = SettingsService.Current.EffectiveTileTheme;
         GameThemeVisuals.ApplyPanelDetailsTo(body, currentTheme);
         GameThemeVisuals.ApplyTypography(body, currentTheme);
         section.View.ChangeView(null, 0, null, disableAnimation: true);
@@ -1206,7 +1206,7 @@ public sealed partial class GameLibraryPage
         }
 
         var settings = SettingsService.Current;
-        var theme = settings.TileTheme;
+        var theme = settings.EffectiveTileTheme;
         var palette = LauncherAppearance.HomeHints(settings);
         var lightTheme = LauncherAppearance.UsesLightPages(theme);
         var navInkColor = lightTheme ? palette.Ink : Windows.UI.Color.FromArgb(0xFF, 0xF5, 0xF7, 0xFC);
@@ -1223,7 +1223,9 @@ public sealed partial class GameLibraryPage
             Models.TileTheme.MechaWorkshop => 2.0,
             Models.TileTheme.NightVoyage => 3.0,
             Models.TileTheme.PopComic or Models.TileTheme.CrimsonObsidian => 4.0,
+            Models.TileTheme.BigScreenXbox => 8.0,
             Models.TileTheme.AuroraEmerald => 10.0,
+            Models.TileTheme.BigScreenPlayStation or Models.TileTheme.BigScreenSwitch => 12.0,
             _ => 11.0
         };
         var innerRadius = new CornerRadius(Math.Max(0, cardRadius - 2.5));
@@ -1426,7 +1428,7 @@ public sealed partial class GameLibraryPage
     private void ApplyDetailBottomBarTheme()
     {
         var settings = SettingsService.Current;
-        var theme = settings.TileTheme;
+        var theme = settings.EffectiveTileTheme;
         var light = LauncherAppearance.UsesLightPages(theme);
         var palette = LauncherAppearance.HomeHints(settings);
         var key = (theme, light, palette, _statusToastActive, _statusIsWarning);
@@ -1674,6 +1676,7 @@ public sealed partial class GameLibraryPage
     private static SolidColorBrush DetailBottomBarNormalBorder(Models.TileTheme theme) =>
         theme is Models.TileTheme.Cyberpunk or Models.TileTheme.BlackGold or Models.TileTheme.RetroCrt or Models.TileTheme.PopComic
             or Models.TileTheme.CrimsonObsidian or Models.TileTheme.AuroraEmerald
+            or Models.TileTheme.BigScreenPlayStation or Models.TileTheme.BigScreenXbox
             ? LauncherPageTheme.AccentBorder
             : LauncherPageTheme.Border;
 
@@ -1683,7 +1686,7 @@ public sealed partial class GameLibraryPage
         var showingDetails = _game is not null;
         var glyph = _statusIsWarning ? "\uE7BA" : (_statusIsSuccess ? "\uE73E" : "\uE946");
         var iconBrush = _statusIsWarning ? LauncherPageTheme.Warning : LauncherPageTheme.Accent;
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var normalBorder = DetailBottomBarNormalBorder(theme);
         var toastBorder = _statusIsWarning ? LauncherPageTheme.Warning : LauncherPageTheme.AccentBorder;
 
@@ -2188,7 +2191,7 @@ public sealed partial class GameLibraryPage
             }
         }
 
-        _detailGlow?.SetPageStyle(SettingsService.Current.TileTheme);
+        _detailGlow?.SetPageStyle(SettingsService.Current.EffectiveTileTheme);
         UpdateDetailActionHint(target);
 
         if (target is Slider slider)
@@ -2227,7 +2230,7 @@ public sealed partial class GameLibraryPage
     private void ApplyDetailGlowVisual(Control target)
     {
         if (IsDetailTransitionActive || !ReferenceEquals(_detailCursor, target) || _detailCursorOnNavBar) return;
-        _detailGlow?.SetPageStyle(SettingsService.Current.TileTheme);
+        _detailGlow?.SetPageStyle(SettingsService.Current.EffectiveTileTheme);
 
         if (target is Slider slider)
         {

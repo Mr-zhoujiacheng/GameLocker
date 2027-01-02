@@ -144,7 +144,7 @@ public sealed partial class MainPage
     private static DrawerCardVisual ResolveDrawerCardVisual()
     {
         var settings = SettingsService.Current;
-        var theme = settings.TileTheme;
+        var theme = settings.EffectiveTileTheme;
         var palette = LauncherAppearance.HomeHints(settings);
         var radius = GameThemeVisuals.PanelCornerRadius(theme, 12);
         var badgeRadius = Math.Max(0, Math.Min(6, radius - 4));

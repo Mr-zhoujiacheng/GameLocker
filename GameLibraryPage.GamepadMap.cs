@@ -228,7 +228,7 @@ public sealed partial class GameLibraryPage
         section.PrimaryFocusTarget = BuildGamepadMapSection(body, game);
         section.IsBuilt = true;
         section.CachedNavRows = null;
-        var currentTheme = SettingsService.Current.TileTheme;
+        var currentTheme = SettingsService.Current.EffectiveTileTheme;
         GameThemeVisuals.ApplyPanelDetailsTo(body, currentTheme);
         GameThemeVisuals.ApplyTypography(body, currentTheme);
         section.View.Content = body;
@@ -264,7 +264,7 @@ public sealed partial class GameLibraryPage
     {
         var latest = _games.Find(g => g.Id == game.Id) ?? game;
         var mappings = GetValidGameMappings(latest);
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var btnRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 10));
 
         // 1) 顶部主操作栏：编辑/配置键位映射 + 清空按钮（有规则时显示）
@@ -522,7 +522,7 @@ public sealed partial class GameLibraryPage
 
     private Border BuildGamepadMapModeCard(GameLibraryEntry game, GamepadMapping[] mappings)
     {
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var light = LauncherAppearance.UsesLightPages(theme);
         var chipRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8));
         var badgeRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 5));
@@ -743,7 +743,7 @@ public sealed partial class GameLibraryPage
 
     private static Border BuildInlineNoticeStrip(string glyph, string message, bool warning)
     {
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var radius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 7));
         var fg = warning ? LauncherPageTheme.Warning : LauncherPageTheme.MutedInk;
         var bg = warning
@@ -922,7 +922,7 @@ public sealed partial class GameLibraryPage
         GamepadMapping mapping,
         Action<Border, GamepadButtons> onDeleted)
     {
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var cardRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 10));
         var btnRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8));
 
@@ -1079,7 +1079,7 @@ public sealed partial class GameLibraryPage
     private Control BuildGamepadMapEditorView(StackPanel host, GameLibraryEntry game)
     {
         var latest = _games.Find(g => g.Id == game.Id) ?? game;
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var btnRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8));
         var chipRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 7));
 

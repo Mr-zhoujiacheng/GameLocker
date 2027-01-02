@@ -370,7 +370,7 @@ public sealed partial class GameLibraryPage
         section.IsBuilt = true;
         section.CachedNavRows = null;
         section.View.Content = body;
-        var currentTheme = SettingsService.Current.TileTheme;
+        var currentTheme = SettingsService.Current.EffectiveTileTheme;
         GameThemeVisuals.ApplyPanelDetailsTo(body, currentTheme);
         GameThemeVisuals.ApplyTypography(body, currentTheme);
         section.View.ChangeView(null, 0, null, disableAnimation: true);
@@ -380,7 +380,7 @@ public sealed partial class GameLibraryPage
     /// <summary>标签统一使用方形（极小主题化圆角，拒绝椭圆胶囊）。</summary>
     private static CornerRadius GetOptiSquareBadgeRadius()
     {
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         return theme switch
         {
             TileTheme.Cyberpunk or TileTheme.PixelArcade or TileTheme.RetroCrt => new CornerRadius(0),
@@ -391,7 +391,7 @@ public sealed partial class GameLibraryPage
     }
 
     private static CornerRadius GetOptiControlRadius(double defaultRadius = 8) =>
-        new(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, defaultRadius));
+        new(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.EffectiveTileTheme, defaultRadius));
 
     // ---- 主卡片：一键注入 / 还原 / 设置 + 已注入状态总览 / 未注入 Wiki + 面板实时同步 ----
 
@@ -416,7 +416,7 @@ public sealed partial class GameLibraryPage
         var isInjected = state.IsInjected;
         var canRestore = state.HasBackup;
         var isUnsupported = !isInjected && state.Inspection?.Status == "❌";
-        var lightTheme = LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+        var lightTheme = LauncherAppearance.UsesLightPages(SettingsService.Current.EffectiveTileTheme);
         var dangerInk = new SolidColorBrush(lightTheme
             ? Color.FromArgb(0xFF, 0xB9, 0x1C, 0x1C)
             : Color.FromArgb(0xFF, 0xFC, 0xA5, 0xA5));
@@ -698,7 +698,7 @@ public sealed partial class GameLibraryPage
 
     private Border BuildOptiLiveStatusCard(GameLibraryEntry game, GameOptiState state)
     {
-        var light = LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+        var light = LauncherAppearance.UsesLightPages(SettingsService.Current.EffectiveTileTheme);
         var badgeRadius = GetOptiSquareBadgeRadius();
         var running = state.IsGameRunning;
 
@@ -987,7 +987,7 @@ public sealed partial class GameLibraryPage
     private void UpdateOptiLiveStatusDashboard(GameOptiState state)
     {
         var menu = state.Menu;
-        var light = LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+        var light = LauncherAppearance.UsesLightPages(SettingsService.Current.EffectiveTileTheme);
         var brushes = GetOptiStatusBrushes(light);
 
         if (_optiLiveUpscalerValue is not null)
@@ -1123,7 +1123,7 @@ public sealed partial class GameLibraryPage
     private Border BuildOptiSummaryCard(GameOptiState state)
     {
         var insp = state.Inspection;
-        var light = LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+        var light = LauncherAppearance.UsesLightPages(SettingsService.Current.EffectiveTileTheme);
         var badgeRadius = GetOptiSquareBadgeRadius();
 
         string badgeGlyph;
@@ -1310,7 +1310,7 @@ public sealed partial class GameLibraryPage
         cardLayout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4, GridUnitType.Pixel) });
         cardLayout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        var outerRadius = GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 10);
+        var outerRadius = GameThemeVisuals.PanelCornerRadius(SettingsService.Current.EffectiveTileTheme, 10);
         var barRadius = Math.Max(0, outerRadius - 1);
         var accentBar = new Border
         {
@@ -3147,7 +3147,7 @@ public sealed partial class GameLibraryPage
     private static Button BuildOptiToggleRow(string title, string subtitle, bool initial, bool enabled, Action<bool> onChanged, out Action<bool> syncExternal)
     {
         var current = initial;
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var sharpTrack = theme is TileTheme.Cyberpunk or TileTheme.PixelArcade or TileTheme.RetroCrt
             or TileTheme.MechaWorkshop or TileTheme.CrimsonObsidian;
         var track = new Border

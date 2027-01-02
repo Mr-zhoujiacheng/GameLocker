@@ -182,7 +182,7 @@ public sealed partial class XboxBigScreenPage
         var modInPack = GameLibraryCardCatalog.IsCardInPack(SettingsService.Current.GameLibraryCardPack, GameLibraryCardIds.Mod);
         var cloudVisible = CloudSaveStatusButton?.Visibility == Visibility.Visible;
         var platformLabel = string.IsNullOrWhiteSpace(game.Platform)
-            ? (IsSwitchTheme ? "本地软件" : "本地游戏")
+            ? "本地游戏"
             : game.Platform;
         var platformSvg = TryGetPlatformIconSource(game.Platform);
 
@@ -669,6 +669,14 @@ public sealed partial class XboxBigScreenPage
 
     private Button RegisterCustomDetailCard(UIElement visual, Action activate, double cornerRadius, Brush idleBg, Brush idleBorder)
     {
+        var clipRadius = Math.Max(0, cornerRadius - 0.5);
+        var clippedHost = new Grid
+        {
+            CornerRadius = new CornerRadius(clipRadius),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Children = { visual }
+        };
         var btn = new Button
         {
             Style = (Style)Resources["PsCardButtonStyle"],
@@ -678,7 +686,7 @@ public sealed partial class XboxBigScreenPage
             Background = idleBg,
             BorderBrush = idleBorder,
             BorderThickness = new Thickness(1),
-            Content = visual
+            Content = clippedHost
         };
         var idx = _customDetailContentCards.Count;
         btn.Click += (_, _) =>
@@ -703,8 +711,9 @@ public sealed partial class XboxBigScreenPage
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        // [0] 左上：关于游戏与规格 Fluent 卡
+        // [0] 左上：游戏介绍与档案 Fluent 卡
         var aboutCard = BuildXboxAboutCard(game);
         Grid.SetRow(aboutCard, 0);
         Grid.SetColumn(aboutCard, 0);
@@ -716,23 +725,48 @@ public sealed partial class XboxBigScreenPage
         Grid.SetColumn(progressCard, 1);
         root.Children.Add(progressCard);
 
-        // [2] 左下：最新官方动态速览卡
+        // [2] 左中：最新官方动态速览卡（带缩略图与次条预告）
         var newsPreviewCard = BuildXboxNewsPreviewCard(game);
         Grid.SetRow(newsPreviewCard, 1);
         Grid.SetColumn(newsPreviewCard, 0);
         root.Children.Add(newsPreviewCard);
 
-        // [3] 右下：壁纸与媒体精选卡
+        // [3] 右中：壁纸与本地截图回忆墙卡
         var mediaPreviewCard = BuildXboxMediaPreviewCard(game);
         Grid.SetRow(mediaPreviewCard, 1);
         Grid.SetColumn(mediaPreviewCard, 1);
         root.Children.Add(mediaPreviewCard);
+
+        // [4] 底部全宽：游戏回忆与游玩足迹展示卡
+        var memoryCard = BuildXboxMemoryShowcaseCard(game);
+        Grid.SetRow(memoryCard, 2);
+        Grid.SetColumn(memoryCard, 0);
+        Grid.SetColumnSpan(memoryCard, 2);
+        root.Children.Add(memoryCard);
 
         return root;
     }
 
     private Button BuildXboxAboutCard(GameLibraryEntry game)
     {
+        var outer = new Grid();
+        outer.Children.Add(new Border
+        {
+            IsHitTestVisible = false,
+            Background = new RadialGradientBrush
+            {
+                Center = new Point(0.08, 0.08),
+                GradientOrigin = new Point(0.08, 0.08),
+                RadiusX = 0.65,
+                RadiusY = 0.75,
+                GradientStops =
+                {
+                    new GradientStop { Offset = 0.0, Color = Color.FromArgb(0x20, 0x2E, 0xD8, 0x52) },
+                    new GradientStop { Offset = 1.0, Color = Color.FromArgb(0x00, 0x15, 0x1A, 0x1F) }
+                }
+            }
+        });
+
         var panel = new StackPanel { Spacing = 11, Padding = new Thickness(20, 16, 20, 16) };
 
         var header = new Grid();
@@ -740,9 +774,9 @@ public sealed partial class XboxBigScreenPage
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         titleRow.Children.Add(new Border { Width = 3.5, Height = 15, CornerRadius = new CornerRadius(1.75), Background = XboxAccentBrush });
-        titleRow.Children.Add(new TextBlock { Text = "关于此游戏", FontSize = 15, FontWeight = FontWeights.Bold, Foreground = PureWhiteBrush });
+        titleRow.Children.Add(new TextBlock { Text = "游戏介绍", FontSize = 15, FontWeight = FontWeights.Bold, Foreground = PureWhiteBrush });
         header.Children.Add(titleRow);
-        var hint = new TextBlock { Text = "按 A 查看完整资料 ›", FontSize = 12, Foreground = XboxDetailGreenText, VerticalAlignment = VerticalAlignment.Center };
+        var hint = new TextBlock { Text = "完整资料 ›", FontSize = 12, Foreground = XboxDetailGreenText, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(hint, 1);
         header.Children.Add(hint);
         panel.Children.Add(header);
@@ -765,32 +799,56 @@ public sealed partial class XboxBigScreenPage
             LineHeight = 21,
             Foreground = XboxDetailSoftText,
             TextWrapping = TextWrapping.Wrap,
-            MaxLines = 4,
+            MaxLines = 3,
             TextTrimming = TextTrimming.CharacterEllipsis
         });
 
-        var devInfo = !string.IsNullOrWhiteSpace(game.Metadata?.Developer)
-            ? $"开发商：{game.Metadata.Developer}"
-            : $"来源：{(string.IsNullOrWhiteSpace(game.Platform) ? "本地电脑" : game.Platform)}";
-        var sizeStr = _customDetailInstallSizeBytes is > 0
-            ? $" · 占用 {GameLibraryPlatformDataService.FormatFileSize(_customDetailInstallSizeBytes.Value)}"
-            : "";
-        panel.Children.Add(new TextBlock
-        {
-            Text = devInfo + sizeStr,
-            FontSize = 12,
-            Foreground = XboxDetailMutedText,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxLines = 1
-        });
+        // 底部三联档案卡条，让介绍页信息饱满有层次
+        var metaStrip = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 2, 0, 0) };
+        metaStrip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        metaStrip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        metaStrip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var devVal = !string.IsNullOrWhiteSpace(game.Metadata?.Developer) ? game.Metadata.Developer : "本地收录";
+        var platVal = string.IsNullOrWhiteSpace(game.Platform) ? "本地游戏" : game.Platform;
+        var sizeVal = _customDetailInstallSizeBytes is > 0
+            ? GameLibraryPlatformDataService.FormatFileSize(_customDetailInstallSizeBytes.Value)
+            : (string.IsNullOrWhiteSpace(game.Metadata?.Year) ? "--" : game.Metadata.Year);
+        var sizeLbl = _customDetailInstallSizeBytes is > 0 ? "安装体积" : "发行年份";
 
-        return RegisterCustomDetailCard(panel, () => ShowGameAboutDialog(game, _customDetailCoverBmp), 8, XboxDetailCardBg, XboxDetailIdleBorder);
+        var m0 = CreateDetailMiniCell("\uE716", "开发商", devVal, isSwitch: false);
+        var m1 = CreateDetailMiniCell("\uE7FC", "所属平台", platVal, isSwitch: false);
+        var m2 = CreateDetailMiniCell("\uEDA2", sizeLbl, sizeVal, isSwitch: false);
+        Grid.SetColumn(m0, 0); Grid.SetColumn(m1, 1); Grid.SetColumn(m2, 2);
+        metaStrip.Children.Add(m0); metaStrip.Children.Add(m1); metaStrip.Children.Add(m2);
+        panel.Children.Add(metaStrip);
+
+        outer.Children.Add(panel);
+        return RegisterCustomDetailCard(outer, () => ShowGameAboutDialog(game, _customDetailCoverBmp), 8, XboxDetailCardBg, XboxDetailIdleBorder);
     }
 
     private Button BuildXboxProgressSummaryCard(GameLibraryEntry game)
     {
-        var panel = new StackPanel { Spacing = 11, Padding = new Thickness(20, 16, 20, 16) };
+        var outer = new Grid();
+        outer.Children.Add(new Border
+        {
+            IsHitTestVisible = false,
+            Background = new RadialGradientBrush
+            {
+                Center = new Point(0.92, 0.10),
+                GradientOrigin = new Point(0.92, 0.10),
+                RadiusX = 0.65,
+                RadiusY = 0.78,
+                GradientStops =
+                {
+                    new GradientStop { Offset = 0.0, Color = Color.FromArgb(0x28, 0x2E, 0xD8, 0x52) },
+                    new GradientStop { Offset = 1.0, Color = Color.FromArgb(0x00, 0x15, 0x1A, 0x1F) }
+                }
+            }
+        });
+
+        var panel = new StackPanel { Spacing = 10, Padding = new Thickness(20, 16, 20, 16) };
         var hasAch = _customDetailAchievements is { TotalCount: > 0 };
+        var mem = _customDetailMemory ?? GameLibraryPlatformDataService.BuildGameMemories(game);
 
         var header = new Grid();
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -799,13 +857,13 @@ public sealed partial class XboxBigScreenPage
         titleRow.Children.Add(new Border { Width = 3.5, Height = 15, CornerRadius = new CornerRadius(1.75), Background = XboxAccentBrush });
         titleRow.Children.Add(new TextBlock
         {
-            Text = hasAch ? "成就与进度" : "游玩回忆统计",
+            Text = hasAch ? "成就与进度" : "游玩回忆与里程碑",
             FontSize = 15,
             FontWeight = FontWeights.Bold,
             Foreground = PureWhiteBrush
         });
         header.Children.Add(titleRow);
-        var hint = new TextBlock { Text = "全部成就 ›", FontSize = 12, Foreground = XboxDetailGreenText, VerticalAlignment = VerticalAlignment.Center };
+        var hint = new TextBlock { Text = hasAch ? "全部成就 ›" : "查看回忆 ›", FontSize = 12, Foreground = XboxDetailGreenText, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(hint, 1);
         header.Children.Add(hint);
         panel.Children.Add(header);
@@ -814,8 +872,8 @@ public sealed partial class XboxBigScreenPage
         if (hasAch && _customDetailAchievements is { } ach)
         {
             var statsLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Bottom };
-            statsLine.Children.Add(new TextBlock { Text = $"{ach.UnlockedCount}/{ach.TotalCount}", FontSize = 26, FontWeight = FontWeights.Bold, Foreground = PureWhiteBrush });
-            statsLine.Children.Add(new TextBlock { Text = $"已解锁 · {Math.Round(ach.ProgressPercent):0}%", FontSize = 13, Foreground = XboxDetailGreenText, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 3) });
+            statsLine.Children.Add(new TextBlock { Text = $"{ach.UnlockedCount}/{ach.TotalCount}", FontSize = 25, FontWeight = FontWeights.Bold, Foreground = PureWhiteBrush });
+            statsLine.Children.Add(new TextBlock { Text = $"已解锁 · {Math.Round(ach.ProgressPercent):0}%", FontSize = 12.5, Foreground = XboxDetailGreenText, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 3) });
             panel.Children.Add(statsLine);
             panel.Children.Add(BuildXboxGreenProgressBar(ach.ProgressPercent));
 
@@ -826,7 +884,7 @@ public sealed partial class XboxBigScreenPage
                 var row = new Grid { ColumnSpacing = 10 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.Children.Add(CreateAchievementIconTile(item, size: 30, cornerRadius: 6, isSwitch: false));
+                row.Children.Add(CreateAchievementIconTile(item, size: 32, cornerRadius: 6, isSwitch: false));
                 var textStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
                 textStack.Children.Add(new TextBlock
                 {
@@ -859,16 +917,34 @@ public sealed partial class XboxBigScreenPage
         }
         else
         {
-            var mem = _customDetailMemory ?? GameLibraryPlatformDataService.BuildGameMemories(game);
-            var statsLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Bottom };
-            statsLine.Children.Add(new TextBlock { Text = mem.MilestoneTitle, FontSize = 22, FontWeight = FontWeights.Bold, Foreground = PureWhiteBrush });
-            statsLine.Children.Add(new TextBlock { Text = $"累计 {mem.PlayCount} 次启动 · {mem.ActiveDays} 天活跃", FontSize = 12.5, Foreground = XboxDetailGreenText, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 3) });
-            panel.Children.Add(statsLine);
+            var badgeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+            badgeRow.Children.Add(CreateXboxMetaPill(mem.MilestoneTitle, accent: true));
+            badgeRow.Children.Add(new TextBlock
+            {
+                Text = $"累计 {mem.PlayCount} 次启动 · {mem.ActiveDays} 天活跃",
+                FontSize = 12,
+                Foreground = XboxDetailMutedText,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            panel.Children.Add(badgeRow);
             panel.Children.Add(BuildMini7DayActivityStrip(mem.Recent7Days));
+
+            var timelineText = mem.FirstPlayedAt is { } first
+                ? $"初遇于 {FormatShortCalendarDate(first)} · 相伴 {Math.Max(1, mem.CompanionDays)} 天"
+                : "开始第一场冒险，点亮你的游戏回忆足迹";
+            panel.Children.Add(new TextBlock
+            {
+                Text = timelineText,
+                FontSize = 11.5,
+                Foreground = XboxDetailSoftText,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxLines = 1
+            });
             activate = () => ShowGameMemoryDialog(game, _customDetailCoverBmp, mem);
         }
 
-        return RegisterCustomDetailCard(panel, activate, 8, XboxDetailCardBg, XboxDetailGreenBorder);
+        outer.Children.Add(panel);
+        return RegisterCustomDetailCard(outer, activate, 8, XboxDetailCardBg, XboxDetailGreenBorder);
     }
 
     private Button BuildXboxNewsPreviewCard(GameLibraryEntry game)
@@ -889,24 +965,57 @@ public sealed partial class XboxBigScreenPage
         Action activate;
         if (!_customDetailNewsLoaded)
         {
-            panel.Children.Add(new TextBlock { Text = "正在同步官方公告与中文游戏资讯…", FontSize = 13, Foreground = XboxDetailMutedText });
+            var loadingRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 8, 0, 8) };
+            loadingRow.Children.Add(new Border
+            {
+                Width = 38, Height = 38, CornerRadius = new CornerRadius(8),
+                Background = XboxDetailGreenSoftBg, BorderBrush = XboxDetailGreenBorder, BorderThickness = new Thickness(1),
+                Child = new FontIcon { Glyph = "\uE895", FontSize = 16, Foreground = XboxDetailGreenText, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+            });
+            var txt = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            txt.Children.Add(new TextBlock { Text = "正在同步官方公告与资讯", FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = PureWhiteBrush });
+            txt.Children.Add(new TextBlock { Text = "获取最新更新日志、活动与社区精选内容…", FontSize = 11.5, Foreground = XboxDetailMutedText });
+            loadingRow.Children.Add(txt);
+            panel.Children.Add(loadingRow);
             activate = () => SelectCustomDetailTab(2, playSound: true);
         }
         else if (_customDetailNews is { Count: > 0 } newsList)
         {
             var top = newsList[0];
             var dateStr = GameLibraryNewsService.FormatRelativeDate(top.PublishedAt);
-            panel.Children.Add(new TextBlock
+            var token = _customDetailCts?.Token ?? CancellationToken.None;
+            Task<BitmapImage?>? loading = top.ImageUri is { } u ? LoadNewsImageAsync(u, token) : null;
+
+            var itemGrid = new Grid { ColumnSpacing = 12 };
+            itemGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            itemGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var thumbBox = new Grid
+            {
+                Width = 96, Height = 72,
+                CornerRadius = new CornerRadius(6),
+                Background = XboxDetailSubCardBg,
+                VerticalAlignment = VerticalAlignment.Top
+            };
+            if (_customDetailHeroBmp is not null)
+                thumbBox.Children.Add(new Image { Source = _customDetailHeroBmp, Stretch = Stretch.UniformToFill, Opacity = 0.35 });
+            var thumbImg = new Image { Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            thumbBox.Children.Add(thumbImg);
+            if (loading is not null) _ = ShowNewsImageAsync(thumbImg, loading);
+            itemGrid.Children.Add(thumbBox);
+
+            var textCol = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            textCol.Children.Add(new TextBlock
             {
                 Text = $"{top.Source}  ·  {dateStr}",
-                FontSize = 11.5,
+                FontSize = 11,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = XboxDetailGreenText
             });
-            panel.Children.Add(new TextBlock
+            textCol.Children.Add(new TextBlock
             {
                 Text = top.Title,
-                FontSize = 14.5,
+                FontSize = 13.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = PureWhiteBrush,
                 TextWrapping = TextWrapping.Wrap,
@@ -915,22 +1024,62 @@ public sealed partial class XboxBigScreenPage
             });
             if (!string.IsNullOrWhiteSpace(top.Summary))
             {
-                panel.Children.Add(new TextBlock
+                textCol.Children.Add(new TextBlock
                 {
                     Text = top.Summary,
-                    FontSize = 12.5,
+                    FontSize = 11.5,
                     Foreground = XboxDetailMutedText,
                     TextWrapping = TextWrapping.Wrap,
-                    MaxLines = 2,
+                    MaxLines = 1,
                     TextTrimming = TextTrimming.CharacterEllipsis
                 });
             }
-            var token = _customDetailCts?.Token ?? CancellationToken.None;
-            activate = () => _ = OpenNewsItemAsync(top, top.ImageUri is { } u ? LoadNewsImageAsync(u, token) : null, token);
+            Grid.SetColumn(textCol, 1);
+            itemGrid.Children.Add(textCol);
+            panel.Children.Add(itemGrid);
+
+            if (newsList.Count > 1)
+            {
+                var second = newsList[1];
+                panel.Children.Add(new Border { Height = 1, Background = XboxDetailIdleBorder, Margin = new Thickness(0, 2, 0, 0) });
+                var subRow = new Grid { ColumnSpacing = 8 };
+                subRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                subRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                subRow.Children.Add(new TextBlock
+                {
+                    Text = second.Title,
+                    FontSize = 12,
+                    Foreground = XboxDetailSoftText,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    MaxLines = 1
+                });
+                var subDate = new TextBlock
+                {
+                    Text = GameLibraryNewsService.FormatRelativeDate(second.PublishedAt),
+                    FontSize = 11,
+                    Foreground = XboxDetailMutedText
+                };
+                Grid.SetColumn(subDate, 1);
+                subRow.Children.Add(subDate);
+                panel.Children.Add(subRow);
+            }
+
+            activate = () => _ = OpenNewsItemAsync(top, loading, token);
         }
         else
         {
-            panel.Children.Add(new TextBlock { Text = "暂未检索到近期公告，点击切换至「官方动态」标签刷新。", FontSize = 13, Foreground = XboxDetailMutedText, TextWrapping = TextWrapping.Wrap });
+            var emptyRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 6, 0, 6) };
+            emptyRow.Children.Add(new Border
+            {
+                Width = 42, Height = 42, CornerRadius = new CornerRadius(8),
+                Background = XboxDetailSubCardBg, BorderBrush = XboxDetailIdleBorder, BorderThickness = new Thickness(1),
+                Child = new FontIcon { Glyph = "\uE8A1", FontSize = 18, Foreground = XboxDetailMutedText, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+            });
+            var txt = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+            txt.Children.Add(new TextBlock { Text = "暂未检索到近期官方公告", FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = PureWhiteBrush });
+            txt.Children.Add(new TextBlock { Text = "按 A 切换至「官方动态」标签并尝试刷新资讯", FontSize = 11.5, Foreground = XboxDetailGreenText });
+            emptyRow.Children.Add(txt);
+            panel.Children.Add(emptyRow);
             activate = () => SelectCustomDetailTab(2, playSound: true);
         }
 
@@ -939,7 +1088,7 @@ public sealed partial class XboxBigScreenPage
 
     private Button BuildXboxMediaPreviewCard(GameLibraryEntry game)
     {
-        var root = new Grid { Height = 166, CornerRadius = new CornerRadius(7) };
+        var root = new Grid { Height = 176, CornerRadius = new CornerRadius(7) };
         var art = _customDetailHeroBmp ?? _customDetailCoverBmp;
         if (art is not null)
         {
@@ -958,49 +1107,218 @@ public sealed partial class XboxBigScreenPage
                 EndPoint = new Point(0, 1),
                 GradientStops =
                 {
-                    new GradientStop { Offset = 0.0, Color = Color.FromArgb(0x22, 0x0A, 0x0E, 0x12) },
-                    new GradientStop { Offset = 0.55, Color = Color.FromArgb(0x64, 0x0A, 0x0E, 0x12) },
-                    new GradientStop { Offset = 1.0, Color = Color.FromArgb(0xE8, 0x0A, 0x0E, 0x12) }
+                    new GradientStop { Offset = 0.0, Color = Color.FromArgb(0x28, 0x0A, 0x0E, 0x12) },
+                    new GradientStop { Offset = 0.50, Color = Color.FromArgb(0x64, 0x0A, 0x0E, 0x12) },
+                    new GradientStop { Offset = 1.0, Color = Color.FromArgb(0xEC, 0x0A, 0x0E, 0x12) }
                 }
             }
         });
 
         var shotCount = _customDetailScreenshots?.Count ?? 0;
-        var caption = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(16, 12, 16, 14), Spacing = 3 };
-        caption.Children.Add(new TextBlock { Text = "官方壁纸与本地截图", FontSize = 14.5, FontWeight = FontWeights.Bold, Foreground = PureWhiteBrush });
+        // 右上角媒体统计徽标
+        var badgeHost = new Border
+        {
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 12, 12, 0),
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(9, 3, 9, 3),
+            Background = new SolidColorBrush(Color.FromArgb(0xC0, 0x0C, 0x11, 0x16)),
+            BorderBrush = XboxDetailGreenBorder,
+            BorderThickness = new Thickness(0.9),
+            Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uEB9F", FontSize = 11, Foreground = XboxDetailGreenText, VerticalAlignment = VerticalAlignment.Center },
+                    new TextBlock
+                    {
+                        Text = shotCount > 0 ? $"{shotCount} 张截图" : "高清壁纸",
+                        FontSize = 11,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = PureWhiteBrush,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                }
+            }
+        };
+        root.Children.Add(badgeHost);
+
+        var bottomGrid = new Grid { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(16, 12, 14, 14), ColumnSpacing = 10 };
+        bottomGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        bottomGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var caption = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Bottom };
+        caption.Children.Add(new TextBlock { Text = "壁纸与精彩截图", FontSize = 14.5, FontWeight = FontWeights.Bold, Foreground = PureWhiteBrush });
         caption.Children.Add(new TextBlock
         {
-            Text = shotCount > 0 ? $"已收录 {shotCount} 份本地截图/录屏 · 按 A 预览高清壁纸" : "按 A 查看官方高清壁纸预览",
-            FontSize = 12,
-            Foreground = XboxDetailSoftText
+            Text = shotCount > 0 ? $"已收录 {shotCount} 份精彩瞬间 · 按 A 浏览画廊" : "按 A 查看官方高清壁纸预览",
+            FontSize = 11.5,
+            Foreground = XboxDetailSoftText,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1
         });
-        root.Children.Add(caption);
+        bottomGrid.Children.Add(caption);
 
-        return RegisterCustomDetailCard(root, () => PreviewImagePath(game.HeroPath ?? game.CoverPath, game.DisplayName), 8, XboxDetailCardBg, XboxDetailIdleBorder);
+        if (_customDetailScreenshots is { Count: > 0 } shots)
+        {
+            var strip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Bottom };
+            foreach (var s in shots.Take(3))
+            {
+                var mini = new Grid
+                {
+                    Width = 44, Height = 30,
+                    CornerRadius = new CornerRadius(4),
+                    Background = XboxDetailSubCardBg
+                };
+                if (!s.IsVideo && !string.IsNullOrWhiteSpace(s.ThumbnailPath))
+                {
+                    var bmp = GameLibraryMediaCache.GetOrCreateBitmap(s.ThumbnailPath, decodePixelWidth: 160);
+                    if (bmp is not null)
+                        mini.Children.Add(new Image { Source = bmp, Stretch = Stretch.UniformToFill });
+                }
+                else
+                {
+                    mini.Children.Add(new FontIcon { Glyph = s.IsVideo ? "\uE714" : "\uEB9F", FontSize = 12, Foreground = XboxDetailSoftText, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+                }
+                mini.Children.Add(new Border { CornerRadius = new CornerRadius(4), BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(0.8), IsHitTestVisible = false });
+                strip.Children.Add(mini);
+            }
+            Grid.SetColumn(strip, 1);
+            bottomGrid.Children.Add(strip);
+        }
+
+        root.Children.Add(bottomGrid);
+
+        return RegisterCustomDetailCard(root,
+            () => { if (shotCount > 0) SelectCustomDetailTab(3, playSound: true); else PreviewImagePath(game.HeroPath ?? game.CoverPath, game.DisplayName); },
+            8, XboxDetailCardBg, XboxDetailIdleBorder);
+    }
+
+    private Button BuildXboxMemoryShowcaseCard(GameLibraryEntry game)
+    {
+        var mem = _customDetailMemory ?? GameLibraryPlatformDataService.BuildGameMemories(game);
+        var outer = new Grid();
+        outer.Children.Add(new Border
+        {
+            IsHitTestVisible = false,
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(1, 0.4),
+                GradientStops =
+                {
+                    new GradientStop { Offset = 0.0, Color = Color.FromArgb(0x28, 0x2E, 0xD8, 0x52) },
+                    new GradientStop { Offset = 0.45, Color = Color.FromArgb(0x0E, 0x16, 0x38, 0x48) },
+                    new GradientStop { Offset = 1.0, Color = Color.FromArgb(0x00, 0x15, 0x1A, 0x1F) }
+                }
+            }
+        });
+
+        var content = new Grid { Padding = new Thickness(20, 15, 20, 15), ColumnSpacing = 18 };
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220) });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.35, GridUnitType.Star) });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.95, GridUnitType.Star) });
+
+        // 左列：里程碑勋章 + 首次/最近游玩回忆
+        var leftStack = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        titleRow.Children.Add(new Border
+        {
+            Width = 28, Height = 28, CornerRadius = new CornerRadius(7),
+            Background = XboxDetailGreenSoftBg, BorderBrush = XboxDetailGreenBorder, BorderThickness = new Thickness(1),
+            Child = new FontIcon { Glyph = "\uE734", FontSize = 13, Foreground = XboxDetailGreenText, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+        });
+        titleRow.Children.Add(new TextBlock { Text = "游戏回忆与足迹", FontSize = 14.5, FontWeight = FontWeights.Bold, Foreground = PureWhiteBrush, VerticalAlignment = VerticalAlignment.Center });
+        leftStack.Children.Add(titleRow);
+        leftStack.Children.Add(new TextBlock { Text = mem.MilestoneTitle, FontSize = 18, FontWeight = FontWeights.Bold, Foreground = XboxDetailGreenText });
+        var dateNote = mem.FirstPlayedAt is { } first
+            ? $"初遇 {FormatShortCalendarDate(first)} · 活跃 {mem.ActiveDays} 天"
+            : "开启游戏即可记录你的专属足迹";
+        leftStack.Children.Add(new TextBlock { Text = dateNote, FontSize = 11.5, Foreground = XboxDetailMutedText, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 });
+        content.Children.Add(leftStack);
+
+        // 中列：4 项核心回忆指标
+        var kpiHost = new Grid { VerticalAlignment = VerticalAlignment.Center };
+        kpiHost.Children.Add(BuildKpiSummaryStrip(mem, isSwitch: false));
+        Grid.SetColumn(kpiHost, 1);
+        content.Children.Add(kpiHost);
+
+        // 右列：近 7 天活跃柱状图
+        var chartStack = new StackPanel { Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
+        var chartHdr = new Grid();
+        chartHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        chartHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        chartHdr.Children.Add(new TextBlock { Text = "近 7 天游玩节律", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = XboxDetailMutedText });
+        var chartMore = new TextBlock { Text = "完整回忆 ›", FontSize = 11.5, Foreground = XboxDetailGreenText };
+        Grid.SetColumn(chartMore, 1);
+        chartHdr.Children.Add(chartMore);
+        chartStack.Children.Add(chartHdr);
+        chartStack.Children.Add(BuildMini7DayActivityStrip(mem.Recent7Days));
+        Grid.SetColumn(chartStack, 2);
+        content.Children.Add(chartStack);
+
+        outer.Children.Add(content);
+        return RegisterCustomDetailCard(outer, () => ShowGameMemoryDialog(game, _customDetailCoverBmp, mem), 8, XboxDetailCardBg, XboxDetailGreenBorder);
     }
 
     private UIElement BuildXboxAchievementsTab(GameLibraryEntry game)
     {
-        var stack = new StackPanel { Spacing = 12 };
+        _customDetailContentColumns = 2;
+        var stack = new StackPanel { Spacing = 14 };
+        var mem = _customDetailMemory ?? GameLibraryPlatformDataService.BuildGameMemories(game);
+        var hasAch = _customDetailAchievements is { TotalCount: > 0 };
 
-        if (_customDetailAchievements is { TotalCount: > 0 } ach)
+        // 顶部双联总览卡：[0] 游戏回忆足迹 + [1] 成就进度 / 游玩里程碑总览
+        var topGrid = new Grid { ColumnSpacing = 14 };
+        topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var memPanel = new StackPanel { Spacing = 10, Padding = new Thickness(18, 15, 18, 15) };
+        var memHdr = new Grid();
+        memHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        memHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        memHdr.Children.Add(new TextBlock { Text = $"游戏回忆 · {mem.MilestoneTitle}", FontSize = 15, FontWeight = FontWeights.Bold, Foreground = PureWhiteBrush });
+        var memHint = new TextBlock { Text = "完整回忆 ›", FontSize = 12, Foreground = XboxDetailGreenText, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(memHint, 1);
+        memHdr.Children.Add(memHint);
+        memPanel.Children.Add(memHdr);
+        memPanel.Children.Add(BuildKpiSummaryStrip(mem, isSwitch: false));
+        memPanel.Children.Add(BuildMini7DayActivityStrip(mem.Recent7Days));
+        var memBtn = RegisterCustomDetailCard(memPanel, () => ShowGameMemoryDialog(game, _customDetailCoverBmp, mem), 8, XboxDetailCardBg, XboxDetailGreenBorder);
+        Grid.SetColumn(memBtn, 0);
+        topGrid.Children.Add(memBtn);
+
+        if (hasAch && _customDetailAchievements is { } ach)
         {
-            _customDetailContentColumns = 2;
-            // 顶部成就进度总览卡
-            var banner = new StackPanel { Spacing = 10, Padding = new Thickness(20, 16, 20, 16) };
+            var banner = new StackPanel { Spacing = 10, Padding = new Thickness(18, 15, 18, 15) };
             var topRow = new Grid();
             topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var leftInfo = new StackPanel { Spacing = 4 };
-            leftInfo.Children.Add(new TextBlock { Text = $"{ach.PlatformName} 成就总览", FontSize = 16, FontWeight = FontWeights.Bold, Foreground = PureWhiteBrush });
-            leftInfo.Children.Add(new TextBlock { Text = $"已解锁 {ach.UnlockedCount} / {ach.TotalCount} 项成就（完成度 {Math.Round(ach.ProgressPercent):0}%）", FontSize = 13, Foreground = XboxDetailGreenText });
-            topRow.Children.Add(leftInfo);
-            var openAll = new TextBlock { Text = "打开完整成就面板 ›", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = XboxDetailGreenText, VerticalAlignment = VerticalAlignment.Center };
+            topRow.Children.Add(new TextBlock { Text = $"{ach.PlatformName} 成就总览", FontSize = 15, FontWeight = FontWeights.Bold, Foreground = PureWhiteBrush });
+            var openAll = new TextBlock { Text = "完整成就 ›", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = XboxDetailGreenText, VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(openAll, 1);
             topRow.Children.Add(openAll);
             banner.Children.Add(topRow);
+
+            var pctRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Bottom };
+            pctRow.Children.Add(new TextBlock { Text = $"{Math.Round(ach.ProgressPercent):0}%", FontSize = 28, FontWeight = FontWeights.Bold, Foreground = PureWhiteBrush });
+            pctRow.Children.Add(new TextBlock { Text = $"已解锁 {ach.UnlockedCount} / {ach.TotalCount} 项成就", FontSize = 13, Foreground = XboxDetailGreenText, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 4) });
+            banner.Children.Add(pctRow);
             banner.Children.Add(BuildXboxGreenProgressBar(ach.ProgressPercent));
-            stack.Children.Add(RegisterCustomDetailCard(banner, () => ShowTrophySummaryDialog(game, ach), 8, XboxDetailCardBg, XboxDetailGreenBorder));
+            var remain = Math.Max(0, ach.TotalCount - ach.UnlockedCount);
+            banner.Children.Add(new TextBlock
+            {
+                Text = remain == 0 ? "恭喜！已达成全成就完美通关！" : $"距离全成就还差 {remain} 项，继续探索吧！",
+                FontSize = 12,
+                Foreground = XboxDetailMutedText
+            });
+            var achBtn = RegisterCustomDetailCard(banner, () => ShowTrophySummaryDialog(game, ach), 8, XboxDetailCardBg, XboxDetailGreenBorder);
+            Grid.SetColumn(achBtn, 1);
+            topGrid.Children.Add(achBtn);
+            stack.Children.Add(topGrid);
 
             // 成就双列卡片网格
             var grid = new Grid { ColumnSpacing = 12, RowSpacing = 10 };
@@ -1052,14 +1370,27 @@ public sealed partial class XboxBigScreenPage
         }
         else
         {
-            _customDetailContentColumns = 1;
-            var mem = _customDetailMemory ?? GameLibraryPlatformDataService.BuildGameMemories(game);
-            var panel = new StackPanel { Spacing = 14, Padding = new Thickness(22, 18, 22, 18) };
-            panel.Children.Add(new TextBlock { Text = $"游玩历程与回忆 · {mem.MilestoneTitle}", FontSize = 17, FontWeight = FontWeights.Bold, Foreground = PureWhiteBrush });
-            panel.Children.Add(BuildKpiSummaryStrip(mem, isSwitch: false));
-            panel.Children.Add(BuildMini7DayActivityStrip(mem.Recent7Days));
-            panel.Children.Add(new TextBlock { Text = "按 A 打开完整游玩回忆与里程碑面板", FontSize = 12, Foreground = XboxDetailGreenText });
-            stack.Children.Add(RegisterCustomDetailCard(panel, () => ShowGameMemoryDialog(game, _customDetailCoverBmp, mem), 8, XboxDetailCardBg, XboxDetailGreenBorder));
+            var milestones = BuildLocalPlayMilestones(game, mem);
+            var unlockedMilestones = milestones.Count(m => m.Unlocked);
+            var pct = milestones.Count > 0 ? unlockedMilestones * 100.0 / milestones.Count : 0;
+
+            var summaryPanel = new StackPanel { Spacing = 10, Padding = new Thickness(18, 15, 18, 15) };
+            summaryPanel.Children.Add(new TextBlock { Text = "游玩里程碑勋章", FontSize = 15, FontWeight = FontWeights.Bold, Foreground = PureWhiteBrush });
+            var pctRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Bottom };
+            pctRow.Children.Add(new TextBlock { Text = $"{unlockedMilestones}/{milestones.Count}", FontSize = 28, FontWeight = FontWeights.Bold, Foreground = PureWhiteBrush });
+            pctRow.Children.Add(new TextBlock { Text = $"已点亮 · {Math.Round(pct):0}%", FontSize = 13, Foreground = XboxDetailGreenText, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 4) });
+            summaryPanel.Children.Add(pctRow);
+            summaryPanel.Children.Add(BuildXboxGreenProgressBar(pct));
+            var timeline = mem.FirstPlayedAt is { } first
+                ? $"初遇时间：{FormatShortCalendarDate(first)}  ·  近两周游玩 {GameLibraryPlatformDataService.FormatPlaytime(mem.RecentTwoWeeksSeconds)}"
+                : "游玩本地游戏也会自动记录时长、里程碑与精彩截图";
+            summaryPanel.Children.Add(new TextBlock { Text = timeline, FontSize = 12, Foreground = XboxDetailMutedText, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 });
+            var summaryBtn = RegisterCustomDetailCard(summaryPanel, () => ShowGameMemoryDialog(game, _customDetailCoverBmp, mem), 8, XboxDetailCardBg, XboxDetailGreenBorder);
+            Grid.SetColumn(summaryBtn, 1);
+            topGrid.Children.Add(summaryBtn);
+            stack.Children.Add(topGrid);
+
+            stack.Children.Add(BuildMilestoneCardsGrid(game, mem, milestones, isSwitch: false));
         }
 
         return stack;
@@ -1103,9 +1434,13 @@ public sealed partial class XboxBigScreenPage
                 grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             var news = items[i];
-            var card = new Grid { RowDefinitions = { new RowDefinition { Height = new GridLength(136) }, new RowDefinition { Height = GridLength.Auto } } };
+            var card = new Grid
+            {
+                CornerRadius = new CornerRadius(7),
+                RowDefinitions = { new RowDefinition { Height = new GridLength(136) }, new RowDefinition { Height = GridLength.Auto } }
+            };
 
-            var imgHost = new Grid { Background = XboxDetailSubCardBg };
+            var imgHost = new Grid { CornerRadius = new CornerRadius(7, 7, 0, 0), Background = XboxDetailSubCardBg };
             var img = new Image { Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             if (_customDetailHeroBmp is not null)
                 imgHost.Children.Add(new Image { Source = _customDetailHeroBmp, Stretch = Stretch.UniformToFill, Opacity = 0.28 });
@@ -1160,18 +1495,27 @@ public sealed partial class XboxBigScreenPage
 
     private UIElement BuildXboxMediaTab(GameLibraryEntry game) => BuildMediaGrid(game, isSwitch: false);
 
-    // ==================== SWITCH SOFTWARE INFO TABS ====================
+    // ==================== SWITCH GAME INFO TABS ====================
 
     private UIElement BuildSwitchOverviewTab(GameLibraryEntry game)
     {
-        _customDetailContentColumns = 1;
+        _customDetailContentColumns = 2;
         var light = IsSwitchLightSurfaceActive;
         var innerBg = light ? SwitchLightInnerCardBg : SwitchDarkInnerCardBg;
         var border = SwitchBorderBrush;
+        var playtime = GameLibraryPlatformDataService.GetPlaytime(game);
+        var mem = _customDetailMemory ?? GameLibraryPlatformDataService.BuildGameMemories(game);
+        var hasAch = _customDetailAchievements is { TotalCount: > 0 };
+        var shotCount = _customDetailScreenshots?.Count ?? 0;
+
         var stack = new StackPanel { Spacing = 14 };
 
-        // [0] 16:9 横幅视觉壁纸卡
-        var heroCard = new Grid { Height = 196, CornerRadius = new CornerRadius(13) };
+        // 第一排双列：[0] 16:9 宣传图卡 + [1] 成就与游玩回忆速览卡
+        var topRow = new Grid { ColumnSpacing = 12 };
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.18, GridUnitType.Star) });
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
+
+        var heroCard = new Grid { MinHeight = 196, CornerRadius = new CornerRadius(13) };
         var art = _customDetailHeroBmp ?? _customDetailCoverBmp;
         if (art is not null)
             heroCard.Children.Add(new Image { Source = art, Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
@@ -1183,49 +1527,147 @@ public sealed partial class XboxBigScreenPage
             IsHitTestVisible = false,
             Background = new LinearGradientBrush
             {
-                StartPoint = new Point(0, 0.35),
+                StartPoint = new Point(0, 0.25),
                 EndPoint = new Point(0, 1),
                 GradientStops =
                 {
-                    new GradientStop { Offset = 0.0, Color = Color.FromArgb(0x00, 0x0A, 0x0E, 0x16) },
-                    new GradientStop { Offset = 1.0, Color = Color.FromArgb(0xCC, 0x0A, 0x0E, 0x16) }
+                    new GradientStop { Offset = 0.0, Color = Color.FromArgb(0x18, 0x0A, 0x0E, 0x16) },
+                    new GradientStop { Offset = 1.0, Color = Color.FromArgb(0xD8, 0x0A, 0x0E, 0x16) }
                 }
             }
         });
-        var heroLabel = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(16, 0, 16, 12), Spacing = 2 };
-        heroLabel.Children.Add(new TextBlock { Text = game.DisplayName, FontSize = 16, FontWeight = FontWeights.Bold, Foreground = PureWhiteBrush, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis });
-        heroLabel.Children.Add(new TextBlock { Text = "官方宣传图 · 按 A 查看高清预览", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromArgb(0xD8, 0xEC, 0xF4, 0xFF)) });
+        if (!string.IsNullOrWhiteSpace(game.Metadata?.Genre))
+        {
+            heroCard.Children.Add(new Border
+            {
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(12, 12, 0, 0),
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(9, 3, 9, 3),
+                Background = new SolidColorBrush(Color.FromArgb(0xB8, 0x0E, 0x14, 0x20)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(0.8),
+                Child = new TextBlock { Text = game.Metadata.Genre, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = PureWhiteBrush }
+            });
+        }
+        var heroLabel = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(15, 0, 15, 12), Spacing = 2 };
+        heroLabel.Children.Add(new TextBlock { Text = game.DisplayName, FontSize = 15.5, FontWeight = FontWeights.Bold, Foreground = PureWhiteBrush, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis });
+        heroLabel.Children.Add(new TextBlock
+        {
+            Text = shotCount > 0 ? $"官方宣传图 · 相册已收录 {shotCount} 份瞬间" : "官方宣传图 · 按 A 查看高清预览",
+            FontSize = 11.5,
+            Foreground = new SolidColorBrush(Color.FromArgb(0xD8, 0xEC, 0xF4, 0xFF))
+        });
         heroCard.Children.Add(heroLabel);
-        stack.Children.Add(RegisterCustomDetailCard(heroCard, () => PreviewImagePath(game.HeroPath ?? game.CoverPath, game.DisplayName), 14, innerBg, border));
+        var heroBtn = RegisterCustomDetailCard(heroCard, () => PreviewImagePath(game.HeroPath ?? game.CoverPath, game.DisplayName), 14, innerBg, border);
+        Grid.SetColumn(heroBtn, 0);
+        topRow.Children.Add(heroBtn);
 
-        // Switch 简洁三联规格卡（纯信息展示）
-        var playtime = GameLibraryPlatformDataService.GetPlaytime(game);
+        // [1] 成就 / 游戏回忆速览卡
+        var summaryPanel = new StackPanel { Spacing = 9, Padding = new Thickness(16, 14, 16, 14) };
+        var sumHdr = new Grid();
+        sumHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        sumHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var sumTitleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
+        sumTitleRow.Children.Add(new Border { Width = 3.5, Height = 14, CornerRadius = new CornerRadius(1.75), Background = SwitchTitleAccentBrush });
+        sumTitleRow.Children.Add(new TextBlock { Text = hasAch ? "成就进度" : "游戏回忆", FontSize = 14.5, FontWeight = FontWeights.Bold, Foreground = SwitchPrimaryInkBrush });
+        sumHdr.Children.Add(sumTitleRow);
+        var sumMore = new TextBlock { Text = hasAch ? "全部 ›" : "记录 ›", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = SwitchTitleAccentBrush, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(sumMore, 1);
+        sumHdr.Children.Add(sumMore);
+        summaryPanel.Children.Add(sumHdr);
+
+        Action sumActivate;
+        if (hasAch && _customDetailAchievements is { } achSum)
+        {
+            var statRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Bottom };
+            statRow.Children.Add(new TextBlock { Text = $"{achSum.UnlockedCount}/{achSum.TotalCount}", FontSize = 22, FontWeight = FontWeights.Bold, Foreground = SwitchPrimaryInkBrush });
+            statRow.Children.Add(new TextBlock { Text = $"{Math.Round(achSum.ProgressPercent):0}% 已解锁", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = SwitchTitleAccentBrush, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 3) });
+            summaryPanel.Children.Add(statRow);
+            summaryPanel.Children.Add(BuildSwitchProgressBar(achSum.ProgressPercent, border));
+
+            var topItems = achSum.Items.OrderByDescending(i => i.Unlocked).ThenByDescending(i => i.UnlockedAt ?? DateTimeOffset.MinValue).Take(2);
+            foreach (var item in topItems)
+            {
+                var r = new Grid { ColumnSpacing = 9 };
+                r.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                r.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                r.Children.Add(CreateAchievementIconTile(item, size: 30, cornerRadius: 7, isSwitch: true));
+                var ts = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+                ts.Children.Add(new TextBlock { Text = item.Name, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = item.Unlocked ? SwitchPrimaryInkBrush : SwitchSecondaryInkBrush, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis });
+                ts.Children.Add(new TextBlock
+                {
+                    Text = item.Unlocked ? (item.UnlockedAt is { } at ? $"解锁于 {FormatShortCalendarDate(at)}" : "已解锁") : "待解锁",
+                    FontSize = 10.5,
+                    Foreground = SwitchSecondaryInkBrush,
+                    MaxLines = 1,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                Grid.SetColumn(ts, 1);
+                r.Children.Add(ts);
+                summaryPanel.Children.Add(r);
+            }
+            sumActivate = () => ShowTrophySummaryDialog(game, achSum);
+        }
+        else
+        {
+            var mileRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
+            mileRow.Children.Add(CreateSwitchTagPill(mem.MilestoneTitle, tinted: true));
+            mileRow.Children.Add(new TextBlock { Text = $"{mem.ActiveDays} 天活跃", FontSize = 11.5, Foreground = SwitchSecondaryInkBrush, VerticalAlignment = VerticalAlignment.Center });
+            summaryPanel.Children.Add(mileRow);
+            summaryPanel.Children.Add(BuildMini7DayActivityStrip(mem.Recent7Days));
+            summaryPanel.Children.Add(new TextBlock
+            {
+                Text = mem.FirstPlayedAt is { } f ? $"初遇 {FormatShortCalendarDate(f)} · 相伴 {Math.Max(1, mem.CompanionDays)} 天" : "开启游戏记录你的专属回忆",
+                FontSize = 11.5,
+                Foreground = SwitchSecondaryInkBrush,
+                MaxLines = 1,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            sumActivate = () => ShowGameMemoryDialog(game, _customDetailCoverBmp, mem);
+        }
+        var sumBtn = RegisterCustomDetailCard(summaryPanel, sumActivate, 14, innerBg, border);
+        Grid.SetColumn(sumBtn, 1);
+        topRow.Children.Add(sumBtn);
+        stack.Children.Add(topRow);
+
+        // 中部四联带图标规格条（纯展示）
         var specGrid = new Grid { ColumnSpacing = 10 };
-        specGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        specGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        specGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (var c = 0; c < 4; c++)
+            specGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         var ptText = playtime.TotalSeconds >= 60 ? GameLibraryPlatformDataService.FormatPlaytime(playtime.TotalSeconds) : "0 分钟";
         var lastText = game.LastLaunched is { } dt ? FormatRelativeTime(dt) : "尚未开启";
-        var thirdLabel = _customDetailAchievements is { TotalCount: > 0 } ? "成就完成度" : "软件容量";
-        var thirdVal = _customDetailAchievements is { TotalCount: > 0 } ach
-            ? $"{ach.UnlockedCount}/{ach.TotalCount} ({Math.Round(ach.ProgressPercent):0}%)"
-            : (_customDetailInstallSizeBytes is > 0 ? GameLibraryPlatformDataService.FormatFileSize(_customDetailInstallSizeBytes.Value) : "读取中");
+        var launchText = $"{mem.PlayCount} 次";
+        var fourthLabel = hasAch ? "成就完成度" : "安装容量";
+        var fourthGlyph = hasAch ? "\uE734" : "\uEDA2";
+        var fourthVal = hasAch && _customDetailAchievements is { } achSpec
+            ? $"{achSpec.UnlockedCount}/{achSpec.TotalCount} ({Math.Round(achSpec.ProgressPercent):0}%)"
+            : (_customDetailInstallSizeBytes is > 0 ? GameLibraryPlatformDataService.FormatFileSize(_customDetailInstallSizeBytes.Value) : "--");
 
-        var c0 = CreateSwitchSpecCell("游玩时间", ptText, innerBg, border);
-        var c1 = CreateSwitchSpecCell("上次游玩", lastText, innerBg, border);
-        var c2 = CreateSwitchSpecCell(thirdLabel, thirdVal, innerBg, border);
-        Grid.SetColumn(c0, 0); Grid.SetColumn(c1, 1); Grid.SetColumn(c2, 2);
-        specGrid.Children.Add(c0); specGrid.Children.Add(c1); specGrid.Children.Add(c2);
+        var c0 = CreateSwitchSpecCell("\uE823", "游玩时间", ptText, innerBg, border);
+        var c1 = CreateSwitchSpecCell("\uE81C", "上次游玩", lastText, innerBg, border);
+        var c2 = CreateSwitchSpecCell("\uE768", "启动次数", launchText, innerBg, border);
+        var c3 = CreateSwitchSpecCell(fourthGlyph, fourthLabel, fourthVal, innerBg, border);
+        Grid.SetColumn(c0, 0); Grid.SetColumn(c1, 1); Grid.SetColumn(c2, 2); Grid.SetColumn(c3, 3);
+        specGrid.Children.Add(c0); specGrid.Children.Add(c1); specGrid.Children.Add(c2); specGrid.Children.Add(c3);
         stack.Children.Add(specGrid);
 
-        // [1] Switch 软件介绍卡片
+        // 第二排双列：[2] 游戏介绍与详情卡 + [3] 游戏回忆与动态/相册速览卡
+        var bottomRow = new Grid { ColumnSpacing = 12 };
+        bottomRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.18, GridUnitType.Star) });
+        bottomRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
+
         var about = new StackPanel { Spacing = 10, Padding = new Thickness(18, 15, 18, 15) };
         var hdr = new Grid();
         hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        hdr.Children.Add(new TextBlock { Text = "软件介绍", FontSize = 15, FontWeight = FontWeights.Bold, Foreground = SwitchPrimaryInkBrush });
-        var more = new TextBlock { Text = "查看完整资料 ›", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = SwitchTitleAccentBrush, VerticalAlignment = VerticalAlignment.Center };
+        var aboutTitle = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
+        aboutTitle.Children.Add(new Border { Width = 3.5, Height = 14, CornerRadius = new CornerRadius(1.75), Background = SwitchRedAccentBrush });
+        aboutTitle.Children.Add(new TextBlock { Text = "游戏介绍", FontSize = 15, FontWeight = FontWeights.Bold, Foreground = SwitchPrimaryInkBrush });
+        hdr.Children.Add(aboutTitle);
+        var more = new TextBlock { Text = "完整资料 ›", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = SwitchTitleAccentBrush, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(more, 1);
         hdr.Children.Add(more);
         about.Children.Add(hdr);
@@ -1233,77 +1675,213 @@ public sealed partial class XboxBigScreenPage
         var tagRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         if (!string.IsNullOrWhiteSpace(game.Metadata?.Genre)) tagRow.Children.Add(CreateSwitchTagPill(game.Metadata.Genre, tinted: true));
         if (!string.IsNullOrWhiteSpace(game.Metadata?.Year)) tagRow.Children.Add(CreateSwitchTagPill(game.Metadata.Year, tinted: false));
-        if (!string.IsNullOrWhiteSpace(game.Metadata?.Developer)) tagRow.Children.Add(CreateSwitchTagPill(game.Metadata.Developer, tinted: false));
+        if (!string.IsNullOrWhiteSpace(game.Metadata?.ControllerSupport)) tagRow.Children.Add(CreateSwitchTagPill(game.Metadata.ControllerSupport, tinted: false));
         if (tagRow.Children.Count > 0) about.Children.Add(tagRow);
 
         about.Children.Add(new TextBlock
         {
             Text = !string.IsNullOrWhiteSpace(game.Description)
                 ? game.Description.Trim()
-                : "暂未收录软件简介，点击查看完整信息或在左侧「软件管理」中匹配官方资料。",
-            FontSize = 13.5,
-            LineHeight = 21,
+                : "暂未收录游戏简介，点击查看完整信息或在左侧「游戏管理」中匹配官方资料。",
+            FontSize = 13,
+            LineHeight = 20,
             Foreground = SwitchPrimaryInkBrush,
             TextWrapping = TextWrapping.Wrap,
-            MaxLines = 5,
+            MaxLines = 4,
             TextTrimming = TextTrimming.CharacterEllipsis
         });
-        stack.Children.Add(RegisterCustomDetailCard(about, () => ShowGameAboutDialog(game, _customDetailCoverBmp), 14, innerBg, border));
+
+        var swMetaStrip = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 2, 0, 0) };
+        swMetaStrip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        swMetaStrip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var swDev = CreateDetailMiniCell("\uE716", "开发商", !string.IsNullOrWhiteSpace(game.Metadata?.Developer) ? game.Metadata.Developer : "本地收录", isSwitch: true);
+        var swPlat = CreateDetailMiniCell("\uE7FC", "所属平台", string.IsNullOrWhiteSpace(game.Platform) ? "本地游戏" : game.Platform, isSwitch: true);
+        Grid.SetColumn(swDev, 0); Grid.SetColumn(swPlat, 1);
+        swMetaStrip.Children.Add(swDev); swMetaStrip.Children.Add(swPlat);
+        about.Children.Add(swMetaStrip);
+
+        var aboutBtn = RegisterCustomDetailCard(about, () => ShowGameAboutDialog(game, _customDetailCoverBmp), 14, innerBg, border);
+        Grid.SetColumn(aboutBtn, 0);
+        bottomRow.Children.Add(aboutBtn);
+
+        // [3] 游戏回忆与最新动态 / 精彩瞬间卡
+        var rightCard = new StackPanel { Spacing = 10, Padding = new Thickness(16, 15, 16, 15) };
+        var rHdr = new Grid();
+        rHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        rHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var rTitleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
+        rTitleRow.Children.Add(new Border { Width = 3.5, Height = 14, CornerRadius = new CornerRadius(1.75), Background = SwitchTitleAccentBrush });
+        rTitleRow.Children.Add(new TextBlock { Text = hasAch ? "游戏回忆与足迹" : "最新资讯与相册", FontSize = 14.5, FontWeight = FontWeights.Bold, Foreground = SwitchPrimaryInkBrush });
+        rHdr.Children.Add(rTitleRow);
+        var rMore = new TextBlock { Text = hasAch ? "详细记录 ›" : "查看更多 ›", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = SwitchTitleAccentBrush, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(rMore, 1);
+        rHdr.Children.Add(rMore);
+        rightCard.Children.Add(rHdr);
+
+        Action rightActivate;
+        if (hasAch)
+        {
+            var mileLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+            mileLine.Children.Add(CreateSwitchTagPill(mem.MilestoneTitle, tinted: true));
+            mileLine.Children.Add(new TextBlock
+            {
+                Text = mem.LongestSessionSeconds >= 60 ? $"最长单次 {GameLibraryPlatformDataService.FormatPlaytime(mem.LongestSessionSeconds)}" : $"活跃 {mem.ActiveDays} 天",
+                FontSize = 11.5,
+                Foreground = SwitchSecondaryInkBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            rightCard.Children.Add(mileLine);
+            rightCard.Children.Add(BuildMini7DayActivityStrip(mem.Recent7Days));
+            rightCard.Children.Add(new TextBlock
+            {
+                Text = mem.FirstPlayedAt is { } first ? $"初次游玩 {FormatShortCalendarDate(first)} · 相伴 {Math.Max(1, mem.CompanionDays)} 天" : "开启冒险，记录每一次精彩游玩",
+                FontSize = 11.5,
+                Foreground = SwitchSecondaryInkBrush,
+                MaxLines = 1,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            rightActivate = () => ShowGameMemoryDialog(game, _customDetailCoverBmp, mem);
+        }
+        else if (_customDetailNews is { Count: > 0 } swNews)
+        {
+            var top = swNews[0];
+            rightCard.Children.Add(new TextBlock
+            {
+                Text = $"{top.Source}  ·  {GameLibraryNewsService.FormatRelativeDate(top.PublishedAt)}",
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = SwitchTitleAccentBrush
+            });
+            rightCard.Children.Add(new TextBlock
+            {
+                Text = top.Title,
+                FontSize = 13.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = SwitchPrimaryInkBrush,
+                TextWrapping = TextWrapping.Wrap,
+                MaxLines = 2,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            if (!string.IsNullOrWhiteSpace(top.Summary))
+            {
+                rightCard.Children.Add(new TextBlock
+                {
+                    Text = top.Summary,
+                    FontSize = 11.5,
+                    Foreground = SwitchSecondaryInkBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxLines = 2,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+            }
+            rightActivate = () => SelectCustomDetailTab(2, playSound: true);
+        }
+        else
+        {
+            var milestones = BuildLocalPlayMilestones(game, mem);
+            var unlockedCnt = milestones.Count(m => m.Unlocked);
+            rightCard.Children.Add(new TextBlock
+            {
+                Text = $"已点亮 {unlockedCnt} / {milestones.Count} 枚游玩里程碑",
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = SwitchPrimaryInkBrush
+            });
+            rightCard.Children.Add(BuildSwitchProgressBar(milestones.Count > 0 ? unlockedCnt * 100.0 / milestones.Count : 0, border));
+            rightCard.Children.Add(new TextBlock
+            {
+                Text = shotCount > 0 ? $"相册已收录 {shotCount} 份截图与录屏，按 A 浏览记录与里程碑" : "按 A 查看完整游戏记录、里程碑勋章与相册",
+                FontSize = 11.5,
+                Foreground = SwitchSecondaryInkBrush,
+                TextWrapping = TextWrapping.Wrap,
+                MaxLines = 2
+            });
+            rightActivate = () => SelectCustomDetailTab(1, playSound: true);
+        }
+
+        var rightBtn = RegisterCustomDetailCard(rightCard, rightActivate, 14, innerBg, border);
+        Grid.SetColumn(rightBtn, 1);
+        bottomRow.Children.Add(rightBtn);
+        stack.Children.Add(bottomRow);
 
         return stack;
     }
 
     private UIElement BuildSwitchProgressTab(GameLibraryEntry game)
     {
-        _customDetailContentColumns = 1;
+        _customDetailContentColumns = 2;
         var light = IsSwitchLightSurfaceActive;
         var innerBg = light ? SwitchLightInnerCardBg : SwitchDarkInnerCardBg;
         var border = SwitchBorderBrush;
         var stack = new StackPanel { Spacing = 14 };
-
         var mem = _customDetailMemory ?? GameLibraryPlatformDataService.BuildGameMemories(game);
-        var actCard = new StackPanel { Spacing = 12, Padding = new Thickness(18, 16, 18, 16) };
+        var hasAch = _customDetailAchievements is { TotalCount: > 0 };
+
+        // 顶部双列：[0] 游玩记录与回忆 + [1] 成就进度 / 里程碑总览
+        var topRow = new Grid { ColumnSpacing = 12 };
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var actCard = new StackPanel { Spacing = 11, Padding = new Thickness(16, 15, 16, 15) };
         var top = new Grid();
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        top.Children.Add(new TextBlock { Text = $"游玩记录 · {mem.MilestoneTitle}", FontSize = 15.5, FontWeight = FontWeights.Bold, Foreground = SwitchPrimaryInkBrush });
+        top.Children.Add(new TextBlock { Text = $"游戏回忆 · {mem.MilestoneTitle}", FontSize = 15, FontWeight = FontWeights.Bold, Foreground = SwitchPrimaryInkBrush });
         var more = new TextBlock { Text = "回忆详情 ›", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = SwitchTitleAccentBrush, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(more, 1);
         top.Children.Add(more);
         actCard.Children.Add(top);
         actCard.Children.Add(BuildKpiSummaryStrip(mem, isSwitch: true));
         actCard.Children.Add(BuildMini7DayActivityStrip(mem.Recent7Days));
-        stack.Children.Add(RegisterCustomDetailCard(actCard, () => ShowGameMemoryDialog(game, _customDetailCoverBmp, mem), 14, innerBg, border));
+        var actBtn = RegisterCustomDetailCard(actCard, () => ShowGameMemoryDialog(game, _customDetailCoverBmp, mem), 14, innerBg, border);
+        Grid.SetColumn(actBtn, 0);
+        topRow.Children.Add(actBtn);
 
-        if (_customDetailAchievements is { TotalCount: > 0 } ach)
+        if (hasAch && _customDetailAchievements is { } ach)
         {
-            var achCard = new StackPanel { Spacing = 10, Padding = new Thickness(18, 16, 18, 16) };
+            var achSummary = new StackPanel { Spacing = 10, Padding = new Thickness(16, 15, 16, 15) };
             var ah = new Grid();
             ah.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             ah.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            ah.Children.Add(new TextBlock { Text = $"{ach.PlatformName} 成就 ({ach.UnlockedCount}/{ach.TotalCount})", FontSize = 15, FontWeight = FontWeights.Bold, Foreground = SwitchPrimaryInkBrush });
-            var am = new TextBlock { Text = $"{Math.Round(ach.ProgressPercent):0}% · 全部 ›", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = SwitchTitleAccentBrush, VerticalAlignment = VerticalAlignment.Center };
+            ah.Children.Add(new TextBlock { Text = $"{ach.PlatformName} 成就总览", FontSize = 15, FontWeight = FontWeights.Bold, Foreground = SwitchPrimaryInkBrush });
+            var am = new TextBlock { Text = "全部成就 ›", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = SwitchTitleAccentBrush, VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(am, 1);
             ah.Children.Add(am);
-            achCard.Children.Add(ah);
+            achSummary.Children.Add(ah);
 
-            // Switch 蓝色进度条
-            var bar = new Grid { Height = 6, CornerRadius = new CornerRadius(3), Background = border };
-            var fill = Math.Clamp(ach.ProgressPercent, 0.5, 100.0);
-            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(fill, GridUnitType.Star) });
-            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.01, 100.0 - fill), GridUnitType.Star) });
-            var fillRect = new Border { CornerRadius = new CornerRadius(3), Background = Switch2FocusGradientBrush };
-            Grid.SetColumn(fillRect, 0);
-            bar.Children.Add(fillRect);
-            achCard.Children.Add(bar);
-
-            foreach (var item in ach.Items.OrderByDescending(i => i.Unlocked).ThenByDescending(i => i.UnlockedAt ?? DateTimeOffset.MinValue).Take(6))
+            var pctRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Bottom };
+            pctRow.Children.Add(new TextBlock { Text = $"{Math.Round(ach.ProgressPercent):0}%", FontSize = 26, FontWeight = FontWeights.Bold, Foreground = SwitchPrimaryInkBrush });
+            pctRow.Children.Add(new TextBlock { Text = $"已解锁 {ach.UnlockedCount} / {ach.TotalCount}", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = SwitchTitleAccentBrush, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 3) });
+            achSummary.Children.Add(pctRow);
+            achSummary.Children.Add(BuildSwitchProgressBar(ach.ProgressPercent, border));
+            var remain = Math.Max(0, ach.TotalCount - ach.UnlockedCount);
+            achSummary.Children.Add(new TextBlock
             {
-                var row = new Grid { ColumnSpacing = 10 };
+                Text = remain == 0 ? "太棒了！全部成就均已达成！" : $"还有 {remain} 项成就等待解锁",
+                FontSize = 12,
+                Foreground = SwitchSecondaryInkBrush
+            });
+            var achSumBtn = RegisterCustomDetailCard(achSummary, () => ShowTrophySummaryDialog(game, ach), 14, innerBg, border);
+            Grid.SetColumn(achSumBtn, 1);
+            topRow.Children.Add(achSumBtn);
+            stack.Children.Add(topRow);
+
+            // Switch 双列真实图标成就网格
+            var achGrid = new Grid { ColumnSpacing = 12, RowSpacing = 10 };
+            achGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            achGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var displayItems = ach.Items.OrderByDescending(i => i.Unlocked).ThenByDescending(i => i.UnlockedAt ?? DateTimeOffset.MinValue).Take(12).ToList();
+            for (var i = 0; i < displayItems.Count; i++)
+            {
+                var rowIdx = i / 2;
+                if (achGrid.RowDefinitions.Count <= rowIdx)
+                    achGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                var item = displayItems[i];
+                var row = new Grid { Padding = new Thickness(14, 11, 14, 11), ColumnSpacing = 11 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.Children.Add(CreateAchievementIconTile(item, size: 34, cornerRadius: 8, isSwitch: true));
-                var textStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+                row.Children.Add(CreateAchievementIconTile(item, size: 38, cornerRadius: 9, isSwitch: true));
+                var textStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
                 textStack.Children.Add(new TextBlock
                 {
                     Text = item.Name,
@@ -1316,22 +1894,46 @@ public sealed partial class XboxBigScreenPage
                 var sub = item.Unlocked
                     ? (item.UnlockedAt is { } at ? $"已于 {FormatShortCalendarDate(at)} 解锁" : (string.IsNullOrWhiteSpace(item.Description) ? "已解锁" : item.Description))
                     : (item.Hidden && string.IsNullOrWhiteSpace(item.Description) ? "隐藏成就" : item.Description);
-                if (!string.IsNullOrWhiteSpace(sub))
+                textStack.Children.Add(new TextBlock
                 {
-                    textStack.Children.Add(new TextBlock
-                    {
-                        Text = sub,
-                        FontSize = 11,
-                        Foreground = SwitchSecondaryInkBrush,
-                        TextTrimming = TextTrimming.CharacterEllipsis,
-                        MaxLines = 1
-                    });
-                }
+                    Text = string.IsNullOrWhiteSpace(sub) ? (item.Unlocked ? "已解锁" : "未解锁") : sub,
+                    FontSize = 11,
+                    Foreground = SwitchSecondaryInkBrush,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    MaxLines = 1
+                });
                 Grid.SetColumn(textStack, 1);
                 row.Children.Add(textStack);
-                achCard.Children.Add(row);
+                var btn = RegisterCustomDetailCard(row, () => ShowTrophySummaryDialog(game, ach), 13, innerBg, border);
+                Grid.SetRow(btn, rowIdx);
+                Grid.SetColumn(btn, i % 2);
+                achGrid.Children.Add(btn);
             }
-            stack.Children.Add(RegisterCustomDetailCard(achCard, () => ShowTrophySummaryDialog(game, ach), 14, innerBg, border));
+            stack.Children.Add(achGrid);
+        }
+        else
+        {
+            var milestones = BuildLocalPlayMilestones(game, mem);
+            var unlockedMilestones = milestones.Count(m => m.Unlocked);
+            var pct = milestones.Count > 0 ? unlockedMilestones * 100.0 / milestones.Count : 0;
+
+            var mileSummary = new StackPanel { Spacing = 10, Padding = new Thickness(16, 15, 16, 15) };
+            mileSummary.Children.Add(new TextBlock { Text = "游玩里程碑勋章", FontSize = 15, FontWeight = FontWeights.Bold, Foreground = SwitchPrimaryInkBrush });
+            var pctRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Bottom };
+            pctRow.Children.Add(new TextBlock { Text = $"{unlockedMilestones}/{milestones.Count}", FontSize = 26, FontWeight = FontWeights.Bold, Foreground = SwitchPrimaryInkBrush });
+            pctRow.Children.Add(new TextBlock { Text = $"已点亮 · {Math.Round(pct):0}%", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = SwitchTitleAccentBrush, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 3) });
+            mileSummary.Children.Add(pctRow);
+            mileSummary.Children.Add(BuildSwitchProgressBar(pct, border));
+            var timeline = mem.FirstPlayedAt is { } first
+                ? $"初遇 {FormatShortCalendarDate(first)}  ·  近两周 {GameLibraryPlatformDataService.FormatPlaytime(mem.RecentTwoWeeksSeconds)}"
+                : "每次启动、收藏与截图都将点亮你的专属里程碑";
+            mileSummary.Children.Add(new TextBlock { Text = timeline, FontSize = 11.5, Foreground = SwitchSecondaryInkBrush, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis });
+            var mileSumBtn = RegisterCustomDetailCard(mileSummary, () => ShowGameMemoryDialog(game, _customDetailCoverBmp, mem), 14, innerBg, border);
+            Grid.SetColumn(mileSumBtn, 1);
+            topRow.Children.Add(mileSumBtn);
+            stack.Children.Add(topRow);
+
+            stack.Children.Add(BuildMilestoneCardsGrid(game, mem, milestones, isSwitch: true));
         }
 
         return stack;
@@ -1347,7 +1949,7 @@ public sealed partial class XboxBigScreenPage
         {
             _customDetailContentColumns = 1;
             var loading = new StackPanel { Spacing = 6, Padding = new Thickness(18, 18, 18, 18) };
-            loading.Children.Add(new TextBlock { Text = "正在接收最新软件资讯…", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = SwitchPrimaryInkBrush });
+            loading.Children.Add(new TextBlock { Text = "正在接收最新游戏资讯…", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = SwitchPrimaryInkBrush });
             loading.Children.Add(new TextBlock { Text = "完成后将自动显示官方更新与新闻。", FontSize = 12.5, Foreground = SwitchSecondaryInkBrush });
             return RegisterCustomDetailCard(loading, () => ShowToast("正在接收最新资讯，请稍候…"), 14, innerBg, border);
         }
@@ -1357,7 +1959,7 @@ public sealed partial class XboxBigScreenPage
             _customDetailContentColumns = 1;
             var empty = new StackPanel { Spacing = 6, Padding = new Thickness(18, 18, 18, 18) };
             empty.Children.Add(new TextBlock { Text = "暂未找到相关资讯", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = SwitchPrimaryInkBrush });
-            empty.Children.Add(new TextBlock { Text = "按 A 重新获取该软件的最新消息。", FontSize = 12.5, Foreground = SwitchTitleAccentBrush });
+            empty.Children.Add(new TextBlock { Text = "按 A 重新获取该游戏的最新消息。", FontSize = 12.5, Foreground = SwitchTitleAccentBrush });
             return RegisterCustomDetailCard(empty, () =>
             {
                 GameLibraryNewsService.Invalidate(game.Id);
@@ -1379,9 +1981,17 @@ public sealed partial class XboxBigScreenPage
                 grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             var news = items[i];
-            var card = new Grid { RowDefinitions = { new RowDefinition { Height = new GridLength(122) }, new RowDefinition { Height = GridLength.Auto } } };
+            var card = new Grid
+            {
+                CornerRadius = new CornerRadius(13),
+                RowDefinitions = { new RowDefinition { Height = new GridLength(122) }, new RowDefinition { Height = GridLength.Auto } }
+            };
 
-            var imgHost = new Grid { Background = light ? SwitchLightSubBadgeBg : SwitchDarkSubBadgeBg };
+            var imgHost = new Grid
+            {
+                CornerRadius = new CornerRadius(13, 13, 0, 0),
+                Background = light ? SwitchLightSubBadgeBg : SwitchDarkSubBadgeBg
+            };
             var img = new Image { Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             if (_customDetailHeroBmp is not null)
                 imgHost.Children.Add(new Image { Source = _customDetailHeroBmp, Stretch = Stretch.UniformToFill, Opacity = 0.25 });
@@ -1676,20 +2286,219 @@ public sealed partial class XboxBigScreenPage
         };
     }
 
-    private Border CreateSwitchSpecCell(string label, string value, Brush bg, Brush border)
+    private Border CreateSwitchSpecCell(string glyph, string label, string value, Brush bg, Brush border)
     {
-        var sp = new StackPanel { Spacing = 3 };
-        sp.Children.Add(new TextBlock { Text = label, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = SwitchSecondaryInkBrush });
-        sp.Children.Add(new TextBlock { Text = value, FontSize = 15.5, FontWeight = FontWeights.Bold, Foreground = SwitchPrimaryInkBrush, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis });
+        var light = IsSwitchLightSurfaceActive;
+        var row = new Grid { ColumnSpacing = 10 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.Children.Add(new Border
+        {
+            Width = 30,
+            Height = 30,
+            CornerRadius = new CornerRadius(15),
+            Background = light ? SwitchLightPillTintBg : SwitchDarkPillTintBg,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new FontIcon
+            {
+                Glyph = glyph,
+                FontSize = 13,
+                Foreground = SwitchTitleAccentBrush,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        });
+        var sp = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        sp.Children.Add(new TextBlock { Text = label, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = SwitchSecondaryInkBrush });
+        sp.Children.Add(new TextBlock { Text = value, FontSize = 14, FontWeight = FontWeights.Bold, Foreground = SwitchPrimaryInkBrush, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis });
+        Grid.SetColumn(sp, 1);
+        row.Children.Add(sp);
         return new Border
         {
-            CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(14, 11, 14, 11),
+            CornerRadius = new CornerRadius(13),
+            Padding = new Thickness(12, 10, 12, 10),
+            Background = bg,
+            BorderBrush = border,
+            BorderThickness = new Thickness(1),
+            Child = row
+        };
+    }
+
+    private Border CreateDetailMiniCell(string glyph, string label, string value, bool isSwitch)
+    {
+        var light = isSwitch && IsSwitchLightSurfaceActive;
+        var bg = isSwitch
+            ? (light ? SwitchLightCardBg : SwitchDarkCardBg)
+            : XboxDetailSubCardBg;
+        var border = isSwitch ? SwitchBorderBrush : XboxDetailIdleBorder;
+        var accent = isSwitch ? SwitchTitleAccentBrush : XboxDetailGreenText;
+        var lblFg = isSwitch ? SwitchSecondaryInkBrush : XboxDetailMutedText;
+        var valFg = isSwitch ? SwitchPrimaryInkBrush : PureWhiteBrush;
+
+        var sp = new StackPanel { Spacing = 3 };
+        var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
+        top.Children.Add(new FontIcon { Glyph = glyph, FontSize = 10, Foreground = accent, VerticalAlignment = VerticalAlignment.Center });
+        top.Children.Add(new TextBlock { Text = label, FontSize = 10.5, Foreground = lblFg, VerticalAlignment = VerticalAlignment.Center });
+        sp.Children.Add(top);
+        sp.Children.Add(new TextBlock
+        {
+            Text = value,
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = valFg,
+            MaxLines = 1,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        return new Border
+        {
+            CornerRadius = new CornerRadius(isSwitch ? 10 : 6),
+            Padding = new Thickness(10, 7, 10, 7),
             Background = bg,
             BorderBrush = border,
             BorderThickness = new Thickness(1),
             Child = sp
         };
+    }
+
+    private static Grid BuildSwitchProgressBar(double percent, Brush trackBrush)
+    {
+        var fill = Math.Clamp(percent, 0.5, 100.0);
+        var bar = new Grid { Height = 6, CornerRadius = new CornerRadius(3), Background = trackBrush };
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(fill, GridUnitType.Star) });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.01, 100.0 - fill), GridUnitType.Star) });
+        var fillRect = new Border { CornerRadius = new CornerRadius(3), Background = Switch2FocusGradientBrush };
+        Grid.SetColumn(fillRect, 0);
+        bar.Children.Add(fillRect);
+        return bar;
+    }
+
+    private sealed record LocalPlayMilestone(string Glyph, string Title, string Description, bool Unlocked, string StatusText);
+
+    private List<LocalPlayMilestone> BuildLocalPlayMilestones(GameLibraryEntry game, GameMemorySummary mem)
+    {
+        var hours = mem.TotalPlaytimeSeconds / 3600.0;
+        var shots = _customDetailScreenshots?.Count ?? 0;
+        return
+        [
+            new("\uE768", "初次启程", "首次进入游戏世界，开启专属旅程",
+                mem.PlayCount >= 1 || mem.TotalPlaytimeSeconds >= 60,
+                mem.PlayCount >= 1 ? $"已启动 {mem.PlayCount} 次" : "待开启"),
+            new("\uE823", "热身探索", "累计游玩时长达到 1 小时",
+                hours >= 1.0,
+                hours >= 1.0 ? $"已累计 {hours:0.0}h" : $"{Math.Min(59, mem.TotalPlaytimeSeconds / 60)}/60 分钟"),
+            new("\uE945", "沉浸冒险", "累计游玩时长达到 10 小时",
+                hours >= 10.0,
+                hours >= 10.0 ? "深度沉浸达成" : $"{hours:0.0}/10 小时"),
+            new("\uE734", "资深玩家", "单次游玩超过 2 小时或活跃达到 5 天",
+                mem.LongestSessionSeconds >= 7200 || mem.ActiveDays >= 5,
+                mem.ActiveDays >= 5 ? $"活跃 {mem.ActiveDays} 天" : (mem.LongestSessionSeconds >= 7200 ? "单次破 2h" : $"活跃 {mem.ActiveDays}/5 天")),
+            new("\uEB52", "心动收藏", "将本游戏加入你的「喜欢」清单",
+                game.Favorite,
+                game.Favorite ? "已收藏挚爱" : "未加入喜欢"),
+            new("\uEB9F", "精彩留念", "在游戏中留下截图或录屏回忆",
+                shots > 0,
+                shots > 0 ? $"已收录 {shots} 份" : "暂无截图")
+        ];
+    }
+
+    private Grid BuildMilestoneCardsGrid(GameLibraryEntry game, GameMemorySummary mem, List<LocalPlayMilestone> milestones, bool isSwitch)
+    {
+        var light = isSwitch && IsSwitchLightSurfaceActive;
+        var cardBg = isSwitch ? (light ? SwitchLightInnerCardBg : SwitchDarkInnerCardBg) : XboxDetailCardBg;
+        var idleBorder = isSwitch ? SwitchBorderBrush : XboxDetailIdleBorder;
+        var accentBorder = isSwitch ? SwitchTitleAccentBrush : XboxDetailGreenBorder;
+        var accentFg = isSwitch ? SwitchTitleAccentBrush : XboxDetailGreenText;
+        var titleFg = isSwitch ? SwitchPrimaryInkBrush : PureWhiteBrush;
+        var subFg = isSwitch ? SwitchSecondaryInkBrush : XboxDetailMutedText;
+        var radius = isSwitch ? 13.0 : 6.0;
+
+        var grid = new Grid { ColumnSpacing = 12, RowSpacing = 10 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        for (var i = 0; i < milestones.Count; i++)
+        {
+            var rowIdx = i / 2;
+            if (grid.RowDefinitions.Count <= rowIdx)
+                grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var m = milestones[i];
+            var itemGrid = new Grid { Padding = new Thickness(14, 12, 14, 12), ColumnSpacing = 12 };
+            itemGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            itemGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            itemGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var iconBox = new Border
+            {
+                Width = 40,
+                Height = 40,
+                CornerRadius = new CornerRadius(isSwitch ? 10 : 7),
+                Background = m.Unlocked
+                    ? (isSwitch ? (light ? SwitchLightPillTintBg : SwitchDarkPillTintBg) : XboxDetailGreenSoftBg)
+                    : (isSwitch ? (light ? SwitchLightSubBadgeBg : SwitchDarkSubBadgeBg) : XboxDetailSubCardBg),
+                BorderBrush = m.Unlocked ? accentBorder : idleBorder,
+                BorderThickness = new Thickness(m.Unlocked ? 1.2 : 0.9),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new FontIcon
+                {
+                    Glyph = m.Glyph,
+                    FontSize = 17,
+                    Foreground = m.Unlocked ? accentFg : subFg,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+            itemGrid.Children.Add(iconBox);
+
+            var meta = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            meta.Children.Add(new TextBlock
+            {
+                Text = m.Title,
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = m.Unlocked ? titleFg : subFg,
+                MaxLines = 1,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            meta.Children.Add(new TextBlock
+            {
+                Text = m.Description,
+                FontSize = 11,
+                Foreground = subFg,
+                MaxLines = 1,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            Grid.SetColumn(meta, 1);
+            itemGrid.Children.Add(meta);
+
+            var statusPill = new Border
+            {
+                CornerRadius = new CornerRadius(isSwitch ? 9 : 4),
+                Padding = new Thickness(8, 3, 8, 3),
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = m.Unlocked
+                    ? (isSwitch ? (light ? SwitchLightPillTintBg : SwitchDarkPillTintBg) : XboxDetailGreenSoftBg)
+                    : (isSwitch ? (light ? SwitchLightSubBadgeBg : SwitchDarkSubBadgeBg) : XboxDetailSubCardBg),
+                BorderBrush = m.Unlocked ? accentBorder : idleBorder,
+                BorderThickness = new Thickness(0.9),
+                Child = new TextBlock
+                {
+                    Text = m.StatusText,
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = m.Unlocked ? accentFg : subFg
+                }
+            };
+            Grid.SetColumn(statusPill, 2);
+            itemGrid.Children.Add(statusPill);
+
+            var btn = RegisterCustomDetailCard(itemGrid, () => ShowGameMemoryDialog(game, _customDetailCoverBmp, mem), radius, cardBg, m.Unlocked ? accentBorder : idleBorder);
+            Grid.SetRow(btn, rowIdx);
+            Grid.SetColumn(btn, i % 2);
+            grid.Children.Add(btn);
+        }
+
+        return grid;
     }
 
     private static Grid BuildXboxGreenProgressBar(double percent)
@@ -2093,7 +2902,7 @@ public sealed partial class XboxBigScreenPage
                 CustomDetailFocusArea.Actions when ReferenceEquals(focusedBtn, XboxDetailFavoriteBtn) || ReferenceEquals(focusedBtn, SwitchDetailFavoriteBtn)
                     => SelectedGame?.Favorite == true ? "取消喜欢" : "加入喜欢",
                 CustomDetailFocusArea.Actions when ReferenceEquals(focusedBtn, XboxDetailManageBtn) || ReferenceEquals(focusedBtn, SwitchDetailManageBtn)
-                    => IsSwitchTheme ? "软件管理" : "管理游戏",
+                    => IsSwitchTheme ? "游戏管理" : "管理游戏",
                 CustomDetailFocusArea.Actions when ReferenceEquals(focusedBtn, XboxDetailModBtn) || ReferenceEquals(focusedBtn, SwitchDetailModBtn)
                     => "MOD 专区",
                 CustomDetailFocusArea.Actions when ReferenceEquals(focusedBtn, XboxDetailCloudBtn) || ReferenceEquals(focusedBtn, SwitchDetailCloudBtn)

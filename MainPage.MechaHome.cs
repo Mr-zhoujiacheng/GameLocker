@@ -8,7 +8,7 @@ public sealed partial class MainPage
 {
     private void UpdateMechaHomeLayout()
     {
-        var mecha = SettingsService.Current.TileTheme == TileTheme.MechaWorkshop;
+        var mecha = SettingsService.Current.EffectiveTileTheme == TileTheme.MechaWorkshop;
         MechaControlDeck.Visibility = mecha ? Visibility.Visible : Visibility.Collapsed;
     }
 

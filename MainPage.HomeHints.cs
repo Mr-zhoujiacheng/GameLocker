@@ -23,12 +23,15 @@ public sealed partial class MainPage
     private void ApplyHomeHintTheme()
     {
         var settings = SettingsService.Current;
+        var theme = settings.EffectiveTileTheme;
         var palette = LauncherAppearance.HomeHints(settings);
-        var mecha = settings.TileTheme == Models.TileTheme.MechaWorkshop;
-        var flatKeycaps = mecha || LauncherAppearance.UsesSharedPanelMaterial(settings.TileTheme) ||
-            settings.TileTheme is Models.TileTheme.Cyberpunk or Models.TileTheme.BlackGold or Models.TileTheme.PixelArcade
+        var mecha = theme == Models.TileTheme.MechaWorkshop;
+        var flatKeycaps = mecha || LauncherAppearance.UsesSharedPanelMaterial(theme) ||
+            theme is Models.TileTheme.Cyberpunk or Models.TileTheme.BlackGold or Models.TileTheme.PixelArcade
                 or Models.TileTheme.PopComic or Models.TileTheme.RetroCrt
-                or Models.TileTheme.CrimsonObsidian or Models.TileTheme.AuroraEmerald;
+                or Models.TileTheme.CrimsonObsidian or Models.TileTheme.AuroraEmerald
+                or Models.TileTheme.BigScreenPlayStation or Models.TileTheme.BigScreenXbox
+                or Models.TileTheme.BigScreenSwitch;
         var background = new LinearGradientBrush
         {
             StartPoint = new Point(0, 0),
@@ -44,7 +47,7 @@ public sealed partial class MainPage
         EditModeIndicator.BorderBrush = edge;
         EditModeIcon.Foreground = new SolidColorBrush(palette.Accent);
         EditModeLabel.Foreground = ink;
-        EditModeLabel.FontFamily = GameThemeVisuals.HintFont(settings.TileTheme);
+        EditModeLabel.FontFamily = GameThemeVisuals.HintFont(theme);
         foreach (var plate in new[] { HomeHintPlate, HomeHintHelp, HomePageNavigation, MoveHintBar })
         {
             plate.Background = background;
@@ -53,14 +56,14 @@ public sealed partial class MainPage
             plate.BorderThickness = new Thickness(1);
         }
         foreach (var chip in HomeHintDynamicHost.Children.Concat(HomeHintHelpHost.Children).OfType<GamepadHintBar>())
-            chip.SetHomeStyle(ink, palette.Keycap, flatKeycaps, settings.TileTheme);
-        PreviousHomePageHint.SetHomeStyle(ink, palette.Keycap, flatKeycaps, settings.TileTheme);
-        NextHomePageHint.SetHomeStyle(ink, palette.Keycap, flatKeycaps, settings.TileTheme);
+            chip.SetHomeStyle(ink, palette.Keycap, flatKeycaps, theme);
+        PreviousHomePageHint.SetHomeStyle(ink, palette.Keycap, flatKeycaps, theme);
+        NextHomePageHint.SetHomeStyle(ink, palette.Keycap, flatKeycaps, theme);
         _homeHintAppliedWidth = double.NaN;
         HomePagePosition.Foreground = ink;
         PreviousHomePageArrow.Foreground = ink;
         NextHomePageArrow.Foreground = ink;
-        var buttonRadius = new CornerRadius(settings.TileTheme == Models.TileTheme.PixelArcade ? 0 : Math.Max(2, palette.Radius - 3));
+        var buttonRadius = new CornerRadius(theme == Models.TileTheme.PixelArcade ? 0 : Math.Max(2, palette.Radius - 3));
         foreach (var button in new[] { PreviousHomePageButton, NextHomePageButton })
         {
             button.Background = ink;

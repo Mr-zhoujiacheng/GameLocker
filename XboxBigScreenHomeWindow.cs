@@ -217,6 +217,21 @@ internal sealed class XboxBigScreenHomeWindow : Window
         });
     }
 
+    internal void RefreshTheme()
+    {
+        if (_closing) return;
+        _frame.Background = SettingsService.Current.BigScreenTheme switch
+        {
+            BigScreenTheme.Xbox => new SolidColorBrush(Color.FromArgb(0xFF, 0x0C, 0x0F, 0x11)),
+            BigScreenTheme.Switch => new SolidColorBrush(SwitchThemeClock.IsDaytimeNow()
+                ? Color.FromArgb(0xFF, 0xF1, 0xF3, 0xF6)
+                : Color.FromArgb(0xFF, 0x1B, 0x1D, 0x24)),
+            _ => new SolidColorBrush(Color.FromArgb(0xFF, 0x06, 0x09, 0x11))
+        };
+        if (_frame.Content is XboxBigScreenPage page)
+            page.RefreshOnShow();
+    }
+
     internal void RefreshOnShow()
     {
         if (_closing) return;

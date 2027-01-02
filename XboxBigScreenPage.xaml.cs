@@ -934,14 +934,18 @@ public sealed partial class XboxBigScreenPage : Page
             GameStripPanel.Children.Add(tailSlot.Button);
         }
 
-        GameStripPanel.Margin = IsXboxTheme ? new Thickness(42, 10, 42, 14) : new Thickness(52, 10, 52, 14);
+        GameStripPanel.Margin = IsXboxTheme
+            ? new Thickness(48.0 - XboxStripCanvasPad, 10, 48.0 - XboxStripCanvasPad, 14)
+            : new Thickness(52, 10, 52, 14);
         GameStripScroll.HorizontalScrollMode = IsXboxTheme ? ScrollMode.Disabled : ScrollMode.Enabled;
         if (IsXboxTheme)
             GameStripScroll.ChangeView(0, null, null, disableAnimation: true);
 
         GameStripPanel.Height = TileSelectedSize + 12;
         GameStripPanel.Width = _stripSlots.Count > 0
-            ? (_stripSlots.Count - 1) * (TileUnselectedSize + TileSpacing) + TileSelectedSize
+            ? (IsXboxTheme
+                ? _xboxStripVisualWidth + XboxStripCanvasPad * 2.0
+                : (_stripSlots.Count - 1) * (TileUnselectedSize + TileSpacing) + TileSelectedSize)
             : 0;
         UpdateThemeStageMargins();
 
@@ -1584,9 +1588,24 @@ public sealed partial class XboxBigScreenPage : Page
 
     private void ApplyStripTileState(StripTileSlot slot, int index, bool selected, bool animate, bool updateRing = true)
     {
-        var pitch = TileUnselectedSize + TileSpacing;
-        var extra = TileSelectedSize - TileUnselectedSize;
-        var targetX = (float)(index <= _selectedStripIndex ? index * pitch : index * pitch + extra);
+        float targetX;
+        if (IsXboxTheme)
+        {
+            var artSel = TileSelectedSize - XboxTileArtInset * 2.0;
+            var artUnsel = artSel * TileUnselectedScale;
+            var artGap = _xboxArtGap;
+            var inset = selected ? XboxTileArtInset : XboxTileArtInset * TileUnselectedScale;
+            var artX = XboxStripCanvasPad + (index <= _selectedStripIndex
+                ? index * (artUnsel + artGap)
+                : (index - 1) * (artUnsel + artGap) + (artSel + artGap));
+            targetX = (float)(artX - inset);
+        }
+        else
+        {
+            var pitch = TileUnselectedSize + TileSpacing;
+            var extra = TileSelectedSize - TileUnselectedSize;
+            targetX = (float)(index <= _selectedStripIndex ? index * pitch : index * pitch + extra);
+        }
         var targetY = (float)GetStripTileRestY(selected);
         var targetScale = selected ? 1f : (float)TileUnselectedScale;
         var targetOpacity = selected ? 1.0 : (slot.IsPointerOver ? 1.0 : (IsSwitchTheme ? 0.97 : 0.90));

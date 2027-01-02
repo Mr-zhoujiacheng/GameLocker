@@ -97,7 +97,7 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         Loaded += (_, _) =>
         {
             LayoutCards();
-            ApplyThemeVisuals(SettingsService.Current.TileTheme);
+            ApplyThemeVisuals(SettingsService.Current.EffectiveTileTheme);
             CenterFooter();
             UpdateCursor(_index);
         };
@@ -244,7 +244,7 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
         _index = 0;
         _betaTapCounter.Reset();
         RefreshVersionBadge();
-        ApplyThemeVisuals(SettingsService.Current.TileTheme);
+        ApplyThemeVisuals(SettingsService.Current.EffectiveTileTheme);
         FocusIndex(0);
 
         ShowKnownUpdate();
@@ -751,7 +751,7 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
             HorizontalAlignment = HorizontalAlignment.Center,
             Hints = "A:导入|X:导出|B:关闭"
         };
-        hints.ApplyPanelStyle(SettingsService.Current.TileTheme, popup: true);
+        hints.ApplyPanelStyle(SettingsService.Current.EffectiveTileTheme, popup: true);
         var dlg = new ContentDialog
         {
             XamlRoot = XamlRoot,
@@ -786,7 +786,7 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
     private async Task<ContentDialogResult> ShowDataDialogAsync(ContentDialog dialog)
     {
         var settings = SettingsService.Current;
-        var theme = settings.TileTheme;
+        var theme = settings.EffectiveTileTheme;
         LauncherPageTheme.ApplyContentDialogChrome(dialog, settings);
         dialog.Title = new TextBlock
         {
@@ -864,7 +864,7 @@ public sealed partial class AboutPage : Page, ISettingsGamepad
             if (string.IsNullOrEmpty(label)) continue;
 
             var badge = new GamepadHintBar { TouchMode = true, UseLauncherTheme = true, Hints = key };
-            badge.ApplyPanelStyle(SettingsService.Current.TileTheme, popup: true);
+            badge.ApplyPanelStyle(SettingsService.Current.EffectiveTileTheme, popup: true);
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, IsHitTestVisible = false };
             row.Children.Add(badge);
             row.Children.Add(new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });

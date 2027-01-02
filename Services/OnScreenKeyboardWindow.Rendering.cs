@@ -42,9 +42,10 @@ internal sealed partial class OnScreenKeyboardWindow
 
     internal void ApplyTheme(AppSettings settings)
     {
+        var theme = settings.EffectiveTileTheme;
         var colors = BuildColors(settings);
-        if (_theme == settings.TileTheme && _colors == colors) return;
-        _theme = settings.TileTheme;
+        if (_theme == theme && _colors == colors) return;
+        _theme = theme;
         _style = KeyboardStyle.For(_theme);
         _colors = colors;
         DestroyResources();
@@ -54,7 +55,7 @@ internal sealed partial class OnScreenKeyboardWindow
     private static KeyboardColors BuildColors(AppSettings settings)
     {
         var palette = LauncherAppearance.HomeHints(settings);
-        var light = LauncherAppearance.UsesLightPages(settings.TileTheme);
+        var light = LauncherAppearance.UsesLightPages(settings.EffectiveTileTheme);
         var white = Microsoft.UI.Colors.White;
         var black = Microsoft.UI.Colors.Black;
         var ink = palette.Ink;

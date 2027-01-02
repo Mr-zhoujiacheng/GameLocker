@@ -506,7 +506,7 @@ public sealed partial class GameLibraryPage
 
     private async Task ScrapeManuallyAsync(Models.GameLibraryEntry game)
     {
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var query = CreateDialogTextBox(game.MatchName, "输入中文或英文游戏名…");
         var searchBody = new StackPanel
         {

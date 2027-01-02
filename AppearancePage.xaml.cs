@@ -102,7 +102,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
 
         var s = SettingsService.Current;
         GlassToggle.IsOn = s.GlassEffect;
-        FillTileThemes(s.TileTheme);
+        FillTileThemes(s.EffectiveTileTheme);
         TileCornerToggle.IsOn = TileStyle.IsSquareRadius;
         TileNameToggle.IsOn = s.ShowTileName;
         GroupAnimToggle.IsOn = s.GroupExpandAnimation;
@@ -118,6 +118,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         _tileOpacity = Math.Clamp(s.TileOpacity, 0.3, 1.0);
         TileOpacityText.Text = $"{(int)Math.Round(_tileOpacity * 100)}%";
 
+        SyncBigScreenThemeOverrideState();
         SyncControls();
         RefreshSwitchRowVisuals();
 
@@ -259,20 +260,56 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         fill.Width = Math.Max(4, w * Math.Clamp(pct, 0, 1));
     }
 
+    private static bool IsThemeOverriddenByBigScreen => SettingsService.Current.IsBigScreenThemeOverrideActive;
+
+    private void SyncBigScreenThemeOverrideState()
+    {
+        var s = SettingsService.Current;
+        var overridden = s.IsBigScreenThemeOverrideActive;
+        if (overridden)
+        {
+            if (_themeExpanded)
+            {
+                _themeExpanded = false;
+                TileThemeList.Visibility = Visibility.Collapsed;
+                ThemeChevronRotate.Angle = 0;
+            }
+            var desktopName = LauncherAppearance.ThemeDisplayName(s.TileTheme);
+            ThemeCardSubtitle.Text = $"已由全屏模式接管，退出全屏模式后恢复「{desktopName}」";
+            ThemeChevron.Visibility = Visibility.Collapsed;
+            ColorsCardHint.Text = "全屏主题接管中";
+            ColorsCard.Opacity = 0.56;
+            ColorGrid.IsHitTestVisible = false;
+            ApplyThemeSelection(s.EffectiveTileTheme);
+        }
+        else
+        {
+            ThemeCardSubtitle.Text = "点击展开全部主题；切换时同步应用推荐窗口色";
+            ThemeChevron.Visibility = Visibility.Visible;
+            ColorsCardHint.Text = "12 款主题底色";
+            ColorsCard.Opacity = 1.0;
+            ColorGrid.IsHitTestVisible = true;
+            CheckColor(s.BackgroundColor);
+            ApplyThemeSelection(s.TileTheme);
+        }
+    }
+
     /// <summary>按展开状态重建可导航控件列表：折叠时移除选项行，
     /// 避免光标落到已隐藏的行上（ActualHeight 残留会让 BuildRows 仍把它们算成一行）</summary>
     private void SyncControls()
     {
+        var overridden = IsThemeOverriddenByBigScreen;
         var controls = new List<FrameworkElement>
         {
             GlassCard, OpacityDownButton, OpacityUpButton,
             WidthDownButton, WidthUpButton
         };
-        foreach (var (_, card, _) in Palette) controls.Add(card);
+        if (!overridden)
+            foreach (var (_, card, _) in Palette) controls.Add(card);
         // 展开后只导航卡片内的选项行：标题卡本身变高、中心 Y 会落在选项行之间，
         // 留在列表里会让光标被判成同一行而"跑回大卡片"上；收起用 B/Select
-        if (!_themeExpanded) controls.Add(TileThemeCard);
-        if (_themeExpanded) controls.AddRange(_themeRows);
+        if (!_themeExpanded || overridden) controls.Add(TileThemeCard);
+        if (_themeExpanded && !overridden) controls.AddRange(_themeRows);
         controls.AddRange([CornerCard, NameCard, GroupAnimCard, RandomColorCard,
             TileOpacityDownButton, TileOpacityUpButton, SpacingDownButton, SpacingUpButton,
             MascotWardrobeCard]);
@@ -299,6 +336,8 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
     {
         base.OnNavigatedTo(e);
         _ready = false;
+        SyncBigScreenThemeOverrideState();
+        SyncControls();
         RefreshMascotWardrobeSummary();
         RefreshSwitchRowVisuals();
         _ready = true;
@@ -346,6 +385,13 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
     /// <summary>展开/收起卡片内的主题列表（不使用弹层）</summary>
     private void ToggleThemeList()
     {
+        if (IsThemeOverriddenByBigScreen)
+        {
+            var bsName = LauncherAppearance.BigScreenThemeDisplayName(SettingsService.Current.BigScreenTheme);
+            FloatingToastService.Show($"当前全屏模式正在使用「{bsName}」主题，请在「常规」设置切换全屏主题或退出全屏模式", warning: false);
+            if (_ready && SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Select);
+            return;
+        }
         if (_themeExpanded) CollapseThemeList(true);
         else ExpandThemeList();
         if (_ready && SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Confirm);
@@ -701,7 +747,7 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
     /// <summary>点击大色卡：选中并立即应用窗口背景色</summary>
     private void OnColorCardClick(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
     {
-        if (!_ready) return;
+        if (!_ready || IsThemeOverriddenByBigScreen) return;
         if (sender is not Button btn || btn.Tag is not string hex) return;
         SelectCard(btn);
         ApplyColor(hex);
@@ -773,7 +819,8 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         {
             TileTheme = opt.Theme,
             BackgroundColor = LauncherAppearance.ThemeBackground(opt.Theme),
-            GlassEffect = false
+            GlassEffect = false,
+            IgnoreBigScreenThemeOverride = true
         };
         var previewPalette = LauncherAppearance.HomeHints(previewSettings);
         var backdropColor = TileStyle.ParseTileColor(previewSettings.BackgroundColor) ?? previewPalette.Bottom;
@@ -990,6 +1037,9 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
             TileTheme.RetroCrt => "\uE756",
             TileTheme.CrimsonObsidian => "\uE9D9",
             TileTheme.AuroraEmerald => "\uE706",
+            TileTheme.BigScreenPlayStation => "\uE7FC",
+            TileTheme.BigScreenXbox => "\uE7FC",
+            TileTheme.BigScreenSwitch => "\uE7FC",
             _ => null
         };
         if (glyph is null) return null;
@@ -1012,6 +1062,11 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
                 TileTheme.RetroCrt => RetroCrtVisuals.Phosphor,
                 TileTheme.CrimsonObsidian => TileStyle.CrimsonGlyph,
                 TileTheme.AuroraEmerald => TileStyle.AuroraGlyph,
+                TileTheme.BigScreenPlayStation => Windows.UI.Color.FromArgb(255, 96, 200, 255),
+                TileTheme.BigScreenXbox => Windows.UI.Color.FromArgb(255, 46, 216, 82),
+                TileTheme.BigScreenSwitch => SwitchThemeClock.IsDaytimeNow()
+                    ? Windows.UI.Color.FromArgb(255, 0, 154, 224)
+                    : Windows.UI.Color.FromArgb(255, 50, 214, 245),
                 _ => Microsoft.UI.Colors.White
             }),
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -1177,14 +1232,14 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         ThemeCurrentSwatch.Child = BuildThemeSwatchGlyph(current, 12);
         ThemeCurrentSwatch.BorderBrush = new SolidColorBrush(TileStyle.TileBorderColorFor(current, PreviewAccent));
         ThemeCurrentText.Text = System.Array.Find(ThemeOptions, o => o.Theme == current)?.Name
-                                ?? ThemeOptions[0].Name;
+                                ?? LauncherAppearance.ThemeDisplayName(current);
     }
 
     private void UpdateCurrentThemeSwatch()
     {
         var settings = SettingsService.Current;
         ThemeCurrentSwatch.Background = TileStyle.FillFor(_currentTheme, PreviewAccent,
-            settings.TileTheme == _currentTheme ? settings : null);
+            settings.EffectiveTileTheme == _currentTheme ? settings : null);
     }
 
     private void OnTileNameChanged(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)

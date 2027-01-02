@@ -237,7 +237,7 @@ public sealed partial class GameLibraryPage
         section.IsBuilt = true;
         section.CachedNavRows = null;
         section.View.Content = body;
-        var currentTheme = SettingsService.Current.TileTheme;
+        var currentTheme = SettingsService.Current.EffectiveTileTheme;
         GameThemeVisuals.ApplyPanelDetailsTo(body, currentTheme);
         GameThemeVisuals.ApplyTypography(body, currentTheme);
         section.View.ChangeView(null, 0, null, disableAnimation: true);
@@ -249,7 +249,7 @@ public sealed partial class GameLibraryPage
         StopTrainerMonitor();
         _trainerOptionsTipText = null;
         _trainerSliderTipText = null;
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var btnRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 10));
         var record = GameLibraryTrainerService.TryLoadCachedForGame(game.Id);
         _currentTrainerRecord = record;
@@ -687,7 +687,7 @@ public sealed partial class GameLibraryPage
         int editOrdinal,
         int editTotal)
     {
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var rowRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 10));
         var keyRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 6));
         var memKey = TrainerSliderMemoryKey(game.Id, option);
@@ -907,7 +907,7 @@ public sealed partial class GameLibraryPage
     private (Button Button, Action<bool, bool> ApplyVisual) BuildTrainerOptionRow(
         GameLibraryEntry game, GameLibraryTrainerRecord record, TrainerOptionItem option, bool isActive)
     {
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var rowRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 10));
         var keyRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 6));
 
@@ -1514,7 +1514,7 @@ public sealed partial class GameLibraryPage
 
     private async Task<TrainerCandidate?> ShowTrainerCandidatePickerAsync(GameLibraryEntry game, IReadOnlyList<TrainerCandidate> candidates)
     {
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var list = new ListView
         {
             SelectionMode = ListViewSelectionMode.Single,
@@ -1706,7 +1706,7 @@ public sealed partial class GameLibraryPage
     private async Task OpenTrainerManageDialogAsync(GameLibraryEntry game)
     {
         if (_dialog is not null || XamlRoot is null) return;
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         Func<Task>? nextAction = null;
         ContentDialog? dialog = null;
 

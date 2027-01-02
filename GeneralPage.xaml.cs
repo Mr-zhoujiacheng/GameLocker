@@ -412,8 +412,11 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
     {
         if (!_ready) return;
         _selectedBigScreenTheme = theme;
-        RefreshBigScreenThemeOptionVisuals();
         SettingsService.Update(s => s.BigScreenTheme = theme);
+        App.Main?.NotifyBigScreenThemeChanged();
+        RefreshSwitchRowVisuals();
+        RefreshBigScreenThemeOptionVisuals();
+        RefreshDockOptionVisuals();
         if (SettingsService.Current.UiSoundEnabled)
         {
             var profile = theme switch
@@ -647,6 +650,8 @@ public sealed partial class GeneralPage : Page, ISettingsGamepad
             XboxBigScreenRow.IsEnabled = true;
             UpdateXboxBigScreenHint();
             RefreshSwitchRowVisuals();
+            RefreshBigScreenThemeOptionVisuals();
+            RefreshDockOptionVisuals();
             UpdateBigScreenThemeVisibility();
             RebuildControls();
             var bigScreenIdx = Array.IndexOf(_controls, XboxBigScreenRow);

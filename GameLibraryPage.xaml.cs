@@ -273,7 +273,7 @@ public sealed partial class GameLibraryPage : Page
                 LibraryView.IsHitTestVisible = false;
                 LibraryNavigation.Visibility = Visibility.Collapsed;
             }
-            EnsureThemeApplied(SettingsService.Current.TileTheme);
+            EnsureThemeApplied(SettingsService.Current.EffectiveTileTheme);
             _hideOverviewCard = hideOverviewCard;
             _hideOnlineCards = nextHideOnline;
             if (current.HeroPath is { Length: > 0 } heroPath)
@@ -408,7 +408,7 @@ public sealed partial class GameLibraryPage : Page
             UpdateSpotlightModVisibility();
             UpdateSpotlightCloudSaveIndicator(_spotlightGame);
         }
-        EnsureThemeApplied(SettingsService.Current.TileTheme);
+        EnsureThemeApplied(SettingsService.Current.EffectiveTileTheme);
         Reload(refreshGrid: false);
         TryOpenRunningGameForSummon(foregroundWindow, bigScreenTarget);
         if (_deferSummonWork)
@@ -628,12 +628,12 @@ public sealed partial class GameLibraryPage : Page
     {
         if (IsDialogHostOnly)
         {
-            ApplyThemeVisuals(SettingsService.Current.TileTheme);
+            ApplyThemeVisuals(SettingsService.Current.EffectiveTileTheme);
             return;
         }
         if (_isPrewarming && !_hasPendingSummon)
         {
-            EnsureThemeApplied(SettingsService.Current.TileTheme);
+            EnsureThemeApplied(SettingsService.Current.EffectiveTileTheme);
             SchedulePrewarmReusableControls();
             return;
         }
@@ -657,7 +657,7 @@ public sealed partial class GameLibraryPage : Page
             _pendingBigScreenSummon = null;
             // 直接呼出到具体游戏或全屏模式时跳过看不见的侧边栏 GameGrid 列表构建与封面解码，大幅加速首次呼出。
             Reload(refreshGrid: false);
-            EnsureThemeApplied(SettingsService.Current.TileTheme);
+            EnsureThemeApplied(SettingsService.Current.EffectiveTileTheme);
             if (_dialog is null && TryOpenRunningGameForSummon(fg, bigScreenTarget))
             {
                 if (_deferSummonWork) _pendingScrapeAfterSummon = true;
@@ -672,7 +672,7 @@ public sealed partial class GameLibraryPage : Page
         {
             Reload(refreshGrid: !IsBigScreenMode);
             GameLibraryScraper.Enqueue(_games, () => DispatcherQueue.TryEnqueue(OnScrapeUpdated));
-            EnsureThemeApplied(SettingsService.Current.TileTheme);
+            EnsureThemeApplied(SettingsService.Current.EffectiveTileTheme);
         }
         if (_game is { } openGame) StartDetailRunStateMonitor(openGame);
         FocusLibrary();
@@ -1075,7 +1075,7 @@ public sealed partial class GameLibraryPage : Page
                 playtimeShort ?? game.Metadata?.Year
             }.Where(value => !string.IsNullOrWhiteSpace(value)));
         }
-        ApplyCardThemeVisuals(cover, SettingsService.Current.TileTheme);
+        ApplyCardThemeVisuals(cover, SettingsService.Current.EffectiveTileTheme);
     }
 
 
@@ -1480,7 +1480,7 @@ public sealed partial class GameLibraryPage : Page
         var heroPath = game.HeroPath;
         var hasHero = heroPath is not null;
         var isLoadingHero = !hasHero && GameLibraryScraper.IsHeroPending(game.Id);
-        var lightNoHero = !hasHero && LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+        var lightNoHero = !hasHero && LauncherAppearance.UsesLightPages(SettingsService.Current.EffectiveTileTheme);
 
         var hero = new Grid { MinHeight = 250 };
         hero.Children.Add(CreateSeamlessHeroBackdrop(heroPath, minHeight: 250));
@@ -1806,7 +1806,7 @@ public sealed partial class GameLibraryPage : Page
             HorizontalAlignment = HorizontalAlignment.Stretch,
             MinHeight = 40,
             Padding = new Thickness(6, 7, 6, 7),
-            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 10)),
+            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.EffectiveTileTheme, 10)),
             Background = CreateHeroLaunchBrush(warning: warning, running: false),
             Foreground = warning ? LauncherPageTheme.Warning : LauncherPageTheme.OnAccent,
             BorderBrush = warning ? LauncherPageTheme.Warning : new SolidColorBrush(Color.FromArgb(84, 255, 255, 255)),
@@ -1859,7 +1859,7 @@ public sealed partial class GameLibraryPage : Page
     /// </summary>
     private void ApplyHeroCloseButtonStyle(Button close, FontIcon? glyph, TextBlock? label)
     {
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         Brush bg;
         Brush restBorder;
         Brush focusBorder;
@@ -2022,7 +2022,7 @@ public sealed partial class GameLibraryPage : Page
         }
         UpdateDetailBackHint();
         var launching = !running && (_launching || Environment.TickCount64 < _launchGraceUntilMs);
-        var visualKey = (game.Id, running, paused, launching, _closingGame, game.IsAvailable, SettingsService.Current.TileTheme, _heroActionButton);
+        var visualKey = (game.Id, running, paused, launching, _closingGame, game.IsAvailable, SettingsService.Current.EffectiveTileTheme, _heroActionButton);
         if (_lastHeroRunVisualKey == visualKey) return;
         _lastHeroRunVisualKey = visualKey;
 
@@ -2183,7 +2183,7 @@ public sealed partial class GameLibraryPage : Page
     private Grid BuildCompactHeroStrip(GameLibraryEntry game)
     {
         var heroPath = game.HeroPath;
-        var lightNoHero = heroPath is null && LauncherAppearance.UsesLightPages(SettingsService.Current.TileTheme);
+        var lightNoHero = heroPath is null && LauncherAppearance.UsesLightPages(SettingsService.Current.EffectiveTileTheme);
         // 116px 羽化跑道：标题停在上方 72px，下方 44px 平滑羽化并自然延伸到内容卡片后方
         var strip = new Grid { Height = 116 };
         strip.Children.Add(CreateSeamlessHeroBackdrop(heroPath, minHeight: 116, compact: true));
@@ -2199,7 +2199,7 @@ public sealed partial class GameLibraryPage : Page
                 Text = game.DisplayName,
                 FontSize = 20,
                 FontWeight = FontWeights.Bold,
-                FontFamily = GameThemeVisuals.HeadingFont(SettingsService.Current.TileTheme),
+                FontFamily = GameThemeVisuals.HeadingFont(SettingsService.Current.EffectiveTileTheme),
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxLines = 1,
                 Foreground = lightNoHero ? LauncherPageTheme.Ink : new SolidColorBrush(Microsoft.UI.Colors.White)
@@ -2228,7 +2228,7 @@ public sealed partial class GameLibraryPage : Page
             Width = 40,
             Height = 40,
             Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 10)),
+            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.EffectiveTileTheme, 10)),
             Background = bg,
             BorderBrush = border,
             BorderThickness = new Thickness(1),
@@ -2615,7 +2615,7 @@ public sealed partial class GameLibraryPage : Page
         {
             Width = size,
             Height = size,
-            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 8)),
+            CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.EffectiveTileTheme, 8)),
             Background = LauncherPageTheme.Surface,
             BorderBrush = item.Unlocked ? goldBrush : LauncherPageTheme.Border,
             BorderThickness = new Thickness(item.Unlocked ? 1.2 : 1),
@@ -2965,7 +2965,7 @@ public sealed partial class GameLibraryPage : Page
 
     private Button CreateNewsCard(GameNewsItem item, ImageSource? fallbackBmp, CancellationToken token)
     {
-        var newsRadius = GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 12);
+        var newsRadius = GameThemeVisuals.PanelCornerRadius(SettingsService.Current.EffectiveTileTheme, 12);
         var root = new Grid
         {
             CornerRadius = new CornerRadius(Math.Max(0, newsRadius - 1)),
@@ -3607,7 +3607,7 @@ public sealed partial class GameLibraryPage : Page
         };
         Grid.SetColumn(shotTimeText, 1);
         shotCaptionGrid.Children.Add(shotTimeText);
-        var shotRadius = GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 10);
+        var shotRadius = GameThemeVisuals.PanelCornerRadius(SettingsService.Current.EffectiveTileTheme, 10);
         surface.Children.Add(new Border
         {
             VerticalAlignment = VerticalAlignment.Bottom,
@@ -3970,7 +3970,7 @@ public sealed partial class GameLibraryPage : Page
 
     private static Border CreateDetailCard(UIElement child) => new()
     {
-        CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 10)),
+        CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.EffectiveTileTheme, 10)),
         Padding = new Thickness(14, 12, 14, 12),
         Background = LauncherPageTheme.Card,
         BorderBrush = LauncherPageTheme.Border,
@@ -3992,7 +3992,7 @@ public sealed partial class GameLibraryPage : Page
             {
                 Width = 22,
                 Height = 22,
-                CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 6)),
+                CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.EffectiveTileTheme, 6)),
                 Background = LauncherPageTheme.AccentTint,
                 BorderBrush = LauncherPageTheme.AccentBorder,
                 BorderThickness = new Thickness(1),
@@ -4598,7 +4598,7 @@ public sealed partial class GameLibraryPage : Page
     {
         SearchBarHost.Visibility = Visibility.Collapsed;
         SearchBox.Text = "";
-        ApplyThemeVisuals(SettingsService.Current.TileTheme);
+        ApplyThemeVisuals(SettingsService.Current.EffectiveTileTheme);
         RefreshLibrary();
         FocusLibrary();
     }

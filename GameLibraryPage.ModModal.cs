@@ -193,7 +193,7 @@ public sealed partial class GameLibraryPage
         _modModalActiveDownload = null;
         _modModalActiveDownloadPath = null;
 
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var light = LauncherAppearance.UsesLightPages(theme);
         var modalRadiusValue = GameThemeVisuals.PanelCornerRadius(theme, 12);
         var modalRadius = new CornerRadius(modalRadiusValue);

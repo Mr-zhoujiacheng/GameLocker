@@ -92,7 +92,7 @@ public sealed partial class GameLibraryPage
 
     private Control BuildDisplayLosslessSettingsPage(StackPanel host, GameLibraryEntry game)
     {
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var btnRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8));
         var tileRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 9));
 
@@ -795,7 +795,7 @@ public sealed partial class GameLibraryPage
             {
                 Width = 22,
                 Height = 22,
-                CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.TileTheme, 6)),
+                CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(SettingsService.Current.EffectiveTileTheme, 6)),
                 Background = LauncherPageTheme.AccentTint,
                 BorderBrush = LauncherPageTheme.AccentBorder,
                 BorderThickness = new Thickness(1),

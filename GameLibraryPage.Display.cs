@@ -67,7 +67,7 @@ public sealed partial class GameLibraryPage
         section.PrimaryFocusTarget = BuildDisplaySection(body, game);
         section.IsBuilt = true;
         section.CachedNavRows = null;
-        var currentTheme = SettingsService.Current.TileTheme;
+        var currentTheme = SettingsService.Current.EffectiveTileTheme;
         GameThemeVisuals.ApplyPanelDetailsTo(body, currentTheme);
         GameThemeVisuals.ApplyTypography(body, currentTheme);
         section.View.Content = body;
@@ -278,7 +278,7 @@ public sealed partial class GameLibraryPage
         if (!_deferSummonWork && !_prewarmingGameDetail && state is null && !_displayProbing)
             _ = RefreshDisplayStateAsync(game.Id, rebuildOnComplete: true);
 
-        var theme = SettingsService.Current.TileTheme;
+        var theme = SettingsService.Current.EffectiveTileTheme;
         var light = LauncherAppearance.UsesLightPages(theme);
         var actionRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 8));
         var badgeRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(theme, 5));

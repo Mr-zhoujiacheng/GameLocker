@@ -1833,55 +1833,94 @@
                                         </StackPanel>
                                         <!-- 小黄鸭小组件：纯小黄鸭（LSFG）参数设置与本体 Settings.xml 双向同步 + 一键开关插帧 -->
                                         <StackPanel x:Name="LosslessRow" Spacing="12" Visibility="Collapsed">
-                                            <!-- 1. 顶部小黄鸭总览 -->
+                                            <!-- 1. 顶部引擎总览 + 引擎切换 + SDK 更新（紧凑合一） -->
                                             <Border Style="{StaticResource SectionCardStyle}">
-                                                <Grid x:Name="LosslessHeroGrid" ColumnSpacing="12" RowSpacing="10">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*"/>
-                                                        <ColumnDefinition Width="Auto"/>
-                                                    </Grid.ColumnDefinitions>
-                                                    <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                                <StackPanel Spacing="12">
+                                                    <Grid x:Name="LosslessHeroGrid" ColumnSpacing="10" RowSpacing="8">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
                                                         <Border Width="42" Height="42" CornerRadius="10"
                                                                 Background="{StaticResource LauncherPageAccentTint}"
                                                                 BorderBrush="{StaticResource LauncherPageAccentBorder}"
-                                                                BorderThickness="1">
-                                                            <Image Width="26" Height="26" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                                                <Image.Source>
-                                                                    <SvgImageSource UriSource="ms-appx:///Assets/LosslessScaling.svg"/>
-                                                                </Image.Source>
-                                                            </Image>
+                                                                BorderThickness="1" VerticalAlignment="Center">
+                                                            <Grid>
+                                                                <Image x:Name="LosslessHeroDuckIcon" Width="26" Height="26" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                                    <Image.Source>
+                                                                        <SvgImageSource UriSource="ms-appx:///Assets/LosslessScaling.svg"/>
+                                                                    </Image.Source>
+                                                                </Image>
+                                                                <Image x:Name="LosslessHeroFrayxelIcon" Width="28" Height="28" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
+                                                                    <Image.Source>
+                                                                        <SvgImageSource UriSource="ms-appx:///Assets/Frayxel.svg"/>
+                                                                    </Image.Source>
+                                                                </Image>
+                                                            </Grid>
                                                         </Border>
-                                                        <StackPanel Spacing="2" VerticalAlignment="Center">
-                                                            <TextBlock x:Name="LosslessHeroTitleText" Text="小黄鸭（Lossless Scaling）" Style="{StaticResource SectionTitleStyle}"/>
+                                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                            <TextBlock x:Name="LosslessHeroTitleText" Text="小黄鸭（Lossless Scaling）" Style="{StaticResource SectionTitleStyle}" TextWrapping="Wrap"/>
                                                             <TextBlock x:Name="LosslessSyncStatusText" FontSize="12"
                                                                        Foreground="{StaticResource LauncherPageMutedInk}"
                                                                        Text="保存时自动同步到小黄鸭本体 Settings.xml" TextWrapping="Wrap"/>
                                                         </StackPanel>
-                                                    </StackPanel>
-                                                    <Button x:Name="LosslessOpenAppButton" Grid.Column="1" MinHeight="42" Padding="12,6"
-                                                            VerticalAlignment="Center"
-                                                            Click="OnLosslessNewProfileClick"
-                                                            AutomationProperties.Name="打开小黄鸭主程序">
-                                                        <StackPanel Orientation="Horizontal" Spacing="6">
-                                                            <FontIcon Glyph="&#xE8A7;" FontSize="13"/>
-                                                            <TextBlock Text="打开本体"/>
+                                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                            <Button x:Name="LosslessOpenAppButton" MinHeight="38" Padding="11,6"
+                                                                    Click="OnLosslessNewProfileClick"
+                                                                    AutomationProperties.Name="打开小黄鸭主程序">
+                                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                                    <FontIcon Glyph="&#xE8A7;" FontSize="13"/>
+                                                                    <TextBlock Text="打开本体"/>
+                                                                </StackPanel>
+                                                            </Button>
+                                                            <Button x:Name="FrayxelSdkRestoreButton" MinHeight="38" Padding="10,6"
+                                                                    Visibility="Collapsed"
+                                                                    Click="OnFrayxelSdkRestoreClick"
+                                                                    AutomationProperties.Name="恢复内置 Frayxel SDK">
+                                                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                                                    <FontIcon Glyph="&#xE777;" FontSize="13"/>
+                                                                    <TextBlock Text="恢复内置"/>
+                                                                </StackPanel>
+                                                            </Button>
+                                                            <Button x:Name="FrayxelSdkUpdateButton" MinHeight="38" Padding="11,6"
+                                                                    Visibility="Collapsed"
+                                                                    Click="OnFrayxelSdkUpdateClick"
+                                                                    AutomationProperties.Name="检查或更新 Frayxel SDK">
+                                                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                                                    <FontIcon Glyph="&#xE896;" FontSize="13"/>
+                                                                    <TextBlock x:Name="FrayxelSdkUpdateButtonText" Text="检查更新"/>
+                                                                </StackPanel>
+                                                            </Button>
                                                         </StackPanel>
-                                                    </Button>
-                                                </Grid>
-                                            </Border>
+                                                    </Grid>
 
-                                            <!-- 1.5 帧生成引擎选择 -->
-                                            <Border Style="{StaticResource SectionCardStyle}">
-                                                <StackPanel Spacing="8">
-                                                    <TextBlock Text="帧生成引擎" Style="{StaticResource SectionTitleStyle}"/>
-                                                    <ComboBox x:Name="LosslessEngineCombo" HorizontalAlignment="Stretch"
-                                                              SelectionChanged="OnLosslessEngineChanged"
-                                                              AutomationProperties.Name="帧生成引擎">
-                                                        <ComboBoxItem Content="小黄鸭（Lossless Scaling · LSFG）" Tag="LSFG"/>
-                                                        <ComboBoxItem Content="Frayxel（内置开源光流 · 2×–6× / HDR）" Tag="FRAYXEL"/>
-                                                    </ComboBox>
-                                                    <TextBlock x:Name="LosslessEngineHintText" Style="{StaticResource EditFieldHelpStyle}"
-                                                               Text="使用 Steam 小黄鸭进行帧生成与缩放，保存时参数同步到本体 Settings.xml。"/>
+                                                    <!-- 帧生成引擎内联切换（由 InstallInlineWidgetChoice 渲染为原生双列图标胶囊） -->
+                                                    <StackPanel Spacing="6">
+                                                        <ComboBox x:Name="LosslessEngineCombo" HorizontalAlignment="Stretch"
+                                                                  SelectionChanged="OnLosslessEngineChanged"
+                                                                  AutomationProperties.Name="帧生成引擎">
+                                                            <ComboBoxItem Tag="LSFG">
+                                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                                    <Image Width="18" Height="18">
+                                                                        <Image.Source><SvgImageSource UriSource="ms-appx:///Assets/LosslessScaling.svg"/></Image.Source>
+                                                                    </Image>
+                                                                    <TextBlock Text="小黄鸭 LSFG"/>
+                                                                </StackPanel>
+                                                            </ComboBoxItem>
+                                                            <ComboBoxItem Tag="FRAYXEL">
+                                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                                    <Image Width="18" Height="18">
+                                                                        <Image.Source><SvgImageSource UriSource="ms-appx:///Assets/Frayxel.svg"/></Image.Source>
+                                                                    </Image>
+                                                                    <TextBlock Text="Frayxel 光流"/>
+                                                                </StackPanel>
+                                                            </ComboBoxItem>
+                                                        </ComboBox>
+                                                        <TextBlock x:Name="FrayxelSdkUpdateStatusText" FontSize="12"
+                                                                   Foreground="{StaticResource LauncherPageMutedInk}"
+                                                                   TextWrapping="Wrap" Visibility="Collapsed"/>
+                                                    </StackPanel>
                                                 </StackPanel>
                                             </Border>
 
@@ -1935,10 +1974,10 @@
                                             <!-- 3. 帧生成参数（Frame Generation） -->
                                             <Border Style="{StaticResource SectionCardStyle}">
                                                 <StackPanel Spacing="12">
-                                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <StackPanel Spacing="2">
                                                         <TextBlock Text="帧生成（LSFG）" Style="{StaticResource SectionTitleStyle}"/>
                                                         <TextBlock Text="游戏需使用无边框窗口，热键 Ctrl+Alt+S" FontSize="12"
-                                                                   Foreground="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center"/>
+                                                                   Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
                                                     </StackPanel>
                                                     <Grid x:Name="LosslessFgGrid" ColumnSpacing="12" RowSpacing="10">
                                                         <StackPanel>
@@ -2156,114 +2195,77 @@
 
                                             <!-- Frayxel 内置光流引擎参数区 -->
                                             <StackPanel x:Name="LosslessFrayxelSection" Spacing="12" Visibility="Collapsed">
-                                                <!-- Frayxel SDK 内核版本与在线更新 -->
                                                 <Border Style="{StaticResource SectionCardStyle}">
-                                                    <Grid ColumnSpacing="12" RowSpacing="8">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="*"/>
-                                                            <ColumnDefinition Width="Auto"/>
-                                                            <ColumnDefinition Width="Auto"/>
-                                                        </Grid.ColumnDefinitions>
-                                                        <StackPanel Spacing="2" VerticalAlignment="Center">
-                                                            <TextBlock x:Name="FrayxelSdkVersionText" Text="Frayxel SDK：检测中…" Style="{StaticResource SectionTitleStyle}"/>
-                                                            <TextBlock x:Name="FrayxelSdkUpdateStatusText" FontSize="12"
-                                                                       Foreground="{StaticResource LauncherPageMutedInk}"
-                                                                       Text="支持从上游 GitHub 仓库在线校验并更新 D3D11 SDK（MIT）" TextWrapping="Wrap"/>
-                                                        </StackPanel>
-                                                        <Button x:Name="FrayxelSdkRestoreButton" Grid.Column="1" MinHeight="38" Padding="10,6"
-                                                                VerticalAlignment="Center" Visibility="Collapsed"
-                                                                Click="OnFrayxelSdkRestoreClick"
-                                                                AutomationProperties.Name="恢复内置 Frayxel SDK">
-                                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                                <FontIcon Glyph="&#xE777;" FontSize="13"/>
-                                                                <TextBlock Text="恢复内置"/>
-                                                            </StackPanel>
-                                                        </Button>
-                                                        <Button x:Name="FrayxelSdkUpdateButton" Grid.Column="2" MinHeight="38" Padding="12,6"
-                                                                VerticalAlignment="Center"
-                                                                Click="OnFrayxelSdkUpdateClick"
-                                                                AutomationProperties.Name="检查或更新 Frayxel SDK">
-                                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                                <FontIcon Glyph="&#xE896;" FontSize="13"/>
-                                                                <TextBlock x:Name="FrayxelSdkUpdateButtonText" Text="检查更新"/>
-                                                            </StackPanel>
-                                                        </Button>
-                                                    </Grid>
-                                                </Border>
-
-                                                <Border Style="{StaticResource SectionCardStyle}">
-                                                    <StackPanel Spacing="12">
-                                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                                            <TextBlock Text="帧生成（Frayxel FXFG）" Style="{StaticResource SectionTitleStyle}"/>
-                                                            <TextBlock Text="基于双向光流，无需游戏运动矢量，不注入游戏进程" FontSize="12"
-                                                                       Foreground="{StaticResource LauncherPageMutedInk}" VerticalAlignment="Center"/>
+                                                    <StackPanel Spacing="10">
+                                                        <StackPanel Spacing="2">
+                                                            <TextBlock Text="帧生成参数" Style="{StaticResource SectionTitleStyle}"/>
+                                                            <TextBlock Text="基于双向光流 · 支持 2×–6× 与自适应帧率，不注入游戏进程" FontSize="12"
+                                                                       Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
                                                         </StackPanel>
                                                         <Grid x:Name="FrayxelParamsGrid" ColumnSpacing="12" RowSpacing="10">
-                                                            <StackPanel Spacing="4">
-                                                                <TextBlock Text="合成档位" Style="{StaticResource EditFieldLabelStyle}"/>
+                                                            <StackPanel>
                                                                 <ComboBox x:Name="FrayxelQualityCombo" HorizontalAlignment="Stretch"
                                                                           SelectionChanged="OnFrayxelOptionChanged"
                                                                           AutomationProperties.Name="Frayxel 合成档位">
-                                                                    <ComboBoxItem Content="标准（画质优先 · 全分辨率光流）" Tag="standard"/>
-                                                                    <ComboBoxItem Content="平衡（推荐 · 降显存带宽）" Tag="balanced"/>
-                                                                    <ComboBoxItem Content="性能（半分辨率光流 · 掌机推荐）" Tag="performance"/>
+                                                                    <ComboBoxItem Content="标准（画质优先）" Tag="standard"/>
+                                                                    <ComboBoxItem Content="平衡（推荐）" Tag="balanced"/>
+                                                                    <ComboBoxItem Content="性能（掌机推荐）" Tag="performance"/>
                                                                 </ComboBox>
                                                             </StackPanel>
-                                                            <StackPanel Spacing="4">
-                                                                <TextBlock Text="生成模式" Style="{StaticResource EditFieldLabelStyle}"/>
+                                                            <StackPanel>
                                                                 <ComboBox x:Name="FrayxelModeCombo" HorizontalAlignment="Stretch"
                                                                           SelectionChanged="OnFrayxelOptionChanged"
                                                                           AutomationProperties.Name="Frayxel 生成模式">
-                                                                    <ComboBoxItem Content="固定倍率（2×～6×）" Tag="fixed"/>
-                                                                    <ComboBoxItem Content="自适应目标帧率（Adaptive）" Tag="adaptive"/>
+                                                                    <ComboBoxItem Content="固定倍率（2×–6×）" Tag="fixed"/>
+                                                                    <ComboBoxItem Content="自适应目标帧率" Tag="adaptive"/>
                                                                 </ComboBox>
                                                             </StackPanel>
-                                                            <Grid>
-                                                                <Border x:Name="FrayxelMultPanel" Background="{StaticResource LauncherPageSurface}"
-                                                                        BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
-                                                                        CornerRadius="10" Padding="12,8">
-                                                                    <StackPanel Spacing="2">
-                                                                        <Grid>
-                                                                            <TextBlock Text="帧率倍率（Multiplier）" FontSize="13" FontWeight="SemiBold"/>
-                                                                            <TextBlock x:Name="FrayxelMultValue" Text="×2" FontSize="13" FontWeight="Bold"
-                                                                                       Foreground="{StaticResource LauncherPageAccent}" HorizontalAlignment="Right"/>
-                                                                        </Grid>
-                                                                        <Slider x:Name="FrayxelMultSlider" Maximum="6" Minimum="2" StepFrequency="1"
-                                                                                SmallChange="1" LargeChange="1" Value="2" IsThumbToolTipEnabled="False"
-                                                                                ValueChanged="OnFrayxelSliderChanged"
-                                                                                AutomationProperties.Name="Frayxel 帧率倍率"/>
-                                                                    </StackPanel>
-                                                                </Border>
-                                                                <Border x:Name="FrayxelTargetPanel" Background="{StaticResource LauncherPageSurface}"
-                                                                        BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
-                                                                        CornerRadius="10" Padding="12,8" Visibility="Collapsed">
-                                                                    <StackPanel Spacing="2">
-                                                                        <Grid>
-                                                                            <TextBlock Text="目标帧率（Target FPS）" FontSize="13" FontWeight="SemiBold"/>
-                                                                            <TextBlock x:Name="FrayxelTargetValue" Text="120 FPS" FontSize="13" FontWeight="Bold"
-                                                                                       Foreground="{StaticResource LauncherPageAccent}" HorizontalAlignment="Right"/>
-                                                                        </Grid>
-                                                                        <Slider x:Name="FrayxelTargetSlider" Maximum="240" Minimum="30" StepFrequency="5"
-                                                                                SmallChange="5" LargeChange="20" Value="120" IsThumbToolTipEnabled="False"
-                                                                                ValueChanged="OnFrayxelSliderChanged"
-                                                                                AutomationProperties.Name="Frayxel 目标帧率"/>
-                                                                    </StackPanel>
-                                                                </Border>
-                                                            </Grid>
+                                                        </Grid>
+                                                        <Grid>
+                                                            <Border x:Name="FrayxelMultPanel" Background="{StaticResource LauncherPageSurface}"
+                                                                    BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                                                    CornerRadius="10" Padding="12,10">
+                                                                <StackPanel Spacing="4">
+                                                                    <Grid>
+                                                                        <TextBlock Text="帧率倍率（Multiplier）" FontSize="13" FontWeight="SemiBold"/>
+                                                                        <TextBlock x:Name="FrayxelMultValue" Text="×2" FontSize="13" FontWeight="Bold"
+                                                                                   Foreground="{StaticResource LauncherPageAccent}" HorizontalAlignment="Right"/>
+                                                                    </Grid>
+                                                                    <Slider x:Name="FrayxelMultSlider" Maximum="6" Minimum="2" StepFrequency="1"
+                                                                            SmallChange="1" LargeChange="1" Value="2" IsThumbToolTipEnabled="False"
+                                                                            ValueChanged="OnFrayxelSliderChanged"
+                                                                            AutomationProperties.Name="Frayxel 帧率倍率"/>
+                                                                </StackPanel>
+                                                            </Border>
+                                                            <Border x:Name="FrayxelTargetPanel" Background="{StaticResource LauncherPageSurface}"
+                                                                    BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1"
+                                                                    CornerRadius="10" Padding="12,10" Visibility="Collapsed">
+                                                                <StackPanel Spacing="4">
+                                                                    <Grid>
+                                                                        <TextBlock Text="目标帧率（Target FPS）" FontSize="13" FontWeight="SemiBold"/>
+                                                                        <TextBlock x:Name="FrayxelTargetValue" Text="120 FPS" FontSize="13" FontWeight="Bold"
+                                                                                   Foreground="{StaticResource LauncherPageAccent}" HorizontalAlignment="Right"/>
+                                                                    </Grid>
+                                                                    <Slider x:Name="FrayxelTargetSlider" Maximum="240" Minimum="30" StepFrequency="5"
+                                                                            SmallChange="5" LargeChange="20" Value="120" IsThumbToolTipEnabled="False"
+                                                                            ValueChanged="OnFrayxelSliderChanged"
+                                                                            AutomationProperties.Name="Frayxel 目标帧率"/>
+                                                                </StackPanel>
+                                                            </Border>
                                                         </Grid>
                                                     </StackPanel>
                                                 </Border>
 
                                                 <Border Style="{StaticResource SectionCardStyle}">
                                                     <StackPanel Spacing="10">
-                                                        <TextBlock Text="显示与 HDR 选项" Style="{StaticResource SectionTitleStyle}"/>
+                                                        <TextBlock Text="显示与 HDR" Style="{StaticResource SectionTitleStyle}"/>
                                                         <Grid x:Name="FrayxelFlagsGrid" ColumnSpacing="10" RowSpacing="8">
                                                             <Border Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" CornerRadius="10" Padding="12,8">
                                                                 <Grid ColumnSpacing="8">
                                                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                                                    <StackPanel Spacing="1" VerticalAlignment="Center">
-                                                                        <TextBlock Text="HDR 支持（scRGB 线性光）" FontSize="13" FontWeight="SemiBold"/>
-                                                                        <TextBlock Text="系统 HDR 开启时自动启用 FP16 scRGB 链路，否则回退 SDR" FontSize="11"
+                                                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                                                        <TextBlock Text="HDR 支持（scRGB）" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                                                        <TextBlock Text="系统开启 HDR 时自动启用，否则回退 SDR" FontSize="11.5"
                                                                                    Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
                                                                     </StackPanel>
                                                                     <ToggleSwitch x:Name="FrayxelHdrSwitch" Grid.Column="1" MinWidth="0" OnContent="" OffContent="" Toggled="OnFrayxelParamToggled" AutomationProperties.Name="Frayxel HDR 支持"/>
@@ -2272,9 +2274,9 @@
                                                             <Border Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" CornerRadius="10" Padding="12,8">
                                                                 <Grid ColumnSpacing="8">
                                                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                                                    <StackPanel Spacing="1" VerticalAlignment="Center">
-                                                                        <TextBlock Text="VRR / 允许撕裂（低延迟）" FontSize="13" FontWeight="SemiBold"/>
-                                                                        <TextBlock Text="使用 ALLOW_TEARING 降低呈现延迟，兼容 G-Sync / FreeSync" FontSize="11"
+                                                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                                                        <TextBlock Text="VRR / 允许撕裂" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                                                        <TextBlock Text="降低输出延迟，兼容可变刷新率" FontSize="11.5"
                                                                                    Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
                                                                     </StackPanel>
                                                                     <ToggleSwitch x:Name="FrayxelTearingSwitch" Grid.Column="1" MinWidth="0" OnContent="" OffContent="" Toggled="OnFrayxelParamToggled" AutomationProperties.Name="Frayxel VRR 允许撕裂"/>
@@ -2283,9 +2285,9 @@
                                                             <Border Background="{StaticResource LauncherPageSurface}" BorderBrush="{StaticResource LauncherPageBorder}" BorderThickness="1" CornerRadius="10" Padding="12,8">
                                                                 <Grid ColumnSpacing="8">
                                                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                                                    <StackPanel Spacing="1" VerticalAlignment="Center">
-                                                                        <TextBlock Text="捕获鼠标光标" FontSize="13" FontWeight="SemiBold"/>
-                                                                        <TextBlock Text="在覆盖层中显示系统指针，避免游戏内菜单看不到鼠标" FontSize="11"
+                                                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                                                        <TextBlock Text="捕获鼠标光标" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                                                        <TextBlock Text="避免游戏内菜单指针被覆盖层遮挡" FontSize="11.5"
                                                                                    Foreground="{StaticResource LauncherPageMutedInk}" TextWrapping="Wrap"/>
                                                                     </StackPanel>
                                                                     <ToggleSwitch x:Name="FrayxelCursorSwitch" Grid.Column="1" MinWidth="0" OnContent="" OffContent="" Toggled="OnFrayxelParamToggled" AutomationProperties.Name="Frayxel 捕获鼠标光标"/>

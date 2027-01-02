@@ -2977,6 +2977,7 @@ public static class TileStyle
         public double IconSize;                   // 当前图标尺寸
         public Func<double, FrameworkElement>? DuckFactory; // LSFG 默认图标绘制器
         internal bool ShowsOptiScalerIcon;
+        internal bool ShowsFrayxelIcon;
     }
 
     /// <summary>
@@ -3153,8 +3154,22 @@ public static class TileStyle
         return (tile, refs);
     }
 
-    private static string EngineTitle(LaunchItem item) =>
-        string.IsNullOrWhiteSpace(item.Name) ? "小黄鸭" : item.Name;
+    private static string EngineTitle(LaunchItem item)
+    {
+        var isFrayxel = LosslessScalingService.UsesFrayxel(item);
+        if (string.IsNullOrWhiteSpace(item.Name) || string.Equals(item.Name.Trim(), "小黄鸭", StringComparison.Ordinal))
+            return isFrayxel ? "Frayxel" : "小黄鸭";
+        return item.Name;
+    }
+
+    private static FrameworkElement BuildFrayxelTileIcon(double size) => new Image
+    {
+        Width = size,
+        Height = size,
+        Stretch = Stretch.Uniform,
+        IsHitTestVisible = false,
+        Source = new Microsoft.UI.Xaml.Media.Imaging.SvgImageSource(new Uri("ms-appx:///Assets/Frayxel.svg"))
+    };
 
     /// <summary>把安装/运行状态、插帧状态与操作摘要写入磁贴引用</summary>
     public static void FillLosslessState(LosslessTileRefs refs, LaunchItem item)
@@ -3164,10 +3179,20 @@ public static class TileStyle
         var running = installed && (isFrayxel ? LosslessScalingService.IsFrayxelRunning : LosslessScalingService.IsRunning);
         var scaling = running && (isFrayxel ? LosslessScalingService.IsFrayxelScaling : LosslessScalingService.IsLsfgScaling);
 
-        if (refs.ShowsOptiScalerIcon && refs.Icon is not null && refs.DuckFactory is not null)
+        if (refs.Icon is not null)
         {
-            refs.Icon.Content = refs.DuckFactory(refs.IconSize);
-            refs.ShowsOptiScalerIcon = false;
+            if (isFrayxel && !refs.ShowsFrayxelIcon)
+            {
+                refs.Icon.Content = BuildFrayxelTileIcon(refs.IconSize);
+                refs.ShowsFrayxelIcon = true;
+                refs.ShowsOptiScalerIcon = false;
+            }
+            else if (!isFrayxel && (refs.ShowsFrayxelIcon || refs.ShowsOptiScalerIcon) && refs.DuckFactory is not null)
+            {
+                refs.Icon.Content = refs.DuckFactory(refs.IconSize);
+                refs.ShowsFrayxelIcon = false;
+                refs.ShowsOptiScalerIcon = false;
+            }
         }
         if (refs.Title is not null) refs.Title.Text = EngineTitle(item);
 

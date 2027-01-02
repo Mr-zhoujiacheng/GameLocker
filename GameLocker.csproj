@@ -50,6 +50,8 @@
     <Content Include="Assets\OptiScaler.svg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- 小黄鸭（LSFG）：编辑页「插帧引擎」下拉里与 OptiScaler 图标同一风格 -->
     <Content Include="Assets\LosslessScaling.svg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- Frayxel（FXFG）：内置开源光流引擎官方图标（MIT） -->
+    <Content Include="Assets\Frayxel.svg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\GameLibraryPlatforms\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\Trophy.svg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- 手柄映射编辑器的手柄底图（PC 通用 + 各掌机品牌线稿） -->

@@ -538,15 +538,15 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             list.Add(FtSendFolderButton);
             list.Add(FtRecvFolderButton);
         }
-        // 小黄鸭：引擎选择 + 对应引擎的参数项
+        // 小黄鸭：顶部按钮 + 引擎选择 + 对应引擎的参数项
         if (LosslessRow.Visibility == vis)
         {
             if (LosslessOpenAppButton.Visibility == vis) list.Add(LosslessOpenAppButton);
+            if (FrayxelSdkRestoreButton.Visibility == vis) list.Add(FrayxelSdkRestoreButton);
+            if (FrayxelSdkUpdateButton.Visibility == vis) list.Add(FrayxelSdkUpdateButton);
             list.Add(LosslessEngineCombo);
             if (LosslessFrayxelSection.Visibility == vis)
             {
-                if (FrayxelSdkRestoreButton.Visibility == vis) list.Add(FrayxelSdkRestoreButton);
-                list.Add(FrayxelSdkUpdateButton);
                 list.Add(FrayxelQualityCombo);
                 list.Add(FrayxelModeCombo);
                 if (FrayxelMultPanel.Visibility == vis) list.Add(FrayxelMultSlider);
@@ -1217,7 +1217,7 @@ public sealed partial class AddItemPage : Page, ISettingsGamepad
             WidgetKind.Backup => "存档备份",
             WidgetKind.GamepadMap => "手柄映射",
             WidgetKind.OptiScaler => "OptiScaler",
-            WidgetKind.LosslessScaling => "小黄鸭",
+            WidgetKind.LosslessScaling => IsFrayxelEngineSelected() ? "Frayxel" : "小黄鸭",
             WidgetKind.Drawer => "磁贴抽屉",
             WidgetKind.System => "系统面板",
             WidgetKind.Performance => "性能控制",

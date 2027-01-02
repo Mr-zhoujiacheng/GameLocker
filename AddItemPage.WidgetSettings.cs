@@ -38,12 +38,15 @@ public sealed partial class AddItemPage
             .ToDictionary(pair => pair.Source, pair => pair.Host);
         InstallInlineWidgetChoice(PerfFrameLimitBackendCombo, hosts[PerfFrameLimitBackendCombo], "全局锁帧技术");
         InstallInlineWidgetChoice(TranslateEngineCombo, hosts[TranslateEngineCombo], "翻译引擎");
+        InstallInlineWidgetChoice(LosslessEngineCombo, hosts[LosslessEngineCombo], "帧生成引擎");
 
         (ComboBox Source, string Title)[] choices =
         [
             (LosslessProfileCombo, "同步配置"),
             (LosslessFgAlgoCombo, "帧生成算法"),
             (LosslessFgModeCombo, "生成模式"),
+            (FrayxelQualityCombo, "合成档位"),
+            (FrayxelModeCombo, "生成模式"),
             (LosslessScalingTypeCombo, "缩放算法"),
             (LosslessScalingModeCombo, "缩放模式"),
             (LosslessCaptureApiCombo, "捕获 API"),

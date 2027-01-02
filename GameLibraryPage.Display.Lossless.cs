@@ -153,6 +153,23 @@ public sealed partial class GameLibraryPage
             Foreground = LauncherPageTheme.MutedInk,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
+        var headerIconHost = new ContentControl
+        {
+            Content = string.Equals(currentEngine, LosslessScalingService.EngineFrayxel, StringComparison.OrdinalIgnoreCase)
+                ? CreateFrayxelIcon(20)
+                : CreateLosslessDuckIcon(19),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var headerTitleText = new TextBlock
+        {
+            Text = string.Equals(currentEngine, LosslessScalingService.EngineFrayxel, StringComparison.OrdinalIgnoreCase)
+                ? "Frayxel 参数设置"
+                : "小黄鸭参数设置",
+            FontSize = 14.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = LauncherPageTheme.Ink,
+            VerticalAlignment = VerticalAlignment.Center
+        };
         var headerTitle = new StackPanel
         {
             Spacing = 1,
@@ -165,8 +182,8 @@ public sealed partial class GameLibraryPage
                     Spacing = 7,
                     Children =
                     {
-                        CreateLosslessDuckIcon(19),
-                        new TextBlock { Text = "小黄鸭参数设置", FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = LauncherPageTheme.Ink, VerticalAlignment = VerticalAlignment.Center }
+                        headerIconHost,
+                        headerTitleText
                     }
                 },
                 statusText
@@ -222,6 +239,8 @@ public sealed partial class GameLibraryPage
             lsfgHost.Visibility = isFx ? Visibility.Collapsed : Visibility.Visible;
             frayxelHost.Visibility = isFx ? Visibility.Visible : Visibility.Collapsed;
             openAppBtn.Visibility = isFx ? Visibility.Collapsed : Visibility.Visible;
+            headerIconHost.Content = isFx ? CreateFrayxelIcon(20) : CreateLosslessDuckIcon(19);
+            headerTitleText.Text = isFx ? "Frayxel 参数设置" : "小黄鸭参数设置";
             statusText.Text = isFx
                 ? (LosslessScalingService.IsFrayxelInstalled ? "内置 Frayxel 运行时已就绪（D3D11 + WGC + HDR）" : "缺少内置 Frayxel 运行时文件")
                 : syncStatus.Message;
@@ -981,7 +1000,7 @@ public sealed partial class GameLibraryPage
 
         capStack.Children.Add(BuildTwoColGrid(capApiRow, syncModeRow));
         capStack.Children.Add(BuildTwoColGrid(queueRow, latencyRow));
-        host.Children.Add(CreateDetailCard(capStack));
+        lsfgHost.Children.Add(CreateDetailCard(capStack));
 
         // =====================================================================
         // 6) 显示与辅助选项

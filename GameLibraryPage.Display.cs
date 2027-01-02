@@ -592,11 +592,12 @@ public sealed partial class GameLibraryPage
         var losslessUsesFrayxel = LosslessScalingService.UsesFrayxel(losslessWidget);
         var losslessReadyLabel = losslessUsesFrayxel ? "内置就绪" : "已安装";
         var losslessMissingLabel = losslessUsesFrayxel ? "运行时缺失" : "未检测到";
+        var frayxelColor = Color.FromArgb(0xFF, 0x29, 0xE8, 0xCE);
         var losslessCard = BuildDisplayToggleCard(
-            iconElement: CreateLosslessDuckIcon(22),
-            iconColor: duckColor,
+            iconElement: losslessUsesFrayxel ? CreateFrayxelIcon(22) : CreateLosslessDuckIcon(22),
+            iconColor: losslessUsesFrayxel ? frayxelColor : duckColor,
             iconRadius: iconRadius,
-            title: losslessUsesFrayxel ? "小黄鸭插帧 · Frayxel" : "小黄鸭插帧",
+            title: losslessUsesFrayxel ? "Frayxel 插帧" : "小黄鸭插帧",
             badgeText: _displayLosslessInstalledCache.HasValue ? (losslessInstalled ? losslessReadyLabel : losslessMissingLabel) : "检测中",
             badgeColor: losslessBadgeColor,
             subtitle: losslessUsesFrayxel
@@ -921,6 +922,14 @@ public sealed partial class GameLibraryPage
     }
 
     /// <summary>定制小黄鸭（Lossless Scaling）原生矢量图标，清晰耐看且无 SVG 跨窗体 COM 风险。</summary>
+    private static UIElement CreateFrayxelIcon(double size = 22) => new Image
+    {
+        Width = size,
+        Height = size,
+        Stretch = Stretch.Uniform,
+        Source = new Microsoft.UI.Xaml.Media.Imaging.SvgImageSource(new Uri("ms-appx:///Assets/Frayxel.svg"))
+    };
+
     private static UIElement CreateLosslessDuckIcon(double size = 22)
     {
         var canvas = new Canvas { Width = 36, Height = 36 };

@@ -13,7 +13,9 @@ public sealed partial class AddItemPage
     private bool _frayxelSdkBusy;
 
     private string SelectedLosslessEngine() =>
-        LosslessScalingService.NormalizeFrameGenEngine(ComboTag(LosslessEngineCombo, LosslessScalingService.EngineLsfg));
+        LosslessEngineCombo is null
+            ? LosslessScalingService.EngineLsfg
+            : LosslessScalingService.NormalizeFrameGenEngine(ComboTag(LosslessEngineCombo, LosslessScalingService.EngineLsfg));
 
     private bool IsFrayxelEngineSelected() =>
         string.Equals(SelectedLosslessEngine(), LosslessScalingService.EngineFrayxel, StringComparison.OrdinalIgnoreCase);
@@ -181,24 +183,22 @@ public sealed partial class AddItemPage
         var isFrayxel = IsFrayxelEngineSelected();
         LosslessLsfgSection.Visibility = isFrayxel ? Visibility.Collapsed : Visibility.Visible;
         LosslessFrayxelSection.Visibility = isFrayxel ? Visibility.Visible : Visibility.Collapsed;
+        if (LosslessHeroDuckIcon is not null)
+            LosslessHeroDuckIcon.Visibility = isFrayxel ? Visibility.Collapsed : Visibility.Visible;
+        if (LosslessHeroFrayxelIcon is not null)
+            LosslessHeroFrayxelIcon.Visibility = isFrayxel ? Visibility.Visible : Visibility.Collapsed;
         if (LosslessOpenAppButton is not null)
             LosslessOpenAppButton.Visibility = isFrayxel ? Visibility.Collapsed : Visibility.Visible;
+        if (FrayxelSdkUpdateButton is not null)
+            FrayxelSdkUpdateButton.Visibility = isFrayxel ? Visibility.Visible : Visibility.Collapsed;
 
         if (LosslessHeroTitleText is not null)
-            LosslessHeroTitleText.Text = isFrayxel ? "Frayxel（内置开源光流引擎）" : "小黄鸭（Lossless Scaling）";
-        if (LosslessEngineHintText is not null)
-            LosslessEngineHintText.Text = isFrayxel
-                ? "内置 MIT 开源 Frayxel SDK v0.9.1，支持 2×–6×、自适应目标帧率与 scRGB HDR；无需 Steam 小黄鸭，不注入游戏进程。"
-                : "使用 Steam 小黄鸭进行帧生成与缩放，保存时参数同步到本体 Settings.xml。";
-        if (LosslessSyncStatusText is not null)
+            LosslessHeroTitleText.Text = isFrayxel ? "Frayxel 帧生成" : "小黄鸭（Lossless Scaling）";
+        if (!isFrayxel)
         {
-            if (isFrayxel)
-            {
-                LosslessSyncStatusText.Text = LosslessScalingService.IsFrayxelInstalled
-                    ? "内置 Frayxel 运行时已就绪（D3D11 + WGC + HDR）"
-                    : "未检测到内置 Frayxel 运行时（Resources\\Frayxel）";
-            }
-            else
+            if (FrayxelSdkRestoreButton is not null) FrayxelSdkRestoreButton.Visibility = Visibility.Collapsed;
+            if (FrayxelSdkUpdateStatusText is not null) FrayxelSdkUpdateStatusText.Visibility = Visibility.Collapsed;
+            if (LosslessSyncStatusText is not null)
             {
                 var (_, status) = LosslessScalingService.ReadProfileParams(CurrentLosslessProfile());
                 LosslessSyncStatusText.Text = status.Message;
@@ -206,40 +206,42 @@ public sealed partial class AddItemPage
         }
         UpdateFrayxelConditionalPanels();
         RefreshFrayxelSdkStatus();
+        UpdateEditCategoryTabs();
     }
 
     private void RefreshFrayxelSdkStatus(string? overrideStatus = null)
     {
-        if (FrayxelSdkVersionText is null || FrayxelSdkUpdateStatusText is null) return;
+        if (!IsFrayxelEngineSelected()) return;
         var info = LosslessScalingService.FrayxelSdkUpdates.GetCurrentSdkInfo();
-        if (info is null)
+        if (LosslessSyncStatusText is not null)
         {
-            FrayxelSdkVersionText.Text = "Frayxel SDK：运行时缺失";
-            FrayxelSdkUpdateStatusText.Text = overrideStatus ?? "未检测到内置 Resources\\Frayxel\\frayxel_gpu.dll";
-            if (FrayxelSdkRestoreButton is not null) FrayxelSdkRestoreButton.Visibility = Visibility.Collapsed;
-            return;
+            if (info is null)
+                LosslessSyncStatusText.Text = "运行时缺失（Resources\\Frayxel）";
+            else
+                LosslessSyncStatusText.Text = info.IsUserUpdated
+                    ? $"SDK v{info.Version}（已更新 · 内置 v{info.BuiltInVersion}）"
+                    : $"SDK v{info.Version}（内置）· 运行时就绪";
         }
 
-        FrayxelSdkVersionText.Text = info.IsUserUpdated
-            ? $"Frayxel SDK：v{info.Version}（已在线更新 · 内置 v{info.BuiltInVersion}）"
-            : $"Frayxel SDK：v{info.Version}（内置）";
-        if (overrideStatus is not null)
-            FrayxelSdkUpdateStatusText.Text = overrideStatus;
-        else if (_pendingFrayxelRelease is { } pending && pending.Version > info.Version)
-            FrayxelSdkUpdateStatusText.Text = $"发现新版 v{pending.Version}（{pending.Size / 1024.0 / 1024.0:0.00} MB），点击右侧按钮下载并校验激活";
-        else
-            FrayxelSdkUpdateStatusText.Text = "支持从上游 GitHub 在线校验 SHA-256 与 ABI V2 后安全更新";
+        if (FrayxelSdkUpdateStatusText is not null)
+        {
+            string? note = overrideStatus;
+            if (note is null && info is not null && _pendingFrayxelRelease is { } pending && pending.Version > info.Version)
+                note = $"发现新版 v{pending.Version}（{pending.Size / 1024.0 / 1024.0:0.00} MB），点击右上角即可下载并校验激活";
+            FrayxelSdkUpdateStatusText.Text = note ?? "";
+            FrayxelSdkUpdateStatusText.Visibility = string.IsNullOrWhiteSpace(note) ? Visibility.Collapsed : Visibility.Visible;
+        }
 
         if (FrayxelSdkRestoreButton is not null)
         {
             var prevVis = FrayxelSdkRestoreButton.Visibility;
-            FrayxelSdkRestoreButton.Visibility = info.IsUserUpdated ? Visibility.Visible : Visibility.Collapsed;
+            FrayxelSdkRestoreButton.Visibility = info is { IsUserUpdated: true } ? Visibility.Visible : Visibility.Collapsed;
             if (prevVis != FrayxelSdkRestoreButton.Visibility) RebuildFormControls();
         }
         if (FrayxelSdkUpdateButtonText is not null && !_frayxelSdkBusy)
         {
-            FrayxelSdkUpdateButtonText.Text = _pendingFrayxelRelease is { } rel && rel.Version > info.Version
-                ? $"更新到 v{rel.Version}"
+            FrayxelSdkUpdateButtonText.Text = info is not null && _pendingFrayxelRelease is { } rel && rel.Version > info.Version
+                ? $"更新 v{rel.Version}"
                 : "检查更新";
         }
     }
@@ -300,7 +302,8 @@ public sealed partial class AddItemPage
             _frayxelSdkBusy = false;
             if (FrayxelSdkUpdateButton is not null) FrayxelSdkUpdateButton.IsEnabled = true;
             if (FrayxelSdkRestoreButton is not null) FrayxelSdkRestoreButton.IsEnabled = true;
-            RefreshFrayxelSdkStatus(FrayxelSdkUpdateStatusText?.Text);
+            var keepNote = FrayxelSdkUpdateStatusText?.Visibility == Visibility.Visible ? FrayxelSdkUpdateStatusText.Text : null;
+            RefreshFrayxelSdkStatus(keepNote);
         }
     }
 

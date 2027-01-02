@@ -102,7 +102,6 @@ public sealed partial class XboxBigScreenPage
             SwitchDetailBackBtn.Background = actionBg;
             SwitchDetailBackBtn.BorderBrush = border;
             SwitchDetailBackIcon.Foreground = primaryInk;
-            SwitchDetailBackLabel.Foreground = primaryInk;
 
             SwitchDetailTopTitle.Foreground = primaryInk;
             SwitchDetailTopPlatformBadge.Background = light ? SwitchLightSubBadgeBg : SwitchDarkSubBadgeBg;
@@ -213,7 +212,8 @@ public sealed partial class XboxBigScreenPage
 
         if (IsXboxTheme && XboxGameDetailView is not null)
         {
-            XboxDetailBackLabel.Text = backLabel;
+            ToolTipService.SetToolTip(XboxDetailBackBtn, $"{backLabel} (B)");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(XboxDetailBackBtn, backLabel);
             if (!ReferenceEquals(XboxDetailCoverImg.Source, squareBmp))
                 XboxDetailCoverImg.Source = squareBmp;
             XboxDetailRunningBadge.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
@@ -300,7 +300,8 @@ public sealed partial class XboxBigScreenPage
         }
         else if (IsSwitchTheme && SwitchGameDetailView is not null)
         {
-            SwitchDetailBackLabel.Text = backLabel;
+            ToolTipService.SetToolTip(SwitchDetailBackBtn, $"{backLabel} (B)");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SwitchDetailBackBtn, backLabel);
             SwitchDetailTopTitle.Text = game.DisplayName;
             SwitchDetailTopPlatformText.Text = platformLabel;
             if (platformSvg is not null)
@@ -662,19 +663,13 @@ public sealed partial class XboxBigScreenPage
     {
         var btn = new Button
         {
+            Style = (Style)Resources["PsCardButtonStyle"],
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
-            MinWidth = 0,
-            MinHeight = 0,
-            Padding = new Thickness(0),
             CornerRadius = new CornerRadius(cornerRadius),
             Background = idleBg,
             BorderBrush = idleBorder,
             BorderThickness = new Thickness(1),
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            VerticalContentAlignment = VerticalAlignment.Stretch,
-            IsTabStop = false,
-            AllowFocusOnInteraction = false,
             Content = visual
         };
         var idx = _customDetailContentCards.Count;
@@ -1968,10 +1963,14 @@ public sealed partial class XboxBigScreenPage
             else if (IsSwitchTheme)
             {
                 var idleBorder = isPlay ? ClearBrush : SwitchBorderBrush;
-                btn.BorderBrush = focused ? (isPlay ? Switch2FocusGradientBrush : Switch2FocusGradientBrush) : idleBorder;
+                btn.BorderBrush = focused ? Switch2FocusGradientBrush : idleBorder;
                 btn.BorderThickness = new Thickness(focused ? 3.0 : (isPlay ? 0.0 : 1.0));
             }
-            AnimateTileTransform(btn, focused ? 1.025 : 1.0, focused ? -1.0 : 0.0, 1.0, animate: true);
+            Canvas.SetZIndex(btn, focused ? 10 : 1);
+            AnimateTileTransform(btn, focused ? 1.015 : 1.0, focused ? -1.0 : 0.0, 1.0, animate: true);
+
+            if (focused && IsSwitchTheme && SwitchDetailLeftScroll is not null)
+                ScrollSwitchDetailActionIntoView(btn);
         }
 
         for (var i = 0; i < _customDetailContentCards.Count; i++)
@@ -1979,9 +1978,10 @@ public sealed partial class XboxBigScreenPage
             var btn = _customDetailContentCards[i].Button;
             var focused = _customDetailFocusArea == CustomDetailFocusArea.Content && i == _customDetailContentIndex;
             var idleBorder = IsSwitchTheme ? SwitchBorderBrush : XboxDetailIdleBorder;
+            Canvas.SetZIndex(btn, focused ? 10 : 1);
             btn.BorderBrush = focused ? focusRing : idleBorder;
             btn.BorderThickness = new Thickness(focused ? (IsSwitchTheme ? 3.0 : 2.5) : 1.0);
-            AnimateTileTransform(btn, focused ? 1.015 : 1.0, focused ? -2.0 : 0.0, 1.0, animate: true);
+            AnimateTileTransform(btn, focused ? 1.012 : 1.0, focused ? -2.0 : 0.0, 1.0, animate: true);
 
             if (focused && scrollIntoView)
                 ScrollCustomDetailCardIntoView(btn);
@@ -1999,6 +1999,25 @@ public sealed partial class XboxBigScreenPage
         }
         if (HintShoulderLabel is not null)
             HintShoulderLabel.Text = "切换标签";
+    }
+
+    private void ScrollSwitchDetailActionIntoView(FrameworkElement target)
+    {
+        var sv = SwitchDetailLeftScroll;
+        if (sv is null || sv.ViewportHeight <= 20 || sv.Content is not UIElement content) return;
+        try
+        {
+            var pt = target.TransformToVisual(content).TransformPoint(new Point(0, 0));
+            var top = pt.Y;
+            var bottom = top + target.ActualHeight;
+            var cur = sv.VerticalOffset;
+            var vp = sv.ViewportHeight;
+            if (top < cur + 10)
+                sv.ChangeView(null, Math.Max(0, top - 12), null, disableAnimation: false);
+            else if (bottom > cur + vp - 10)
+                sv.ChangeView(null, Math.Max(0, bottom - vp + 16), null, disableAnimation: false);
+        }
+        catch { }
     }
 
     private void ScrollCustomDetailCardIntoView(FrameworkElement target)

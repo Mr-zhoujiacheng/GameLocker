@@ -1244,7 +1244,7 @@ public sealed partial class XboxBigScreenPage
                 var xbSecondaryBg = new SolidColorBrush(Color.FromArgb(0xD8, 0x1B, 0x20, 0x25));
                 foreach (var btn in new[] { StopGameButton, FavoriteActionButton, GameSettingsActionButton, ModActionButton, CloudSaveStatusButton, AllGamesPreviewAddButton, BackToAllGamesButton })
                 {
-                    btn.CornerRadius = secondaryRadius;
+                    btn.CornerRadius = ReferenceEquals(btn, BackToAllGamesButton) ? new CornerRadius(6) : secondaryRadius;
                     btn.Background = xbSecondaryBg;
                 }
 
@@ -1297,7 +1297,7 @@ public sealed partial class XboxBigScreenPage
                 var nsSecondaryBg = new SolidColorBrush(Color.FromArgb(0xE2, 0x34, 0x38, 0x42));
                 foreach (var btn in new[] { StopGameButton, FavoriteActionButton, GameSettingsActionButton, ModActionButton, CloudSaveStatusButton, AllGamesPreviewAddButton, BackToAllGamesButton })
                 {
-                    btn.CornerRadius = secondaryRadius;
+                    btn.CornerRadius = ReferenceEquals(btn, BackToAllGamesButton) ? new CornerRadius(18) : secondaryRadius;
                     btn.Background = nsSecondaryBg;
                 }
 
@@ -1341,7 +1341,7 @@ public sealed partial class XboxBigScreenPage
                 var psSecondaryBg = new SolidColorBrush(Color.FromArgb(0x34, 0x19, 0x23, 0x38));
                 foreach (var btn in new[] { StopGameButton, FavoriteActionButton, GameSettingsActionButton, ModActionButton, CloudSaveStatusButton, AllGamesPreviewAddButton, BackToAllGamesButton })
                 {
-                    btn.CornerRadius = secondaryRadius;
+                    btn.CornerRadius = ReferenceEquals(btn, BackToAllGamesButton) ? new CornerRadius(18) : secondaryRadius;
                     btn.Background = psSecondaryBg;
                 }
 
@@ -1443,7 +1443,7 @@ public sealed partial class XboxBigScreenPage
                 AllGamesTabSegmentedHost.Background = ClearBrush;
                 AllGamesTabSegmentedHost.BorderBrush = ClearBrush;
                 AllGamesTabSegmentedHost.BorderThickness = new Thickness(0);
-                AllGamesTabSegmentedHost.Padding = new Thickness(0);
+                AllGamesTabStack.Margin = new Thickness(0);
                 AllGamesTabAllButton.Height = 36;
                 AllGamesTabFavButton.Height = 36;
 
@@ -1590,10 +1590,10 @@ public sealed partial class XboxBigScreenPage
                     AllGamesTopRule.Background = subtleBorder;
 
                 AllGamesTabSegmentedHost.CornerRadius = new CornerRadius(19);
-                AllGamesTabSegmentedHost.Padding = new Thickness(3.5);
                 AllGamesTabSegmentedHost.Background = lightSwitch ? SwitchLightTabHostBg : SwitchDarkTabHostBg;
                 AllGamesTabSegmentedHost.BorderBrush = subtleBorder;
                 AllGamesTabSegmentedHost.BorderThickness = new Thickness(1);
+                AllGamesTabStack.Margin = new Thickness(4);
                 AllGamesTabAllButton.Height = 32;
                 AllGamesTabFavButton.Height = 32;
 
@@ -1688,7 +1688,7 @@ public sealed partial class XboxBigScreenPage
                 AllGamesTabSegmentedHost.Background = ClearBrush;
                 AllGamesTabSegmentedHost.BorderBrush = ClearBrush;
                 AllGamesTabSegmentedHost.BorderThickness = new Thickness(0);
-                AllGamesTabSegmentedHost.Padding = new Thickness(0);
+                AllGamesTabStack.Margin = new Thickness(0);
                 AllGamesTabAllButton.Height = 38;
                 AllGamesTabFavButton.Height = 38;
 

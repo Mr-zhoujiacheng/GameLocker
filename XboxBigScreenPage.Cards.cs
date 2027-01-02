@@ -54,7 +54,7 @@ public sealed partial class XboxBigScreenPage
 
         // 详情页展开时 DetailStageTransform.TranslateY = 4，扣除底部被 MainStage.Clip 裁去的 4px
         var visH = Math.Max(360.0, viewport - 4.0);
-        var padTop = Math.Clamp(Math.Round(visH * 0.016), 8.0, 20.0);
+        var padTop = Math.Clamp(Math.Round(visH * 0.018), 10.0, 20.0);
         var defaultGap = Math.Max(padTop + 12.0, Math.Clamp(Math.Round(visH * 0.044), 20.0, 32.0));
         var pairTarget = Math.Max(320.0, visH + 12.0 - padTop - 2.0 * defaultGap);
 
@@ -69,8 +69,8 @@ public sealed partial class XboxBigScreenPage
 
         var header2H = Row2NewsHeader?.ActualHeight > 4 ? Row2NewsHeader.ActualHeight : 22.0;
         var header3H = Row3MediaHeader?.ActualHeight > 4 ? Row3MediaHeader.ActualHeight : 22.0;
-        var chrome2 = header2H + 14.0; // Section Spacing(2) + NewsRowPanel 竖向 Margin(6+6)
-        var chrome3 = header3H + 14.0;
+        var chrome2 = header2H + 24.0; // Section Spacing(2) + NewsRowPanel 竖向 Margin(11+11)
+        var chrome3 = header3H + 24.0;
 
         var newsCardH = Math.Max(150.0, Math.Floor(row2H - chrome2));
         var mediaCardH = Math.Max(146.0, Math.Floor(row3H - chrome3));
@@ -257,19 +257,13 @@ public sealed partial class XboxBigScreenPage
     {
         var btn = new Button
         {
+            Style = (Style)Resources["PsCardButtonStyle"],
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Height = _detailRow1Height,
-            MinWidth = 0,
-            MinHeight = 0,
-            Padding = new Thickness(0),
             CornerRadius = new CornerRadius(ThemeCardCornerRadius),
             Background = ThemeCardSurfaceBrush,
             BorderBrush = GetThemeIdleBorderBrush(),
             BorderThickness = new Thickness(1),
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            VerticalContentAlignment = VerticalAlignment.Stretch,
-            IsTabStop = false,
-            AllowFocusOnInteraction = false,
             Content = content
         };
 
@@ -300,19 +294,13 @@ public sealed partial class XboxBigScreenPage
     {
         var btn = new Button
         {
+            Style = (Style)Resources["PsCardButtonStyle"],
             Width = width,
             Height = height,
-            MinWidth = 0,
-            MinHeight = 0,
-            Padding = new Thickness(0),
             CornerRadius = new CornerRadius(ThemeShelfCornerRadius),
             Background = ThemeCardSurfaceBrush,
             BorderBrush = GetThemeIdleBorderBrush(),
             BorderThickness = new Thickness(1),
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            VerticalContentAlignment = VerticalAlignment.Stretch,
-            IsTabStop = false,
-            AllowFocusOnInteraction = false,
             Content = content
         };
 
@@ -1789,7 +1777,7 @@ public sealed partial class XboxBigScreenPage
             Canvas.SetZIndex(btn, focused ? 10 : 1);
             btn.BorderBrush = focused ? accent : idleBorder;
             btn.BorderThickness = new Thickness(focused ? 2.5 : 1);
-            AnimateTileTransform(btn, focused ? 1.035 : 1.0, focused ? -4.0 : 0.0, focused ? 1.0 : 0.92, animate: true);
+            AnimateTileTransform(btn, focused ? 1.026 : 1.0, focused ? -3.0 : 0.0, focused ? 1.0 : 0.92, animate: true);
         }
 
         // 第三排：官方壁纸 + 截图相册横滑
@@ -1800,7 +1788,7 @@ public sealed partial class XboxBigScreenPage
             Canvas.SetZIndex(btn, focused ? 10 : 1);
             btn.BorderBrush = focused ? accent : idleBorder;
             btn.BorderThickness = new Thickness(focused ? 2.5 : 1);
-            AnimateTileTransform(btn, focused ? 1.035 : 1.0, focused ? -4.0 : 0.0, focused ? 1.0 : 0.92, animate: true);
+            AnimateTileTransform(btn, focused ? 1.026 : 1.0, focused ? -3.0 : 0.0, focused ? 1.0 : 0.92, animate: true);
         }
 
         if (!scrollIntoView) return;

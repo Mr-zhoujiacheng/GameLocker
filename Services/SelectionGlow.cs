@@ -330,7 +330,22 @@ internal sealed class SelectionGlow
             {
                 var hostRect = host.TransformToVisual(_layer)
                     .TransformBounds(new Rect(0, 0, host.ActualWidth, host.ActualHeight));
-                clip = hostRect;
+                // 横向适度外扩以防满宽控件左右选中框与光晕被裁切；纵向在滚到顶/底且目标完整可见时也留出光晕余量，避免首尾控件上下被平切。
+                var padX = _thickness.Length > 0 ? _thickness[^1] + 2 : 16;
+                var maxW = _layer.ActualWidth > 0 ? _layer.ActualWidth : hostRect.Right + padX;
+                var maxH = _layer.ActualHeight > 0 ? _layer.ActualHeight : hostRect.Bottom + padX;
+                var left = Math.Max(0, hostRect.X - padX);
+                var right = Math.Min(maxW, hostRect.Right + padX);
+                var top = hostRect.Y;
+                var bottom = hostRect.Bottom;
+                if (host is ScrollViewer sv)
+                {
+                    if (sv.VerticalOffset <= 0.5 && rect.Top >= hostRect.Y - 1)
+                        top = Math.Max(0, hostRect.Y - 10);
+                    if (sv.VerticalOffset >= sv.ScrollableHeight - 0.5 && rect.Bottom <= hostRect.Bottom + 1)
+                        bottom = Math.Min(maxH, hostRect.Bottom + 10);
+                }
+                clip = new Rect(left, top, Math.Max(0, right - left), Math.Max(0, bottom - top));
             }
         }
         catch (InvalidOperationException)

@@ -1077,8 +1077,8 @@ public sealed partial class XboxBigScreenPage
         }
 
         coverBox.Children.Add(haloBorder);
-        coverBox.Children.Add(focusRing);
         coverBox.Children.Add(artHost);
+        coverBox.Children.Add(focusRing);
 
         var btn = new Button
         {
@@ -1196,7 +1196,7 @@ public sealed partial class XboxBigScreenPage
         if (Math.Abs(AllGamesGridPanel.Margin.Left - edgeMargin) > 0.5
             || Math.Abs(AllGamesGridPanel.Margin.Right - edgeMargin) > 0.5)
         {
-            AllGamesGridPanel.Margin = new Thickness(edgeMargin, 10, edgeMargin, 28);
+            AllGamesGridPanel.Margin = new Thickness(edgeMargin, 14, edgeMargin, 28);
             AllGamesHeaderBar.Margin = new Thickness(headerMarginX, 18, headerMarginX, 10);
             if (AllGamesTopRule is not null) AllGamesTopRule.Margin = new Thickness(headerMarginX, 0, headerMarginX, 8);
             if (AllGamesFocusBanner is not null) AllGamesFocusBanner.Margin = new Thickness(headerMarginX, 0, headerMarginX, 6);

@@ -133,6 +133,7 @@ public sealed partial class XboxBigScreenPage : Page
     private sealed class TileTransformState
     {
         public bool TransitionsAttached;
+        public bool SizeHooked;
         public double Scale = double.NaN;
         public double TranslateY = double.NaN;
         public double Opacity = double.NaN;
@@ -1647,8 +1648,21 @@ public sealed partial class XboxBigScreenPage : Page
     private static void AnimateTileTransform(Button btn, double scale, double translateY, double opacity, bool animate)
     {
         // WinUI 禁止在同一按钮上混用 RenderTransform 和 CenterPoint / Scale / Translation。
-        // 详情卡和全部游戏卡统一在这里设置缩放中心和位移。
+        // 详情卡和全部游戏卡统一在这里设置缩放中心和位移；挂载 SizeChanged 保证首帧布局后仍精准居中缩放，防止向右下偏移裁切边框。
         var state = TileTransformStates.GetOrCreateValue(btn);
+        if (!state.SizeHooked)
+        {
+            state.SizeHooked = true;
+            btn.SizeChanged += static (s, e) =>
+            {
+                if (s is Button b && e.NewSize.Width > 1 && e.NewSize.Height > 1)
+                {
+                    var c = new Vector3((float)(e.NewSize.Width * 0.5), (float)(e.NewSize.Height * 0.5), 0f);
+                    if (b.CenterPoint != c) b.CenterPoint = c;
+                }
+            };
+        }
+
         var unchanged = !double.IsNaN(state.Scale)
             && Math.Abs(state.Scale - scale) < 0.002
             && Math.Abs(state.TranslateY - translateY) < 0.2
@@ -2721,7 +2735,7 @@ public sealed partial class XboxBigScreenPage : Page
                 }
                 var targetZ = focused ? 10 : 1;
                 if (Canvas.GetZIndex(btn) != targetZ) Canvas.SetZIndex(btn, targetZ);
-                AnimateTileTransform(btn, focused ? 1.14 : 1.0, focused ? -2.0 : 0.0, 1.0, animate: true);
+                AnimateTileTransform(btn, focused ? 1.10 : 1.0, focused ? -2.0 : 0.0, 1.0, animate: true);
             }
             else if (IsXboxTheme && !_detailExpanded && _libraryDetailGame is null)
             {

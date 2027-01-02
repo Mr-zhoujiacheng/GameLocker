@@ -51,9 +51,7 @@
                         <Grid x:Name="Root">
                             <Border x:Name="Chrome"
                                     CornerRadius="{TemplateBinding CornerRadius}"
-                                    Background="{TemplateBinding Background}"
-                                    BorderBrush="{TemplateBinding BorderBrush}"
-                                    BorderThickness="{TemplateBinding BorderThickness}"/>
+                                    Background="{TemplateBinding Background}"/>
                             <Border x:Name="HoverOverlay"
                                     CornerRadius="{TemplateBinding CornerRadius}"
                                     Background="#228096B0"
@@ -63,6 +61,11 @@
                                               Margin="{TemplateBinding Padding}"
                                               HorizontalAlignment="Center"
                                               VerticalAlignment="Center"/>
+                            <Border x:Name="BorderOverlay"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    IsHitTestVisible="False"/>
                             <VisualStateManager.VisualStateGroups>
                                 <VisualStateGroup x:Name="CommonStates">
                                     <VisualState x:Name="Normal"/>
@@ -106,15 +109,18 @@
                         <Grid x:Name="Root">
                             <Border x:Name="Chrome"
                                     CornerRadius="{TemplateBinding CornerRadius}"
-                                    Background="{TemplateBinding Background}"
-                                    BorderBrush="{TemplateBinding BorderBrush}"
-                                    BorderThickness="{TemplateBinding BorderThickness}"/>
+                                    Background="{TemplateBinding Background}"/>
                             <Border x:Name="HoverOverlay"
                                     CornerRadius="{TemplateBinding CornerRadius}"
                                     Background="#268096B0"
                                     Opacity="0"
                                     IsHitTestVisible="False"/>
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <Border x:Name="BorderOverlay"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    IsHitTestVisible="False"/>
                             <VisualStateManager.VisualStateGroups>
                                 <VisualStateGroup x:Name="CommonStates">
                                     <VisualState x:Name="Normal"/>
@@ -192,9 +198,7 @@
                     <ControlTemplate TargetType="Button">
                         <Grid x:Name="Root">
                             <Border CornerRadius="{TemplateBinding CornerRadius}"
-                                    Background="{TemplateBinding Background}"
-                                    BorderBrush="{TemplateBinding BorderBrush}"
-                                    BorderThickness="{TemplateBinding BorderThickness}"/>
+                                    Background="{TemplateBinding Background}"/>
                             <Border x:Name="HoverOverlay"
                                     CornerRadius="{TemplateBinding CornerRadius}"
                                     Background="#22FFFFFF"
@@ -203,6 +207,11 @@
                             <ContentPresenter Margin="{TemplateBinding Padding}"
                                               HorizontalAlignment="Center"
                                               VerticalAlignment="Center"/>
+                            <Border x:Name="BorderOverlay"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    IsHitTestVisible="False"/>
                             <VisualStateManager.VisualStateGroups>
                                 <VisualStateGroup x:Name="CommonStates">
                                     <VisualState x:Name="Normal"/>
@@ -246,17 +255,20 @@
                     <ControlTemplate TargetType="Button">
                         <Grid x:Name="Root">
                             <Border CornerRadius="{TemplateBinding CornerRadius}"
-                                    Background="{TemplateBinding Background}"
-                                    BorderBrush="{TemplateBinding BorderBrush}"
-                                    BorderThickness="{TemplateBinding BorderThickness}"/>
+                                    Background="{TemplateBinding Background}"/>
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
                             <Border x:Name="HoverOverlay"
                                     CornerRadius="{TemplateBinding CornerRadius}"
                                     Background="#24FFFFFF"
                                     Opacity="0"
                                     IsHitTestVisible="False"/>
-                            <ContentPresenter Margin="{TemplateBinding Padding}"
-                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                            <Border x:Name="BorderOverlay"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    IsHitTestVisible="False"/>
                             <VisualStateManager.VisualStateGroups>
                                 <VisualStateGroup x:Name="CommonStates">
                                     <VisualState x:Name="Normal"/>
@@ -268,6 +280,60 @@
                                     <VisualState x:Name="Pressed">
                                         <VisualState.Setters>
                                             <Setter Target="Root.Opacity" Value="0.84"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 主机全屏详情/画廊通用卡片按钮模板（边框层置顶，绝不被内部图片/渐变覆盖，也不被系统默认 PointerOver 劫持描边） -->
+        <Style x:Key="PsCardButtonStyle" TargetType="Button">
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="MinHeight" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="UseSystemFocusVisuals" Value="False"/>
+            <Setter Property="IsTabStop" Value="False"/>
+            <Setter Property="AllowFocusOnInteraction" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid x:Name="Root">
+                            <Border CornerRadius="{TemplateBinding CornerRadius}"
+                                    Background="{TemplateBinding Background}"/>
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                            <Border x:Name="HoverOverlay"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    Background="#188096B0"
+                                    Opacity="0"
+                                    IsHitTestVisible="False"/>
+                            <Border x:Name="BorderOverlay"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    IsHitTestVisible="False"/>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal"/>
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="HoverOverlay.Opacity" Value="1"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="HoverOverlay.Opacity" Value="1"/>
+                                            <Setter Target="Root.Opacity" Value="0.9"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                 </VisualStateGroup>
@@ -629,9 +695,10 @@
                             </StackPanel>
                         </Border>
 
-                        <Border x:Name="SwitchTopTabHost" CornerRadius="19" Padding="3.5" Background="#FFDDE1E7"
-                                BorderBrush="#14000000" BorderThickness="1" VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal" Spacing="2">
+                        <Grid VerticalAlignment="Center">
+                            <Border x:Name="SwitchTopTabHost" CornerRadius="19" Background="#FFDDE1E7"
+                                    BorderBrush="#14000000" BorderThickness="1" IsHitTestVisible="False"/>
+                            <StackPanel Orientation="Horizontal" Spacing="2" Margin="4">
                                 <Button x:Name="SwitchNavGamesBtn" Style="{StaticResource PsTopTabButton}"
                                         Height="32" FontSize="13.5" Padding="15,0" CornerRadius="15.5"
                                         Tag="Games" Click="OnTopTabClicked">
@@ -643,7 +710,7 @@
                                     <TextBlock x:Name="SwitchNavFavoritesLabel" Text="喜欢" VerticalAlignment="Center"/>
                                 </Button>
                             </StackPanel>
-                        </Border>
+                        </Grid>
                     </StackPanel>
 
                     <!-- 右上：Nintendo Switch 2 原味浅色极简状态（深炭时间 · Wi-Fi · 绿芯电池%） -->
@@ -976,74 +1043,75 @@
                         <Grid HorizontalAlignment="Center">
                             <!-- 柔雾悬浮阴影背板 -->
                             <Border x:Name="SwitchDockShadow" CornerRadius="40" Background="#16000000" Margin="6,7,6,-4" IsHitTestVisible="False"/>
-                            <!-- Switch 2 纯白/深黑悬浮大胶囊（随昼夜切换） -->
-                            <Border x:Name="SwitchDockPill" CornerRadius="39" Padding="15,10"
-                                    Background="#F2FFFFFF" BorderBrush="#FFFFFFFF" BorderThickness="1.2">
-                                <StackPanel x:Name="SwitchCircularDockRow" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
-                                    <Button x:Name="SwitchDockPlayBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
-                                            Width="58" Height="58" CornerRadius="29" Padding="0" Tag="开始游玩"
-                                            Background="#FFE60012" BorderBrush="Transparent" BorderThickness="0"
-                                            Click="OnPlayPrimaryClicked">
-                                        <FontIcon x:Name="SwitchDockPlayIcon" Glyph="&#xE768;" FontSize="22" Foreground="#FFFFFFFF"/>
-                                    </Button>
+                            <!-- Switch 2 纯白/深黑悬浮大胶囊（独立背板层，避免 CornerRadius 裁剪聚焦放大图标与选中环） -->
+                            <Border x:Name="SwitchDockPill" CornerRadius="39"
+                                    Background="#F2FFFFFF" BorderBrush="#FFFFFFFF" BorderThickness="1.2"
+                                    IsHitTestVisible="False"/>
+                            <StackPanel x:Name="SwitchCircularDockRow" Orientation="Horizontal" Spacing="10"
+                                        HorizontalAlignment="Center" Margin="16,10">
+                                <Button x:Name="SwitchDockPlayBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                        Width="58" Height="58" CornerRadius="29" Padding="0" Tag="开始游玩"
+                                        Background="#FFE60012" BorderBrush="Transparent" BorderThickness="0"
+                                        Click="OnPlayPrimaryClicked">
+                                    <FontIcon x:Name="SwitchDockPlayIcon" Glyph="&#xE768;" FontSize="22" Foreground="#FFFFFFFF"/>
+                                </Button>
 
-                                    <Button x:Name="SwitchDockStopBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
-                                            Width="58" Height="58" CornerRadius="29" Padding="0" Tag="关闭游戏"
-                                            Visibility="Collapsed" Background="Transparent" BorderBrush="Transparent" BorderThickness="0"
-                                            Click="OnStopGameClicked">
-                                        <FontIcon Glyph="&#xE71A;" FontSize="21" Foreground="#FFE63946"/>
-                                    </Button>
+                                <Button x:Name="SwitchDockStopBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                        Width="58" Height="58" CornerRadius="29" Padding="0" Tag="关闭游戏"
+                                        Visibility="Collapsed" Background="Transparent" BorderBrush="Transparent" BorderThickness="0"
+                                        Click="OnStopGameClicked">
+                                    <FontIcon Glyph="&#xE71A;" FontSize="21" Foreground="#FFE63946"/>
+                                </Button>
 
-                                    <Button x:Name="SwitchDockFavoriteBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
-                                            Width="58" Height="58" CornerRadius="29" Padding="0" Tag="喜欢"
-                                            Background="Transparent" BorderBrush="Transparent" BorderThickness="0"
-                                            Click="OnToggleFavoriteClicked">
-                                        <FontIcon x:Name="SwitchDockFavoriteIcon" Glyph="&#xEB51;" FontSize="22" Foreground="#FFF59E0B"/>
-                                    </Button>
+                                <Button x:Name="SwitchDockFavoriteBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                        Width="58" Height="58" CornerRadius="29" Padding="0" Tag="喜欢"
+                                        Background="Transparent" BorderBrush="Transparent" BorderThickness="0"
+                                        Click="OnToggleFavoriteClicked">
+                                    <FontIcon x:Name="SwitchDockFavoriteIcon" Glyph="&#xEB51;" FontSize="22" Foreground="#FFF59E0B"/>
+                                </Button>
 
-                                    <Button x:Name="SwitchDockDetailsBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
-                                            Width="58" Height="58" CornerRadius="29" Padding="0" Tag="游戏详情"
-                                            Background="Transparent" BorderBrush="Transparent" BorderThickness="0"
-                                            Click="OnXboxExpandDetailsClicked">
-                                        <FontIcon Glyph="&#xE8A1;" FontSize="22" Foreground="#FF22B55A"/>
-                                    </Button>
+                                <Button x:Name="SwitchDockDetailsBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                        Width="58" Height="58" CornerRadius="29" Padding="0" Tag="游戏详情"
+                                        Background="Transparent" BorderBrush="Transparent" BorderThickness="0"
+                                        Click="OnXboxExpandDetailsClicked">
+                                    <FontIcon Glyph="&#xE8A1;" FontSize="22" Foreground="#FF22B55A"/>
+                                </Button>
 
-                                    <Button x:Name="SwitchDockAllGamesBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
-                                            Width="58" Height="58" CornerRadius="29" Padding="0" Tag="全部软件"
-                                            Background="Transparent" BorderBrush="Transparent" BorderThickness="0"
-                                            Click="OnOpenAllGamesClicked">
-                                        <FontIcon Glyph="&#xF0E2;" FontSize="21" Foreground="#FFFF6B1A"/>
-                                    </Button>
+                                <Button x:Name="SwitchDockAllGamesBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                        Width="58" Height="58" CornerRadius="29" Padding="0" Tag="全部软件"
+                                        Background="Transparent" BorderBrush="Transparent" BorderThickness="0"
+                                        Click="OnOpenAllGamesClicked">
+                                    <FontIcon Glyph="&#xF0E2;" FontSize="21" Foreground="#FFFF6B1A"/>
+                                </Button>
 
-                                    <Button x:Name="SwitchDockModBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
-                                            Width="58" Height="58" CornerRadius="29" Padding="0" Tag="MOD 专区"
-                                            Visibility="Collapsed" Background="Transparent" BorderBrush="Transparent" BorderThickness="0"
-                                            Click="OnModActionClicked">
-                                        <FontIcon Glyph="&#xEA86;" FontSize="22" Foreground="#FF2563EB"/>
-                                    </Button>
+                                <Button x:Name="SwitchDockModBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                        Width="58" Height="58" CornerRadius="29" Padding="0" Tag="MOD 专区"
+                                        Visibility="Collapsed" Background="Transparent" BorderBrush="Transparent" BorderThickness="0"
+                                        Click="OnModActionClicked">
+                                    <FontIcon Glyph="&#xEA86;" FontSize="22" Foreground="#FF2563EB"/>
+                                </Button>
 
-                                    <Button x:Name="SwitchDockManageBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
-                                            Width="58" Height="58" CornerRadius="29" Padding="0" Tag="软件管理"
-                                            Background="Transparent" BorderBrush="Transparent" BorderThickness="0"
-                                            Click="OnGameSettingsActionClicked">
-                                        <FontIcon Glyph="&#xE9E9;" FontSize="22" Foreground="#FF0EA5C6"/>
-                                    </Button>
+                                <Button x:Name="SwitchDockManageBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                        Width="58" Height="58" CornerRadius="29" Padding="0" Tag="软件管理"
+                                        Background="Transparent" BorderBrush="Transparent" BorderThickness="0"
+                                        Click="OnGameSettingsActionClicked">
+                                    <FontIcon Glyph="&#xE9E9;" FontSize="22" Foreground="#FF0EA5C6"/>
+                                </Button>
 
-                                    <Button x:Name="SwitchDockSearchBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
-                                            Width="58" Height="58" CornerRadius="29" Padding="0" Tag="搜索游戏"
-                                            Background="Transparent" BorderBrush="Transparent" BorderThickness="0"
-                                            Click="OnSearchIconClicked">
-                                        <FontIcon x:Name="SwitchDockSearchIcon" Glyph="&#xE721;" FontSize="21" Foreground="#FF4B5563"/>
-                                    </Button>
+                                <Button x:Name="SwitchDockSearchBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                        Width="58" Height="58" CornerRadius="29" Padding="0" Tag="搜索游戏"
+                                        Background="Transparent" BorderBrush="Transparent" BorderThickness="0"
+                                        Click="OnSearchIconClicked">
+                                    <FontIcon x:Name="SwitchDockSearchIcon" Glyph="&#xE721;" FontSize="21" Foreground="#FF4B5563"/>
+                                </Button>
 
-                                    <Button x:Name="SwitchDockSettingsBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
-                                            Width="58" Height="58" CornerRadius="29" Padding="0" Tag="系统设置"
-                                            Background="Transparent" BorderBrush="Transparent" BorderThickness="0"
-                                            Click="OnSettingsClicked">
-                                        <FontIcon x:Name="SwitchDockSettingsIcon" Glyph="&#xE713;" FontSize="22" Foreground="#FF525866"/>
-                                    </Button>
-                                </StackPanel>
-                            </Border>
+                                <Button x:Name="SwitchDockSettingsBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
+                                        Width="58" Height="58" CornerRadius="29" Padding="0" Tag="系统设置"
+                                        Background="Transparent" BorderBrush="Transparent" BorderThickness="0"
+                                        Click="OnSettingsClicked">
+                                    <FontIcon x:Name="SwitchDockSettingsIcon" Glyph="&#xE713;" FontSize="22" Foreground="#FF525866"/>
+                                </Button>
+                            </StackPanel>
                         </Grid>
 
                         <!-- Switch 2 标志性：仅在聚焦或悬停某系统图标时在正下方浮现柔和蓝色标题 -->
@@ -1076,13 +1144,10 @@
 
                             <StackPanel Spacing="8" VerticalAlignment="Bottom">
                                 <Button x:Name="BackToAllGamesButton" Style="{StaticResource PsSecondaryPillButtonStyle}"
-                                        Height="34" CornerRadius="17" Padding="12,0" HorizontalAlignment="Left"
+                                        Width="36" Height="36" MinWidth="36" CornerRadius="18" Padding="0" HorizontalAlignment="Left"
                                         Margin="0,0,0,4" Visibility="Collapsed" Click="OnBackToAllGamesClicked"
-                                        ToolTipService.ToolTip="返回全部游戏 (B)">
-                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                        <FontIcon Glyph="&#xE72B;" FontSize="12"/>
-                                        <TextBlock Text="返回全部游戏" FontSize="12.5" FontWeight="SemiBold"/>
-                                    </StackPanel>
+                                        AutomationProperties.Name="返回全部游戏" ToolTipService.ToolTip="返回全部游戏 (B)">
+                                    <FontIcon Glyph="&#xE72B;" FontSize="15"/>
                                 </Button>
                                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                     <Border x:Name="DetailRunningBadge" CornerRadius="8" Padding="9,3"
@@ -1334,7 +1399,7 @@
                                                   VerticalScrollMode="Disabled"
                                                   VerticalScrollBarVisibility="Hidden"
                                                   Padding="0">
-                                        <StackPanel x:Name="NewsRowPanel" Orientation="Horizontal" Spacing="14" Margin="52,6,52,6"/>
+                                        <StackPanel x:Name="NewsRowPanel" Orientation="Horizontal" Spacing="14" Margin="52,11,52,11"/>
                                     </ScrollViewer>
                                 </StackPanel>
 
@@ -1351,7 +1416,7 @@
                                                   VerticalScrollMode="Disabled"
                                                   VerticalScrollBarVisibility="Hidden"
                                                   Padding="0">
-                                        <StackPanel x:Name="MediaRowPanel" Orientation="Horizontal" Spacing="14" Margin="52,6,52,6"/>
+                                        <StackPanel x:Name="MediaRowPanel" Orientation="Horizontal" Spacing="14" Margin="52,11,52,11"/>
                                     </ScrollViewer>
                                 </StackPanel>
                             </StackPanel>
@@ -1365,13 +1430,10 @@
                         <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="24">
                             <StackPanel Spacing="10">
                                 <Button x:Name="XboxDetailBackBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
-                                        Height="34" CornerRadius="6" Padding="12,0" HorizontalAlignment="Left"
+                                        Width="36" Height="36" MinWidth="36" CornerRadius="6" Padding="0" HorizontalAlignment="Left"
                                         Background="#D8171C20" BorderBrush="#30FFFFFF" BorderThickness="1"
-                                        Click="OnCustomDetailBackClicked" ToolTipService.ToolTip="返回 (B)">
-                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                        <FontIcon Glyph="&#xE72B;" FontSize="12" Foreground="#FF4CF080"/>
-                                        <TextBlock x:Name="XboxDetailBackLabel" Text="返回主页" FontSize="12.5" FontWeight="SemiBold" Foreground="#F4FFFFFF"/>
-                                    </StackPanel>
+                                        Click="OnCustomDetailBackClicked" AutomationProperties.Name="返回主页" ToolTipService.ToolTip="返回主页 (B)">
+                                    <FontIcon Glyph="&#xE72B;" FontSize="15" Foreground="#FF4CF080"/>
                                 </Button>
 
                                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="18">
@@ -1576,12 +1638,13 @@
                             <Border Height="1" Background="#282ED852"/>
                         </StackPanel>
 
-                        <!-- Row 2: Xbox Game Hub 动态标签内容区 -->
+                        <!-- Row 2: Xbox Game Hub 动态标签内容区（外扩 10px 视口留白防止选中放大卡片与绿环被 ScrollViewer 裁切） -->
                         <ScrollViewer x:Name="XboxDetailContentScroll" Grid.Row="2"
+                                      Margin="-10,-6,-10,0"
                                       VerticalScrollBarVisibility="Hidden"
                                       HorizontalScrollMode="Disabled"
                                       HorizontalScrollBarVisibility="Disabled">
-                            <Grid x:Name="XboxDetailContentHost" Padding="0,4,0,22"/>
+                            <Grid x:Name="XboxDetailContentHost" Padding="10,8,10,24"/>
                         </ScrollViewer>
                     </Grid>
 
@@ -1592,12 +1655,9 @@
                         <StackPanel Grid.Row="0" Spacing="10">
                             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
                                 <Button x:Name="SwitchDetailBackBtn" Style="{StaticResource PsSecondaryPillButtonStyle}"
-                                        Height="36" CornerRadius="18" Padding="14,0"
-                                        Click="OnCustomDetailBackClicked" ToolTipService.ToolTip="返回 (B)">
-                                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                                        <FontIcon x:Name="SwitchDetailBackIcon" Glyph="&#xE72B;" FontSize="13"/>
-                                        <TextBlock x:Name="SwitchDetailBackLabel" Text="返回主页" FontSize="13" FontWeight="SemiBold"/>
-                                    </StackPanel>
+                                        Width="38" Height="38" MinWidth="38" CornerRadius="19" Padding="0"
+                                        Click="OnCustomDetailBackClicked" AutomationProperties.Name="返回主页" ToolTipService.ToolTip="返回主页 (B)">
+                                    <FontIcon x:Name="SwitchDetailBackIcon" Glyph="&#xE72B;" FontSize="15.5"/>
                                 </Button>
 
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
@@ -1618,11 +1678,11 @@
                         </StackPanel>
 
                         <!-- Row 1: Nintendo Switch 标志性左右双栏布局（左：方正图标 + 竖排菜单 | 右：分段标签 + 净白/暗黑卡片页） -->
-                        <Grid Grid.Row="1" ColumnDefinitions="296,*" ColumnSpacing="24">
-                            <!-- 左栏：软件封面与竖向操作菜单 -->
-                            <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Hidden"
+                        <Grid Grid.Row="1" ColumnDefinitions="308,*" ColumnSpacing="20">
+                            <!-- 左栏：软件封面与竖向操作菜单（8px 横向留白防止选中环被 ScrollViewer 裁切） -->
+                            <ScrollViewer x:Name="SwitchDetailLeftScroll" Grid.Column="0" VerticalScrollBarVisibility="Hidden"
                                           HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
-                                <StackPanel Spacing="14" Padding="0,2,0,12">
+                                <StackPanel Spacing="14" Padding="8,6,8,16">
                                     <!-- 软件方正图标 -->
                                     <Grid HorizontalAlignment="Center" Width="216" Height="216">
                                         <Border x:Name="SwitchDetailIconShadow" CornerRadius="20" Margin="8,12,8,-4"
@@ -1724,8 +1784,9 @@
                                     <Border x:Name="SwitchDetailLBadge" Style="{StaticResource ShoulderKey}" CornerRadius="8">
                                         <TextBlock x:Name="SwitchDetailLText" Text="L" FontSize="10.5" FontWeight="Bold"/>
                                     </Border>
-                                    <Border x:Name="SwitchDetailTabsHost" CornerRadius="19" Padding="4" BorderThickness="1">
-                                        <StackPanel Orientation="Horizontal" Spacing="3">
+                                    <Grid VerticalAlignment="Center">
+                                        <Border x:Name="SwitchDetailTabsHost" CornerRadius="19" BorderThickness="1" IsHitTestVisible="False"/>
+                                        <StackPanel Orientation="Horizontal" Spacing="3" Margin="4">
                                             <Button x:Name="SwitchDetailTabOverview" Style="{StaticResource PsTopTabButton}"
                                                     Height="32" FontSize="13.5" CornerRadius="15" Padding="16,0" Tag="0" Click="OnCustomDetailTabClicked">
                                                 <TextBlock x:Name="SwitchDetailTabOverviewText" Text="软件介绍"/>
@@ -1743,18 +1804,18 @@
                                                 <TextBlock x:Name="SwitchDetailTabAlbumText" Text="相册"/>
                                             </Button>
                                         </StackPanel>
-                                    </Border>
+                                    </Grid>
                                     <Border x:Name="SwitchDetailRBadge" Style="{StaticResource ShoulderKey}" CornerRadius="8">
                                         <TextBlock x:Name="SwitchDetailRText" Text="R" FontSize="10.5" FontWeight="Bold"/>
                                     </Border>
                                 </StackPanel>
 
-                                <Border x:Name="SwitchDetailSheetCard" Grid.Row="1" CornerRadius="18" BorderThickness="1" Padding="20,18">
+                                <Border x:Name="SwitchDetailSheetCard" Grid.Row="1" CornerRadius="18" BorderThickness="1" Padding="10,10">
                                     <ScrollViewer x:Name="SwitchDetailContentScroll"
                                                   VerticalScrollBarVisibility="Hidden"
                                                   HorizontalScrollMode="Disabled"
                                                   HorizontalScrollBarVisibility="Disabled">
-                                        <Grid x:Name="SwitchDetailContentHost" Padding="0,0,0,12"/>
+                                        <Grid x:Name="SwitchDetailContentHost" Padding="10,8,10,18"/>
                                     </ScrollViewer>
                                 </Border>
                             </Grid>
@@ -1918,9 +1979,10 @@
                         <Border x:Name="AllGamesLbBadge" Style="{StaticResource ShoulderKey}" Margin="0,0,2,0">
                             <TextBlock x:Name="AllGamesLbText" Text="LB" FontSize="10" FontWeight="SemiBold" Foreground="#B8E4F2FF"/>
                         </Border>
-                        <Border x:Name="AllGamesTabSegmentedHost" CornerRadius="19" Padding="0" Background="Transparent"
-                                BorderBrush="Transparent" BorderThickness="0" VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <Grid VerticalAlignment="Center">
+                            <Border x:Name="AllGamesTabSegmentedHost" CornerRadius="19" Background="Transparent"
+                                    BorderBrush="Transparent" BorderThickness="0" IsHitTestVisible="False"/>
+                            <StackPanel x:Name="AllGamesTabStack" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                 <Button x:Name="AllGamesTabAllButton" Style="{StaticResource PsTopTabButton}"
                                         Click="OnAllGamesFilterTabClicked" Tag="All" Width="46" Height="38" Padding="0"
                                         AutomationProperties.Name="全部" ToolTipService.ToolTip="全部">
@@ -1940,7 +2002,7 @@
                                     </StackPanel>
                                 </Button>
                             </StackPanel>
-                        </Border>
+                        </Grid>
                         <Border x:Name="AllGamesRbBadge" Style="{StaticResource ShoulderKey}" Margin="2,0,2,0">
                             <TextBlock x:Name="AllGamesRbText" Text="RB" FontSize="10" FontWeight="SemiBold" Foreground="#B8E4F2FF"/>
                         </Border>
@@ -2040,7 +2102,7 @@
                                   HorizontalScrollMode="Disabled"
                                   HorizontalScrollBarVisibility="Disabled"
                                   SizeChanged="OnAllGamesGridSizeChanged">
-                        <Grid x:Name="AllGamesGridPanel" Margin="48,12,48,28"
+                        <Grid x:Name="AllGamesGridPanel" Margin="48,14,48,28"
                               ColumnSpacing="4" RowSpacing="4"
                               HorizontalAlignment="Stretch" VerticalAlignment="Top"/>
                     </ScrollViewer>

@@ -139,6 +139,12 @@ public sealed partial class XboxBigScreenPage
             _clockTimer?.Stop();
             _runStateTimer?.Stop();
             _toastTimer?.Stop();
+            _switchModePreviewTimer?.Stop();
+            if (_showingSwitchModeIcon)
+            {
+                _showingSwitchModeIcon = false;
+                SyncSwitchDayNightToggleVisual();
+            }
             _trailerDebounceTimer?.Stop();
             _detailRebuildTimer?.Stop();
             _allGamesBackdropTimer?.Stop();

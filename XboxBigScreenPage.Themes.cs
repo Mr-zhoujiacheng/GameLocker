@@ -422,13 +422,17 @@ public sealed partial class XboxBigScreenPage
         }
     }
 
+    private DispatcherTimer? _switchModePreviewTimer;
+    private bool _showingSwitchModeIcon;
+
     private void SyncSwitchDayNightToggleVisual()
     {
-        if (SwitchModeSunIcon is null || SwitchModeMoonIcon is null || SwitchModeAutoIcon is null) return;
+        if (SwitchEmblemIdleIcon is null || SwitchModeSunIcon is null || SwitchModeMoonIcon is null || SwitchModeAutoIcon is null) return;
         var mode = SettingsService.Current.SwitchColorMode;
-        SwitchModeSunIcon.Visibility = mode == SwitchColorMode.Day ? Visibility.Visible : Visibility.Collapsed;
-        SwitchModeMoonIcon.Visibility = mode == SwitchColorMode.Night ? Visibility.Visible : Visibility.Collapsed;
-        SwitchModeAutoIcon.Visibility = mode == SwitchColorMode.Auto ? Visibility.Visible : Visibility.Collapsed;
+        SwitchEmblemIdleIcon.Visibility = _showingSwitchModeIcon ? Visibility.Collapsed : Visibility.Visible;
+        SwitchModeSunIcon.Visibility = _showingSwitchModeIcon && mode == SwitchColorMode.Day ? Visibility.Visible : Visibility.Collapsed;
+        SwitchModeMoonIcon.Visibility = _showingSwitchModeIcon && mode == SwitchColorMode.Night ? Visibility.Visible : Visibility.Collapsed;
+        SwitchModeAutoIcon.Visibility = _showingSwitchModeIcon && mode == SwitchColorMode.Auto ? Visibility.Visible : Visibility.Collapsed;
         if (SwitchDayNightButton is not null)
         {
             var tip = mode switch
@@ -441,6 +445,24 @@ public sealed partial class XboxBigScreenPage
         }
     }
 
+    private void ShowSwitchModeIconTemporarily()
+    {
+        _showingSwitchModeIcon = true;
+        SyncSwitchDayNightToggleVisual();
+        if (_switchModePreviewTimer is null)
+        {
+            _switchModePreviewTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            _switchModePreviewTimer.Tick += (_, _) =>
+            {
+                _switchModePreviewTimer?.Stop();
+                _showingSwitchModeIcon = false;
+                SyncSwitchDayNightToggleVisual();
+            };
+        }
+        _switchModePreviewTimer.Stop();
+        _switchModePreviewTimer.Start();
+    }
+
     private void OnSwitchDayNightClicked(object sender, RoutedEventArgs e)
     {
         var next = SwitchThemeClock.NextMode(SettingsService.Current.SwitchColorMode);
@@ -448,7 +470,7 @@ public sealed partial class XboxBigScreenPage
         SettingsService.Update(s => s.SwitchColorMode = next);
         PlayUiSound(UiSoundKind.Select);
 
-        SyncSwitchDayNightToggleVisual();
+        ShowSwitchModeIconTemporarily();
         ApplyBigScreenTheme(BigScreenTheme.Switch, rebuildContent: true);
         App.Main?.NotifyBigScreenThemeChanged();
 

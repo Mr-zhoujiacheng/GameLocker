@@ -186,10 +186,10 @@ public static partial class LosslessScalingService
         var restoreLauncher = App.Main?.IsShown == true;
         try
         {
-            if (restoreLauncher)
+            if (App.Main is { } main)
             {
-                App.Main?.HideToTray();
-                await Task.Delay(250).ConfigureAwait(false);
+                await main.HideToTrayAndResumeGameAsync(animate: false).ConfigureAwait(false);
+                await Task.Delay(220).ConfigureAwait(false);
             }
 
             for (var attempt = 0; attempt < 3 && !IsWindowOrOwnedForeground(target); attempt++)

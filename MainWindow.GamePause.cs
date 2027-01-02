@@ -236,6 +236,39 @@ public sealed partial class MainWindow
         if (ForegroundWatcherService.AutomaticPause is null) HidePauseOverlay();
     }
 
+    /// <summary>
+    /// 从主页/组件操作主动收起启动器回到游戏或桌面：
+    /// 若当前处于呼出面板触发的自动暂停（FromDetail == false），先同步恢复游戏并关闭暂停遮罩再隐藏，
+    /// 避免软件收起后游戏仍停在冻结状态，也避免小黄鸭/Frayxel 捕获挂起中的游戏进程引发崩溃。
+    /// 详情页手动发起的暂停（FromDetail == true）保持不变。
+    /// </summary>
+    internal void HideToTrayAndResumeGame(bool animate = true)
+    {
+        if (ForegroundWatcherService.AutomaticPause is { FromDetail: false })
+            ReleasePanelPause();
+        if (_shown) HideToTray(animate);
+    }
+
+    /// <summary>线程安全版本：可在后台/异步服务中安全调用，确保在 UI 线程完成解冻并收起启动器。</summary>
+    internal Task HideToTrayAndResumeGameAsync(bool animate = false)
+    {
+        if (DispatcherQueue.HasThreadAccess)
+        {
+            HideToTrayAndResumeGame(animate);
+            return Task.CompletedTask;
+        }
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!DispatcherQueue.TryEnqueue(() =>
+            {
+                try { HideToTrayAndResumeGame(animate); }
+                finally { tcs.TrySetResult(); }
+            }))
+        {
+            tcs.TrySetResult();
+        }
+        return tcs.Task;
+    }
+
     internal async void ResumePausedGame(AutomaticGamePause pause, bool animate = false)
     {
         if (_exiting || _resumingPause == pause || pause != ForegroundWatcherService.AutomaticPause) return;

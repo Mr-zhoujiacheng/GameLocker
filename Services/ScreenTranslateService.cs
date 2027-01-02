@@ -96,7 +96,7 @@ public static class ScreenTranslateService
         CancelTranslation();
         OnUi(() =>
         {
-            App.Main?.HideToTray();
+            App.Main?.HideToTrayAndResumeGame();
             Hud.ShowPrompt("点击要翻译的窗口", "选中后点「开始翻译」· 按 A 关闭");
         });
 

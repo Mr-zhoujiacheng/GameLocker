@@ -15,6 +15,8 @@ namespace GameLocker
         internal bool IsShown => false;
         internal DispatcherStub DispatcherQueue { get; } = new();
         internal void HideToTray() { }
+        internal void HideToTrayAndResumeGame(bool animate = true) { }
+        internal Task HideToTrayAndResumeGameAsync(bool animate = false) => Task.CompletedTask;
         internal void ShowFromTray() { }
     }
 }

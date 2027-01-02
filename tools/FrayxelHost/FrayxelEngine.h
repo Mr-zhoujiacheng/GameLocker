@@ -68,10 +68,11 @@ public:
     }
 
     bool Initialize(ID3D11Device* device, QualityPreset quality, bool wantHdrScrgb,
-                    const std::wstring& customDllPath, std::wstring& outError) {
+                    const std::wstring& customDllPath, bool collectTiming, std::wstring& outError) {
         Shutdown();
         _device = device;
         _quality = quality;
+        _collectTiming = collectTiming;
 
         std::filesystem::path dllPath;
         if (!customDllPath.empty()) {
@@ -135,11 +136,11 @@ public:
         }
 
         _hdrActive = wantHdrScrgb && ((_caps.flags & FXRT_CAP_SCRGB) != 0);
-        if (!CreateStream(outError)) {
+        _activeHalfFlow = (_quality == QualityPreset::Performance);
+        if (!CreateStream(_activeHalfFlow, outError)) {
             if (_hdrActive) {
-                // Gracefully fall back to SDR if HDR stream creation fails on this GPU
                 _hdrActive = false;
-                if (!CreateStream(outError)) return false;
+                if (!CreateStream(_activeHalfFlow, outError)) return false;
             } else {
                 return false;
             }
@@ -149,7 +150,7 @@ public:
             if (_hdrActive) {
                 _hdrActive = false;
                 DestroyStream();
-                if (!CreateStream(outError) || !VerifyFormats(outError)) return false;
+                if (!CreateStream(_activeHalfFlow, outError) || !VerifyFormats(outError)) return false;
             } else {
                 return false;
             }
@@ -173,11 +174,13 @@ public:
         _submitFlow = nullptr;
         _submitCompose = nullptr;
         _hdrActive = false;
+        _activeHalfFlow = false;
         _width = 0;
         _height = 0;
     }
 
     bool IsHdrActive() const { return _hdrActive; }
+    bool IsHalfFlowActive() const { return _activeHalfFlow; }
     bool SupportsCachedFlow() const { return _submitFlow != nullptr && _submitCompose != nullptr; }
     bool SupportsPhases() const { return _submitPhases != nullptr; }
     DXGI_FORMAT InputFormat() const { return _inputFormat; }
@@ -189,6 +192,18 @@ public:
 
     bool EnsureSize(uint32_t width, uint32_t height, std::wstring& outError) {
         if (width < 32 || height < 32) return false;
+
+        // Above 1080p (>2.1M px, e.g. 1440p / 2560x1600 handhelds / 4K), Balanced automatically
+        // uses half-resolution flow (keeping crisp full-res output) so GPU load stays light.
+        const uint64_t pixels = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
+        const bool desiredHalf = (_quality == QualityPreset::Performance) ||
+                                 (_quality == QualityPreset::Balanced && pixels > 2100000ull);
+        if (desiredHalf != _activeHalfFlow) {
+            if (CreateStream(desiredHalf, outError) && VerifyFormats(outError)) {
+                _activeHalfFlow = desiredHalf;
+            }
+        }
+
         if (width == _width && height == _height && _outputSrv[0] != nullptr) return true;
 
         ReleaseOutputs();
@@ -205,7 +220,9 @@ public:
         desc.Usage = D3D11_USAGE_DEFAULT;
         desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 
-        for (uint32_t i = 0; i < FX_MAX_OUTPUTS; ++i) {
+        // Cached-flow only needs 1 output slot; batch fallback uses up to FX_MAX_OUTPUTS
+        const uint32_t slotCount = SupportsCachedFlow() ? 1u : static_cast<uint32_t>(FX_MAX_OUTPUTS);
+        for (uint32_t i = 0; i < slotCount; ++i) {
             HRESULT hr = _device->CreateTexture2D(&desc, nullptr, &_outputTex[i]);
             if (FAILED(hr)) {
                 outError = L"Failed to create Frayxel output texture.";
@@ -227,7 +244,6 @@ public:
         }
 
         if (_stream && _prepare) {
-            // Prepare is advisory; ignore NOT_READY when cache exists.
             _prepare(_stream, width, height, static_cast<uint32_t>(_inputFormat));
         }
         return true;
@@ -241,8 +257,6 @@ public:
         _hasCachedPair = false;
     }
 
-    // Submit a new real frame and compute optical flow once (cached-flow mode).
-    // Returns FXRT_OK if pair is ready to compose, FXRT_WARMUP on first/reset frame, or < 0 on error.
     int32_t SubmitFlow(ID3D11ShaderResourceView* currentSrv, uint64_t frameId, uint64_t timestampNs, bool resetBefore) {
         if (!_stream || !_submitFlow) return FXRT_UNSUPPORTED;
 
@@ -262,11 +276,10 @@ public:
         } else {
             _hasCachedPair = false;
         }
-        PollTimings();
+        if (_collectTiming) PollTimings();
         return rc;
     }
 
-    // Compose one intermediate frame at normalized time t in (0, 1) from cached flow into slot 0.
     int32_t ComposeSingle(uint64_t frameId, float phase, ID3D11ShaderResourceView** outSrv) {
         if (outSrv) *outSrv = nullptr;
         if (!_stream || !_submitCompose || !_hasCachedPair || frameId != _cachedFrameId) return FXRT_NOT_READY;
@@ -284,7 +297,7 @@ public:
         FxRtResult11 res{};
         res.structSize = sizeof(res);
         const int32_t rc = _submitCompose(_stream, &in, &phases, &res);
-        PollTimings();
+        if (_collectTiming) PollTimings();
         if (rc == FXRT_OK && (res.validMask & 1u) != 0) {
             if (outSrv) *outSrv = _outputSrv[0].Get();
             return FXRT_OK;
@@ -292,7 +305,6 @@ public:
         return rc;
     }
 
-    // Fallback path when cached-flow is unavailable: compute flow + all fixed outputs at once.
     int32_t SubmitFixedBatch(ID3D11ShaderResourceView* currentSrv, uint64_t frameId, uint64_t timestampNs,
                              uint32_t multiplier, bool resetBefore, uint32_t& outValidMask) {
         outValidMask = 0;
@@ -314,7 +326,7 @@ public:
         FxRtResult11 res{};
         res.structSize = sizeof(res);
         const int32_t rc = _api.submit(_stream, &in, &res);
-        PollTimings();
+        if (_collectTiming) PollTimings();
         if (rc == FXRT_OK) outValidMask = res.validMask;
         return rc;
     }
@@ -337,33 +349,33 @@ public:
     }
 
 private:
-    bool CreateStream(std::wstring& outError) {
+    bool CreateStream(bool useHalfFlow, std::wstring& outError) {
         DestroyStream();
         FxRtConfig11 cfg{};
         cfg.structSize = sizeof(cfg);
         cfg.algorithm = FXRT_FLOW;
         cfg.lumaMode = 0;
 
-        switch (_quality) {
-            case QualityPreset::Performance:
-                cfg.shaderVariant = FXRT_PERFORMANCE;
+        if (_quality == QualityPreset::Performance) {
+            cfg.shaderVariant = FXRT_PERFORMANCE;
+            cfg.options |= FXRT_HALF_FLOW;
+        } else if (_quality == QualityPreset::Balanced) {
+            if (useHalfFlow) {
+                cfg.shaderVariant = FXRT_STANDARD;
                 cfg.options |= FXRT_HALF_FLOW;
-                break;
-            case QualityPreset::Balanced:
+            } else {
                 cfg.shaderVariant = ((_caps.flags & FXRT_CAP_BALANCED) != 0 && !_hdrActive)
                                         ? FXRT_BALANCED
                                         : FXRT_STANDARD;
-                break;
-            case QualityPreset::Standard:
-            default:
-                cfg.shaderVariant = FXRT_STANDARD;
-                break;
+            }
+        } else {
+            cfg.shaderVariant = FXRT_STANDARD;
         }
 
         if (_hdrActive) {
             cfg.options |= FXRT_SCRGB;
         }
-        if ((_caps.flags & FXRT_CAP_TIMING) != 0) {
+        if (_collectTiming && (_caps.flags & FXRT_CAP_TIMING) != 0) {
             cfg.options |= FXRT_TIMING;
         }
 
@@ -392,7 +404,6 @@ private:
             return true;
         }
 
-        // SDR: WGC captures B8G8R8A8_UNORM; Frayxel D3D11 outputs R8G8B8A8_UNORM.
         _inputFormat = DXGI_FORMAT_B8G8R8A8_UNORM;
         _outputFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
         uint32_t inFlags = 0, outFlags = 0;
@@ -447,7 +458,9 @@ private:
     FxRtSubmitCompose11Fn _submitCompose = nullptr;
 
     QualityPreset _quality = QualityPreset::Balanced;
+    bool _collectTiming = false;
     bool _hdrActive = false;
+    bool _activeHalfFlow = false;
     DXGI_FORMAT _inputFormat = DXGI_FORMAT_B8G8R8A8_UNORM;
     DXGI_FORMAT _outputFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
     uint32_t _width = 0;

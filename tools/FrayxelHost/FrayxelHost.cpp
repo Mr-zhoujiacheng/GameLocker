@@ -25,6 +25,7 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "FrayxelEngine.h"
@@ -48,6 +49,7 @@ struct HostOptions {
     bool allowTearing = true;
     bool captureCursor = true;
     bool requireForeground = true;
+    bool collectTiming = false;
     std::wstring statusPath;
     std::wstring logPath;
     std::wstring stopEventName;
@@ -165,6 +167,9 @@ bool ParseArgs(int argc, wchar_t** argv, HostOptions& opts) {
         } else if (arg == L"--require-foreground") {
             const auto v = next();
             opts.requireForeground = !(v == L"0" || v == L"false");
+        } else if (arg == L"--timing") {
+            const auto v = next();
+            opts.collectTiming = (v == L"1" || v == L"true");
         } else if (arg == L"--status") {
             opts.statusPath = next();
         } else if (arg == L"--log") {
@@ -206,13 +211,13 @@ struct StatusSnapshot {
     DWORD pid = 0;
     DWORD gamePid = 0;
     uintptr_t hwnd = 0;
-    const char* state = "starting";
+    std::string state = "starting";
     bool active = false;
     bool paused = false;
     bool hdrRequested = false;
     bool hdrActive = false;
-    const char* quality = "balanced";
-    const char* mode = "fixed";
+    std::string quality = "balanced";
+    std::string mode = "fixed";
     uint32_t multiplier = 2;
     uint32_t targetFps = 120;
     uint32_t width = 0;
@@ -225,7 +230,7 @@ struct StatusSnapshot {
     std::string error;
 };
 
-void WriteStatusFile(const std::wstring& path, const StatusSnapshot& st) {
+void WriteStatusFileSync(const std::wstring& path, const StatusSnapshot& st) {
     if (path.empty()) return;
     std::ostringstream ss;
     ss << std::fixed << std::setprecision(2);
@@ -234,13 +239,13 @@ void WriteStatusFile(const std::wstring& path, const StatusSnapshot& st) {
        << "  \"gamePid\": " << st.gamePid << ",\n"
        << "  \"hwnd\": " << st.hwnd << ",\n"
        << "  \"stampMs\": " << GetTickCount64() << ",\n"
-       << "  \"state\": \"" << st.state << "\",\n"
+       << "  \"state\": \"" << EscapeJson(st.state) << "\",\n"
        << "  \"active\": " << (st.active ? "true" : "false") << ",\n"
        << "  \"paused\": " << (st.paused ? "true" : "false") << ",\n"
        << "  \"hdrRequested\": " << (st.hdrRequested ? "true" : "false") << ",\n"
        << "  \"hdrActive\": " << (st.hdrActive ? "true" : "false") << ",\n"
-       << "  \"quality\": \"" << st.quality << "\",\n"
-       << "  \"mode\": \"" << st.mode << "\",\n"
+       << "  \"quality\": \"" << EscapeJson(st.quality) << "\",\n"
+       << "  \"mode\": \"" << EscapeJson(st.mode) << "\",\n"
        << "  \"multiplier\": " << st.multiplier << ",\n"
        << "  \"targetFps\": " << st.targetFps << ",\n"
        << "  \"width\": " << st.width << ",\n"
@@ -253,6 +258,7 @@ void WriteStatusFile(const std::wstring& path, const StatusSnapshot& st) {
        << "  \"error\": \"" << EscapeJson(st.error) << "\"\n"
        << "}\n";
 
+    // No MOVEFILE_WRITE_THROUGH: avoids stalling disk flush during gameplay
     const std::wstring tmpPath = path + L".tmp";
     {
         std::ofstream f(tmpPath, std::ios::out | std::ios::trunc | std::ios::binary);
@@ -260,8 +266,72 @@ void WriteStatusFile(const std::wstring& path, const StatusSnapshot& st) {
         const auto data = ss.str();
         f.write(data.data(), static_cast<std::streamsize>(data.size()));
     }
-    MoveFileExW(tmpPath.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    MoveFileExW(tmpPath.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
 }
+
+// Asynchronous background status publisher so the render loop NEVER blocks on disk I/O.
+class AsyncStatusWriter {
+public:
+    AsyncStatusWriter(std::wstring path) : _path(std::move(path)) {
+        _wakeEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    }
+
+    ~AsyncStatusWriter() { Stop(); }
+
+    void Start(const StatusSnapshot& initial) {
+        {
+            std::lock_guard<std::mutex> lock(_mtx);
+            _snapshot = initial;
+            _dirty = true;
+        }
+        _running.store(true);
+        _thread = std::thread([this]() {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            while (_running.load()) {
+                WaitForSingleObject(_wakeEvent, 450);
+                StatusSnapshot copy;
+                {
+                    std::lock_guard<std::mutex> lock(_mtx);
+                    copy = _snapshot;
+                    _dirty = false;
+                }
+                WriteStatusFileSync(_path, copy);
+            }
+        });
+    }
+
+    void Publish(const StatusSnapshot& st, bool immediate = false) {
+        {
+            std::lock_guard<std::mutex> lock(_mtx);
+            _snapshot = st;
+            _dirty = true;
+        }
+        if (immediate && _wakeEvent) SetEvent(_wakeEvent);
+    }
+
+    void Stop(const StatusSnapshot* finalState = nullptr) {
+        if (_running.exchange(false)) {
+            if (_wakeEvent) SetEvent(_wakeEvent);
+            if (_thread.joinable()) _thread.join();
+        }
+        if (finalState) {
+            WriteStatusFileSync(_path, *finalState);
+        }
+        if (_wakeEvent) {
+            CloseHandle(_wakeEvent);
+            _wakeEvent = nullptr;
+        }
+    }
+
+private:
+    std::wstring _path;
+    std::mutex _mtx;
+    StatusSnapshot _snapshot{};
+    bool _dirty = false;
+    std::atomic<bool> _running{false};
+    HANDLE _wakeEvent = nullptr;
+    std::thread _thread;
+};
 
 class RollingFps {
 public:
@@ -311,18 +381,17 @@ void WaitUntilOrWake(int64_t targetQpc, HANDLE frameEvent, HANDLE stopEvent) {
         if (now >= targetQpc || g_stopRequested.load()) return;
 
         const double remainMs = static_cast<double>(targetQpc - now) * invFreqMs;
-        if (remainMs <= 1.2) {
-            // Short high-precision spin for smooth sub-ms pacing
+        if (remainMs <= 1.0) {
             if (WaitForSingleObject(frameEvent, 0) == WAIT_OBJECT_0) return;
             if (stopEvent && WaitForSingleObject(stopEvent, 0) == WAIT_OBJECT_0) {
                 g_stopRequested.store(true);
                 return;
             }
-            SwitchToThread();
+            YieldProcessor();
             continue;
         }
 
-        const DWORD waitMs = static_cast<DWORD>(std::max(1.0, remainMs - 1.2));
+        const DWORD waitMs = static_cast<DWORD>(std::max(1.0, remainMs - 1.0));
         HANDLE handles[2] = {frameEvent, stopEvent};
         const DWORD count = stopEvent ? 2u : 1u;
         const DWORD wr = WaitForMultipleObjects(count, handles, FALSE, waitMs);
@@ -407,7 +476,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     if (!argsOk) {
         status.state = "error";
         status.error = "Invalid or missing --hwnd target window.";
-        WriteStatusFile(opts.statusPath, status);
+        WriteStatusFileSync(opts.statusPath, status);
         g_log.Log(status.error);
         return 2;
     }
@@ -419,14 +488,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         status.state = ok ? "probe-ok" : "error";
         status.sdkVersion = ver;
         status.error = ok ? "" : WideToUtf8(errW);
-        if (!opts.statusPath.empty()) WriteStatusFile(opts.statusPath, status);
+        if (!opts.statusPath.empty()) WriteStatusFileSync(opts.statusPath, status);
         return ok ? 0 : 3;
     }
 
     DWORD targetPid = 0;
     GetWindowThreadProcessId(opts.targetHwnd, &targetPid);
     status.gamePid = targetPid;
-    WriteStatusFile(opts.statusPath, status);
+    WriteStatusFileSync(opts.statusPath, status);
 
     HANDLE parentHandle = nullptr;
     if (opts.parentPid != 0) {
@@ -439,8 +508,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     HANDLE frameEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 
     timeBeginPeriod(1);
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
 
+    AsyncStatusWriter statusWriter(opts.statusPath);
     int exitCode = 0;
     try {
         ComPtr<IDXGIFactory4> factory;
@@ -448,7 +519,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
             throw std::runtime_error("CreateDXGIFactory2 failed.");
         }
 
-        // Create hardware D3D11 device with BGRA support and multithread protection
         ComPtr<ID3D11Device> device;
         ComPtr<ID3D11DeviceContext> context;
         D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
@@ -465,7 +535,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
             mt->SetMultithreadProtected(TRUE);
         }
 
-        // Determine monitor HDR capability
+        // Prioritize Frayxel GPU commands & cap frame latency so a busy 3D game doesn't starve pacing
+        ComPtr<IDXGIDevice1> dxgiDevice1;
+        if (SUCCEEDED(device.As(&dxgiDevice1))) {
+            dxgiDevice1->SetMaximumFrameLatency(1);
+            dxgiDevice1->SetGPUThreadPriority(5);
+        }
+
         const HMONITOR hmon = MonitorFromWindow(opts.targetHwnd, MONITOR_DEFAULTTONEAREST);
         const bool monitorHdr = frayxel_host::OverlayPresenter::IsMonitorHdrEnabled(hmon, factory.Get());
         const bool requestScrgb = opts.wantHdr && monitorHdr;
@@ -478,7 +554,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
 
         frayxel_host::FrayxelEngine engine;
         std::wstring errW;
-        if (!engine.Initialize(device.Get(), opts.quality, requestScrgb, opts.sdkDllPath, errW)) {
+        if (!engine.Initialize(device.Get(), opts.quality, requestScrgb, opts.sdkDllPath, opts.collectTiming, errW)) {
             throw std::runtime_error(WideToUtf8(errW));
         }
         status.hdrActive = engine.IsHdrActive();
@@ -498,7 +574,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
             throw std::runtime_error(WideToUtf8(errW));
         }
 
-        // Set up WGC capture item for target HWND
         ComPtr<IDXGIDevice> dxgiDevice;
         if (FAILED(device.As(&dxgiDevice))) {
             throw std::runtime_error("QueryInterface IDXGIDevice failed.");
@@ -523,7 +598,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
             : wgdx::DirectXPixelFormat::B8G8R8A8UIntNormalized;
 
         auto lastSize = item.Size();
-        auto framePool = wgc::Direct3D11CaptureFramePool::CreateFreeThreaded(winrtDevice, pixelFormat, 2, lastSize);
+        // 3 buffers prevent WGC producer starvation when pacing waits on the render thread
+        auto framePool = wgc::Direct3D11CaptureFramePool::CreateFreeThreaded(winrtDevice, pixelFormat, 3, lastSize);
         auto session = framePool.CreateCaptureSession(item);
         try { session.IsCursorCaptureEnabled(opts.captureCursor); } catch (...) {}
         try { session.IsBorderRequired(false); } catch (...) {}
@@ -564,12 +640,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         double smoothedIntervalSec = 1.0 / 60.0;
         double nextAdaptiveTargetSec = 0.0;
         RollingFps srcFps, outFps;
-        uint64_t lastStatusWriteMs = 0;
+        uint64_t lastStatusPublishMs = 0;
         bool hasPresentedGenerated = false;
 
         status.state = "warmup";
         status.active = true;
-        WriteStatusFile(opts.statusPath, status);
+        statusWriter.Start(status);
 
         const double qpcFreq = QpcFreq();
 
@@ -602,11 +678,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
                     status.state = "paused";
                     status.sourceFps = 0.0;
                     status.outputFps = 0.0;
-                    WriteStatusFile(opts.statusPath, status);
+                    statusWriter.Publish(status, true);
                 }
                 HANDLE waitHandles[2] = {frameEvent, stopEvent};
                 WaitForMultipleObjects(stopEvent ? 2u : 1u, waitHandles, FALSE, 50);
-                // Discard frames captured while paused
                 std::lock_guard<std::mutex> lock(slotMutex);
                 if (pendingSlot.frame) {
                     pendingSlot.frame.Close();
@@ -620,11 +695,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
                 needReset = true;
                 status.paused = false;
                 status.state = "warmup";
+                statusWriter.Publish(status, true);
             }
             targetRect = clientRect;
             presenter.UpdateBounds(targetRect, true);
 
-            // Wait briefly for next captured real frame
             CapturedFrameSlot slot{};
             {
                 std::lock_guard<std::mutex> lock(slotMutex);
@@ -635,29 +710,27 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
                 HANDLE waitHandles[2] = {frameEvent, stopEvent};
                 WaitForMultipleObjects(stopEvent ? 2u : 1u, waitHandles, FALSE, 25);
                 const uint64_t nowMs = GetTickCount64();
-                if (nowMs - lastStatusWriteMs >= 250) {
+                if (nowMs - lastStatusPublishMs >= 400) {
                     const double nowSec = static_cast<double>(NowQpc()) / qpcFreq;
                     status.sourceFps = srcFps.Value(nowSec);
                     status.outputFps = outFps.Value(nowSec);
                     status.flowMs = engine.Stats().lastFlowMs;
                     status.fusionMs = engine.Stats().lastFusionMs;
-                    WriteStatusFile(opts.statusPath, status);
-                    lastStatusWriteMs = nowMs;
+                    statusWriter.Publish(status, false);
+                    lastStatusPublishMs = nowMs;
                 }
                 continue;
             }
 
-            // Handle capture surface resize
             const auto contentSize = slot.frame.ContentSize();
             if (contentSize.Width != lastSize.Width || contentSize.Height != lastSize.Height) {
                 if (contentSize.Width >= 32 && contentSize.Height >= 32) {
                     lastSize = contentSize;
-                    framePool.Recreate(winrtDevice, pixelFormat, 2, lastSize);
+                    framePool.Recreate(winrtDevice, pixelFormat, 3, lastSize);
                     needReset = true;
                 }
             }
 
-            // Extract ID3D11Texture2D from WGC frame
             ComPtr<ID3D11Texture2D> capturedTex;
             {
                 auto access = slot.frame.Surface().as<Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
@@ -686,7 +759,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
             if (lastRealArriveQpc > 0) {
                 const double dt = static_cast<double>(arriveQpc - lastRealArriveQpc) / qpcFreq;
                 if (dt >= 0.003 && dt <= 0.12) {
-                    smoothedIntervalSec = smoothedIntervalSec * 0.78 + dt * 0.22;
+                    // Reject single-frame spike outliers to keep pacing smooth
+                    const double clampedDt = std::clamp(dt, smoothedIntervalSec * 0.5, smoothedIntervalSec * 1.8);
+                    smoothedIntervalSec = smoothedIntervalSec * 0.82 + clampedDt * 0.18;
                 } else if (dt > 0.25) {
                     needReset = true;
                 }
@@ -706,18 +781,21 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
                 return true;
             };
 
+            auto hasNewerRealFrame = [&]() -> bool {
+                std::lock_guard<std::mutex> lock(slotMutex);
+                return pendingSlot.frame != nullptr;
+            };
+
             if (engine.SupportsCachedFlow()) {
                 const int32_t frc = engine.SubmitFlow(currentOrigSrv.Get(), frameId, slot.wgcTimestampNs, doReset);
                 if (frc == FXRT_DEVICE_LOST) {
                     throw std::runtime_error("D3D11 device lost during Frayxel flow.");
                 }
                 if (frc != FXRT_OK) {
-                    // Warmup or transient skip: present original frame immediately
                     if (!presentAndTrack(currentOrigSrv.Get())) {
                         throw std::runtime_error("SwapChain device lost.");
                     }
                 } else {
-                    // Build phase schedule for this (A -> B) interval
                     std::vector<float> phases;
                     std::vector<int64_t> presentTimesQpc;
 
@@ -726,7 +804,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
                         const double stepSec = smoothedIntervalSec / static_cast<double>(M);
                         for (uint32_t i = 1; i < M; ++i) {
                             phases.push_back(static_cast<float>(i) / static_cast<float>(M));
-                            // First generated frame displays immediately; subsequent frames spaced by stepSec
                             const double offsetSec = static_cast<double>(i - 1) * stepSec;
                             presentTimesQpc.push_back(arriveQpc + static_cast<int64_t>(offsetSec * qpcFreq));
                         }
@@ -754,11 +831,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
                         if (idx > 0) {
                             WaitUntilOrWake(presentTimesQpc[idx], frameEvent, stopEvent);
                             if (g_stopRequested.load()) break;
-                            {
-                                std::lock_guard<std::mutex> lock(slotMutex);
-                                nextFrameReady = (pendingSlot.frame != nullptr);
-                            }
-                            if (nextFrameReady) break;
+                        }
+                        if (hasNewerRealFrame()) {
+                            nextFrameReady = true;
+                            break;
                         }
 
                         ID3D11ShaderResourceView* genSrv = nullptr;
@@ -770,9 +846,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
                         }
                     }
 
-                    // Pace and present real frame B last (unless a newer frame C already arrived)
+                    // Present real frame B last unless a newer frame C already arrived
                     if (!g_stopRequested.load()) {
-                        if (!nextFrameReady && !phases.empty()) {
+                        if (!nextFrameReady && !phases.empty() && !hasNewerRealFrame()) {
                             const double tailOffsetSec = opts.adaptive
                                 ? std::max(0.0, nextAdaptiveTargetSec - arriveSec)
                                 : smoothedIntervalSec * (static_cast<double>(opts.multiplier - 1) / static_cast<double>(opts.multiplier));
@@ -789,7 +865,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
                     }
                 }
             } else {
-                // Fallback for older DLLs without cached flow
                 uint32_t validMask = 0;
                 const uint32_t M = opts.adaptive
                     ? std::clamp<uint32_t>(static_cast<uint32_t>(std::lround(smoothedIntervalSec * opts.targetFps)), 2u, 6u)
@@ -804,13 +879,16 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
                             WaitUntilOrWake(arriveQpc + static_cast<int64_t>(static_cast<double>(i) * stepSec * qpcFreq),
                                             frameEvent, stopEvent);
                         }
+                        if (hasNewerRealFrame()) break;
                         if (!presentAndTrack(engine.OutputSrv(i))) {
                             throw std::runtime_error("SwapChain device lost.");
                         }
                         hasPresentedGenerated = true;
                     }
-                    WaitUntilOrWake(arriveQpc + static_cast<int64_t>(static_cast<double>(M - 1) * stepSec * qpcFreq),
-                                    frameEvent, stopEvent);
+                    if (!hasNewerRealFrame()) {
+                        WaitUntilOrWake(arriveQpc + static_cast<int64_t>(static_cast<double>(M - 1) * stepSec * qpcFreq),
+                                        frameEvent, stopEvent);
+                    }
                 }
                 if (!presentAndTrack(currentOrigSrv.Get())) {
                     throw std::runtime_error("SwapChain device lost.");
@@ -818,15 +896,16 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
             }
 
             const uint64_t nowMs = GetTickCount64();
-            if (nowMs - lastStatusWriteMs >= 200 || (hasPresentedGenerated && std::string(status.state) != "scaling")) {
+            const bool firstScaling = hasPresentedGenerated && status.state != "scaling";
+            if (firstScaling || nowMs - lastStatusPublishMs >= 400) {
                 const double nowSec = static_cast<double>(NowQpc()) / qpcFreq;
                 status.state = hasPresentedGenerated ? "scaling" : "warmup";
                 status.sourceFps = srcFps.Value(nowSec);
                 status.outputFps = outFps.Value(nowSec);
                 status.flowMs = engine.Stats().lastFlowMs;
                 status.fusionMs = engine.Stats().lastFusionMs;
-                WriteStatusFile(opts.statusPath, status);
-                lastStatusWriteMs = nowMs;
+                statusWriter.Publish(status, firstScaling);
+                lastStatusPublishMs = nowMs;
             }
         }
 
@@ -840,20 +919,20 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         status.state = "stopped";
         status.active = false;
         status.paused = false;
-        WriteStatusFile(opts.statusPath, status);
+        statusWriter.Stop(&status);
         g_log.Log("Clean shutdown.");
     } catch (const winrt::hresult_error& ex) {
         status.state = "error";
         status.active = false;
         status.error = WideToUtf8(std::wstring(ex.message().c_str()));
-        WriteStatusFile(opts.statusPath, status);
+        statusWriter.Stop(&status);
         g_log.Log("WinRT error: " + status.error);
         exitCode = 1;
     } catch (const std::exception& ex) {
         status.state = "error";
         status.active = false;
         status.error = ex.what();
-        WriteStatusFile(opts.statusPath, status);
+        statusWriter.Stop(&status);
         g_log.Log(std::string("Error: ") + ex.what());
         exitCode = 1;
     }

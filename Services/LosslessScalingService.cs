@@ -449,11 +449,11 @@ public static partial class LosslessScalingService
                 var startsMinimized = StartsMinimizedInSettings();
                 if (!Launch(item)) return ScaleResult.LaunchFailed;
 
-                // 小黄鸭启动时窗口会闪一下：先把启动器收起、游戏切回前台，
+                // 小黄鸭启动时窗口会闪一下：先把启动器收起并解除呼出自动暂停、游戏切回前台，
                 // 让它的窗口尽量被游戏盖住；随后一旦出现窗口就立刻最小化（无感）。
                 if (hasGame)
                 {
-                    if (App.Main?.IsShown == true) App.Main.HideToTray();
+                    if (App.Main is { } main) await main.HideToTrayAndResumeGameAsync(animate: false);
                     if (!IsWindowOrOwnedForeground(target)) BringToForeground(target);
                 }
                 if (!await WaitRunningAsync(12000)) return ScaleResult.LaunchFailed;
@@ -521,12 +521,12 @@ public static partial class LosslessScalingService
                 return ScaleResult.NoGame;
             }
 
-            // 收起启动器与小黄鸭主窗口，再把游戏切回前台（小黄鸭缩放的是当前前台窗口）
-            if (App.Main?.IsShown == true) App.Main.HideToTray();
+            // 收起启动器并解除自动暂停，再收起小黄鸭主窗口并把游戏切回前台（避免小黄鸭捕获到已挂起的游戏进程或暂停遮罩）
+            if (App.Main is { } mainWin) await mainWin.HideToTrayAndResumeGameAsync(animate: false);
             MinimizeBlocked = !MinimizeWindows();
+            await Task.Delay(180);
             if (!IsWindowOrOwnedForeground(target))
             {
-                await Task.Delay(120);
                 BringToForeground(target);
                 await Task.Delay(400);
             }
@@ -783,7 +783,8 @@ public static partial class LosslessScalingService
             if (PdhCollectQueryData(_gpuQuery) != 0) return -1;
             // 速率计数器需要两次采样才有数值，第一次只当作预热
             if (++_gpuCollects < 2) return -1;
-            _gpuValue = ReadGpuArray(pid);
+            try { _gpuValue = ReadGpuArray(pid); }
+            catch { _gpuValue = -1; }
             return _gpuValue;
         }
     }

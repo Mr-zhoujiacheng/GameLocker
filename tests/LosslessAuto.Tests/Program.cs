@@ -182,6 +182,12 @@ static void Check(bool ok, string description)
         "MainWindow cleans up FrayxelHost on app exit");
     Check(configSrc.Contains("NormalizeFrameGenEngine", StringComparison.Ordinal),
         "ConfigService preserves LSFG and FRAYXEL engines during migration");
+    var losslessSrc = File.ReadAllText(Path.Combine(repoRoot, "Services", "LosslessScalingService.cs"));
+    var frayxelSrc = File.ReadAllText(Path.Combine(repoRoot, "Services", "LosslessScalingService.Frayxel.cs"));
+    Check(losslessSrc.Contains("HideToTrayAndResumeGameAsync", StringComparison.Ordinal),
+        "LosslessScalingService resumes automatic pause before activating LSFG");
+    Check(frayxelSrc.Contains("HideToTrayAndResumeGameAsync", StringComparison.Ordinal),
+        "LosslessScalingService.Frayxel resumes automatic pause before activating Frayxel");
 
     // 6. FrayxelSdkUpdateService parsing, ABI gate, and SHA-256 verification
     using (var listDoc = System.Text.Json.JsonDocument.Parse("""

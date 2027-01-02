@@ -640,7 +640,7 @@ public sealed partial class MainPage : Page
             return;
         }
 
-        App.Main?.HideToTray();   // 先收起启动器，把系统设置/桌面让出来
+        App.Main?.HideToTrayAndResumeGame();   // 先收起启动器并解除自动暂停，把系统设置/桌面让出来
 
         if (action == StatusBubbleAction.Notifications)
         {
@@ -909,12 +909,12 @@ public sealed partial class MainPage : Page
             ShowToast($"打开失败：{entry.Name}", ToastKind.Warning);
             return;
         }
-        if (AutoHideAfterLaunch) App.Main?.HideToTray();
+        if (AutoHideAfterLaunch) App.Main?.HideToTrayAndResumeGame();
     }
 
     private void OpenStatusSetting(StatusBubbleAction action)
     {
-        App.Main?.HideToTray();   // 长按/点击进设置时同样收起启动器
+        App.Main?.HideToTrayAndResumeGame();   // 长按/点击进设置时同样收起启动器并解除自动暂停
         var uri = action switch
         {
             StatusBubbleAction.Wifi => "ms-settings:network-wifi",
@@ -2880,7 +2880,7 @@ public sealed partial class MainPage : Page
         {
             // 回收站小组件：A/点击 = 打开系统回收站（与启动程序一致：按设置收起窗口，否则置顶窗口会挡住资源管理器）
             RecycleBinService.Open();
-            if (AutoHideAfterLaunch) App.Main?.HideToTray();
+            if (AutoHideAfterLaunch) App.Main?.HideToTrayAndResumeGame();
         }
         else if (item.WidgetKind == WidgetKind.Foreground)
         {
@@ -2962,10 +2962,20 @@ public sealed partial class MainPage : Page
     private async Task ActivateLosslessAsync(LaunchItem item)
     {
         if (LosslessScalingService.IsActivating) return;
-        var activation = LosslessScalingService.ActivateAsync(item);
-        RefreshLosslessTiles();
-        var result = await activation;
-        RefreshLosslessTiles();
+        LosslessScalingService.ScaleResult result;
+        try
+        {
+            var activation = LosslessScalingService.ActivateAsync(item);
+            RefreshLosslessTiles();
+            result = await activation;
+            RefreshLosslessTiles();
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write($"[小黄鸭] 一键补帧异常：{ex}");
+            FloatingToastService.Show($"插帧切换失败：{ex.Message}", warning: true);
+            return;
+        }
         var isFrayxel = LosslessScalingService.UsesFrayxel(item);
         // 小黄鸭以管理员身份运行时，普通权限的启动器无法收起它的窗口，提示里说明一下
         var minSuffix = !isFrayxel && LosslessScalingService.MinimizeBlocked ? "（小黄鸭以管理员运行，窗口无法最小化）" : "";
@@ -3051,7 +3061,7 @@ public sealed partial class MainPage : Page
         RefreshSystemTiles();
         ShowToast($"{SystemPanelService.Label(panel)}：{message}", sound: SystemPanelService.IsLauncher(panel)
             ? null : message.Contains("已") && !message.Contains("设置页") ? UiSoundKind.Select : UiSoundKind.Error);
-        if (SystemPanelService.IsLauncher(panel) && AutoHideAfterLaunch) App.Main?.HideToTray();
+        if (SystemPanelService.IsLauncher(panel) && AutoHideAfterLaunch) App.Main?.HideToTrayAndResumeGame();
     }
 
     /// <summary>启动/唤醒小黄鸭（小黄鸭小组件 Y 键语义）：启动后最小化，已运行则直接最小化</summary>
@@ -3125,7 +3135,7 @@ public sealed partial class MainPage : Page
         {
             var vk = item.MappingKey;
             var mods = item.MappingMods;
-            App.Main?.HideToTray();
+            App.Main?.HideToTrayAndResumeGame(animate: false);
             // 等窗口滑出/隐藏后再发送，确保按键落到此前的前台程序（而非本窗口）
             _ = DelaySendAsync(vk, mods);
         }
@@ -3148,7 +3158,7 @@ public sealed partial class MainPage : Page
             ShowToast("未检测到游戏进程，请先运行游戏", ToastKind.Warning);
             return;
         }
-        App.Main?.HideToTray();
+        App.Main?.HideToTrayAndResumeGame(animate: false);
         // 等窗口滑出/隐藏后再发送，确保 Insert 落到此前的前台游戏，而不是本窗口
         _ = DelaySendAsync(KeySendService.VkInsert, 0);
     }

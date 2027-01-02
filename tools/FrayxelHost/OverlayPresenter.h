@@ -44,7 +44,6 @@ public:
         _context = context;
         _hdrScrgb = hdrScrgb;
 
-        // Check tearing support on DXGI Factory5
         ComPtr<IDXGIFactory5> factory5;
         BOOL tearingSupported = FALSE;
         if (allowTearing && SUCCEEDED(factory->QueryInterface(IID_PPV_ARGS(&factory5)))) {
@@ -65,6 +64,10 @@ public:
     }
 
     void Shutdown() {
+        if (_frameLatencyWaitable) {
+            CloseHandle(_frameLatencyWaitable);
+            _frameLatencyWaitable = nullptr;
+        }
         _rtv.Reset();
         _swapChain.Reset();
         _sampler.Reset();
@@ -117,6 +120,11 @@ public:
     HRESULT PresentTexture(ID3D11ShaderResourceView* srv) {
         if (!_swapChain || !_rtv || !srv || !_visible) return S_OK;
 
+        // Wait briefly for swapchain queue slot so frames never pile up in bursts
+        if (_frameLatencyWaitable) {
+            WaitForSingleObject(_frameLatencyWaitable, 16);
+        }
+
         D3D11_VIEWPORT vp{};
         vp.Width = static_cast<float>(_width);
         vp.Height = static_cast<float>(_height);
@@ -141,9 +149,17 @@ public:
         ID3D11ShaderResourceView* nullSrv[] = {nullptr};
         _context->PSSetShaderResources(0, 1, nullSrv);
 
-        const UINT syncInterval = _allowTearing ? 0u : 1u;
-        const UINT presentFlags = _allowTearing ? DXGI_PRESENT_ALLOW_TEARING : 0u;
-        return _swapChain->Present(syncInterval, presentFlags);
+        // Always use syncInterval=0 because our own high-precision pacer schedules presents;
+        // try ALLOW_TEARING when supported and transparently fall back to (0, 0) if DWM declines.
+        HRESULT hr = _allowTearing
+            ? _swapChain->Present(0u, DXGI_PRESENT_ALLOW_TEARING)
+            : _swapChain->Present(0u, 0u);
+        if (hr == DXGI_ERROR_INVALID_CALL && _allowTearing) {
+            _allowTearing = false;
+            hr = _swapChain->Present(0u, 0u);
+        }
+        _context->Flush();
+        return hr;
     }
 
     void PumpMessages() {
@@ -178,7 +194,8 @@ private:
 
         const int w = std::max<int>(16, r.right - r.left);
         const int h = std::max<int>(16, r.bottom - r.top);
-        const DWORD exStyle = WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+        // WS_EX_LAYERED + WS_EX_TRANSPARENT guarantees true cross-process click-through to the game
+        const DWORD exStyle = WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
         _hwnd = CreateWindowExW(exStyle, WindowClassName, L"GameLocker Frayxel Overlay",
                                 WS_POPUP, r.left, r.top, w, h,
                                 nullptr, nullptr, _hInstance, nullptr);
@@ -186,6 +203,7 @@ private:
             outError = L"Failed to create overlay window.";
             return false;
         }
+        SetLayeredWindowAttributes(_hwnd, 0, 255, LWA_ALPHA);
         _rect = r;
         _visible = false;
         return true;
@@ -247,6 +265,9 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
         _height = height;
         _swapFormat = _hdrScrgb ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
 
+        _swapFlags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT |
+                     (_allowTearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0u);
+
         DXGI_SWAP_CHAIN_DESC1 desc{};
         desc.Width = width;
         desc.Height = height;
@@ -257,10 +278,17 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
         desc.Scaling = DXGI_SCALING_STRETCH;
         desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
         desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-        desc.Flags = _allowTearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0u;
+        desc.Flags = _swapFlags;
 
         ComPtr<IDXGISwapChain1> sc1;
         HRESULT hr = factory->CreateSwapChainForHwnd(_device.Get(), _hwnd, &desc, nullptr, nullptr, &sc1);
+        if (FAILED(hr) && _allowTearing) {
+            // Retry without ALLOW_TEARING if driver rejects tearing on layered HWND
+            _allowTearing = false;
+            _swapFlags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+            desc.Flags = _swapFlags;
+            hr = factory->CreateSwapChainForHwnd(_device.Get(), _hwnd, &desc, nullptr, nullptr, &sc1);
+        }
         if (FAILED(hr)) {
             outError = L"CreateSwapChainForHwnd failed.";
             return false;
@@ -271,6 +299,9 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
             outError = L"QueryInterface IDXGISwapChain3 failed.";
             return false;
         }
+
+        _swapChain->SetMaximumFrameLatency(1);
+        _frameLatencyWaitable = _swapChain->GetFrameLatencyWaitableObject();
 
         const DXGI_COLOR_SPACE_TYPE cs = _hdrScrgb
             ? DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709
@@ -288,8 +319,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
         if (!_swapChain || width < 16 || height < 16) return false;
         _context->OMSetRenderTargets(0, nullptr, nullptr);
         _rtv.Reset();
-        const UINT flags = _allowTearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0u;
-        const HRESULT hr = _swapChain->ResizeBuffers(0, width, height, _swapFormat, flags);
+        const HRESULT hr = _swapChain->ResizeBuffers(0, width, height, _swapFormat, _swapFlags);
         if (FAILED(hr)) return false;
         _width = width;
         _height = height;
@@ -317,9 +347,11 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
     bool _visible = false;
     bool _hdrScrgb = false;
     bool _allowTearing = false;
+    UINT _swapFlags = 0;
     DXGI_FORMAT _swapFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
     uint32_t _width = 0;
     uint32_t _height = 0;
+    HANDLE _frameLatencyWaitable = nullptr;
 
     ComPtr<ID3D11Device> _device;
     ComPtr<ID3D11DeviceContext> _context;

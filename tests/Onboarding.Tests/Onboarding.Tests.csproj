@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Models/AppSettings.cs" Link="AppSettings.cs" />
+    <Compile Include="../../Services/SwitchThemeClock.cs" Link="SwitchThemeClock.cs" />
     <Compile Include="../../Services/GameLibrarySummonSettings.cs" Link="GameLibrarySummonSettings.cs" />
     <Compile Include="../../Services/OnboardingProfile.cs" Link="OnboardingProfile.cs" />
   </ItemGroup>

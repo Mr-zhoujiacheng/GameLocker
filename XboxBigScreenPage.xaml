@@ -686,116 +686,168 @@
                 <!-- 3) Nintendo Switch 2 极简顶栏：左上 Switch 昼夜切换圆钮（太阳 / 月亮 / 太阳月亮自动）+ 轻柔分段胶囊 | 右上时间/Wi-Fi/绿芯电池 -->
                 <Grid x:Name="SwitchTopBar" Visibility="Collapsed" Margin="52,22,52,8" MinHeight="44"
                       ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
-                    <!-- 左上：Switch 昼夜模式切换按钮 + 轻柔分类胶囊 -->
+                    <!-- 左上：Switch 红蓝双 Joy-Con 掌机手柄昼夜切换按钮（点击循环：白天太阳 / 夜间月亮 / 白夜自动）+ 轻柔分类胶囊 -->
                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                         <Button x:Name="SwitchDayNightButton" Style="{StaticResource PsTopTabButton}"
-                                Width="42" Height="42" Padding="0" CornerRadius="21"
+                                Width="68" Height="40" Padding="0" CornerRadius="13"
                                 VerticalAlignment="Center" Click="OnSwitchDayNightClicked"
                                 ToolTipService.ToolTip="白夜自动切换（点击切换白天 / 夜间 / 自动）">
-                            <Border x:Name="SwitchEmblemBadge" Width="38" Height="38" CornerRadius="19"
-                                    Background="#FFFFFFFF" BorderBrush="#1C000000" BorderThickness="1.2">
-                                <Grid Width="36" Height="36">
-                                    <!-- 外圈 Switch Joy-Con 标志性左青 / 右红对称弧形滑轨 -->
-                                    <Canvas Width="36" Height="36" IsHitTestVisible="False">
-                                        <Path Data="M 7.0,8.2 A 14.8,14.8 0 0 0 7.0,27.8"
-                                              Stroke="#FF00B8E6" StrokeThickness="2.1"
-                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                        <Path Data="M 29.0,8.2 A 14.8,14.8 0 0 1 29.0,27.8"
-                                              Stroke="#FFFF3B4E" StrokeThickness="2.1"
-                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                    </Canvas>
-
-                                    <!-- 1) 白天主题：Switch 元素太阳（左青/右红/上下金光芒 + 太阳核心内嵌迷你双 Joy-Con 徽记） -->
-                                    <Viewbox x:Name="SwitchModeSunIcon" Width="22" Height="22" Visibility="Collapsed"
-                                             HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
-                                        <Canvas Width="24" Height="24">
-                                            <!-- 上下暖金光芒 -->
-                                            <Path Data="M 12,1.6 L 12,4.3 M 12,19.7 L 12,22.4"
-                                                  Stroke="#FFFFA826" StrokeThickness="2.2"
-                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                            <!-- 左侧 3 道 Switch 霓虹青光芒 -->
-                                            <Path Data="M 1.6,12 L 4.3,12 M 4.7,4.7 L 6.6,6.6 M 4.7,19.3 L 6.6,17.4"
-                                                  Stroke="#FF00B8E6" StrokeThickness="2.2"
-                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                            <!-- 右侧 3 道 Switch 霓虹红光芒 -->
-                                            <Path Data="M 19.7,12 L 22.4,12 M 19.3,4.7 L 17.4,6.6 M 19.3,19.3 L 17.4,17.4"
-                                                  Stroke="#FFFF3B4E" StrokeThickness="2.2"
-                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                            <!-- 太阳核心 -->
-                                            <Ellipse Canvas.Left="6.4" Canvas.Top="6.4" Width="11.2" Height="11.2">
-                                                <Ellipse.Fill>
-                                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                                        <GradientStop Color="#FFFFB62E" Offset="0"/>
-                                                        <GradientStop Color="#FFFF5247" Offset="1"/>
-                                                    </LinearGradientBrush>
-                                                </Ellipse.Fill>
-                                            </Ellipse>
-                                            <!-- 太阳核心内嵌迷你 Switch 双侧 Joy-Con 分体徽标 -->
-                                            <Border Canvas.Left="9.0" Canvas.Top="9.3" Width="2.5" Height="5.4"
-                                                    CornerRadius="1.4,0.4,0.4,1.4" Background="#F5FFFFFF"/>
-                                            <Border Canvas.Left="12.5" Canvas.Top="9.3" Width="2.5" Height="5.4"
-                                                    CornerRadius="0.4,1.4,1.4,0.4" Background="#F5FFFFFF"/>
+                            <Border x:Name="SwitchEmblemBadge" Width="62" Height="34" CornerRadius="10.5"
+                                    Background="#FFFFFFFF" BorderBrush="#1C000000" BorderThickness="1.1"
+                                    Padding="4,3">
+                                <!-- 迷你 Switch 掌机造型：左蓝 Joy-Con 手柄 + 中间昼夜屏幕（太阳/月亮/太阳月亮同框）+ 右红 Joy-Con 手柄 -->
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="1.5" IsHitTestVisible="False">
+                                    <!-- 左侧蓝色 Joy-Con 手柄（摇杆 + 十字 4 点按键） -->
+                                    <Border Grid.Column="0" Width="11.5" Height="26" CornerRadius="6.5,1,1,6.5">
+                                        <Border.Background>
+                                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                <GradientStop Color="#FF00C4F0" Offset="0"/>
+                                                <GradientStop Color="#FF009CE0" Offset="1"/>
+                                            </LinearGradientBrush>
+                                        </Border.Background>
+                                        <Canvas Width="11.5" Height="26">
+                                            <!-- 左肩键微亮高光 -->
+                                            <Border Canvas.Left="3.2" Canvas.Top="1.0" Width="5.5" Height="1.1"
+                                                    CornerRadius="0.55" Background="#90FFFFFF"/>
+                                            <!-- 左摇杆 -->
+                                            <Ellipse Canvas.Left="3.6" Canvas.Top="5.0" Width="4.4" Height="4.4"
+                                                     Fill="#FF182230" Stroke="#E6FFFFFF" StrokeThickness="0.9"/>
+                                            <!-- 左十字四向键（4 枚菱形排列微点） -->
+                                            <Ellipse Canvas.Left="5.0" Canvas.Top="13.2" Width="1.6" Height="1.6" Fill="#F2FFFFFF"/>
+                                            <Ellipse Canvas.Left="5.0" Canvas.Top="17.2" Width="1.6" Height="1.6" Fill="#F2FFFFFF"/>
+                                            <Ellipse Canvas.Left="3.0" Canvas.Top="15.2" Width="1.6" Height="1.6" Fill="#F2FFFFFF"/>
+                                            <Ellipse Canvas.Left="7.0" Canvas.Top="15.2" Width="1.6" Height="1.6" Fill="#F2FFFFFF"/>
+                                            <!-- 截图方形小键 -->
+                                            <Border Canvas.Left="6.2" Canvas.Top="21.2" Width="2.0" Height="2.0"
+                                                    CornerRadius="0.4" Background="#B8FFFFFF"/>
                                         </Canvas>
-                                    </Viewbox>
+                                    </Border>
 
-                                    <!-- 2) 夜间主题：Switch 元素月亮（霓虹青弯月 + Joy-Con 摇杆微点 + 霓虹红四角星） -->
-                                    <Viewbox x:Name="SwitchModeMoonIcon" Width="22" Height="22" Visibility="Collapsed"
-                                             HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
-                                        <Canvas Width="24" Height="24">
-                                            <Path Data="M 15.0,3.2 A 8.8,8.8 0 1 0 20.6,15.6 A 6.8,6.8 0 0 1 15.0,3.2 Z">
-                                                <Path.Fill>
-                                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                                        <GradientStop Color="#FF40EAFF" Offset="0"/>
-                                                        <GradientStop Color="#FF009CE6" Offset="1"/>
-                                                    </LinearGradientBrush>
-                                                </Path.Fill>
-                                            </Path>
-                                            <!-- 月牙内嵌 Joy-Con 标志小圆点 -->
-                                            <Ellipse Canvas.Left="7.4" Canvas.Top="11.4" Width="2.4" Height="2.4" Fill="#EAFFFFFF"/>
-                                            <!-- 霓虹红 Switch 四角星 -->
-                                            <Path Data="M 17.6,4.2 L 18.5,6.6 L 20.9,7.5 L 18.5,8.4 L 17.6,10.8 L 16.7,8.4 L 14.3,7.5 L 16.7,6.6 Z"
-                                                  Fill="#FFFF3B4E"/>
-                                            <!-- 伴星亮金小点 -->
-                                            <Ellipse Canvas.Left="19.0" Canvas.Top="11.2" Width="2.4" Height="2.4" Fill="#FFFFC94D"/>
-                                        </Canvas>
-                                    </Viewbox>
+                                    <!-- 中间 Switch 主机屏幕（黑色机身窄边框，屏内展示 太阳 / 月亮 / 太阳月亮一起） -->
+                                    <Border Grid.Column="1" Height="26" CornerRadius="2.5"
+                                            Background="#FF1C202B" BorderBrush="#FF2B3140" BorderThickness="1.2"
+                                            Padding="1">
+                                        <Grid CornerRadius="1.5">
+                                            <!-- 1) 白天主题：明亮晴空屏 + 暖金太阳 -->
+                                            <Grid x:Name="SwitchModeSunIcon" Visibility="Collapsed">
+                                                <Border CornerRadius="1.5">
+                                                    <Border.Background>
+                                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                            <GradientStop Color="#FFF8FCFF" Offset="0"/>
+                                                            <GradientStop Color="#FFD8EEFF" Offset="1"/>
+                                                        </LinearGradientBrush>
+                                                    </Border.Background>
+                                                </Border>
+                                                <Viewbox Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                    <Canvas Width="24" Height="24">
+                                                        <Path Data="M 12,1.8 L 12,4.8 M 12,19.2 L 12,22.2 M 1.8,12 L 4.8,12 M 19.2,12 L 22.2,12 M 4.8,4.8 L 6.9,6.9 M 19.2,4.8 L 17.1,6.9 M 4.8,19.2 L 6.9,17.1 M 19.2,19.2 L 17.1,17.1"
+                                                              Stroke="#FFFF981A" StrokeThickness="2.4"
+                                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                                        <Ellipse Canvas.Left="6.8" Canvas.Top="6.8" Width="10.4" Height="10.4">
+                                                            <Ellipse.Fill>
+                                                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                                    <GradientStop Color="#FFFFCC33" Offset="0"/>
+                                                                    <GradientStop Color="#FFFF5E3A" Offset="1"/>
+                                                                </LinearGradientBrush>
+                                                            </Ellipse.Fill>
+                                                        </Ellipse>
+                                                    </Canvas>
+                                                </Viewbox>
+                                            </Grid>
 
-                                    <!-- 3) 白夜自动切换：Switch 元素太阳+月亮同框（左上珊瑚金青红太阳 + 右下霓虹青弯月与红星） -->
-                                    <Viewbox x:Name="SwitchModeAutoIcon" Width="23" Height="23" Visibility="Visible"
-                                             HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
-                                        <Canvas Width="24" Height="24">
-                                            <!-- 左上 Switch 太阳光芒（左青 / 右红 / 顶角金） -->
-                                            <Path Data="M 1.4,8.2 L 3.2,8.2 M 3.3,13.1 L 4.6,11.8"
-                                                  Stroke="#FF00B8E6" StrokeThickness="1.8"
-                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                            <Path Data="M 8.2,1.4 L 8.2,3.2 M 13.1,3.3 L 11.8,4.6"
-                                                  Stroke="#FFFF3B4E" StrokeThickness="1.8"
-                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                            <Path Data="M 3.3,3.3 L 4.6,4.6"
-                                                  Stroke="#FFFFA826" StrokeThickness="1.8"
-                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                            <!-- 左上太阳主体 + Joy-Con 白点 -->
-                                            <Ellipse Canvas.Left="4.7" Canvas.Top="4.7" Width="7.0" Height="7.0">
-                                                <Ellipse.Fill>
-                                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                                        <GradientStop Color="#FFFFB62E" Offset="0"/>
-                                                        <GradientStop Color="#FFFF4B4E" Offset="1"/>
-                                                    </LinearGradientBrush>
-                                                </Ellipse.Fill>
-                                            </Ellipse>
-                                            <Ellipse Canvas.Left="6.7" Canvas.Top="6.7" Width="2.0" Height="2.0" Fill="#E6FFFFFF"/>
-                                            <!-- 右下 Switch 霓虹青弯月 + 珊瑚红星点 -->
-                                            <Path Data="M 18.0,10.6 A 5.7,5.7 0 1 0 21.8,18.7 A 4.4,4.4 0 0 1 18.0,10.6 Z">
-                                                <Path.Fill>
-                                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                                        <GradientStop Color="#FF3CE6FF" Offset="0"/>
-                                                        <GradientStop Color="#FF009CE6" Offset="1"/>
-                                                    </LinearGradientBrush>
-                                                </Path.Fill>
-                                            </Path>
-                                            <Ellipse Canvas.Left="18.6" Canvas.Top="12.6" Width="2.6" Height="2.6" Fill="#FFFF3B4E"/>
+                                            <!-- 2) 夜间主题：深邃夜空屏 + 弯月与星光 -->
+                                            <Grid x:Name="SwitchModeMoonIcon" Visibility="Collapsed">
+                                                <Border CornerRadius="1.5">
+                                                    <Border.Background>
+                                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                            <GradientStop Color="#FF1A2236" Offset="0"/>
+                                                            <GradientStop Color="#FF0E1320" Offset="1"/>
+                                                        </LinearGradientBrush>
+                                                    </Border.Background>
+                                                </Border>
+                                                <Viewbox Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                    <Canvas Width="24" Height="24">
+                                                        <Path Data="M 14.8,3.2 A 8.8,8.8 0 1 0 20.6,15.6 A 6.8,6.8 0 0 1 14.8,3.2 Z">
+                                                            <Path.Fill>
+                                                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                                    <GradientStop Color="#FFFFEA88" Offset="0"/>
+                                                                    <GradientStop Color="#FFFFB733" Offset="1"/>
+                                                                </LinearGradientBrush>
+                                                            </Path.Fill>
+                                                        </Path>
+                                                        <Path Data="M 17.6,4.2 L 18.4,6.4 L 20.6,7.2 L 18.4,8.0 L 17.6,10.2 L 16.8,8.0 L 14.6,7.2 L 16.8,6.4 Z"
+                                                              Fill="#FF5CE6FF"/>
+                                                        <Ellipse Canvas.Left="18.8" Canvas.Top="11.2" Width="2.2" Height="2.2" Fill="#E6FFFFFF"/>
+                                                    </Canvas>
+                                                </Viewbox>
+                                            </Grid>
+
+                                            <!-- 3) 白夜自动切换：斜切日夜双屏（左上晴空太阳 + 右下深空弯月） -->
+                                            <Grid x:Name="SwitchModeAutoIcon" Visibility="Visible">
+                                                <Viewbox Stretch="Fill" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                                                    <Canvas Width="26" Height="22">
+                                                        <!-- 左上白天底色 -->
+                                                        <Rectangle Width="26" Height="22" Fill="#FFF3FAFF"/>
+                                                        <!-- 右下夜间斜切底色 -->
+                                                        <Path Data="M 0,22 L 26,0 L 26,22 Z" Fill="#FF151C2E"/>
+                                                        <!-- 极细高光分隔斜线 -->
+                                                        <Line X1="0" Y1="22" X2="26" Y2="0" Stroke="#44FFFFFF" StrokeThickness="0.8"/>
+                                                    </Canvas>
+                                                </Viewbox>
+                                                <Viewbox Width="20" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                    <Canvas Width="26" Height="22">
+                                                        <!-- 左上：太阳 -->
+                                                        <Path Data="M 7.5,1.2 L 7.5,3.0 M 1.6,7.0 L 3.4,7.0 M 3.2,2.8 L 4.5,4.1 M 11.8,2.8 L 10.5,4.1 M 3.2,11.2 L 4.5,9.9"
+                                                              Stroke="#FFFF981A" StrokeThickness="1.7"
+                                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                                        <Ellipse Canvas.Left="4.3" Canvas.Top="3.8" Width="6.4" Height="6.4">
+                                                            <Ellipse.Fill>
+                                                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                                    <GradientStop Color="#FFFFCC33" Offset="0"/>
+                                                                    <GradientStop Color="#FFFF5838" Offset="1"/>
+                                                                </LinearGradientBrush>
+                                                            </Ellipse.Fill>
+                                                        </Ellipse>
+                                                        <!-- 右下：月亮 + 星点 -->
+                                                        <Path Data="M 19.6,10.2 A 5.4,5.4 0 1 0 23.2,17.8 A 4.2,4.2 0 0 1 19.6,10.2 Z">
+                                                            <Path.Fill>
+                                                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                                    <GradientStop Color="#FFFFEA88" Offset="0"/>
+                                                                    <GradientStop Color="#FFFFB733" Offset="1"/>
+                                                                </LinearGradientBrush>
+                                                            </Path.Fill>
+                                                        </Path>
+                                                        <Ellipse Canvas.Left="20.2" Canvas.Top="12.2" Width="2.1" Height="2.1" Fill="#FF5CE6FF"/>
+                                                    </Canvas>
+                                                </Viewbox>
+                                            </Grid>
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- 右侧红色 Joy-Con 手柄（ABXY 4 点按键 + 右摇杆 + Home 小圆键） -->
+                                    <Border Grid.Column="2" Width="11.5" Height="26" CornerRadius="1,6.5,6.5,1">
+                                        <Border.Background>
+                                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                <GradientStop Color="#FFFF4B5C" Offset="0"/>
+                                                <GradientStop Color="#FFE62B40" Offset="1"/>
+                                            </LinearGradientBrush>
+                                        </Border.Background>
+                                        <Canvas Width="11.5" Height="26">
+                                            <!-- 右肩键微亮高光 -->
+                                            <Border Canvas.Left="2.8" Canvas.Top="1.0" Width="5.5" Height="1.1"
+                                                    CornerRadius="0.55" Background="#90FFFFFF"/>
+                                            <!-- ABXY 四枚菱形排列微点 -->
+                                            <Ellipse Canvas.Left="5.0" Canvas.Top="4.6" Width="1.6" Height="1.6" Fill="#F2FFFFFF"/>
+                                            <Ellipse Canvas.Left="5.0" Canvas.Top="8.6" Width="1.6" Height="1.6" Fill="#F2FFFFFF"/>
+                                            <Ellipse Canvas.Left="3.0" Canvas.Top="6.6" Width="1.6" Height="1.6" Fill="#F2FFFFFF"/>
+                                            <Ellipse Canvas.Left="7.0" Canvas.Top="6.6" Width="1.6" Height="1.6" Fill="#F2FFFFFF"/>
+                                            <!-- 右摇杆 -->
+                                            <Ellipse Canvas.Left="3.6" Canvas.Top="13.2" Width="4.4" Height="4.4"
+                                                     Fill="#FF182230" Stroke="#E6FFFFFF" StrokeThickness="0.9"/>
+                                            <!-- Home 圆形小键 -->
+                                            <Ellipse Canvas.Left="3.2" Canvas.Top="21.0" Width="2.2" Height="2.2" Fill="#C4FFFFFF"/>
                                         </Canvas>
-                                    </Viewbox>
+                                    </Border>
                                 </Grid>
                             </Border>
                         </Button>

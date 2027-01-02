@@ -651,10 +651,11 @@ public sealed partial class XboxBigScreenPage
         AllGamesOverlayTransform.TranslateY = 0;
 
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        var dur = new Duration(TimeSpan.FromMilliseconds(220));
+        var dur = new Duration(TimeSpan.FromMilliseconds(IsSwitchTheme ? 180 : 220));
         var sb = new Storyboard { FillBehavior = FillBehavior.Stop };
         AddAnim(sb, AllGamesOverlay, "Opacity", 1.0, dur, ease, from: 0.0);
-        AddAnim(sb, AllGamesOverlayTransform, "TranslateY", 0.0, dur, ease, from: 22.0);
+        if (!IsSwitchTheme)
+            AddAnim(sb, AllGamesOverlayTransform, "TranslateY", 0.0, dur, ease, from: 22.0);
         _allGamesOverlayStoryboard = sb;
         sb.Begin();
 

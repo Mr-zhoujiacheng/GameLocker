@@ -43,7 +43,7 @@ public sealed partial class XboxBigScreenPage
     private static readonly SolidColorBrush XboxDetailCardBg = new(Color.FromArgb(0xE6, 0x15, 0x1A, 0x1F));
     private static readonly SolidColorBrush XboxDetailSubCardBg = new(Color.FromArgb(0xD8, 0x1B, 0x22, 0x28));
     private static readonly SolidColorBrush XboxDetailIdleBorder = new(Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
-    private static readonly SolidColorBrush XboxDetailMutedText = new(Color.FromArgb(0xB4, 0xB8, 0xCC, 0xC2));
+    private static readonly SolidColorBrush XboxDetailMutedText = new(Color.FromArgb(0xD8, 0xCC, 0xDC, 0xD4));
     private static readonly SolidColorBrush XboxDetailSoftText = new(Color.FromArgb(0xE6, 0xE6, 0xF2, 0xEC));
     private static readonly SolidColorBrush XboxDetailGreenSoftBg = new(Color.FromArgb(0x28, 0x2E, 0xD8, 0x52));
     private static readonly SolidColorBrush XboxDetailGreenBorder = new(Color.FromArgb(0x56, 0x2E, 0xD8, 0x52));
@@ -230,28 +230,47 @@ public sealed partial class XboxBigScreenPage
                 XboxDetailPlatformIcon.Visibility = Visibility.Collapsed;
             }
             XboxDetailMetaLine.Text = metaLine;
+            if (XboxDetailMetaPill is not null)
+                XboxDetailMetaPill.Visibility = string.IsNullOrWhiteSpace(metaLine) ? Visibility.Collapsed : Visibility.Visible;
             XboxDetailTitle.Text = game.DisplayName;
 
             XboxDetailPlayLabel.Text = running ? "继续游戏" : "开始游玩";
             XboxDetailStopBtn.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
             XboxDetailFavoriteIcon.Glyph = game.Favorite ? "\uEB52" : "\uEB51";
             XboxDetailFavoriteIcon.Foreground = game.Favorite ? HeartPinkBrush : PureWhiteBrush;
-            XboxDetailFavoriteLabel.Text = game.Favorite ? "已喜欢" : "喜欢";
+            var favTip = game.Favorite ? "取消喜欢" : "加入喜欢";
+            ToolTipService.SetToolTip(XboxDetailFavoriteBtn, favTip);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(XboxDetailFavoriteBtn, favTip);
             XboxDetailModBtn.Visibility = (!running && modInPack) ? Visibility.Visible : Visibility.Collapsed;
             XboxDetailCloudBtn.Visibility = cloudVisible ? Visibility.Visible : Visibility.Collapsed;
             if (cloudVisible && CloudSaveMainIcon is not null)
             {
                 XboxDetailCloudIcon.Glyph = CloudSaveMainIcon.Glyph;
                 XboxDetailCloudIcon.Foreground = CloudSaveMainIcon.Foreground;
-                var syncInfo = GameSaveSyncTracker.GetState(game);
-                XboxDetailCloudText.Text = syncInfo.State switch
+                if (XboxDetailCloudBadgeHost is not null && CloudSaveBadgeHost is not null)
                 {
-                    GameSaveSyncState.Uploading or GameSaveSyncState.Pending => "同步中…",
-                    GameSaveSyncState.Synced => "存档已同步",
-                    GameSaveSyncState.Failed => "同步失败",
-                    GameSaveSyncState.NotSignedIn => "未登录云盘",
-                    _ => "云存档"
-                };
+                    XboxDetailCloudBadgeHost.Visibility = CloudSaveBadgeHost.Visibility;
+                    if (XboxDetailCloudBadgeIcon is not null && CloudSaveBadgeIcon is not null)
+                    {
+                        XboxDetailCloudBadgeIcon.Glyph = CloudSaveBadgeIcon.Glyph;
+                        XboxDetailCloudBadgeIcon.Foreground = CloudSaveBadgeIcon.Foreground;
+                    }
+                }
+                var cloudTip = ToolTipService.GetToolTip(CloudSaveStatusButton) as string;
+                if (string.IsNullOrWhiteSpace(cloudTip))
+                {
+                    var syncInfo = GameSaveSyncTracker.GetState(game);
+                    cloudTip = syncInfo.State switch
+                    {
+                        GameSaveSyncState.Uploading or GameSaveSyncState.Pending => "云存档同步中…",
+                        GameSaveSyncState.Synced => "云存档已同步",
+                        GameSaveSyncState.Failed => "云存档同步失败",
+                        GameSaveSyncState.NotSignedIn => "云存档未登录",
+                        _ => "云存档"
+                    };
+                }
+                ToolTipService.SetToolTip(XboxDetailCloudBtn, cloudTip);
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(XboxDetailCloudBtn, cloudTip);
             }
 
             XboxDetailPlaytimeVal.Text = playNum;
@@ -815,26 +834,36 @@ public sealed partial class XboxBigScreenPage
             if (latest.Count == 0) latest = ach.Items.Take(2).ToList();
             foreach (var item in latest)
             {
-                var row = new Grid { ColumnSpacing = 8 };
+                var row = new Grid { ColumnSpacing = 10 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.Children.Add(new FontIcon
-                {
-                    Glyph = item.Unlocked ? "\uE73E" : "\uE72E",
-                    FontSize = 12,
-                    Foreground = item.Unlocked ? XboxDetailGreenText : XboxDetailMutedText,
-                    VerticalAlignment = VerticalAlignment.Center
-                });
-                var txt = new TextBlock
+                row.Children.Add(CreateAchievementIconTile(item, size: 30, cornerRadius: 6, isSwitch: false));
+                var textStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+                textStack.Children.Add(new TextBlock
                 {
                     Text = item.Name,
                     FontSize = 12.5,
+                    FontWeight = FontWeights.SemiBold,
                     Foreground = item.Unlocked ? PureWhiteBrush : XboxDetailMutedText,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     MaxLines = 1
-                };
-                Grid.SetColumn(txt, 1);
-                row.Children.Add(txt);
+                });
+                var subLine = item.Unlocked
+                    ? (item.UnlockedAt is { } at ? $"已于 {FormatShortCalendarDate(at)} 解锁" : (string.IsNullOrWhiteSpace(item.Description) ? "已解锁" : item.Description))
+                    : (item.Hidden && string.IsNullOrWhiteSpace(item.Description) ? "隐藏成就" : item.Description);
+                if (!string.IsNullOrWhiteSpace(subLine))
+                {
+                    textStack.Children.Add(new TextBlock
+                    {
+                        Text = subLine,
+                        FontSize = 10.5,
+                        Foreground = XboxDetailMutedText,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        MaxLines = 1
+                    });
+                }
+                Grid.SetColumn(textStack, 1);
+                row.Children.Add(textStack);
                 panel.Children.Add(row);
             }
             activate = () => ShowTrophySummaryDialog(game, ach);
@@ -998,21 +1027,7 @@ public sealed partial class XboxBigScreenPage
                 var itemGrid = new Grid { Padding = new Thickness(14, 12, 14, 12), ColumnSpacing = 12 };
                 itemGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 itemGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                var iconBox = new Border
-                {
-                    Width = 38,
-                    Height = 38,
-                    CornerRadius = new CornerRadius(6),
-                    Background = item.Unlocked ? XboxDetailGreenSoftBg : XboxDetailSubCardBg,
-                    BorderBrush = item.Unlocked ? XboxDetailGreenBorder : XboxDetailIdleBorder,
-                    BorderThickness = new Thickness(1),
-                    Child = new FontIcon
-                    {
-                        Glyph = item.Unlocked ? "\uE734" : "\uE72E",
-                        FontSize = 16,
-                        Foreground = item.Unlocked ? XboxDetailGreenText : XboxDetailMutedText
-                    }
-                };
+                var iconBox = CreateAchievementIconTile(item, size: 42, cornerRadius: 7, isSwitch: false);
                 itemGrid.Children.Add(iconBox);
 
                 var meta = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
@@ -1293,27 +1308,38 @@ public sealed partial class XboxBigScreenPage
             bar.Children.Add(fillRect);
             achCard.Children.Add(bar);
 
-            foreach (var item in ach.Items.OrderByDescending(i => i.Unlocked).Take(6))
+            foreach (var item in ach.Items.OrderByDescending(i => i.Unlocked).ThenByDescending(i => i.UnlockedAt ?? DateTimeOffset.MinValue).Take(6))
             {
-                var row = new Grid { ColumnSpacing = 8 };
+                var row = new Grid { ColumnSpacing = 10 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.Children.Add(new FontIcon
-                {
-                    Glyph = item.Unlocked ? "\uE73E" : "\uE72E",
-                    FontSize = 12,
-                    Foreground = item.Unlocked ? SwitchTitleAccentBrush : SwitchSecondaryInkBrush
-                });
-                var name = new TextBlock
+                row.Children.Add(CreateAchievementIconTile(item, size: 34, cornerRadius: 8, isSwitch: true));
+                var textStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+                textStack.Children.Add(new TextBlock
                 {
                     Text = item.Name,
                     FontSize = 13,
+                    FontWeight = item.Unlocked ? FontWeights.SemiBold : FontWeights.Normal,
                     Foreground = item.Unlocked ? SwitchPrimaryInkBrush : SwitchSecondaryInkBrush,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     MaxLines = 1
-                };
-                Grid.SetColumn(name, 1);
-                row.Children.Add(name);
+                });
+                var sub = item.Unlocked
+                    ? (item.UnlockedAt is { } at ? $"已于 {FormatShortCalendarDate(at)} 解锁" : (string.IsNullOrWhiteSpace(item.Description) ? "已解锁" : item.Description))
+                    : (item.Hidden && string.IsNullOrWhiteSpace(item.Description) ? "隐藏成就" : item.Description);
+                if (!string.IsNullOrWhiteSpace(sub))
+                {
+                    textStack.Children.Add(new TextBlock
+                    {
+                        Text = sub,
+                        FontSize = 11,
+                        Foreground = SwitchSecondaryInkBrush,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        MaxLines = 1
+                    });
+                }
+                Grid.SetColumn(textStack, 1);
+                row.Children.Add(textStack);
                 achCard.Children.Add(row);
             }
             stack.Children.Add(RegisterCustomDetailCard(achCard, () => ShowTrophySummaryDialog(game, ach), 14, innerBg, border));
@@ -1541,6 +1567,87 @@ public sealed partial class XboxBigScreenPage
     }
 
     // ---- 辅助小组件 ----
+
+    private Grid CreateAchievementIconTile(GameAchievementItem item, double size, double cornerRadius, bool isSwitch)
+    {
+        var lightSwitch = isSwitch && IsSwitchLightSurfaceActive;
+        Brush bg = isSwitch
+            ? (item.Unlocked
+                ? (lightSwitch ? SwitchLightPillTintBg : SwitchDarkPillTintBg)
+                : (lightSwitch ? SwitchLightSubBadgeBg : SwitchDarkSubBadgeBg))
+            : (item.Unlocked ? XboxDetailGreenSoftBg : XboxDetailSubCardBg);
+
+        Brush border = isSwitch
+            ? (item.Unlocked ? SwitchTitleAccentBrush : SwitchBorderBrush)
+            : (item.Unlocked ? XboxDetailGreenBorder : XboxDetailIdleBorder);
+
+        var tile = new Grid
+        {
+            Width = size,
+            Height = size,
+            CornerRadius = new CornerRadius(cornerRadius),
+            Background = bg,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        if (item.IconUri is not null)
+        {
+            tile.Children.Add(new Image
+            {
+                Source = new BitmapImage(item.IconUri),
+                Stretch = Stretch.UniformToFill,
+                Opacity = item.Unlocked ? 1.0 : 0.40
+            });
+        }
+        else
+        {
+            tile.Children.Add(new FontIcon
+            {
+                Glyph = item.Unlocked ? "\uE734" : "\uE72E",
+                FontSize = Math.Max(13, Math.Round(size * 0.42)),
+                Foreground = item.Unlocked
+                    ? (isSwitch ? SwitchTitleAccentBrush : XboxDetailGreenText)
+                    : (isSwitch ? SwitchSecondaryInkBrush : XboxDetailMutedText),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+        }
+
+        tile.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(cornerRadius),
+            BorderBrush = border,
+            BorderThickness = new Thickness(item.Unlocked ? 1.3 : 0.9),
+            IsHitTestVisible = false
+        });
+
+        if (!item.Unlocked && item.IconUri is not null && size >= 34)
+        {
+            tile.Children.Add(new Border
+            {
+                Width = 14,
+                Height = 14,
+                CornerRadius = new CornerRadius(7),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, 2, 2),
+                Background = new SolidColorBrush(Color.FromArgb(0xD8, 0x0C, 0x10, 0x16)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(0.7),
+                IsHitTestVisible = false,
+                Child = new FontIcon
+                {
+                    Glyph = "\uE72E",
+                    FontSize = 7.5,
+                    Foreground = PureWhiteBrush,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            });
+        }
+
+        return tile;
+    }
 
     private static Border CreateXboxMetaPill(string text, bool accent) => new()
     {
@@ -1989,9 +2096,24 @@ public sealed partial class XboxBigScreenPage
 
         if (HintConfirmLabel is not null)
         {
+            var focusedBtn = _customDetailFocusArea == CustomDetailFocusArea.Actions
+                && _customDetailActionIndex >= 0 && _customDetailActionIndex < _customDetailActionButtons.Count
+                ? _customDetailActionButtons[_customDetailActionIndex]
+                : null;
             HintConfirmLabel.Text = _customDetailFocusArea switch
             {
-                CustomDetailFocusArea.Actions when _customDetailActionIndex == 0 => _currentGameRunning ? "继续游玩" : "开始游玩",
+                CustomDetailFocusArea.Actions when ReferenceEquals(focusedBtn, XboxDetailPlayBtn) || ReferenceEquals(focusedBtn, SwitchDetailPlayBtn)
+                    => _currentGameRunning ? "继续游玩" : "开始游玩",
+                CustomDetailFocusArea.Actions when ReferenceEquals(focusedBtn, XboxDetailStopBtn) || ReferenceEquals(focusedBtn, SwitchDetailStopBtn)
+                    => "关闭游戏",
+                CustomDetailFocusArea.Actions when ReferenceEquals(focusedBtn, XboxDetailFavoriteBtn) || ReferenceEquals(focusedBtn, SwitchDetailFavoriteBtn)
+                    => SelectedGame?.Favorite == true ? "取消喜欢" : "加入喜欢",
+                CustomDetailFocusArea.Actions when ReferenceEquals(focusedBtn, XboxDetailManageBtn) || ReferenceEquals(focusedBtn, SwitchDetailManageBtn)
+                    => IsSwitchTheme ? "软件管理" : "管理游戏",
+                CustomDetailFocusArea.Actions when ReferenceEquals(focusedBtn, XboxDetailModBtn) || ReferenceEquals(focusedBtn, SwitchDetailModBtn)
+                    => "MOD 专区",
+                CustomDetailFocusArea.Actions when ReferenceEquals(focusedBtn, XboxDetailCloudBtn) || ReferenceEquals(focusedBtn, SwitchDetailCloudBtn)
+                    => "云存档",
                 CustomDetailFocusArea.Actions => "选择操作",
                 CustomDetailFocusArea.Tabs => "进入内容",
                 _ => "查看详情"

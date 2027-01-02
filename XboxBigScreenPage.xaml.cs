@@ -107,8 +107,11 @@ public sealed partial class XboxBigScreenPage : Page
     private const double SelectedTileSize = 140.0;
     private const double UnselectedTileScale = UnselectedTileSize / SelectedTileSize;
     private const double StripTileSpacing = 4.0;
-    // 顶部横排最多展示最近游玩的 10 款游戏封面，超出时在最右侧显示 PS5 风格「全部游戏」封面
+    // 顶部横排：Xbox 固定单屏展示 6 款游戏（无尾卡、不滚屏）；PS5 / Switch 最多展示 10 款，超出时最右侧追加「全部游戏 / 全部软件」
     private const int MaxStripGames = 10;
+    private const int XboxMaxStripGames = 6;
+    private int ActiveMaxStripGames => IsXboxTheme ? XboxMaxStripGames : MaxStripGames;
+    private bool ShowStripTailTile => !IsXboxTheme;
 
     // SvgImageSource 属于 DependencyObject，必须按页面实例隔离，避免跨窗口/重建复用引发原生 COM 异常。
     private readonly Dictionary<string, SvgImageSource> _platformSvgCache = new(StringComparer.OrdinalIgnoreCase);
@@ -822,7 +825,7 @@ public sealed partial class XboxBigScreenPage : Page
         var wasOnAddGameTile = SelectedStripSlot?.Kind == StripTileKind.AddGame;
         var query = SearchBoxHost.Visibility == Visibility.Visible ? SearchBox.Text.Trim() : "";
 
-        // PS5 风格排序：最近游玩排最前面，其次按名称排序；顶部封面最多展示 10 个，超出时最右侧追加「全部游戏」
+        // 排序：最近游玩排最前面，其次按名称排序；Xbox 固定单屏展示 6 款（无尾卡），PS5 / Switch 最多展示 10 款
         _filteredGames = _allGames
             .Where(g => (_topTab != TopTab.Favorites || g.Favorite)
                 && (string.IsNullOrEmpty(query)
@@ -833,17 +836,18 @@ public sealed partial class XboxBigScreenPage : Page
             .ThenBy(g => g.DisplayName, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
 
-        _hasOverflowGames = _filteredGames.Count > MaxStripGames;
+        var maxStrip = ActiveMaxStripGames;
+        _hasOverflowGames = _filteredGames.Count > maxStrip;
         _visibleGames = _hasOverflowGames
-            ? _filteredGames.Take(MaxStripGames).ToList()
+            ? _filteredGames.Take(maxStrip).ToList()
             : _filteredGames.ToList();
 
-        var totalStripSlots = _visibleGames.Count + 1;
-        if (preserveSelection && wasOnAllGamesTile && _hasOverflowGames)
+        var totalStripSlots = ShowStripTailTile ? _visibleGames.Count + 1 : _visibleGames.Count;
+        if (ShowStripTailTile && preserveSelection && wasOnAllGamesTile && _hasOverflowGames)
         {
             _selectedStripIndex = _visibleGames.Count;
         }
-        else if (preserveSelection && wasOnAddGameTile && !_hasOverflowGames)
+        else if (ShowStripTailTile && preserveSelection && wasOnAddGameTile && !_hasOverflowGames)
         {
             _selectedStripIndex = _visibleGames.Count;
         }
@@ -853,7 +857,7 @@ public sealed partial class XboxBigScreenPage : Page
             if (found >= 0) _selectedStripIndex = found;
             else _selectedStripIndex = 0;
         }
-        else if (_selectedStripIndex < 0 || _selectedStripIndex >= totalStripSlots)
+        else if (totalStripSlots == 0 || _selectedStripIndex < 0 || _selectedStripIndex >= totalStripSlots)
         {
             _selectedStripIndex = 0;
         }
@@ -916,12 +920,20 @@ public sealed partial class XboxBigScreenPage : Page
             GameStripPanel.Children.Add(slot.Button);
         }
 
-        var tailSlot = _hasOverflowGames
-            ? CreateAllGamesTile(_visibleGames.Count, _filteredGames.Count)
-            : CreateAddGameTile(_visibleGames.Count);
-        _stripSlots.Add(tailSlot);
-        _stripButtons.Add(tailSlot.Button);
-        GameStripPanel.Children.Add(tailSlot.Button);
+        if (ShowStripTailTile)
+        {
+            var tailSlot = _hasOverflowGames
+                ? CreateAllGamesTile(_visibleGames.Count, _filteredGames.Count)
+                : CreateAddGameTile(_visibleGames.Count);
+            _stripSlots.Add(tailSlot);
+            _stripButtons.Add(tailSlot.Button);
+            GameStripPanel.Children.Add(tailSlot.Button);
+        }
+
+        GameStripPanel.Margin = IsXboxTheme ? new Thickness(48, 10, 48, 14) : new Thickness(52, 10, 52, 14);
+        GameStripScroll.HorizontalScrollMode = IsXboxTheme ? ScrollMode.Disabled : ScrollMode.Enabled;
+        if (IsXboxTheme)
+            GameStripScroll.ChangeView(0, null, null, disableAnimation: true);
 
         GameStripPanel.Height = TileSelectedSize + 12;
         GameStripPanel.Width = _stripSlots.Count > 0
@@ -1371,7 +1383,7 @@ public sealed partial class XboxBigScreenPage : Page
 
     private void ScrollStripTileIntoView(int index)
     {
-        if (index < 0 || index >= _stripSlots.Count) return;
+        if (IsXboxTheme || index < 0 || index >= _stripSlots.Count) return;
         try
         {
             var pitch = TileUnselectedSize + TileSpacing;
@@ -1445,9 +1457,27 @@ public sealed partial class XboxBigScreenPage : Page
             _pendingDetailGame = null;
             _renderedDetailGameId = null;
             SetDetailExpanded(false, animate: false);
-            UpdateSwitchTitleContent(null);
             PeekBottomScrim.Visibility = Visibility.Collapsed;
             GameDetailView.Visibility = Visibility.Collapsed;
+
+            // Switch 2 极简原生交互：切到末尾「全部软件 / 添加软件」磁贴时封面行原地不动（不上下跳动），
+            // 不展示 PS5 预览页，顶部蓝字平滑切换标题，底部保持纯净胶囊快捷坞，按 A 直接打开「全部软件」页面。
+            if (IsSwitchTheme)
+            {
+                EmptyLibraryView.Visibility = Visibility.Collapsed;
+                AllGamesPreviewView.Visibility = Visibility.Collapsed;
+                UpdateSwitchTitleContent(null);
+                UpdateSwitchDockMode(hasSelectedGame: false);
+                SyncCustomHomeStageVisibility();
+                HideAllGamesBackdrop(animate: false);
+                BackdropImageA.Opacity = 0;
+                BackdropImageB.Opacity = 0;
+                StopAmbientVideo();
+                RebuildDetailActionButtonsList();
+                return;
+            }
+
+            UpdateSwitchTitleContent(null);
             if (SelectedStripSlot?.Kind == StripTileKind.AllGames)
             {
                 EmptyLibraryView.Visibility = Visibility.Collapsed;
@@ -1467,6 +1497,7 @@ public sealed partial class XboxBigScreenPage : Page
         }
 
         _selectedGameId = game.Id;
+        if (IsSwitchTheme) UpdateSwitchDockMode(hasSelectedGame: true);
         var scrimVis = UsesCustomHomeStage ? Visibility.Collapsed : Visibility.Visible;
         if (PeekBottomScrim.Visibility != scrimVis) PeekBottomScrim.Visibility = scrimVis;
         if (EmptyLibraryView.Visibility != Visibility.Collapsed) EmptyLibraryView.Visibility = Visibility.Collapsed;
@@ -1973,15 +2004,15 @@ public sealed partial class XboxBigScreenPage : Page
         }
         else if (IsSwitchTheme && !_detailExpanded && _libraryDetailGame is null)
         {
-            _detailActionButtons.Add(SwitchDockPlayBtn);
+            if (SwitchDockPlayBtn.Visibility == Visibility.Visible) _detailActionButtons.Add(SwitchDockPlayBtn);
             if (SwitchDockStopBtn.Visibility == Visibility.Visible) _detailActionButtons.Add(SwitchDockStopBtn);
-            _detailActionButtons.Add(SwitchDockFavoriteBtn);
-            _detailActionButtons.Add(SwitchDockDetailsBtn);
-            _detailActionButtons.Add(SwitchDockAllGamesBtn);
+            if (SwitchDockFavoriteBtn.Visibility == Visibility.Visible) _detailActionButtons.Add(SwitchDockFavoriteBtn);
+            if (SwitchDockDetailsBtn.Visibility == Visibility.Visible) _detailActionButtons.Add(SwitchDockDetailsBtn);
+            if (SwitchDockAllGamesBtn.Visibility == Visibility.Visible) _detailActionButtons.Add(SwitchDockAllGamesBtn);
             if (SwitchDockModBtn.Visibility == Visibility.Visible) _detailActionButtons.Add(SwitchDockModBtn);
-            _detailActionButtons.Add(SwitchDockManageBtn);
-            _detailActionButtons.Add(SwitchDockSearchBtn);
-            _detailActionButtons.Add(SwitchDockSettingsBtn);
+            if (SwitchDockManageBtn.Visibility == Visibility.Visible) _detailActionButtons.Add(SwitchDockManageBtn);
+            if (SwitchDockSearchBtn.Visibility == Visibility.Visible) _detailActionButtons.Add(SwitchDockSearchBtn);
+            if (SwitchDockSettingsBtn.Visibility == Visibility.Visible) _detailActionButtons.Add(SwitchDockSettingsBtn);
         }
         else
         {
@@ -2393,6 +2424,14 @@ public sealed partial class XboxBigScreenPage : Page
                             SetDetailExpanded(true, animate: true);
                         else
                             RebuildDetailActionButtonsList();
+                        UpdateFocusVisuals();
+                    }
+                    else if (IsSwitchTheme && _visibleGames.Count > 0)
+                    {
+                        PlayUiSound(UiSoundKind.Move);
+                        _focusZone = FocusZone.DetailActions;
+                        _detailActionFocusIndex = 0;
+                        RebuildDetailActionButtonsList();
                         UpdateFocusVisuals();
                     }
                     else if (SelectedStripSlot?.Kind == StripTileKind.AllGames)

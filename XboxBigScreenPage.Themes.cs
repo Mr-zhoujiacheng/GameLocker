@@ -274,17 +274,17 @@ public sealed partial class XboxBigScreenPage
         _ => PsEyebrowIconBrush
     };
 
-    // Switch 主题柔和透出动态游戏壁纸与色温氛围，避免纯灰单调；Xbox/PS 全出血展示动态壁纸
+    // Switch 主题柔和透出动态游戏壁纸与色温氛围；Xbox 主页全出血通透，进入详情页适度压暗确保标题与导航栏清晰可读
     private double ThemeHeroBackdropOpacity => _bigScreenTheme switch
     {
-        BigScreenTheme.Xbox => 0.96,
+        BigScreenTheme.Xbox => (_detailExpanded || _libraryDetailGame is not null) ? 0.54 : 0.96,
         BigScreenTheme.Switch => (_detailExpanded || _libraryDetailGame is not null) ? 0.56 : 0.46,
         _ => 0.94
     };
 
     private double ThemeCoverFallbackOpacity => _bigScreenTheme switch
     {
-        BigScreenTheme.Xbox => 0.48,
+        BigScreenTheme.Xbox => (_detailExpanded || _libraryDetailGame is not null) ? 0.34 : 0.48,
         BigScreenTheme.Switch => (_detailExpanded || _libraryDetailGame is not null) ? 0.36 : 0.30,
         _ => 0.44
     };
@@ -293,10 +293,11 @@ public sealed partial class XboxBigScreenPage
 
     private double GetCollapsedTopRowOffset()
     {
-        // 当处于「全部游戏预览」或「空库/添加游戏引导」态时，封面行必须贴顶（Y=0），彻底杜绝与下方预览文案重叠
-        if (SelectedGame is null
-            || AllGamesPreviewView?.Visibility == Visibility.Visible
-            || EmptyLibraryView?.Visibility == Visibility.Visible)
+        // 空库引导态（0 款游戏）贴顶展示；PS5/Xbox 预览态贴顶留出下方预览区；
+        // Switch 2 只要存在有效封面行（包含末尾「全部软件 / 添加软件」磁贴），封面行始终保持同一居中高度，彻底杜绝切换跳动。
+        if (EmptyLibraryView?.Visibility == Visibility.Visible)
+            return 0.0;
+        if (!IsSwitchTheme && (SelectedGame is null || AllGamesPreviewView?.Visibility == Visibility.Visible))
             return 0.0;
 
         var stageH = MainStage.ActualHeight > 100 ? MainStage.ActualHeight : 684.0;
@@ -369,8 +370,10 @@ public sealed partial class XboxBigScreenPage
         _renderedDetailGameId = null;
 
         GameStripPanel.Height = TileSelectedSize + 12;
+        GameStripScroll.HorizontalScrollMode = IsXboxTheme ? ScrollMode.Disabled : ScrollMode.Enabled;
+        if (IsXboxTheme)
+            GameStripScroll.ChangeView(0, null, null, disableAnimation: true);
         UpdateThemeStageMargins();
-        SwitchSelectedTitleHost.Visibility = IsSwitchTheme && SelectedGame is not null ? Visibility.Visible : Visibility.Collapsed;
         UpdateSwitchTitleContent(SelectedGame);
         SyncCustomHomeStageVisibility(updateBackdropOpacity: true);
 
@@ -380,28 +383,17 @@ public sealed partial class XboxBigScreenPage
             DetailStageTransform.TranslateY = GetCollapsedDetailOffset();
         }
 
-        if (rebuildContent && _stripSlots.Count > 0)
+        if (rebuildContent && (_stripSlots.Count > 0 || _allGames.Count > 0))
         {
-            BuildGameStrip();
-            for (var i = 0; i < _stripSlots.Count; i++)
-                ApplyStripTileState(_stripSlots[i], i, selected: i == _selectedStripIndex, animate: false);
-            if (_allGamesOpen)
+            RebuildVisibleListAndStrip(preserveSelection: true);
+            if (!_allGamesOpen && SelectedGame is { } cur)
             {
-                RebuildAllGamesGrid(preserveSelection: true);
-            }
-            else if (SelectedGame is { } cur)
-            {
-                UpdateGameDetailHeader(cur);
                 if (IsCustomDetailActive)
                     EnterCustomDetailView(cur);
                 else if (!IsCollapsedCustomHome)
                     RenderBottomDetailOverview(cur);
                 else if (IsXboxTheme)
                     ScheduleXboxBentoStatsLoad(cur);
-            }
-            else if (SelectedStripSlot?.Kind == StripTileKind.AllGames)
-            {
-                UpdateAllGamesPreviewView();
             }
         }
 
@@ -672,7 +664,7 @@ public sealed partial class XboxBigScreenPage
             && AllGamesPreviewView.Visibility != Visibility.Visible;
 
         var showXboxHome = onCustomHome && IsXboxTheme && SelectedGame is not null;
-        var showSwitchHome = onCustomHome && IsSwitchTheme && SelectedGame is not null;
+        var showSwitchHome = onCustomHome && IsSwitchTheme && _visibleGames.Count > 0;
 
         var xboxVis = showXboxHome ? Visibility.Visible : Visibility.Collapsed;
         if (XboxHomeStage.Visibility != xboxVis) XboxHomeStage.Visibility = xboxVis;
@@ -717,8 +709,8 @@ public sealed partial class XboxBigScreenPage
         }
         SyncThemeDetailViewVisibility();
 
-        // 仅在主题切换或展开/收起详情态时同步 Switch 动态氛围壁纸透明度，避免与 UpdateBackdropForGame 的淡入淡出冲突
-        if (updateBackdropOpacity && IsSwitchTheme && BackdropImageA is not null && BackdropImageB is not null)
+        // 仅在主题切换或展开/收起详情态时同步 Xbox/Switch 动态壁纸透明度，避免与 UpdateBackdropForGame 的淡入淡出冲突
+        if (updateBackdropOpacity && UsesCustomHomeStage && BackdropImageA is not null && BackdropImageB is not null)
         {
             var activeBg = _backdropUsingA ? BackdropImageA : BackdropImageB;
             if (activeBg.Source is not null && activeBg.Opacity > 0.01)
@@ -940,15 +932,76 @@ public sealed partial class XboxBigScreenPage
         }
     }
 
+    private void UpdateSwitchDockMode(bool hasSelectedGame)
+    {
+        if (SwitchDockPlayBtn is null) return;
+        if (!hasSelectedGame)
+        {
+            SwitchDockPlayBtn.Visibility = Visibility.Collapsed;
+            SwitchDockStopBtn.Visibility = Visibility.Collapsed;
+            SwitchDockFavoriteBtn.Visibility = Visibility.Collapsed;
+            SwitchDockDetailsBtn.Visibility = Visibility.Collapsed;
+            SwitchDockModBtn.Visibility = Visibility.Collapsed;
+            SwitchDockManageBtn.Visibility = Visibility.Collapsed;
+            SwitchDockAllGamesBtn.Visibility = Visibility.Visible;
+            SwitchDockSearchBtn.Visibility = Visibility.Visible;
+            SwitchDockSettingsBtn.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            SwitchDockPlayBtn.Visibility = Visibility.Visible;
+            SwitchDockFavoriteBtn.Visibility = Visibility.Visible;
+            SwitchDockDetailsBtn.Visibility = Visibility.Visible;
+            SwitchDockAllGamesBtn.Visibility = Visibility.Visible;
+            SwitchDockManageBtn.Visibility = Visibility.Visible;
+            SwitchDockSearchBtn.Visibility = Visibility.Visible;
+            SwitchDockSettingsBtn.Visibility = Visibility.Visible;
+        }
+    }
+
     private void UpdateSwitchTitleContent(GameLibraryEntry? game, GamePlaytimeInfo? playtimeOverride = null)
     {
         if (SwitchSelectedTitleText is null) return;
-        if (!IsSwitchTheme || game is null)
+        if (!IsSwitchTheme || _visibleGames.Count == 0)
         {
             if (SwitchSelectedTitleHost.Visibility != Visibility.Collapsed)
                 SwitchSelectedTitleHost.Visibility = Visibility.Collapsed;
             return;
         }
+
+        if (game is null)
+        {
+            var slotKind = SelectedStripSlot?.Kind;
+            if (slotKind is StripTileKind.AllGames or StripTileKind.AddGame)
+            {
+                if (SwitchSelectedTitleHost.Visibility != Visibility.Visible)
+                    SwitchSelectedTitleHost.Visibility = Visibility.Visible;
+                var title = slotKind == StripTileKind.AllGames
+                    ? (_topTab == TopTab.Favorites ? "喜欢的软件" : "全部软件")
+                    : "添加软件";
+                if (SwitchSelectedTitleText.Text != title)
+                    SwitchSelectedTitleText.Text = title;
+                if (slotKind == StripTileKind.AllGames)
+                {
+                    var badgeText = $"{_filteredGames.Count}";
+                    if (SwitchSelectedSubText.Text != badgeText)
+                        SwitchSelectedSubText.Text = badgeText;
+                    if (SwitchSelectedSubBadge.Visibility != Visibility.Visible)
+                        SwitchSelectedSubBadge.Visibility = Visibility.Visible;
+                }
+                else if (SwitchSelectedSubBadge.Visibility != Visibility.Collapsed)
+                {
+                    SwitchSelectedSubBadge.Visibility = Visibility.Collapsed;
+                }
+                UpdateSwitchTitlePosition();
+                return;
+            }
+
+            if (SwitchSelectedTitleHost.Visibility != Visibility.Collapsed)
+                SwitchSelectedTitleHost.Visibility = Visibility.Collapsed;
+            return;
+        }
+
         if (SwitchSelectedTitleHost.Visibility != Visibility.Visible)
             SwitchSelectedTitleHost.Visibility = Visibility.Visible;
 
@@ -1460,6 +1513,7 @@ public sealed partial class XboxBigScreenPage
                 AllGamesAddIcon.Foreground = PureWhiteBrush;
                 AllGamesClockText.Foreground = PureWhiteBrush;
 
+                AllGamesFocusAccentBar.Visibility = Visibility.Visible;
                 AllGamesFocusAccentBar.Background = XboxAccentBrush;
                 AllGamesFocusTitle.Foreground = PureWhiteBrush;
                 AllGamesFocusPlatformBadge.CornerRadius = new CornerRadius(4);
@@ -1610,6 +1664,7 @@ public sealed partial class XboxBigScreenPage
                 AllGamesAddIcon.Foreground = ink;
                 AllGamesClockText.Foreground = ink;
 
+                AllGamesFocusAccentBar.Visibility = Visibility.Collapsed;
                 AllGamesFocusAccentBar.Background = Switch2FocusGradientBrush;
                 AllGamesFocusTitle.Foreground = accent;
                 AllGamesFocusPlatformBadge.CornerRadius = new CornerRadius(10);

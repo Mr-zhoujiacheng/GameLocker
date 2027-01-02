@@ -117,18 +117,81 @@ public sealed partial class XboxBigScreenPage
     private SolidColorBrush SwitchBorderBrush => _switchDaytime ? SwitchLightSubtleBorder : SwitchDarkSubtleBorder;
     private SolidColorBrush SwitchTitleAccentBrush => _switchDaytime ? SwitchLightTitleBrush : SwitchDarkTitleBrush;
 
-    // ---- 主题驱动几何尺寸：PS5 顶部圆角 | Xbox 2024+ 下沉底齐大磁贴 | Switch 2 浅色圆角大方卡 ----
+    // ---- 主题驱动几何尺寸：PS5 顶部圆角 | Xbox 2024+ 7 封面精准对齐下方 Bento | Switch 2 浅色圆角大方卡 ----
+
+    private double _xboxTileSelectedSize = 207.0;
+    private double _xboxTileUnselectedSize = 148.0;
+    private double _xboxTileSpacing = 16.8;
+
+    private bool UpdateXboxStripMetrics(double? widthOverride = null, double? heightOverride = null)
+    {
+        var stageW = widthOverride is { } w && w > 200
+            ? w
+            : (MainStage?.ActualWidth > 200 ? MainStage.ActualWidth : 1280.0);
+        var stageH = heightOverride is { } h && h > 200
+            ? h
+            : (MainStage?.ActualHeight > 200 ? MainStage.ActualHeight : 684.0);
+
+        // 对齐下方 XboxHomeStage（Margin 48..stageW-48），扣除磁贴外围 6px 焦点环留白后按钮排总宽 = stageW - 84
+        var stripSpan = Math.Max(680.0, stageW - 84.0);
+        var maxSelected = Math.Clamp(Math.Round(stageH * 0.34), 176.0, 280.0);
+        const int slots = XboxMaxStripGames; // 7
+        const int gaps = slots - 1;          // 6
+
+        var gap = Math.Clamp(Math.Round(stripSpan * 0.013), 10.0, 24.0);
+        var unselected = Math.Floor((stripSpan - gaps * gap) / (gaps + 1.42));
+        var selected = stripSpan - gaps * gap - gaps * unselected;
+
+        if (selected > maxSelected)
+        {
+            selected = maxSelected;
+            var maxUnselected = Math.Floor(selected * 0.82);
+            unselected = Math.Clamp(Math.Floor((stripSpan - selected - gaps * gap) / gaps), 108.0, maxUnselected);
+            gap = Math.Max(8.0, (stripSpan - selected - gaps * unselected) / gaps);
+        }
+        else if (unselected < 96.0)
+        {
+            unselected = 96.0;
+            selected = Math.Max(130.0, Math.Floor(unselected * 1.38));
+            gap = Math.Max(6.0, (stripSpan - selected - gaps * unselected) / gaps);
+        }
+
+        var changed = Math.Abs(_xboxTileSelectedSize - selected) > 0.5
+            || Math.Abs(_xboxTileUnselectedSize - unselected) > 0.5
+            || Math.Abs(_xboxTileSpacing - gap) > 0.5;
+
+        _xboxTileSelectedSize = selected;
+        _xboxTileUnselectedSize = unselected;
+        _xboxTileSpacing = gap;
+        return changed;
+    }
+
+    private void RelayoutXboxStripTiles()
+    {
+        for (var i = 0; i < _stripSlots.Count; i++)
+        {
+            var btn = _stripSlots[i].Button;
+            btn.Width = TileSelectedSize;
+            btn.Height = TileSelectedSize;
+            ApplyStripTileState(_stripSlots[i], i, selected: i == _selectedStripIndex, animate: false);
+        }
+        GameStripPanel.Height = TileSelectedSize + 12;
+        GameStripPanel.Width = _stripSlots.Count > 0
+            ? (_stripSlots.Count - 1) * (TileUnselectedSize + TileSpacing) + TileSelectedSize
+            : 0;
+        UpdateThemeStageMargins();
+    }
 
     private double TileUnselectedSize => _bigScreenTheme switch
     {
-        BigScreenTheme.Xbox => 142.0,
+        BigScreenTheme.Xbox => _xboxTileUnselectedSize,
         BigScreenTheme.Switch => 248.0,
         _ => 100.0
     };
 
     private double TileSelectedSize => _bigScreenTheme switch
     {
-        BigScreenTheme.Xbox => 202.0,
+        BigScreenTheme.Xbox => _xboxTileSelectedSize,
         BigScreenTheme.Switch => 264.0,
         _ => 140.0
     };
@@ -137,7 +200,7 @@ public sealed partial class XboxBigScreenPage
 
     private double TileSpacing => _bigScreenTheme switch
     {
-        BigScreenTheme.Xbox => 14.0,
+        BigScreenTheme.Xbox => _xboxTileSpacing,
         BigScreenTheme.Switch => 16.0,
         _ => 4.0
     };
@@ -303,8 +366,8 @@ public sealed partial class XboxBigScreenPage
         var stageH = MainStage.ActualHeight > 100 ? MainStage.ActualHeight : 684.0;
         return _bigScreenTheme switch
         {
-            // Xbox Series X|S 2024+：上半屏极致通透留白展示全出血壁纸，底齐 202px/142px 大磁贴行紧贴 156px 四联视觉 Bento 卡正上方
-            BigScreenTheme.Xbox => Math.Max(20.0, Math.Round(stageH - 392.0)),
+            // Xbox Series X|S 2024+：上半屏极致通透留白展示全出血壁纸，底齐 7 封面精准贴合下方 156px 四联 Bento 卡上方
+            BigScreenTheme.Xbox => Math.Max(16.0, Math.Round(stageH - (TileSelectedSize + 190.0))),
             // Nintendo Switch 2：264px/248px 巨幅圆角游戏封面居中偏上占据主视觉，下方留出清爽留白托起纯白胶囊系统栏
             BigScreenTheme.Switch => Math.Clamp(Math.Round((stageH - 468.0) * 0.42), 12.0, 140.0),
             // PlayStation 5：紧凑贴顶横排
@@ -368,6 +431,9 @@ public sealed partial class XboxBigScreenPage
         ResetCustomHomeActionFocusVisuals(animate: false);
         CancelXboxBentoStatsLoad();
         _renderedDetailGameId = null;
+
+        if (IsXboxTheme)
+            UpdateXboxStripMetrics();
 
         GameStripPanel.Height = TileSelectedSize + 12;
         GameStripScroll.HorizontalScrollMode = IsXboxTheme ? ScrollMode.Disabled : ScrollMode.Enabled;
@@ -1295,9 +1361,9 @@ public sealed partial class XboxBigScreenPage
                 OpenAllGamesPrimaryButton.Foreground = PureWhiteBrush;
 
                 var xbSecondaryBg = new SolidColorBrush(Color.FromArgb(0xD8, 0x1B, 0x20, 0x25));
-                foreach (var btn in new[] { StopGameButton, FavoriteActionButton, GameSettingsActionButton, ModActionButton, CloudSaveStatusButton, AllGamesPreviewAddButton, BackToAllGamesButton })
+                foreach (var btn in new[] { StopGameButton, FavoriteActionButton, GameSettingsActionButton, ModActionButton, CloudSaveStatusButton, AllGamesPreviewAddButton })
                 {
-                    btn.CornerRadius = ReferenceEquals(btn, BackToAllGamesButton) ? new CornerRadius(6) : secondaryRadius;
+                    btn.CornerRadius = secondaryRadius;
                     btn.Background = xbSecondaryBg;
                 }
 
@@ -1348,9 +1414,9 @@ public sealed partial class XboxBigScreenPage
                 OpenAllGamesPrimaryButton.Foreground = PureWhiteBrush;
 
                 var nsSecondaryBg = new SolidColorBrush(Color.FromArgb(0xE2, 0x34, 0x38, 0x42));
-                foreach (var btn in new[] { StopGameButton, FavoriteActionButton, GameSettingsActionButton, ModActionButton, CloudSaveStatusButton, AllGamesPreviewAddButton, BackToAllGamesButton })
+                foreach (var btn in new[] { StopGameButton, FavoriteActionButton, GameSettingsActionButton, ModActionButton, CloudSaveStatusButton, AllGamesPreviewAddButton })
                 {
-                    btn.CornerRadius = ReferenceEquals(btn, BackToAllGamesButton) ? new CornerRadius(18) : secondaryRadius;
+                    btn.CornerRadius = secondaryRadius;
                     btn.Background = nsSecondaryBg;
                 }
 
@@ -1392,9 +1458,9 @@ public sealed partial class XboxBigScreenPage
                 OpenAllGamesPrimaryButton.Foreground = PlayPrimaryButton.Foreground;
 
                 var psSecondaryBg = new SolidColorBrush(Color.FromArgb(0x34, 0x19, 0x23, 0x38));
-                foreach (var btn in new[] { StopGameButton, FavoriteActionButton, GameSettingsActionButton, ModActionButton, CloudSaveStatusButton, AllGamesPreviewAddButton, BackToAllGamesButton })
+                foreach (var btn in new[] { StopGameButton, FavoriteActionButton, GameSettingsActionButton, ModActionButton, CloudSaveStatusButton, AllGamesPreviewAddButton })
                 {
-                    btn.CornerRadius = ReferenceEquals(btn, BackToAllGamesButton) ? new CornerRadius(18) : secondaryRadius;
+                    btn.CornerRadius = secondaryRadius;
                     btn.Background = psSecondaryBg;
                 }
 

@@ -1480,7 +1480,6 @@ public sealed partial class XboxBigScreenPage
         MainStage.Visibility = Visibility.Visible;
         if (HintShoulderLabel is not null) HintShoulderLabel.Text = "切换分类";
 
-        BackToAllGamesButton.Visibility = UsesCustomHomeStage ? Visibility.Collapsed : Visibility.Visible;
         EmptyLibraryView.Visibility = Visibility.Collapsed;
         AllGamesPreviewView.Visibility = Visibility.Collapsed;
         PeekBottomScrim.Visibility = Visibility.Collapsed;
@@ -1503,7 +1502,6 @@ public sealed partial class XboxBigScreenPage
     {
         var returnGameId = _libraryDetailGame?.Id ?? _allGamesFocusedGameId;
         _libraryDetailGame = null;
-        BackToAllGamesButton.Visibility = Visibility.Collapsed;
         StopAmbientVideo();
         SetDetailExpanded(false, animate: false);
 
@@ -1715,12 +1713,6 @@ public sealed partial class XboxBigScreenPage
     private void OnOpenAllGamesClicked(object sender, RoutedEventArgs e) => OpenAllGamesOverlay();
 
     private void OnCloseAllGamesClicked(object sender, RoutedEventArgs e) => CloseAllGamesOverlay();
-
-    private void OnBackToAllGamesClicked(object sender, RoutedEventArgs e)
-    {
-        PlayUiSound(UiSoundKind.Back);
-        ReturnFromLibraryDetailToAllGames();
-    }
 
     private void OnAllGamesFilterTabClicked(object sender, RoutedEventArgs e)
     {

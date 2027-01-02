@@ -99,10 +99,6 @@ public sealed partial class XboxBigScreenPage
             var actionBg = light ? SwitchLightActionBg : SwitchDarkActionBg;
             var border = SwitchBorderBrush;
 
-            SwitchDetailBackBtn.Background = actionBg;
-            SwitchDetailBackBtn.BorderBrush = border;
-            SwitchDetailBackIcon.Foreground = primaryInk;
-
             SwitchDetailTopTitle.Foreground = primaryInk;
             SwitchDetailTopPlatformBadge.Background = light ? SwitchLightSubBadgeBg : SwitchDarkSubBadgeBg;
             SwitchDetailTopPlatformBadge.BorderBrush = border;
@@ -189,9 +185,6 @@ public sealed partial class XboxBigScreenPage
             ? (IsSwitchTheme ? "本地软件" : "本地游戏")
             : game.Platform;
         var platformSvg = TryGetPlatformIconSource(game.Platform);
-        var backLabel = _libraryDetailGame is not null
-            ? (IsSwitchTheme ? "返回全部软件" : "返回我的游戏")
-            : "返回主页";
 
         var metaParts = new List<string>(3);
         if (!string.IsNullOrWhiteSpace(game.Metadata?.Genre)) metaParts.Add(game.Metadata.Genre);
@@ -212,8 +205,6 @@ public sealed partial class XboxBigScreenPage
 
         if (IsXboxTheme && XboxGameDetailView is not null)
         {
-            ToolTipService.SetToolTip(XboxDetailBackBtn, $"{backLabel} (B)");
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(XboxDetailBackBtn, backLabel);
             if (!ReferenceEquals(XboxDetailCoverImg.Source, squareBmp))
                 XboxDetailCoverImg.Source = squareBmp;
             XboxDetailRunningBadge.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
@@ -319,8 +310,6 @@ public sealed partial class XboxBigScreenPage
         }
         else if (IsSwitchTheme && SwitchGameDetailView is not null)
         {
-            ToolTipService.SetToolTip(SwitchDetailBackBtn, $"{backLabel} (B)");
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SwitchDetailBackBtn, backLabel);
             SwitchDetailTopTitle.Text = game.DisplayName;
             SwitchDetailTopPlatformText.Text = platformLabel;
             if (platformSvg is not null)
@@ -1757,11 +1746,6 @@ public sealed partial class XboxBigScreenPage
     }
 
     // ---- 事件处理 & 手柄/键盘导航 ----
-
-    private void OnCustomDetailBackClicked(object sender, RoutedEventArgs e)
-    {
-        ExitCustomDetailView();
-    }
 
     private void OnCustomDetailTabClicked(object sender, RoutedEventArgs e)
     {

@@ -107,9 +107,9 @@ public sealed partial class XboxBigScreenPage : Page
     private const double SelectedTileSize = 140.0;
     private const double UnselectedTileScale = UnselectedTileSize / SelectedTileSize;
     private const double StripTileSpacing = 4.0;
-    // 顶部横排：Xbox 固定单屏展示 6 款游戏（无尾卡、不滚屏）；PS5 / Switch 最多展示 10 款，超出时最右侧追加「全部游戏 / 全部软件」
+    // 顶部横排：Xbox 固定单屏展示 7 款游戏并与下方四联 Bento 卡片左右齐平（无尾卡、不滚屏）；PS5 / Switch 最多展示 10 款
     private const int MaxStripGames = 10;
-    private const int XboxMaxStripGames = 6;
+    private const int XboxMaxStripGames = 7;
     private int ActiveMaxStripGames => IsXboxTheme ? XboxMaxStripGames : MaxStripGames;
     private bool ShowStripTailTile => !IsXboxTheme;
 
@@ -335,7 +335,6 @@ public sealed partial class XboxBigScreenPage : Page
                     || ReferenceEquals(btn, SwitchDockStopBtn)
                     || ReferenceEquals(btn, XboxDetailStopBtn)
                     || ReferenceEquals(btn, SwitchDetailStopBtn)
-                    || ReferenceEquals(btn, BackToAllGamesButton)
                     || btn.Name.Contains("Back", StringComparison.OrdinalIgnoreCase)
                     || btn.Name.Contains("Close", StringComparison.OrdinalIgnoreCase)
                     || btn.Name.Contains("Clear", StringComparison.OrdinalIgnoreCase))
@@ -411,6 +410,8 @@ public sealed partial class XboxBigScreenPage : Page
         {
             Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height)
         };
+        if (IsXboxTheme && UpdateXboxStripMetrics(e.NewSize.Width, e.NewSize.Height) && _stripSlots.Count > 0)
+            RelayoutXboxStripTiles();
         if (!_detailExpanded)
         {
             TopRowTransform.TranslateY = GetCollapsedTopRowOffset();
@@ -912,6 +913,9 @@ public sealed partial class XboxBigScreenPage : Page
         _stripSlots.Clear();
         GameStripPanel.Children.Clear();
 
+        if (IsXboxTheme)
+            UpdateXboxStripMetrics();
+
         for (var i = 0; i < _visibleGames.Count; i++)
         {
             var slot = CreatePs5GameTile(_visibleGames[i], i);
@@ -930,7 +934,7 @@ public sealed partial class XboxBigScreenPage : Page
             GameStripPanel.Children.Add(tailSlot.Button);
         }
 
-        GameStripPanel.Margin = IsXboxTheme ? new Thickness(48, 10, 48, 14) : new Thickness(52, 10, 52, 14);
+        GameStripPanel.Margin = IsXboxTheme ? new Thickness(42, 10, 42, 14) : new Thickness(52, 10, 52, 14);
         GameStripScroll.HorizontalScrollMode = IsXboxTheme ? ScrollMode.Disabled : ScrollMode.Enabled;
         if (IsXboxTheme)
             GameStripScroll.ChangeView(0, null, null, disableAnimation: true);
@@ -2721,7 +2725,6 @@ public sealed partial class XboxBigScreenPage : Page
     private void ToggleGamesFavoritesTab()
     {
         _libraryDetailGame = null;
-        BackToAllGamesButton.Visibility = Visibility.Collapsed;
         _topTab = _topTab == TopTab.Games ? TopTab.Favorites : TopTab.Games;
         _selectedStripIndex = 0;
         _focusZone = FocusZone.GameRow;
@@ -2936,7 +2939,6 @@ public sealed partial class XboxBigScreenPage : Page
     {
         if (sender is not Button btn || btn.Tag is not string tag) return;
         _libraryDetailGame = null;
-        BackToAllGamesButton.Visibility = Visibility.Collapsed;
         _topTab = tag == "Favorites" ? TopTab.Favorites : TopTab.Games;
         _selectedStripIndex = 0;
         _focusZone = FocusZone.GameRow;

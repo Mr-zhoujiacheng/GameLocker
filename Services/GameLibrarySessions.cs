@@ -238,8 +238,17 @@ internal static class GameLibrarySessions
     {
         if (_shuttingDown) return;
         var isActiveGame = _active?.Id == game.Id;
-        var isRunning = isActiveGame || await Task.Run(() => LaunchService.IsLibraryGameRunning(game));
+        var pids = await Task.Run(() => LaunchService.FindRunningLibraryGamePids(game));
+        var isRunning = isActiveGame || pids.Count > 0;
         if (!isRunning) return;
+
+        if (pids.Count > 0)
+        {
+            await Task.Run(() =>
+            {
+                foreach (var pid in pids) GameCpuService.Register(pid);
+            });
+        }
 
         if (game.Profile.UseCustomPerformance && game.Profile.CustomPerformance is { } custom)
         {
@@ -280,6 +289,15 @@ internal static class GameLibrarySessions
             TryLearnRealGameExecutable(matching.Id, window);
             _active = matching;
             _gameWindow = window;
+            // 确保通过平台启动器或无边框/窗口模式运行的库内游戏也能被 CPU Sets（核心调度/核心选择）接管
+            var matchedPids = await Task.Run(() => LaunchService.FindRunningLibraryGamePids(matching));
+            if (matchedPids.Count > 0)
+            {
+                await Task.Run(() =>
+                {
+                    foreach (var pid in matchedPids) GameCpuService.Register(pid);
+                });
+            }
             var profile = matching.Profile;
             if (profile.UseCustomPerformance && profile.CustomPerformance is { } custom)
             {

@@ -4313,7 +4313,7 @@ public sealed partial class MainPage : Page
         coreMode.SelectionChanged += (_, _) =>
         {
             if (_perfBusy || _perfCoreSyncing) return;
-            if (_perfOpenCombo is null) _ = SavePerformanceAsync(false);
+            if (_perfOpenCombo is null) QueuePerfAutoApply();
         };
 
         _perfCoreSelectionSlider = new Slider
@@ -4395,35 +4395,42 @@ public sealed partial class MainPage : Page
         }
     }
 
-    /// <summary>触屏/鼠标松开滑杆后立即写入，不再依赖保存按钮；手柄仍按住 A 统一应用</summary>
+    private DispatcherTimer? _perfAutoApplyTimer;
+
+    private void QueuePerfAutoApply()
+    {
+        if (!_perfOpen) return;
+        if (_perfAutoApplyTimer is null)
+        {
+            _perfAutoApplyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(950) };
+            _perfAutoApplyTimer.Tick += (_, _) =>
+            {
+                _perfAutoApplyTimer?.Stop();
+                if (!_perfOpen || _perfSaving || _perfBusy) return;
+                _ = SavePerformanceAsync(false);
+            };
+        }
+        ShowPerformanceStatus("待应用 · 停止调整后自动生效", warn: false);
+        _perfAutoApplyTimer.Stop();
+        _perfAutoApplyTimer.Start();
+    }
+
+    private void CancelPerfAutoApply() => _perfAutoApplyTimer?.Stop();
+
+    /// <summary>触屏/鼠标松开滑杆后统一延时写入，连续调整多项时合并为一次应用；手柄仍可按 A 立即应用</summary>
     private void ApplyOnPointerRelease(Slider slider)
     {
-        // 松手后延时确认：连续拖动/微调期间不断重置，避免每松一次手就写一次硬件
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(650) };
-        timer.Tick += (_, _) =>
-        {
-            timer.Stop();
-            if (!_perfOpen || _perfSaving || _perfBusy) return;
-            _ = SavePerformanceAsync(false);
-        };
-        void Queue()
-        {
-            if (!_perfOpen) return;
-            timer.Stop();
-            timer.Start();
-        }
-        void Cancel() => timer.Stop();
         // 触屏拖动的指针由内部 Thumb 捕获，PointerReleased/CaptureLost 会被标记为已处理，
         // 必须用 handledEventsToo 才能收到，否则松手后一直停留在“待应用”
         slider.AddHandler(UIElement.PointerReleasedEvent,
-            new PointerEventHandler((_, _) => Queue()), true);
+            new PointerEventHandler((_, _) => QueuePerfAutoApply()), true);
         slider.AddHandler(UIElement.PointerCaptureLostEvent,
-            new PointerEventHandler((_, _) => Queue()), true);
+            new PointerEventHandler((_, _) => QueuePerfAutoApply()), true);
         // 拖动过程中取消待确认，只有真正停下才写入
         slider.AddHandler(UIElement.PointerPressedEvent,
-            new PointerEventHandler((_, _) => Cancel()), true);
+            new PointerEventHandler((_, _) => CancelPerfAutoApply()), true);
         slider.AddHandler(UIElement.PointerMovedEvent,
-            new PointerEventHandler((_, _) => Cancel()), true);
+            new PointerEventHandler((_, _) => CancelPerfAutoApply()), true);
     }
 
     private void RenderCpuPower()
@@ -4668,8 +4675,7 @@ public sealed partial class MainPage : Page
         }
         _perfBoostPending = !(_perfBoostPending ?? (_perfCpuState.BoostMode != 0));
         RenderBoostToggle();
-        ShowPerformanceStatus("正在写入…", warn: false);
-        _ = SavePerformanceAsync(false);
+        QueuePerfAutoApply();
     }
 
     /// <summary>把面板当前显示的所有参数保存到当前供电方式（插电 / 电池）的配置里</summary>
@@ -4705,6 +4711,7 @@ public sealed partial class MainPage : Page
         var profile = PowerProfileService.Active;
         var onAc = PowerProfileService.OnAc;
         if (!_perfOpen || _perfBusy || _perfSaving || _perfCpuLoading || _perfPowerLoading || _perfFrameLoading) return;
+        CancelPerfAutoApply();
         _perfSaving = true;
         PerfSettingsScroll.IsHitTestVisible = false;
         var failures = new List<string>();
@@ -4777,7 +4784,7 @@ public sealed partial class MainPage : Page
             }
 
             // 4) CPU 睿频 / 最高频率
-            if (_perfBoostPending is bool boostWanted && (boostWanted ? 2 : 0) != _perfCpuState.BoostMode)
+            if (_perfBoostPending is bool boostWanted && boostWanted != (_perfCpuState.BoostMode != 0))
             {
                 changed++;
                 var (ok, message) = await Task.Run(() => PerformanceService.ApplyCpuSetting(true, boostWanted ? 2 : 0, onAc));
@@ -4982,6 +4989,7 @@ public sealed partial class MainPage : Page
 
     private void ClosePerformanceMenu()
     {
+        CancelPerfAutoApply();
         _perfOpen = false;
         _perfHelpRow = null;
         ClosePerformanceCombo();

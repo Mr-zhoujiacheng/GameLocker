@@ -207,9 +207,11 @@ internal static class PowerProfileService
         public bool CpuPowerChanged { get; set; }
         public double[] PreviousCpuPowerWatts { get; set; } = [];
         public bool BoostChanged { get; set; }
-        public int PreviousBoostMode { get; set; }
+        public int PreviousAcBoostMode { get; set; }
+        public int PreviousDcBoostMode { get; set; }
         public bool FrequencyChanged { get; set; }
-        public int PreviousMaxFrequencyMhz { get; set; }
+        public int PreviousAcMaxFrequencyMhz { get; set; }
+        public int PreviousDcMaxFrequencyMhz { get; set; }
         public bool OnAcWhenApplied { get; set; } = true;
         public bool CoreChanged { get; set; }
         public int PreviousCoreCount { get; set; }
@@ -333,19 +335,45 @@ internal static class PowerProfileService
                 }
             }
         }
+        else if (snapshot.CpuPowerChanged && snapshot.PreviousCpuPowerWatts.Length > 0)
+        {
+            // 运行中在独立配置里关闭了功耗控制：立刻恢复进入游戏前的硬件功耗
+            var power = CpuPowerService.Read();
+            if (power.Enabled && power.Limits.Length > 0)
+            {
+                var currentWatts = power.Limits.Select(l => l.Watts).ToArray();
+                var count = Math.Min(power.Limits.Length, snapshot.PreviousCpuPowerWatts.Length);
+                var targets = Enumerable.Range(0, count)
+                    .Where(i => power.Limits[i].Writable && Math.Abs(snapshot.PreviousCpuPowerWatts[i] - currentWatts[i]) > 0.05)
+                    .Select(i => (Index: i, Watts: Math.Clamp(snapshot.PreviousCpuPowerWatts[i], power.Limits[i].Minimum, power.Limits[i].Maximum)))
+                    .ToArray();
+                if (targets.Length > 0)
+                {
+                    var (ok, msg) = ApplyPowerLimitsSync(targets, currentWatts);
+                    applied.Add(ok ? "功耗恢复默认" : $"功耗恢复失败({msg})");
+                }
+            }
+            snapshot.CpuPowerChanged = false;
+            snapshot.PreviousCpuPowerWatts = [];
+            _activeGamePl1Override = 0;
+        }
 
         // 4) CPU 睿频与最高频率
         if (profile.Boost is 0 or 2 || profile.MaxFrequencyMhz >= 0)
         {
-            var cpu = PerformanceService.GetCpuSettings();
+            var cpu = PerformanceService.GetCpuPowerSourceSnapshot();
+            var currentBoost = onAc ? cpu.AcBoostMode : cpu.DcBoostMode;
+            var currentFreq = onAc ? cpu.AcMaxFrequencyMhz : cpu.DcMaxFrequencyMhz;
             if (profile.Boost is 0 or 2 && cpu.BoostSupported)
             {
                 if (!snapshot.BoostChanged)
                 {
-                    snapshot.PreviousBoostMode = cpu.BoostMode;
+                    snapshot.PreviousAcBoostMode = cpu.AcBoostMode;
+                    snapshot.PreviousDcBoostMode = cpu.DcBoostMode;
                     snapshot.BoostChanged = true;
                 }
-                if (cpu.BoostMode != profile.Boost)
+                if ((profile.Boost != 0) != (currentBoost != 0)
+                    || (profile.Boost == 0 && (cpu.AcBoostMode != 0 || cpu.DcBoostMode != 0)))
                 {
                     var (ok, msg) = PerformanceService.ApplyCpuSetting(true, profile.Boost, onAc, applyBothPowerSources: true);
                     applied.Add(ok ? (profile.Boost == 0 ? "关闭睿频" : "开启睿频") : $"睿频失败({msg})");
@@ -355,10 +383,13 @@ internal static class PowerProfileService
             {
                 if (!snapshot.FrequencyChanged)
                 {
-                    snapshot.PreviousMaxFrequencyMhz = cpu.MaxFrequencyMhz;
+                    snapshot.PreviousAcMaxFrequencyMhz = cpu.AcMaxFrequencyMhz;
+                    snapshot.PreviousDcMaxFrequencyMhz = cpu.DcMaxFrequencyMhz;
                     snapshot.FrequencyChanged = true;
                 }
-                if (cpu.MaxFrequencyMhz != profile.MaxFrequencyMhz)
+                if (currentFreq != profile.MaxFrequencyMhz
+                    || cpu.AcMaxFrequencyMhz != profile.MaxFrequencyMhz
+                    || cpu.DcMaxFrequencyMhz != profile.MaxFrequencyMhz)
                 {
                     var (ok, msg) = PerformanceService.ApplyCpuSetting(false, profile.MaxFrequencyMhz, onAc, applyBothPowerSources: true);
                     applied.Add(ok ? $"频率{profile.MaxFrequencyMhz}" : $"频率失败({msg})");
@@ -454,13 +485,13 @@ internal static class PowerProfileService
 
         if (snapshot.BoostChanged)
         {
-            var (ok, _) = PerformanceService.ApplyCpuSetting(true, snapshot.PreviousBoostMode, onAc);
+            var (ok, _) = PerformanceService.ApplyCpuSettingPerSource(true, snapshot.PreviousAcBoostMode, snapshot.PreviousDcBoostMode);
             if (ok) restored.Add("睿频");
         }
 
         if (snapshot.FrequencyChanged)
         {
-            var (ok, _) = PerformanceService.ApplyCpuSetting(false, snapshot.PreviousMaxFrequencyMhz, onAc);
+            var (ok, _) = PerformanceService.ApplyCpuSettingPerSource(false, snapshot.PreviousAcMaxFrequencyMhz, snapshot.PreviousDcMaxFrequencyMhz);
             if (ok) restored.Add("最高频率");
         }
 

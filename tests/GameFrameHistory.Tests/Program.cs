@@ -229,6 +229,31 @@ csv.SetTargets(84, 84);
 csv.ConsumeLine($"game.exe,84,0xAA,Application,20,Composed: Flip,{clock}");
 Check(csv.DrainStarts(84).Times.Length == 0, "a new target rejects stale CSV rows");
 
+// Verify frame generation detection & original FPS extraction with DLSS-FG / XeSS-FG / Repeated frames
+Check(LosslessOutputListener.IsGeneratedFrameType("Intel XeSS-FG")
+    && LosslessOutputListener.IsGeneratedFrameType("AMD AFMF")
+    && LosslessOutputListener.IsGeneratedFrameType("NVIDIA DLSS-FG")
+    && LosslessOutputListener.IsGeneratedFrameType("NVIDIA DLSS-G")
+    && LosslessOutputListener.IsGeneratedFrameType("AMD FSR-FG")
+    && !LosslessOutputListener.IsGeneratedFrameType("Application")
+    && !LosslessOutputListener.IsGeneratedFrameType("Repeated")
+    && !LosslessOutputListener.IsGeneratedFrameType("Unknown"),
+    "IsGeneratedFrameType recognizes XeSS-FG, AFMF, DLSS-FG/G, FSR-FG and excludes Application/Repeated/Unknown");
+
+csv.SetTargets(99, 99);
+for (var i = 0; i < 40; i++)
+{
+    csv.ConsumeLine("game.exe,99,0xCC,Application,10,Hardware: Independent Flip,0");
+    csv.ConsumeLine("game.exe,99,0xCC,NVIDIA DLSS-FG,10,Hardware: Independent Flip,0");
+}
+// Mixing a Repeated frame (e.g. VSync/pacing) must not wipe out original FPS
+csv.ConsumeLine("game.exe,99,0xCC,Repeated,10,Hardware: Independent Flip,0");
+Check(csv.HasGeneratedFrames(99), "NVIDIA DLSS-FG triggers HasGeneratedFrames");
+var fgActual = csv.GetFps(99);
+var fgOrig = csv.GetApplicationFps(99);
+Check(Math.Abs(fgActual - 100.0) < 0.5 && Math.Abs(fgOrig - (40.0 * 1000.0 / 810.0)) < 0.5,
+    $"DLSS-FG with Repeated frame reports actual={fgActual:0.#} and original={fgOrig:0.#}");
+
 var folder = Path.Combine(Path.GetTempPath(), "gl-frame-test-" + Guid.NewGuid().ToString("N"));
 var path = Path.Combine(folder, $"{game:N}.json");
 try

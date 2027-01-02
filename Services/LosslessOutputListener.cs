@@ -54,7 +54,23 @@ internal sealed class LosslessOutputListener : IDisposable
         }
     }
 
-    private readonly record struct Sample(long ReceivedAt, double Interval, bool Generated, bool Application);
+    private readonly record struct Sample(long ReceivedAt, double Interval, bool Generated, bool Application, bool Repeated);
+
+    internal static bool IsGeneratedFrameType(string frameType)
+    {
+        if (string.IsNullOrWhiteSpace(frameType)) return false;
+        if (frameType.Equals("Application", StringComparison.OrdinalIgnoreCase)
+            || frameType.Equals("Repeated", StringComparison.OrdinalIgnoreCase)
+            || frameType.Equals("NotSet", StringComparison.OrdinalIgnoreCase)
+            || frameType.Equals("Unknown", StringComparison.OrdinalIgnoreCase))
+            return false;
+        return frameType.Contains("XeSS-FG", StringComparison.OrdinalIgnoreCase)
+            || frameType.Contains("XeFG", StringComparison.OrdinalIgnoreCase)
+            || frameType.Contains("AFMF", StringComparison.OrdinalIgnoreCase)
+            || frameType.Contains("DLSS", StringComparison.OrdinalIgnoreCase)
+            || frameType.Contains("FSR-FG", StringComparison.OrdinalIgnoreCase)
+            || frameType.Contains("Generated", StringComparison.OrdinalIgnoreCase);
+    }
 
     // 捕获会话只启动一次；前台切换只更新内存过滤条件，不能携带上个游戏的样本。
     internal void SetTargets(int targetPid, int outputPid)
@@ -247,11 +263,13 @@ internal sealed class LosslessOutputListener : IDisposable
             var key = (pid, chain);
             if (!_chains.TryGetValue(key, out var samples))
                 _chains[key] = samples = new Queue<Sample>();
-            // v2.6 CsvOutput.cpp 的 FrameTypeToString；Unknown/Application 不推测为生成帧。
-            var generated = fields[c[3]].Equals("Intel XeSS-FG", StringComparison.OrdinalIgnoreCase)
-                || fields[c[3]].Equals("AMD AFMF", StringComparison.OrdinalIgnoreCase);
-            samples.Enqueue(new Sample(now, interval, generated,
-                fields[c[3]].Equals("Application", StringComparison.OrdinalIgnoreCase)));
+            // PresentMon v2.x FrameType：识别 XeSS-FG / AFMF / DLSS-FG / FSR-FG 等生成帧；
+            // Unknown / NotSet 不推测为生成帧，Repeated 单独标记以避免破坏原始帧统计。
+            var frameType = fields[c[3]];
+            var generated = IsGeneratedFrameType(frameType);
+            var application = frameType.Equals("Application", StringComparison.OrdinalIgnoreCase);
+            var repeated = frameType.Equals("Repeated", StringComparison.OrdinalIgnoreCase);
+            samples.Enqueue(new Sample(now, interval, generated, application, repeated));
             while (samples.Count > MaxSamples) samples.Dequeue();
         }
     }
@@ -296,11 +314,14 @@ internal sealed class LosslessOutputListener : IDisposable
             Queue<Sample>? onlyChain = eligible.Length == 1 ? eligible[0] : null;
             if (onlyChain == null) return (double.NaN, double.NaN);
             // 两项使用同一显示时间窗口：总显示帧/时长为实际帧，Application 帧/时长为原始帧。
+            // 允许链中夹杂 VSync/帧同步产生的 Repeated 帧，不再因单帧 Repeated 清空原始帧率。
             var duration = onlyChain.Sum(sample => sample.Interval);
             var actual = 1000.0 * onlyChain.Count / duration;
+            var appCount = onlyChain.Count(sample => sample.Application);
             var original = onlyChain.Any(sample => sample.Generated)
-                && onlyChain.All(sample => sample.Generated || sample.Application)
-                ? 1000.0 * onlyChain.Count(sample => sample.Application) / duration : double.NaN;
+                && appCount > 0
+                && onlyChain.All(sample => sample.Generated || sample.Application || sample.Repeated)
+                ? 1000.0 * appCount / duration : double.NaN;
             return (actual, original);
         }
     }

@@ -52,13 +52,20 @@ public static partial class LosslessScalingService
         }
     }
 
+    /// <summary>供 MonitorService 读取 FrayxelHost 实时状态（含原始帧率 sourceFps 与输出帧率 outputFps）。</summary>
+    internal static FrayxelHostStatus? ReadFrayxelTelemetry()
+    {
+        if (!FrayxelHost.IsRunning) return null;
+        var st = FrayxelHost.ReadStatus() ?? Volatile.Read(ref _frayxelStatus);
+        if (st is not null) Volatile.Write(ref _frayxelStatus, st);
+        if (st is null || !st.IsFresh || !st.Active || st.Paused) return null;
+        return st;
+    }
+
     /// <summary>供 MonitorService 识别 FrayxelHost 输出交换链 PID，从而区分原生帧与插帧后帧率。</summary>
     internal static int ActiveFrayxelOutputPid()
     {
-        if (!FrayxelHost.IsRunning) return 0;
-        var st = FrayxelHost.ReadStatus() ?? Volatile.Read(ref _frayxelStatus);
-        if (st is null || !st.IsFresh || !st.Active || st.Paused) return 0;
-        return FrayxelHost.HostPid;
+        return ReadFrayxelTelemetry() is not null ? FrayxelHost.HostPid : 0;
     }
 
     internal static async Task<bool> StopFrayxelForExitAsync()

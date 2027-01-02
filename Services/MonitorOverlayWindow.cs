@@ -784,15 +784,23 @@ internal sealed class MonitorOverlayWindow : IDisposable
 
         var snap = _snapshot ?? new MonitorSnapshot();
         if (!Has(MonitorMetric.Fps))
-            return MeasureCardModuleWidth(g, fmt, [BuildFrameDelayField(snap)], 64);
+            return MeasureCardModuleWidth(g, fmt, [new MetricField("帧时间", "88.8", "ms", Icon: MetricIcon.FrameTime)], 64);
 
-        var fpsW = MeasureTextWidth(g, _fontFps, FormatFps(snap), fmt);
-        var unitW = MeasureTextWidth(g, _fontFpsUnit, FpsUnit(snap), fmt);
-        var details = FormatFpsDetails(snap);
-        var rightStackW = details.Length > 0
-            ? Math.Max(unitW, Scaled(10) + Scaled(3) + MeasureTextWidth(g, _fontSub, details, fmt))
-            : unitW;
-        return Math.Max(Scaled(18) + fpsW + Scaled(7) + rightStackW + Scaled(10), Scaled(84));
+        // 固定使用宽数字样板（888 / FPS / 888 / 88.8ms）预留宽度，
+        // 避免有无插帧、原生帧出现或帧率位数变化时监控条忽长忽短。
+        var fpsW = Math.Max(
+            MeasureTextWidth(g, _fontFps, "888", fmt),
+            MeasureTextWidth(g, _fontFps, FormatFps(snap), fmt));
+        var unitW = Math.Max(
+            MeasureTextWidth(g, _fontFpsUnit, "FPS / 888", fmt),
+            MeasureTextWidth(g, _fontFpsUnit, FormatFpsUnitLine(snap), fmt));
+        var delayW = Has(MonitorMetric.FrameTime)
+            ? Scaled(10) + Scaled(3) + Math.Max(
+                MeasureTextWidth(g, _fontSub, "88.8ms", fmt),
+                MeasureTextWidth(g, _fontSub, FormatFrameDelay(snap), fmt))
+            : 0;
+        var rightStackW = Math.Max(unitW, delayW);
+        return Math.Max(Scaled(18) + fpsW + Scaled(7) + rightStackW + Scaled(10), Scaled(88));
     }
 
     private List<MetricField> BuildHorizontalCpuFields(MonitorSnapshot s)
@@ -959,7 +967,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
         if (ShowFpsBlock())
         {
             if (Has(MonitorMetric.Fps))
-                AddSection(snap.FrameGenerationDetected || snap.UseSubmissionFps ? ScaledF(52f) : ScaledF(40f));
+                AddSection(ScaledF(40f));
             else
                 AddSection(ScaledF(22f));
         }
@@ -2176,8 +2184,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
         }
 
         var t = Theme;
-        var showDetail = snap.FrameGenerationDetected || snap.UseSubmissionFps;
-        var pillH = showDetail ? ScaledF(52f) : ScaledF(40f);
+        var pillH = ScaledF(40f);
         var pillRect = new RectangleF(x, y, width, pillH);
 
         if (t.CardStyle != ThemeCardStyle.GhostBorderless)
@@ -2213,13 +2220,11 @@ internal sealed class MonitorOverlayWindow : IDisposable
 
         var left = barRect.Right + ScaledF(7.5f);
         var fps = FormatFps(snap);
-        var fpsTop = showDetail ? pillRect.Top + ScaledF(4.5f) : pillRect.Top + (pillH - ScaledF(24f)) / 2f;
+        var fpsTop = pillRect.Top + (pillH - ScaledF(24f)) / 2f;
         DrawShadowedText(g, fps, _fontFps!, accent, left, fpsTop, fmt);
         var fpsW = MeasureTextWidth(g, _fontFps!, fps, fmt);
 
-        var unitColor = t.IsLight ? accent : MixColor(t.ValueInk, accent, 0.45);
-        using (var unitBrush = new SolidBrush(Color.FromArgb(228, unitColor)))
-            g.DrawString("FPS", _fontFpsUnit!, unitBrush, left + fpsW + ScaledF(3.5f), fpsTop + ScaledF(10f), fmt);
+        DrawFpsUnitLine(g, fmt, snap, accent, left + fpsW + ScaledF(3.5f), fpsTop + ScaledF(10f));
 
         // 右侧帧时间小胶囊（图标 + ms 数值）
         if (Has(MonitorMetric.FrameTime))
@@ -2232,7 +2237,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
             var chipW = iconS + iconGap + ftW + chipPadX * 2f;
             var chipH = ScaledF(18f);
             var chipX = pillRect.Right - ScaledF(7f) - chipW;
-            var chipY = showDetail ? pillRect.Top + ScaledF(8f) : pillRect.Top + (pillH - chipH) / 2f;
+            var chipY = pillRect.Top + (pillH - chipH) / 2f;
             var chipRect = new RectangleF(chipX, chipY, chipW, chipH);
             using (var chipPath = CreateShapePath(chipRect, t.ShellShape, ScaledF(Math.Min(t.InnerRadius * 0.6f, 5.5f))))
             using (var chipFill = new SolidBrush(t.WellFill))
@@ -2245,15 +2250,6 @@ internal sealed class MonitorOverlayWindow : IDisposable
             DrawMetricIcon(g, MetricIcon.FrameTime, chipX + chipPadX, chipY + (chipH - iconS) / 2f, iconS, iconColor);
             using var ftBrush = new SolidBrush(t.SubInk);
             g.DrawString(ftText, _fontSub!, ftBrush, chipX + chipPadX + iconS + iconGap, chipY + ScaledF(3.2f), fmt);
-        }
-
-        // 竖排宽度有限，在数值下方标注来源。
-        if (showDetail)
-        {
-            var original = double.IsFinite(snap.OriginalFps) && snap.OriginalFps > 0
-                ? snap.OriginalFps.ToString("0.#") : "—";
-            using var subBrush = new SolidBrush(t.SubInk);
-            g.DrawString(snap.UseSubmissionFps ? "提交帧率" : $"原生 {original} FPS", _fontSub!, subBrush, left, pillRect.Top + ScaledF(31.5f), fmt);
         }
 
         return pillH;
@@ -2878,41 +2874,47 @@ internal sealed class MonitorOverlayWindow : IDisposable
 
         var fps = FormatFps(snap);
         var fpsSize = MeasureTextSize(g, _fontFps!, fps, fmt);
-        var unitSize = MeasureTextSize(g, _fontFpsUnit!, FpsUnit(snap), fmt);
-        var details = FormatFpsDetails(snap);
-        var hasDetails = details.Length > 0;
-        var detailSize = hasDetails ? MeasureTextSize(g, _fontSub!, details, fmt) : SizeF.Empty;
+        var fpsSlotW = Math.Max(MeasureTextSize(g, _fontFps!, "888", fmt).Width, fpsSize.Width);
+        var unitLine = FormatFpsUnitLine(snap);
+        var unitSize = MeasureTextSize(g, _fontFpsUnit!, unitLine, fmt);
+        var unitSlotW = Math.Max(MeasureTextSize(g, _fontFpsUnit!, "FPS / 888", fmt).Width, unitSize.Width);
+        var hasDelay = Has(MonitorMetric.FrameTime);
+        var delayText = hasDelay ? FormatFrameDelay(snap) : "";
+        var delaySize = hasDelay ? MeasureTextSize(g, _fontSub!, delayText, fmt) : SizeF.Empty;
         var iconS = ScaledF(9.5f);
-        var rightStackW = hasDetails ? Math.Max(unitSize.Width, iconS + ScaledF(3f) + detailSize.Width) : unitSize.Width;
+        var delaySlotW = hasDelay
+            ? iconS + ScaledF(3f) + Math.Max(MeasureTextSize(g, _fontSub!, "88.8ms", fmt).Width, delaySize.Width)
+            : 0f;
+        var rightStackW = Math.Max(unitSlotW, delaySlotW);
 
         var innerLeft = barRect.Right + ScaledF(6.5f);
         var innerW = Math.Max(10f, card.Right - ScaledF(7f) - innerLeft);
-        var blockW = fpsSize.Width + ScaledF(6.5f) + rightStackW;
+        var blockW = fpsSlotW + ScaledF(6.5f) + rightStackW;
         var startX = innerLeft + Math.Max(0f, (innerW - blockW) / 2f);
 
-        // 主帧率垂直居中
+        // 主帧率在固定槽位内右对齐并垂直居中，位数变化时右侧 FPS 与帧延迟绝不左右抖动
         var fpsTop = card.Top + (card.Height - fpsSize.Height) / 2f;
-        DrawShadowedText(g, fps, _fontFps!, accent, startX, fpsTop, fmt);
+        var fpsX = startX + Math.Max(0f, fpsSlotW - fpsSize.Width);
+        DrawShadowedText(g, fps, _fontFps!, accent, fpsX, fpsTop, fmt);
 
-        // 右侧 FPS 单位与帧时间/原生帧垂直成组居中对齐
-        var rightX = startX + fpsSize.Width + ScaledF(6.5f);
+        // 右侧上行显示 "FPS" 或插帧时的 "FPS / 原生帧"，下行显示帧延迟（⏱ ms）
+        var rightX = startX + fpsSlotW + ScaledF(6.5f);
         var unitColor = t.IsLight ? accent : MixColor(t.ValueInk, accent, 0.45);
-        using var unitBrush = new SolidBrush(Color.FromArgb(232, unitColor));
-        if (hasDetails)
+        if (hasDelay)
         {
-            var stackH = unitSize.Height + ScaledF(2f) + detailSize.Height;
+            var stackH = unitSize.Height + ScaledF(2f) + delaySize.Height;
             var stackTop = card.Top + (card.Height - stackH) / 2f;
-            g.DrawString(FpsUnit(snap), _fontFpsUnit!, unitBrush, rightX, stackTop, fmt);
+            DrawFpsUnitLine(g, fmt, snap, accent, rightX, stackTop);
 
             var subY = stackTop + unitSize.Height + ScaledF(2f);
-            var subCenterY = subY + detailSize.Height / 2f;
+            var subCenterY = subY + delaySize.Height / 2f;
             DrawMetricIcon(g, MetricIcon.FrameTime, rightX, subCenterY - iconS / 2f, iconS, Color.FromArgb(212, unitColor));
             using var subBrush = new SolidBrush(t.SubInk);
-            g.DrawString(details, _fontSub!, subBrush, rightX + iconS + ScaledF(3f), subY, fmt);
+            g.DrawString(delayText, _fontSub!, subBrush, rightX + iconS + ScaledF(3f), subY, fmt);
         }
         else
         {
-            g.DrawString(FpsUnit(snap), _fontFpsUnit!, unitBrush, rightX, fpsTop + fpsSize.Height - unitSize.Height - ScaledF(2.2f), fmt);
+            DrawFpsUnitLine(g, fmt, snap, accent, rightX, fpsTop + fpsSize.Height - unitSize.Height - ScaledF(2.2f));
         }
 
         FinishHorizontalModuleShell(g, card, accent, tintedHero: true, clipState);
@@ -3488,11 +3490,34 @@ internal sealed class MonitorOverlayWindow : IDisposable
         return path;
     }
 
+    private void DrawFpsUnitLine(Graphics g, StringFormat fmt, MonitorSnapshot snap, Color accent, float x, float y)
+    {
+        var t = Theme;
+        var unitColor = t.IsLight ? accent : MixColor(t.ValueInk, accent, 0.45);
+        using var unitBrush = new SolidBrush(Color.FromArgb(232, unitColor));
+        g.DrawString("FPS", _fontFpsUnit!, unitBrush, x, y, fmt);
+        if (!snap.FrameGenerationDetected) return;
+
+        var cursorX = x + MeasureTextWidth(g, _fontFpsUnit!, "FPS", fmt);
+        using var slashBrush = new SolidBrush(Color.FromArgb(165, t.MutedInk));
+        g.DrawString(" / ", _fontFpsUnit!, slashBrush, cursorX, y, fmt);
+        cursorX += MeasureTextWidth(g, _fontFpsUnit!, " / ", fmt);
+
+        var origText = FormatOriginalFps(snap);
+        var origColor = double.IsFinite(snap.OriginalFps) && snap.OriginalFps > 0 ? t.SubInk : t.MutedInk;
+        using var origBrush = new SolidBrush(origColor);
+        g.DrawString(origText, _fontFpsUnit!, origBrush, cursorX, y, fmt);
+    }
+
     // ---- 指标字段与数值格式 ----
 
     private bool ShowFpsBlock() => Has(MonitorMetric.Fps) || Has(MonitorMetric.FrameTime);
 
-    private static string FpsUnit(MonitorSnapshot s) => s.UseSubmissionFps ? "提交 FPS" : "FPS";
+    private static string FormatOriginalFps(MonitorSnapshot s) =>
+        double.IsFinite(s.OriginalFps) && s.OriginalFps > 0 ? s.OriginalFps.ToString("0") : "—";
+
+    private static string FormatFpsUnitLine(MonitorSnapshot s) =>
+        s.FrameGenerationDetected ? $"FPS / {FormatOriginalFps(s)}" : "FPS";
 
     private static string FormatFps(MonitorSnapshot s)
     {
@@ -3500,21 +3525,11 @@ internal sealed class MonitorOverlayWindow : IDisposable
         return double.IsFinite(fps) && fps > 0 ? fps.ToString("0") : "—";
     }
 
-    private string FormatFpsDetails(MonitorSnapshot sample)
-    {
-        var frameTime = Has(MonitorMetric.FrameTime) ? FormatFrameDelay(sample) : "";
-        if (!sample.FrameGenerationDetected) return frameTime;
-        var original = double.IsFinite(sample.OriginalFps) && sample.OriginalFps > 0
-            ? sample.OriginalFps.ToString("0.#") : "—";
-        var nativeFps = $"原生 {original}";
-        return frameTime.Length == 0 ? nativeFps : $"{frameTime} · {nativeFps}";
-    }
-
     private static string FormatFrameDelay(MonitorSnapshot s)
     {
         if (s.FrameGenerationDetected)
             return double.IsFinite(s.OutputFps) && s.OutputFps > 0
-                ? $"{1000.0 / s.OutputFps:0.0}ms" : "输出待采集";
+                ? $"{1000.0 / s.OutputFps:0.0}ms" : "—";
         if (s.FrameMs > 0) return $"{s.FrameMs:0.0}ms";
         return MonitorService.FpsAvailable ? "—" : "需管理员";
     }
@@ -3524,7 +3539,7 @@ internal sealed class MonitorOverlayWindow : IDisposable
         if (s.FrameGenerationDetected)
             return double.IsFinite(s.OutputFps) && s.OutputFps > 0
                 ? new("帧时间", $"{1000.0 / s.OutputFps:0.0}", "ms", Icon: MetricIcon.FrameTime)
-                : new("帧时间", "待采集", UseChineseValueFont: true, Icon: MetricIcon.FrameTime);
+                : new("帧时间", "—", Icon: MetricIcon.FrameTime);
         if (s.FrameMs > 0)
             return new("帧时间", $"{s.FrameMs:0.0}", "ms", Icon: MetricIcon.FrameTime);
         return MonitorService.FpsAvailable

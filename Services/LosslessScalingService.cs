@@ -730,6 +730,15 @@ public static partial class LosslessScalingService
         MinimizeBlocked = true;
     }
 
+    /// <summary>当前小黄鸭正在缩放的目标游戏进程 PID（无法确定时返回 0）。</summary>
+    internal static int ActiveScalingGamePid()
+    {
+        var hwnd = _scalingWindow;
+        if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return 0;
+        GetWindowThreadProcessId(hwnd, out var pid);
+        return pid > 4 ? (int)pid : 0;
+    }
+
     /// <summary>该进程是否有可见的缩放覆盖层窗口（LosslessScalingBlk 即画面输出层）</summary>
     internal static int ActiveOutputPid()
     {

@@ -102,6 +102,7 @@ public static class MonitorService
     private static double _lastOutputFps = double.NaN;
     private static long _lastOutputTick;
     private static double _lastOriginalFps = double.NaN;
+    private static long _lastOriginalTick;
     private static bool _lastOutputGenerated;
     private static int _ticking;
     private static int _tickCount;
@@ -1054,17 +1055,32 @@ public static class MonitorService
         var needsFrames = NeedsFrameStats();
         var historyPid = Volatile.Read(ref _historyPid);
         var opti = needsFrames ? LosslessScalingService.ReadOptiScalerTelemetry() : null;
+        var frayxel = needsFrames && opti is null ? LosslessScalingService.ReadFrayxelTelemetry() : null;
+        var frayxelPid = frayxel is not null ? LosslessScalingService.ActiveFrayxelOutputPid() : 0;
+        var duckPid = needsFrames && opti is null && frayxel is null ? LosslessScalingService.ActiveOutputPid() : 0;
         int targetPid;
         if (opti?.GamePid is > 0)
         {
             targetPid = opti.GamePid;
         }
+        else if (frayxel?.GamePid is > 0)
+        {
+            targetPid = frayxel.GamePid;
+        }
         else if (needsFrames || historyPid > 0)
         {
             var (fgPid, isSelf) = ReadForegroundProcess();
-            // 与助手一致，优先使用已识别的游戏，避免切窗时读写双方因 PID 不同丢弃整批帧。
+            var fgIsOverlayHost = fgPid > 0 && (fgPid == duckPid || fgPid == frayxelPid);
+            // 与助手一致，优先使用已识别的游戏，避免切窗或外置插帧覆盖层置前时把目标错绑到宿主进程。
             if (historyPid > 0)
                 targetPid = historyPid;
+            else if (fgIsOverlayHost)
+            {
+                var scaledGamePid = duckPid > 0 ? LosslessScalingService.ActiveScalingGamePid() : 0;
+                targetPid = scaledGamePid > 0 ? scaledGamePid
+                    : (_frameTargetPid > 0 && _frameTargetPid != duckPid && _frameTargetPid != frayxelPid && IsProcessAlive(_frameTargetPid)
+                        ? _frameTargetPid : 0);
+            }
             else if (fgPid > 0 && needsFrames)
                 targetPid = fgPid;
             else if (needsFrames && isSelf && _frameTargetPid > 0 && IsProcessAlive(_frameTargetPid))
@@ -1077,10 +1093,8 @@ public static class MonitorService
         {
             targetPid = 0;
         }
-        var duckPid = needsFrames ? LosslessScalingService.ActiveOutputPid() : 0;
-        var frayxelPid = needsFrames ? LosslessScalingService.ActiveFrayxelOutputPid() : 0;
         var outputPid = opti?.HostPid ?? (frayxelPid > 0 ? frayxelPid : duckPid > 0 ? duckPid : needsFrames ? targetPid : 0);
-        s.FrameGenerationDetected = opti?.Confirmed ?? (frayxelPid > 0 || duckPid > 0);
+        s.FrameGenerationDetected = opti?.Confirmed ?? (frayxel is not null || duckPid > 0);
         var frameTargetChanged = _frameTargetPid != targetPid;
         _frameTargetPid = targetPid;
         var local = _etw;
@@ -1205,18 +1219,57 @@ public static class MonitorService
             s.OutputFps = _lastOutputFps;
             s.FrameGenerationDetected |= _lastOutputGenerated;
         }
-        if (s.FrameGenerationDetected && targetPid > 0 && outputPid != targetPid)
+        if (s.FrameGenerationDetected && outputPid > 0)
         {
-            // 原始帧只取同一输出显示链内 Application 标记，不使用游戏提交次数或倍率。
-            s.OriginalFps = output?.GetApplicationFps(outputPid)
-                ?? _shared?.ReadOutputOriginalFps(outputPid) ?? double.NaN;
+            // 1) 游戏内插帧（outputPid == targetPid）或带 FrameType 标记的输出链：
+            //    若 ETW PresentFrameType 未拿到原始帧，回退读取 PresentMon 输出链中的 Application 帧率。
+            if (!(double.IsFinite(s.OriginalFps) && s.OriginalFps > 0))
+            {
+                s.OriginalFps = output?.GetApplicationFps(outputPid)
+                    ?? _shared?.ReadOutputOriginalFps(outputPid) ?? double.NaN;
+            }
+            // 2) 外置插帧器（如小黄鸭 LSFG）：宿主进程不发 PresentMon FrameType，游戏进程自身只提交原始帧。
+            if (!(double.IsFinite(s.OriginalFps) && s.OriginalFps > 0)
+                && duckPid > 0 && targetPid > 0 && targetPid != outputPid)
+            {
+                var gameDisplayed = output?.GetFps(targetPid) ?? double.NaN;
+                if (double.IsFinite(gameDisplayed) && gameDisplayed > 0)
+                    s.OriginalFps = gameDisplayed;
+                else if (double.IsFinite(s.Fps) && s.Fps > 0)
+                    s.OriginalFps = s.Fps;
+            }
+            // 3) 驱动级游戏内插帧（如 AFMF / 部分 XeFG）：游戏进程仅按原始帧率调用 DXGI Present，
+            //    驱动在 Flip 阶段插入生成帧使 OutputFps 明显高于提交帧率 s.Fps。
+            if (!(double.IsFinite(s.OriginalFps) && s.OriginalFps > 0)
+                && outputPid == targetPid && double.IsFinite(s.Fps) && s.Fps > 0
+                && double.IsFinite(s.OutputFps) && s.OutputFps > s.Fps * 1.15)
+            {
+                s.OriginalFps = s.Fps;
+            }
+        }
+        if (frayxel is not null && opti is null)
+        {
+            // FrayxelHost 自身心跳实时上报真实 WGC 捕获源帧率（SourceFps）与 DXGI 输出帧率（OutputFps）。
+            s.FrameGenerationDetected = true;
+            if (double.IsFinite(frayxel.SourceFps) && frayxel.SourceFps > 0)
+                s.OriginalFps = frayxel.SourceFps;
+            else if (targetPid > 0 && targetPid != frayxelPid && double.IsFinite(s.Fps) && s.Fps > 0)
+                s.OriginalFps = s.Fps;
+
+            if (double.IsFinite(frayxel.OutputFps) && frayxel.OutputFps > 0)
+                s.OutputFps = frayxel.OutputFps;
         }
         if (s.FrameGenerationDetected && outputPid > 0)
         {
             if (double.IsFinite(s.OriginalFps) && s.OriginalFps > 0)
+            {
                 _lastOriginalFps = s.OriginalFps;
-            else
+                _lastOriginalTick = Environment.TickCount64;
+            }
+            else if (double.IsFinite(_lastOriginalFps) && Environment.TickCount64 - _lastOriginalTick < 2500)
+            {
                 s.OriginalFps = _lastOriginalFps;
+            }
         }
         if (opti is not null)
         {

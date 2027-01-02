@@ -645,11 +645,7 @@
                             <Button x:Name="XboxNavSettingsBtn" Style="{StaticResource PsTopIconButton}"
                                     Width="38" Height="38" CornerRadius="19" Click="OnSettingsClicked"
                                     ToolTipService.ToolTip="系统设置 (Menu)">
-                                <Grid Width="22" Height="22">
-                                    <FontIcon Glyph="&#xE713;" FontSize="17.5" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                    <Ellipse Width="6" Height="6" Fill="#FF2ED852" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                             Margin="0,1,0,0"/>
-                                </Grid>
+                                <FontIcon Glyph="&#xE713;" FontSize="17.5"/>
                             </Button>
                         </StackPanel>
                     </Border>

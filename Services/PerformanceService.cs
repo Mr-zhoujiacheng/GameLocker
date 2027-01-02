@@ -28,6 +28,12 @@ public static class PerformanceService
     private const string SubProcessor = "54533251-82be-4824-96c1-47b60b740d00";
     private const string PerfBoostMode = "be337238-0d82-4146-a960-4f3749d470c7";
     private const string ProcFreqMax = "75b0ae3f-bce0-45a7-8c89-c9611c25e100";
+    // 异构混合架构（如 Intel Core Ultra 258V / 155H / 12-15代、AMD 大小核）：
+    // PROCFREQMAX 仅作用于效率类 0（E/LP-E 核），性能核（P 核）由 PROCFREQMAX1 / PROCFREQMAX2 控制。
+    private const string ProcFreqMax1 = "75b0ae3f-bce0-45a7-8c89-c9611c25e101";
+    private const string ProcFreqMax2 = "75b0ae3f-bce0-45a7-8c89-c9611c25e102";
+    private static readonly string[] ProcFreqMaxSettings = [ProcFreqMax, ProcFreqMax1, ProcFreqMax2];
+    private static readonly string[] CpuQuerySettings = [PerfBoostMode, ProcFreqMax, ProcFreqMax1, ProcFreqMax2];
     private static readonly object CpuGate = new();
     private const string CoreParkingMin = "0cc5b647-c1df-4637-891a-dec35c318583";
     private const string CoreParkingMax = "ea062031-0e34-4ff1-9b6d-eb1059334028";
@@ -282,6 +288,27 @@ public static class PerformanceService
 
     public sealed record CpuSettingsState(bool BoostSupported, int BoostMode, bool FrequencySupported, int MaxFrequencyMhz);
 
+    internal sealed record CpuPowerSourceSnapshot(
+        bool BoostSupported, int AcBoostMode, int DcBoostMode,
+        bool FrequencySupported, int AcMaxFrequencyMhz, int DcMaxFrequencyMhz);
+
+    internal static int ResolveEffectiveMaxFrequencyMhz(IReadOnlyList<int> classValues, int activeClassCount)
+    {
+        if (classValues.Count == 0) return 0;
+        var count = Math.Clamp(activeClassCount, 1, classValues.Count);
+        var ceiling = 0;
+        for (var i = 0; i < count; i++)
+        {
+            var value = classValues[i];
+            if (value <= 0) return 0;
+            if (value > ceiling) ceiling = value;
+        }
+        return ceiling;
+    }
+
+    private static int ActiveEfficiencyClassCount =>
+        GameCpuService.Topology.Supported ? Math.Max(1, GameCpuService.Topology.EfficiencyClassCount) : 1;
+
     private static readonly object CpuCacheGate = new();
     private static CpuSettingsState _cachedCpu = new(false, 0, false, 0);
 
@@ -324,32 +351,55 @@ public static class PerformanceService
     /// <summary>读取当前供电类型对应的 CPU 设置；最高频率 0 表示不限制。调用方应在后台线程执行。</summary>
     public static CpuSettingsState GetCpuSettings()
     {
+        var snapshot = GetCpuPowerSourceSnapshot();
+        var dc = false;
+        try { dc = GetSystemPowerStatus(out var status) && status.AcLineStatus == 0; }
+        catch { /* 无法判断供电类型时按交流供电显示。 */ }
+        var state = new CpuSettingsState(
+            snapshot.BoostSupported,
+            snapshot.BoostSupported ? (dc ? snapshot.DcBoostMode : snapshot.AcBoostMode) : 0,
+            snapshot.FrequencySupported,
+            snapshot.FrequencySupported ? (dc ? snapshot.DcMaxFrequencyMhz : snapshot.AcMaxFrequencyMhz) : 0);
+        SetCachedCpu(state);
+        return state;
+    }
+
+    /// <summary>一次查询交流与直流两侧的睿频与最高频率设置（合并所有异构核心效率类）。</summary>
+    internal static CpuPowerSourceSnapshot GetCpuPowerSourceSnapshot()
+    {
         lock (CpuGate)
         {
             try
             {
                 var scheme = GetActiveSchemeGuid();
                 if (scheme.Length == 0)
-                {
-                    var empty = new CpuSettingsState(false, 0, false, 0);
-                    SetCachedCpu(empty);
-                    return empty;
-                }
-                var boost = QueryCpuSetting(scheme, PerfBoostMode);
-                var frequency = QueryCpuSetting(scheme, ProcFreqMax);
-                var dc = false;
-                try { dc = GetSystemPowerStatus(out var status) && status.AcLineStatus == 0; }
-                catch { /* 无法判断供电类型时按交流供电显示。 */ }
-                var state = new CpuSettingsState(boost != null, boost == null ? 0 : dc ? boost.Dc : boost.Ac,
-                    frequency != null, frequency == null ? 0 : dc ? frequency.Dc : frequency.Ac);
-                SetCachedCpu(state);
-                return state;
+                    return new(false, 0, 0, false, 0, 0);
+
+                var queried = QueryCpuSettingsBatch(scheme, CpuQuerySettings);
+                var boost = queried.GetValueOrDefault(PerfBoostMode);
+                var freqList = ProcFreqMaxSettings
+                    .Where(queried.ContainsKey)
+                    .Select(k => queried[k])
+                    .ToArray();
+                var activeClasses = ActiveEfficiencyClassCount;
+                var freqSupported = freqList.Length > 0;
+                var acFreq = freqSupported
+                    ? ResolveEffectiveMaxFrequencyMhz(freqList.Select(x => x.Ac).ToArray(), activeClasses)
+                    : 0;
+                var dcFreq = freqSupported
+                    ? ResolveEffectiveMaxFrequencyMhz(freqList.Select(x => x.Dc).ToArray(), activeClasses)
+                    : 0;
+                return new(
+                    boost != null,
+                    boost?.Ac ?? 0,
+                    boost?.Dc ?? 0,
+                    freqSupported,
+                    acFreq,
+                    dcFreq);
             }
             catch
             {
-                var failed = new CpuSettingsState(false, 0, false, 0);
-                SetCachedCpu(failed);
-                return failed;
+                return new(false, 0, 0, false, 0, 0);
             }
         }
     }
@@ -362,64 +412,124 @@ public static class PerformanceService
         if (boost ? value != 0 && value != 2 : value != 0 && (value < 1000 || value > 5000 || value % 100 != 0))
             return (false, boost ? "睿频模式只允许 0 或 2，未修改设置" : "最高频率只允许 0（不限制）或 1000–5000 MHz（步长 100），未修改设置");
 
+        var writeAc = !separate || targetOnAc;
+        var writeDc = !separate || !targetOnAc;
+        var source = separate ? (targetOnAc ? "插电" : "电池") : "交流及直流";
+        return ApplyCpuSettingCore(boost, writeAc ? value : null, writeDc ? value : null, source);
+    }
+
+    /// <summary>按交流/直流各自的原值恢复睿频或最高频率（允许恢复非 0/2 的 OEM 原生睿频档位，避免退出游戏后残留覆盖）。</summary>
+    internal static (bool Ok, string Message) ApplyCpuSettingPerSource(bool boost, int acValue, int dcValue)
+    {
+        if (!boost)
+        {
+            if ((acValue < 0 || acValue > 10000) || (dcValue < 0 || dcValue > 10000))
+                return (false, "恢复频率值超出允许范围，未修改设置");
+        }
+        return ApplyCpuSettingCore(boost, acValue, dcValue, "交流及直流");
+    }
+
+    private static (bool Ok, string Message) ApplyCpuSettingCore(bool boost, int? acValue, int? dcValue, string sourceLabel)
+    {
+        if (acValue is null && dcValue is null)
+            return (true, "无需修改 CPU 设置");
+
         lock (CpuGate)
         {
             var scheme = "";
-            var setting = boost ? PerfBoostMode : ProcFreqMax;
-            CpuSetting? original = null;
-            var acAttempted = false;
-            var dcAttempted = false;
+            var settingKeys = boost ? new[] { PerfBoostMode } : ProcFreqMaxSettings;
+            var originals = new Dictionary<string, CpuSetting>(StringComparer.OrdinalIgnoreCase);
+            var attempted = new List<(string Key, bool Ac, bool Dc)>();
             try
             {
                 scheme = GetActiveSchemeGuid();
                 if (scheme.Length == 0) return (false, "无法确定当前电源方案 GUID，未修改设置");
-                original = QueryCpuSetting(scheme, setting);
-                if (original == null) return (false, "当前设备不支持该 CPU 设置或无法读取交流/直流旧值，未修改设置");
-                if (!IsCpuValueAllowed(original.Details, boost, value))
-                    return (false, "该 CPU 设置的可用范围无法确认或不包含请求值，未修改设置");
+                var queried = QueryCpuSettingsBatch(scheme, settingKeys);
+                foreach (var key in settingKeys)
+                {
+                    if (queried.TryGetValue(key, out var item))
+                        originals[key] = item;
+                }
+                if (originals.Count == 0)
+                    return (false, "当前设备不支持该 CPU 设置或无法读取交流/直流旧值，未修改设置");
+
+                foreach (var item in originals.Values)
+                {
+                    if (acValue is { } ac && !IsCpuValueAllowed(item.Details, boost, ac))
+                        return (false, "该 CPU 设置的可用范围无法确认或不包含请求值，未修改设置");
+                    if (dcValue is { } dc && !IsCpuValueAllowed(item.Details, boost, dc))
+                        return (false, "该 CPU 设置的可用范围无法确认或不包含请求值，未修改设置");
+                }
 
                 // 命令超时也可能已写入，因此从尝试写入起就纳入恢复范围。
-                if (!separate || targetOnAc)
+                foreach (var (key, orig) in originals)
                 {
-                    acAttempted = true;
-                    SetCpuValue(scheme, setting, false, value);
+                    var wroteAc = false;
+                    if (acValue is { } ac && orig.Ac != ac)
+                    {
+                        wroteAc = true;
+                        attempted.Add((key, true, false));
+                        SetCpuValue(scheme, key, false, ac);
+                    }
+                    if (dcValue is { } dc && orig.Dc != dc)
+                    {
+                        if (wroteAc) attempted[^1] = (key, true, true);
+                        else attempted.Add((key, false, true));
+                        SetCpuValue(scheme, key, true, dc);
+                    }
                 }
-                if (!separate || !targetOnAc)
+
+                if (attempted.Count > 0)
                 {
-                    dcAttempted = true;
-                    SetCpuValue(scheme, setting, true, value);
+                    ActivateCpuScheme(scheme);
+                    var verified = QueryCpuSettingsBatch(scheme, originals.Keys.ToArray());
+                    foreach (var (key, wroteAc, wroteDc) in attempted)
+                    {
+                        if (!verified.TryGetValue(key, out var actual)
+                            || (wroteAc && acValue is { } ac && actual.Ac != ac)
+                            || (wroteDc && dcValue is { } dc && actual.Dc != dc))
+                            throw new InvalidOperationException("目标供电设置读回验证失败");
+                    }
                 }
-                ActivateCpuScheme(scheme);
-                var actual = QueryCpuSetting(scheme, setting);
-                if (actual == null || (acAttempted && actual.Ac != value) || (dcAttempted && actual.Dc != value))
-                    throw new InvalidOperationException("目标供电设置读回验证失败");
-                var source = separate ? (targetOnAc ? "插电" : "电池") : "交流及直流";
-                return (true, boost ? $"已应用睿频模式 {value}（{source}）"
-                    : value == 0 ? $"已取消最高频率限制（{source}）" : $"已将最高频率设为 {value} MHz（{source}）");
+
+                var displayVal = acValue ?? dcValue ?? 0;
+                if (boost)
+                    return (true, $"已应用睿频模式 {displayVal}（{sourceLabel}）");
+                var classSuffix = originals.Count > 1 ? $"，已同步 {originals.Count} 组核心效率类" : "";
+                return (true, displayVal == 0
+                    ? $"已取消最高频率限制（{sourceLabel}{classSuffix}）"
+                    : $"已将最高频率设为 {displayVal} MHz（{sourceLabel}{classSuffix}）");
             }
             catch (Exception ex)
             {
-                if (original == null || (!acAttempted && !dcAttempted))
+                if (originals.Count == 0 || attempted.Count == 0)
                     return (false, "应用 CPU 设置失败，未修改设置：" + ex.Message);
 
                 var failures = new List<string>();
-                if (acAttempted)
+                foreach (var (key, wroteAc, wroteDc) in attempted)
                 {
-                    try { SetCpuValue(scheme, setting, false, original.Ac); }
-                    catch (Exception restore) { failures.Add("交流：" + restore.Message); }
-                }
-                if (dcAttempted)
-                {
-                    try { SetCpuValue(scheme, setting, true, original.Dc); }
-                    catch (Exception restore) { failures.Add("直流：" + restore.Message); }
+                    var orig = originals[key];
+                    if (wroteAc)
+                    {
+                        try { SetCpuValue(scheme, key, false, orig.Ac); }
+                        catch (Exception restore) { failures.Add($"{key} 交流：" + restore.Message); }
+                    }
+                    if (wroteDc)
+                    {
+                        try { SetCpuValue(scheme, key, true, orig.Dc); }
+                        catch (Exception restore) { failures.Add($"{key} 直流：" + restore.Message); }
+                    }
                 }
                 try { ActivateCpuScheme(scheme); }
                 catch (Exception restore) { failures.Add("激活方案：" + restore.Message); }
                 try
                 {
-                    var restored = QueryCpuSetting(scheme, setting);
-                    if (restored == null || restored.Ac != original.Ac || restored.Dc != original.Dc)
-                        failures.Add("交流/直流旧值读回验证失败");
+                    var restored = QueryCpuSettingsBatch(scheme, originals.Keys.ToArray());
+                    foreach (var (key, orig) in originals)
+                    {
+                        if (!restored.TryGetValue(key, out var cur) || cur.Ac != orig.Ac || cur.Dc != orig.Dc)
+                            failures.Add($"{key} 交流/直流旧值读回验证失败");
+                    }
                 }
                 catch (Exception restore) { failures.Add("恢复验证：" + restore.Message); }
                 return (false, "应用 CPU 设置失败：" + ex.Message + (failures.Count == 0
@@ -431,11 +541,30 @@ public static class PerformanceService
 
     private static string GetActiveSchemeGuid() => EnergySaverService.ReadActiveScheme()?.ToString("D") ?? "";
 
-    private static CpuSetting? QueryCpuSetting(string scheme, string setting)
+    private static Dictionary<string, CpuSetting> QueryCpuSettingsBatch(string scheme, IReadOnlyList<string> settings)
     {
-        var (code, output, _) = Run("powercfg.exe", "/qh", scheme, SubProcessor, setting);
-        if (code != 0) return null;
-        var lines = output.Split('\n');
+        var result = new Dictionary<string, CpuSetting>(StringComparer.OrdinalIgnoreCase);
+        var (code, output, _) = Run("powercfg.exe", "/qh", scheme, SubProcessor);
+        if (code == 0 && output.Length > 0)
+        {
+            var lines = output.Split('\n');
+            foreach (var setting in settings)
+            {
+                if (ParseCpuSettingFromLines(lines, setting) is { } parsed)
+                    result[setting] = parsed;
+            }
+            if (result.Count > 0) return result;
+        }
+        foreach (var setting in settings)
+        {
+            if (QueryCpuSetting(scheme, setting) is { } parsed)
+                result[setting] = parsed;
+        }
+        return result;
+    }
+
+    private static CpuSetting? ParseCpuSettingFromLines(string[] lines, string setting)
+    {
         var start = Array.FindIndex(lines, line => line.Contains(setting, StringComparison.OrdinalIgnoreCase));
         if (start < 0) return null;
         var details = string.Join("\n", lines.Skip(start + 1).TakeWhile(line => !Regex.IsMatch(line, GuidPattern)));
@@ -443,6 +572,13 @@ public static class PerformanceService
             || !TryCpuIndex(details, @"当前直流(?:电源)?设置索引|Current\s+DC\s+Power\s+Setting\s+Index", out var dc))
             return null;
         return new(ac, dc, details);
+    }
+
+    private static CpuSetting? QueryCpuSetting(string scheme, string setting)
+    {
+        var (code, output, _) = Run("powercfg.exe", "/qh", scheme, SubProcessor, setting);
+        if (code != 0) return null;
+        return ParseCpuSettingFromLines(output.Split('\n'), setting);
     }
 
     private static bool TryCpuIndex(string text, string label, out int value)
@@ -709,7 +845,9 @@ public static class PerformanceService
                 _ => previous
             };
             if (desired == previous) return new(previous, desired);
-            return PowerSetActiveOverlayScheme(desired) == 0 ? new(previous, desired) : null;
+            if (PowerSetActiveOverlayScheme(desired) != 0) return null;
+            SetCached(GetState());
+            return new(previous, desired);
         }
         catch { return null; }
     }
@@ -719,7 +857,10 @@ public static class PerformanceService
         try
         {
             if (overlay.Previous != overlay.Applied && PowerGetEffectiveOverlayScheme(out var current) == 0 && current == overlay.Applied)
+            {
                 PowerSetActiveOverlayScheme(overlay.Previous);
+                SetCached(GetState());
+            }
         }
         catch { /* Windows or the device driver may have already reset the setting. */ }
     }

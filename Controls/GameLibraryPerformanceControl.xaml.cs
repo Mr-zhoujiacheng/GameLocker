@@ -86,6 +86,8 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
     private int _hardwareVersion;
     private bool _saving;
     private bool _pendingCommit;
+    private long _editVersion;
+    private int _activeSliderDrags;
     private bool _telemetryBusy;
     private Func<bool>? _isGameRunning;
     private int _telemetryVersion;
@@ -113,6 +115,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
     private CpuPowerService.State _cpuPowerState = new(false, false, "", []);
     private PerformanceService.CpuSettingsState _cpuSettingsState = new(false, 0, false, 0);
 
+    private const int CommitDebounceMs = 1100;
     private DispatcherQueueTimer? _commitDebounceTimer;
     private DispatcherQueueTimer? _statusResetTimer;
 
@@ -422,6 +425,9 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         _hardwareLoaded = false;
         _hardwareLoading = false;
         _pendingCommit = false;
+        _editVersion = 0;
+        _activeSliderDrags = 0;
+        _commitDebounceTimer?.Stop();
         _isGameRunning = isGameRunning;
         _game = game;
         _saveGameProfileAsync = saveGameProfileAsync;
@@ -463,6 +469,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         else
         {
             ClearDualSelectionState();
+            _activeSliderDrags = 0;
             if (_monitorSubscribed)
             {
                 MonitorService.StateChanged -= OnMonitorStateChanged;
@@ -485,14 +492,13 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
 
     internal void StepSlider(Slider slider, int direction)
     {
-        if (!slider.IsEnabled || _saving) return;
+        if (!slider.IsEnabled) return;
         var step = slider.StepFrequency > 0 ? slider.StepFrequency : 1;
         if (ReferenceEquals(slider, FrameLimitSlider) && _frameState.Step > 0) step = _frameState.Step;
         var next = Math.Clamp(slider.Value + direction * step, slider.Minimum, slider.Maximum);
         if (Math.Abs(next - slider.Value) < 0.0001) return;
         slider.Value = next;
         if (SettingsService.Current.UiSoundEnabled) UiSound.Play(UiSoundKind.Move);
-        ScheduleCommit();
     }
 
     private void AttachCommitOnRelease(Slider slider)
@@ -509,54 +515,85 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
             }
             if (!slider.IsEnabled) return;
             if (pointerDown)
+            {
                 dirty = true;
+                _editVersion++;
+                _pendingCommit = true;
+                ShowPendingCommitStatus();
+            }
             else
+            {
                 ScheduleCommit();
+            }
         };
 
         slider.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) =>
         {
             if (!slider.IsEnabled) return;
+            if (!pointerDown)
+            {
+                pointerDown = true;
+                _activeSliderDrags++;
+            }
             if (_commitDebounceTimer is { IsRunning: true })
             {
                 _commitDebounceTimer.Stop();
-                dirty = true;
+                _pendingCommit = true;
             }
-            pointerDown = true;
         }), true);
 
         void CommitIfDirty()
         {
+            var wasDown = pointerDown;
             var shouldCommit = pointerDown && dirty && slider.IsEnabled;
             pointerDown = false;
             dirty = false;
-            if (shouldCommit) ScheduleCommit();
+            if (wasDown) _activeSliderDrags = Math.Max(0, _activeSliderDrags - 1);
+            if (shouldCommit || (_activeSliderDrags == 0 && _pendingCommit))
+                ScheduleCommit();
         }
 
         slider.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => CommitIfDirty()), true);
         slider.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler((_, _) => CommitIfDirty()), true);
     }
 
-    private void ScheduleCommit(int delayMs = 380)
+    private void ScheduleCommit(int delayMs = CommitDebounceMs)
     {
         if (_syncing) return;
+        _editVersion++;
+        _pendingCommit = true;
+        ShowPendingCommitStatus();
         if (_commitDebounceTimer is null)
         {
             _commitDebounceTimer = DispatcherQueue.CreateTimer();
             _commitDebounceTimer.IsRepeating = false;
-            _commitDebounceTimer.Tick += (_, _) => _ = CommitCurrentValuesAsync();
+            _commitDebounceTimer.Tick += (_, _) =>
+            {
+                if (_activeSliderDrags > 0) return;
+                _ = CommitCurrentValuesAsync();
+            };
         }
         _commitDebounceTimer.Interval = TimeSpan.FromMilliseconds(delayMs);
         _commitDebounceTimer.Stop();
         _commitDebounceTimer.Start();
     }
 
-    private async Task LoadAllHardwareAsync(bool force = false)
+    private void ShowPendingCommitStatus()
+    {
+        _statusResetTimer?.Stop();
+        ModeButtonSubtext.Text = IsCustomMode
+            ? "待保存 · 停止调整后自动生效"
+            : "待应用 · 停止调整后自动生效";
+        ModeButtonSubtext.Foreground = IsCustomMode ? LauncherPageTheme.OnAccent : LauncherPageTheme.Warning;
+    }
+
+    private async Task LoadAllHardwareAsync(bool force = false, long? expectedEditVersion = null)
     {
         if (_hardwareLoading && !force) return;
         var boundGameId = _game?.Id;
         if (boundGameId is null) return;
         var version = ++_hardwareVersion;
+        var editVersionAtStart = expectedEditVersion ?? _editVersion;
         _hardwareLoading = true;
         try
         {
@@ -573,6 +610,10 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
             _cpuPowerState = tdpTask.Result;
             _cpuSettingsState = cpuTask.Result;
             _hardwareLoaded = true;
+
+            // 用户正在连续调整或存在待应用修改时，不回写控件值，避免滑块/按钮跳回打断操作
+            if (_editVersion != editVersionAtStart || _activeSliderDrags > 0 || _commitDebounceTimer is { IsRunning: true })
+                return;
 
             PopulateControlsFromSource();
         }
@@ -889,7 +930,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
             : ReferenceEquals(sender, PerformanceButton) ? 2 : 1;
         RenderPowerModeSelection();
         PlaySelectSound();
-        _ = CommitCurrentValuesAsync();
+        ScheduleCommit();
     }
 
     private void RenderFrameLimitVisuals(int fps)
@@ -960,7 +1001,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         }
         finally { _syncing = false; }
 
-        _ = CommitCurrentValuesAsync();
+        ScheduleCommit();
     }
 
     private void OnFrameSliderChanged(object sender, RangeBaseValueChangedEventArgs e)
@@ -1124,7 +1165,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
             _syncing = true;
             try { RenderCpuPowerControls(!currentlyOn, _game?.Profile.CustomPerformance); }
             finally { _syncing = false; }
-            await CommitCurrentValuesAsync();
+            ScheduleCommit();
             return;
         }
 
@@ -1167,7 +1208,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         _boostEnabled = !_boostEnabled;
         RenderBoostControl();
         PlaySelectSound();
-        _ = CommitCurrentValuesAsync();
+        ScheduleCommit();
     }
 
     private void OnFrequencySliderChanged(object sender, RangeBaseValueChangedEventArgs e)
@@ -1181,7 +1222,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
     {
         if (_syncing) return;
         PlaySelectSound();
-        _ = CommitCurrentValuesAsync();
+        ScheduleCommit();
     }
 
     private void OnCoreSelectionSliderChanged(object sender, RangeBaseValueChangedEventArgs e)
@@ -1204,10 +1245,18 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
         {
             do
             {
+                if (_commitDebounceTimer is { IsRunning: true } || _activeSliderDrags > 0)
+                    break;
+
                 _pendingCommit = false;
+                var committedVersion = _editVersion;
                 var targetGame = _game;
                 var saveCallback = _saveGameProfileAsync;
                 if (targetGame is null || saveCallback is null) break;
+
+                _statusResetTimer?.Stop();
+                ModeButtonSubtext.Text = IsCustomMode ? "正在保存…" : "正在应用…";
+                ModeButtonSubtext.Foreground = IsCustomMode ? LauncherPageTheme.OnAccent : LauncherPageTheme.MutedInk;
 
                 var customMode = IsCustomMode;
                 var snapshot = BuildCurrentProfileSnapshot();
@@ -1216,13 +1265,14 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
                     if (_game?.Id == targetGame.Id)
                         _game = targetGame with { Profile = targetGame.Profile with { UseCustomPerformance = true, CustomPerformance = snapshot } };
                     await saveCallback(true, snapshot);
-                    if (_game?.Id == targetGame.Id)
+                    if (_game?.Id == targetGame.Id && _editVersion == committedVersion)
                         FlashModeStatus("已保存独立配置");
                     continue;
                 }
 
                 // 跟随系统模式：与性能控制组件行为保持一致（直接写入系统并存入 PowerProfileService）
                 var failures = new List<string>();
+                var anyApplied = false;
                 var onAc = PowerProfileService.OnAc;
 
                 PowerProfileService.CaptureFromPanel(
@@ -1240,6 +1290,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
                 {
                     if (powerStateSnapshot.Available && snapshot.PowerMode is >= 0 and <= 2 && (int)powerStateSnapshot.Level != snapshot.PowerMode)
                     {
+                        anyApplied = true;
                         var (ok, msg) = PerformanceService.ApplyLevel((PerformanceLevel)snapshot.PowerMode);
                         if (!ok) failures.Add(msg);
                     }
@@ -1247,6 +1298,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
                     if (frameStateSnapshot.Supported && snapshot.FrameLimitFps >= 0
                         && (snapshot.FrameLimitFps != frameStateSnapshot.Fps || (snapshot.FrameLimitFps > 0 && frameStateSnapshot.Backend == "RTSS")))
                     {
+                        anyApplied = true;
                         var (ok, msg) = FrameLimitService.Apply(frameStateSnapshot, snapshot.FrameLimitFps, persistProfile: false);
                         if (!ok) failures.Add(msg);
                     }
@@ -1265,6 +1317,7 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
                             .ToArray();
                         if (targets.Length > 0)
                         {
+                            anyApplied = true;
                             var (ok, msg) = PowerProfileService.ApplyPowerLimitsSync(targets, current);
                             if (!ok) failures.Add(msg);
                             else
@@ -1289,14 +1342,18 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
                         }
                     }
 
-                    if (cpuSettingsSnapshot.BoostSupported && snapshot.Boost is 0 or 2 && snapshot.Boost != cpuSettingsSnapshot.BoostMode)
+                    if (cpuSettingsSnapshot.BoostSupported && snapshot.Boost is 0 or 2
+                        && (snapshot.Boost != 0) != (cpuSettingsSnapshot.BoostMode != 0))
                     {
+                        anyApplied = true;
                         var (ok, msg) = PerformanceService.ApplyCpuSetting(true, snapshot.Boost, onAc);
                         if (!ok) failures.Add(msg);
                     }
 
-                    if (cpuSettingsSnapshot.FrequencySupported && snapshot.MaxFrequencyMhz >= 0 && snapshot.MaxFrequencyMhz != cpuSettingsSnapshot.MaxFrequencyMhz)
+                    if (cpuSettingsSnapshot.FrequencySupported && snapshot.MaxFrequencyMhz >= 0
+                        && snapshot.MaxFrequencyMhz != cpuSettingsSnapshot.MaxFrequencyMhz)
                     {
+                        anyApplied = true;
                         var (ok, msg) = PerformanceService.ApplyCpuSetting(false, snapshot.MaxFrequencyMhz, onAc);
                         if (!ok) failures.Add(msg);
                     }
@@ -1309,25 +1366,33 @@ public sealed partial class GameLibraryPerformanceControl : UserControl
                         var mode = topology.Hybrid ? snapshot.CoreMode : settings.GameCoreMode;
                         if (count != settings.GameCoreCount || mode != settings.GameCoreMode)
                         {
+                            anyApplied = true;
                             SettingsService.Update(s => { s.GameCoreCount = count; s.GameCoreMode = mode; });
+                            foreach (var pid in LaunchService.FindRunningLibraryGamePids(targetGame))
+                                GameCpuService.Register(pid);
                             var res = GameCpuService.Configure(count, mode);
                             if (!res.Ok) failures.Add(res.Message);
                         }
                     }
                 });
 
-                PowerProfileWatcher.NotifyExternalApplied();
-                if (_pendingCommit) continue;
+                if (anyApplied)
+                    PowerProfileWatcher.NotifyExternalApplied();
+
+                // 如果写入期间用户又做了新调整，跳过全量回读与控件覆盖，等待新一轮防抖落地
+                if (_editVersion != committedVersion || _commitDebounceTimer is { IsRunning: true } || _activeSliderDrags > 0)
+                    continue;
 
                 // 读回系统实际状态并通知主页性能控制磁贴同步刷新
                 if (_game?.Id == targetGame.Id)
                 {
-                    await LoadAllHardwareAsync(force: true);
-                    if (_game?.Id == targetGame.Id)
+                    if (anyApplied)
+                        await LoadAllHardwareAsync(force: true, expectedEditVersion: committedVersion);
+                    if (_game?.Id == targetGame.Id && _editVersion == committedVersion)
                         FlashModeStatus(failures.Count == 0 ? "已应用到系统" : failures[0], warn: failures.Count > 0);
                 }
             }
-            while (_pendingCommit);
+            while (_pendingCommit && !(_commitDebounceTimer is { IsRunning: true }) && _activeSliderDrags == 0);
         }
         catch (Exception ex)
         {

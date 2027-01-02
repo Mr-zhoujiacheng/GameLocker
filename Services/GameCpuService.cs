@@ -10,7 +10,7 @@ namespace GameLocker.Services;
 
 public enum GameCoreMode { Auto, PerformanceFirst, EfficiencyFirst }
 
-public sealed record GameCpuTopology(bool Supported, bool Hybrid, int CoreCount, string Message);
+public sealed record GameCpuTopology(bool Supported, bool Hybrid, int CoreCount, string Message, int EfficiencyClassCount = 1);
 
 /// <summary>Only Register authorizes roots; callers must register only a successful Process.Start result.</summary>
 public static class GameCpuService
@@ -455,9 +455,10 @@ public static class GameCpuService
                             group.Select(c => c.Logical).Distinct().OrderBy(id => id).ToArray())).ToList();
                     if (cores.Count == 0) throw new InvalidOperationException("没有可用物理核心。");
                     Cores.AddRange(cores);
-                    bool hybrid = cores.Select(c => c.Efficiency).Distinct().Count() > 1;
+                    var classCount = Math.Max(1, cores.Select(c => c.Efficiency).Distinct().Count());
+                    bool hybrid = classCount > 1;
                     return new(true, hybrid, cores.Count, $"可用物理核心 {cores.Count}，逻辑处理器 {logical.Count}；" +
-                        (hybrid ? "检测到不同 EfficiencyClass。" : "未检测到异构核心。"));
+                        (hybrid ? "检测到不同 EfficiencyClass。" : "未检测到异构核心。"), classCount);
                 }
                 finally { Marshal.FreeHGlobal(buffer); }
             }

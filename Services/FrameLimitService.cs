@@ -40,9 +40,12 @@ internal static class FrameLimitService
                 var state = SettingsService.Current.FrameLimitBackend == "RTSS"
                     ? RtssFrameLimit.Read()
                     : ReadNative(out var reason) ?? new State(false, "", 0, "显卡厂商锁帧不可用：" + reason);
-                // 驱动默认上限通常是 144；按当前显示器刷新率放宽，避免 165/240Hz 屏幕设不到更高
+                // 驱动默认上限通常是 144（NVIDIA / RTSS 未主动上报上限）；
+                // 按当前显示器刷新率放宽，避免 165/240Hz 屏幕设不到更高。
+                // Intel IGCL / AMD ADLX 已由驱动上报真实能力上限，不得超上限写入以免被驱动拒绝。
                 var hz = ReadDisplayHz();
-                if (hz > state.Maximum) state = state with { Maximum = Math.Clamp(hz, state.Minimum + 1, 480) };
+                if (hz > state.Maximum && state.Backend is "NVIDIA 驱动" or "RTSS")
+                    state = state with { Maximum = Math.Clamp(hz, state.Minimum + 1, 480) };
                 DebugLog.Write($"[锁帧] 读取：backend={state.Backend} supported={state.Supported} fps={state.Fps} range={state.Minimum}-{state.Maximum}/{state.Step} hz={hz} msg={state.Message}");
                 SetCached(state); // 顺带更新缓存，磁贴可直接读 Cached 展示
                 return state;

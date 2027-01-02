@@ -48,8 +48,9 @@
         <Grid x:Name="HeaderBar" Grid.Row="0" Padding="20,14,20,8" Background="Transparent">
             <ctl:PageHeaderPanel>
                 <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <Border Width="4" Height="22" CornerRadius="2" VerticalAlignment="Center"
+                    <Border x:Name="DefaultAccentBar" Width="4" Height="22" CornerRadius="2" VerticalAlignment="Center"
                             Background="{StaticResource LauncherPageAccent}"/>
+                    <ContentPresenter x:Name="ConsoleEmblemHost" Visibility="Collapsed" VerticalAlignment="Center"/>
                     <TextBlock x:Name="CategoryTitle" Text="设置" FontSize="24" FontWeight="Bold"
                                VerticalAlignment="Center" CharacterSpacing="40"/>
                 </StackPanel>

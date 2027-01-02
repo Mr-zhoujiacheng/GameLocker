@@ -117,142 +117,10 @@ internal static class GameThemeVisuals
             TileTheme.RetroCrt => RetroCrtVisuals.CreateFrame(new Thickness(0), compact: compact),
             TileTheme.CrimsonObsidian => CrimsonBladeVisuals.CreateFrame(new Thickness(0), compact: compact),
             TileTheme.AuroraEmerald => AuroraPrismVisuals.CreateFrame(new Thickness(0), compact: compact, cornerRadius: radius),
-            TileTheme.BigScreenPlayStation => PlayStationWindowFrame(radius, compact),
-            TileTheme.BigScreenXbox => XboxWindowFrame(radius, compact),
-            TileTheme.BigScreenSwitch => SwitchWindowFrame(radius, compact),
+            TileTheme.BigScreenPlayStation or TileTheme.BigScreenXbox or TileTheme.BigScreenSwitch
+                => ConsoleThemeVisuals.CreateFrame(theme, radius, compact),
             _ => CyberWindowFrame()
         };
-    }
-
-    private static Grid PlayStationWindowFrame(double radius, bool compact)
-    {
-        var chrome = Overlay();
-        chrome.Children.Add(new Border
-        {
-            Margin = new Thickness(0),
-            CornerRadius = new CornerRadius(radius),
-            BorderThickness = new Thickness(1),
-            BorderBrush = new LinearGradientBrush
-            {
-                StartPoint = new Point(0, 0),
-                EndPoint = new Point(1, 1),
-                GradientStops =
-                {
-                    new GradientStop { Color = ColorOf(0x8880D4FF), Offset = 0 },
-                    new GradientStop { Color = ColorOf(0x3E467CB4), Offset = 0.50 },
-                    new GradientStop { Color = ColorOf(0x6E60C8FF), Offset = 1 }
-                }
-            }
-        });
-        // PS5 标志性顶部蓝光呼吸灯条
-        chrome.Children.Add(new Border
-        {
-            Width = compact ? 132 : 188,
-            Height = 2,
-            Margin = new Thickness(0, 1, 0, 0),
-            CornerRadius = new CornerRadius(1),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Top,
-            Background = new LinearGradientBrush
-            {
-                StartPoint = new Point(0, 0),
-                EndPoint = new Point(1, 0),
-                GradientStops =
-                {
-                    new GradientStop { Color = ColorOf(0x0060C8FF), Offset = 0 },
-                    new GradientStop { Color = ColorOf(0xC860C8FF), Offset = 0.30 },
-                    new GradientStop { Color = ColorOf(0xFFE0F6FF), Offset = 0.50 },
-                    new GradientStop { Color = ColorOf(0xC860C8FF), Offset = 0.70 },
-                    new GradientStop { Color = ColorOf(0x0060C8FF), Offset = 1 }
-                }
-            }
-        });
-        return chrome;
-    }
-
-    private static Grid XboxWindowFrame(double radius, bool compact)
-    {
-        var chrome = Overlay();
-        chrome.Children.Add(new Border
-        {
-            Margin = new Thickness(0),
-            CornerRadius = new CornerRadius(radius),
-            BorderThickness = new Thickness(1),
-            BorderBrush = new LinearGradientBrush
-            {
-                StartPoint = new Point(0, 0),
-                EndPoint = new Point(0, 1),
-                GradientStops =
-                {
-                    new GradientStop { Color = ColorOf(0x842ED852), Offset = 0 },
-                    new GradientStop { Color = ColorOf(0x463B4C42), Offset = 0.32 },
-                    new GradientStop { Color = ColorOf(0x3828322C), Offset = 1 }
-                }
-            }
-        });
-        // Xbox Guide 顶部翡翠绿徽章灯条
-        chrome.Children.Add(new Border
-        {
-            Width = compact ? 76 : 112,
-            Height = 2.5,
-            Margin = new Thickness(0, 1, 0, 0),
-            CornerRadius = new CornerRadius(1.25),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Top,
-            Background = new LinearGradientBrush
-            {
-                StartPoint = new Point(0, 0),
-                EndPoint = new Point(1, 0),
-                GradientStops =
-                {
-                    new GradientStop { Color = ColorOf(0x002ED852), Offset = 0 },
-                    new GradientStop { Color = ColorOf(0xE02ED852), Offset = 0.20 },
-                    new GradientStop { Color = ColorOf(0xFF5CF27E), Offset = 0.50 },
-                    new GradientStop { Color = ColorOf(0xE02ED852), Offset = 0.80 },
-                    new GradientStop { Color = ColorOf(0x002ED852), Offset = 1 }
-                }
-            }
-        });
-        return chrome;
-    }
-
-    private static Grid SwitchWindowFrame(double radius, bool compact)
-    {
-        var day = SwitchThemeClock.IsDaytimeNow();
-        var chrome = Overlay();
-        chrome.Children.Add(new Border
-        {
-            Margin = new Thickness(0),
-            CornerRadius = new CornerRadius(radius),
-            BorderThickness = new Thickness(1),
-            BorderBrush = Paint(day ? 0x3A1E2838u : 0x48FFFFFFu)
-        });
-        // Nintendo Switch 2 双侧 Joy-Con 霓虹青 / 霓虹红极简顶条
-        var bar = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            Margin = new Thickness(0, 2, 0, 0),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Top
-        };
-        var segWidth = compact ? 34.0 : 46.0;
-        bar.Children.Add(new Border
-        {
-            Width = segWidth,
-            Height = 2.5,
-            CornerRadius = new CornerRadius(1.25),
-            Background = Paint(day ? 0xE600A8E8u : 0xF032D6F5u)
-        });
-        bar.Children.Add(new Border
-        {
-            Width = segWidth,
-            Height = 2.5,
-            CornerRadius = new CornerRadius(1.25),
-            Background = Paint(day ? 0xE6FF4B4Bu : 0xF0FF5A52u)
-        });
-        chrome.Children.Add(bar);
-        return chrome;
     }
 
     private static Grid GoldWindowFrame(double radius, bool compact)
@@ -500,6 +368,11 @@ internal static class GameThemeVisuals
         if (theme == TileTheme.AuroraEmerald)
         {
             AuroraPrismVisuals.MountTile(tile);
+            return;
+        }
+        if (AppSettings.IsBigScreenTileTheme(theme))
+        {
+            ConsoleThemeVisuals.MountTile(tile, theme);
             return;
         }
         if (theme is not (TileTheme.PixelArcade or TileTheme.Cyberpunk or TileTheme.BlackGold
@@ -992,7 +865,8 @@ internal static class GameThemeVisuals
             TileTheme.BigScreenXbox => 7,
             TileTheme.NeonCyber => TileStyle.Radius,
             TileTheme.AuroraEmerald => 10,
-            TileTheme.BigScreenPlayStation or TileTheme.BigScreenSwitch => 12,
+            TileTheme.BigScreenPlayStation => 15,
+            TileTheme.BigScreenSwitch => 14,
             _ => null
         };
         switch (element)
@@ -1055,12 +929,35 @@ internal static class GameThemeVisuals
                     ApplyRetroCrtCardMarker(contentGrid, card && theme == TileTheme.RetroCrt);
                     ApplyCrimsonCardSlash(contentGrid, card && theme == TileTheme.CrimsonObsidian);
                     ApplyAuroraCardRibbon(contentGrid, card && theme == TileTheme.AuroraEmerald);
+                    ApplyConsoleCardMarker(contentGrid, card && AppSettings.IsBigScreenTileTheme(theme) ? theme : null);
                 }
                 if (control.Content is UIElement controlContent) ApplyPanelDetails(controlContent, theme, popup, card || cardContent, useMechaCardMount);
                 break;
             case Control input when input is TextBox or ComboBox:
                 ApplyCorner(input, Control.CornerRadiusProperty, radius);
                 break;
+        }
+    }
+
+    private static void ApplyConsoleCardMarker(Grid content, TileTheme? theme)
+    {
+        const string markerName = "ConsoleCardMarker";
+        var existing = content.Children.OfType<FrameworkElement>().FirstOrDefault(child => child.Name == markerName);
+        var key = theme is { } t ? (((int)t << 1) | (LauncherAppearance.UsesLightPages(t) ? 1 : 0)) : -1;
+        if (existing is not null && (theme is null || existing.Tag is not int cur || cur != key))
+        {
+            content.Children.Remove(existing);
+            existing = null;
+        }
+        if (theme is { } active && existing is null)
+        {
+            var marker = ConsoleThemeVisuals.CreateCardMarker(active);
+            if (marker is null) return;
+            marker.Tag = key;
+            Grid.SetColumnSpan(marker, Math.Max(1, content.ColumnDefinitions.Count));
+            Grid.SetRowSpan(marker, Math.Max(1, content.RowDefinitions.Count));
+            Canvas.SetZIndex(marker, 20);
+            content.Children.Add(marker);
         }
     }
 

@@ -7082,6 +7082,9 @@ public sealed partial class MainPage : Page
     private Microsoft.UI.Xaml.Shapes.Path? _arcadeTileFrame;
     private Canvas? _crimsonTileFrame;
     private Canvas? _auroraTileFrame;
+    private Canvas? _consoleTileFrame;
+    private TileTheme _consoleTileTheme;
+    private bool _consoleTileLight;
 
     private void UpdateSelectionHalo(bool animateScale = true)
     {
@@ -7123,14 +7126,17 @@ public sealed partial class MainPage : Page
         var arcade = SettingsService.Current.EffectiveTileTheme == TileTheme.PixelArcade;
         var crimson = SettingsService.Current.EffectiveTileTheme == TileTheme.CrimsonObsidian && CrimsonBladeVisuals.HasFace(tile);
         var aurora = SettingsService.Current.EffectiveTileTheme == TileTheme.AuroraEmerald && AuroraPrismVisuals.HasFace(tile);
-        var quiet = cyber || SettingsService.Current.EffectiveTileTheme is TileTheme.BlackGold or TileTheme.NightVoyage;
+        var effTheme = SettingsService.Current.EffectiveTileTheme;
+        var console = AppSettings.IsBigScreenTileTheme(effTheme) && ConsoleThemeVisuals.HasFace(tile);
+        var consoleLight = console && LauncherAppearance.UsesLightPages(effTheme);
+        var quiet = cyber || effTheme is TileTheme.BlackGold or TileTheme.NightVoyage;
         var slot = cyber ? GameThemeVisuals.HomeSlot(tile) : null;
         for (var i = 0; i < SelectionRings.Length; i++)
         {
             var (outset, stroke, alpha, keyline) = SelectionRings[i];
             var ring = (Border)halo.Children[i];
             var visible = mecha ? !armored && outset == 0 : !quiet || outset == 0;
-            ring.Visibility = visible && slot is null && !arcade && !crimson && !aurora ? Visibility.Visible : Visibility.Collapsed;
+            ring.Visibility = visible && slot is null && !arcade && !crimson && !aurora && !console ? Visibility.Visible : Visibility.Collapsed;
             ring.BorderThickness = new Thickness(quiet ? (keyline ? 2 : 1.5) : mecha && keyline ? 2.25 : stroke);
             ring.Width = tile.Width + outset * 2;
             ring.Height = tile.Height + outset * 2;
@@ -7210,6 +7216,28 @@ public sealed partial class MainPage : Page
             {
                 auroraFrame.Tag = (tile.Width, tile.Height, auroraRadius);
                 AuroraPrismVisuals.PositionFocusOverlay(auroraFrame, tile.Width, tile.Height, auroraRadius);
+            }
+        }
+        if (_consoleTileFrame is not null && (!console || _consoleTileTheme != effTheme || _consoleTileLight != consoleLight))
+        {
+            halo.Children.Remove(_consoleTileFrame);
+            _consoleTileFrame = null;
+        }
+        if (console && _consoleTileFrame is null)
+        {
+            _consoleTileTheme = effTheme;
+            _consoleTileLight = consoleLight;
+            _consoleTileFrame = ConsoleThemeVisuals.CreateFocusOverlay(effTheme);
+            halo.Children.Add(_consoleTileFrame);
+        }
+        if (_consoleTileFrame is { } consoleFrame)
+        {
+            consoleFrame.Visibility = console ? Visibility.Visible : Visibility.Collapsed;
+            var consoleRadius = radius > 0 ? radius : TileStyle.Radius;
+            if (console && !(consoleFrame.Tag is ValueTuple<double, double, double> cur && Math.Abs(cur.Item1 - tile.Width) <= 0.1 && Math.Abs(cur.Item2 - tile.Height) <= 0.1 && Math.Abs(cur.Item3 - consoleRadius) <= 0.1))
+            {
+                consoleFrame.Tag = (tile.Width, tile.Height, consoleRadius);
+                ConsoleThemeVisuals.PositionFocusOverlay(consoleFrame, effTheme, tile.Width, tile.Height, consoleRadius);
             }
         }
         if (!host.Children.Contains(halo)) host.Children.Add(halo);

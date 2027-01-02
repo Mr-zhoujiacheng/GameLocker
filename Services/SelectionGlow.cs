@@ -73,6 +73,9 @@ internal sealed class SelectionGlow
     private Canvas? _crtFrame;
     private Canvas? _crimsonFrame;
     private Canvas? _auroraFrame;
+    private Canvas? _consoleFrame;
+    private Models.TileTheme _consoleTheme;
+    private bool _consoleLight;
     private bool _mechaStyle;
     private bool _cyberStyle;
     private bool _arcadeStyle;
@@ -80,6 +83,7 @@ internal sealed class SelectionGlow
     private bool _crtStyle;
     private bool _crimsonStyle;
     private bool _auroraStyle;
+    private bool _consoleStyle;
     private bool _compactStyle;
     private readonly double[] _thickness;
     private readonly byte[] _alpha;
@@ -244,7 +248,7 @@ internal sealed class SelectionGlow
     /// <summary>滚动后由页面主动刷新一次（程序化滚动时 ViewChanged 可能早于布局，自己那次算出来还是旧位置）</summary>
     public void Refresh() => Move();
 
-    private double PageCursorThickness => _cyberStyle || _arcadeStyle || _comicStyle || _crtStyle || _crimsonStyle || _auroraStyle
+    private double PageCursorThickness => _cyberStyle || _arcadeStyle || _comicStyle || _crtStyle || _crimsonStyle || _auroraStyle || _consoleStyle
         ? 0 : _mechaStyle ? 1 : _compactStyle ? 1.5 : CursorThickness;
 
     internal void SetPageStyle(Models.TileTheme theme)
@@ -256,13 +260,15 @@ internal sealed class SelectionGlow
         var crt = theme == Models.TileTheme.RetroCrt;
         var crimson = theme == Models.TileTheme.CrimsonObsidian;
         var aurora = theme == Models.TileTheme.AuroraEmerald;
+        var console = Models.AppSettings.IsBigScreenTileTheme(theme);
+        var consoleLight = console && LauncherAppearance.UsesLightPages(theme);
         var compact = theme is Models.TileTheme.BlackGold or Models.TileTheme.NightVoyage
-            or Models.TileTheme.NeonCyber or Models.TileTheme.WarmPaper or Models.TileTheme.SilverMist
-            or Models.TileTheme.BigScreenPlayStation or Models.TileTheme.BigScreenXbox
-            or Models.TileTheme.BigScreenSwitch;
+            or Models.TileTheme.NeonCyber or Models.TileTheme.WarmPaper or Models.TileTheme.SilverMist;
         if (_mechaStyle == mecha && _cyberStyle == cyber && _arcadeStyle == arcade
             && _comicStyle == comic && _crtStyle == crt
-            && _crimsonStyle == crimson && _auroraStyle == aurora && _compactStyle == compact) return;
+            && _crimsonStyle == crimson && _auroraStyle == aurora
+            && _consoleStyle == console && (!console || (_consoleTheme == theme && _consoleLight == consoleLight))
+            && _compactStyle == compact) return;
         _mechaStyle = mecha;
         _cyberStyle = cyber;
         _arcadeStyle = arcade;
@@ -270,6 +276,14 @@ internal sealed class SelectionGlow
         _crtStyle = crt;
         _crimsonStyle = crimson;
         _auroraStyle = aurora;
+        if (_consoleFrame is not null && (!console || _consoleTheme != theme || _consoleLight != consoleLight))
+        {
+            _layer.Children.Remove(_consoleFrame);
+            _consoleFrame = null;
+        }
+        _consoleStyle = console;
+        _consoleTheme = theme;
+        _consoleLight = consoleLight;
         _compactStyle = compact;
         if (_target is not null && _adjustTargetBorder) WriteThickness(_target, new Thickness(PageCursorThickness));
         _drawnBounds = null;
@@ -306,6 +320,7 @@ internal sealed class SelectionGlow
         if (_crtFrame is not null) _crtFrame.Visibility = Visibility.Collapsed;
         if (_crimsonFrame is not null) _crimsonFrame.Visibility = Visibility.Collapsed;
         if (_auroraFrame is not null) _auroraFrame.Visibility = Visibility.Collapsed;
+        if (_consoleFrame is not null) _consoleFrame.Visibility = Visibility.Collapsed;
         foreach (var ring in _rings)
             if (ring is not null) ring.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -461,6 +476,20 @@ internal sealed class SelectionGlow
             Canvas.SetLeft(_auroraFrame, rect.X);
             Canvas.SetTop(_auroraFrame, rect.Y);
             _auroraFrame.Visibility = Visibility.Visible;
+            return;
+        }
+
+        if (_consoleStyle)
+        {
+            if (_consoleFrame is null)
+            {
+                _consoleFrame = ConsoleThemeVisuals.CreateFocusOverlay(_consoleTheme);
+                _layer.Children.Add(_consoleFrame);
+            }
+            ConsoleThemeVisuals.PositionFocusOverlay(_consoleFrame, _consoleTheme, rect.Width, rect.Height, _radius);
+            Canvas.SetLeft(_consoleFrame, rect.X);
+            Canvas.SetTop(_consoleFrame, rect.Y);
+            _consoleFrame.Visibility = Visibility.Visible;
             return;
         }
 

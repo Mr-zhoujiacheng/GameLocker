@@ -243,6 +243,23 @@ public sealed partial class GamepadHintBar : UserControl
         SetHints(_currentHints);
     }
 
+    private bool TryResolveConsoleHintTheme(out BigScreenTheme bsTheme)
+    {
+        if (_bigScreenTheme is { } explicitBs)
+        {
+            bsTheme = explicitBs;
+            return true;
+        }
+        if (_panelTheme is { } pt && AppSettings.TryGetBigScreenTheme(pt, out bsTheme))
+            return true;
+        if (_typographyTheme is { } tt && AppSettings.TryGetBigScreenTheme(tt, out bsTheme))
+            return true;
+        if (AppSettings.TryGetBigScreenTheme(SettingsService.Current.EffectiveTileTheme, out bsTheme))
+            return true;
+        bsTheme = default;
+        return false;
+    }
+
     /// <summary>用竖线分隔的多组 "键:说明" 配置提示内容，说明可省略（只显示按键图标）；键名为中文时渲染为文字胶囊徽章</summary>
     public void SetHints(string spec)
     {
@@ -270,12 +287,17 @@ public sealed partial class GamepadHintBar : UserControl
         RootPanel.Spacing = (Highlight ? 9 : 7) * _scale;
         var labelBrush = UseLauncherTheme ? LauncherPageTheme.Ink : _homeLabelBrush;
         var keycapBrush = UseLauncherTheme ? LauncherPageTheme.Keycap : _homeKeycapBrush;
+        var hasConsoleTheme = TryResolveConsoleHintTheme(out var consoleBs);
+        var consoleSwitchLight = consoleBs == BigScreenTheme.Switch && SwitchThemeClock.IsDaytimeNow();
         foreach (var part in spec.Split('|'))
         {
             var kv = part.Split(':', 2);
             var key = kv[0].Trim();
             var label = kv.Length > 1 ? kv[1].Trim() : "";
-            RootPanel.Children.Add(BuildBadge(key, _scale, Highlight, KeycapStyle, keycapBrush, _flatHomeKeycaps, PanelKeycapRadius));
+            var badgeElement = hasConsoleTheme && IsConsoleSingleBadgeKey(key)
+                ? BuildBigScreenKeyBadge(consoleBs, key, consoleSwitchLight, diameter: Math.Round(21.0 * _scale))
+                : BuildBadge(key, _scale, Highlight, KeycapStyle, keycapBrush, _flatHomeKeycaps, PanelKeycapRadius);
+            RootPanel.Children.Add(badgeElement);
             if (label.Length > 0)
             {
                 var text = new TextBlock
@@ -292,6 +314,9 @@ public sealed partial class GamepadHintBar : UserControl
             }
         }
     }
+
+    private static bool IsConsoleSingleBadgeKey(string key) =>
+        key.Trim().ToUpperInvariant() is "A" or "B" or "X" or "Y" or "DPAD" or "UD" or "LR" or "LB" or "RB" or "LT" or "RT" or "L3" or "R3" or "VIEW" or "MENU";
 
     private void RenderHeaderHints(string spec)
     {
@@ -328,26 +353,34 @@ public sealed partial class GamepadHintBar : UserControl
         };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var capLabel = new TextBlock
+        if (TryResolveConsoleHintTheme(out var headerConsole) && IsConsoleSingleBadgeKey(key))
         {
-            Text = keyLabel, FontSize = 11, FontWeight = FontWeights.SemiBold,
-            FontFamily = key == "DPAD" ? GameThemeVisuals.HintFont(default) : HintFont,
-            Foreground = arcadeAction ? LauncherPageTheme.OnAccent : emphasized ? LauncherPageTheme.Accent : LauncherPageTheme.Ink,
-            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
-        };
-        row.Children.Add(new Border
+            row.Children.Add(BuildBigScreenKeyBadge(headerConsole, key,
+                headerConsole == BigScreenTheme.Switch && SwitchThemeClock.IsDaytimeNow(), diameter: 19.0));
+        }
+        else
         {
-            MinWidth = 18,
-            MinHeight = 18,
-            Padding = new Thickness(4, 0, 4, 0),
-            BorderThickness = PanelKeycapRadius == 1 ? new Thickness(1, 1, 1, 2) : new Thickness(1),
-            BorderBrush = emphasized ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border,
-            Background = arcadeAction ? LauncherPageTheme.Accent : emphasized ? LauncherPageTheme.AccentTint
-                : PanelKeycapRadius is not null ? LauncherPageTheme.Keycap : LauncherPageTheme.Surface,
-            CornerRadius = new CornerRadius(PanelKeycapRadius ?? 4),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = capLabel
-        });
+            var capLabel = new TextBlock
+            {
+                Text = keyLabel, FontSize = 11, FontWeight = FontWeights.SemiBold,
+                FontFamily = key == "DPAD" ? GameThemeVisuals.HintFont(default) : HintFont,
+                Foreground = arcadeAction ? LauncherPageTheme.OnAccent : emphasized ? LauncherPageTheme.Accent : LauncherPageTheme.Ink,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+            };
+            row.Children.Add(new Border
+            {
+                MinWidth = 18,
+                MinHeight = 18,
+                Padding = new Thickness(4, 0, 4, 0),
+                BorderThickness = PanelKeycapRadius == 1 ? new Thickness(1, 1, 1, 2) : new Thickness(1),
+                BorderBrush = emphasized ? LauncherPageTheme.AccentBorder : LauncherPageTheme.Border,
+                Background = arcadeAction ? LauncherPageTheme.Accent : emphasized ? LauncherPageTheme.AccentTint
+                    : PanelKeycapRadius is not null ? LauncherPageTheme.Keycap : LauncherPageTheme.Surface,
+                CornerRadius = new CornerRadius(PanelKeycapRadius ?? 4),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = capLabel
+            });
+        }
         if (label.Length > 0)
         {
             var text = new TextBlock
@@ -387,7 +420,10 @@ public sealed partial class GamepadHintBar : UserControl
         var keycapBrush = _homeKeycapBrush ?? (UseLauncherTheme || UsesPanelKeycaps ? LauncherPageTheme.Keycap : null);
         var flat = _homeKeycapBrush is not null ? _flatHomeKeycaps : UsesPanelKeycaps;
         var badgeScale = _homeLabelBrush is not null ? _scale : 1.0;
-        row.Children.Add(BuildBadge(key, badgeScale, false, KeycapStyle, keycapBrush, flat, PanelKeycapRadius));
+        var badgeElement = TryResolveConsoleHintTheme(out var touchConsole) && IsConsoleSingleBadgeKey(key)
+            ? BuildBigScreenKeyBadge(touchConsole, key, touchConsole == BigScreenTheme.Switch && SwitchThemeClock.IsDaytimeNow(), diameter: Math.Round(21.0 * badgeScale))
+            : BuildBadge(key, badgeScale, false, KeycapStyle, keycapBrush, flat, PanelKeycapRadius);
+        row.Children.Add(badgeElement);
         if (label.Length > 0)
             row.Children.Add(BuildTouchLabel(label, _homeLabelBrush is not null ? 10.5 : 11));
         row.Tapped += (_, _) => HintTapped?.Invoke(key);
@@ -481,12 +517,27 @@ public sealed partial class GamepadHintBar : UserControl
         return chip;
     }
 
-    private FrameworkElement BuildBigScreenKeyBadge(BigScreenTheme theme, string key, bool isSwitchLight)
+    private FrameworkElement BuildBigScreenKeyBadge(BigScreenTheme theme, string key, bool isSwitchLight, double diameter = 22.0)
     {
         var upper = key.Trim().ToUpperInvariant();
         var isSwitch = theme == BigScreenTheme.Switch;
         var isXbox = theme == BigScreenTheme.Xbox;
-        const double d = 22.0;
+        var d = diameter;
+        var displayText = upper switch
+        {
+            "LB" when isSwitch => "L",
+            "RB" when isSwitch => "R",
+            "LB" when !isXbox => "L1",
+            "RB" when !isXbox => "R1",
+            "LT" when isSwitch => "ZL",
+            "RT" when isSwitch => "ZR",
+            "LT" when !isXbox => "L2",
+            "RT" when !isXbox => "R2",
+            "VIEW" when isSwitch => "−",
+            "MENU" when isSwitch => "+",
+            _ => upper
+        };
+        var isWideLabel = displayText.Length > 2;
 
         Border badge;
         Color glyphColor;
@@ -495,7 +546,11 @@ public sealed partial class GamepadHintBar : UserControl
         {
             badge = new Border
             {
-                Width = d, Height = d, CornerRadius = new CornerRadius(d / 2),
+                MinWidth = d,
+                Width = isWideLabel ? double.NaN : d,
+                Height = d,
+                Padding = isWideLabel ? new Thickness(6, 0, 6, 0) : new Thickness(0),
+                CornerRadius = new CornerRadius(d / 2),
                 Background = new SolidColorBrush(isSwitchLight
                     ? Color.FromArgb(0xFF, 0x1D, 0x20, 0x26)
                     : Color.FromArgb(0xFA, 0xF6, 0xF8, 0xFA)),
@@ -515,7 +570,11 @@ public sealed partial class GamepadHintBar : UserControl
             };
             badge = new Border
             {
-                Width = d, Height = d, CornerRadius = new CornerRadius(d / 2),
+                MinWidth = d,
+                Width = isWideLabel ? double.NaN : d,
+                Height = d,
+                Padding = isWideLabel ? new Thickness(6, 0, 6, 0) : new Thickness(0),
+                CornerRadius = new CornerRadius(d / 2),
                 Background = new RadialGradientBrush
                 {
                     Center = new Windows.Foundation.Point(0.36, 0.28),
@@ -557,7 +616,11 @@ public sealed partial class GamepadHintBar : UserControl
                 };
                 badge = new Border
                 {
-                    Width = d, Height = d, CornerRadius = new CornerRadius(d / 2),
+                    MinWidth = d,
+                    Width = isWideLabel ? double.NaN : d,
+                    Height = d,
+                    Padding = isWideLabel ? new Thickness(6, 0, 6, 0) : new Thickness(0),
+                    CornerRadius = new CornerRadius(d / 2),
                     Background = new SolidColorBrush(Color.FromArgb(0x36, 0x10, 0x18, 0x2A)),
                     BorderBrush = new SolidColorBrush(borderCol),
                     BorderThickness = new Thickness(1.3),
@@ -567,23 +630,24 @@ public sealed partial class GamepadHintBar : UserControl
             }
         }
 
+        var crossLen = Math.Round(d * 0.45);
         if (upper == "DPAD")
         {
             var cross = new Grid();
-            cross.Children.Add(new Rectangle { Width = 10, Height = 2.1, RadiusX = 1, RadiusY = 1, Fill = new SolidColorBrush(glyphColor), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
-            cross.Children.Add(new Rectangle { Width = 2.1, Height = 10, RadiusX = 1, RadiusY = 1, Fill = new SolidColorBrush(glyphColor), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+            cross.Children.Add(new Rectangle { Width = crossLen, Height = 2.0, RadiusX = 1, RadiusY = 1, Fill = new SolidColorBrush(glyphColor), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+            cross.Children.Add(new Rectangle { Width = 2.0, Height = crossLen, RadiusX = 1, RadiusY = 1, Fill = new SolidColorBrush(glyphColor), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
             badge.Child = cross;
         }
         else if (upper is "UD" or "LR")
         {
-            badge.Child = BuildDoubleArrow(vertical: upper == "UD", size: 12.5, strokeColor: glyphColor);
+            badge.Child = BuildDoubleArrow(vertical: upper == "UD", size: Math.Round(d * 0.56), strokeColor: glyphColor);
         }
         else
         {
             badge.Child = new TextBlock
             {
-                Text = upper,
-                FontSize = upper.Length > 1 ? 8.5 : 11.5,
+                Text = displayText,
+                FontSize = displayText.Length > 1 ? Math.Max(7.5, d * 0.38) : Math.Max(9.5, d * 0.52),
                 FontWeight = FontWeights.Bold,
                 FontFamily = HintFont,
                 Foreground = new SolidColorBrush(glyphColor),

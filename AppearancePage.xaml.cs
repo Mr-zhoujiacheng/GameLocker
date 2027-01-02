@@ -1229,7 +1229,16 @@ public sealed partial class AppearancePage : Page, ISettingsGamepad
         }
         UpdateCurrentThemeSwatch();
         ThemeCurrentSwatch.CornerRadius = new CornerRadius(GameThemeVisuals.PanelCornerRadius(current, 5));
-        ThemeCurrentSwatch.Child = BuildThemeSwatchGlyph(current, 12);
+        ThemeCurrentSwatch.Child = AppSettings.IsBigScreenTileTheme(current)
+            ? new Viewbox
+            {
+                MaxWidth = 30,
+                MaxHeight = 20,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = ConsoleThemeVisuals.CreateHeaderEmblem(current)
+            }
+            : BuildThemeSwatchGlyph(current, 12);
         ThemeCurrentSwatch.BorderBrush = new SolidColorBrush(TileStyle.TileBorderColorFor(current, PreviewAccent));
         ThemeCurrentText.Text = System.Array.Find(ThemeOptions, o => o.Theme == current)?.Name
                                 ?? LauncherAppearance.ThemeDisplayName(current);

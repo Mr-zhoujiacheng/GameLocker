@@ -120,22 +120,30 @@ public sealed partial class SettingsPage : Page, ISettingsGamepad
         }
     }
 
-    /// <summary>按当前主题同步顶栏材质、底线与卡片焦点（与全部设置子页 SettingsHeader 保持一致）。</summary>
+    /// <summary>按当前主题同步顶栏材质、底线、主机徽章与卡片焦点（与全部设置子页 SettingsHeader 保持一致）。</summary>
     internal void ApplyCategoryTheme(TileTheme theme)
     {
         var showRule = theme is TileTheme.MechaWorkshop or TileTheme.BlackGold
             or TileTheme.Cyberpunk or TileTheme.RetroCrt or TileTheme.PopComic
             or TileTheme.CrimsonObsidian or TileTheme.AuroraEmerald
-            or TileTheme.BigScreenPlayStation or TileTheme.BigScreenXbox;
+            or TileTheme.BigScreenPlayStation or TileTheme.BigScreenXbox or TileTheme.BigScreenSwitch;
         MechaHeaderRule.Visibility = showRule ? Visibility.Visible : Visibility.Collapsed;
         MechaHeaderRule.Opacity = theme is TileTheme.BlackGold or TileTheme.AuroraEmerald
-            or TileTheme.BigScreenPlayStation or TileTheme.BigScreenXbox ? 0.55
+            or TileTheme.BigScreenPlayStation or TileTheme.BigScreenXbox or TileTheme.BigScreenSwitch ? 0.55
             : theme == TileTheme.PopComic ? 0.85 : 0.75;
         HeaderBar.Background = theme is TileTheme.MechaWorkshop or TileTheme.PixelArcade or TileTheme.PopComic or TileTheme.RetroCrt
             or TileTheme.BigScreenPlayStation or TileTheme.BigScreenXbox or TileTheme.BigScreenSwitch
             || LauncherAppearance.UsesSharedPanelMaterial(theme)
             ? LauncherPageTheme.Header
             : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+
+        var emblem = ConsoleThemeVisuals.CreateHeaderEmblem(theme);
+        if (DefaultAccentBar is not null && ConsoleEmblemHost is not null)
+        {
+            ConsoleEmblemHost.Content = emblem;
+            ConsoleEmblemHost.Visibility = emblem is not null ? Visibility.Visible : Visibility.Collapsed;
+            DefaultAccentBar.Visibility = emblem is not null ? Visibility.Collapsed : Visibility.Visible;
+        }
 
         RefreshStatusBadges();
         LayoutCategories();

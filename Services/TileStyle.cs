@@ -31,9 +31,9 @@ public static class TileStyle
         TileTheme.RetroCrt => 0,
         TileTheme.CrimsonObsidian => 6,
         TileTheme.AuroraEmerald => 9,
-        TileTheme.BigScreenPlayStation => 10,
+        TileTheme.BigScreenPlayStation => 15,
         TileTheme.BigScreenXbox => 6,
-        TileTheme.BigScreenSwitch => 10,
+        TileTheme.BigScreenSwitch => 14,
         _ => 6
     };
 
@@ -656,7 +656,8 @@ public static class TileStyle
 
     private static bool UsesCustomMountedFace(TileTheme theme) => theme is
         TileTheme.MechaWorkshop or TileTheme.PixelArcade or TileTheme.PopComic
-        or TileTheme.RetroCrt or TileTheme.CrimsonObsidian or TileTheme.AuroraEmerald;
+        or TileTheme.RetroCrt or TileTheme.CrimsonObsidian or TileTheme.AuroraEmerald
+        or TileTheme.BigScreenPlayStation or TileTheme.BigScreenXbox or TileTheme.BigScreenSwitch;
 
     private static Border CreateSubtleTopSheen(double radius, bool darkInk) => new()
     {

@@ -263,43 +263,44 @@ internal static class ConsoleThemeVisuals
     }
 
     /// <summary>
-    /// Nintendo Switch 2 整窗外框（标志性红蓝 Joy-Con 配色，昼夜自适应）：
-    /// 整圈左霓虹蓝→右霓虹红渐变边缘线框 + 左右完整 Joy-Con 握柄侧沿与 L/R 肩键圆角包边 +
-    /// 柔和左蓝/右红内沿微光 + 顶部/底部双色红蓝对接指示条。
+    /// Nintendo Switch 2 整窗外框（克制淡雅的红蓝 Joy-Con 配色，昼夜自适应）：
+    /// 细巧半透明左蓝→右红渐变外缘线框 + 轻盈左蓝/右红细线肩角描边 + 极淡内沿红蓝微晕 + 顶部精致红蓝双细条。
     /// </summary>
     private static Grid CreateSwitchFrame(double radius, bool compact)
     {
         var day = SwitchThemeClock.IsDaytimeNow();
         var blue = day ? SwitchCyanDay : SwitchCyanNight;
         var red = day ? SwitchRedDay : SwitchRedNight;
+        var edgeAlpha = (byte)(day ? 0x5C : 0x70);
+        var midAlpha = (byte)(day ? 0x24 : 0x2C);
         var mid = day
-            ? Color.FromArgb(0xB0, 0xD8, 0xE6, 0xF5)
-            : Color.FromArgb(0x88, 0x8A, 0xA2, 0xC4);
+            ? Color.FromArgb(midAlpha, 0x94, 0xA8, 0xBE)
+            : Color.FromArgb(midAlpha, 0xD4, 0xE2, 0xF4);
         var chrome = new Grid { IsHitTestVisible = false };
 
-        // 1) 整圈红蓝双色渐变边缘线框（左半边 Switch 蓝 ↔ 右半边 Switch 红）
+        // 1) 细巧淡雅的整圈红蓝渐变边缘细线（左半边轻蓝 ↔ 右半边轻红）
         chrome.Children.Add(new Border
         {
             CornerRadius = new CornerRadius(radius),
-            BorderThickness = new Thickness(compact ? 1.5 : 1.9),
+            BorderThickness = new Thickness(compact ? 1.0 : 1.15),
             BorderBrush = new LinearGradientBrush
             {
                 StartPoint = new Point(0, 0),
                 EndPoint = new Point(1, 0),
                 GradientStops =
                 {
-                    new GradientStop { Color = Color.FromArgb(0xF0, blue.R, blue.G, blue.B), Offset = 0.00 },
-                    new GradientStop { Color = Color.FromArgb(0xC8, blue.R, blue.G, blue.B), Offset = 0.36 },
+                    new GradientStop { Color = Color.FromArgb(edgeAlpha, blue.R, blue.G, blue.B), Offset = 0.00 },
+                    new GradientStop { Color = Color.FromArgb((byte)(edgeAlpha * 0.65), blue.R, blue.G, blue.B), Offset = 0.34 },
                     new GradientStop { Color = mid, Offset = 0.50 },
-                    new GradientStop { Color = Color.FromArgb(0xC8, red.R, red.G, red.B), Offset = 0.64 },
-                    new GradientStop { Color = Color.FromArgb(0xF0, red.R, red.G, red.B), Offset = 1.00 }
+                    new GradientStop { Color = Color.FromArgb((byte)(edgeAlpha * 0.65), red.R, red.G, red.B), Offset = 0.66 },
+                    new GradientStop { Color = Color.FromArgb(edgeAlpha, red.R, red.G, red.B), Offset = 1.00 }
                 }
             }
         });
 
-        // 2) 左右微弱红蓝内沿氛围光（轻柔贴边，绝不遮挡内容，强化红蓝双 Joy-Con 握持氛围）
-        var glowW = compact ? 10.0 : 16.0;
-        var glowAlpha = (byte)(day ? 0x16 : 0x22);
+        // 2) 左右极淡红蓝内沿微光（点到为止的一抹轻染，不抢视觉焦点）
+        var glowW = compact ? 6.0 : 9.0;
+        var glowAlpha = (byte)(day ? 0x0A : 0x10);
         chrome.Children.Add(new Border
         {
             Width = glowW,
@@ -333,8 +334,10 @@ internal static class ConsoleThemeVisuals
             }
         });
 
-        // 3) 左右完整 Joy-Con 握柄侧沿 + 上下 L/R 肩键式转角红蓝包边
-        var railThickness = compact ? 2.4 : 3.2;
+        // 3) 轻盈细线型左右 Joy-Con 侧沿 + L/R 微弯肩角点缀
+        var railThickness = compact ? 1.25 : 1.5;
+        var railPeak = (byte)(day ? 0x80 : 0x92);
+        var railTip = (byte)(day ? 0x52 : 0x62);
         var leftJoyConEdge = new Path
         {
             Stroke = new LinearGradientBrush
@@ -343,9 +346,9 @@ internal static class ConsoleThemeVisuals
                 EndPoint = new Point(0, 1),
                 GradientStops =
                 {
-                    new GradientStop { Color = Color.FromArgb(0xFF, blue.R, blue.G, blue.B), Offset = 0.0 },
-                    new GradientStop { Color = Color.FromArgb(0xE8, 0x38, 0xD8, 0xFF), Offset = 0.5 },
-                    new GradientStop { Color = Color.FromArgb(0xFF, blue.R, blue.G, blue.B), Offset = 1.0 }
+                    new GradientStop { Color = Color.FromArgb(railTip, blue.R, blue.G, blue.B), Offset = 0.0 },
+                    new GradientStop { Color = Color.FromArgb(railPeak, blue.R, blue.G, blue.B), Offset = 0.5 },
+                    new GradientStop { Color = Color.FromArgb(railTip, blue.R, blue.G, blue.B), Offset = 1.0 }
                 }
             },
             StrokeThickness = railThickness,
@@ -363,9 +366,9 @@ internal static class ConsoleThemeVisuals
                 EndPoint = new Point(0, 1),
                 GradientStops =
                 {
-                    new GradientStop { Color = Color.FromArgb(0xFF, red.R, red.G, red.B), Offset = 0.0 },
-                    new GradientStop { Color = Color.FromArgb(0xEE, 0xFF, 0x5E, 0x6C), Offset = 0.5 },
-                    new GradientStop { Color = Color.FromArgb(0xFF, red.R, red.G, red.B), Offset = 1.0 }
+                    new GradientStop { Color = Color.FromArgb(railTip, red.R, red.G, red.B), Offset = 0.0 },
+                    new GradientStop { Color = Color.FromArgb(railPeak, red.R, red.G, red.B), Offset = 0.5 },
+                    new GradientStop { Color = Color.FromArgb(railTip, red.R, red.G, red.B), Offset = 1.0 }
                 }
             },
             StrokeThickness = railThickness,
@@ -385,10 +388,9 @@ internal static class ConsoleThemeVisuals
             if (w < 48 || h < 48) return;
             var inset = railThickness * 0.5;
             var r = Math.Clamp(radius, 0, Math.Min(w, h) * 0.22);
-            var shoulder = Math.Clamp(w * 0.14, compact ? 22.0 : 38.0, compact ? 52.0 : 92.0);
-            var armX = Math.Max(r + 6, shoulder);
+            var shoulder = Math.Clamp(w * 0.09, compact ? 14.0 : 22.0, compact ? 30.0 : 48.0);
+            var armX = Math.Min(Math.Max(r + 4, shoulder), w * 0.30);
 
-            // 左 Joy-Con 蓝边：上肩键横臂 → 左上圆角 → 整条左侧边 → 左下圆角 → 下肩键横臂
             var leftFig = new PathFigure { StartPoint = new Point(armX, inset), IsClosed = false, IsFilled = false };
             if (r > inset + 1)
             {
@@ -406,7 +408,6 @@ internal static class ConsoleThemeVisuals
             }
             leftJoyConEdge.Data = new PathGeometry { Figures = { leftFig } };
 
-            // 右 Joy-Con 红边：上肩键横臂 → 右上圆角 → 整条右侧边 → 右下圆角 → 下肩键横臂
             var rightFig = new PathFigure { StartPoint = new Point(w - armX, inset), IsClosed = false, IsFilled = false };
             if (r > inset + 1)
             {
@@ -425,57 +426,32 @@ internal static class ConsoleThemeVisuals
             rightJoyConEdge.Data = new PathGeometry { Figures = { rightFig } };
         };
 
-        // 4) 顶部居中 Switch 红蓝对接指示双条 + 底部微光呼应条
+        // 4) 顶部居中精致淡色红蓝细条
         var topBar = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 5,
-            Margin = new Thickness(0, 1.5, 0, 0),
+            Spacing = 4,
+            Margin = new Thickness(0, 1.2, 0, 0),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Top
         };
-        var segW = compact ? 30.0 : 48.0;
+        var segW = compact ? 20.0 : 32.0;
+        var barAlpha = (byte)(day ? 0x76 : 0x8C);
         topBar.Children.Add(new Border
         {
             Width = segW,
-            Height = 2.8,
-            CornerRadius = new CornerRadius(1.4),
-            Background = new SolidColorBrush(Color.FromArgb(0xF2, blue.R, blue.G, blue.B))
+            Height = 1.6,
+            CornerRadius = new CornerRadius(0.8),
+            Background = new SolidColorBrush(Color.FromArgb(barAlpha, blue.R, blue.G, blue.B))
         });
         topBar.Children.Add(new Border
         {
             Width = segW,
-            Height = 2.8,
-            CornerRadius = new CornerRadius(1.4),
-            Background = new SolidColorBrush(Color.FromArgb(0xF2, red.R, red.G, red.B))
+            Height = 1.6,
+            CornerRadius = new CornerRadius(0.8),
+            Background = new SolidColorBrush(Color.FromArgb(barAlpha, red.R, red.G, red.B))
         });
         chrome.Children.Add(topBar);
-
-        var bottomBar = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 4,
-            Margin = new Thickness(0, 0, 0, 1.5),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Opacity = 0.72
-        };
-        var botSegW = compact ? 22.0 : 34.0;
-        bottomBar.Children.Add(new Border
-        {
-            Width = botSegW,
-            Height = 2.0,
-            CornerRadius = new CornerRadius(1.0),
-            Background = new SolidColorBrush(Color.FromArgb(0xD8, blue.R, blue.G, blue.B))
-        });
-        bottomBar.Children.Add(new Border
-        {
-            Width = botSegW,
-            Height = 2.0,
-            CornerRadius = new CornerRadius(1.0),
-            Background = new SolidColorBrush(Color.FromArgb(0xD8, red.R, red.G, red.B))
-        });
-        chrome.Children.Add(bottomBar);
 
         return chrome;
     }

@@ -123,6 +123,14 @@ public partial class App : Application
                     _ => Models.BigScreenTheme.PlayStation
                 };
             }
+            var swModeIdx = Array.IndexOf(argv, "--switch-mode");
+            if (swModeIdx >= 0 && swModeIdx + 1 < argv.Length
+                && Enum.TryParse<SwitchColorMode>(argv[swModeIdx + 1], ignoreCase: true, out var previewSwMode))
+            {
+                SettingsService.Current.SwitchColorMode = previewSwMode;
+                SwitchThemeClock.Mode = previewSwMode;
+            }
+            Models.AppSettings.IsBigScreenSessionActive = true;
             var preview = new Window { Title = "Game Locker · 全屏模式预览" };
             preview.ExtendsContentIntoTitleBar = true;
             if (preview.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
@@ -849,8 +857,23 @@ public partial class App : Application
         if (themeIdx >= 0 && themeIdx + 1 < argv.Length
             && Enum.TryParse<Models.TileTheme>(argv[themeIdx + 1], ignoreCase: true, out var overrideTheme))
         {
-            settings.TileTheme = overrideTheme;
-            settings.BackgroundColor = LauncherAppearance.ThemeBackground(overrideTheme);
+            if (Models.AppSettings.TryGetBigScreenTheme(overrideTheme, out var previewBigScreen))
+            {
+                Models.AppSettings.IsBigScreenSessionActive = true;
+                settings.BigScreenTheme = previewBigScreen;
+            }
+            else
+            {
+                settings.TileTheme = overrideTheme;
+                settings.BackgroundColor = LauncherAppearance.ThemeBackground(overrideTheme);
+            }
+        }
+        var swModeIdx = Array.IndexOf(argv, "--switch-mode");
+        if (swModeIdx >= 0 && swModeIdx + 1 < argv.Length
+            && Enum.TryParse<SwitchColorMode>(argv[swModeIdx + 1], ignoreCase: true, out var previewSwitchMode))
+        {
+            settings.SwitchColorMode = previewSwitchMode;
+            SwitchThemeClock.Mode = previewSwitchMode;
         }
         AlwaysActiveAcrylicBackdrop? acrylic = null;
         var glass = LauncherPageTheme.ApplyWindowGlass(window, settings, ref acrylic);
